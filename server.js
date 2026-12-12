@@ -107,6 +107,13 @@ function envInt(env, name, fallback, invalid) {
   return n;
 }
 
+/** A password from the environment, as written (never trimmed); blank (empty or only spaces) is unset. */
+function envPassword(env, name) {
+  const raw = env[name];
+  if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
+  return raw;
+}
+
 /** A credential name from the environment (trimmed); blank is unset. */
 function envName(env, name) {
   const raw = env[name];
@@ -117,13 +124,17 @@ function envName(env, name) {
 export function loadConfig(env = process.env) {
   const invalid = [];
   const imapUser = env.IMAP_USER;
-  const imapPass = env.IMAP_PASSWORD;
+  // A password is used as written, but one that is blank (only spaces) is unset, as a blank credential name is.
+  const imapPass = envPassword(env, 'IMAP_PASSWORD');
+  const smtpPass = envPassword(env, 'SMTP_PASSWORD');
   // A stored credential's name, read by index.js at startup (credentials.js) when the password itself isn't set.
   const imapCredential = envName(env, 'IMAP_PASSWORD_CREDENTIAL');
   const smtpCredential = envName(env, 'SMTP_PASSWORD_CREDENTIAL');
-  const smtpHost = env.SMTP_HOST || env.IMAP_HOST;
+  // A blank SMTP_HOST is unset, as the other settings' blanks are.
+  const smtpHostSet = envName(env, 'SMTP_HOST');
+  const smtpHost = smtpHostSet || env.IMAP_HOST;
   // SMTP may use the IMAP password only when it is the IMAP host (2.1.1, CR10): SMTP_HOST unset, or the same name.
-  const sameHost = !env.SMTP_HOST || String(env.SMTP_HOST).trim().toLowerCase() === String(env.IMAP_HOST ?? '').trim().toLowerCase();
+  const sameHost = !smtpHostSet || smtpHostSet.toLowerCase() === String(env.IMAP_HOST ?? '').trim().toLowerCase();
   // IMAP_AUTH_TIMEOUT is the 1.x name, kept as a fallback.
   const connectionTimeoutVar =
     env.IMAP_CONNECTION_TIMEOUT !== undefined ? 'IMAP_CONNECTION_TIMEOUT' : 'IMAP_AUTH_TIMEOUT';
@@ -132,7 +143,7 @@ export function loadConfig(env = process.env) {
     // Both a password and a credential name set: reported by validateConfig as ambiguous.
     passwordConflicts: [
       Boolean(imapPass) && imapCredential && 'IMAP',
-      Boolean(env.SMTP_PASSWORD) && smtpCredential && 'SMTP',
+      Boolean(smtpPass) && smtpCredential && 'SMTP',
     ].filter(Boolean),
     imap: {
       host: env.IMAP_HOST,
@@ -154,9 +165,9 @@ export function loadConfig(env = process.env) {
       user: env.SMTP_USER || imapUser,
       // SMTP falls back to the IMAP password, unless it names its own credential or is another host (validateConfig
       // then stops the server when sending is on); resolvePasswords fills in the rest.
-      pass: env.SMTP_PASSWORD || (smtpCredential || !sameHost ? undefined : imapPass),
+      pass: smtpPass || (smtpCredential || !sameHost ? undefined : imapPass),
       passCredential: smtpCredential,
-      hasOwnPassword: Boolean(env.SMTP_PASSWORD) || Boolean(smtpCredential),
+      hasOwnPassword: Boolean(smtpPass) || Boolean(smtpCredential),
       sharesImapPassword: sameHost,
       rejectUnauthorized: env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false',
       // With SMTP_SECURE=false: authenticate and send only after STARTTLS has upgraded the connection.
@@ -1019,14 +1030,16 @@ export function safeFileName(filename, index, contentType) {
 
 /**
  * Extensions that run code when opened (Windows executables, scripts, shortcuts and installers; macOS apps and
- * installers; Office files with macros; disk images that hide what they hold), compared without case. A saved file
- * keeps the sender's extension, but download_attachment says risky: true for one of these (2.1.1, FS1).
+ * installers; Office files that can hold macros, the 97-2003 formats (.doc, .xls, .ppt) too; disk images that hide
+ * what they hold), compared without case. A saved file keeps the sender's extension, but download_attachment says
+ * risky: true for one of these (2.1.1, FS1).
  */
 const RISKY_EXTENSIONS = new Set(
   (
     'exe com scr pif cpl msi msp mst msc bat cmd ps1 psm1 psd1 ps1xml psc1 vbs vbe js jse wsf wsh wsc ws hta lnk url ' +
     'library-ms searchconnector-ms settingcontent-ms scf inf reg chm hlp gadget application appref-ms appx appxbundle ' +
-    'msix msixbundle jar jnlp dll ocx sys drv xll xlam xla ppam docm dotm xlsm xltm xlsb pptm potm ppsm sldm iso img ' +
+    'msix msixbundle jar jnlp dll ocx sys drv xll xlam xla ppam docm dotm xlsm xltm xlsb pptm potm ppsm sldm doc dot xls xlt ' +
+    'ppt pot pps iso img ' +
     'vhd vhdx udf app command tool pkg mpkg dmg terminal workflow action scpt applescript sh bash zsh csh ksh py pyw ' +
     'pl rb php run apk deb rpm desktop'
   ).split(' ')
@@ -1301,7 +1314,8 @@ const leastSize = (a) =>
 
 /**
  * download_attachment's result for one attachment: saved_as and size, or refused / failed with the reason. `call`
- * counts the bytes this call saved (call.saved, against call.max). Refused too (2.1.1, FS2): a file that would take
+ * counts the bytes this call saved (call.saved, against call.max) and what received/ holds (call.usage: listed at the
+ * call's first attachment, then counted forward, so a call lists the folder once, not twice per attachment). Refused too (2.1.1, FS2): a file that would take
  * received/ past MAX_RECEIVED_BYTES or MAX_RECEIVED_FILES, or this call past its byte cap. A saved file is marked as
  * from the internet (markFromInternet; mark_failed gives the reason when that failed) and, when its
  * extension runs code (riskyName), has risky: true (FS1).
@@ -1321,7 +1335,9 @@ async function saveAttachment(client, config, folders, uid, a, call) {
   };
   let refusal;
   try {
-    refusal = quota(leastSize(a), receivedUsage(folders));
+    // received/ is listed once per call (call.usage), then counted forward with this call's own saves.
+    call.usage ??= receivedUsage(folders);
+    refusal = quota(leastSize(a), call.usage);
   } catch (err) {
     if (err instanceof FolderChanged) throw err;
     return { ...entry, failed: err.message };
@@ -1348,7 +1364,7 @@ async function saveAttachment(client, config, folders, uid, a, call) {
   let saved;
   try {
     // Checked again with the real size, just before the write.
-    refusal = quota(data.length, receivedUsage(folders));
+    refusal = quota(data.length, call.usage);
     if (refusal) return { ...entry, refused: refusal };
     saved = writeReceived(folders, safeFileName(a.filename, a.index, a.content_type), data.chunks, config.receivedHook);
     if (!saved) return { ...entry, failed: `${MAX_NAME_TRIES} files with this name already exist in received/` };
@@ -1357,6 +1373,8 @@ async function saveAttachment(client, config, folders, uid, a, call) {
     return { ...entry, failed: err.message };
   }
   call.saved += data.length;
+  call.usage.files++;
+  call.usage.bytes += data.length;
   const mark = await markFromInternet(join(folders.received, saved), config.markOptions);
   return {
     ...entry,

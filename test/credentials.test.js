@@ -345,6 +345,26 @@ describe('IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)'
     }
   });
 
+  it('a blank SMTP_HOST, SMTP_PASSWORD or IMAP_PASSWORD is unset; a password is otherwise used as written', () => {
+    const env = { IMAP_HOST: 'imap.example.com', IMAP_USER: 'u', IMAP_PASSWORD: 'lit', ALLOW_SEND: 'true' };
+    // A blank SMTP_HOST is IMAP_HOST: no problem, and SMTP uses the IMAP password.
+    const blankHost = loadConfig({ ...env, SMTP_HOST: '  ' });
+    assert.deepEqual(validateConfig(blankHost), []);
+    assert.deepEqual([blankHost.smtp.host, blankHost.smtp.pass], ['imap.example.com', 'lit']);
+    assert.equal(loadConfig({ ...env, SMTP_HOST: ' smtp.example.com ' }).smtp.host, 'smtp.example.com', 'trimmed');
+    // A blank SMTP_PASSWORD is no SMTP password: another SMTP host still needs one.
+    const other = { ...env, SMTP_HOST: 'smtp.example.com' };
+    const blankPass = loadConfig({ ...other, SMTP_PASSWORD: ' ' });
+    assert.equal(blankPass.smtp.pass, undefined);
+    assert.match(validateConfig(blankPass).join('\n'), /^SMTP_HOST "smtp\.example\.com" is not IMAP_HOST/);
+    assert.deepEqual(validateConfig(loadConfig({ ...other, SMTP_PASSWORD: ' ', SMTP_PASSWORD_CREDENTIAL: 'mail' })), [], 'not a conflict');
+    // A password with spaces around it is kept as written.
+    assert.equal(loadConfig({ ...other, SMTP_PASSWORD: ' p w ' }).smtp.pass, ' p w ');
+    assert.equal(loadConfig({ ...env, IMAP_PASSWORD: ' p ' }).imap.pass, ' p ');
+    // A blank IMAP_PASSWORD is missing.
+    assert.deepEqual(validateConfig(loadConfig({ ...env, IMAP_PASSWORD: ' \t' })), ['Missing required environment variables: IMAP_PASSWORD (or IMAP_PASSWORD_CREDENTIAL)']);
+  });
+
   it('a failed read is an error starting with the variable that named it', async () => {
     const read = async (name) => {
       throw new Error(`Could not read the credential "${name}"`);

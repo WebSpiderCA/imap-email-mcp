@@ -4812,6 +4812,11 @@ describe('2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
       assert.equal(safeFileName(undefined, 2, 'application/pdf'), 'attachment-2.pdf', 'a safe type keeps its extension');
       for (const n of ['a.exe', 'A.LNK', 'x.pdf.js', 'm.docm', 'l.library-ms', 's.url', 'h.hta', 'p.ps1']) assert.equal(riskyName(n), true, n);
       for (const n of ['a.pdf', 'exe', 'notes.txt', 'x.exe.pdf', 'archive.tar.gz']) assert.equal(riskyName(n), false, n);
+      // The 97-2003 Office formats hold macros as .docm does; the macro-free 2007 formats don't.
+      for (const n of ['old.doc', 'old.XLS', 'old.ppt', 't.dot', 't.xlt', 't.pot', 's.pps']) assert.equal(riskyName(n), true, n);
+      for (const n of ['new.docx', 'new.xlsx', 'new.pptx']) assert.equal(riskyName(n), false, n);
+      assert.equal(safeFileName(undefined, 4, 'application/vnd.ms-excel'), 'attachment-4', 'no .xls from Content-Type');
+      assert.equal(safeFileName(undefined, 4, 'application/msword'), 'attachment-4', 'no .doc from Content-Type');
       if (process.platform === 'win32') {
         // Mark-of-the-Web: the Internet zone, so SmartScreen and Office's Protected View and macro block apply.
         for (const name of ['attachment-0', 'invoice.pdf.exe', 'report.pdf']) {
@@ -4888,6 +4893,34 @@ describe('2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
     const { validateConfig } = await import('../server.js');
     assert.equal(loadConfig(envFor(1)).maxReceivedBytes, 1073741824, 'default 1 GiB');
     assert.deepEqual(validateConfig(loadConfig(envFor(1, { MAX_RECEIVED_BYTES: 'lots' }))), ['MAX_RECEIVED_BYTES must be a positive whole number (got "lots")']);
+  });
+
+  it('a call lists received/ once for its quota, not twice per attachment, and counts its own saves forward', async () => {
+    const require = createRequire(import.meta.url);
+    const fs = require('node:fs');
+    const { mcp, r } = await client({ MAX_RECEIVED_BYTES: '25' });
+    const original = fs.readdirSync;
+    let listed = 0;
+    fs.readdirSync = (path, ...rest) => {
+      if (String(path).endsWith('received')) listed++;
+      return original(path, ...rest);
+    };
+    syncBuiltinESMExports();
+    let res;
+    try {
+      res = await call(mcp, 'download_attachment', { uid: 2 });
+    } finally {
+      fs.readdirSync = original;
+      syncBuiltinESMExports();
+      await mcp.close();
+    }
+    assert.deepEqual(res.map((x) => x.saved_as ?? x.refused), [
+      'received/q1.bin',
+      'received/q2.bin',
+      'received/ holds 20 bytes and this is 10; the most it holds is 25 bytes (MAX_RECEIVED_BYTES): remove files from received/ first',
+    ]);
+    assert.deepEqual(readdirSync(join(r.dir, 'received')).sort(), ['q1.bin', 'q2.bin']);
+    assert.equal(listed, 1, 'received/ listed once for three attachments');
   });
 
   it('a file swapped at its name after the create and before the write: nothing is written through the handle (FS3)', async () => {
