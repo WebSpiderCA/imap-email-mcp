@@ -10,7 +10,7 @@
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createServer, loadConfig, validateConfig, VERSION } from './server.js';
+import { createServer, loadConfig, prepareAttachments, validateConfig, VERSION } from './server.js';
 import { resolvePasswords } from './credentials.js';
 
 async function main() {
@@ -26,6 +26,12 @@ async function main() {
     await resolvePasswords(config);
   } catch (err) {
     console.error(err.message);
+    process.exit(1);
+  }
+  // ATTACHMENT_DIR's outbox/ and received/ are created last, so a startup that fails before this creates nothing (B12, CO12).
+  const late = prepareAttachments(config);
+  if (late.length) {
+    for (const p of late) console.error(p);
     process.exit(1);
   }
 

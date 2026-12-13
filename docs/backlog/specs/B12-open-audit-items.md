@@ -58,7 +58,40 @@ was unpinned).
 
 ## Step 0 (the spec against the code)
 
-To be filled in by the build stage.
+Checked against `backlog-v2.2` at d66d5b2 (2026-12-13).
+
+- **CO6.** As described: `replyContext` fetched `BODY.PEEK[]<0.2097153>` and `RFC822.SIZE` and set `textCut` from either.
+  Built as specified: one fetch of the envelope, References and `BODYSTRUCTURE`, then `BODY.PEEK[<part>]<0.2097153>` of
+  `messageParts`' body text part (text/plain, else text/html). The part's bytes are decoded by mailparser: they are parsed
+  as a one-part message whose headers are made only of checked values (text/plain or text/html, a charset matching the
+  existing `CHARSET` token rule, a known transfer encoding, `format=flowed`/`delsp=yes`, which `messageParts` now records
+  on the text slot as `flowed`). Two consequences, both within the goal: an HTML-only multipart message now quotes the
+  HTML's text (mailparser gives a multipart message without text/plain no `text`, so the quote was empty); and only the
+  first text part is quoted, where mailparser joined further body parts (a list footer, CO1) into the text. A message
+  with a structure but no body text part quotes nothing (as mailparser's empty text did). No structure: today's read of
+  the source, unchanged.
+- **CO5.** imapflow 2.12.2 has no SORT command. `UID SORT` is sent with `client.exec` and the criteria from imapflow's own
+  `searchCompiler` (package export `imapflow/lib/search-compiler.js`), `CHARSET UTF-8` dropped and `UTF-8` given as
+  SORT's charset; a refused SORT (NO/BAD with the connection still usable) falls back to the dates. One-folder listings
+  keep UID order (the spec names only `all_folders`). "The existing scan budget" exists only with `has_attachment`, and
+  `folders_not_scanned` only there today, so the budget applies only then: every match's INTERNALDATE is fetched and
+  counted (the scan may go past `limit`), and a folder with more matches than the budget has left is listed in
+  `folders_not_scanned` (`scan_limit_reached: true`). Without `has_attachment` there is no budget, so fetching every
+  match's date in a large folder (Gmail has no SORT) would be unbounded; instead only the dates that can matter are
+  fetched: the `limit` highest UIDs' dates give the oldest of them, D, and a second SEARCH with the same criteria and
+  `SINCE` two days before D finds every message that can be among the `limit` newest (exact: those `limit` messages all
+  arrived on or after D). A folder with `limit` matches or fewer needs no date fetch at all. Dates are fetched 1,000
+  UIDs at a time as packed UID sets.
+- **CO12.** `validateConfig` now only checks: ATTACHMENT_DIR as before, and `outbox/` or `received/` where they already
+  exist (link, file, outside ATTACHMENT_DIR), so those errors still come before the credential read. A new export,
+  `prepareAttachments(config)` (problems as a list, like `validateConfig`), creates them; `index.js` calls it after
+  `resolvePasswords`. `createServer` is unchanged: a server built without `prepareAttachments` (the tests) still creates
+  the folders on the first tool call that needs them. README's embedding note names the new step.
+- **Startup banner nit:** `index.js`'s message lists `send`, `permanent delete` and `attachments` exactly when
+  `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` are in effect, and otherwise says send and permanent delete
+  are disabled. None found.
+- **B3 N4.** As described. "Other addresses" means any address in the original's To or Cc that isn't one of
+  `ownAddresses`; the advice is added to both wordings (every Reply-To/From address is yours, or there is none).
 
 ## Docs
 
