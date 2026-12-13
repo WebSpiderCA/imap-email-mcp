@@ -1,9 +1,10 @@
 # Changelog
 
 What changed in each release of this fork, newest first. Each version is tagged (`v2.1.1`, …) on `main`.
-Links point into the [README](README.md).
+Links point into the [README](README.md). Up to 2.1.1 these notes were the README's "What changed" sections; the
+`v2.1.1` tag still has them there.
 
-## 2.1.1 (2026-12-12)
+## [2.1.1](https://github.com/drmadcow/imap-email-mcp/tree/v2.1.1) (2026-12-12, PR [#16](https://github.com/drmadcow/imap-email-mcp/pull/16))
 
 Fixes from a security audit and code review of 2.1.0. **Breaking:**
 
@@ -25,7 +26,7 @@ Also:
 - Saving and attaching re-check the file at its real path against the open file, so a folder swapped for a junction and back can't redirect a write or an attachment; tool errors no longer show absolute paths; `list_attachments` leaves out outbox files that can never be attached.
 - `save-password.ps1` warns when a piped password holds a `?` (PowerShell 5.1 pipes non-ASCII as `?`). The README leads with the credential store instead of a password on the command line.
 
-## 2.1.0 (2026-12-12)
+## [2.1.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.1.0) (2026-12-12, PR [#15](https://github.com/drmadcow/imap-email-mcp/pull/15))
 
 - CI on GitHub Actions runs the tests and `npm audit --omit=dev` on every push and pull request; Dependabot proposes dependency and action updates monthly.
 - New: `send_draft` (with `ALLOW_SEND`) sends a saved draft exactly as written, then removes it from Drafts: draft, review, then send. Only `Date` changes; `Bcc` goes in the envelope, not the headers; drafts over 25 MiB (26,214,400 bytes) are refused.
@@ -45,12 +46,12 @@ Also:
 - `get_email`, `get_draft` and `update_draft` refuse a message over 50 MiB, fetching at most that much of it; a reply's quote reads at most the first 2 MiB of the original (marked `[quoted text truncated]` when there is more). `unseen_only` must be `true` or `false`.
 - Smaller fixes from the backlog's reviews: a failed STARTTLS certificate check names `IMAP_TLS_REJECT_UNAUTHORIZED` / `SMTP_TLS_REJECT_UNAUTHORIZED`; an attachment's result gives `attached_as` (its real name) when it was named by a case variant or a short name; `update_draft` keeps an image only for a `cid:` link in `src=`, `href=` or CSS `url()` (inside comments too, since Outlook shows what its conditional comments hold); `save-password.ps1` prints UTF-8; a moved `ATTACHMENT_DIR` gets advice naming it; `send_email` and `send_draft` results' `accepted` and `rejected` are documented.
 
-## 2.0.1 (2026-12-12)
+## [2.0.1](https://github.com/drmadcow/imap-email-mcp/tree/v2.0.1) (2026-12-12, PR [#12](https://github.com/drmadcow/imap-email-mcp/pull/12))
 
 - **Security:** `body`, `html`, `subject`, `to`, `cc` and `bcc` must be text. Before, an object such as `{ "path": "..." }` passed as `body` made nodemailer read that local file into the draft or the sent email, so a prompt injection could leak any file the server can read. nodemailer's file and URL access is now also turned off for every message the server builds or sends.
 - `search_emails` refuses a `subject`, `from`, `to` or `body` given as anything but text (an object, array, number or boolean), instead of ignoring it and listing every message; a null or blank one is still ignored. (In 2.0.1 `unseen_only` and `limit` were still read loosely; since 2.1.0 `unseen_only` must be `true` or `false`.)
 
-## 2.0.0 (2026-12-11)
+## [2.0.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.0.0) (2026-12-11, PR [#1](https://github.com/drmadcow/imap-email-mcp/pull/1))
 
 The first release of this fork, a rewrite of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp) 1.0.
 

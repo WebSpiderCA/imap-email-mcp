@@ -223,7 +223,7 @@ Bridge's certificate is self-signed. Trusting it with `NODE_EXTRA_CA_CERTS` (set
 |------|-------------|
 | `list_folders` | List folders with their special use (Drafts, Sent, Trash...) |
 | `list_emails` | Most recently received emails in a folder; `unseen_only`, `since_date` and `before_date` combine. Each has `seen`, `flagged`, `has_attachments` and a `preview` (up to 160 characters of its text; `previews: false` leaves it out) |
-| `get_email` | Read one email (text, optional HTML, attachments with an `index`, embedded images marked `embedded: true`); long bodies are read in windows (`max_chars`, `offset`, and `html_offset` for the HTML); an email over 50 MiB is refused (its attachments can still be saved with `download_attachment`); does not mark it read |
+| `get_email` | Read one email (text, optional HTML, attachments with an `index` and the `content_type` the message declares, embedded images marked `embedded: true`); long bodies are read in windows (`max_chars`, `offset`, and `html_offset` for the HTML); an email over 50 MiB is refused (its attachments can still be saved with `download_attachment`); does not mark it read |
 | `search_emails` | Search by subject, from, to, body, `text` (anywhere), dates, unread, `flagged`, `has_attachment`; `all_folders: true` searches every folder except Trash and Junk. Results as in `list_emails` |
 | `list_drafts` | List drafts, with the same fields as `list_emails` |
 | `get_draft` | Read one draft, with its HTML; attachments as in `get_email` |
@@ -401,5 +401,6 @@ MIT License - see [LICENSE](LICENSE) for details.
 ## Links
 
 - [This fork](https://github.com/drmadcow/imap-email-mcp)
+- [Changelog](CHANGELOG.md)
 - [Original project](https://github.com/jdickey1/imap-email-mcp)
 - [MCP Protocol](https://modelcontextprotocol.io/)
