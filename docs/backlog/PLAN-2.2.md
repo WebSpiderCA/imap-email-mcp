@@ -16,7 +16,7 @@ order).
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
-| **B12** | The four open 2.1 items: CO6 (quote marked cut off when it wasn't), CO5 (`all_folders` newest by date), CO12 (folders created before the password check), B3 N4 (the "no one to reply to" error suggests `reply_all`) | S | [B12](specs/B12-open-audit-items.md) | To do |
+| **B12** | The four open 2.1 items: CO6 (quote marked cut off when it wasn't), CO5 (`all_folders` newest by date), CO12 (folders created before the password check), B3 N4 (the "no one to reply to" error suggests `reply_all`) | S | [B12](specs/B12-open-audit-items.md) | PR #18 |
 | **B13** | Bulk `delete_email`: `uids` (up to 200) moves them to Trash; permanent delete stays one at a time | S | [B13](specs/B13-bulk-delete.md) | To do |
 | **B14** | Forwarding: `forward_uid` on `create_draft` and `send_email`, with the original's attachments | M | [B14](specs/B14-forward.md) | To do |
 | **B15** | `get_thread`: every message of a conversation, oldest first | M | [B15](specs/B15-get-thread.md) | To do |
