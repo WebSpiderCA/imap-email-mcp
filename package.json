@@ -58,6 +58,7 @@
     "credentials.js",
     "save-password.ps1",
     "save-password.sh",
-    ".env.example"
+    ".env.example",
+    "CHANGELOG.md"
   ]
 }
