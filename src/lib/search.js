@@ -10,6 +10,7 @@
 import { EXPANDED_RANGE_LIMIT, isValidSequenceValue, packMessageRange } from 'imapflow/lib/tools.js';
 import { searchCompiler } from 'imapflow/lib/search-compiler.js';
 import { compactList } from './compact.js';
+import { ownSearchAddresses } from './compose.js';
 import { formatAddresses, hasFlag, isoDate } from './format.js';
 import { hasCap, searchUids } from './imapClient.js';
 import { copyShape, messageIdOf } from './messageIds.js';
@@ -78,8 +79,25 @@ export function hidingRules(config, { includeIgnored = false, hideAutomated } = 
 /**
  * `query` without the messages the rules hide: NOT (OR ...), in imapflow's form, which nests the ORs two by two itself.
  * It is part of the server's search, so limit, total_matches, new_only and has_attachment's scan see only what is shown.
+ * A query that already has a NOT (unanswered's own addresses, B25) keeps it as one more operand of the same OR: NOT (A
+ * OR B) is NOT A and NOT B.
  */
-const shownOnly = (query, rules) => (rules.length ? { ...query, not: { or: rules.flatMap((r) => r.any) } } : query);
+const shownOnly = (query, rules) => {
+  if (!rules.length) return query;
+  const hide = rules.flatMap((r) => r.any);
+  return { ...query, not: { or: query.not ? [query.not, ...hide] : hide } };
+};
+
+/**
+ * `query` with unanswered: true (B25, D33) for one account: UNANSWERED, UNDRAFT and, when the account has any own
+ * address a SEARCH FROM can take (ownSearchAddresses), NOT (OR FROM ...) of them, so the server leaves out the
+ * account's own mail. Part of the search, as the hiding rules are: limit, the counts and paging see only these.
+ */
+export function unansweredQuery(query, config) {
+  const { all, ...criteria } = query;
+  const own = ownSearchAddresses(config);
+  return { ...criteria, answered: false, draft: false, ...(own.length ? { not: { or: own.map((from) => ({ from })) } } : {}) };
+}
 
 /**
  * How many of `query`'s matches each rule hides, by its count key: one UID-only SEARCH per rule for the matches it

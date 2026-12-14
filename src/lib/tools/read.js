@@ -19,6 +19,7 @@ import {
   MAX_SEARCH_FOLDERS,
   SCAN_BATCH,
   searchAllFolders,
+  unansweredQuery,
 } from '../search.js';
 import {
   MAX_LINK_IDS,
@@ -79,8 +80,19 @@ const HIDING_HINT =
   `duplicate_message_id, only when some message has it) and preview (up to ${COMPACT_PREVIEW_CHARS} characters, ` +
   '"…" when cut; not with previews: false); tabs and line breaks in a field are spaces.';
 
-/** list_emails' and search_emails' include_ignored, hide_automated and format (B24). */
+/** list_emails' and search_emails' word on unanswered (B25, D33). */
+const UNANSWERED_HINT =
+  ' unanswered: true lists only mail nobody has answered: no \\Answered flag, not a draft, and not from your own ' +
+  'addresses (EMAIL_FROM\'s address, and SMTP_USER and IMAP_USER when they are addresses, matched as the server\'s ' +
+  'SEARCH FROM matches, a substring), left out in the server\'s search before limit, so the counts see only those. A reply sent from another ' +
+  'client that doesn\'t set \\Answered, or mail answered before the flag was kept, still shows as unanswered.';
+
+/** list_emails' and search_emails' unanswered, include_ignored, hide_automated and format (B24, B25). */
 const LISTING_PROPS = {
+  unanswered: {
+    type: 'boolean',
+    description: 'Only mail nobody has answered: no \\Answered flag, not a draft, not from your own addresses (default false)',
+  },
   include_ignored: { type: 'boolean', description: "Also list mail from the account's IGNORE_SENDERS (default false)" },
   hide_automated: {
     type: 'boolean',
@@ -110,6 +122,12 @@ function listingOptions(args) {
   };
 }
 
+/**
+ * The query one account searches (B25): with unanswered, its own addresses are that account's (unansweredQuery), so a
+ * call across accounts leaves out each account's own mail.
+ */
+const accountQuery = (query, unanswered) => (config) => (unanswered ? unansweredQuery(query, config) : query);
+
 export function readTools(config) {
   return [
     {
@@ -122,7 +140,7 @@ export function readTools(config) {
       name: 'list_emails',
       description: 'List the most recently received emails in a folder. Filters combine.' +
         ' Newest first by arrival (server UID order), not by the Date header.' + LISTED +
-        (config.stateDir ? NEW_ONLY_HINT : '') + HIDING_HINT + UNTRUSTED,
+        (config.stateDir ? NEW_ONLY_HINT : '') + UNANSWERED_HINT + HIDING_HINT + UNTRUSTED,
       inputSchema: {
         type: 'object',
         properties: {
@@ -191,6 +209,7 @@ export function readTools(config) {
         'checked as far as the cap goes, and is listed in folders_by_uid: older mail in it may be missing, and older ' +
         'mail moved into it may stand in for newer. Without has_attachment, a folder whose dates are too many to fetch ' +
         'is listed there too.' +
+        UNANSWERED_HINT +
         HIDING_HINT +
         UNTRUSTED,
       inputSchema: {
@@ -364,13 +383,16 @@ export const accountReads = {
     if (!Object.keys(query).length) query.all = true;
     const previews = optionalBool(args, 'previews') !== false;
     const { format, ...hiding } = listingOptions(args);
-    if (newOnly) return { limit, read: (config) => listNew(config, folder, query, limit, { previews, mark, hiding, format }) };
+    const forAccount = accountQuery(query, optionalBool(args, 'unanswered') === true);
+    if (newOnly) {
+      return { limit, read: (config) => listNew(config, folder, forAccount(config), limit, { previews, mark, hiding, format }) };
+    }
     return {
       limit,
       read: (config) =>
         withImap(config, async (client) => ({
           folder,
-          ...(await listMessages(client, folder, query, limit, { previews, rules: hidingRules(config, hiding), format })),
+          ...(await listMessages(client, folder, forAccount(config), limit, { previews, rules: hidingRules(config, hiding), format })),
         })),
     };
   },
@@ -397,9 +419,11 @@ export const accountReads = {
     const hasAttachment = optionalBool(args, 'has_attachment');
     const previews = optionalBool(args, 'previews') !== false;
     const { format, ...hiding } = listingOptions(args);
+    const forAccount = accountQuery(query, optionalBool(args, 'unanswered') === true);
     return {
       limit,
       read: (config) => {
+        const q = forAccount(config);
         // Each account's own has_attachment budget, as a call for it alone would have.
         const scan =
           hasAttachment === undefined
@@ -409,8 +433,8 @@ export const accountReads = {
         const rules = hidingRules(config, hiding);
         return withImap(config, (client) =>
           allFolders
-            ? searchAllFolders(client, config, query, limit, { previews, scan, rules, format })
-            : listMessages(client, folder, query, limit, { previews, scan, rules, format }).then((res) => ({ folder, ...res }))
+            ? searchAllFolders(client, config, q, limit, { previews, scan, rules, format })
+            : listMessages(client, folder, q, limit, { previews, scan, rules, format }).then((res) => ({ folder, ...res }))
         );
       },
     };

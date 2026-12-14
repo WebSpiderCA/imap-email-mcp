@@ -112,9 +112,11 @@ const MAX_REFERENCES = 20;
 /**
  * Threading data for a reply to `uid` in `folder`, the original's recipients (structured, from the envelope) and,
  * with `quote`, its plain text (quotedText). The folder is opened read-only, so nothing marks the original read.
+ * `target` is the original as send_email flags it \Answered after the send (B25): its folder, UID and the folder's
+ * UIDVALIDITY as read now, so a renumbered folder never has another message flagged.
  */
 export async function replyContext(client, folder, uid, { quote }) {
-  await client.mailboxOpen(folder, { readOnly: true });
+  const box = await client.mailboxOpen(folder, { readOnly: true });
   const query = { uid: true, envelope: true, headers: ['references'], ...(quote ? { bodyStructure: true } : {}) };
   const msg = await client.fetchOne(String(uid), query, { uid: true });
   if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}" to reply to`);
@@ -141,6 +143,7 @@ export async function replyContext(client, folder, uid, { quote }) {
     date: env.date instanceof Date && !Number.isNaN(env.date.getTime()) ? env.date : undefined,
     text: quoted?.text,
     textCut: Boolean(quoted?.cut),
+    target: { folder, uid, uidValidity: box?.uidValidity },
   };
 }
 
@@ -168,7 +171,7 @@ export function forwardOptions(args) {
   }
   if (!given) return null;
   // reply_to_folder too: a forward would otherwise ignore it silently (R2.2, CO9)
-  for (const key of ['reply_to_uid', 'reply_to_folder', 'reply_all', 'quote_original']) {
+  for (const key of ['reply_to_uid', 'reply_to_folder', 'reply_all', 'quote_original', 'reply_to_latest']) {
     if (optionalString(args, key) !== undefined) {
       throw new InputError(`forward_uid can't be used with ${key}: a forward starts a new conversation (give one or the other)`);
     }
@@ -333,6 +336,16 @@ export function ownAddresses(config) {
 }
 
 /**
+ * The owner's own addresses that a SEARCH FROM may take (B25's unanswered): ownAddresses' entries with an @. A login
+ * that isn't an address ("jsmith") is left out: SEARCH FROM matches a substring, so it would hide every sender whose
+ * From holds it.
+ */
+export const ownSearchAddresses = (config) => [...ownAddresses(config)].filter((a) => a.includes('@'));
+
+/** Whether a fetched message is from one of the owner's addresses (ownAddresses), by its envelope's From. */
+export const fromOwner = (msg, own) => (msg.envelope?.from || []).some((a) => a.address && own.has(String(a.address).trim().toLowerCase()));
+
+/**
  * A reply's To and Cc. To: the original's Reply-To (or From), plus its To with replyAll; Cc: its Cc with replyAll.
  * The owner's addresses are dropped and an address appears once (To wins). An explicit to or cc replaces its computed
  * field; an explicit to's addresses are also left out of a computed Cc. When only Cc is left, its first address
@@ -487,17 +500,17 @@ export const htmlHasSignature = (html, signature, stored) => {
 /** Whether reply_to_uid is given: null counts as not given, as for every other optional argument (2.1.1, CO10). */
 export const replyGiven = (args) => args.reply_to_uid !== undefined && args.reply_to_uid !== null;
 
-/** reply_all and quote_original: booleans, and only with reply_to_uid. */
+/** reply_all, quote_original and reply_to_latest (B25): booleans, and only with reply_to_uid. */
 export function replyOptions(args) {
   const out = {};
-  for (const key of ['reply_all', 'quote_original']) {
+  for (const key of ['reply_all', 'quote_original', 'reply_to_latest']) {
     const v = optionalString(args, key);
     if (v === undefined) continue;
     if (typeof v !== 'boolean') throw new InputError(`${key} must be true or false`);
     if (!replyGiven(args)) throw new InputError(`${key} is used only with reply_to_uid`);
     out[key] = v;
   }
-  return { replyAll: out.reply_all === true, quote: out.quote_original !== false };
+  return { replyAll: out.reply_all === true, quote: out.quote_original !== false, latest: out.reply_to_latest !== false };
 }
 
 /**
@@ -527,9 +540,10 @@ function fwdSubject(subject) {
  * A header value of the original as the forwarded block writes it (R2.2, CS3): every control character (C0 and C1, CR
  * and LF among them), line and paragraph separator (U+2028, U+2029) and bidi control (U+061C, U+200E, U+200F,
  * U+202A-U+202E, U+2066-U+2069) made a space, so no client shows a line break or reordered text that the sender wrote
- * as part of a header line. Other format characters (the zero-width joiner in an emoji) are kept.
+ * as part of a header line. Other format characters (the zero-width joiner in an emoji) are kept. B25's refusal
+ * quotes the newer message's From and Subject through it too.
  */
-const blockLine = (value) =>
+export const blockLine = (value) =>
   value === undefined || value === null
     ? ''
     : String(value).replace(/[\p{Cc}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/gu, ' ');
