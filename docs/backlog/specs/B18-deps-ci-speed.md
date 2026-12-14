@@ -9,8 +9,70 @@ minutes a job to near Windows's 1–2 (D40). One PR, branch `b18-deps-ci-speed` 
 
 ## Step 0
 
-(The build fills this in: `npm outdated` and the Actions' latest releases on the day; each changelog read; the
-before and after CI times; what the experiment showed.)
+Checked 2026-12-14 against `backlog-v2.3` (dce3bff).
+
+**Dependencies.** `npm outdated`: imapflow 2.12.2 → 2.12.4, mailparser 3.15.4 → 3.15.5, nodemailer 10.6.6 → 10.6.7,
+smtp-server 3.21.11 → 3.21.12 (dev), all within the major version; `@modelcontextprotocol/sdk` 1.32.2 and
+`hoodiecrow-imap` 3.3.1 are at their latest. No major bump. Changelogs read (each package's `CHANGELOG.md` and the
+upstream fix commits):
+
+- imapflow 2.12.3: a selected session hears of a new message (untagged EXISTS) before a repeated UID FETCH; touches
+  `download()` only in timing. 2.12.4 (e8a587a): three quadratic regular expressions replaced by linear scans, in
+  `download()`/`downloadMany()`'s Content-Transfer-Encoding comment strip, the AUTH=LOGIN prompt and
+  `formatMessageResponse`'s `.fields` cut. Same results for any input; `server.js` uses `download()` for attachments
+  (`server.js:1401`). Nothing in the search compiler or `normalizePath`.
+- nodemailer 10.6.7 (37a4601, GHSA-2rr7-3r8j-j22f, GHSA-7j7x-qp4q-rwj3): `addressparser` names no mailbox in an entry
+  holding a second `@` after the mailbox (e.g. `user@evil.com<U+00A0>@company.com`), and reads CFWS around a
+  local-part dot as obs-local-part. `server.js` uses `addressparser` on `EMAIL_FROM` and the reply-all `to`/`cc`
+  lists (`server.js:3246`, `3272`, `3295`, `3772`): such an entry now drops out instead of naming the first mailbox,
+  which is the safer reading. The other two fixes are in `fetch` (cookies) and the types. No change to header
+  folding or MailComposer.
+- mailparser 3.15.5 and smtp-server 3.21.12: "update dependencies" only (mailparser now takes nodemailer 10.6.7 and
+  linkify-it 6.1.1).
+- `npm audit --omit=dev`: 0. The full `npm audit` still lists 3 moderate in dev only, all in `hoodiecrow-imap`'s own
+  nested nodemailer and smtp-server (old copies it pins); its only "fix" is `--force` to hoodiecrow-imap 2.1.0, a
+  downgrade, so it stays. Unchanged by this item.
+- **Actions:** `actions/checkout` v7.0.1 (latest release, 2026-07-20) and `actions/setup-node` v7.2.0 (latest,
+  2026-12-02) are already the pins; both tags are lightweight and resolve to the pinned commits (3d3c42e…, 8fccf15…).
+  No change to the pins.
+
+**Where the sockets are (correcting this spec's design).** The tests do not run the server in a child process:
+`connectMcp` (`test/server.test.js:254`) creates the server in the test process and links it to the client with
+`InMemoryTransport`. imapflow, nodemailer and the mocks all open their sockets in the test file's process. The only
+spawned `index.js` processes (`test/server.test.js:4382`, `4401`, `7368`) check startup messages and exit codes and open
+no IMAP or SMTP connection. So the preload is needed only in the test processes, by `--import` in `npm test`; no
+`NODE_OPTIONS` or `execArgv` for the spawned server. `node --test` passes `--import` on to each test file's process
+(checked: the file's `process.execArgv` is `["--import","./test/support/nodelay.js"]`).
+
+**The module** (`test/support/nodelay.js`): client sockets through the `net.client.socket` diagnostics channel
+(published at creation; Node keeps the setting and applies it on connect), server sockets by setting a server's
+`noDelay` (`net.createServer`'s option) as it starts listening, so each accepted socket has it before `connection` is
+emitted. The `net.server.socket` channel was tried first: on Node 22 it is published after `connection`, too late for
+a greeting written in the handler. A scratch test showed both ends `noDelay` with the preload and neither without.
+
+**CI, before and after** (run 49237585762 at 83bbb16, dependencies only; run 49239234471 at 3bd2e37, with the module;
+job time from the API's start and end; `npm test`'s `duration_ms`):
+
+| Job | Before: job / tests | After: job / tests |
+|---|---|---|
+| ubuntu, Node 22 | 617 s / 608 s | 57 s / 45 s |
+| ubuntu, Node 24 | 603 s / 594 s | 44 s / 35 s |
+| ubuntu, Node 26 | 613 s / 602 s | 45 s / 34 s |
+| windows, Node 22 | 89 s / 57 s | 77 s / 50 s |
+| windows, Node 24 | 77 s / 47 s | 76 s / 47 s |
+| windows, Node 26 | 76 s / 43 s | 80 s / 46 s |
+
+Five slowest tests on Linux (Node 22) before: "refuses a path, a hidden or device name…" 22.0 s, "a 102-message chain
+from its root…" 21.2 s, "1,200 replies to the start message…" 10.3 s, "the header path: a root with 1,001 replies…"
+9.4 s, "searches at most 100 folders…" 8.4 s. After: "1,200 replies…" 5.3 s, "the header path…" 4.3 s, "600 replies
+with new subjects…" 2.6 s, "index.js names a switch…" 1.1 s, "the Proton match (D17)…" 1.0 s. On Windows the five
+slowest are the same before and after (the credential-store and `index.js` startup tests, "1,200 replies…", "the
+header path…"), within a second.
+
+**Decision:** Linux fell from about 10 minutes a job to under a minute, now faster than Windows, so Nagle's algorithm
+with delayed ACK on loopback was the cause. The module stays and `timeout-minutes` goes back to 10. Windows is
+unchanged, as expected (its loopback does not delay ACKs that way). The server's own sockets are untouched (D40);
+whether real users see a delay over a real network stays a separate question.
 
 ## Dependencies (D39)
 
