@@ -100,3 +100,14 @@ tokens (3,245,056 cache reads), $0.0366. Verdict: no blocking issues; 2 low, 4 i
 | 4 (info) The cap's wording names only the outbox files | Fixed: README and `include_attachments` say "the original's attachments and the files from outbox/" |
 | 5 (info) Forwarded filenames lose only control characters | By design (Step 0): the name is the sender's, encoded by MailComposer, never a path; `safeFileName` applies only to a name saved to disk |
 | 6 (info) `update_draft` with a new body drops the forwarded block | By design ("as for any draft"); now in the README, and the update_draft test checks it |
+
+### B14 review (PR #20), step 3: fix check 1
+
+omp checked 3b6133f: 2026-12-13 18:41:54 to 18:44:48 (3 min), 31 turns, 36,473 input, 23,980 output (19,435
+reasoning) and 1,293,312 cache-read tokens, $0.0144. Its gate run: 402 tests, 400 pass, 2 skipped (POSIX-only), 0 fail;
+`npm audit --omit=dev` 0; `node --check` clean. Verdict: findings 1-4 fixed, 5 and 6 by design (6 documented and
+tested); no new bugs. Confirmed: no defect, no failing gate.
+
+#### Leftover nits (fix check 1)
+
+- N1 `docs/backlog/specs/B14-forward.md:18`: the Subject bullet still says "unless the user gives `subject`"; add that a blank subject counts as not given.
