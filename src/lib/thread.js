@@ -8,9 +8,9 @@
 // imapflow's UID-set packing (package export ./lib/*.js), for get_thread's fetches
 import { packMessageRange } from 'imapflow/lib/tools.js';
 import { InputError } from './errors.js';
-import { formatAddresses, hasFlag, isoDate } from './format.js';
+import { hasFlag } from './format.js';
 import { hasCap, resolveSpecialFolder, searchUids } from './imapClient.js';
-import { extractMessageIds, firstId } from './messageIds.js';
+import { copyShape, extractMessageIds, firstId, messageIdOf } from './messageIds.js';
 import { fetchPreviews } from './messageParts.js';
 import { arrival, LIST_FETCH, SCAN_BATCH, summarize } from './search.js';
 
@@ -128,9 +128,6 @@ async function threadByGmailId(client, allMail, threadId, failed) {
   }
   return msgs.size ? { msgs, incomplete } : null;
 }
-
-/** A fetched message's Message-ID, trimmed, or '' without one. */
-const messageIdOf = (msg) => (msg.envelope?.messageId ? String(msg.envelope.messageId).trim() : '');
 
 /**
  * The start message's IDs to search for, at most MAX_THREAD_IDS: its own Message-ID, its In-Reply-To and the thread's
@@ -360,16 +357,15 @@ export async function readThread(client, config, folder, uid, { previews }) {
   const all = [];
   for (const [order, [f, msgs]] of [...found].entries()) for (const msg of msgs.values()) all.push({ folder: f, order, msg });
   all.sort((a, b) => arrival(a.msg) - arrival(b.msg) || a.order - b.order || a.msg.uid - b.msg.uid);
-  const shape = (m) => JSON.stringify([formatAddresses(m.envelope?.from) ?? '', m.envelope?.subject ?? '', isoDate(m.envelope?.date) ?? '']);
   const groups = new Map();
   const candidates = [];
   for (const c of all) {
     const id = messageIdOf(c.msg);
     const group = id ? groups.get(id) : undefined;
     if (!group) {
-      if (id) groups.set(id, { shape: shape(c.msg), listed: [c] });
+      if (id) groups.set(id, { shape: copyShape(c.msg), listed: [c] });
       candidates.push(c);
-    } else if (shape(c.msg) !== group.shape) {
+    } else if (copyShape(c.msg) !== group.shape) {
       for (const listed of group.listed) listed.duplicate = true;
       c.duplicate = true;
       if (c.folder === folder && c.msg.uid === uid) {

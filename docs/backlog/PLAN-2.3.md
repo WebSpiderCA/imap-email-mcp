@@ -20,7 +20,7 @@ the tag `v2.3.0` and the email.
 |---|---|---|---|---|
 | **B18** | Dependencies to their latest within the major version, Actions pins (D39); the Linux CI speed experiment (D40) | S | [B18](specs/B18-deps-ci-speed.md) | PR #27 |
 | **B19** | The `src/` layout: `src/index.js`, `src/lib/*.js` by responsibility, `scripts/`, tests split the same way; no behaviour change (D27) | L | [B19](specs/B19-src-layout.md) | PR #28 |
-| **B20** | `search_emails` `all_folders`: the first-arriving copy of a Message-ID is listed, as `get_thread` does since 2.2 (the 2.2 audit's SE1, deferred) | S | B20 | To do |
+| **B20** | `search_emails` `all_folders`: the first-arriving copy of a Message-ID is listed, as `get_thread` does since 2.2 (the 2.2 audit's SE1, deferred) | S | [B20](specs/B20-all-folders-first-copy.md) | PR #29 |
 | **B21** | Several accounts: an accounts file or numbered variables, the single-account settings as account `default`, per-account safety settings, an `account` argument on every tool (D34) | L | B21 | To do |
 | **B22** | Read tools across accounts: `account: "all"` or a list; results grouped by account, a failed account listed as failed (D34 4) | M | B22 | To do |
 | **B23** | New mail since the last check: a stored UIDVALIDITY and last UID per account and folder (D33) | M | B23 | To do |
@@ -63,7 +63,8 @@ function's body is byte-for-byte the one it moved from (a script can show it), s
 ### B20: `all_folders` first copy (2.2 audit SE1, deferred)
 
 `search_emails` with `all_folders` lists each Message-ID once, from the copy that arrived first (INTERNALDATE, then
-folder order, then UID), as `get_thread` does since 2.2.0, and flags a differing copy `duplicate_message_id: true`.
+folder order, then UID), as `get_thread` does since 2.2.0, and flags a differing copy `duplicate_message_id: true`
+(Step 0: the differing copy is listed too, and every listed copy of that ID is flagged).
 The merge reads only each folder's `limit` newest, so the spec says what "first" means when the earliest copy isn't
 among them (the default: first among the copies read, documented as such).
 

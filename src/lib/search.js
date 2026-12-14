@@ -11,6 +11,7 @@ import { EXPANDED_RANGE_LIMIT, isValidSequenceValue, packMessageRange } from 'im
 import { searchCompiler } from 'imapflow/lib/search-compiler.js';
 import { formatAddresses, hasFlag, isoDate } from './format.js';
 import { hasCap, searchUids } from './imapClient.js';
+import { copyShape, messageIdOf } from './messageIds.js';
 import { fetchPreviews, hasAttachments, messageParts } from './messageParts.js';
 
 /**
@@ -278,12 +279,14 @@ async function searchableFolders(client, config) {
  * search_emails with all_folders: each folder's newest `limit` matches by arrival date (folderMatches with byDate;
  * opened read-only), merged newest first by internal date (then folder order, then UID), `limit` of them returned
  * with their folder. A message that is in more
- * than one folder (Gmail's labels and All Mail) is shown once, from the first folder in that order, by Message-ID.
+ * than one folder (Gmail's labels and All Mail) is shown once per From/Subject/Date, by Message-ID, from the copy that
+ * arrived first among those read (B20); a copy that differs in From, Subject or Date is listed too, and each listed
+ * copy of that ID carries duplicate_message_id.
  * A folder that can't be opened or searched is listed in folders_failed, never shown as "no matches"; a lost
  * connection still fails the call. Previews are fetched only for the messages returned. total_matches adds up each
  * folder's matches, so a message in several folders counts once in each; duplicates_skipped counts the copies left out
- * of the list. With has_attachment the scan budget is spent folder by folder in that order (on a server without SORT
- * each folder's dates count against it too); the folders it never reached are listed in folders_not_scanned, not
+ * of the messages listed. With has_attachment the scan budget is spent folder by folder in that order (on a server
+ * without SORT each folder's dates count against it too); the folders it never reached are listed in folders_not_scanned, not
  * folders_searched. A folder whose dates couldn't all be fetched (more matches than the budget has left, D25, or, without
  * has_attachment, more dates than DATE_FETCH_LIMIT) gives its newest by UID, as in 2.1, and is listed in folders_by_uid
  * as well as folders_searched.
@@ -319,20 +322,38 @@ export async function searchAllFolders(client, config, query, limit, { previews 
     total += found.total;
     for (const msg of found.msgs) candidates.push({ folder, order, msg });
   }
-  candidates.sort((a, b) => arrival(b.msg) - arrival(a.msg) || a.order - b.order || b.msg.uid - a.msg.uid);
-  const seenIds = new Set();
-  const chosen = [];
-  let duplicates = 0;
+  // One entry per Message-ID, from the copy that arrived first (then folder order, then UID), as get_thread does
+  // (R2.2, SE1; B20): a stranger who reuses an ID learns it only once the real message exists, so a later copy never
+  // stands in for the owner's. A copy with a listed copy's From, Subject and Date (copyShape: Gmail's labels) is left
+  // out and counted; one that differs matched the search too, so it is listed, as is any later copy of the same shape
+  // once, and every listed copy of that ID is flagged. "First" is among the copies read: each folder gave only its
+  // `limit` newest matches.
+  candidates.sort((a, b) => arrival(a.msg) - arrival(b.msg) || a.order - b.order || a.msg.uid - b.msg.uid);
+  const groups = new Map();
+  const kept = [];
   for (const c of candidates) {
-    if (chosen.length >= limit) break;
-    const id = c.msg.envelope?.messageId ? String(c.msg.envelope.messageId).trim() : '';
-    if (id && seenIds.has(id)) {
-      duplicates++;
-      continue;
+    const id = messageIdOf(c.msg);
+    if (id) {
+      if (!groups.has(id)) groups.set(id, new Map());
+      const shapes = groups.get(id);
+      const shape = copyShape(c.msg);
+      const same = shapes.get(shape);
+      if (same) {
+        same.copies++;
+        continue;
+      }
+      shapes.set(shape, c);
+      // The second shape flags both; each later one only itself (the earlier ones are flagged already)
+      if (shapes.size === 2) for (const listed of shapes.values()) listed.duplicate = true;
+      else if (shapes.size > 2) c.duplicate = true;
     }
-    if (id) seenIds.add(id);
-    chosen.push(c);
+    c.copies = 0;
+    kept.push(c);
   }
+  kept.sort((a, b) => arrival(b.msg) - arrival(a.msg) || a.order - b.order || b.msg.uid - a.msg.uid);
+  const chosen = kept.slice(0, limit);
+  // The copies left out of the messages listed (those of a message past `limit` are not counted, as before)
+  const duplicates = chosen.reduce((n, c) => n + c.copies, 0);
   const shown = new Map();
   if (previews) {
     for (const folder of new Set(chosen.map((c) => c.folder))) {
@@ -349,8 +370,9 @@ export async function searchAllFolders(client, config, query, limit, { previews 
     ...(byUid.length ? { folders_by_uid: byUid } : {}),
     ...(scan ? scanResult(scan) : { total_matches: total }),
     ...(duplicates ? { duplicates_skipped: duplicates } : {}),
-    messages: chosen.map((c) =>
-      summarize(c.msg, { folder: c.folder, preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? '') : undefined })
-    ),
+    messages: chosen.map((c) => ({
+      ...summarize(c.msg, { folder: c.folder, preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? '') : undefined }),
+      ...(c.duplicate ? { duplicate_message_id: true } : {}),
+    })),
   };
 }

@@ -16,6 +16,10 @@ tag up to `v2.1.1` still has them there.
 
 Also:
 
+- **`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first** (among the copies read), as
+  `get_thread` does since 2.2.0, so a later message reusing the ID of one you sent no longer stands in for yours; a
+  copy that differs in From, Subject or Date is listed as well, each listed copy carrying `duplicate_message_id: true`
+  (see [Listing and search](README.md#available-tools)).
 - Dependencies updated within their major versions: imapflow 2.12.4 (three regular expressions with a
   quadratic worst case replaced by linear scans: a part's Content-Transfer-Encoding, the AUTH=LOGIN prompt and a
   FETCH response's header-field names), nodemailer 10.6.7 (an address with a second `@` after the mailbox names
