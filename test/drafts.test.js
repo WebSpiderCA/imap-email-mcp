@@ -1347,7 +1347,7 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
     assert.equal(res.error, "Error: forward_uid can't be used with reply_to_folder: a forward starts a new conversation (give one or the other)");
     assert.equal((await drafts()).length, before);
     const tool = (await mcp.listTools()).tools.find((t) => t.name === 'create_draft');
-    assert.match(tool.inputSchema.properties.forward_uid.description, /not with reply_to_uid, reply_to_folder, reply_all or quote_original/);
+    assert.match(tool.inputSchema.properties.forward_uid.description, /not with reply_to_uid, reply_to_folder, reply_all, quote_original or reply_to_latest/);
   });
 
   it('a forwarded draft\'s signature is looked for above the forwarded block, never in the original\'s text (CS7)', async () => {

@@ -168,10 +168,10 @@ const subjectSearchText = (normalized) => [...normalized].slice(0, MAX_SUBJECT_S
  * searches repeat while kept messages bring new IDs, bounded by MAX_THREAD_IDS, MAX_THREAD_SCAN and MAX_THREAD_SEARCHES.
  * `found` maps each folder to its kept messages (UID to message), the start message already in it; `searched` gets
  * each folder once a search in it has run. A folder that can't be opened or searched by ID goes to `failed` and is
- * left out after. Returns whether links were left unfollowed (a cap was reached).
+ * left out after. `first` is startIds(start), when the caller already has it. Returns whether links were left
+ * unfollowed (a cap was reached).
  */
-async function threadByHeaders(client, folders, start, found, failed, searched) {
-  const first = startIds(start);
+async function threadByHeaders(client, folders, start, found, failed, searched, first = startIds(start)) {
   let incomplete = first.dropped;
   const keptIds = new Set();
   const searchedIds = new Set();
@@ -351,8 +351,9 @@ async function findThread(client, config, folder, uid) {
     for (const f of [folder, sent, 'INBOX']) if (f && !folders.some((x) => key(x) === key(f))) folders.push(f);
     found = new Map(folders.map((f) => [f, new Map()]));
     found.get(folder).set(start.uid, start);
-    unlinked = !startIds(start).ids.length;
-    incomplete = await threadByHeaders(client, folders, start, found, failed, searched);
+    const first = startIds(start);
+    unlinked = !first.ids.length;
+    incomplete = await threadByHeaders(client, folders, start, found, failed, searched, first);
   }
   const all = [];
   for (const [order, [f, msgs]] of [...found].entries()) for (const msg of msgs.values()) all.push({ folder: f, order, msg });
@@ -434,7 +435,7 @@ export async function newerInThread(client, config, folder, uid) {
   } catch (err) {
     return { status: `not checked: the conversation could not be read (${err?.message || String(err)})` };
   }
-  if (found.unlinked) return { status: 'not checked: the message has no Message-ID, In-Reply-To or References to find its conversation by' };
+  if (found.unlinked) return { status: 'not checked: the message has no usable Message-ID, In-Reply-To or References to find its conversation by' };
   if (found.incomplete) {
     return { status: 'not checked: the conversation reached a bound get_thread follows (links_not_followed), so a newer message may be missing' };
   }

@@ -114,7 +114,8 @@ export function sendTools(config) {
         'anything is sent. Its attachments are sent as saved in the draft; no file is read. A draft that is a reply ' +
         '(it has In-Reply-To) has its original flagged \\Answered once sent, looked up by that Message-ID in INBOX only: ' +
         'answered: "set", or why not ("not found in INBOX", "more than one message in INBOX has that Message-ID", ' +
-        '"failed: <why>"), never an error; no answered without In-Reply-To.' +
+        '"not set: <why>" for an ID that can\'t be searched for or too many matches to check, "failed: <why>"), ' +
+        'never an error; no answered without In-Reply-To.' +
         SEND_RESULT_HINT +
         partialHint('the message was sent but its Sent copy failed (sent_copy) or the draft is still in Drafts (draft)'),
       inputSchema: {

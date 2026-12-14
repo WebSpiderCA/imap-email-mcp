@@ -40,16 +40,23 @@ export async function markAnswered(client, target) {
   }
 }
 
-/** The most matches of a draft's In-Reply-To whose envelopes are read; more is "more than one". */
-const MAX_ANSWERED_MATCHES = 20;
+/**
+ * The most matches of a draft's In-Reply-To whose envelopes are read (SEARCH HEADER matches a substring, so a
+ * malformed Message-ID that contains the ID matches too); more is "not set: ... too many to check".
+ */
+export const MAX_ANSWERED_MATCHES = 500;
+
+/** How many of those matches' envelopes are read at a time, until two exact ones are found. */
+const ANSWERED_BATCH = 100;
 
 /**
  * B25: set \Answered on the message a sent draft replies to, found by the draft's In-Reply-To in INBOX only (`parsed`,
  * the draft's headers as mailparser reads them). Undefined when the draft has no In-Reply-To (not a reply: nothing is
  * done). Its first ID must pass get_thread's THREAD_ID before it reaches a SEARCH; then UID SEARCH HEADER Message-ID
- * in INBOX, opened read-write, and of what it finds (a substring match) only the messages whose Message-ID is exactly
- * that ID count. Exactly one: UID STORE +FLAGS (\Answered) on it ('set', or 'failed: <why>'); none or more than one:
- * nothing is flagged and the result says why. Never throws: the mail has already gone out.
+ * in INBOX, opened read-write, and of what it finds (a substring match, at most MAX_ANSWERED_MATCHES, read
+ * ANSWERED_BATCH at a time) only the messages whose Message-ID is exactly that ID count. Exactly one: UID STORE +FLAGS
+ * (\Answered) on it ('set', or 'failed: <why>'); none, more than one or too many matches to check: nothing is flagged
+ * and the result says why. Never throws: the mail has already gone out.
  */
 export async function markAnsweredById(client, parsed) {
   if (!parsed.headers?.has('in-reply-to')) return undefined;
@@ -57,12 +64,15 @@ export async function markAnsweredById(client, parsed) {
   if (!id || !THREAD_ID.test(id)) return 'not set: the draft\'s In-Reply-To is not a Message-ID that can be searched for';
   try {
     await client.mailboxOpen('INBOX');
-    const uids = await searchUids(client, { header: { 'message-id': id } }, 'INBOX');
-    const rows =
-      uids.length && uids.length <= MAX_ANSWERED_MATCHES
-        ? await client.fetchAll(packMessageRange(uids.sort((a, b) => a - b)), { uid: true, envelope: true }, { uid: true })
-        : [];
-    const exact = uids.length > MAX_ANSWERED_MATCHES ? uids : rows.filter((row) => messageIdOf(row) === id).map((row) => row.uid);
+    const uids = (await searchUids(client, { header: { 'message-id': id } }, 'INBOX')).sort((a, b) => a - b);
+    if (uids.length > MAX_ANSWERED_MATCHES) {
+      return `not set: more than ${MAX_ANSWERED_MATCHES} messages in INBOX have a Message-ID containing that ID, too many to check`;
+    }
+    const exact = [];
+    for (let i = 0; i < uids.length && exact.length < 2; i += ANSWERED_BATCH) {
+      const rows = await client.fetchAll(packMessageRange(uids.slice(i, i + ANSWERED_BATCH)), { uid: true, envelope: true }, { uid: true });
+      for (const row of rows) if (messageIdOf(row) === id) exact.push(row.uid);
+    }
     if (!exact.length) return 'not found in INBOX';
     if (exact.length > 1) return 'more than one message in INBOX has that Message-ID';
     const uid = parseUid(exact[0]);

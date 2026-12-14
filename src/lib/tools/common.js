@@ -147,7 +147,7 @@ export const forwardProps = {
       `${MAX_QUOTE_CHARS.toLocaleString('en-US')} characters); with html, or when the original has HTML, also as escaped ` +
       "HTML: the original's HTML is never copied. The subject defaults to \"Fwd: <original subject>\" (also for a blank " +
       "subject). The original's Message-ID, when it is exactly one ID, goes in X-Forwarded-Message-Id. to is required " +
-      '(a forward is never addressed from the original); not with reply_to_uid, reply_to_folder, reply_all or quote_original. The ' +
+      '(a forward is never addressed from the original); not with reply_to_uid, reply_to_folder, reply_all, quote_original or reply_to_latest. The ' +
       "original's attachments come along (see include_attachments). An original over " +
       `${MAX_READ_MIB} is refused. The original is not marked read.`
   ),

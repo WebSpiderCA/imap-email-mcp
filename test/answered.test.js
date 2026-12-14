@@ -32,7 +32,8 @@ function message(i, from, { headers = '', flags = [] } = {}) {
 /**
  * INBOX by UID: 1 shown; 2 answered; 3 and 4 the owner's (EMAIL_FROM, in another case); 5 a draft; 6 from an address
  * that holds the IMAP login "testuser" (not an address, so never searched as FROM); 7 ignored by IGNORE_SENDERS; 8
- * read; 9 automated; 10 from SMTP_USER. Archive: 101 shown, 102 answered, 103 the owner's.
+ * read; 9 automated; 10 from SMTP_USER; 11 ignored and 12 automated, both answered. Archive: 101 shown, 102 answered,
+ * 103 the owner's.
  */
 function unansweredStorage() {
   return {
@@ -48,6 +49,8 @@ function unansweredStorage() {
         message(8, 'Dave <dave@example.com>', { flags: ['\\Seen'] }),
         message(9, 'Erin <erin@list.example>', { headers: 'List-Unsubscribe: <mailto:u@list.example>\r\n' }),
         message(10, 'alias@example.com'),
+        message(11, 'noreply@shop.example', { flags: ['\\Answered'] }),
+        message(12, 'Erin <erin@list.example>', { headers: 'List-Unsubscribe: <mailto:u@list.example>\r\n', flags: ['\\Answered'] }),
       ],
     },
     '': {
@@ -78,7 +81,7 @@ describe('unanswered: true (B25)', () => {
   });
 
   it('hides answered mail, drafts and the account\'s own mail, in the server\'s search', async () => {
-    assert.equal((await call(mcp, 'list_emails', { limit: 50 })).total_matches, 10);
+    assert.equal((await call(mcp, 'list_emails', { limit: 50 })).total_matches, 12);
     searches.length = 0;
     const res = await call(mcp, 'list_emails', { unanswered: true, limit: 50, previews: false });
     assert.deepEqual(uids(res), [9, 8, 7, 6, 1]);
@@ -108,6 +111,9 @@ describe('unanswered: true (B25)', () => {
     const both = await call(ignoring, 'search_emails', { unanswered: true, hide_automated: true });
     assert.deepEqual(uids(both), [8, 6, 1]);
     assert.deepEqual([both.ignored_hidden, both.automated_hidden, both.total_matches], [1, 1, 3]);
+    // The hidden counts keep the unanswered criteria: without them, the answered 11 and 12 count too.
+    const all = await call(ignoring, 'search_emails', { hide_automated: true });
+    assert.deepEqual([all.ignored_hidden, all.automated_hidden], [2, 2]);
     const compact = await call(ignoring, 'list_emails', { unanswered: true, include_ignored: true, format: 'compact' });
     assert.deepEqual(compact.lines.map((l) => Number(l.split('\t')[0])), [9, 8, 7, 6, 1]);
   });
@@ -318,6 +324,46 @@ for (const layout of Object.keys(LAYOUTS)) {
       assert.deepEqual(await flagsOf(port, 'INBOX'), before);
     });
 
+    /** A server whose INBOX also holds `extra` (raw messages), and the send_draft result of a reply to <orig@example.com>. */
+    const replyAmong = async (extra) => {
+      const storage = L.storage();
+      storage.INBOX.messages.push(...extra.map((raw) => ({ raw, internaldate: new Date(Date.UTC(2026, 10, 2)) })));
+      const server = hoodiecrow({ storage, plugins: L.plugins });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const p = server.address().port;
+      const mail = await startSmtp();
+      const client = await connectMcp(envFor(p, sendEnv(mail)));
+      try {
+        const before = await flagsOf(p, 'INBOX');
+        await appendRaw(p, L.drafts, 'From: me@example.com\r\nTo: a@example.com\r\nSubject: re orig\r\nIn-Reply-To: <orig@example.com>\r\n\r\nx');
+        const uid = (await call(client, 'list_drafts')).messages.find((m) => m.subject === 're orig').uid;
+        const res = await call(client, 'send_draft', { uid });
+        assert.equal(res.sent, true, res.error);
+        return { res, before, now: await flagsOf(p, 'INBOX') };
+      } finally {
+        await client.close();
+        await close(mail.server);
+        await close(server);
+      }
+    };
+    const withId = (id, n) => `From: x${n}@example.com\r\nSubject: m ${n}\r\nMessage-ID: ${id}\r\n\r\nx`;
+
+    it('finds the one exact Message-ID among more than 100 messages whose Message-ID only contains it', async () => {
+      const junk = Array.from({ length: 120 }, (_, n) => withId(`<orig@example.com><j${n}@example.com>`, n));
+      const { res, before, now } = await replyAmong([...junk, withId('<orig@example.com>', 'exact')]);
+      assert.equal(res.answered, 'set');
+      const exact = Math.max(...Object.keys(now).map(Number)); // the exact one is INBOX's last message
+      assert.deepEqual(now[exact], ['\\Answered']);
+      assert.deepEqual({ ...now, [exact]: before[exact] }, before, 'no other message changed');
+    });
+
+    it('flags nothing past 500 matches, "too many to check"', async () => {
+      const junk = Array.from({ length: 501 }, (_, n) => withId(`<orig@example.com><j${n}@example.com>`, n));
+      const { res, before, now } = await replyAmong([withId('<orig@example.com>', 'exact'), ...junk]);
+      assert.match(res.answered, /^not set: more than 500 messages in INBOX have a Message-ID containing that ID, too many to check$/);
+      assert.deepEqual(now, before);
+    });
+
     it('does nothing for a draft without In-Reply-To', async () => {
       const before = await flagsOf(port, 'INBOX');
       assert.equal((await sendDraft('not a reply', '')).answered, undefined);
@@ -346,7 +392,7 @@ for (const layout of Object.keys(LAYOUTS)) {
     before(async () => {
       const storage = L.storage();
       // INBOX: 1 r-a; 2 r-c, after the owner's r-b; 3 f-a, answered by the owner's f-b; 4 w-a and 5 w-b, whose References
-      // pass get_thread's bound; 6 no Message-ID.
+      // pass get_thread's bound; 6 no Message-ID; 7 only a Message-ID a search can't take.
       storage.INBOX = {
         messages: [
           msg('r-a', 'Alice <alice@example.com>', 'plan', 1),
@@ -355,6 +401,7 @@ for (const layout of Object.keys(LAYOUTS)) {
           msg('w-a', 'Alice <alice@example.com>', 'wide', 6),
           msg('w-b', 'Bob <bob@example.com>', 'Re: wide', 7, `In-Reply-To: <w-a@example.com>\r\nReferences: <w-a@example.com>\r\n ${wide}\r\n`),
           { raw: `From: Alice <alice@example.com>\r\nTo: me@example.com\r\nSubject: no id\r\n\r\nno ids\r\n`, internaldate: day(8) },
+          msg('q"uote', 'Alice <alice@example.com>', 'odd id', 9),
         ],
       };
       const sent = [
@@ -408,13 +455,68 @@ for (const layout of Object.keys(LAYOUTS)) {
         assert.match(capped.reply_to_latest, /^not checked: the conversation reached a bound get_thread follows/);
         const bare = await call(mcp, tool, { reply_to_uid: 6, body: 'x' });
         assert.ok(!bare.error, bare.error);
-        assert.match(bare.reply_to_latest, /^not checked: the message has no Message-ID/);
+        assert.match(bare.reply_to_latest, /^not checked: the message has no usable Message-ID, In-Reply-To or References/);
+        // Its only ID has a quote, which get_thread's searches don't take: it has an ID, but none usable.
+        const unusable = await call(mcp, tool, { reply_to_uid: 7, body: 'x' });
+        assert.ok(!unusable.error, unusable.error);
+        assert.match(unusable.reply_to_latest, /^not checked: the message has no usable Message-ID/);
       });
     }
 
-    it('reply_to_latest is a boolean, only with reply_to_uid', async () => {
+    it('reply_to_latest is a boolean, only with reply_to_uid, and not with forward_uid', async () => {
       assert.match((await call(mcp, 'create_draft', { reply_to_uid: 2, reply_to_latest: 'no' })).error, /reply_to_latest must be true or false/);
       assert.match((await call(mcp, 'create_draft', { to: 'a@example.com', subject: 's', reply_to_latest: false })).error, /reply_to_latest is used only with reply_to_uid/);
+      for (const tool of ['create_draft', 'send_email']) {
+        const res = await call(mcp, tool, { forward_uid: 1, to: 'a@example.com', reply_to_latest: false });
+        assert.equal(res.error, "Error: forward_uid can't be used with reply_to_latest: a forward starts a new conversation (give one or the other)");
+      }
     });
   });
 }
+
+describe('gmail layout with X-GM-EXT-1: the reply check by X-GM-THRID in All Mail (B25)', () => {
+  let imap;
+  let smtp;
+  let mcp;
+  const day = (d) => new Date(Date.UTC(2026, 8, d, 12));
+  /** Thread 900: Alice's a (INBOX 1), the owner's b (Sent), Bob's c (INBOX 2). Carol's x (INBOX 3) links to a by its headers but is thread 901. */
+  const msg = (id, from, thread, d, extra = '') => ({
+    raw: `From: ${from}\r\nTo: me@example.com\r\nSubject: ${extra ? 'Re: ' : ''}plan\r\nMessage-ID: <${id}@example.com>\r\nDate: ${day(d).toUTCString()}\r\n${extra}\r\ntext of ${id}\r\n`,
+    internaldate: day(d),
+    'X-GM-THRID': thread,
+  });
+  const a = msg('g-a', 'Alice <alice@example.com>', '900', 1);
+  const b = { ...msg('g-b', 'Me <me@example.com>', '900', 2, 'In-Reply-To: <g-a@example.com>\r\n'), flags: ['\\Seen'] };
+  const c = msg('g-c', 'Bob <bob@example.com>', '900', 3, 'In-Reply-To: <g-b@example.com>\r\n');
+  const x = msg('g-x', 'Carol <carol@example.com>', '901', 4, 'In-Reply-To: <g-a@example.com>\r\n');
+  before(async () => {
+    const storage = LAYOUTS.gmail.storage();
+    storage.INBOX = { messages: [a, c, x].map((m) => ({ ...m })) };
+    const gmail = storage[''].folders['[Gmail]'].folders;
+    gmail['Sent Mail'].messages = [{ ...b }];
+    gmail['All Mail'] = { 'special-use': '\\All', messages: [a, b, c, x].map((m) => ({ ...m })) };
+    imap = hoodiecrow({ storage, plugins: [...LAYOUTS.gmail.plugins, 'X-GM-EXT-1'] });
+    await new Promise((resolve) => imap.listen(0, '127.0.0.1', resolve));
+    smtp = await startSmtp();
+    mcp = await connectMcp(envFor(imap.address().port, sendEnv(smtp)));
+  });
+  after(async () => {
+    await mcp?.close();
+    if (smtp) await close(smtp.server);
+    if (imap) await close(imap);
+  });
+
+  for (const tool of ['send_email', 'create_draft']) {
+    it(`${tool}: refuses a reply to a, naming c from All Mail (not x, which only its headers link)`, async () => {
+      const res = await call(mcp, tool, { reply_to_uid: 1, body: 'late' });
+      assert.match(res.error, /^Error: UID 1 in "INBOX" is not the latest message in its conversation: a newer one from someone else is UID 3 in "\[Gmail\]\/All Mail"/);
+      assert.match(res.error, /from "Bob <bob@example\.com>"/);
+    });
+
+    it(`${tool}: c is the newest of its Gmail thread, so its reply is checked (x is another thread)`, async () => {
+      const res = await call(mcp, tool, { reply_to_uid: 2, body: 'ok' });
+      assert.ok(!res.error, res.error);
+      assert.equal(res.reply_to_latest, 'checked');
+    });
+  }
+});

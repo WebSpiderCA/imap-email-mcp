@@ -171,7 +171,7 @@ export function forwardOptions(args) {
   }
   if (!given) return null;
   // reply_to_folder too: a forward would otherwise ignore it silently (R2.2, CO9)
-  for (const key of ['reply_to_uid', 'reply_to_folder', 'reply_all', 'quote_original']) {
+  for (const key of ['reply_to_uid', 'reply_to_folder', 'reply_all', 'quote_original', 'reply_to_latest']) {
     if (optionalString(args, key) !== undefined) {
       throw new InputError(`forward_uid can't be used with ${key}: a forward starts a new conversation (give one or the other)`);
     }
