@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Saves the mail password for imap-email-mcp in the macOS Keychain or the Linux Secret Service keyring, or removes it.
 #
-#   ./save-password.sh <credential-name>            save (asks for the password; it is never an argument)
-#   ./save-password.sh <credential-name> --remove   delete it
+#   ./scripts/save-password.sh <credential-name>            save (asks for the password; it is never an argument)
+#   ./scripts/save-password.sh <credential-name> --remove   delete it
 #
 # Then set IMAP_PASSWORD_CREDENTIAL=<credential-name> (or SMTP_PASSWORD_CREDENTIAL) instead of IMAP_PASSWORD.
 # macOS: a generic password item, service <credential-name>, account imap-email-mcp; `security` asks for the

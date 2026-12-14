@@ -3,15 +3,17 @@
 /**
  * IMAP Email MCP Server: stdio entry point.
  *
- * Tools and handlers live in server.js. Configuration comes from environment variables;
+ * The tools and handlers are in lib/ (lib/server.js assembles them). Configuration comes from environment variables;
  * see README.md and .env.example.
  *
  * @license MIT
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createServer, loadConfig, prepareAttachments, toolDefinitions, toolSelection, validateConfig, VERSION } from './server.js';
-import { resolvePasswords } from './credentials.js';
+import { loadConfig, prepareAttachments, toolSelection, validateConfig } from './lib/config.js';
+import { VERSION } from './lib/constants.js';
+import { resolvePasswords } from './lib/credentials.js';
+import { createServer, toolDefinitions } from './lib/server.js';
 
 async function main() {
   const config = loadConfig();

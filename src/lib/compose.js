@@ -1,0 +1,650 @@
+/**
+ * IMAP Email MCP Server: composing a message: MailComposer (buildRaw), replies and their quote, forwards and their
+ * attachments, the signature.
+ *
+ * @license MIT
+ */
+
+import { simpleParser } from 'mailparser';
+import MailComposer from 'nodemailer/lib/mail-composer';
+import addressparser from 'nodemailer/lib/addressparser';
+import { fetchAttachment, leastSize, MAX_SAVES, MIME_TYPE, riskyName, safeFileName } from './attachments.js';
+import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from './constants.js';
+import { EncodingMismatch, InputError } from './errors.js';
+import { codePointCut, dateValue, formatAddresses } from './format.js';
+import { MAX_READ_BYTES, MAX_READ_MIB } from './message.js';
+import { extractMessageIds, firstId, replyableId } from './messageIds.js';
+import { CHARSET, messageParts, notAttachment, PART_NUMBER } from './messageParts.js';
+import { readSignature } from './signatureFile.js';
+import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from './validation.js';
+
+/**
+ * A message's raw size checked against MAX_SEND_BYTES when it carries files from outbox/ (base64 makes them about a
+ * third larger), so a draft is never saved that send_draft would refuse and no oversized message is sent. Without
+ * files from outbox/ it isn't checked: update_draft's kept parts (also with attachments: [], keeping an image the HTML
+ * shows) are the stored draft's own, so the new draft is never bigger than the stored one plus the new text. A
+ * forward that carries the original's attachments (`forwarded`: how many) is checked too, and then the error names
+ * include_attachments: false (B14, D21).
+ */
+export function checkMessageSize(raw, files, forwarded = 0) {
+  if ((files?.length || forwarded) && raw.length > MAX_SEND_BYTES) {
+    throw new InputError(
+      `With its attachments the message is ${raw.length} bytes (base64 makes a file about a third larger); the most is ` +
+        `${MAX_SEND_BYTES} bytes (${MAX_SEND_MIB}).` +
+        (forwarded ? " The original's attachments count: give include_attachments: false to forward it without them." : '') +
+        ' Nothing was saved or sent.'
+    );
+  }
+}
+
+export async function buildRaw(mail, { keepBcc }) {
+  const node = new MailComposer({ ...mail, ...NO_CONTENT_ACCESS }).compile();
+  node.keepBcc = keepBcc;
+  return node.build();
+}
+
+/** The most characters (Unicode code points) of the original's text a reply quotes, or a forward carries (B14). */
+export const MAX_QUOTE_CHARS = 50000;
+
+/**
+ * The most bytes of the original's text part a reply's quote reads (2 MiB), or of its whole source when the server
+ * gives no body structure. A longer text part's (or source's) quote ends with the truncation marker.
+ */
+const MAX_QUOTE_SOURCE_BYTES = 2 * 1024 * 1024;
+
+/** The transfer encodings a quoted part may name; another is left out, so its bytes are read as they are. */
+const TRANSFER_ENCODINGS = new Set(['7bit', '8bit', 'binary', 'base64', 'quoted-printable']);
+
+/**
+ * A body part's text as mailparser gives a message's text: `bytes` (the part as stored, or only its start) parsed as a
+ * message of that one part, so the transfer encoding, the charset, format=flowed and, for HTML, the conversion to text
+ * are mailparser's. The part's headers are made only of checked values (text/plain or text/html, a charset that is a
+ * bare token, a known transfer encoding): no other text from the server reaches them.
+ */
+async function partText(bytes, body) {
+  const params = [];
+  if (body.charset && CHARSET.test(String(body.charset))) params.push(`charset="${body.charset}"`);
+  if (body.type === 'text/plain' && body.flowed) params.push('format=flowed', ...(body.flowed === 'delsp' ? ['delsp=yes'] : []));
+  const type = body.type === 'text/html' ? 'text/html' : 'text/plain';
+  const encoding = TRANSFER_ENCODINGS.has(body.encoding) ? `Content-Transfer-Encoding: ${body.encoding}\r\n` : '';
+  const head = Buffer.from(`Content-Type: ${type}${params.map((p) => `; ${p}`).join('')}\r\n${encoding}\r\n`, 'latin1');
+  return (await simpleParser(Buffer.concat([head, bytes]))).text || '';
+}
+
+/**
+ * The text a reply quotes and whether it was cut (B12, CO6): the body text part (get_email's: the first text/plain
+ * part that isn't an attachment, else the HTML's, by messageParts' rule) fetched on its own as BODY.PEEK[part], at
+ * most MAX_QUOTE_SOURCE_BYTES and one byte more, so attachments never count and the quote is marked cut only when the
+ * text part itself is longer. A message without a body text part quotes nothing. Without a body structure (a server
+ * that gives none), the start of the whole source is read as before: cut when the source is longer.
+ */
+async function quotedText(client, uid, structure) {
+  const parts = structure ? messageParts(structure) : null;
+  const body = parts && (parts.text || parts.html);
+  if (parts && !body) return { text: '', cut: false };
+  if (body && PART_NUMBER.test(body.part)) {
+    const row = await client.fetchOne(String(uid), { uid: true, bodyParts: [{ key: body.part, maxLength: MAX_QUOTE_SOURCE_BYTES + 1 }] }, { uid: true });
+    const buf = row?.bodyParts ? [...row.bodyParts.values()][0] : undefined;
+    if (!buf) return { text: '', cut: false };
+    // Cut when the extra byte came, or when the structure's size says the part is longer than the cap (a server that
+    // gave less than was asked for), as the source's RFC822.SIZE does below.
+    return {
+      text: await partText(buf.subarray(0, MAX_QUOTE_SOURCE_BYTES), body),
+      cut: buf.length > MAX_QUOTE_SOURCE_BYTES || body.size > MAX_QUOTE_SOURCE_BYTES,
+    };
+  }
+  // One byte more than is read, so a longer source is known to be cut even when the server gives no size.
+  const msg = await client.fetchOne(String(uid), { uid: true, size: true, source: { maxLength: MAX_QUOTE_SOURCE_BYTES + 1 } }, { uid: true });
+  if (!msg?.source) return { text: undefined, cut: Boolean(msg?.size > MAX_QUOTE_SOURCE_BYTES) };
+  return {
+    text: (await simpleParser(msg.source.subarray(0, MAX_QUOTE_SOURCE_BYTES))).text || '',
+    // Only the start of a longer source was read (by the server's size, or the extra byte), so its text may be cut short.
+    cut: msg.size > MAX_QUOTE_SOURCE_BYTES || msg.source.length > MAX_QUOTE_SOURCE_BYTES,
+  };
+}
+
+/** Structured addresses from an envelope list: a display name is untrusted text and is never re-parsed as an address. */
+const envelopeAddresses = (list) => (list || []).filter((a) => a.address).map((a) => ({ name: a.name || '', address: a.address }));
+
+/** The most message IDs a reply's References carries: the root and the newest. */
+const MAX_REFERENCES = 20;
+
+/**
+ * Threading data for a reply to `uid` in `folder`, the original's recipients (structured, from the envelope) and,
+ * with `quote`, its plain text (quotedText). The folder is opened read-only, so nothing marks the original read.
+ */
+export async function replyContext(client, folder, uid, { quote }) {
+  await client.mailboxOpen(folder, { readOnly: true });
+  const query = { uid: true, envelope: true, headers: ['references'], ...(quote ? { bodyStructure: true } : {}) };
+  const msg = await client.fetchOne(String(uid), query, { uid: true });
+  if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}" to reply to`);
+  const quoted = quote ? await quotedText(client, uid, msg.bodyStructure) : undefined;
+  const env = msg.envelope || {};
+  // Only IDs of at most 900 bytes (replyableId), so no header line passes RFC 5322's 998 (R2.2, SE4); a longer one is
+  // left out. References keeps the thread's root and the newest 19 (RFC 5322 §3.6.4), so later replies still name the
+  // root (R2.2, SE8).
+  const prior = extractMessageIds(msg.headers ? msg.headers.toString().replace(/^references:/im, '') : '').filter(replyableId);
+  const messageId = firstId(env.messageId);
+  const chain = messageId ? [...prior.filter((id) => id !== messageId), messageId] : prior;
+  const references = chain.length > MAX_REFERENCES ? [chain[0], ...chain.slice(1 - MAX_REFERENCES)] : chain;
+  const from = envelopeAddresses(env.from);
+  return {
+    inReplyTo: messageId || undefined,
+    references: references.length ? references.join(' ') : undefined,
+    subject: env.subject || '',
+    replyTo: env.replyTo?.length ? envelopeAddresses(env.replyTo) : from,
+    hasReplyTo: Boolean(env.replyTo?.length),
+    to: envelopeAddresses(env.to),
+    cc: envelopeAddresses(env.cc),
+    from: from[0],
+    // imapflow keeps an unparsable Date header as a string
+    date: env.date instanceof Date && !Number.isNaN(env.date.getTime()) ? env.date : undefined,
+    text: quoted?.text,
+    textCut: Boolean(quoted?.cut),
+  };
+}
+
+/** A Message-ID a forward names in X-Forwarded-Message-Id: one <id> of printable ASCII (no <>), at most 900 characters. */
+const FORWARDED_ID = /^<[\x21-\x3b\x3d\x3f-\x7e]{1,898}>$/;
+
+/** `value` (a Message-ID header's text) as the one message ID it holds, or undefined when it isn't exactly one. */
+export function oneMessageId(value) {
+  if (typeof value !== 'string') return undefined;
+  const id = value.trim();
+  return FORWARDED_ID.test(id) ? id : undefined;
+}
+
+/**
+ * The forward options (B14): null without forward_uid (absent or null); otherwise { uid, folder, attachments }.
+ * forward_folder and include_attachments are only for a forward; a forward is never a reply (reply_to_uid, reply_all,
+ * quote_original are refused with it) and never addressed from the original, so `to` is required. Checked before
+ * anything is read or the server is reached.
+ */
+export function forwardOptions(args) {
+  const given = args.forward_uid !== undefined && args.forward_uid !== null;
+  const include = optionalBool(args, 'include_attachments');
+  for (const key of ['include_attachments', 'forward_folder']) {
+    if (!given && optionalString(args, key) !== undefined) throw new InputError(`${key} is used only with forward_uid`);
+  }
+  if (!given) return null;
+  // reply_to_folder too: a forward would otherwise ignore it silently (R2.2, CO9)
+  for (const key of ['reply_to_uid', 'reply_to_folder', 'reply_all', 'quote_original']) {
+    if (optionalString(args, key) !== undefined) {
+      throw new InputError(`forward_uid can't be used with ${key}: a forward starts a new conversation (give one or the other)`);
+    }
+  }
+  const uid = parseUid(args.forward_uid, 'forward_uid');
+  const folder = parseFolder(args.forward_folder, 'INBOX', 'forward_folder');
+  const to = textArg(args, 'to');
+  if (to === undefined || to.trim() === '') {
+    throw new InputError("to is required with forward_uid: a forward is never addressed from the original's headers");
+  }
+  return { uid, folder, attachments: include !== false };
+}
+
+/**
+ * The most attachments a forward carries (R2.2, CS1): the 100 download_attachment tries in one call (MAX_SAVES). Each
+ * is its own FETCH and its own entry in the result, so an original with thousands of tiny parts is refused, from its
+ * structure, before anything is fetched.
+ */
+export const MAX_FORWARDED_ATTACHMENTS = MAX_SAVES;
+
+/** The error for a forward whose attachments, with the files from outbox/, would pass the per-message cap (D21). */
+const forwardTooBig = (outbox) =>
+  new InputError(
+    `The original's attachments${outbox ? ' and the files from outbox/' : ''} come to over ${MAX_SEND_BYTES} bytes ` +
+      `(${MAX_SEND_MIB}), the most one message carries. Give include_attachments: false to forward it without them. ` +
+      'Nothing was saved or sent.'
+  );
+
+/**
+ * Whether `buf` can be sent as 8bit (RFC 2045 §2.8): no NUL, every CR followed by LF, no line over 998 bytes. A bare
+ * LF is taken as a line break, as in every body this server builds: buildRaw keeps it (so the saved draft or Sent copy
+ * has it, which IMAP servers take on APPEND), and nodemailer's SMTP stream sends every bare LF as CRLF.
+ */
+function fitsEightBit(buf) {
+  let line = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    if (b === 0) return false;
+    if (b === 13) {
+      if (buf[i + 1] !== 10) return false;
+      i++;
+      line = 0;
+    } else if (b === 10) line = 0;
+    else if (++line > 998) return false;
+  }
+  return true;
+}
+
+/**
+ * The original's attachments a forward carries (D21): the parts messageParts counts as attachments (as
+ * download_attachment saves them: not embedded images, body text parts or signatures), each fetched with BODY.PEEK and
+ * its transfer encoding decoded (fetchAttachment), at most `budget` bytes in all (the cap less the files from outbox/),
+ * so no more than that is ever held. The structure's sizes are checked first, so an original that is clearly too big is
+ * refused before anything is fetched. Each becomes a MailComposer attachment of bytes: the filename the sender gave
+ * (without control characters; none: attachment-<index> as download_attachment names it), the declared type (one
+ * that isn't a bare type/subtype, or a multipart one, is application/octet-stream; a text type keeps its charset),
+ * Content-Disposition: attachment. Nothing in them is interpreted. A part that can't be read safely fails the call.
+ */
+async function forwardedAttachments(client, uid, parts, budget, outbox) {
+  const chosen = parts.attachments.filter((a) => !notAttachment(a));
+  if (chosen.length > MAX_FORWARDED_ATTACHMENTS) {
+    throw new InputError(
+      `UID ${uid} has ${chosen.length} attachments; a forward carries at most ${MAX_FORWARDED_ATTACHMENTS}. Give ` +
+        'include_attachments: false to forward it without them (with ATTACHMENT_DIR set, download_attachment saves the ones you need). ' +
+        'Nothing was saved or sent.'
+    );
+  }
+  if (chosen.reduce((n, a) => n + leastSize(a), 0) > budget) throw forwardTooBig(outbox);
+  const out = [];
+  let total = 0;
+  const cannot = (a, why) =>
+    new InputError(`Attachment ${a.index} of UID ${uid} ${why}; give include_attachments: false to forward it without its attachments. Nothing was saved or sent.`);
+  for (const a of chosen) {
+    if (!PART_NUMBER.test(a.part)) throw cannot(a, `has a part number (${a.part}) that can't be fetched`);
+    let data;
+    try {
+      data = await fetchAttachment(client, uid, a, budget - total);
+    } catch (err) {
+      if (err instanceof EncodingMismatch) throw cannot(a, `can't be forwarded: ${err.message}`);
+      throw err;
+    }
+    if (!data) throw cannot(a, 'came back empty from the server');
+    total += data.length;
+    if (total > budget) throw forwardTooBig(outbox);
+    const type = String(a.content_type || '').toLowerCase();
+    const filename = typeof a.filename === 'string' ? a.filename.replace(/[\p{Cc}]/gu, '') : '';
+    const content = Buffer.concat(data.chunks, data.length);
+    // A message/* part goes out as 7bit or 8bit, the only encodings RFC 2046 allows it; bytes 8bit can't carry (a
+    // part the sender base64-encoded anyway, or an .eml with long lines) go as application/octet-stream, which is
+    // base64, under the same .eml name (R2.2, CS2).
+    const asMessage = type.startsWith('message/') && fitsEightBit(content);
+    out.push({
+      filename: filename || safeFileName(undefined, a.index, type),
+      content,
+      contentType: !MIME_TYPE.test(type) || type.startsWith('multipart/') || (type.startsWith('message/') && !asMessage)
+        ? 'application/octet-stream'
+        : a.charset && type.startsWith('text/') ? `${type}; charset=${a.charset}` : type,
+      contentDisposition: 'attachment',
+    });
+  }
+  return out;
+}
+
+/**
+ * What a forward (B14) takes from the original `uid` in `folder`: its headers for the forwarded block (from the
+ * envelope: structured addresses, never re-parsed), its plain text (quotedText, B12's CO6 reading: the body text part
+ * alone, at most 2 MiB), whether it has HTML, its Message-ID when it is exactly one, and, with `attachments`, its
+ * attachments (forwardedAttachments, within `budget`). The folder is opened read-only and every part is fetched with
+ * BODY.PEEK: nothing is marked read. An original over MAX_READ_BYTES (by the server's size) is refused, as get_email
+ * refuses it; one whose structure the server doesn't give can't have its attachments told apart, so it is forwarded
+ * only with include_attachments: false.
+ */
+export async function forwardContext(client, folder, uid, { attachments, budget, outbox }) {
+  await client.mailboxOpen(folder, { readOnly: true });
+  const msg = await client.fetchOne(String(uid), { uid: true, size: true, envelope: true, bodyStructure: true }, { uid: true });
+  if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}" to forward`);
+  if (typeof msg.size === 'number' && msg.size > MAX_READ_BYTES) {
+    throw new InputError(
+      `UID ${uid} in "${folder}" is ${msg.size} bytes; the most forwarded is ${MAX_READ_BYTES} bytes (${MAX_READ_MIB}), as ` +
+        'for get_email. Its attachments can still be saved one at a time with download_attachment.'
+    );
+  }
+  const parts = msg.bodyStructure ? messageParts(msg.bodyStructure) : null;
+  if (attachments && !parts) {
+    throw new InputError(
+      `The server gave no structure for UID ${uid}, so its attachments can't be told apart; give include_attachments: ` +
+        'false to forward its text only. Nothing was saved or sent.'
+    );
+  }
+  const files = attachments ? await forwardedAttachments(client, uid, parts, budget, outbox) : [];
+  const quoted = await quotedText(client, uid, msg.bodyStructure);
+  const env = msg.envelope || {};
+  return {
+    subject: env.subject || '',
+    from: envelopeAddresses(env.from),
+    to: envelopeAddresses(env.to),
+    cc: envelopeAddresses(env.cc),
+    // imapflow keeps an unparsable Date header as a string
+    date: env.date instanceof Date && !Number.isNaN(env.date.getTime()) ? env.date : typeof env.date === 'string' ? env.date : undefined,
+    messageId: oneMessageId(env.messageId),
+    hasHtml: Boolean(parts?.html),
+    text: quoted.text,
+    textCut: Boolean(quoted.cut),
+    included: attachments,
+    attachments: files,
+  };
+}
+
+/**
+ * The owner's own addresses, lower-case: the address in EMAIL_FROM, SMTP_USER and IMAP_USER. A computed reply never
+ * goes to them. The logins are compared whole: one that isn't an address matches no recipient.
+ */
+export function ownAddresses(config) {
+  const own = new Set();
+  for (const a of addressparser(String(config.from || ''), { flatten: true })) {
+    if (a.address) own.add(a.address.trim().toLowerCase());
+  }
+  for (const login of [config.smtp.user, config.imap.user]) {
+    if (login && String(login).trim()) own.add(String(login).trim().toLowerCase());
+  }
+  return own;
+}
+
+/**
+ * A reply's To and Cc. To: the original's Reply-To (or From), plus its To with replyAll; Cc: its Cc with replyAll.
+ * The owner's addresses are dropped and an address appears once (To wins). An explicit to or cc replaces its computed
+ * field; an explicit to's addresses are also left out of a computed Cc. When only Cc is left, its first address
+ * moves to To. Computed recipients stay address objects.
+ */
+function replyRecipients(config, reply, { replyAll, to, cc }) {
+  const taken = new Set(ownAddresses(config));
+  const take = (list) =>
+    list.filter((a) => {
+      const key = a.address.toLowerCase();
+      if (taken.has(key)) return false;
+      taken.add(key);
+      return true;
+    });
+  if (to !== undefined) {
+    // The caller's own argument, parsed as nodemailer will parse it: never text from the original.
+    for (const a of addressparser(to, { flatten: true })) if (a.address) taken.add(a.address.toLowerCase());
+  }
+  const toList = to === undefined ? take([...reply.replyTo, ...(replyAll ? reply.to : [])]) : to;
+  const ccList = cc === undefined ? (replyAll ? take(reply.cc) : []) : cc;
+  if (Array.isArray(toList) && !toList.length && typeof ccList !== 'string') {
+    if (!Array.isArray(ccList) || !ccList.length) {
+      const fields = replyAll ? 'Reply-To/From, To and Cc' : 'Reply-To/From';
+      const offered = [...reply.replyTo, ...(replyAll ? [...reply.to, ...reply.cc] : [])];
+      // Without reply_all, the original's To or Cc may still have someone else to reply to (B12, B3 N4: D19).
+      const own = ownAddresses(config);
+      const others = !replyAll && [...reply.to, ...reply.cc].some((a) => !own.has(a.address.toLowerCase()));
+      const advice = others ? 'Give to, or give reply_all: true to reply to the original\'s other recipients.' : 'Give to.';
+      throw new InputError(
+        offered.length
+          ? `No one to reply to: every address in the original's ${fields} is your own (EMAIL_FROM, SMTP_USER or IMAP_USER). ${advice}`
+          : `No one to reply to: the original has no address in its ${fields}. ${advice}`
+      );
+    }
+    return { to: ccList.slice(0, 1), cc: ccList.length > 1 ? ccList.slice(1) : undefined };
+  }
+  if (Array.isArray(toList) && !toList.length) {
+    // Only an explicit cc (the caller's own text, parsed as nodemailer parses it): its first address moves to To, as a
+    // computed Cc's does (2.1.1, CO9).
+    const given = addressparser(ccList, { flatten: true }).filter((a) => a.address).map((a) => ({ name: a.name || '', address: a.address }));
+    if (!given.length) throw new InputError('No one to reply to: cc has no address. Give to.');
+    return { to: given.slice(0, 1), cc: given.length > 1 ? given.slice(1) : undefined };
+  }
+  return { to: toList, cc: Array.isArray(ccList) && !ccList.length ? undefined : ccList };
+}
+
+const escapeHtml = (s) =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+/**
+ * The quoted original, as text and (for a reply with HTML) HTML. Untrusted text, copied as data: the original's HTML
+ * is never used, only its plain text, escaped. Null when the original has no text, unless its source was cut
+ * (textCut): then the quote is the attribution and the truncation marker, so the cut is never silent.
+ */
+function quoteOriginal(reply) {
+  let text = (reply.text || '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+  if (!text && reply.textCut !== true) return null;
+  const end = codePointCut(text, MAX_QUOTE_CHARS);
+  if (end !== -1) text = text.slice(0, end);
+  const truncated = end !== -1 || reply.textCut === true;
+  const who = oneLine(reply.from?.name) || reply.from?.address || 'the sender';
+  const attribution = reply.date ? `On ${dateValue(reply.date)}, ${who} wrote:` : `${who} wrote:`;
+  const lines = text ? text.split('\n') : [];
+  const marker = '[quoted text truncated]';
+  return {
+    text: [attribution, ...lines.map((l) => `> ${l}`), ...(truncated ? [`> ${marker}`] : [])].join('\n'),
+    html:
+      `<p>${escapeHtml(attribution)}</p><blockquote>` +
+      [...lines, ...(truncated ? [marker] : [])].map(escapeHtml).join('<br>') +
+      '</blockquote>',
+  };
+}
+
+/** The signature argument: true (the default) appends SIGNATURE_FILE's signature, false leaves it out of this message. */
+export function signatureOption(args) {
+  const v = optionalString(args, 'signature');
+  if (v !== undefined && typeof v !== 'boolean') throw new InputError('signature must be true or false');
+  return v !== false;
+}
+
+/** The signature, or null; a problem with the file stops the compose before anything is saved or sent. */
+export function composeSignature(config) {
+  try {
+    return readSignature(config);
+  } catch (err) {
+    throw new InputError(`${err.message}. Nothing was saved or sent; fix the file and try again.`);
+  }
+}
+
+/** The signature as HTML: escaped, its line breaks as <br>. */
+const signatureHtml = (signature) => escapeHtml(signature).replace(/\n/g, '<br>');
+
+/**
+ * The body with the signature after it: text + a blank line + "-- " + the signature, in the body's line endings
+ * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> + the escaped signature. Trailing
+ * line breaks of the body are trimmed first. A reply's quote goes after this, below the signature.
+ */
+export function withSignature({ text, html }, signature) {
+  if (!signature) return { text, html };
+  const body = text === undefined || text === null ? '' : String(text);
+  const eol = body.includes('\r\n') ? '\r\n' : '\n';
+  const trimmed = body.replace(/(\r?\n)+$/, '');
+  return {
+    text: `${trimmed ? `${trimmed}${eol}${eol}` : ''}-- ${eol}${signature.replace(/\n/g, eol)}`,
+    html: html !== undefined && html !== null && html !== '' ? `${html}<br><br>-- <br>${signatureHtml(signature)}` : html,
+  };
+}
+
+/** Text with LF line breaks and no trailing ones. */
+const lfText = (text) => String(text ?? '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+
+/** The line a forwarded block starts with (B14). */
+const FORWARD_LINE = '---------- Forwarded message ----------';
+
+/**
+ * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
+ * HTML, what follows its last "<br>-- <br>" (on a forwarded draft, the last one above the forwarded block). Null when there is none (or nothing follows it). A reply's block runs on
+ * through the quote below the signature, which an edit of the draft's own body keeps too.
+ */
+export function storedSignatureBlocks(stored) {
+  // On a forwarded draft only what is above the forwarded block is the user's: the original's text below it may end in
+  // its sender's own "-- " line (R2.2, CS7).
+  const t = `\n${lfText(stored.text)}`;
+  const tf = t.indexOf(`\n${FORWARD_LINE}\n`);
+  const ti = t.lastIndexOf('\n-- \n', tf === -1 ? Infinity : tf);
+  const h = String(stored.html || '');
+  const hf = h.indexOf(`<div>${FORWARD_LINE}`);
+  const hi = h.lastIndexOf('<br>-- <br>', hf === -1 ? Infinity : hf);
+  return {
+    text: ti === -1 ? null : t.slice(ti + 5) || null,
+    html: hi === -1 ? null : h.slice(hi + 11) || null,
+  };
+}
+
+/**
+ * Whether a new update_draft body already has a signature (D15): the exact block this server writes, "-- " then the
+ * signature as whole lines (any line endings), with the current signature or the stored draft's own block (so an
+ * edit of the draft's own body keeps the signature it was written with after SIGNATURE_FILE changed, and never gets
+ * a second). Any other "-- " line is the body's own text, and the body is signed.
+ */
+export const textHasSignature = (text, signature, stored) => {
+  const t = `\n${lfText(text)}\n`;
+  return [signature, stored].some((block) => block && t.includes(`\n-- \n${block}\n`));
+};
+
+/** The same in HTML: "-- <br>" then the current signature escaped, or the stored draft's own block. */
+export const htmlHasSignature = (html, signature, stored) => {
+  const h = String(html ?? '');
+  return [signatureHtml(signature), stored].some((block) => block && h.includes(`-- <br>${block}`));
+};
+
+/** Whether reply_to_uid is given: null counts as not given, as for every other optional argument (2.1.1, CO10). */
+export const replyGiven = (args) => args.reply_to_uid !== undefined && args.reply_to_uid !== null;
+
+/** reply_all and quote_original: booleans, and only with reply_to_uid. */
+export function replyOptions(args) {
+  const out = {};
+  for (const key of ['reply_all', 'quote_original']) {
+    const v = optionalString(args, key);
+    if (v === undefined) continue;
+    if (typeof v !== 'boolean') throw new InputError(`${key} must be true or false`);
+    if (!replyGiven(args)) throw new InputError(`${key} is used only with reply_to_uid`);
+    out[key] = v;
+  }
+  return { replyAll: out.reply_all === true, quote: out.quote_original !== false };
+}
+
+/**
+ * The reply's body with the quote below it: text after a blank line; HTML (only when the reply has HTML) after the
+ * reply's own, the attribution as its own <p> block.
+ */
+function withQuote({ text, html }, quoted) {
+  if (!quoted) return { text, html };
+  return {
+    text: `${text ? `${String(text).replace(/(\r?\n)+$/, '')}\n\n` : ''}${quoted.text}`,
+    html: html !== undefined && html !== '' ? `${html}${quoted.html}` : html,
+  };
+}
+
+function reSubject(subject) {
+  const s = (subject || '').trim();
+  return /^re:/i.test(s) ? s : `Re: ${s}`;
+}
+
+/** A forward's subject: "Fwd: " and the original's, unless that already starts with Fwd: or Fw: (any case). */
+function fwdSubject(subject) {
+  const s = (subject || '').trim();
+  return /^fwd?:/i.test(s) ? s : `Fwd: ${s}`;
+}
+
+/**
+ * A header value of the original as the forwarded block writes it (R2.2, CS3): every control character (C0 and C1, CR
+ * and LF among them), line and paragraph separator (U+2028, U+2029) and bidi control (U+061C, U+200E, U+200F,
+ * U+202A-U+202E, U+2066-U+2069) made a space, so no client shows a line break or reordered text that the sender wrote
+ * as part of a header line. Other format characters (the zero-width joiner in an emoji) are kept.
+ */
+const blockLine = (value) =>
+  value === undefined || value === null
+    ? ''
+    : String(value).replace(/[\p{Cc}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/gu, ' ');
+
+/**
+ * The forwarded block's lines (B14): the "---------- Forwarded message ----------" line; From, Date, Subject, To and
+ * Cc of the original, one line each (Subject always, the others when the original has them); a blank line and the
+ * original's plain text, unquoted, cut at MAX_QUOTE_CHARS code points, then "[forwarded text truncated]" when it was
+ * cut (here or by the 2 MiB read). Untrusted text, copied as data: the original's HTML is never used.
+ */
+function forwardLines(fwd) {
+  let text = (fwd.text || '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+  const end = codePointCut(text, MAX_QUOTE_CHARS);
+  if (end !== -1) text = text.slice(0, end);
+  const truncated = end !== -1 || fwd.textCut === true;
+  const date = fwd.date instanceof Date ? dateValue(fwd.date) : blockLine(fwd.date);
+  const field = (name, value) => (value ? [`${name}: ${blockLine(value)}`] : []);
+  const body = [...(text ? text.split('\n') : []), ...(truncated ? ['[forwarded text truncated]'] : [])];
+  return [
+    FORWARD_LINE,
+    ...field('From', formatAddresses(fwd.from)),
+    ...field('Date', date),
+    `Subject: ${blockLine(fwd.subject)}`,
+    ...field('To', formatAddresses(fwd.to)),
+    ...field('Cc', formatAddresses(fwd.cc)),
+    ...(body.length ? ['', ...body] : []),
+  ];
+}
+
+/**
+ * A forward's body (B14): the user's text (with its signature) and, after a blank line, the forwarded block. HTML only
+ * when the user gave html or the original has HTML: the user's HTML (or, without one, the user's text escaped, its line
+ * breaks as <br>), then the block escaped, line breaks as <br>. The original's HTML is never copied, so its scripts and
+ * images (embedded or remote) never reach the message.
+ */
+function withForward({ text, html }, fwd) {
+  const lines = forwardLines(fwd);
+  const own = text ? String(text).replace(/(\r?\n)+$/, '') : '';
+  const givenHtml = html !== undefined && html !== null && html !== '';
+  const ownHtml = givenHtml ? html : own ? escapeHtml(own).replace(/\r?\n/g, '<br>') : '';
+  return {
+    text: `${own ? `${own}\n\n` : ''}${lines.join('\n')}`,
+    html: givenHtml || fwd.hasHtml ? `${ownHtml ? `${ownHtml}<br><br>` : ''}<div>${lines.map(escapeHtml).join('<br>')}</div>` : undefined,
+  };
+}
+
+/** The files read from outbox/ attached to `mail` (none when not given), after a forward's own (B14). */
+export function attachFiles(mail, files) {
+  if (files?.length) mail.attachments = [...(mail.attachments || []), ...files.map((f) => f.attachment)];
+  return mail;
+}
+
+/**
+ * Build the nodemailer message object from tool args, plus the reply context (replyContext) for a reply, else
+ * undefined. The options are replyOptions(args)'s: `{ replyAll }`, required (with reply_all a reply also addresses the
+ * original's To and Cc). `fwd` is a forward's context (forwardContext, B14): the forwarded block goes below the body
+ * and signature, the original's attachments are attached, its Message-ID goes in X-Forwarded-Message-Id, and there is
+ * no In-Reply-To or References (a new conversation).
+ */
+export function mailFromArgs(config, args, reply, { replyAll }, fwd) {
+  // A blank to or cc is not given (2.1.1, CO9): a reply then still gets its computed recipients.
+  const notBlank = (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+  let to = notBlank(oneLine(textArg(args, 'to')));
+  let cc = notBlank(oneLine(textArg(args, 'cc')));
+  const explicitTo = to !== undefined;
+  if (reply) ({ to, cc } = replyRecipients(config, reply, { replyAll, to, cc }));
+  if (!to || (Array.isArray(to) && !to.length)) {
+    throw new InputError('to is required (or give reply_to_uid to reply to the sender)');
+  }
+  let subject = oneLine(textArg(args, 'subject'));
+  if (reply) subject = reSubject(subject ?? reply.subject);
+  // A blank subject is not given for a forward: it gets "Fwd: <original subject>" (B14 review).
+  if (fwd && (subject === undefined || subject.trim() === '')) subject = oneLine(fwdSubject(fwd.subject));
+  if (subject === undefined) throw new InputError('subject is required');
+  // Body, then the signature, then (for a reply) the quote or (for a forward) the forwarded block.
+  const signature = signatureOption(args) ? composeSignature(config) : null;
+  const signed = withSignature({ text: textArg(args, 'body') ?? '', html: textArg(args, 'html') }, signature);
+  const { text, html } = fwd ? withForward(signed, fwd) : withQuote(signed, reply && reply.text !== undefined ? quoteOriginal(reply) : null);
+  const mail = {
+    from: config.from,
+    to,
+    cc,
+    bcc: oneLine(textArg(args, 'bcc')),
+    subject,
+    text,
+    html,
+    inReplyTo: reply?.inReplyTo,
+    references: reply?.references,
+    date: new Date(),
+    ...NO_CONTENT_ACCESS,
+  };
+  if (fwd?.attachments.length) mail.attachments = [...fwd.attachments];
+  // Checked by oneMessageId (one <id>, printable ASCII), so it is written as it is.
+  if (fwd?.messageId) mail.headers = { 'X-Forwarded-Message-Id': { prepared: true, value: fwd.messageId } };
+  if (fwd?.included) {
+    // The result's forwarded_attachments (the original's, as attached); not enumerable, so it never reaches nodemailer.
+    // risky: true for a name download_attachment would flag (R2.2, CS5): it runs code when opened, and goes out from
+    // the user's own address.
+    const list = fwd.attachments.map((a) => ({
+      filename: a.filename,
+      size: a.content.length,
+      ...(riskyName(safeFileName(a.filename)) ? { risky: true } : {}),
+    }));
+    Object.defineProperty(mail, 'forwardedAttachments', { value: list, enumerable: false });
+  }
+  // 2.1.1 (CS4): a computed reply goes to the original's Reply-To; when that is not its From, the result says so.
+  // Not enumerable, so it never reaches nodemailer.
+  if (reply && !explicitTo && reply.hasReplyTo) {
+    const fromAddress = reply.from?.address?.toLowerCase();
+    if (reply.replyTo.some((a) => a.address.toLowerCase() !== fromAddress)) {
+      Object.defineProperty(mail, 'replyToDiffers', {
+        value: { from: formatAddresses(reply.from ? [reply.from] : []) ?? null, reply_to: formatAddresses(reply.replyTo) },
+        enumerable: false,
+      });
+    }
+  }
+  return mail;
+}

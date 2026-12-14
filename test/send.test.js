@@ -1,0 +1,319 @@
+// The send group: send_email and send_draft, the Sent copy, and an SMTP failure after the message was handed over.
+// End-to-end: the MCP server runs in-process against a mock IMAP server (hoodiecrow-imap)
+// and a capturing SMTP server (smtp-server), in the gmail layout ("/" separator, [Gmail]/... special-use folders,
+// UIDPLUS and MOVE) only, as B18's send tests were.
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildRaw } from '../src/lib/compose.js';
+import { loadConfig } from '../src/lib/config.js';
+import { sendMessage } from '../src/lib/smtpClient.js';
+import { call, connectMcp, envFor } from './support/mcp.js';
+import { inspect, LAYOUTS, refuse, startImap, startSmtp } from './support/mocks.js';
+
+/**
+ * A bare SMTP server for the failures smtp-server can't stage: 'drop-after-data' reads the whole message (through the
+ * final ".") and drops the connection without a reply; 'drop-before-data' drops it on DATA; 'refuse-rcpt' answers
+ * RCPT TO with 550. `messages` counts the whole messages that arrived.
+ */
+async function startFailingSmtp(fail) {
+  const state = { messages: 0, commands: [] };
+  const server = createNetServer((socket) => {
+    let buf = '';
+    let inData = false;
+    socket.on('error', () => {});
+    socket.write('220 test ESMTP\r\n');
+    socket.on('data', (chunk) => {
+      buf += chunk.toString('latin1');
+      for (;;) {
+        if (inData) {
+          const end = buf.indexOf('\r\n.\r\n');
+          if (end === -1) return;
+          buf = buf.slice(end + 5);
+          inData = false;
+          state.messages++;
+          if (fail === 'drop-after-data') return void socket.destroy();
+          socket.write('250 OK\r\n');
+          continue;
+        }
+        const i = buf.indexOf('\r\n');
+        if (i === -1) return;
+        const verb = buf.slice(0, i).split(' ')[0].toUpperCase();
+        buf = buf.slice(i + 2);
+        state.commands.push(verb);
+        if (verb === 'EHLO' || verb === 'HELO') socket.write('250 test\r\n');
+        else if (verb === 'RCPT') socket.write(fail === 'refuse-rcpt' ? '550 No such user\r\n' : '250 OK\r\n');
+        else if (verb === 'DATA') {
+          if (fail === 'drop-before-data') return void socket.destroy();
+          inData = true;
+          socket.write('354 Go ahead\r\n');
+        } else if (verb === 'QUIT') return void socket.end('221 Bye\r\n');
+        else socket.write('250 OK\r\n');
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, state, port: server.address().port };
+}
+
+describe('send_draft after the send', () => {
+  const run = async (plugins, test, { mutate } = {}) => {
+    const imap = await startImap('gmail', plugins);
+    const port = imap.address().port;
+    const smtp = await startSmtp({ onMessage: () => mutate?.(imap) });
+    const mcp = await connectMcp(
+      envFor(port, { ALLOW_SEND: 'true', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_SECURE: 'false' })
+    );
+    try {
+      await call(mcp, 'create_draft', { to: 'a@example.com', subject: 'partial', body: 'x' });
+      const uid = (await call(mcp, 'list_drafts')).messages.find((m) => m.subject === 'partial').uid;
+      const res = await call(mcp, 'send_draft', { uid });
+      assert.ok(!res.error, res.error);
+      assert.equal(res.sent, true, 'sent stays true: the message went out');
+      assert.equal(smtp.received.length, 1);
+      await test(res, (await inspect(port, LAYOUTS.gmail.drafts)).find((m) => m.uid === uid));
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => smtp.server.close(resolve));
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  };
+
+  it('reports a failed Sent copy as partial, and still removes the draft', async () => {
+    await run([refuse('APPEND', (data) => /Sent Mail/.test(data))], (res, left) => {
+      assert.equal(res.partial, true);
+      assert.match(res.sent_copy, /^failed: /);
+      assert.equal(res.draft, 'removed');
+      assert.equal(left, undefined);
+    });
+  });
+
+  it('a draft only flagged \\Deleted is not partial on its own, but is when the Sent copy failed too', async () => {
+    const flagged = 'flagged \\Deleted, not removed (your mail client will purge it)';
+    await run([refuse('UID EXPUNGE')], (res, left) => {
+      assert.equal(res.partial, undefined, 'sent, and the draft flagged: nothing to report');
+      assert.equal(res.draft, flagged);
+      assert.ok(left?.flags.includes('\\Deleted'));
+    });
+    await run([refuse('UID EXPUNGE'), refuse('APPEND', (data) => /Sent Mail/.test(data))], (res) => {
+      assert.equal(res.partial, true, 'the failed Sent copy makes it partial, flagged draft or not');
+      assert.match(res.sent_copy, /^failed: /);
+      assert.equal(res.draft, flagged);
+    });
+  });
+
+  it('reports a draft the server would not flag as partial, "do not retry"', async () => {
+    await run([refuse('UID STORE', (data) => /\\Deleted/i.test(data))], (res, left) => {
+      assert.equal(res.partial, true);
+      assert.equal(res.sent_copy, `saved to "${LAYOUTS.gmail.sent}"`);
+      assert.match(res.draft, /^not removed: .*do not retry: it was sent/);
+      assert.ok(left && !left.flags.includes('\\Deleted'));
+    });
+  });
+
+  it('does not remove a UID whose folder changed UIDVALIDITY during the send', async () => {
+    const mutate = (imap) => {
+      imap.getMailbox(LAYOUTS.gmail.drafts).uidvalidity += 1000;
+    };
+    await run([], (res, left) => {
+      assert.equal(res.partial, true);
+      assert.match(res.draft, /^not removed: the UIDVALIDITY of ".*" changed.*do not retry/);
+      assert.ok(left && !left.flags.includes('\\Deleted'), 'nothing flagged under the new UIDVALIDITY');
+    }, { mutate });
+  });
+});
+
+describe('nodemailer content access', () => {
+  it('buildRaw never reads a local file or fetches a URL, even when handed one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'imap-mcp-secret-'));
+    const secretFile = join(dir, 'secret.txt');
+    writeFileSync(secretFile, 'SECRET');
+    try {
+      const base = { from: 'me@example.com', to: 'x@example.com', subject: 's' };
+      await assert.rejects(buildRaw({ ...base, text: { path: secretFile } }, { keepBcc: false }), /File access rejected/);
+      await assert.rejects(buildRaw({ ...base, html: { path: secretFile } }, { keepBcc: false }), /File access rejected/);
+      await assert.rejects(
+        buildRaw({ ...base, attachments: [{ path: secretFile }] }, { keepBcc: false }),
+        /File access rejected/
+      );
+      await assert.rejects(buildRaw({ ...base, text: { href: 'http://127.0.0.1:9/' } }, { keepBcc: false }), /Url access rejected/);
+      for (const field of ['alternatives', 'attachments']) {
+        await assert.rejects(buildRaw({ ...base, text: 't', [field]: [{ href: 'http://127.0.0.1:9/' }] }, { keepBcc: false }), /Url access rejected/i, field);
+      }
+      for (const field of ['alternatives', 'icalEvent', 'amp', 'watchHtml', 'raw']) {
+        const value = field === 'alternatives' ? [{ path: secretFile }] : { path: secretFile };
+        await assert.rejects(buildRaw({ ...base, text: 't', [field]: value }, { keepBcc: false }), /File access rejected/i, field);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('sendMessage never reads a local file or fetches a URL, even when handed one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'imap-mcp-secret-'));
+    const secretFile = join(dir, 'secret.txt');
+    writeFileSync(secretFile, 'SECRET');
+    const smtp = await startSmtp();
+    try {
+      const config = loadConfig(envFor(1, { SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_SECURE: 'false' }));
+      const base = { from: 'me@example.com', to: 'x@example.com', subject: 's' };
+      await assert.rejects(sendMessage(config, { ...base, text: { path: secretFile } }), /File access rejected/i);
+      await assert.rejects(sendMessage(config, { ...base, text: 't', html: { href: 'http://127.0.0.1:9/' } }), /Url access rejected/i);
+      await assert.rejects(sendMessage(config, { ...base, text: 't', attachments: [{ path: secretFile }] }), /File access rejected/i);
+      await assert.rejects(sendMessage(config, { ...base, raw: { path: secretFile } }), /File access rejected/i);
+      assert.equal(smtp.received.length, 0, 'nothing reached the SMTP server');
+      await sendMessage(config, { ...base, text: 'plain' });
+      assert.equal(smtp.received.length, 1, 'a text message is sent');
+    } finally {
+      await new Promise((resolve) => smtp.server.close(resolve));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('SMTP failure after the message was handed over (D13)', () => {
+  const UNKNOWN = /^Error: The SMTP connection failed after the message was handed over \(.+\), so it is unknown whether it was sent\. Check the Sent folder .* before retrying: a retry may send it twice\.$/;
+  let imap;
+  let port;
+  before(async () => {
+    imap = await startImap('gmail');
+    port = imap.address().port;
+  });
+  after(async () => {
+    await new Promise((resolve) => imap.close(resolve));
+  });
+  /** `fn(mcp, smtp)` with an MCP client sending through a startFailingSmtp(fail) server. */
+  async function through(fail, fn) {
+    const smtp = await startFailingSmtp(fail);
+    const mcp = await connectMcp(envFor(port, { ALLOW_SEND: 'true', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_SECURE: 'false' }));
+    try {
+      await fn(mcp, smtp);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => smtp.server.close(resolve));
+    }
+  }
+  const draftLeft = async (subject) =>
+    (await inspect(port, LAYOUTS.gmail.drafts)).filter((m) => m.parsed.subject === subject && !m.flags.includes('\\Deleted'));
+
+  it('send_email and send_draft: a connection dropped after the data, before the reply, is "unknown whether it was sent"', async () => {
+    await through('drop-after-data', async (mcp, smtp) => {
+      const sent = await call(mcp, 'send_email', { to: 'a@example.com', subject: 'd13 email', body: 'x' });
+      assert.match(sent.error ?? JSON.stringify(sent), UNKNOWN);
+      assert.equal(smtp.state.messages, 1, 'the whole message reached the server');
+      await call(mcp, 'create_draft', { to: 'a@example.com', subject: 'd13 draft', body: 'x' });
+      const [draft] = await draftLeft('d13 draft');
+      const res = await call(mcp, 'send_draft', { uid: draft.uid });
+      assert.match(res.error ?? JSON.stringify(res), UNKNOWN);
+      assert.equal(smtp.state.messages, 2);
+      assert.equal((await draftLeft('d13 draft')).length, 1, 'the draft is left as it was');
+      assert.ok(!(await inspect(port, LAYOUTS.gmail.sent)).some((m) => /^d13 /.test(m.parsed.subject)), 'no Sent copy');
+    });
+  });
+
+  it('a refusal before DATA, or a connection dropped on DATA, stays a plain error (nothing was handed over)', async () => {
+    for (const fail of ['refuse-rcpt', 'drop-before-data']) {
+      await through(fail, async (mcp, smtp) => {
+        const sent = await call(mcp, 'send_email', { to: 'a@example.com', subject: `d13 ${fail}`, body: 'x' });
+        assert.ok(sent.error, JSON.stringify(sent));
+        assert.doesNotMatch(sent.error, /unknown whether/, fail);
+        if (fail === 'refuse-rcpt') assert.match(sent.error, /550 No such user/);
+        await call(mcp, 'create_draft', { to: 'a@example.com', subject: `d13 draft ${fail}`, body: 'x' });
+        const [draft] = await draftLeft(`d13 draft ${fail}`);
+        const res = await call(mcp, 'send_draft', { uid: draft.uid });
+        assert.ok(res.error && !/unknown whether/.test(res.error), `${fail}: ${res.error}`);
+        assert.equal(smtp.state.messages, 0, `${fail}: no message reached the server`);
+        assert.ok(!smtp.state.commands.includes('DATA') || fail === 'drop-before-data', fail);
+      });
+    }
+  });
+
+  it('send_email and send_draft list the recipients the SMTP server accepted and rejected', async () => {
+    const smtp = await startSmtp({ rejectRcpt: ['nobody@example.com'] });
+    const mcp = await connectMcp(envFor(port, { ALLOW_SEND: 'true', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_SECURE: 'false' }));
+    try {
+      const sent = await call(mcp, 'send_email', { to: 'a@example.com', cc: 'nobody@example.com', subject: 'd13 some', body: 'x' });
+      assert.equal(sent.sent, true, sent.error);
+      assert.deepEqual([sent.accepted, sent.rejected], [['a@example.com'], ['nobody@example.com']]);
+      await call(mcp, 'create_draft', { to: 'nobody@example.com', bcc: 'b@example.com', subject: 'd13 some draft', body: 'x' });
+      const [draft] = await draftLeft('d13 some draft');
+      const res = await call(mcp, 'send_draft', { uid: draft.uid });
+      assert.equal(res.sent, true, res.error);
+      assert.deepEqual([res.accepted, res.rejected], [['b@example.com'], ['nobody@example.com']]);
+      assert.equal(smtp.received.length, 2);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => smtp.server.close(resolve));
+    }
+  });
+
+  it('a reply refusing the message after its data is a plain error too: the server said it was not taken', async () => {
+    const refusing = await startSmtp({ rejectData: true });
+    const mcp = await connectMcp(envFor(port, { ALLOW_SEND: 'true', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(refusing.port), SMTP_SECURE: 'false' }));
+    try {
+      const sent = await call(mcp, 'send_email', { to: 'a@example.com', subject: 'd13 refused', body: 'x' });
+      assert.match(sent.error, /Message refused/);
+      assert.doesNotMatch(sent.error, /unknown whether/);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => refusing.server.close(resolve));
+    }
+  });
+});
+
+describe('2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch (CS9)', () => {
+  it('a draft whose send ended "unknown whether it was sent" is refused from then on', async () => {
+    const imap = await startImap('gmail');
+    const port = imap.address().port;
+    const smtp = await startFailingSmtp('drop-after-data');
+    const mcp = await connectMcp(envFor(port, { ALLOW_SEND: 'true', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_SECURE: 'false' }));
+    try {
+      await call(mcp, 'create_draft', { to: 'a@example.com', subject: 'once', body: 'x' });
+      const uid = (await call(mcp, 'list_drafts')).messages.find((m) => m.subject === 'once').uid;
+      assert.match((await call(mcp, 'send_draft', { uid })).error, /unknown whether it was sent/);
+      assert.equal(smtp.state.messages, 1);
+      const again = await call(mcp, 'send_draft', { uid });
+      assert.match(again.error, /^Error: Draft UID \d+ was sent earlier by this server and the SMTP connection failed after the server had it, so it is unknown whether it went out; it is not sent again/);
+      assert.equal(smtp.state.messages, 1, 'not sent twice');
+      // Another draft is not affected.
+      await call(mcp, 'create_draft', { to: 'a@example.com', subject: 'other', body: 'x' });
+      const other = (await call(mcp, 'list_drafts')).messages.find((m) => m.subject === 'other').uid;
+      assert.match((await call(mcp, 'send_draft', { uid: other })).error, /unknown whether it was sent/, 'tried, not refused');
+      assert.equal(smtp.state.messages, 2);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => smtp.server.close(resolve));
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  });
+
+  it('send_draft fetches at most 25 MiB + 1 byte of the source, whatever size the server reported', async () => {
+    const fetches = [];
+    const record = (s) => {
+      const original = s.getCommandHandler('UID FETCH');
+      s.setCommandHandler('UID FETCH', (connection, parsed, data, callback) => {
+        fetches.push(String(data));
+        return original(connection, parsed, data, callback);
+      });
+    };
+    const imap = await startImap('gmail', [record]);
+    const smtp = await startSmtp();
+    const mcp = await connectMcp(envFor(imap.address().port, { ALLOW_SEND: 'true', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_SECURE: 'false' }));
+    try {
+      await call(mcp, 'create_draft', { to: 'a@example.com', subject: 'bounded', body: 'x' });
+      const uid = (await call(mcp, 'list_drafts')).messages.find((m) => m.subject === 'bounded').uid;
+      fetches.length = 0;
+      assert.equal((await call(mcp, 'send_draft', { uid })).sent, true);
+      const source = fetches.filter((f) => /BODY(\.PEEK)?\[\]/i.test(f));
+      assert.ok(source.length >= 1, fetches.join('\n'));
+      for (const f of source) assert.match(f, /BODY\.PEEK\[\]<0\.26214401>/i, f);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => smtp.server.close(resolve));
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  });
+});

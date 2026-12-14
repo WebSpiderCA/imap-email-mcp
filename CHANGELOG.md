@@ -6,6 +6,16 @@ tag up to `v2.1.1` still has them there.
 
 ## Unreleased
 
+**Breaking:**
+
+- **The entry point is now `src/index.js`.** An MCP client config that runs `node /path/to/imap-email-mcp/index.js`
+  must change to `node /path/to/imap-email-mcp/src/index.js` (see [Quick Start](README.md#quick-start)); `package.json`'s
+  `main` and `bin` point there. The password scripts are in `scripts/` (`scripts/save-password.ps1`,
+  `scripts/save-password.sh`). The code moved into modules under `src/lib/` with no change to the tools, their
+  descriptions, results or errors, or the startup messages; see [Development](README.md#development).
+
+Also:
+
 - Dependencies updated within their major versions: imapflow 2.12.4 (three regular expressions with a
   quadratic worst case replaced by linear scans: a part's Content-Transfer-Encoding, the AUTH=LOGIN prompt and a
   FETCH response's header-field names), nodemailer 10.6.7 (an address with a second `@` after the mailbox names

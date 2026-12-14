@@ -3,13 +3,13 @@
   "version": "2.2.0",
   "description": "MCP server for Claude Code that provides email capabilities through IMAP/SMTP. Read, search, compose, and manage emails from any IMAP provider.",
   "type": "module",
-  "main": "index.js",
+  "main": "src/index.js",
   "bin": {
-    "imap-email-mcp": "index.js"
+    "imap-email-mcp": "src/index.js"
   },
   "scripts": {
-    "start": "node index.js",
-    "test": "node --test --import ./test/support/nodelay.js test/server.test.js test/credentials.test.js"
+    "start": "node src/index.js",
+    "test": "node --test --import ./test/support/nodelay.js \"test/*.test.js\""
   },
   "keywords": [
     "mcp",
@@ -53,11 +53,8 @@
     "smtp-server": "^3.21.12"
   },
   "files": [
-    "index.js",
-    "server.js",
-    "credentials.js",
-    "save-password.ps1",
-    "save-password.sh",
+    "src/",
+    "scripts/",
     ".env.example",
     "CHANGELOG.md"
   ]

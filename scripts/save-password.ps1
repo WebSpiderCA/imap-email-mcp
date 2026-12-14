@@ -18,10 +18,10 @@
   already used by another program's credential is refused.
 
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File save-password.ps1 imap-email-mcp
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp
 
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File save-password.ps1 imap-email-mcp --remove
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp --remove
 
 .NOTES
   Written for imap-email-mcp. MIT License.

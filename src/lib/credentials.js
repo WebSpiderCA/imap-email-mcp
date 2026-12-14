@@ -114,7 +114,7 @@ exit 0
 `;
 
 /** -EncodedCommand takes the script as base64 of its UTF-16LE text. */
-export function encodePowerShell(script) {
+function encodePowerShell(script) {
   return Buffer.from(script, 'utf16le').toString('base64');
 }
 
@@ -128,7 +128,7 @@ function envGet(env, name) {
 const CHILD_ENV_DROPPED = new Set(['IMAP_PASSWORD', 'SMTP_PASSWORD', WINDOWS_NAME_VAR]);
 
 /** The store each platform reads, as the errors name it. */
-export function storeName(platform = process.platform) {
+function storeName(platform = process.platform) {
   if (platform === 'win32') return 'Windows Credential Manager';
   if (platform === 'darwin') return 'the macOS Keychain';
   return 'the Secret Service keyring';
