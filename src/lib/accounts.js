@@ -70,8 +70,11 @@ const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
 /** The numbered variable's part after IMAP_<n>_ for each setting: IMAP_HOST -> HOST, SMTP_HOST -> SMTP_HOST. */
 const SUFFIXES = new Map(Object.keys(ACCOUNT_SETTINGS).map((k) => [k.startsWith('IMAP_') ? k.slice(5) : k, k]));
 
-/** A numbered variable: IMAP_, digits, _, the rest (any case here; upper case is required and checked). */
-const NUMBERED = /^IMAP_(\d+)_(.+)$/i;
+/**
+ * A numbered variable: IMAP_, digits, _, the rest (any case here; upper case is required and checked). The rest may be
+ * empty, so IMAP_2_ is reported as not an account setting rather than ignored.
+ */
+const NUMBERED = /^IMAP_(\d+)_(.*)$/i;
 
 const blank = (v) => v === undefined || v === null || String(v).trim() === '';
 
@@ -316,6 +319,9 @@ function readAccountsFile(path) {
         problem = `unknown setting ${quoted(key)}${serverWideHint(key)}`;
       } else if (kindOf(value) !== type) {
         problem = `${key} must be a ${type} (got ${kindOf(value)})`;
+      } else if (type === 'number' && !Number.isSafeInteger(value)) {
+        // JSON reads 1e21 as a number; as text ("1e+21") it would pass config.js's positive-whole-number check.
+        problem = `${key} must be a whole number of at most ${Number.MAX_SAFE_INTEGER} (got ${quoted(value)})`;
       }
       if (problem) {
         problems.push(`${label}: ${problem}`);
@@ -329,9 +335,13 @@ function readAccountsFile(path) {
   return { way: 'file', accounts: problems.length ? [] : accounts, problems };
 }
 
-/** Every setting's single-account name in a message, longest first so IMAP_PASSWORD never matches inside IMAP_PASSWORD_CREDENTIAL. */
+/**
+ * Every setting's single-account name in a message, longest first so IMAP_PASSWORD never matches inside
+ * IMAP_PASSWORD_CREDENTIAL; a quoted value ("...", JSON-escaped) is matched whole first, so a setting name inside the
+ * operator's value is left as written.
+ */
 const SETTING_NAMES = new RegExp(
-  `\\b(${Object.keys(ACCOUNT_SETTINGS).sort((a, b) => b.length - a.length).join('|')})\\b`,
+  `"(?:[^"\\\\]|\\\\.)*"|\\b(${Object.keys(ACCOUNT_SETTINGS).sort((a, b) => b.length - a.length).join('|')})\\b`,
   'g'
 );
 
@@ -342,7 +352,7 @@ const SETTING_NAMES = new RegExp(
 export function accountProblem(account, message) {
   if (!account.label) return message;
   const n = account.prefix ? account.prefix.slice(5, -1) : null;
-  return `${account.label}: ${n ? message.replace(SETTING_NAMES, (setting) => numberedName(n, setting)) : message}`;
+  return `${account.label}: ${n ? message.replace(SETTING_NAMES, (match, setting) => (setting ? numberedName(n, setting) : match)) : message}`;
 }
 
 /** The path as compared: resolved, without a trailing separator, and without case where the file system ignores it. */

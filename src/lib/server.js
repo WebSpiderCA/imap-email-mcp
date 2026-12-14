@@ -69,8 +69,8 @@ function accountProp(accounts) {
       `The account (mailbox) to use: ${names.join(', ')}. Required: this server has several accounts, and a call acts on ` +
       `the one named only. Sending (ALLOW_SEND): ${which('allowSend')}. Permanent delete (ALLOW_PERMANENT_DELETE): ` +
       `${which('allowPermanentDelete')}. Attachments (ATTACHMENT_DIR): ${which('attachmentDir')}. A call that needs one ` +
-      "of these for an account without it is refused, nothing done. Every result has account, the account's name " +
-      "(list_folders' list is in folders).",
+      "of these for an account without it is refused, nothing done. Every successful result has account, the account's " +
+      "name (list_folders' list is in folders, any other list in result); an error does not.",
   };
 }
 
@@ -128,10 +128,13 @@ function chooseAccount(accounts, args) {
   return { account: accounts[i], args: rest };
 }
 
-/** A result with several accounts: `account` first; a list (list_folders') goes in `folders`, anything else not an object in `result`. */
-function withAccount(name, data) {
-  if (Array.isArray(data)) return { account: name, folders: data };
-  if (data === null || typeof data !== 'object') return { account: name, result: data };
+/**
+ * A result with several accounts: `account` first; list_folders' list goes in `folders`, any other list (such as
+ * download_attachment's) or anything else not an object in `result`.
+ */
+function withAccount(tool, name, data) {
+  if (tool === 'list_folders' && Array.isArray(data)) return { account: name, folders: data };
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return { account: name, result: data };
   return { account: name, ...data };
 }
 
@@ -178,7 +181,7 @@ export function createServer(config) {
     if (refused) return fail(refused);
     try {
       const result = await handler(chosen.account, chosen.args);
-      return ok(several ? withAccount(accountName(chosen.account), result) : result);
+      return ok(several ? withAccount(name, accountName(chosen.account), result) : result);
     } catch (err) {
       return fail(err?.message || String(err));
     }

@@ -49,8 +49,9 @@ is made once, so the attachment folders it resolved at startup (a WeakMap keyed 
 2. **`all` is a reserved name.** B22 gives the read tools `account: "all"`; an account named `all` now would break
    then. The name pattern is otherwise the spec's.
 3. **`list_folders`' list is in `folders`** with several accounts (`{ account, folders: [...] }`), since its result
-   is a list and "every result gains `account`" needs an object. Any other result that is not an object would go in
-   `result` (none is today).
+   is a list and "every result gains `account`" needs an object. Any other result that is not an object goes in
+   `result`: `download_attachment`'s list is the one today (review finding 1: it went in `folders` at first).
+   Errors carry no `account`.
 4. **Problems are named by account, and in the numbered way by its own variables:** `account "home" (IMAP_2_*):
    Missing required environment variables: IMAP_2_HOST`; a file account's say `account "home" (IMAP_ACCOUNTS_FILE)`
    and "Missing required settings". The single account's problems are unchanged, word for word and in order.
@@ -161,4 +162,24 @@ marking per-account and server-wide, the `account` argument, the D41 rules), the
 
 ## Review
 
-(The review stage fills this in.)
+### B21 review (PR #30), step 1
+
+omp review of 9b61b32, 2026-12-14 03:04:40-03:15:40 (11 min): input 126,606 tokens, output 91,022, cache read
+8,155,776, reasoning 74,652; cost $0.0631. Verdict: isolation sound (no path to another account's settings,
+connection, password or folders); 7 findings.
+
+### B21 review (PR #30), step 2
+
+| Finding | Outcome |
+|---|---|
+| 1. Medium: with several accounts download_attachment's list came back as `folders` (server.js `withAccount`) | Fixed: `folders` only for list_folders, any other list in `result`; test in accounts.test.js (download_attachment's `result`, no `folders`); Step 0 item 3 reworded |
+| 2. Low: errors carry no `account`, but README, CHANGELOG and the `account` description said "every result" | Fixed (docs): "every successful result", and an error does not |
+| 3. Low: send_draft's in-flight key (host:port:user:uid) is shared by two accounts on one mailbox | By design: the key is the mailbox, so two accounts naming one mailbox can't send one draft twice; the comment in tools/send.js now says so |
+| 4. Low: accountProblem renamed setting names inside quoted values | Fixed: a quoted value is matched whole and left as written; test (IMAP_2_SMTP_HOST "IMAP_HOST") |
+| 5. Low: JSON `1e21` passed as IMAP_PORT (as the text "1e+21") | Fixed: a number in the file must be a safe integer; test (1e21, 1.5, 993) |
+| 6. Low: `IMAP_<n>_` with nothing after it was ignored | Fixed: reported as not an account setting; test |
+| 7. Low: a Windows named pipe as IMAP_ACCOUNTS_FILE could block the open | Wrong: CreateFile on a pipe never waits (a busy pipe is an error) and fstat then refuses a non-file, as SIGNATURE_FILE since 2.1.1 |
+
+The new assertions fail on 9b61b32's code (5 failing tests there: the four checks above, the attachments one in both
+end-to-end configurations) and pass with the fixes. Gate: npm test 550 pass, 0 fail, 2 skipped (platform-only);
+npm audit --omit=dev 0 vulnerabilities; node --check on every changed .js.

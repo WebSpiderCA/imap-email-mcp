@@ -245,8 +245,8 @@ account's `ATTACHMENT_DIR`. Two accounts may not share an `ATTACHMENT_DIR` or pu
 `outbox/` and `received/` belongs to one account.
 
 **The `account` argument.** With several accounts every tool takes `account`, the name, and requires it; a missing
-or unknown one is refused with the list of names, and every result carries `account` (the `list_folders` list is in
-`folders`). A call works only on the account it names: its connection, password and folders. A tool is listed
+or unknown one is refused with the list of names, and every successful result carries `account` (the `list_folders`
+list is in `folders`, `download_attachment`'s list in `result`; an error does not). A call works only on the account it names: its connection, password and folders. A tool is listed
 when at least one account allows it (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR`), then `IMAP_TOOLS`
 narrows the list for the whole server; a call for an account that doesn't allow it is refused, naming the account and
 the setting, before anything is done. The argument's description says which accounts allow sending, permanent delete

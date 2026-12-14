@@ -20,7 +20,7 @@ Also:
   (`IMAP_ACCOUNTS_FILE`, JSON, no passwords in it) or numbered variables (`IMAP_1_NAME`, `IMAP_1_HOST`, …, for 1 to 20),
   each account with its own host, user, stored password, SMTP server and its own `ALLOW_SEND`,
   `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR` and `SIGNATURE_FILE`, off unless it sets them. More than one way set
-  stops the server. With several accounts every tool takes `account` (required) and every result carries it; a tool
+  stops the server. With several accounts every tool takes `account` (required) and every successful result carries it; a tool
   is listed when any account allows it and refused for an account that doesn't. The single-account variables work
   as before, as one account named `default`, with no `account` argument needed and the same results and startup
   message.

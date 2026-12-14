@@ -94,6 +94,8 @@ describe('several accounts: the settings (B21)', () => {
     }
     assert.ok(problems.includes('imap_4_name: write the numbered account variables in upper case'));
     assert.ok(problems.includes('IMAP_1_HSOT is not an account setting'));
+    // An empty setting after IMAP_<n>_ is refused, not ignored (review finding 6).
+    assert.deepEqual(validateConfig(loadConfig({ ...numbered, IMAP_2_: 'x' })), ['IMAP_2_ is not an account setting']);
     assert.ok(problems.includes('IMAP_2_MAX_BODY_CHARS is not an account setting (MAX_BODY_CHARS is server-wide: set it once, as MAX_BODY_CHARS)'));
     assert.ok(problems.includes('IMAP_2_TOOLS is not an account setting (IMAP_TOOLS is server-wide: set it once, as IMAP_TOOLS)'));
   });
@@ -119,6 +121,9 @@ describe('several accounts: the settings (B21)', () => {
       'account "home" (IMAP_2_*): IMAP_2_SMTP_HOST "smtp.other" is not IMAP_2_HOST, so the IMAP password is not sent to it: set IMAP_2_SMTP_PASSWORD ' +
         'or IMAP_2_SMTP_PASSWORD_CREDENTIAL (it may name the same credential as IMAP_2_PASSWORD_CREDENTIAL), or leave IMAP_2_SMTP_HOST unset to send through IMAP_2_HOST',
     ]);
+    // A setting name inside the operator's quoted value is left as written (review finding 4).
+    const quotedName = validateConfig(loadConfig({ ...numbered, IMAP_2_SMTP_HOST: 'IMAP_HOST', IMAP_2_ALLOW_SEND: 'true' }));
+    assert.match(quotedName.join('\n'), /^account "home" \(IMAP_2_\*\): IMAP_2_SMTP_HOST "IMAP_HOST" is not IMAP_2_HOST, so/m, quotedName.join('\n'));
   });
 
   it('at most 20 accounts', () => {
@@ -197,6 +202,15 @@ describe('several accounts: the accounts file (B21)', () => {
       'account "work" (IMAP_ACCOUNTS_FILE): Missing required settings: IMAP_HOST, IMAP_PASSWORD (or IMAP_PASSWORD_CREDENTIAL)',
       'account "work" (IMAP_ACCOUNTS_FILE): IMAP_PORT must be a positive whole number (got "0")',
     ]);
+  });
+
+  it('a number must be a safe whole number: 1e21 is not a port (review finding 5)', () => {
+    // The text '1e21' is a JSON number that String() writes as 1e+21, which the variables' check would take.
+    assert.deepEqual(fileProblems(`{"accounts": {"work": {"IMAP_HOST": "h", "IMAP_USER": "u", "IMAP_PASSWORD_CREDENTIAL": "c", "IMAP_PORT": 1e21}}}`), [
+      'account "work" (IMAP_ACCOUNTS_FILE): IMAP_PORT must be a whole number of at most 9007199254740991 (got "1e+21")',
+    ]);
+    assert.match(fileProblems({ accounts: { work: { ...fileAccount, SMTP_PORT: 1.5 } } }).join('\n'), /SMTP_PORT must be a whole number of at most 9007199254740991 \(got "1.5"\)/);
+    assert.deepEqual(fileProblems({ accounts: { work: { ...fileAccount, IMAP_PORT: 993 } } }), []);
   });
 
   it('a relative, missing, unreadable, oversized, non-UTF-8 or invalid file, or the wrong shape, is refused', () => {
@@ -554,6 +568,11 @@ for (const way of ['numbered', 'file']) {
       assert.ok(!draft.error, JSON.stringify(draft));
       const downloaded = await only(work, () => call(mcp, 'download_attachment', { account: 'work', uid: draft.uid, folder: '[Gmail]/Drafts' }));
       assert.equal(downloaded.account, 'work');
+      // Its list is in result, not folders (review finding 1): only list_folders' list is in folders.
+      assert.ok(!Object.hasOwn(downloaded, 'folders'), JSON.stringify(downloaded));
+      assert.ok(Array.isArray(downloaded.result), JSON.stringify(downloaded));
+      assert.deepEqual(downloaded.result.map((a) => a.filename), ['report.txt']);
+      assert.match(downloaded.result[0].saved_as, /^received\/report/);
     });
 
     it('each server saw only its own account\'s user', () => {
