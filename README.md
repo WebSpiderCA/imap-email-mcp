@@ -156,6 +156,7 @@ Add to your config file:
 | `ATTACHMENT_DIR` | none | Absolute path of an existing folder for attachments; adds `list_attachments` and `download_attachment`, and the `attachments` argument of `create_draft`, `update_draft` and `send_email`. The server creates `outbox/` and `received/` in it; see [Attachments](#attachments) |
 | `MAX_ATTACHMENT_BYTES` | `26214400` (25 MiB) | The largest attachment `download_attachment` saves, and the largest file attached from `outbox/`, in bytes (at most 104,857,600, 100 MiB); a larger download is refused and the others are still saved, a larger file to attach stops the call. Each one is held in memory until it is complete. Files attached from `outbox/` come to at most 25 MiB per message whatever this says, so a value above that only raises the download limit |
 | `MAX_RECEIVED_BYTES` | `1073741824` (1 GiB) | The most `received/` may hold, in bytes: `download_attachment` refuses an attachment that would take it over this (or over 10,000 files); one call saves at most 256 MiB. Remove files from `received/` to make room |
+| `IMAP_ACCOUNTS_FILE` | none | Absolute path of a JSON file of accounts, for one server serving several mailboxes; see [Several accounts](#several-accounts), which also gives the numbered form of each setting above (`IMAP_1_HOST`, …) |
 | `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
 
 ### Fewer tools, fewer tokens
@@ -175,6 +176,87 @@ Measured on 2026-12-13 as the characters of the `tools/list` result: every tool 
 `IMAP_TOOLS` trims the tool list; it is **not a permission boundary**. A tool you leave out can't be called, but the tools you keep do all they do: `drafts` alone can still read any message, from any folder, by forwarding or replying to it in a draft (`create_draft`'s `forward_uid` and `reply_to_uid`) and reading the draft back (`get_draft`), and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`, and your MCP client's approval prompts.
 
 Groups and names mix (`IMAP_TOOLS=read,create_draft`). A group whose setting is off adds nothing (`send` without `ALLOW_SEND`; the startup message says so), and `ALLOW_PERMANENT_DELETE` still adds `permanent` to `delete_email` when `organise` or `delete_email` is listed. A tool you leave out is not only missing from the list: a call to it fails with `Unknown tool`. With `IMAP_TOOLS` set, the startup message adds `tools: <n> of <m>`, then any group that added none in brackets.
+
+### Several accounts
+
+One server can serve several mailboxes (a work and a personal account, say), each with its own host, user, stored
+password, SMTP server and safety switches, so your MCP client starts one server and sends one tool list. Configure
+the accounts **one** way:
+
+1. **The single-account variables** (everything above): one account, named `default`. Nothing changes: no tool takes
+   an `account` argument it needs, and every result is as before.
+2. **Numbered variables:** `IMAP_<n>_NAME` names account `n` (1 to 20; gaps are fine), and each per-account setting
+   takes its single-account name with `IMAP_<n>_` in front of the part after `IMAP_` (`IMAP_HOST` → `IMAP_1_HOST`,
+   `IMAP_PASSWORD_CREDENTIAL` → `IMAP_1_PASSWORD_CREDENTIAL`), or of the whole name when it has no `IMAP_`
+   (`SMTP_HOST` → `IMAP_1_SMTP_HOST`, `ALLOW_SEND` → `IMAP_1_ALLOW_SEND`):
+
+   ```
+   IMAP_1_NAME=work
+   IMAP_1_HOST=imap.work.example
+   IMAP_1_USER=me@work.example
+   IMAP_1_PASSWORD_CREDENTIAL=imap-email-mcp-work
+   IMAP_1_ALLOW_SEND=true
+   IMAP_2_NAME=home
+   IMAP_2_HOST=imap.gmail.com
+   IMAP_2_USER=me@gmail.com
+   IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
+   ```
+
+3. **An accounts file:** `IMAP_ACCOUNTS_FILE`, the absolute path of a UTF-8 JSON file (at most 1 MiB) whose keys are
+   the single-account names, each value of its type: a string, a number (ports, timeouts, `MAX_RECEIVED_BYTES`) or
+   `true`/`false` (the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`). **No passwords in the file:**
+   `IMAP_PASSWORD` and `SMTP_PASSWORD` are refused; name a stored credential instead (see [Keeping your password out
+   of the config](#keeping-your-password-out-of-the-config)).
+
+   ```json
+   {
+     "accounts": {
+       "work": { "IMAP_HOST": "imap.work.example", "IMAP_USER": "me@work.example",
+                 "IMAP_PASSWORD_CREDENTIAL": "imap-email-mcp-work", "ALLOW_SEND": true },
+       "home": { "IMAP_HOST": "imap.gmail.com", "IMAP_USER": "me@gmail.com",
+                 "IMAP_PASSWORD_CREDENTIAL": "imap-email-mcp-home", "IMAP_PORT": 993 }
+     }
+   }
+   ```
+
+**More than one way set stops the server** at startup, naming the variables it found (the file with any `IMAP_<n>_`
+variable or any per-account single-account variable, or numbered variables with a per-account single-account
+variable), so a forgotten variable can never change which mailbox a tool acts on. The server-wide settings go with
+any way.
+
+**Names:** 1 to 32 lower-case letters, digits, `_` and `-`, starting with a letter or digit; unique; at most 20
+accounts. `default` is an ordinary name here; `all` is reserved (it will mean every account).
+
+Every setting is **per account** except four that are **server-wide**, and each per-account setting has the same
+default in every account, with nothing taken from another account: `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`,
+`ATTACHMENT_DIR` and `SIGNATURE_FILE` are off or unset unless that account sets them.
+
+| Setting | Scope | In an accounts file |
+|---|---|---|
+| `IMAP_HOST`, `IMAP_USER`, `IMAP_PASSWORD_CREDENTIAL`, `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD_CREDENTIAL`, `EMAIL_FROM`, `SMTP_SAVE_SENT`, `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER`, `IMAP_TRASH_FOLDER`, `SIGNATURE_FILE`, `ATTACHMENT_DIR` | per account | string |
+| `IMAP_PORT`, `IMAP_CONNECTION_TIMEOUT` (or `IMAP_AUTH_TIMEOUT`), `IMAP_SOCKET_TIMEOUT`, `SMTP_PORT`, `MAX_RECEIVED_BYTES` | per account | number |
+| `IMAP_TLS`, `IMAP_REQUIRE_TLS`, `IMAP_TLS_REJECT_UNAUTHORIZED`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, `SMTP_TLS_REJECT_UNAUTHORIZED`, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` | per account | `true` / `false` |
+| `IMAP_PASSWORD`, `SMTP_PASSWORD` | per account | refused (numbered variables only: `IMAP_1_PASSWORD`) |
+| `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `IMAP_TOOLS`, `IMAP_ACCOUNTS_FILE` | server-wide: set once, as plain variables | not in the file |
+
+Every rule of the single account holds in each: SMTP gets the account's IMAP password only for its own IMAP host,
+only a credential marked for this server is read, and `SIGNATURE_FILE` must be an absolute path outside **every**
+account's `ATTACHMENT_DIR`. Two accounts may not share an `ATTACHMENT_DIR` or put one inside the other: each
+`outbox/` and `received/` belongs to one account.
+
+**The `account` argument.** With several accounts every tool takes `account`, the name, and requires it; a missing
+or unknown one is refused with the list of names, and every result carries `account` (the `list_folders` list is in
+`folders`). A call works only on the account it names: its connection, password and folders. A tool is listed
+when at least one account allows it (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR`), then `IMAP_TOOLS`
+narrows the list for the whole server; a call for an account that doesn't allow it is refused, naming the account and
+the setting, before anything is done. The argument's description says which accounts allow sending, permanent delete
+and attachments. With one account (any way) `account` may be left out (or name that account) and results are as
+before.
+
+**Startup** checks every account's settings before any password is read, and a problem in any account stops the
+server, naming the account (in the numbered way, by its own variables: `IMAP_2_HOST`). Then each account's stored
+credentials are read. The startup message lists the accounts and what each enables, e.g. `2 accounts: work
+(enabled: send), home (send and permanent delete disabled)`.
 
 ### Keeping your password out of the config
 
@@ -258,7 +340,7 @@ Bridge's certificate is self-signed. Trusting it with `NODE_EXTRA_CA_CERTS` (set
 | `send_email` | Send now, optionally as a threaded reply with `reply_all` and `quote_original`, or as a forward with `forward_uid`, as in `create_draft`; signed like `create_draft`, and so is its Sent copy; `attachments` as in `create_draft`; `accepted` and `rejected` list the recipient addresses the SMTP server took and refused (only with `ALLOW_SEND`) |
 | `send_draft` | Send a saved draft (only a message flagged `\Draft`) exactly as written, its attachments as saved (only the `Date` changes; `Bcc` stays off the headers sent), then remove it from Drafts; `accepted` and `rejected` as for `send_email` (only with `ALLOW_SEND`) |
 
-Every `uid` must be a single message UID; ranges such as `1:*` are rejected.
+Every `uid` must be a single message UID; ranges such as `1:*` are rejected. With [several accounts](#several-accounts), every tool also takes `account`, the account's name, and requires it.
 
 **Many at once.** `mark_email`, `move_email` and `delete_email` take `uids`, a list of 1 to 200 UIDs, instead of `uid` (give one or the other). Each entry must be a single UID (an error names the bad entry's position, and nothing is changed), and duplicates count once. UIDs not in the folder are skipped and listed in `not_found` (none found is an error). The change is made one message at a time, so each UID's outcome is its own: `mark_email` returns `updated`, `not_found`, `flags_added` and `flags_removed` (the changes asked for, made on the `updated` UIDs), plus, when any, `not_updated` (the server refused a change, or the connection was lost during it; the other change may have been made) and `not_attempted` (the connection was lost first), both safe to mark again; `move_email` returns `moved`, `not_found`, `new_uids` (old UID to new, or `null` without UIDPLUS) and `source_message` per UID, plus, when any, `partial: true` with `partial_uids` (copied but still in the source folder: do not retry those), `failed` (a reason per UID: "nothing changed" where the server refused it, or "its state is unknown" where the connection was lost during it, so check both folders before retrying that one) and `not_attempted` (the connection was lost first). `delete_email` with `uids` moves each one to Trash the same way and returns `move_email`'s fields, with `deleted_to` (the Trash folder) in place of `to`; `permanent: true` takes one `uid` only, so it is refused with `uids` (even with `ALLOW_PERMANENT_DELETE`), and so are `uids` in the Trash folder itself, where the only deletion left would be a permanent one. The Trash folder (and, for `move_email`, a target that is the source) is recognised by any spelling of its name, as the server would open it: with or without the namespace prefix some servers add (`Trash` and `INBOX.Trash` on Courier or a cPanel Dovecot), or in another case.
 
