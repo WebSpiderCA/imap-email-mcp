@@ -14,7 +14,7 @@ cut with.
 
 ## [2.3.0] - 2026-12-14
 
-Items [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https://github.com/WebSpiderCA/imap-email-mcp/pull/35) (B18 to B26); the release PR is linked here when it is opened.
+Items [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https://github.com/WebSpiderCA/imap-email-mcp/pull/35) (B18 to B26) and [#36](https://github.com/WebSpiderCA/imap-email-mcp/pull/36) (leftover nits); the release PR is linked here when it is opened.
 
 **Compatibility:** one change is breaking: the entry point moved to `src/index.js`, so an MCP client config that runs
 `index.js` must change (below). Two behaviours of an existing argument changed: a reply (`reply_to_uid`) to a message

@@ -27,6 +27,7 @@ the tag `v2.3.0` and the email.
 | **B24** | A per-account ignore list of automated senders, hidden unless asked; a compact one-line-per-message list format (D33) | M | [B24](specs/B24-ignore-and-compact.md) | PR #33 |
 | **B25** | `unanswered` filter; `\Answered` set on the original when a reply is sent; a reply to a message that isn't the conversation's latest refused unless forced (D33) | M | [B25](specs/B25-unanswered-reply-safety.md) | PR #34 |
 | **B26** | Trimmed reading: quoted history, signatures, mobile footers and Outlook header blocks cut (full text on request); `get_thread` can return the conversation's text in one call (D33) | L | [B26](specs/B26-trimmed-reading.md) | PR #35 |
+| **SWEEP-2.3** | Leftover nits sweep: 2.3.0, the CHANGELOG in Keep a Changelog form (D43), D42–D44, WebSpiderCA links, the login error | M | [SWEEP-2.3](specs/SWEEP-2.3-leftover-nits.md) | PR #36 |
 
 ## Order
 
