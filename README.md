@@ -156,6 +156,23 @@ Add to your config file:
 | `ATTACHMENT_DIR` | none | Absolute path of an existing folder for attachments; adds `list_attachments` and `download_attachment`, and the `attachments` argument of `create_draft`, `update_draft` and `send_email`. The server creates `outbox/` and `received/` in it; see [Attachments](#attachments) |
 | `MAX_ATTACHMENT_BYTES` | `26214400` (25 MiB) | The largest attachment `download_attachment` saves, and the largest file attached from `outbox/`, in bytes (at most 104,857,600, 100 MiB); a larger download is refused and the others are still saved, a larger file to attach stops the call. Each one is held in memory until it is complete. Files attached from `outbox/` come to at most 25 MiB per message whatever this says, so a value above that only raises the download limit |
 | `MAX_RECEIVED_BYTES` | `1073741824` (1 GiB) | The most `received/` may hold, in bytes: `download_attachment` refuses an attachment that would take it over this (or over 10,000 files); one call saves at most 256 MiB. Remove files from `received/` to make room |
+| `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
+
+### Fewer tools, fewer tokens
+
+Your MCP client sends every tool's name, description and arguments to the model with each request. `IMAP_TOOLS` exposes only the tools you list, so a server used to read mail costs far less of the context:
+
+| Group | Tools |
+|---|---|
+| `read` | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread` |
+| `organise` | `move_email`, `mark_email`, `delete_email` |
+| `drafts` | `list_drafts`, `get_draft`, `create_draft`, `update_draft` |
+| `send` | `send_email`, `send_draft` (only with `ALLOW_SEND=true`) |
+| `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`) |
+
+Measured on 2026-12-13 as the characters of the `tools/list` result: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 32,500; the default (12 tools) about 20,900; `IMAP_TOOLS=read` about 9,000. A token is roughly three to four characters.
+
+Groups and names mix (`IMAP_TOOLS=read,create_draft`). A group whose setting is off adds nothing (`send` without `ALLOW_SEND`; the startup message says so), and `ALLOW_PERMANENT_DELETE` still adds `permanent` to `delete_email` when `organise` or `delete_email` is listed. A tool you leave out is not only missing from the list: a call to it fails with `Unknown tool`. With `IMAP_TOOLS` set, the startup message adds `tools: <n> of <m>`, then any group that added none in brackets.
 
 ### Keeping your password out of the config
 
