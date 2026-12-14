@@ -2155,6 +2155,26 @@ for (const layout of Object.keys(LAYOUTS)) {
         }
       });
 
+      it('has_attachment: a folder whose matches only just fit the budget is taken by UID, never searched with nothing checked (R2.2, SE2, CO1)', async () => {
+        // INBOX's 2 matches are the whole budget of 2: their dates would leave no structure to check
+        const exact = await connect({ attachmentScanLimit: 2 });
+        try {
+          const res = await call(exact, 'search_emails', { all_folders: true, subject: 'co5', has_attachment: false, limit: 1, previews: false });
+          assert.ok(!res.error, res.error);
+          assert.equal(res.scanned, 2);
+          assert.ok(res.folders_not_scanned.includes(L.archive) && !res.folders_not_scanned.includes('INBOX'), res.folders_not_scanned.join(', '));
+          if (sort) {
+            assert.deepEqual(subjects(res), [['INBOX', 'co5 newest']]);
+            assert.equal(res.folders_by_uid, undefined);
+          } else {
+            assert.deepEqual(subjects(res), [['INBOX', 'co5 moved in']]);
+            assert.deepEqual(res.folders_by_uid, ['INBOX']);
+          }
+        } finally {
+          await exact.close();
+        }
+      });
+
       it('more dates than the per-folder bound: the folder is taken newest by UID and listed in folders_by_uid (B12 review)', async () => {
         // INBOX needs 2 dates (its newest UID's, then the candidate's), over a bound of 1; with SORT no dates are fetched
         const mcp = await connect({ dateFetchLimit: 1 });
@@ -2190,6 +2210,26 @@ for (const layout of Object.keys(LAYOUTS)) {
           }
         });
 
+        it('a non-ASCII criterion: UID SORT names UTF-8 once, without SEARCH\'s CHARSET (R2.2, CO7)', async () => {
+          const mcp = await connect();
+          try {
+            seen.length = 0;
+            const res = await call(mcp, 'search_emails', { all_folders: true, subject: 'caf\u00e9', limit: 1, previews: false });
+            assert.ok(!res.error, res.error);
+            assert.deepEqual(res.messages, []);
+            assert.equal(res.folders_failed, undefined);
+            const sorts = seen.filter((d) => / UID SORT /.test(d));
+            assert.ok(sorts.length, seen.join(' | '));
+            for (const d of sorts) {
+              assert.match(d, / UID SORT \(REVERSE ARRIVAL\) UTF-8 SUBJECT /, d);
+              assert.doesNotMatch(d, /CHARSET/i, d);
+            }
+            assert.ok(!seen.some((d) => /SINCE/i.test(d)), `no fallback to the dates: ${seen.join(' | ')}`);
+          } finally {
+            await mcp.close();
+          }
+        });
+
         it('a SORT answer is checked as a SEARCH answer is: no answer falls back to the dates; bad and repeated UIDs are dropped (B12 review)', async () => {
           const mcp = await connect();
           try {
@@ -2215,6 +2255,29 @@ for (const layout of Object.keys(LAYOUTS)) {
     });
   }
 }
+
+// R2.2 (CO4): without SORT, the SINCE re-search starts two days before the OLDEST date of the folder's `limit` highest
+// UIDs. INBOX: UID 1 from June 2025, UID 2 from January 2026, UID 3 moved in from 2020; with limit 2, both 2026's and
+// 2025's must be found, which a search from the newest of those dates would miss.
+describe('all_folders without SORT: candidates are searched from the oldest of the newest UIDs\' dates (R2.2, CO4)', () => {
+  it('limit 2 of 3 matches, the highest UID moved in from 2020: the two newest by date', async () => {
+    const storage = LAYOUTS.plain.storage();
+    storage.INBOX = { messages: [co5Message('co4 june', '2025-06-01T12:00:00Z'), co5Message('co4 january', '2026-01-01T12:00:00Z'), co5Message('co4 moved in', '2020-01-01T12:00:00Z')] };
+    const seen = [];
+    const server = hoodiecrow({ storage, plugins: [recordCommands(['UID SEARCH'], seen)] });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const client = await connectMcp(envFor(server.address().port));
+    try {
+      const res = await call(client, 'search_emails', { all_folders: true, subject: 'co4', limit: 2, previews: false });
+      assert.ok(!res.error, res.error);
+      assert.deepEqual(res.messages.map((m) => [m.folder, m.subject]), [['INBOX', 'co4 january'], ['INBOX', 'co4 june']]);
+      assert.ok(seen.some((d) => /SINCE 30-Dec-2019/i.test(d)), seen.join(' | '));
+    } finally {
+      await client.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
 
 describe('listing and all_folders on awkward accounts', () => {
   /** A server with `storage` (the gmail B6 mailbox by default) and `plugins`, and an MCP client on it. */

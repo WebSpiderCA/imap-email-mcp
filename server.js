@@ -2076,8 +2076,9 @@ async function sortByArrival(client, query) {
  * Without SORT: the matches (`uids`, ascending) that can be among the folder's `limit` newest by arrival, newest first
  * (B12, CO5), as { newest, byUid }. byUid: the dates couldn't all be fetched, so the matches are newest by UID instead,
  * as in 2.1 (the caller lists the folder in folders_by_uid). With has_attachment (`scan`) the scan goes on past
- * `limit`, so every match's INTERNALDATE is fetched and counts against the scan budget; a folder with more matches than
- * the budget has left is taken by UID, its newest scanned as far as the budget goes (D25). Otherwise only the dates
+ * `limit`, so every match's INTERNALDATE is fetched and counts against the scan budget; a folder whose matches, plus
+ * `limit` structure checks, are more than the budget has left is taken by UID, its newest scanned as far as the budget
+ * goes (D25; R2.2, SE2). Otherwise only the dates
  * that can matter are fetched: the `limit` highest UIDs' dates give the oldest of them, D, so the folder's `limit`
  * newest all arrived on or after D, and a second SEARCH with SINCE two days before D (SINCE ignores the time and zone)
  * finds every candidate; more than `dateLimit` dates in all: by UID. All fit: every match is a candidate, and with
@@ -2087,8 +2088,11 @@ async function newestByArrival(client, folder, query, uids, limit, scan, dateLim
   // Newest by UID, built only on the paths that use it.
   const reversed = (byUid) => ({ newest: [...uids].reverse(), byUid });
   if (scan) {
-    if (uids.length > scan.remaining) return reversed(true);
-    if (uids.length <= limit) return reversed(false);
+    if (uids.length <= limit) return reversed(uids.length > scan.remaining);
+    // The dates must leave at least `limit` structure checks, or a folder whose matches just fit the budget would be
+    // listed as searched with nothing checked (R2.2, SE2, CO1): it is taken by UID instead and checked as far as the
+    // budget goes.
+    if (uids.length + limit > scan.remaining) return reversed(true);
     scan.remaining -= uids.length;
     return { newest: newestFirst(uids, await arrivalTimes(client, uids)), byUid: false };
   }
@@ -3949,10 +3953,12 @@ export function toolDefinitions(config) {
         'true says there were more folders, and a message in more than one folder (same Message-ID) is listed once ' +
         '(duplicates_skipped counts the copies left out; total_matches counts a match in each folder). With ' +
         'has_attachment the scan cap is spent folder by folder, INBOX first: folders_not_scanned lists the folders ' +
-        'it never reached. On a server without SORT, putting a folder\'s matches in date order counts against the ' +
-        'cap too; a folder with more matches than the cap has left gives its newest by UID instead, checked as far as ' +
-        'the cap goes, and is listed in folders_by_uid: older mail in it may be missing, and older mail moved into it ' +
-        'may stand in for newer. Without has_attachment, a folder whose dates are too many to fetch is listed there too.' +
+        'it never reached. Where a folder isn\'t put in date order by SORT (a server without SORT or that refuses it, ' +
+        'or a folder of over 500,000 messages), putting its matches in date order counts against the cap too; a ' +
+        'folder whose matches, plus limit checks, are more than the cap has left gives its newest by UID instead, ' +
+        'checked as far as the cap goes, and is listed in folders_by_uid: older mail in it may be missing, and older ' +
+        'mail moved into it may stand in for newer. Without has_attachment, a folder whose dates are too many to fetch ' +
+        'is listed there too.' +
         UNTRUSTED,
       inputSchema: {
         type: 'object',
