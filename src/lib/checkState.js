@@ -129,7 +129,7 @@ function parseState(text) {
 /**
  * The stored state: `{ accounts }` (a Map of account name to `{ server, folders }`, folders a Map of folder to `{
  * uidvalidity, last_uid, checked_at }`), and `warning` when the file is corrupt (then accounts is empty). A missing
- * file is empty state. A file that can't be opened or isn't a file fails the call.
+ * file (or folder) is empty state. A file that can't be opened otherwise, or isn't a file, fails the call.
  */
 export function readState(dir) {
   const path = join(dir, STATE_FILE);
@@ -137,7 +137,9 @@ export function readState(dir) {
   try {
     fd = openSync(path, READ_FILE);
   } catch (err) {
-    if (err.code === 'ENOENT') return { accounts: new Map() };
+    // Missing, or a part of the path isn't a folder (POSIX says ENOTDIR where Windows says ENOENT): no state yet; a
+    // mark then fails to make the folder and says nothing was marked.
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return { accounts: new Map() };
     throw new Error(`${STATE_VAR}: ${STATE_FILE} can't be read (${err.code || 'error'})`);
   }
   let data;
