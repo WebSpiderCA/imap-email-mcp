@@ -221,12 +221,50 @@ describe('trimText rule by rule (B26)', () => {
     assert.equal(trimText(unknown).text, unknown, 'a long line is the sender\'s text');
   });
 
+  // 2.3 audit, RS1: a last line of a sign-off word and a long run of spaces or tabs made SIGN_OFF backtrack
+  // quadratically (40,000 spaces took 0.9 s a test). At these sizes a quadratic pattern takes minutes, far past 5 s.
   it('stays linear on hostile texts', () => {
     const start = Date.now();
-    for (const t of ['Thanks,\n'.repeat(100000), '> q\n'.repeat(100000), 'Sent from my iPhone\n'.repeat(100000), `${'From: x\n'.repeat(100000)}`, `On ${'a'.repeat(500000)} wrote:\n> q\n`]) {
+    for (const t of [
+      'Thanks,\n'.repeat(100000),
+      '> q\n'.repeat(100000),
+      'Sent from my iPhone\n'.repeat(100000),
+      `${'From: x\n'.repeat(100000)}`,
+      `On ${'a'.repeat(500000)} wrote:\n> q\n`,
+      `Hello\n\nthanks${' '.repeat(200000)}x\n`,
+      `Hello\n\nRegards${'\t'.repeat(200000)}x`,
+      `x\n\nthanks${' \t'.repeat(500000)}x`,
+    ]) {
       trimText(t);
     }
     assert.ok(Date.now() - start < 5000, `took ${Date.now() - start} ms`);
+  });
+
+  it('still cuts a sign-off with spaces or tabs around its "," or "!", and not one whose line is over 40 characters', () => {
+    for (const line of ['Thanks', 'thanks  ,', 'Regards\t!\t', '  Best regards,  ']) {
+      assert.equal(trimText(`On my way.\n\n${line}\nAlice\n`).text, 'On my way.\n', JSON.stringify(line));
+    }
+    for (const line of [`Thanks${' '.repeat(40)},`, 'Thanks,,', 'Thanks!,']) {
+      const t = `On my way.\n\n${line}\nAlice\n`;
+      assert.equal(trimText(t).text, t, JSON.stringify(line));
+    }
+  });
+
+  // 2.3 audit, RS3: an Outlook forward behind a gateway's or a list's tag was trimmed, its forwarded text cut as a
+  // header block.
+  it('takes a subject with up to 5 bracketed tags before Fw: or Fwd: as a forward, and nothing else', () => {
+    const t = 'Please handle this today.\n\n________________________________\nFrom: Carol <carol@vendor.example>\nSent: Monday\nSubject: Contract\n\nThe price rises 40%.\n';
+    for (const subject of ['FW: Contract', '[EXTERNAL] FW: Contract', '[ext] Fwd: Contract', ' [a] [b][c] fw : x', `${'[t]'.repeat(5)}Fwd: x`, `[${'x'.repeat(40)}] FW: y`]) {
+      assert.equal(trimText(t, { subject }).trim_skipped, 'a forwarded message', subject);
+    }
+    for (const subject of ['Contract', '[EXTERNAL] Contract', `${'[t]'.repeat(6)}Fwd: x`, `[${'x'.repeat(41)}] FW: y`, '[a]b FW: x', 'Re: [EXTERNAL] FW: x']) {
+      assert.equal(trimText(t, { subject }).trim_skipped, undefined, subject);
+      assert.equal(trimText(t, { subject }).text, 'Please handle this today.\n', subject);
+    }
+    const start = Date.now();
+    trimText(t, { subject: `${'[x'.repeat(100000)}` });
+    trimText(t, { subject: `${'[] '.repeat(100000)}` });
+    assert.ok(Date.now() - start < 1000, `took ${Date.now() - start} ms`);
   });
 });
 
@@ -552,6 +590,16 @@ for (const layout of Object.keys(LAYOUTS)) {
       // The newest 6 fill the 300-character budget (50 characters each), but the batch of 10 they are in is fetched
       // whole: one source fetch in each folder for it, and the 12 older (the next batches) are never fetched.
       assert.equal(sources.length, 2, sources.join('\n'));
+      // 2.3 audit, CO3: exactly the newest 10, 5 in each folder (Archive 26-30, Sent 7-11), so another batch size fails.
+      assert.deepEqual(sources.map((f) => /UID FETCH (\S+)/i.exec(f)[1]).sort(), ['26:30', '7:11']);
+    });
+
+    it('get_thread include_text fetches the sources 10 at a time, newest first (2.3 audit, CO3)', async () => {
+      const before = fetches.length;
+      await ok(mcp, 'get_thread', { uid: 30, include_text: true, previews: false });
+      const sets = fetches.slice(before).filter((f) => /BODY\.PEEK\[\]/i.test(f)).map((f) => /UID FETCH (\S+)/i.exec(f)[1]);
+      // 22 messages: batches of 10, 10 and 2, each split by folder (the newest 10 are Archive 26-30 and Sent 7-11).
+      assert.deepEqual(sets, ['7:11', '26:30', '2:6', '21:25', '1', '20']);
     });
   });
 }

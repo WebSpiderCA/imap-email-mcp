@@ -128,8 +128,9 @@ function accountProp(accounts, multi, cap) {
       '(read in the order given). Required: this server has several accounts. ' +
       switches +
       ' With "all" or a list the accounts are read one after another, each as it would be alone (folder, limit and ' +
-      'the other arguments apply to each), and the result is { accounts: [...], accounts_failed: [...] }: each entry ' +
-      "is that account's result with account, or { account, error } when its connection, login or folder failed " +
+      'the other arguments apply to each; a server silent for its connection timeout fails that account), and the ' +
+      "result is { accounts: [...], accounts_failed: [...] }: each entry is that account's result with account, or " +
+      '{ account, error } when its connection, login or folder failed ' +
       `(never shown as empty; its name is then in accounts_failed). At most ${cap} messages are listed in all: an ` +
       `account is read only while the messages already listed plus limit are at most ${cap}, the rest are listed as ` +
       '{ account, not_read: "result limit" } and the result has result_limit_reached: true (a smaller limit reads ' +
@@ -226,10 +227,37 @@ function singleAccountOnly(tool, accounts, args) {
 }
 
 /**
+ * An account's config for its part of a read across accounts (2.3 audit, AC1): its IMAP socket timeout (how long a
+ * command may wait with nothing from the server) no longer than its connection timeout, so a server that greets and
+ * then stalls ends only its own part, as failed, after IMAP_CONNECTION_TIMEOUT (15 s by default) instead of holding up
+ * every account after it for IMAP_SOCKET_TIMEOUT (5 minutes). A server that keeps answering is never cut short.
+ */
+function acrossAccounts(account) {
+  const { connectionTimeout, socketTimeout } = account.imap;
+  if (!(connectionTimeout < socketTimeout)) return account;
+  return { ...account, imap: { ...account.imap, socketTimeout: connectionTimeout } };
+}
+
+/** The error of an account that timed out in a read across accounts (acrossAccounts), naming the bound. */
+function acrossError(account, err) {
+  const message = err?.message || String(err);
+  if (err?.code !== 'ETIMEOUT' && !/^Socket timeout/i.test(message)) return message;
+  const { connectionTimeout, socketTimeout } = account.imap;
+  if (!(connectionTimeout < socketTimeout)) return message;
+  return (
+    `timed out: the IMAP server sent nothing for ${connectionTimeout / 1000} s, this account's IMAP_CONNECTION_TIMEOUT, ` +
+    'which bounds each account in a read across accounts; a call for this account alone waits up to its ' +
+    `IMAP_SOCKET_TIMEOUT (${socketTimeout / 1000} s)`
+  );
+}
+
+/**
  * One of the MULTI_ACCOUNT_TOOLS across `chosen` (B22, D34 4): its arguments are checked once, before any connection
  * (a problem refuses the call), then each account is read in turn over its own connection, closed before the next
- * opens. An account whose read throws, whatever the error, is `{ account, error }` (the message a call for it alone
- * would give, as that call reports any error) and is listed in accounts_failed, never shown as empty. An account is
+ * opens, so there is one connection at a time. A server that stops answering ends its account's part after its
+ * connection timeout (acrossAccounts). An account whose read throws, whatever the error, is `{ account, error }` (the
+ * message a call for it alone would give, as that call reports any error, or the timeout's) and is listed in
+ * accounts_failed, never shown as empty. An account is
  * read only while the messages already listed plus the call's limit are at most `cap` (the first always is); the call's
  * limit is at most MAX_LIMIT, which the cap equals outside tests, so the total never passes it and no account's list is
  * cut short (a test cap below the limit lets the first account pass it); the
@@ -253,13 +281,13 @@ async function readAccounts(tool, chosen, args, { all, several, cap, server }) {
     const refused = several ? accountRefusal(tool, account, args, all) : null;
     try {
       if (refused) throw new Error(refused);
-      const data = await read(account);
+      const data = await read(acrossAccounts(account));
       entries.push(withAccount(tool, name, data));
       // A compact listing (B24) has its messages as lines.
       if (Array.isArray(data?.messages)) listed += data.messages.length;
       else if (Array.isArray(data?.lines)) listed += data.lines.length;
     } catch (err) {
-      entries.push({ account: name, error: err?.message || String(err) });
+      entries.push({ account: name, error: acrossError(account, err) });
       failed.push(name);
     }
   }

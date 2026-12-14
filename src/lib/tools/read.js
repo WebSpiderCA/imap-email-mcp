@@ -49,14 +49,16 @@ import { folderProp, limitProp, LISTED, previewsProp, uidProp, UNTRUSTED, window
 const NEW_ONLY_HINT =
   ' new_only: true lists only the messages that arrived since this account\'s folder was last marked checked: those ' +
   'whose UID is above stored_uid, with the other filters applied. When more than limit are new, the oldest limit of ' +
-  'them are listed (still newest first) with more_new: true: mark them checked and call again for the next page, so ' +
-  'no message is passed over. With no stored entry (or one for another mailbox under this account name) the result ' +
-  'is the newest limit, with first_check: true; when the folder\'s UIDVALIDITY changed (its UIDs were renumbered), ' +
-  'the newest limit with uidvalidity_changed: true. mark_checked: true (only with new_only) then stores the highest ' +
-  'UID listed, or on a first check or a UIDVALIDITY change the folder\'s highest UID as the baseline, and gives it as ' +
-  'marked_checked_uid; without mark_checked the next call lists the same messages again. The state is a local file ' +
-  '(IMAP_STATE_DIR): nothing is changed on the mail server and nothing is marked read. state_warning means the file ' +
-  'was corrupt and treated as empty; a write that fails is an error saying nothing was marked.';
+  'them are listed (still newest first) with more_new: true: mark them checked and call again for the next page. With ' +
+  'no stored entry (or one for another mailbox under this account name) the result is the newest limit, with ' +
+  'first_check: true; when the folder\'s UIDVALIDITY changed (its UIDs were renumbered), the newest limit with ' +
+  'uidvalidity_changed: true. mark_checked: true (only with new_only; not with unseen_only, the dates or unanswered, ' +
+  'which would pass over the new mail they leave out) then stores the highest UID listed, or on a first check or a ' +
+  'UIDVALIDITY change the folder\'s highest UID as the baseline, and gives it as marked_checked_uid: only mail the ' +
+  'ignore list or hide_automated hid (counted) is passed over. Without mark_checked the next call lists the same ' +
+  'messages again. The state is a local file (IMAP_STATE_DIR): nothing is changed on the mail server and nothing is ' +
+  'marked read. state_warning means the file was corrupt and treated as empty; a write that fails is an error saying ' +
+  'nothing was marked.';
 
 /** list_emails' new_only and mark_checked, only with IMAP_STATE_DIR (B23). */
 const NEW_ONLY_PROPS = {
@@ -70,54 +72,53 @@ const NEW_ONLY_PROPS = {
   },
 };
 
-/** list_emails' and search_emails' word on hiding and the compact format (B24, D33). */
-const HIDING_HINT =
-  " An account's IGNORE_SENDERS (substrings of the From header, set by the user) leaves those senders' mail out, " +
-  'before limit: the result then has ignored_hidden, how many matches it hid; include_ignored: true shows them. ' +
-  'hide_automated: true (or the account\'s HIDE_AUTOMATED) also leaves out mail with an Auto-Submitted, ' +
-  'List-Unsubscribe or List-Id header or Precedence bulk, list or junk, counted in automated_hidden (a message both ' +
-  'rules hide counts in both); false shows it. format: "compact" replaces messages with columns (their names) and lines, ' +
-  'one tab-separated line per message: uid, folder (all_folders only), date (YYYY-MM-DD HH:MM, UTC), from (the first ' +
-  'address, +n for more), subject, flags (S seen, F flagged, A answered, D draft, @ attachments), dup ("yes" for ' +
-  `duplicate_message_id, only when some message has it) and preview (up to ${COMPACT_PREVIEW_CHARS} characters, ` +
-  '"…" when cut; not with previews: false); tabs and line breaks in a field are spaces.';
+/**
+ * list_emails' and search_emails' word on hiding and the compact format (B24, D33). The ignore list's sentence only
+ * when an account has IGNORE_SENDERS (2.3 audit, CO1: the README has the rest).
+ */
+const hidingHint = (config) =>
+  (config.ignoreSenders?.length
+    ? " The account's IGNORE_SENDERS (From substrings the user set) leaves those senders' mail out before limit, " +
+      'counted in ignored_hidden; include_ignored: true shows it.'
+    : '') +
+  ' hide_automated: true (or the account\'s HIDE_AUTOMATED) leaves out mailing-list, bulk and auto-submitted mail, ' +
+  'counted in automated_hidden; false shows it. format: "compact" replaces messages with columns (their names) and ' +
+  'lines, one tab-separated line per message (date in UTC; flags S seen, F flagged, A answered, D draft, @ ' +
+  `attachments; preview cut at ${COMPACT_PREVIEW_CHARS} characters), each field made one line.`;
 
 /** list_emails' and search_emails' word on unanswered (B25, D33). */
 const UNANSWERED_HINT =
-  ' unanswered: true lists only mail nobody has answered: no \\Answered flag, not a draft, and not from your own ' +
-  'addresses (EMAIL_FROM\'s address, and SMTP_USER and IMAP_USER when they are addresses, matched as the server\'s ' +
-  'SEARCH FROM matches, a substring), left out in the server\'s search before limit, so the counts see only those. A reply sent from another ' +
-  'client that doesn\'t set \\Answered, or mail answered before the flag was kept, still shows as unanswered.';
+  ' unanswered: true lists only mail without \\Answered, not a draft and not from your own addresses (matched as ' +
+  "SEARCH FROM matches, a substring), in the server's search before limit. A reply sent from a client that doesn't set " +
+  '\\Answered still shows as unanswered.';
 
-/** What trim cuts and never cuts (B26, D33), for get_email's and get_thread's descriptions. */
+/** What trim cuts and never cuts (B26, D33), for get_email's description; get_thread's refers to it. */
 const TRIM_RULES =
-  'the quoted history at the end (its > lines and the "On … wrote:" above them; quoted lines with the sender\'s own ' +
-  'text below them stay, and kept_inline_quotes: true says so), Outlook\'s header blocks ("From: … Sent: … Subject: …", ' +
-  '"-----Original Message-----") and everything below them, a signature ("-- " and below, or a sign-off such as ' +
-  '"Thanks," with at most 4 short lines below it, a short question among them) and a mobile footer ("Sent from my …", ' +
-  '"Get Outlook for iOS"). A forward\'s text is never cut (only a header block above it, in a reply quoting the ' +
-  'forward). trimmed counts the characters cut by kind (quoted, header_block, signature, footer; the blank lines left ' +
-  'at the end after a cut go uncounted), text_untrimmed_chars is the whole text\'s length, and trim_skipped says why ' +
-  `nothing was cut ("nothing would be left", "a forwarded message", "too long to trim": over ${MAX_TRIM_CHARS.toLocaleString('en-US')} characters). ` +
-  'The HTML is never trimmed. A message can make its own text look like quoted history, ' +
-  'so a trimmed text may hide some of what the sender wrote, never anything else';
+  'the quoted history at the end (> lines and the "On … wrote:" above them; quoted lines with the sender\'s own text ' +
+  'below them stay, kept_inline_quotes: true), Outlook header blocks ("From: … Sent: … Subject: …", "-----Original ' +
+  'Message-----") and all below them, a signature ("-- ", or a short block after a sign-off such as "Thanks,") and ' +
+  "mobile footers (\"Sent from my …\"). A forward's text is never cut. trimmed counts the characters cut by kind, " +
+  'text_untrimmed_chars is the whole text\'s length, and trim_skipped says why nothing was cut ("nothing would be ' +
+  `left", "a forwarded message", "too long to trim": over ${MAX_TRIM_CHARS.toLocaleString('en-US')} characters). The HTML is never trimmed`;
+
+/** The caveat every trimmed text carries: the rules read the sender's text, so it can hide some of its own. */
+const TRIM_CAVEAT = 'A message can make its own text look like quoted history, so a trimmed text may hide some of what its sender wrote, never anything else.';
 
 /** get_email's word on trim (B26). */
 const GET_EMAIL_TRIM_HINT =
-  `trim: true cuts what replies repeat from the text: ${TRIM_RULES}; trim: false (the default) shows it all. With ` +
-  'trim, offset and the text_* window fields count in the trimmed text. ';
+  `trim: true cuts what replies repeat from the text: ${TRIM_RULES}; trim: false (the default) shows it all. ${TRIM_CAVEAT} ` +
+  'With trim, offset and the text_* window fields count in the trimmed text. ';
 
 const MAX_THREAD_TEXT_MIB = `${MAX_THREAD_TEXT_BYTES / (1024 * 1024)} MiB`;
 
 /** get_thread's word on include_text (B26). */
 const includeTextHint = (config) =>
-  ' include_text: true adds each listed message\'s text, read as get_email reads it and trimmed (trim: false for the ' +
-  `whole texts): ${TRIM_RULES}. The texts share one budget of MAX_BODY_CHARS (${config.maxBodyChars} characters), ` +
-  'filled newest first: the message that overflows it is cut to fit (text_truncated: true), each older one gets ' +
-  `text_omitted: "result limit", and the result text_budget_reached: true. A message over ${MAX_THREAD_TEXT_MIB} gets text_omitted: ` +
-  '"too large", and one that can\'t be read text_omitted: "failed: <why>" (a lost connection fails the call): read ' +
-  'those with get_email. Past the spent budget every older message gets "result limit", whatever its size. The ' +
-  'sources are fetched 10 at a time, and no further batch once the budget is spent.';
+  " include_text: true adds each listed message's text, read and trimmed as get_email's trim: true does (trim: false " +
+  `for the whole texts). ${TRIM_CAVEAT} The texts share one budget of MAX_BODY_CHARS (${config.maxBodyChars} ` +
+  'characters), filled newest first: the message that overflows it is cut to fit (text_truncated: true), each older ' +
+  `one gets text_omitted: "result limit", and the result text_budget_reached: true. A message over ${MAX_THREAD_TEXT_MIB} ` +
+  'gets text_omitted: "too large", and one that can\'t be read text_omitted: "failed: <why>" (a lost connection fails ' +
+  'the call): read those with get_email.';
 
 /** get_thread's include_text and trim (B26). */
 const THREAD_TEXT_PROPS = {
@@ -178,7 +179,7 @@ export function readTools(config) {
       name: 'list_emails',
       description: 'List the most recently received emails in a folder. Filters combine.' +
         ' Newest first by arrival (server UID order), not by the Date header.' + LISTED +
-        (config.stateDir ? NEW_ONLY_HINT : '') + UNANSWERED_HINT + HIDING_HINT + UNTRUSTED,
+        (config.stateDir ? NEW_ONLY_HINT : '') + UNANSWERED_HINT + hidingHint(config) + UNTRUSTED,
       inputSchema: {
         type: 'object',
         properties: {
@@ -253,7 +254,7 @@ export function readTools(config) {
         'mail moved into it may stand in for newer. Without has_attachment, a folder whose dates are too many to fetch ' +
         'is listed there too.' +
         UNANSWERED_HINT +
-        HIDING_HINT +
+        hidingHint(config) +
         UNTRUSTED,
       inputSchema: {
         type: 'object',
@@ -428,7 +429,22 @@ export const accountReads = {
     if (!Object.keys(query).length) query.all = true;
     const previews = optionalBool(args, 'previews') !== false;
     const { format, ...hiding } = listingOptions(args);
-    const forAccount = accountQuery(query, optionalBool(args, 'unanswered') === true);
+    const unanswered = optionalBool(args, 'unanswered') === true;
+    // A mark moves to the highest UID listed, so new mail a filter left out below it would be passed over for good
+    // and counted nowhere (2.3 audit, ST4): marking is refused with a filter. The hiding rules count what they hide.
+    const filters = [
+      query.seen === false && 'unseen_only',
+      since && 'since_date',
+      before && 'before_date',
+      unanswered && 'unanswered',
+    ].filter(Boolean);
+    if (mark && filters.length) {
+      throw new InputError(
+        `mark_checked can't be used with ${filters.join(', ')}: the mark moves to the highest UID listed, so new mail ` +
+          'that filter left out would be passed over. List with the filter without mark_checked, or mark with new_only alone'
+      );
+    }
+    const forAccount = accountQuery(query, unanswered);
     if (newOnly) {
       return { limit, read: (config) => listNew(config, folder, forAccount(config), limit, { previews, mark, hiding, format }) };
     }

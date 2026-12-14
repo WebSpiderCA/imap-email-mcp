@@ -174,6 +174,24 @@ describe('credential store: the command per platform (B8)', () => {
     }
   });
 
+  // 2.3 audit, AC5: only IMAP_PASSWORD and SMTP_PASSWORD were dropped, so the numbered accounts' plain passwords
+  // (IMAP_1_PASSWORD, IMAP_2_SMTP_PASSWORD) reached the child.
+  it('the child gets no variable whose name ends in PASSWORD: the numbered accounts\' neither (AC5)', () => {
+    const env = {
+      PATH: '/usr/bin',
+      IMAP_1_PASSWORD: 'p1',
+      IMAP_2_SMTP_PASSWORD: 'p2',
+      imap_20_password: 'p3',
+      IMAP_3_PASSWORD_CREDENTIAL: 'imap-email-mcp-three',
+      SOME_TOOL_PASSWORD: 'p4',
+    };
+    for (const platform of ['win32', 'darwin', 'linux']) {
+      const { options } = credentialCommand('n', { platform, env });
+      assert.deepEqual(Object.keys(options.env).filter((k) => /PASSWORD/i.test(k)), ['IMAP_3_PASSWORD_CREDENTIAL'], platform);
+      assert.equal(options.env.PATH, '/usr/bin', platform);
+    }
+  });
+
   it('readCredential runs that command through execFile, the name reaching it unchanged', async () => {
     for (const platform of ['win32', 'darwin', 'linux']) {
       const exec = platform === 'darwin' ? macExec(SECRET) : fakeExec([null, SECRET]);

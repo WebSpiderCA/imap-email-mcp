@@ -6,8 +6,9 @@
  */
 
 import nodemailer from 'nodemailer';
+import { accountName } from './config.js';
 import { NO_CONTENT_ACCESS } from './constants.js';
-import { certificateAdvice, TLS_CERT_ERROR } from './errors.js';
+import { certificateAdvice, serverText, TLS_CERT_ERROR } from './errors.js';
 
 /** STARTTLS is required on a plain-text start (SMTP_SECURE=false) unless SMTP_REQUIRE_TLS=false. */
 function smtpRequiresStartTls(config) {
@@ -70,6 +71,19 @@ const sendUnknown = (reason) =>
 const outcomeUnknown = (err, handedOver) => handedOver && typeof err?.responseCode !== 'number' && err?.code !== 'ESTREAM';
 
 /**
+ * A refused SMTP login (nodemailer's EAUTH, before any message data is sent) as `Login failed for account "<name>"
+ * (SMTP): <the server's text>`, the text as the IMAP login error gives it (serverText: an echoed password replaced, on
+ * one line, at most 300 code points; 2.3 audit, AC2): the server's reply when nodemailer has it, else nodemailer's
+ * message (its own "Missing credentials for ..."). nodemailer's message alone ("Invalid login: <the whole reply>") was
+ * passed on unbounded, with any password the server echoed.
+ */
+function smtpLoginError(config, err) {
+  const reply = typeof err.response === 'string' && err.response ? err.response : '';
+  const text = serverText(reply || err.message || 'the server refused the login', { user: config.smtp?.user, pass: config.smtp?.pass });
+  return new Error(`Login failed for account "${accountName(config)}" (SMTP): ${text}`);
+}
+
+/**
  * Send `mail` over SMTP (smtpTransport, smtpSend) with file and URL access off, on the transport and on the message.
  * A failure after the message data was handed over is reported as "unknown whether it was sent" (D13), never as a
  * plain error that invites a retry.
@@ -95,6 +109,7 @@ export async function sendMessage(config, mail) {
     return await smtpSend(config, transporter, { ...mail, ...NO_CONTENT_ACCESS });
   } catch (err) {
     if (outcomeUnknown(err, handedOver)) throw Object.assign(new Error(sendUnknown(err?.message ?? String(err))), { outcomeUnknown: true });
+    if (err?.code === 'EAUTH') throw smtpLoginError(config, err);
     throw err;
   } finally {
     transporter.close();

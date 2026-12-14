@@ -14,14 +14,17 @@ cut with.
 
 ## [2.3.0] - 2026-12-14
 
-Items [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https://github.com/WebSpiderCA/imap-email-mcp/pull/35) (B18 to B26) and [#36](https://github.com/WebSpiderCA/imap-email-mcp/pull/36) (leftover nits); the release PR is linked here when it is opened.
+Items [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https://github.com/WebSpiderCA/imap-email-mcp/pull/35) (B18 to B26), [#36](https://github.com/WebSpiderCA/imap-email-mcp/pull/36) (leftover nits) and [#37](https://github.com/WebSpiderCA/imap-email-mcp/pull/37) (the 2.3 security audit's fixes); the release PR is linked here when it is opened.
 
 **Compatibility:** one change is breaking: the entry point moved to `src/index.js`, so an MCP client config that runs
 `index.js` must change (below). Two behaviours of an existing argument changed: a reply (`reply_to_uid`) to a message
 that isn't the latest in its conversation is refused unless `reply_to_latest: false`, and a sent reply flags its
 original `\Answered`. Results changed only at the edges: `search_emails` with `all_folders` lists the copy of a
 Message-ID that arrived first, a Message-ID holding a format character is no longer reported or used in a reply,
-and a refused login's error names the account and the server's text (Changed and Fixed below). Every other existing
+and a refused IMAP or SMTP login's error names the account and the server's text (Changed and Fixed below). Code
+that embeds the server must change its imports: the root `server.js` and `credentials.js` are gone; `createServer` is
+in `src/lib/server.js`, `loadConfig`, `validateConfig` and `prepareAttachments` are in `src/lib/config.js`, and
+`resolvePasswords` is in `src/lib/credentials.js` (see [Development](README.md#development)). Every other existing
 tool, argument, result and setting is unchanged, and the new ones are optional.
 
 ### Breaking
@@ -76,17 +79,56 @@ tool, argument, result and setting is unchanged, and the new ones are optional.
   text>` instead of `Command failed`, adding for Gmail that it needs an app password; a password the server echoes
   (in any letter case) is replaced with `[password]`, in the error and in the connection log. See
   [Troubleshooting](README.md#troubleshooting).
+- **A refused SMTP login says so the same way:** `Login failed for account "<name>" (SMTP): <the server's text>`, on
+  one line, at most 300 characters, an echoed password replaced, instead of nodemailer's `Invalid login: <the
+  server's whole reply>` (2.3 audit). See [Troubleshooting](README.md#troubleshooting).
+- **The reply-to-latest refusal says where a reply to the newer message would go** (its Reply-To, and when that
+  differs from its From), labels that message's date, From and Subject as its sender's text (cut at 200 characters),
+  and asks the client to confirm with the user, preferably with a draft, before replying to it: anyone who knows the
+  conversation can send a "newer" message (2.3 audit). See
+  [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
+- **`mark_checked` is refused with `unseen_only`, `since_date`, `before_date` or `unanswered`:** the mark moves to the
+  highest UID listed, so new mail the filter left out was passed over for good (2.3 audit). See
+  [New mail since the last check](README.md#new-mail-since-the-last-check).
 
 ### Fixed
 
 - A reply's In-Reply-To and References, and `get_thread`'s `message_id` and `in_reply_to`, leave out a Message-ID
   holding a format character (a bidi override or a zero-width character), as they leave out control characters.
+- From the 2.3 security audit and code review:
+  - Every listing keeps only the messages it asked the server for: an unsolicited FETCH during the command (another
+    client flagging a newer message) was listed as an extra row and moved `new_only`'s mark past mail never shown,
+    and a row without a UID could write a mark the next read called corrupt, emptying every account's marks. A mark
+    the server gave no usable UID or UIDVALIDITY for is refused, nothing written.
+  - In a read across accounts, an account whose server greets and then stops answering fails after its
+    `IMAP_CONNECTION_TIMEOUT`, not after `IMAP_SOCKET_TIMEOUT` (5 minutes), so the accounts after it are still read.
+    See [Several accounts](README.md#several-accounts).
+  - A forward whose subject has a gateway's or a list's tag first (`[EXTERNAL] FW:`) is no longer trimmed. See
+    [Reading less](README.md#reading-less).
+  - In the reply check, a message that arrived in the same second as the original counts as newer when its UID in
+    the same folder is higher; in another folder the reply goes ahead "not checked", saying why.
+  - Compact lines drop format characters (bidi controls, zero-width characters) and make wide spaces one space, and a
+    Date header that isn't a date is cut at 40 characters. See [Compact lists](README.md#compact-lists).
+  - An `IGNORE_SENDERS` entry starting with a backslash stops the server at startup (the server refused every
+    listing of that account).
+  - The README no longer says two servers sharing `IMAP_STATE_DIR` can only repeat a message: one state folder is
+    for one server process.
 
 ### Security
 
 - Dependencies updated within their major versions: imapflow 2.12.4 (three regular expressions with a quadratic
   worst case replaced by linear scans), nodemailer 10.6.7 (an address with a second `@` after the mailbox names no
   recipient), mailparser 3.15.5, and smtp-server 3.21.12 for the tests.
+- From the 2.3 security audit:
+  - Trimming can no longer be made to hang the server: a sign-off pattern backtracked quadratically on a long run of
+    spaces, so one stranger's message blocked every call for minutes; every line is measured before a pattern reads
+    it, and no pattern has quantifiers that can match the same text.
+  - On Linux and macOS the accounts file, and an existing `IMAP_STATE_DIR`, must be writable only by you (or root),
+    as must every folder above them, or the server doesn't start. The accounts file may not be inside any account's
+    `ATTACHMENT_DIR`, and it is never attached. See [Several accounts](README.md#several-accounts).
+  - The credential reader's child gets no variable whose name ends in `PASSWORD`: the numbered accounts' plain
+    passwords reached it. A refused login's error also replaces the password as IMAP's LOGIN quotes it and as
+    AUTHENTICATE sends it in base64, and the connection log replaces its one-line spelling too.
 
 ## [2.2.0] - 2026-12-14
 

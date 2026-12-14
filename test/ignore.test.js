@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { compactList } from '../src/lib/compact.js';
 import { loadConfig, MAX_IGNORE_SENDERS, validateConfig } from '../src/lib/config.js';
 import { call, connectConfig, connectMcp, envFor } from './support/mcp.js';
 import { accountImap, appendRaw, encodedWord, hoodiecrow, mime, refuse, startImap } from './support/mocks.js';
@@ -262,6 +263,16 @@ describe('IGNORE_SENDERS and HIDE_AUTOMATED at startup (B24)', () => {
     for (const p of problems({ IGNORE_SENDERS: 'a@example.com,secret part@example.com' })) assert.ok(!p.includes('secret'), 'never the text');
   });
 
+  // 2.3 audit, ST7: imapflow sends "\Seen" as a bare flag atom, the server answers BAD to FROM \Seen, and every listing
+  // of the account failed. A backslash further in is sent quoted, so it stays allowed.
+  it('an entry starting with a backslash stops the server, by position', () => {
+    assert.deepEqual(problems({ IGNORE_SENDERS: 'a@example.com,\\Seen,\\' }), [
+      'IGNORE_SENDERS entry 2 starts with a backslash',
+      'IGNORE_SENDERS entry 3 starts with a backslash',
+    ]);
+    assert.deepEqual(problems({ IGNORE_SENDERS: 'a\\b@example.com' }), []);
+  });
+
   it('HIDE_AUTOMATED is true or false', () => {
     assert.equal(loadConfig({ ...base, HIDE_AUTOMATED: ' TRUE ' }).hideAutomated, true);
     assert.equal(loadConfig(base).hideAutomated, false);
@@ -460,6 +471,20 @@ describe('the compact format (B24)', () => {
       assert.doesNotMatch(line, new RegExp(`[\\r\\n${LS}${PS}]`));
       assert.equal(line.split('\t').length, res.columns.length, line);
     }
+  });
+
+  // 2.3 audit, ST5 and ST6: format characters and wide spaces passed through, and a Date header that isn't a date was
+  // kept whole however long.
+  it('drops format characters (bidi, zero-width, BOM), makes wide spaces one space, and cuts a non-date Date at 40', () => {
+    const row = (summary, from = [{ name: 'Eve⁦‮', address: 'eve@example.com' }]) => ({
+      msg: { uid: 7, envelope: { from }, flags: new Set() },
+      summary,
+      preview: 'pre​view  text',
+    });
+    const [line] = compactList([row({ date: 'x'.repeat(5000), subject: 'A‮b​c﻿  d e⁦f⁩' })]).lines;
+    assert.deepEqual(line.split('\t'), ['7', `${'x'.repeat(40)}…`, 'Eve <eve@example.com>', 'Abc d ef', '', 'preview text']);
+    assert.equal(compactList([row({ date: 'soon', subject: 's' })]).lines[0].split('\t')[1], 'soon', 'a short one is kept');
+    assert.equal(compactList([row({ date: '2026-12-14T08:30:00.000Z', subject: 's' })]).lines[0].split('\t')[1], '2026-12-14 08:30');
   });
 
   it('has no preview column with previews: false', async () => {

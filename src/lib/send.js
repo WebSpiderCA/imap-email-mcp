@@ -5,13 +5,12 @@
  * @license MIT
  */
 
-// imapflow's UID-set packing (package export ./lib/*.js), for the In-Reply-To matches' envelopes
-import { packMessageRange } from 'imapflow/lib/tools.js';
 import addressparser from 'nodemailer/lib/addressparser';
 import { InputError } from './errors.js';
 import { dateValue } from './format.js';
 import { requireSpecialFolder, searchUids } from './imapClient.js';
 import { extractMessageIds, messageIdOf } from './messageIds.js';
+import { fetchByUid } from './messageParts.js';
 import { THREAD_ID } from './thread.js';
 import { parseUid } from './validation.js';
 
@@ -70,8 +69,10 @@ export async function markAnsweredById(client, parsed) {
     }
     const exact = [];
     for (let i = 0; i < uids.length && exact.length < 2; i += ANSWERED_BATCH) {
-      const rows = await client.fetchAll(packMessageRange(uids.slice(i, i + ANSWERED_BATCH)), { uid: true, envelope: true }, { uid: true });
-      for (const row of rows) if (messageIdOf(row) === id) exact.push(row.uid);
+      // One row per UID asked for (fetchByUid): a duplicated or unsolicited row never counts as a second match.
+      for (const row of await fetchByUid(client, uids.slice(i, i + ANSWERED_BATCH), { envelope: true })) {
+        if (messageIdOf(row) === id) exact.push(row.uid);
+      }
     }
     if (!exact.length) return 'not found in INBOX';
     if (exact.length > 1) return 'more than one message in INBOX has that Message-ID';

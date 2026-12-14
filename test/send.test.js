@@ -4,6 +4,7 @@
 // UIDPLUS and MOVE) only, as B18's send tests were.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { SMTPServer } from 'smtp-server';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -313,6 +314,57 @@ describe('2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch
     } finally {
       await mcp.close();
       await new Promise((resolve) => smtp.server.close(resolve));
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  });
+});
+
+// 2.3 audit, AC2: nodemailer's "Invalid login: <the server's whole reply>" was the error, password and all.
+describe('a refused SMTP login (2.3 audit, AC2)', () => {
+  const PASS = 'Hunter2-Secret';
+  let smtp;
+  before(async () => {
+    smtp = new SMTPServer({
+      authOptional: false,
+      disabledCommands: ['STARTTLS'],
+      allowInsecureAuth: true,
+      logger: false,
+      onAuth(auth, session, cb) {
+        const plain = Buffer.from(`\0${auth.username}\0${auth.password}`).toString('base64');
+        const text = `bad credentials for ${auth.username}: ${auth.password.toUpperCase()} (${plain})\u001b[2J\r\nnext ${'x'.repeat(2000)}`;
+        cb(Object.assign(new Error(text), { responseCode: 535 }));
+      },
+    });
+    await new Promise((resolve) => smtp.listen(0, '127.0.0.1', resolve));
+  });
+  after(() => new Promise((resolve) => smtp.close(resolve)));
+
+  it('names the account and SMTP, replaces the password in any form, and is one line of at most 300 characters', async () => {
+    const port = smtp.server.address().port;
+    const config = { name: 'work', smtp: { host: '127.0.0.1', port, secure: false, requireTls: false, user: 'me', pass: PASS, rejectUnauthorized: true } };
+    const err = await sendMessage(config, { from: 'me@example.com', to: 'you@example.com', subject: 's', text: 't' }).then(
+      () => assert.fail('sent'),
+      (e) => e
+    );
+    const prefix = 'Login failed for account "work" (SMTP): ';
+    assert.ok(err.message.startsWith(`${prefix}535 bad credentials for me: [password] ([password]) [2J next xxx`), err.message);
+    assert.equal([...err.message.slice(prefix.length)].length, 303, 'the server\'s text cut at 300, then "..."');
+    assert.ok(err.message.endsWith('...'));
+    assert.doesNotMatch(err.message, /hunter2|[\r\n\u001b]/i);
+    assert.ok(!err.message.includes(Buffer.from(`\0me\0${PASS}`).toString('base64')));
+  });
+
+  it('through send_email: the same error, for the single account', async () => {
+    const imap = await startImap('gmail');
+    const port = smtp.server.address().port;
+    const env = envFor(imap.address().port, { ALLOW_SEND: 'true', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(port), SMTP_SECURE: 'false', SMTP_USER: 'me', SMTP_PASSWORD: PASS });
+    const mcp = await connectMcp(env);
+    try {
+      const res = await call(mcp, 'send_email', { to: 'a@example.com', subject: 's', body: 'x' });
+      assert.match(res.error, /^Error: Login failed for account "default" \(SMTP\): 535 bad credentials for me: \[password\] \(\[password\]\)/);
+      assert.doesNotMatch(res.error, /hunter2/i);
+    } finally {
+      await mcp.close();
       await new Promise((resolve) => imap.close(resolve));
     }
   });

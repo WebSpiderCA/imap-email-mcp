@@ -25,7 +25,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS } from './accounts.js';
+import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from './accounts.js';
 import { InputError } from './errors.js';
 
 /** The setting, as every message about the state names it (never the path). */
@@ -49,11 +49,24 @@ const MAX_FOLDER_NAME = 1000;
 /** Whether `folder` can be a folder key in the file: the reader and the writer apply the same rule. */
 const isFolderKey = (folder) => typeof folder === 'string' && folder.length > 0 && folder.length <= MAX_FOLDER_NAME && !/[\r\n\0]/.test(folder);
 
+/** Whether `v` can be a folder's uidvalidity, and `n` its last_uid, in the file: the reader and the writer apply these too. */
+const isUidValidity = (v) => typeof v === 'string' && /^\d{1,20}$/.test(v);
+
+const isLastUid = (n) => Number.isSafeInteger(n) && n >= 0;
+
+/** The highest UID IMAP has: a mark never stores more. */
+const MAX_UID = 4294967295;
+
 /** The file is opened read-only and never waits on a FIFO (where the platform has O_NONBLOCK). */
 const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
 
-/** Why IMAP_STATE_DIR can't be used, for startup, or null. It need not exist yet: the first mark creates it. */
-export function stateDirProblem(dir) {
+/**
+ * Why IMAP_STATE_DIR can't be used, for startup, or null. It need not exist yet: the first mark creates it, owner-only.
+ * On Linux and macOS one that exists must be writable only by its owner, this user or root, as must every folder above
+ * it (othersMayWrite; 2.3 audit, ST8): anyone else who could write it could rename a valid state.json with high marks
+ * over it and silence new_only without a warning.
+ */
+export function stateDirProblem(dir, options) {
   if (!isAbsolute(dir)) return `${STATE_VAR} must be an absolute path`;
   let st;
   try {
@@ -62,7 +75,10 @@ export function stateDirProblem(dir) {
     if (err.code === 'ENOENT') return null;
     return `${STATE_VAR} can't be checked (${err.code || 'error'})`;
   }
-  return st.isDirectory() ? null : `${STATE_VAR} exists and is not a directory`;
+  if (!st.isDirectory()) return `${STATE_VAR} exists and is not a directory`;
+  const writable = othersMayWrite(dir, options);
+  if (!writable) return null;
+  return `${STATE_VAR}${writable.at ? ': a folder above it' : ''} ${writable.problem}; ${OWNER_ONLY_ADVICE}`;
 }
 
 /**
@@ -116,8 +132,8 @@ function parseState(text) {
       if (!isFolderKey(folder)) return bad('has a folder key that is not a folder name');
       if (!isPlainObject(f)) return bad("has a folder entry that isn't an object");
       if (extraKeys(f, ['uidvalidity', 'last_uid', 'checked_at']).length) return bad('has a folder key other than uidvalidity, last_uid and checked_at');
-      if (typeof f.uidvalidity !== 'string' || !/^\d{1,20}$/.test(f.uidvalidity)) return bad("has a folder's uidvalidity that isn't a string of digits");
-      if (!Number.isSafeInteger(f.last_uid) || f.last_uid < 0) return bad("has a folder's last_uid that isn't a whole number");
+      if (!isUidValidity(f.uidvalidity)) return bad("has a folder's uidvalidity that isn't a string of digits");
+      if (!isLastUid(f.last_uid)) return bad("has a folder's last_uid that isn't a whole number");
       if (typeof f.checked_at !== 'string' || f.checked_at.length > 64 || Number.isNaN(Date.parse(f.checked_at))) {
         return bad("has a folder's checked_at that isn't a date");
       }
@@ -258,6 +274,15 @@ export function markChecked(dir, { account, server, folder, uidvalidity, uid, no
   if (!isFolderKey(folder)) {
     throw new InputError(
       `${STATE_VAR} can't store this folder's name (at most ${MAX_FOLDER_NAME} characters, no line break or NUL), so nothing was marked checked`
+    );
+  }
+  // The UID and UIDVALIDITY come from the server's answers too: one the reader would reject (a FETCH row without a
+  // UID makes NaN, written as null) is refused the same way, so one account's server can never make the file
+  // corrupt, and so empty, for every account (2.3 audit, ST2).
+  if (!isLastUid(uid) || uid > MAX_UID || !isUidValidity(uidvalidity)) {
+    throw new InputError(
+      `${STATE_VAR} can't store what the server gave for this folder (a UID that isn't a whole number from 0 to ${MAX_UID}, or a ` +
+        'UIDVALIDITY that isn\'t one of up to 20 digits), so nothing was marked checked'
     );
   }
   try {

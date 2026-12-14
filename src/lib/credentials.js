@@ -15,7 +15,7 @@
  * Only an item marked as made for this server is read (2.1.1, CR1): the account, attribute or user name
  * imap-email-mcp, which save-password.ps1 and save-password.sh set. An item another program made under the same name
  * (a Git Credential Manager token, say) is never read, so it can never be sent to a mail server as the password. The
- * child never gets IMAP_PASSWORD or SMTP_PASSWORD.
+ * child never gets a variable whose name ends in PASSWORD (IMAP_PASSWORD, SMTP_PASSWORD, IMAP_<n>_PASSWORD, ...).
  * The password never appears in a log, an error, a tool result or a command line: errors name the credential and how
  * to create it, never the value, and never repeat the command's output.
  *
@@ -124,8 +124,12 @@ function envGet(env, name) {
   return key === undefined ? undefined : env[key];
 }
 
-/** Variables the child never gets: the passwords themselves, and any stale copy of the name variable. */
-const CHILD_ENV_DROPPED = new Set(['IMAP_PASSWORD', 'SMTP_PASSWORD', WINDOWS_NAME_VAR]);
+/**
+ * Variables the child never gets: every one whose name ends in PASSWORD, in any case (IMAP_PASSWORD, SMTP_PASSWORD,
+ * the numbered accounts' IMAP_<n>_PASSWORD and IMAP_<n>_SMTP_PASSWORD, and any other: by pattern, so a new one can't be
+ * missed; 2.3 audit, AC5), and any stale copy of the name variable.
+ */
+const childEnvDropped = (name) => /PASSWORD$/i.test(name) || name.toUpperCase() === WINDOWS_NAME_VAR;
 
 /** The store each platform reads, as the errors name it. */
 function storeName(platform = process.platform) {
@@ -137,11 +141,11 @@ function storeName(platform = process.platform) {
 /** A drive path such as C:\Windows: never a UNC path (\\server\share) or a root-relative one (\Windows). */
 const DRIVE_PATH = /^[A-Za-z]:\\/;
 
-/** The environment for the child: the caller's, without CHILD_ENV_DROPPED (in any case). */
+/** The environment for the child: the caller's, without the variables childEnvDropped names. */
 function childEnvironment(env) {
   const out = {};
   for (const [k, v] of Object.entries(env || {})) {
-    if (!CHILD_ENV_DROPPED.has(k.toUpperCase())) out[k] = v;
+    if (!childEnvDropped(k)) out[k] = v;
   }
   return out;
 }

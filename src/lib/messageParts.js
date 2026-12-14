@@ -1,11 +1,33 @@
 /**
- * IMAP Email MCP Server: a message's body structure (BODYSTRUCTURE): its parts and attachments, previews, and the links
- * an HTML body shows (htmlLinks).
+ * IMAP Email MCP Server: a message's body structure (BODYSTRUCTURE): its parts and attachments, previews, the links
+ * an HTML body shows (htmlLinks), and the FETCH of a set of UIDs that every listing reads through (fetchByUid).
  *
  * @license MIT
  */
 
+// imapflow's UID-set packing and its merge of one message's FETCH rows (package export ./lib/*.js), for fetchByUid
+import { mergeFetchRows, packMessageRange } from 'imapflow/lib/tools.js';
 import { codePointCut } from './format.js';
+
+/**
+ * A UID FETCH of `uids` (with `query`; the UIDs sent as a packed set) in the open folder: a row for each UID asked for
+ * that the server has, in the order asked, and nothing else (2.3 audit, ST1). imapflow gives a fetch every untagged
+ * FETCH that arrives while it runs, and a server may send one at any time (RFC 3501 §7.4.2: another client flagged a
+ * message), so a row without a UID, or for a message not asked for, is dropped, and the rows a server sends for one
+ * message (split, or a flag update in between) are merged in order, as imapflow's fetchOne merges them.
+ */
+export async function fetchByUid(client, uids, query) {
+  const asked = [...new Set(uids)];
+  if (!asked.length) return [];
+  const wanted = new Set(asked);
+  const rows = new Map();
+  for (const row of await client.fetchAll(packMessageRange(asked), { uid: true, ...query }, { uid: true })) {
+    if (!wanted.has(row?.uid)) continue;
+    if (!rows.has(row.uid)) rows.set(row.uid, []);
+    rows.get(row.uid).push(row);
+  }
+  return asked.filter((uid) => rows.has(uid)).map((uid) => mergeFetchRows(rows.get(uid)));
+}
 
 /** A preview's length, in Unicode code points. */
 export const PREVIEW_CHARS = 160;
@@ -223,11 +245,7 @@ export async function fetchPreviews(client, msgs) {
     byPart.get(body.part).set(m.uid, body);
   }
   for (const [part, bodies] of byPart) {
-    const rows = await client.fetchAll(
-      [...bodies.keys()].join(','),
-      { uid: true, bodyParts: [{ key: part, maxLength: PREVIEW_BYTES }] },
-      { uid: true }
-    );
+    const rows = await fetchByUid(client, [...bodies.keys()], { bodyParts: [{ key: part, maxLength: PREVIEW_BYTES }] });
     for (const row of rows) {
       const body = bodies.get(row.uid);
       const buf = row.bodyParts ? [...row.bodyParts.values()][0] : undefined;

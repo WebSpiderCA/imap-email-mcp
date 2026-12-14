@@ -5,16 +5,16 @@
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ImapFlow } from 'imapflow';
-import { markChecked, MAX_STATE_BYTES, MAX_STATE_FOLDERS, readState, serverId, STATE_FILE } from '../src/lib/checkState.js';
+import { markChecked, MAX_STATE_BYTES, MAX_STATE_FOLDERS, readState, serverId, STATE_FILE, stateDirProblem } from '../src/lib/checkState.js';
 import { loadConfig, validateConfig } from '../src/lib/config.js';
 import { InputError } from '../src/lib/errors.js';
 import { call, connectConfig, connectMcp, envFor } from './support/mcp.js';
-import { accountImap, appendRaw, startImap } from './support/mocks.js';
+import { accountImap, appendRaw, startImap, unsolicitedFetch } from './support/mocks.js';
 
 /** A fresh temporary directory for `fn(base)`, removed afterwards whatever happens. */
 async function inTempDir(fn) {
@@ -184,6 +184,32 @@ describe('new mail since the last check (B23)', () => {
       assert.deepEqual(validateConfig(config), []);
       assert.deepEqual(config.accounts.map((a) => a.stateDir), [base, base]);
       assert.deepEqual(validateConfig(loadConfig({ ...numbered, IMAP_STATE_DIR: 'rel' })), ['IMAP_STATE_DIR must be an absolute path']);
+    });
+  });
+
+  // 2.3 audit, ST8: the folder's 0700 was set only when a mark made it; one that others could write was accepted.
+  it('startup on Linux and macOS: an existing IMAP_STATE_DIR others can write, or in a folder they can, is refused, naming no path', async () => {
+    await inTempDir(async (base) => {
+      const advice = 'only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)';
+      // The folder as /home/me/state (its real path, by the stand-in), its parents /home/me, /home and /.
+      const stats = (mode, upMode = 0o755, upUid = 1000) => (p) =>
+        p === '/home/me/state'
+          ? { uid: 1000, mode: 0o40000 | mode, isDirectory: () => true }
+          : { uid: p === '/' ? 0 : upUid, mode: 0o40000 | upMode, isDirectory: () => true };
+      const posix = (stat) => ({ platform: 'linux', uid: 1000, realpath: () => '/home/me/state', stat });
+      assert.equal(stateDirProblem(base, posix(stats(0o700))), null);
+      assert.equal(stateDirProblem(base, posix(stats(0o775))), `IMAP_STATE_DIR is writable by group or others; ${advice}`);
+      assert.equal(stateDirProblem(base, posix(stats(0o700, 0o757))), `IMAP_STATE_DIR: a folder above it is writable by group or others; ${advice}`);
+      assert.equal(stateDirProblem(base, posix(stats(0o700, 0o755, 1001))), `IMAP_STATE_DIR: a folder above it is owned by another user; ${advice}`);
+      assert.equal(stateDirProblem(base, { ...posix(stats(0o777)), platform: 'win32' }), null, 'Windows has no such modes');
+      if (process.platform !== 'win32') {
+        const shared = join(base, 'shared');
+        mkdirSync(shared);
+        chmodSync(shared, 0o777);
+        assert.deepEqual(validateConfig(loadConfig(envFor(1, { IMAP_STATE_DIR: shared }))), [`IMAP_STATE_DIR is writable by group or others; ${advice}`]);
+        chmodSync(shared, 0o700);
+        assert.deepEqual(validateConfig(loadConfig(envFor(1, { IMAP_STATE_DIR: shared }))), []);
+      }
     });
   });
 
@@ -620,5 +646,125 @@ describe('new mail since the last check across accounts (B23 with B22)', () => {
         for (const s of servers) await new Promise((resolve) => s.server.close(resolve));
       }
     });
+  });
+});
+
+describe('new mail since the last check: what the server sends and what a mark may store (2.3 audit)', () => {
+  // ST1: imapflow gave the listing's fetch every untagged FETCH that arrived during it.
+  it('an unsolicited FETCH for a newer message during the listing is not listed and never moves the mark past it (ST1)', async () => {
+    const inject = {};
+    await withState(
+      async ({ mcp, port }) => {
+        assert.equal((await call(mcp, 'list_emails', { new_only: true, mark_checked: true, limit: 3, previews: false })).marked_checked_uid, 31);
+        for (let i = 1; i <= 10; i++) await append(port, `new ${i}`);
+        // While UIDs 32 to 34 are fetched, the server reports that another client flagged 41.
+        inject.row = { seq: 41, uid: 41 };
+        const page = await call(mcp, 'list_emails', { new_only: true, mark_checked: true, limit: 3, previews: false });
+        assert.deepEqual([uids(page), page.more_new, page.marked_checked_uid], [[34, 33, 32], true, 34]);
+        const compact = await call(mcp, 'list_emails', { new_only: true, mark_checked: true, limit: 3, format: 'compact', previews: false });
+        assert.deepEqual([compact.lines.map((l) => Number(l.split('\t')[0])), compact.marked_checked_uid], [[37, 36, 35], 37]);
+        inject.row = undefined;
+        // Nothing passed over: the rest are still new.
+        assert.deepEqual(uids(await call(mcp, 'list_emails', { new_only: true, previews: false })), [41, 40, 39, 38]);
+      },
+      { plugins: [unsolicitedFetch(inject)] }
+    );
+  });
+
+  it('an unsolicited FETCH never adds a row to a plain or compact listing, or to all_folders (ST1)', async () => {
+    const inject = { row: { seq: 99, uid: 99 } };
+    await withState(
+      async ({ mcp }) => {
+        const plain = await call(mcp, 'list_emails', { limit: 3, previews: false });
+        assert.deepEqual(uids(plain), [31, 30, 29]);
+        const compact = await call(mcp, 'list_emails', { limit: 3, format: 'compact', previews: false });
+        assert.deepEqual(compact.lines.map((l) => l.split('\t')[0]), ['31', '30', '29']);
+        const all = await call(mcp, 'search_emails', { all_folders: true, limit: 100, previews: false });
+        assert.ok(!all.messages.some((m) => m.uid === 99), 'no phantom row');
+        assert.equal(all.messages.length, all.total_matches - (all.duplicates_skipped ?? 0));
+        // Previews too: a flag update for a listed message during the preview fetch never blanks its preview.
+        inject.row = { seq: 31, uid: 31 };
+        inject.when = /BODY\.PEEK\[/i;
+        const shown = await call(mcp, 'list_emails', { limit: 2 });
+        assert.deepEqual(shown.messages.map((m) => [m.uid, m.preview.length > 0]), [[31, true], [30, true]]);
+      },
+      { plugins: [unsolicitedFetch(inject)] }
+    );
+  });
+
+  // ST2: a FETCH row without a UID made the mark NaN, written as null, and the file corrupt for every account.
+  it('a row without a UID during a mark neither breaks the mark nor the other accounts\' entries (ST2)', async () => {
+    const inject = {};
+    await withState(
+      async ({ mcp, port, stateDir }) => {
+        await call(mcp, 'list_emails', { new_only: true, mark_checked: true, limit: 3, previews: false });
+        const home = { server: '0123456789abcdef', folders: { INBOX: inboxEntry(12) } };
+        writeState(stateDir, { version: 1, accounts: { ...stateOf(stateDir).accounts, home } });
+        await append(port, 'one');
+        await append(port, 'two');
+        inject.row = { seq: 5, uid: undefined };
+        const page = await call(mcp, 'list_emails', { new_only: true, mark_checked: true, format: 'compact', previews: false });
+        inject.row = undefined;
+        assert.deepEqual([page.lines.map((l) => l.split('\t')[0]), page.marked_checked_uid], [['33', '32'], 33]);
+        const after = await call(mcp, 'list_emails', { new_only: true, previews: false });
+        assert.deepEqual([after.state_warning, after.stored_uid], [undefined, 33]);
+        assert.deepEqual(stateOf(stateDir).accounts.home, home, 'another account\'s entry is untouched');
+      },
+      { plugins: [unsolicitedFetch(inject)] }
+    );
+  });
+
+  it('markChecked refuses a UID or UIDVALIDITY the reader would reject, writing nothing (ST2)', async () => {
+    await inTempDir(async (base) => {
+      const dir = join(base, 'state');
+      const mark = (over) => markChecked(dir, { account: 'work', server: '0123456789abcdef', folder: 'INBOX', uidvalidity: '7', uid: 5, ...over });
+      assert.equal(mark({}), 5);
+      const before = readFileSync(join(dir, STATE_FILE), 'utf8');
+      for (const uid of [Number.NaN, null, undefined, -1, 1.5, 4294967296, '6', Number.MAX_SAFE_INTEGER + 1]) {
+        assert.throws(() => mark({ uid }), (err) => err instanceof InputError && /can't store what the server gave for this folder.*nothing was marked checked/.test(err.message), String(uid));
+      }
+      for (const uidvalidity of [undefined, 7, '', 'x1', '1'.repeat(21)]) {
+        assert.throws(() => mark({ uid: 9, uidvalidity }), InputError, String(uidvalidity));
+      }
+      assert.equal(readFileSync(join(dir, STATE_FILE), 'utf8'), before, 'nothing written');
+      assert.equal(mark({ uid: 4294967295 }), 4294967295, 'the highest UID is stored');
+    });
+  });
+
+  // ST4: a mark moved to the highest UID listed, so new mail a filter left out below it was passed over.
+  it('mark_checked is refused with unseen_only, since_date, before_date or unanswered, nothing marked (ST4)', async () => {
+    await withState(async ({ mcp, port, stateDir }) => {
+      await call(mcp, 'list_emails', { new_only: true, mark_checked: true, limit: 1 });
+      await append(port, 'read on the phone', ['\\Seen']);
+      await append(port, 'unread');
+      const before = readFileSync(join(stateDir, STATE_FILE), 'utf8');
+      for (const [filter, key] of [
+        [{ unseen_only: true }, 'unseen_only'],
+        [{ since_date: '2000-01-01' }, 'since_date'],
+        [{ before_date: '2100-01-01' }, 'before_date'],
+        [{ unanswered: true }, 'unanswered'],
+      ]) {
+        const res = await call(mcp, 'list_emails', { new_only: true, mark_checked: true, ...filter });
+        assert.match(res.error, new RegExp(`^Error: mark_checked can't be used with ${key}: the mark moves to the highest UID listed`), key);
+      }
+      assert.equal(readFileSync(join(stateDir, STATE_FILE), 'utf8'), before, 'nothing marked');
+      // Without mark_checked the filter still works, and a mark without one passes nothing over.
+      assert.deepEqual(uids(await call(mcp, 'list_emails', { new_only: true, unseen_only: true })), [33]);
+      assert.deepEqual(uids(await call(mcp, 'list_emails', { new_only: true, mark_checked: true })), [33, 32]);
+    });
+  });
+
+  // CO5: `<stored+1>:*` also answers with the folder's last message; its hidden count must leave that one out too.
+  it('a check with nothing new counts no hidden mail, even when the last message is from an ignored sender (CO5)', async () => {
+    await withState(
+      async ({ mcp, port }) => {
+        await appendRaw(port, 'INBOX', `From: noreply@shop.example\r\nSubject: ad\r\nMessage-ID: <${randomUUID()}@example.com>\r\n\r\nbuy`, []);
+        const first = await call(mcp, 'list_emails', { new_only: true, mark_checked: true });
+        assert.deepEqual([first.first_check, first.marked_checked_uid, first.ignored_hidden], [true, 32, 1]);
+        const none = await call(mcp, 'list_emails', { new_only: true });
+        assert.deepEqual([none.stored_uid, uids(none), none.total_matches, none.ignored_hidden], [32, [], 0, 0]);
+      },
+      { extra: { IGNORE_SENDERS: 'noreply@' } }
+    );
   });
 });

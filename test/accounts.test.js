@@ -5,11 +5,12 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACCOUNT_SETTINGS, duplicateKey, SERVER_WIDE_SETTINGS } from '../src/lib/accounts.js';
+import { ACCOUNT_SETTINGS, duplicateKey, othersMayWrite, SERVER_WIDE_SETTINGS } from '../src/lib/accounts.js';
+import { outboxAttachments } from '../src/lib/attachments.js';
 import { loadConfig, prepareAttachments, validateConfig } from '../src/lib/config.js';
 import { resolvePasswords } from '../src/lib/credentials.js';
 import { readSignature } from '../src/lib/signatureFile.js';
@@ -343,6 +344,107 @@ describe('several accounts: attachment folders and signatures (B21)', () => {
       assert.deepEqual(validateConfig(config), []);
       rmSync(b, { recursive: true });
       assert.deepEqual(prepareAttachments(config), [`account "home" (IMAP_2_*): IMAP_2_ATTACHMENT_DIR "${b}" does not exist`]);
+    } finally {
+      t.done();
+    }
+  });
+});
+
+describe('several accounts: the accounts file\'s own safety (2.3 audit)', () => {
+  // AC3: the file could sit in an account's outbox/ and be attached and mailed out, with every account's details.
+  it('IMAP_ACCOUNTS_FILE inside any account\'s ATTACHMENT_DIR is refused at startup', () => {
+    const t = tempDir();
+    try {
+      const att = join(t.dir, 'att');
+      mkdirSync(join(att, 'outbox'), { recursive: true });
+      for (const path of [join(att, 'outbox', 'accounts.json'), join(att, 'accounts.json')]) {
+        const json = { accounts: { work: { ...fileAccount, ATTACHMENT_DIR: att }, home: fileAccount } };
+        writeFileSync(path, JSON.stringify(json));
+        assert.deepEqual(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: path })), [
+          `IMAP_ACCOUNTS_FILE "${path}" is inside account "work" (IMAP_ACCOUNTS_FILE)'s ATTACHMENT_DIR "${att}": keep it outside ` +
+            'every attachment folder, since a file there can be attached and mailed out',
+        ]);
+        rmSync(path);
+      }
+      const outside = join(t.dir, 'accounts.json');
+      writeFileSync(outside, JSON.stringify({ accounts: { work: { ...fileAccount, ATTACHMENT_DIR: att } } }));
+      assert.deepEqual(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: outside })), []);
+    } finally {
+      t.done();
+    }
+  });
+
+  it('the accounts file is never attached, even moved into outbox/ after startup', () => {
+    const t = tempDir();
+    try {
+      const att = join(t.dir, 'att');
+      mkdirSync(join(att, 'outbox'), { recursive: true });
+      const path = join(t.dir, 'accounts.json');
+      writeFileSync(path, JSON.stringify({ accounts: { work: { ...fileAccount, ATTACHMENT_DIR: att } } }));
+      const config = loadConfig({ IMAP_ACCOUNTS_FILE: path });
+      assert.deepEqual([...validateConfig(config), ...prepareAttachments(config)], []);
+      const work = config.accounts[0];
+      writeFileSync(join(att, 'outbox', 'note.txt'), 'a note');
+      assert.equal(outboxAttachments(work, { attachments: ['note.txt'] })[0].size, 6, 'another file is attached');
+      renameSync(path, join(att, 'outbox', 'accounts.json'));
+      assert.throws(
+        () => outboxAttachments(work, { attachments: ['accounts.json'] }),
+        { message: 'outbox/accounts.json is the accounts file (IMAP_ACCOUNTS_FILE), which is never attached; nothing was saved or sent' }
+      );
+    } finally {
+      t.done();
+    }
+  });
+
+  // AC4: the file decides which host each stored password is sent to; anyone who can write it can redirect them.
+  it('othersMayWrite: the file and every folder above it owned by this user or root, writable only by the owner', () => {
+    const dir = (uid, mode) => ({ uid, mode: 0o40000 | mode, isDirectory: () => true });
+    const file = (uid, mode) => ({ uid, mode: 0o100000 | mode, isDirectory: () => false });
+    /** othersMayWrite on /home/me/cfg/accounts.json with these stats (uid 1000 is this user). */
+    const check = ({ f = file(1000, 0o600), cfg = dir(1000, 0o700), home = dir(1000, 0o755), up = dir(0, 0o755), root = dir(0, 0o755) } = {}) => {
+      const stats = { '/home/me/cfg/accounts.json': f, '/home/me/cfg': cfg, '/home/me': home, '/home': up, '/': root };
+      return othersMayWrite('/home/me/cfg/accounts.json', { platform: 'linux', uid: 1000, realpath: (p) => p, stat: (p) => stats[p] });
+    };
+    assert.equal(check(), null);
+    assert.equal(check({ f: file(0, 0o644) }), null, 'root may own it');
+    assert.deepEqual(check({ f: file(1000, 0o664) }), { problem: 'is writable by group or others', at: null });
+    assert.deepEqual(check({ f: file(1000, 0o606) }), { problem: 'is writable by group or others', at: null });
+    assert.deepEqual(check({ f: file(1001, 0o600) }), { problem: 'is owned by another user', at: null });
+    assert.deepEqual(check({ cfg: dir(1000, 0o770) }), { problem: 'is writable by group or others', at: '/home/me/cfg' });
+    assert.deepEqual(check({ home: dir(1001, 0o755) }), { problem: 'is owned by another user', at: '/home/me' });
+    assert.equal(check({ up: dir(0, 0o1777) }), null, 'a sticky folder owned by root, as /tmp');
+    assert.deepEqual(check({ up: dir(1001, 0o1777) }), { problem: 'is owned by another user', at: '/home' });
+    assert.deepEqual(check({ up: dir(0, 0o777) }), { problem: 'is writable by group or others', at: '/home' }, 'not sticky');
+    assert.deepEqual(check({ f: { ...file(1000, 0o1666) } }), { problem: 'is writable by group or others', at: null }, 'the sticky bit never excuses the file');
+    // The real path is checked, so a link to a safe-looking place is followed.
+    const seen = [];
+    othersMayWrite('/link', { platform: 'darwin', uid: 1000, realpath: () => '/home/me/cfg/accounts.json', stat: (p) => (seen.push(p), p === '/' || p === '/home' ? dir(0, 0o755) : p.endsWith('.json') ? file(1000, 0o600) : dir(1000, 0o700)) });
+    assert.deepEqual(seen, ['/home/me/cfg/accounts.json', '/home/me/cfg', '/home/me', '/home', '/']);
+    // Windows has no such modes; a missing file is left to the read's own error.
+    assert.equal(othersMayWrite('C:\\x', { platform: 'win32', uid: 0, stat: () => file(1, 0o666) }), null);
+    assert.equal(othersMayWrite('/missing', { platform: 'linux', uid: 1000, realpath: () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }); } }), null);
+  });
+
+  it('on Linux and macOS, an accounts file writable by group or others, or in such a folder, is refused at startup', { skip: process.platform === 'win32' && 'POSIX modes only' }, () => {
+    const t = tempDir();
+    try {
+      const cfg = join(t.dir, 'cfg');
+      mkdirSync(cfg, { mode: 0o700 });
+      const path = join(cfg, 'accounts.json');
+      writeFileSync(path, JSON.stringify({ accounts: { work: fileAccount } }), { mode: 0o600 });
+      chmodSync(path, 0o600);
+      assert.deepEqual(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: path })), []);
+      chmodSync(path, 0o620);
+      const advice = 'only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)';
+      assert.deepEqual(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: path })), [
+        `IMAP_ACCOUNTS_FILE "${path}" is writable by group or others; someone else could point its accounts at their own server: ${advice}`,
+      ]);
+      chmodSync(path, 0o600);
+      chmodSync(cfg, 0o777);
+      assert.deepEqual(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: path })), [
+        `IMAP_ACCOUNTS_FILE "${path}": the folder "${realpathSync(cfg)}" above it is writable by group or others; someone else could point its accounts at their own server: ${advice}`,
+      ]);
+      chmodSync(cfg, 0o700);
     } finally {
       t.done();
     }

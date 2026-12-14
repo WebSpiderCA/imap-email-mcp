@@ -9,7 +9,7 @@ import { loadConfig, validateConfig } from '../src/lib/config.js';
 import { ACCOUNT_RESULT_LIMIT } from '../src/lib/server.js';
 import { MAX_LIMIT } from '../src/lib/validation.js';
 import { call, connectConfig, connectMcp, envFor } from './support/mcp.js';
-import { accountImap, appendRaw, startImap, startSmtp } from './support/mocks.js';
+import { accountImap, appendRaw, stall, startImap, startSmtp } from './support/mocks.js';
 
 /** The numbered variables for `list` ({ name, imap, user, password, extra }), account n being list[n - 1]. */
 function numberedEnv(list) {
@@ -265,25 +265,79 @@ describe('reads across accounts (B22)', () => {
   });
 
   // Review fix (finding 2): has_attachment's scan budget is each account's own, as it would be alone (Step 0, point 2).
+  // 2.3 audit, CO2: the limit is set on each account's config, which is the one the read uses, and each account has 3
+  // matches against a budget of 2, so one budget shared by the accounts would leave the second with scanned: 0.
   it('search_emails has_attachment: each account has its own scan budget', async () => {
     for (const name of ['work', 'home']) {
-      await appendRaw(servers[name].port, 'INBOX',
-        `From: x@example.com\r\nSubject: attached in ${name}\r\nMessage-ID: <att-${name}@example.com>\r\n` +
-        'Content-Type: multipart/mixed; boundary="BB"\r\n\r\n--BB\r\nContent-Type: text/plain\r\n\r\nhi\r\n' +
-        '--BB\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename="a.txt"\r\n\r\nfile\r\n--BB--\r\n', []);
+      for (const n of [1, 2, 3]) {
+        await appendRaw(servers[name].port, 'INBOX',
+          `From: x@example.com\r\nSubject: attached in ${name} ${n}\r\nMessage-ID: <att-${name}-${n}@example.com>\r\n` +
+          'Content-Type: multipart/mixed; boundary="BB"\r\n\r\n--BB\r\nContent-Type: text/plain\r\n\r\nhi\r\n' +
+          '--BB\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename="a.txt"\r\n\r\nfile\r\n--BB--\r\n', []);
+      }
     }
-    const one = await connectConfig({ ...configFor([accounts.work, accounts.home]), attachmentScanLimit: 1 });
+    const config = configFor([accounts.work, accounts.home]);
+    for (const account of config.accounts) account.attachmentScanLimit = 2;
+    const one = await connectConfig(config);
     try {
-      const res = await call(one, 'search_emails', { account: 'all', subject: 'attached in', has_attachment: true });
+      const res = await call(one, 'search_emails', { account: 'all', subject: 'attached in', has_attachment: true, limit: 5 });
+      assert.deepEqual(res.accounts.map((a) => a.account), ['work', 'home']);
       for (const entry of res.accounts) {
         assert.deepEqual([entry.scanned, entry.scan_limit_reached, entry.messages.map((m) => m.subject)],
-          [1, undefined, [`attached in ${entry.account}`]], JSON.stringify(entry));
+          [2, true, [`attached in ${entry.account} 3`, `attached in ${entry.account} 2`]], JSON.stringify(entry));
       }
       const none = await call(one, 'search_emails', { account: 'all', subject: 'attached in', has_attachment: false });
-      for (const entry of none.accounts) assert.deepEqual([entry.scanned, entry.messages], [1, []], JSON.stringify(entry));
+      for (const entry of none.accounts) assert.deepEqual([entry.scanned, entry.scan_limit_reached, entry.messages], [2, true, []], JSON.stringify(entry));
     } finally {
       await one.close();
     }
+  });
+});
+
+// 2.3 audit, AC1: the accounts were read one after another with only IMAP_SOCKET_TIMEOUT (5 minutes) to end a stall.
+describe('reads across accounts: a server that stops answering fails only its own account (2.3 audit, AC1)', () => {
+  const servers = [];
+  const stalled = { stalled: false };
+  let mcp;
+  before(async () => {
+    const list = [];
+    for (const [name, user, plugins] of [['slow', 'alice', [stall(['EXAMINE', 'LIST', 'LSUB'], stalled)]], ['quick', 'bob', []]]) {
+      const password = `pw-${name}-${randomUUID()}`;
+      const imap = await accountImap('gmail', user, password, plugins);
+      servers.push(imap);
+      // A connection timeout of 1 s against a socket timeout of 20 s: a stall must end at the first.
+      list.push({ name, imap, user, password, extra: { CONNECTION_TIMEOUT: '1000', SOCKET_TIMEOUT: '20000' } });
+    }
+    mcp = await connectConfig(configFor(list));
+  });
+  after(async () => {
+    await mcp?.close();
+    for (const s of servers) await new Promise((resolve) => s.server.close(resolve));
+  });
+
+  for (const [tool, args] of [['list_emails', { limit: 2 }], ['search_emails', { subject: 'Message', limit: 2 }], ['list_folders', {}]]) {
+    it(`${tool}: the stalled account fails after its connection timeout, and the next is still read`, async () => {
+      stalled.stalled = true;
+      const start = Date.now();
+      let res;
+      try {
+        res = await call(mcp, tool, { account: 'all', ...args });
+      } finally {
+        stalled.stalled = false;
+      }
+      const took = Date.now() - start;
+      assert.ok(took < 10000, `took ${took} ms`);
+      assert.deepEqual(res.accounts_failed, ['slow']);
+      assert.match(res.accounts[0].error, /^timed out: the IMAP server sent nothing for 1 s, this account's IMAP_CONNECTION_TIMEOUT, which bounds each account in a read across accounts; a call for this account alone waits up to its IMAP_SOCKET_TIMEOUT \(20 s\)$/);
+      assert.equal(res.accounts[1].account, 'quick');
+      assert.equal(res.accounts[1].error, undefined);
+    });
+  }
+
+  it('once its server answers again, the account is read across accounts as before', async () => {
+    const res = await call(mcp, 'list_emails', { account: 'all', limit: 1 });
+    assert.equal(res.accounts_failed, undefined);
+    assert.deepEqual(res.accounts.map((a) => a.messages.length), [1, 1]);
   });
 });
 

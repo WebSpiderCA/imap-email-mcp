@@ -1,11 +1,71 @@
 /**
- * IMAP Email MCP Server: the error classes several modules throw or check, and the certificate advice both clients
- * give.
+ * IMAP Email MCP Server: the error classes several modules throw or check, the certificate advice both clients give,
+ * and the server's text in a refused login's error with the password taken out (both clients).
  *
  * @license MIT
  */
 
+import { codePointCut } from './format.js';
+
 export class InputError extends Error {}
+
+/** The most of the server's text a refused login's error quotes, in code points. */
+const MAX_SERVER_TEXT = 300;
+
+/** A run of white space, control, format or line/paragraph separator characters (put on one line as one space). */
+const BREAKS = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
+
+const oneLine = (text) => text.replace(BREAKS, ' ').trim();
+
+const escapeRegExp = (s) => s.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+
+/**
+ * The forms of `pass` a server can echo, longest first: as sent; IMAP-quoted, as imapflow's LOGIN sends it (`"` and
+ * `\` escaped; 2.3 audit, AC6); and base64 of it alone (AUTHENTICATE LOGIN's and SMTP AUTH LOGIN's password step) and
+ * of `\0<user>\0<pass>` (AUTH PLAIN): the fixed forms the clients themselves put on the wire. None without a password.
+ */
+function secretForms({ user, pass } = {}) {
+  if (typeof pass !== 'string' || !pass) return [];
+  const forms = [
+    pass,
+    pass.replace(/["\\]/g, '\\$&'),
+    Buffer.from(pass, 'utf8').toString('base64'),
+    Buffer.from(`\0${typeof user === 'string' ? user : ''}\0${pass}`, 'utf8').toString('base64'),
+  ];
+  return [...new Set(forms)].sort((a, b) => b.length - a.length);
+}
+
+/** `text` with each of `forms` replaced by `[password]`, in any letter case. */
+const replaceForms = (text, forms) =>
+  forms.reduce((out, form) => out.replace(new RegExp(escapeRegExp(form), 'giu'), '[password]'), text);
+
+/** The forms' one-line spellings that differ from them (a password with a run of spaces, a tab or a line break). */
+const oneLineForms = (forms) => [...new Set(forms.map(oneLine).filter((f, i) => f && f !== forms[i] && !forms.includes(f)))];
+
+/**
+ * `text` (a log line) with every form of the password (secretForms) replaced by `[password]`, in any letter case, as
+ * sent and in its one-line spelling. `secret` is `{ user, pass }`.
+ */
+export function redactSecret(text, secret) {
+  const forms = secretForms(secret);
+  return replaceForms(String(text), [...forms, ...oneLineForms(forms)]);
+}
+
+/**
+ * A server's text as a refused login's error quotes it (IMAP and SMTP; 2.3 audit, AC2): every form of the password
+ * (secretForms) replaced by `[password]` in any letter case; the text put on one line (white space, control and format
+ * characters, line and paragraph separators as one space), and then the forms' one-line spellings replaced, only those
+ * that differ from the forms (an echo whose spacing the join changed); cut at MAX_SERVER_TEXT code points, "..."
+ * marking a cut. A partial echo, or one in an encoding other than those, is not recognised.
+ */
+export function serverText(text, secret) {
+  const forms = secretForms(secret);
+  let out = oneLine(replaceForms(String(text), forms));
+  const flat = oneLineForms(forms);
+  if (flat.length) out = replaceForms(out, flat);
+  const cut = codePointCut(out, MAX_SERVER_TEXT);
+  return cut >= 0 ? `${out.slice(0, cut)}...` : out;
+}
 
 /**
  * Node's codes for a certificate that failed verification. Verification happens only in a TLS handshake, and with

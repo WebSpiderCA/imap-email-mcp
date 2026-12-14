@@ -9,8 +9,8 @@
  * @license MIT
  */
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { isAbsolute, resolve as resolvePath, sep as pathSep } from 'node:path';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, posix, resolve as resolvePath, sep as pathSep } from 'node:path';
 
 /**
  * The per-account settings by their single-account names, and each one's type in an accounts file. A "password" is
@@ -232,13 +232,18 @@ export function duplicateKey(text) {
   return null;
 }
 
-/** The file's bytes, read from one handle: a regular file of at most 1 MiB. */
-function readSmallFile(path, where) {
+/**
+ * The file's bytes, read from one handle: a regular file of at most 1 MiB. `id` gets the file's device and file id
+ * (bigints), for the attachment check (accountsFileId).
+ */
+function readSmallFile(path, where, id = {}) {
   let fd;
   try {
     fd = openSync(path, READ_FILE);
     const st = fstatSync(fd);
     if (!st.isFile()) throw new Error(`${where} is not a file`);
+    const big = fstatSync(fd, { bigint: true });
+    Object.assign(id, { dev: big.dev, ino: big.ino });
     if (st.size > MAX_ACCOUNTS_FILE_BYTES) throw new Error(`${where} is ${st.size} bytes; the most is ${MAX_ACCOUNTS_FILE_BYTES} (1 MiB)`);
     const buf = Buffer.alloc(MAX_ACCOUNTS_FILE_BYTES + 1);
     let length = 0;
@@ -259,18 +264,64 @@ function readSmallFile(path, where) {
 }
 
 /**
+ * On Linux and macOS, why someone other than this user could change `path`, as OpenSSH checks its own files (2.3
+ * audit, AC4 and ST8), or null: its real path, and every folder above it, must be owned by this user or root and not be
+ * writable by group or others. A folder above it with the sticky bit (/tmp) may be writable by others when root or this
+ * user owns it: no one else can then rename or replace what is in it. `{ problem, at }`, `at` being the folder above it
+ * at fault (null for the path itself). Null on Windows, which has no such modes (the README says to check the file's
+ * ACL), and for a path that can't be resolved (missing: the caller's own check says so). `options` are for the tests.
+ */
+export function othersMayWrite(path, { platform = process.platform, uid = process.getuid?.(), realpath = realpathSync.native, stat = statSync } = {}) {
+  if (platform === 'win32' || typeof uid !== 'number') return null;
+  let p;
+  try {
+    p = realpath(path);
+  } catch {
+    return null;
+  }
+  const real = p;
+  for (;;) {
+    const at = p === real ? null : p;
+    let st;
+    try {
+      st = stat(p);
+    } catch (err) {
+      return { problem: `can't be checked (${err?.code || 'error'})`, at };
+    }
+    if (st.uid !== 0 && st.uid !== uid) return { problem: 'is owned by another user', at };
+    const sticky = at !== null && st.isDirectory() && (st.mode & 0o1000) !== 0;
+    if ((st.mode & 0o022) !== 0 && !sticky) return { problem: 'is writable by group or others', at };
+    const up = posix.dirname(p);
+    if (up === p) return null;
+    p = up;
+  }
+}
+
+/** The advice after othersMayWrite: what to change. */
+export const OWNER_ONLY_ADVICE = 'only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)';
+
+/**
  * IMAP_ACCOUNTS_FILE: an absolute path to UTF-8 JSON, `{ "accounts": { "<name>": { "<setting>": value } } }`, the
  * settings by their single-account names, each of its type (string, number, boolean), no passwords. Every account's
  * settings are checked and turned into the strings the variables would hold, so config.js applies the same defaults
- * and checks. A problem stops here: the file is all or nothing.
+ * and checks. On Linux and macOS the file, and every folder above it, must be writable only by its owner, this user or
+ * root (othersMayWrite): it decides which host each stored password is sent to. A problem stops here: the file is all
+ * or nothing. `file` is the path, for the check against every ATTACHMENT_DIR (accountsFileProblems), and `fileId` the
+ * file's device and file id as read, so it is never attached, even moved into an outbox/ later (attachments.js).
  */
 function readAccountsFile(path) {
   const where = `IMAP_ACCOUNTS_FILE "${path}"`;
-  const fail = (problem) => ({ way: 'file', accounts: [], problems: [problem] });
+  const fileId = {};
+  const fail = (problem) => ({ way: 'file', file: path, fileId, accounts: [], problems: [problem] });
   if (!isAbsolute(path)) return fail(`${where} must be an absolute path`);
+  const writable = othersMayWrite(path);
+  if (writable) {
+    const what = writable.at ? `: the folder "${writable.at}" above it ${writable.problem}` : ` ${writable.problem}`;
+    return fail(`${where}${what}; someone else could point its accounts at their own server: ${OWNER_ONLY_ADVICE}`);
+  }
   let text;
   try {
-    const data = readSmallFile(path, where);
+    const data = readSmallFile(path, where, fileId);
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(data).replace(/^﻿/, '');
     } catch {
@@ -337,7 +388,7 @@ function readAccountsFile(path) {
     }
     if (ok) accounts.push({ name, label, prefix: null, env: accountEnv });
   }
-  return { way: 'file', accounts: problems.length ? [] : accounts, problems };
+  return { way: 'file', file: path, fileId, accounts: problems.length ? [] : accounts, problems };
 }
 
 /**
@@ -378,6 +429,24 @@ function forms(dir) {
 }
 
 const within = (p, root) => p === root || p.startsWith(root.endsWith(pathSep) ? root : root + pathSep);
+
+/**
+ * IMAP_ACCOUNTS_FILE inside an account's ATTACHMENT_DIR (2.3 audit, AC3): a file there could be attached from outbox/
+ * and mailed out with every account's hosts, users, credential names and switches, so startup refuses it, as it
+ * refuses a SIGNATURE_FILE there. Compared as written and by real path, as crossAccountProblems compares the folders.
+ */
+export function accountsFileProblems(file, accounts) {
+  if (!file || !isAbsolute(file)) return [];
+  const own = forms(file);
+  return accounts
+    .filter((a) => a.attachmentDir && isAbsolute(a.attachmentDir))
+    .filter((a) => forms(a.attachmentDir).some((dir) => own.some((f) => within(f, dir))))
+    .map(
+      (a) =>
+        `IMAP_ACCOUNTS_FILE "${file}" is inside ${a.label}'s ATTACHMENT_DIR "${a.attachmentDir}": keep it outside every ` +
+        'attachment folder, since a file there can be attached and mailed out'
+    );
+}
 
 /**
  * The check between accounts (B21): no two accounts share or nest an ATTACHMENT_DIR (each outbox/ and received/

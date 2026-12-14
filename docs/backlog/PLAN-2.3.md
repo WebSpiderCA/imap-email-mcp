@@ -145,6 +145,17 @@ publishes it as `@drmadcow/imap-email-mcp` (D35, D41).
   `message_id`/`in_reply_to` (display only, not injectable); strip or refuse `\p{Cf}` there, as the forwarded block
   does.
 
+### R2.3: audit fixes
+
+The fixes from the 2.3 audit (D31), four Opus reviews of `main...2ad0647` on 2026-12-14: accounts, credentials and
+configuration (AC), stored state, ignore lists and listing formats (ST), replies, flags, send and trimming (RS), and
+correctness, tests and documentation (CO). It found no High, 7 Mediums (RS1, RS2, ST1, ST2, CO1, CO2, CO3), 12 Lows
+and 13 nits; every Medium and Low is fixed, the spec's nits with the sweep review's two are fixed or documented, and
+the rest are recorded with the reason in the [spec](specs/R2.3-audit-fixes.md). One PR against `sweep-2.3-nits`,
+landing before the 2.3.0 release; the version stays 2.3.0.
+
+**Status:** PR #37
+
 ## Decisions
 
 D1–D40 are in `PLAN-2.2.md` (and `PLAN.md` for 2.1); they still apply where they say so.
