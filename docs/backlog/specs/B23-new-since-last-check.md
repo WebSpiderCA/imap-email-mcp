@@ -204,3 +204,20 @@ and 5,434,496 cache-read tokens, $0.0624.
 
 Against 6e7c6eb's `checkState.js`, `search.js` and `tools/read.js`, the F1 (2), F2 and F3 tests fail; the others
 are coverage of code that was already right.
+
+### B23 review (PR #32), step 3: fix check 1 (d9fb297)
+
+omp: 2026-12-14 07:39:29 to 07:46:49 (7 min), 40,147 input, 51,060 output (45,126 reasoning) and 1,963,136
+cache-read tokens, $0.0247. F1 to F3 fixed, F4 resolved, F5 by design, docs and test gaps done; no new production bug
+in d9fb297.
+
+| Finding | Outcome |
+|---|---|
+| Residual edge (omp: pre-existing, no change requested): without a usable UIDNEXT the baseline search ran after the listing, so a message arriving between the two was marked checked without being listed | Defect (a message passed over, against "no message is skipped"): fixed, the baseline is taken right after the folder opens, before the listing. Test: a mock without UIDNEXT that delivers a message before the second UID SEARCH; it is listed and marked (fails on d9fb297, which marks it unlisted) |
+| N1, N2, N3 | Nits: recorded below |
+
+#### Leftover nits (fix check 1)
+
+- `test/newsince.test.js` (the corrupt-copy test): the `existsSync` stub only defeats the old check-then-rename; its comment reads as if the new code still checks. Reword it (keep the stub for the regression value).
+- `README.md:340` (151 characters) and `.env.example:88` (131): re-wrap to the surrounding ~120 columns.
+- This spec's normative sections lag the code: decision 5 (an out-of-range UIDNEXT, and the baseline taken before the listing), "The setting" (a path that can't be checked stops the server), and the writer's folder-key rule (only in the Review table).

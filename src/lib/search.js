@@ -275,6 +275,16 @@ export async function listMessagesAfter(client, folder, query, limit, { previews
   // As the folder was opened: a message that arrives later has a UID at or above it.
   const next = box?.uidNext;
   const stored = after(box);
+  // The first mark's baseline, taken before the listing: UIDNEXT - 1, else (no UIDNEXT, or one past what a UID can be,
+  // from a broken server) the highest UID a search finds now. A message that arrives later is above it, so it is
+  // either listed or left new, never marked unseen.
+  let top;
+  if (baseline && stored === null) {
+    top =
+      Number.isSafeInteger(next) && next >= 1 && next - 1 <= MAX_UID
+        ? next - 1
+        : (await searchUids(client, { all: true }, folder)).reduce((m, u) => Math.max(m, u), 0);
+  }
   let uids;
   let wanted;
   let moreNew = false;
@@ -290,14 +300,9 @@ export async function listMessagesAfter(client, folder, query, limit, { previews
   const msgs = wanted.length ? await client.fetchAll(wanted.join(','), LIST_FETCH, { uid: true }) : [];
   msgs.sort((a, b) => b.uid - a.uid);
   let highest;
-  if (baseline && stored === null) {
-    // A UIDNEXT past what a UID can be (a broken server) would baseline above every UID: the search decides instead.
-    const top =
-      Number.isSafeInteger(next) && next >= 1 && next - 1 <= MAX_UID
-        ? next - 1
-        : (await searchUids(client, { all: true }, folder)).reduce((m, u) => Math.max(m, u), 0);
-    // A message listed that arrived after the folder was opened is above UIDNEXT - 1: the baseline is never below
-    // what the client was shown.
+  if (top !== undefined) {
+    // A message listed that arrived after the baseline was taken is above it: the baseline is never below what the
+    // client was shown.
     highest = msgs.reduce((m, msg) => Math.max(m, msg.uid), top);
   }
   return { box, stored, total: uids.length, moreNew, highest, messages: await summaries(client, msgs, previews) };

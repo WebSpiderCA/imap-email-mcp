@@ -85,6 +85,16 @@ const oddExamine = (code, value) => (server) => {
   });
 };
 
+/** A hoodiecrow plugin that delivers a message to INBOX just before the server answers its second UID SEARCH. */
+const deliverBeforeSecondSearch = (subject) => (server) => {
+  const original = server.getCommandHandler('UID SEARCH');
+  let searches = 0;
+  server.setCommandHandler('UID SEARCH', (connection, parsed, data, callback) => {
+    if (++searches === 2) server.appendMessage('INBOX', [], new Date(), `From: new@example.com\r\nSubject: ${subject}\r\n\r\nnew mail`);
+    return original(connection, parsed, data, callback);
+  });
+};
+
 /** `fn` throws an InputError (a refusal, shown as given) whose message matches `re`. */
 const refused = (fn, re, message) => assert.throws(fn, (err) => err instanceof InputError && re.test(err.message), message);
 
@@ -298,6 +308,15 @@ describe('new mail since the last check (B23)', () => {
         { plugins: [plugin] }
       );
     }
+    // Without UIDNEXT the baseline comes from a search, taken before the listing: a message that arrives between the
+    // two searches is listed, not marked unseen.
+    await withState(
+      async ({ mcp }) => {
+        const res = await call(mcp, 'list_emails', { new_only: true, mark_checked: true, limit: 2 });
+        assert.deepEqual([uids(res), res.messages[0].subject, res.marked_checked_uid], [[32, 31], 'arrived meanwhile', 32]);
+      },
+      { plugins: [oddExamine('UIDNEXT'), deliverBeforeSecondSearch('arrived meanwhile')] }
+    );
   });
 
   it('a changed UIDVALIDITY: uidvalidity_changed, re-baselined on mark; another server is a first check, its entry replaced', async () => {
