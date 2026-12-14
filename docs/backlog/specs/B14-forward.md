@@ -15,8 +15,8 @@ reply or copy the text into a new message, which drops the attachments and the o
 
 ## Behaviour
 
-- Subject: `Fwd: <original subject>`, unless the user gives `subject`; no second prefix when the original already
-  starts with `Fwd:`/`Fw:` (case-insensitive).
+- Subject: `Fwd: <original subject>`, unless the user gives `subject` (a blank one counts as not given); no second
+  prefix when the original already starts with `Fwd:`/`Fw:` (case-insensitive).
 - Text body: the user's body, the signature (if any), a blank line, then:
   `---------- Forwarded message ----------` and `From:`, `Date:`, `Subject:`, `To:`, `Cc:` (when present) of the
   original, one line each (`oneLine`), a blank line, then the original's plain text, unquoted, cut at

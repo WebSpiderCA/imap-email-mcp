@@ -7,8 +7,8 @@
  * - Email content is untrusted input to the model. Anything that cannot be undone or that sends
  *   data out of the mailbox (send_email, send_draft, permanent delete) is off unless the operator enables it.
  * - Every UID is validated as a single positive integer, so a value like "1:*" (IMAP for
- *   "every message") can never reach a STORE, MOVE or EXPUNGE. mark_email and move_email also take a list (uids):
- *   each entry is validated the same way, and the change is made one UID at a time.
+ *   "every message") can never reach a STORE, MOVE or EXPUNGE. mark_email, move_email and delete_email (to Trash only)
+ *   also take a list (uids): each entry is validated the same way, and the change is made one UID at a time.
  * - Nothing expunges messages other than the one named: permanent removal uses UID EXPUNGE
  *   (UIDPLUS) or is refused.
  * - Messages are built with nodemailer's MailComposer, which encodes headers, so CR/LF in a
@@ -50,7 +50,7 @@ import MailComposer from 'nodemailer/lib/mail-composer';
 import addressparser from 'nodemailer/lib/addressparser';
 import { detectExtension, detectMimeType } from 'nodemailer/lib/mime-funcs/mime-types';
 
-export const VERSION = '2.1.1';
+export const VERSION = '2.2.0';
 
 const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 20;
@@ -110,7 +110,7 @@ function envInt(env, name, fallback, invalid) {
   return n;
 }
 
-/** A password from the environment, as written (never trimmed); blank (empty or only spaces) is unset. */
+/** A password from the environment, as written (never trimmed); blank (empty or only white space) is unset. */
 function envPassword(env, name) {
   const raw = env[name];
   if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
@@ -127,17 +127,19 @@ function envName(env, name) {
 export function loadConfig(env = process.env) {
   const invalid = [];
   const imapUser = env.IMAP_USER;
-  // A password is used as written, but one that is blank (only spaces) is unset, as a blank credential name is.
+  // A password is used as written, but one that is blank (only white space) is unset, as a blank credential name is.
   const imapPass = envPassword(env, 'IMAP_PASSWORD');
   const smtpPass = envPassword(env, 'SMTP_PASSWORD');
   // A stored credential's name, read by index.js at startup (credentials.js) when the password itself isn't set.
   const imapCredential = envName(env, 'IMAP_PASSWORD_CREDENTIAL');
   const smtpCredential = envName(env, 'SMTP_PASSWORD_CREDENTIAL');
-  // A blank SMTP_HOST is unset, as the other settings' blanks are.
+  // Both hosts are trimmed, and a blank one is unset, as the other settings' blanks are (a blank IMAP_HOST is then
+  // reported missing).
+  const imapHost = envName(env, 'IMAP_HOST') ?? undefined;
   const smtpHostSet = envName(env, 'SMTP_HOST');
-  const smtpHost = smtpHostSet || env.IMAP_HOST;
+  const smtpHost = smtpHostSet || imapHost;
   // SMTP may use the IMAP password only when it is the IMAP host (2.1.1, CR10): SMTP_HOST unset, or the same name.
-  const sameHost = !smtpHostSet || smtpHostSet.toLowerCase() === String(env.IMAP_HOST ?? '').trim().toLowerCase();
+  const sameHost = !smtpHostSet || smtpHostSet.toLowerCase() === String(imapHost ?? '').toLowerCase();
   // IMAP_AUTH_TIMEOUT is the 1.x name, kept as a fallback.
   const connectionTimeoutVar =
     env.IMAP_CONNECTION_TIMEOUT !== undefined ? 'IMAP_CONNECTION_TIMEOUT' : 'IMAP_AUTH_TIMEOUT';
@@ -149,7 +151,7 @@ export function loadConfig(env = process.env) {
       Boolean(smtpPass) && smtpCredential && 'SMTP',
     ].filter(Boolean),
     imap: {
-      host: env.IMAP_HOST,
+      host: imapHost,
       port: envInt(env, 'IMAP_PORT', 993, invalid),
       secure: env.IMAP_TLS !== 'false',
       user: imapUser,
@@ -727,6 +729,16 @@ const PREVIEW_CHARS = 160;
 const PREVIEW_BYTES = 4096;
 /** The most messages has_attachment checks in one search_emails call (config.attachmentScanLimit lowers it in tests). */
 const ATTACHMENT_SCAN_LIMIT = 2000;
+
+/**
+ * has_attachment's budget for one call: config.attachmentScanLimit (set only by tests), else ATTACHMENT_SCAN_LIMIT. It
+ * must be a whole number of at least 0: anything else would leave the budget NaN, and scanAttachments would never end.
+ */
+function attachmentScanBudget(config) {
+  const n = config.attachmentScanLimit ?? ATTACHMENT_SCAN_LIMIT;
+  if (!Number.isInteger(n) || n < 0) throw new Error('attachmentScanLimit must be a whole number of at least 0');
+  return n;
+}
 /** Messages whose structure is fetched in one batch of the has_attachment scan. */
 const SCAN_BATCH = 100;
 /** The most folders an all_folders search searches. */
@@ -2054,15 +2066,16 @@ async function sortByArrival(client, query) {
  * has_attachment all are scanned, so no date is needed.
  */
 async function newestByArrival(client, folder, query, uids, limit, scan, dateLimit) {
-  const byUid = { newest: [...uids].reverse(), byUid: true };
+  // Newest by UID, built only on the paths that use it.
+  const reversed = (byUid) => ({ newest: [...uids].reverse(), byUid });
   if (scan) {
-    if (uids.length > scan.remaining) return byUid;
-    if (uids.length <= limit) return { newest: byUid.newest, byUid: false };
+    if (uids.length > scan.remaining) return reversed(true);
+    if (uids.length <= limit) return reversed(false);
     scan.remaining -= uids.length;
     return { newest: newestFirst(uids, await arrivalTimes(client, uids)), byUid: false };
   }
-  if (uids.length <= limit) return { newest: byUid.newest, byUid: false };
-  if (limit > dateLimit) return byUid;
+  if (uids.length <= limit) return reversed(false);
+  if (limit > dateLimit) return reversed(true);
   const times = await arrivalTimes(client, uids.slice(-limit));
   let candidates = uids;
   if (times.size === limit) {
@@ -2074,7 +2087,7 @@ async function newestByArrival(client, folder, query, uids, limit, scan, dateLim
     }
   }
   const missing = candidates.filter((u) => !times.has(u));
-  if (times.size + missing.length > dateLimit) return byUid;
+  if (times.size + missing.length > dateLimit) return reversed(true);
   for (const [uid, t] of await arrivalTimes(client, missing)) times.set(uid, t);
   return { newest: newestFirst(candidates, times), byUid: false };
 }
@@ -3840,8 +3853,10 @@ export function toolDefinitions(config) {
         'In-Reply-To, References and X-Forwarded-Message-Id (forwards), following every link found, so a long ' +
         'Outlook conversation (each reply citing only its parent) is found whole; only messages linked to this one ' +
         'by message IDs are listed, never another conversation with the same subject. links_not_followed: true ' +
-        `means a bound (${MAX_THREAD_IDS} IDs, ${MAX_THREAD_SCAN} messages kept or read by ID, ${MAX_SUBJECT_SCAN} ` +
-        `same-subject messages or ${MAX_THREAD_SEARCHES} searches per folder) left some and messages may be missing. ` +
+        `means a bound left some out and messages may be missing: on Gmail, a thread of more than ${MAX_THREAD_SCAN} ` +
+        `messages (the newest ${MAX_THREAD_SCAN} are read); elsewhere ${MAX_THREAD_IDS} IDs, ${MAX_THREAD_SCAN} ` +
+        `messages kept or read by ID, ${MAX_SUBJECT_SCAN} same-subject messages or ${MAX_THREAD_SEARCHES} searches ` +
+        'per folder. ' +
         'Mail in other folders is not found. A message in two folders is listed once (matched by Message-ID, so one ' +
         'without a Message-ID may be listed twice). folders_searched lists the folders searched, folders_failed any ' +
         'where a search failed. Each message is as list_emails shows it, with its folder, message_id and ' +
@@ -4225,7 +4240,7 @@ export const handlers = {
     const scan =
       hasAttachment === undefined
         ? undefined
-        : { want: hasAttachment, remaining: Math.floor(config.attachmentScanLimit ?? ATTACHMENT_SCAN_LIMIT), scanned: 0, capped: false, unknown: 0 };
+        : { want: hasAttachment, remaining: attachmentScanBudget(config), scanned: 0, capped: false, unknown: 0 };
     return withImap(config, (client) =>
       allFolders
         ? searchAllFolders(client, config, query, limit, { previews, scan })
@@ -4404,12 +4419,21 @@ export const handlers = {
       if (parts.length) mail.attachments = parts;
       const raw = await buildRaw(mail, { keepBcc: true });
       checkMessageSize(raw, files);
-      // Save the new version first, so a failure can never lose the draft.
-      await client.mailboxOpen(folder);
+      // Save the new version first, so a failure can never lose the draft. Appended while Drafts is still open
+      // read-only (readMessage), so imapflow passes the flags to the server as they are: with Drafts open read-write
+      // it drops any flag the folder's PERMANENTFLAGS leaves out, \Draft included (2.2 sweep, 2.1.1's X1). Then
+      // opened read-write to remove the old one; a refused open leaves it, as a refused flag does.
       const res = await client.append(folder, raw, ['\\Draft', '\\Seen'], mail.date);
       if (!res) throw new Error(`Server refused to save the new draft in "${folder}"; the old draft is unchanged`);
-      const changed = String(client.mailbox?.uidValidity) !== String(validity);
-      const removed = changed ? 'not-flagged' : await removeOne(client, uid);
+      let writable = true;
+      try {
+        await client.mailboxOpen(folder);
+      } catch (err) {
+        if (!client.usable) throw err;
+        writable = false;
+      }
+      const changed = writable && String(client.mailbox?.uidValidity) !== String(validity);
+      const removed = changed || !writable ? 'not-flagged' : await removeOne(client, uid);
       // updated stays true: the new version is saved, and a retry would only add a third copy
       return {
         updated: true,

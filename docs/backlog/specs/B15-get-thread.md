@@ -22,7 +22,8 @@ it together from searches. D22: Gmail's thread ID where the server has one, else
   strings, after `extractMessageIds` (no raw header text reaches a command).
 - At most 50 messages (`MAX_THREAD`), oldest first by date (INTERNALDATE, then UID); with more, the 50 newest and
   `truncated: true`, `total`.
-- A message in both folders (the same Message-ID) is listed once, from the starting message's folder first.
+- A message in more than one of the folders searched (the same Message-ID; with D30 up to three) is listed once,
+  from the starting message's folder first.
 - Each message as `list_emails` reports it: uid, folder, from, to, subject, date, `seen`, `flagged`,
   `has_attachments`, `preview`. Plus `message_id` and `in_reply_to`. Not whole bodies: `get_email` reads one.
 - Read-only: every folder opened read-only, nothing marked read. A folder that can't be opened is in `folders_failed`,
