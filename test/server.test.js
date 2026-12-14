@@ -6305,8 +6305,9 @@ for (const layout of Object.keys(LAYOUTS)) {
       const res = await thread({ uid: 70, folder: L.archive, previews: false });
       assert.deepEqual(ids(res), [`<w-root@example.com> ${L.archive}`, `<w-reply@example.com> ${L.archive}`]);
       assert.equal(res.links_not_followed, true, 'the IDs past 500 are said to be left');
-      // One round: 500 IDs, ten to a search, in each of the three folders.
-      assert.equal(searches.length, 50 * 3);
+      // One round: 500 IDs, ten to a search, in each of the three folders (B17: and one SUBJECT search in each).
+      assert.equal(searches.filter((s) => / HEADER /.test(s)).length, 50 * 3);
+      assert.equal(searches.filter((s) => / SUBJECT /.test(s)).length, 3);
     });
 
     it('a message with no IDs to follow: itself, and no folder searched', async () => {
@@ -6326,7 +6327,9 @@ for (const layout of Object.keys(LAYOUTS)) {
       assert.ok(searches.length, 'searched');
       for (const s of searches) {
         assert.doesNotMatch(s, /uote|bro|ken@|slash/, s);
-        assert.match(s, /t-x@example\.com/, s);
+        // B17: the same-subject candidates' search (Re: removed); every other one is for t-x's ID.
+        if (/ SUBJECT /.test(s)) assert.match(s, /UID SEARCH SUBJECT other\r?\n?$/, s);
+        else assert.match(s, /t-x@example\.com/, s);
       }
     });
 
@@ -6340,18 +6343,14 @@ for (const layout of Object.keys(LAYOUTS)) {
       assert.equal(fromLast.total, 60, 'found from its newest message too');
     });
 
-    it('follows links for 5 rounds, then says links_not_followed', async () => {
-      const res = await thread({ uid: 62, folder: L.archive, previews: false });
-      assert.equal(res.messages[0].message_id, '<chain-0@example.com>');
-      assert.deepEqual(res.messages.map((m) => m.message_id), [0, 1, 2, 3, 4, 5].map((i) => `<chain-${i}@example.com>`));
-      assert.equal(res.links_not_followed, true);
-      // From the end, In-Reply-To is followed back one message a round: chain-0 is the link left.
-      const fromEnd = await thread({ uid: 68, folder: L.archive, previews: false });
-      assert.deepEqual(fromEnd.messages.map((m) => m.message_id), [1, 2, 3, 4, 5, 6].map((i) => `<chain-${i}@example.com>`));
-      assert.equal(fromEnd.links_not_followed, true);
-      const fromMiddle = await thread({ uid: 65, folder: L.archive, previews: false });
-      assert.equal(fromMiddle.total, 7, 'chain-3 reaches both ends within 5 rounds');
-      assert.equal(fromMiddle.links_not_followed, undefined);
+    // B17 replaced B15's "follows links for 5 rounds, then says links_not_followed": there is no round limit now.
+    it('follows a chain linked only by In-Reply-To to both ends, from either end or the middle (B17)', async () => {
+      const chain = [0, 1, 2, 3, 4, 5, 6].map((i) => `<chain-${i}@example.com>`);
+      for (const uid of [62, 68, 65]) {
+        const res = await thread({ uid, folder: L.archive, previews: false });
+        assert.deepEqual(res.messages.map((m) => m.message_id), chain, `from UID ${uid}`);
+        assert.equal(res.links_not_followed, undefined, `from UID ${uid}`);
+      }
     });
 
     // Adds the forward to Sent: the tests that count the thread run before it.
@@ -6395,6 +6394,182 @@ for (const layout of Object.keys(LAYOUTS)) {
     });
   });
 }
+
+// B17 (D32): an Outlook-style conversation, each reply's References holding only its parent's ID, o-0 to o-9 over
+// INBOX (even) and Sent (odd); another conversation with the same subject (x-0, x-1); a reply to o-0 with a new
+// subject (n-0); and q-0, whose decoded subject has quotes, a CRLF and a BEL, with its reply q-1.
+function outlookStorage() {
+  const storage = LAYOUTS.plain.storage();
+  const day = (i) => new Date(Date.UTC(2026, 8, 1, i));
+  const reply = (i) => (i ? `In-Reply-To: <o-${i - 1}@example.com>\r\nReferences: <o-${i - 1}@example.com>\r\n` : '');
+  const outlook = Array.from({ length: 10 }, (_, i) => ({
+    raw: threadMsg(`o-${i}`, { subject: i ? 'RE: Budget' : 'Budget', from: i % 2 ? 'me@example.com' : 'alice@example.com', extra: reply(i) }),
+    internaldate: day(i),
+    ...(i % 2 ? { flags: ['\\Seen'] } : {}),
+  }));
+  storage.INBOX = {
+    messages: [
+      ...outlook.filter((_, i) => i % 2 === 0),
+      { raw: threadMsg('x-0', { subject: 'Budget', from: 'carol@example.com' }), internaldate: day(20) },
+      { raw: threadMsg('x-1', { subject: 'Re:  budget ', from: 'dan@example.com', extra: 'In-Reply-To: <x-0@example.com>\r\nReferences: <x-0@example.com>\r\n' }), internaldate: day(21) },
+      { raw: threadMsg('n-0', { subject: 'Numbers for next year', extra: 'In-Reply-To: <o-0@example.com>\r\nReferences: <o-0@example.com>\r\n' }), internaldate: day(22) },
+      { raw: threadMsg('q-0', { subject: '=?utf-8?Q?Say_=22hi=22=0D=0Athere=07now?=' }), internaldate: day(23) },
+      { raw: threadMsg('q-1', { subject: 'Re: Say "hi" there now', extra: 'In-Reply-To: <q-0@example.com>\r\n' }), internaldate: day(24) },
+    ],
+  };
+  storage['INBOX.'].folders.Sent.messages = outlook.filter((_, i) => i % 2 === 1);
+  return storage;
+}
+
+describe('plain layout: get_thread finds a long Outlook conversation, linked by message IDs (B17, D32)', () => {
+  let imap;
+  let mcp;
+  const searches = [];
+  before(async () => {
+    imap = hoodiecrow({ storage: outlookStorage(), plugins: [recordCommands(['UID SEARCH', 'SEARCH'], searches)] });
+    await new Promise((resolve) => imap.listen(0, '127.0.0.1', resolve));
+    mcp = await connectMcp(envFor(imap.address().port));
+  });
+  after(async () => {
+    await mcp.close();
+    await new Promise((resolve) => imap.close(resolve));
+  });
+  const thread = async (args) => {
+    const res = await call(mcp, 'get_thread', { previews: false, ...args });
+    assert.ok(!res.error, res.error);
+    return res;
+  };
+  const sent = LAYOUTS.plain.sent;
+  // Oldest first: o-0 to o-9 (1 to 10 September), then n-0 (the 22nd).
+  const conversation = [
+    ...Array.from({ length: 10 }, (_, i) => `<o-${i}@example.com> ${i % 2 ? sent : 'INBOX'}`),
+    '<n-0@example.com> INBOX',
+  ];
+  const ids = (res) => res.messages.map((m) => `${m.message_id} ${m.folder}`);
+
+  it('all 10 messages from the first, the last and the middle, with no links left; the same-subject conversation left out', async () => {
+    for (const [uid, folder] of [[1, 'INBOX'], [5, sent], [3, 'INBOX']]) {
+      const res = await thread({ uid, folder });
+      assert.equal(res.method, 'headers');
+      assert.deepEqual(ids(res), conversation, `from ${folder} ${uid}`);
+      assert.equal(res.total, 11);
+      assert.equal(res.links_not_followed, undefined, `from ${folder} ${uid}`);
+      assert.deepEqual(res.folders_searched, folder === sent ? [sent, 'INBOX'] : ['INBOX', sent]);
+    }
+  });
+
+  it('the same-subject candidates come from one SUBJECT search per folder, so the ID searches take two rounds, not ten', async () => {
+    searches.length = 0;
+    await thread({ uid: 1 });
+    // Round 1: the ten o- IDs (one search of ten per folder) finds n-0; round 2: n-0's ID finds nothing new.
+    assert.equal(searches.filter((s) => / SUBJECT /.test(s)).length, 2);
+    assert.equal(searches.filter((s) => / HEADER /.test(s)).length, 4);
+  });
+
+  it('started from the other same-subject conversation, lists only it', async () => {
+    const res = await thread({ uid: 6 });
+    assert.deepEqual(ids(res), ['<x-0@example.com> INBOX', '<x-1@example.com> INBOX']);
+  });
+
+  it('a reply with a new subject is found by its References, from the conversation\'s last message too', async () => {
+    const res = await thread({ uid: 5, folder: sent });
+    assert.equal(res.messages.at(-1).subject, 'Numbers for next year');
+    const fromNew = await thread({ uid: 8 });
+    assert.deepEqual(ids(fromNew), conversation, 'from the reply with the new subject, the whole conversation');
+  });
+
+  it('a subject with quotes, a CRLF and a control character: searched without them, and the thread found', async () => {
+    searches.length = 0;
+    const res = await thread({ uid: 9 });
+    assert.equal(res.messages[0].subject, 'Say "hi"\r\nthere\x07now');
+    assert.deepEqual(ids(res), ['<q-0@example.com> INBOX', '<q-1@example.com> INBOX']);
+    const subjects = searches.filter((s) => / SUBJECT /.test(s));
+    assert.equal(subjects.length, 2);
+    for (const s of subjects) assert.match(s, /UID SEARCH SUBJECT "Say \\"hi\\" there now"\r?\n?$/, JSON.stringify(s));
+  });
+});
+
+describe('get_thread reads at most 1,000 same-subject candidates a folder (B17)', () => {
+  it('more set links_not_followed, and none of them is listed without a link', async () => {
+    const storage = LAYOUTS.plain.storage();
+    storage.INBOX = {
+      messages: Array.from({ length: 1001 }, (_, i) => ({ raw: threadMsg(`c-${i}`, { subject: 'Re: common' }), internaldate: new Date(Date.UTC(2026, 9, 1, 0, 0, i)) })),
+    };
+    const server = hoodiecrow({ storage });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const client = await connectMcp(envFor(server.address().port));
+    try {
+      const res = await call(client, 'get_thread', { uid: 1001, previews: false });
+      assert.ok(!res.error, res.error);
+      assert.equal(res.total, 1);
+      assert.equal(res.links_not_followed, true);
+    } finally {
+      await client.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
+
+// B17 review: what an ID search finds is kept, even when its copy of the ID differs in case (SEARCH HEADER ignores
+// case, RFC 3501): k-1 replies to <K-0@example.com>, k-0's Message-ID is <k-0@example.com>; k-2, a same-subject
+// candidate, cites <K-0@EXAMPLE.COM>.
+describe('get_thread keeps what an ID search finds, whatever the case of the ID (B17)', () => {
+  it('from either end, all three, with no links left', async () => {
+    const storage = LAYOUTS.plain.storage();
+    const day = (i) => new Date(Date.UTC(2026, 10, 1, i));
+    storage.INBOX = {
+      messages: [
+        { raw: threadMsg('k-0', { subject: 'kase' }), internaldate: day(0) },
+        { raw: threadMsg('k-1', { subject: 'other', extra: 'In-Reply-To: <K-0@example.com>\r\n' }), internaldate: day(1) },
+        { raw: threadMsg('k-2', { subject: 'Re: kase', extra: 'References: <K-0@EXAMPLE.COM>\r\n' }), internaldate: day(2) },
+      ],
+    };
+    const server = hoodiecrow({ storage });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const client = await connectMcp(envFor(server.address().port));
+    try {
+      for (const uid of [1, 2, 3]) {
+        const res = await call(client, 'get_thread', { uid, previews: false });
+        assert.ok(!res.error, res.error);
+        assert.deepEqual(res.messages.map((m) => m.message_id), ['<k-0@example.com>', '<k-1@example.com>', '<k-2@example.com>'], `from ${uid}`);
+        assert.equal(res.links_not_followed, undefined, `from ${uid}`);
+      }
+    } finally {
+      await client.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
+
+// B17 review: a chain linked only by In-Reply-To, each subject its own, is followed one ID search a round; at 100 ID
+// searches a folder (MAX_THREAD_SEARCHES) the rest is left, and the result says so.
+describe('get_thread runs at most 100 ID searches a folder (B17)', () => {
+  it('a 102-message chain from its root: 101 listed (truncated to 50), links_not_followed', async () => {
+    const storage = LAYOUTS.plain.storage();
+    storage.INBOX = {
+      messages: Array.from({ length: 102 }, (_, i) => ({
+        raw: threadMsg(`s-${i}`, { subject: `step ${i}`, extra: i ? `In-Reply-To: <s-${i - 1}@example.com>\r\n` : '' }),
+        internaldate: new Date(Date.UTC(2026, 10, 2, 0, i)),
+      })),
+    };
+    const searches = [];
+    const server = hoodiecrow({ storage, plugins: [recordCommands(['UID SEARCH'], searches)] });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const client = await connectMcp(envFor(server.address().port));
+    try {
+      const res = await call(client, 'get_thread', { uid: 1, previews: false });
+      assert.ok(!res.error, res.error);
+      assert.equal(res.total, 101);
+      assert.equal(res.links_not_followed, true);
+      assert.equal(res.messages.at(-1).message_id, '<s-100@example.com>');
+      // INBOX and Sent, 100 ID searches each.
+      assert.equal(searches.filter((s) => / HEADER /.test(s)).length, 200);
+    } finally {
+      await client.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
 
 /** A plugin: UID SEARCH answers NO while `folder` is the open one (EXAMINE or SELECT). */
 const refuseSearchIn = (folder) => (server) => {
@@ -6541,10 +6716,18 @@ describe('gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
   });
 });
 
+/** How many UIDs a recorded `UID FETCH <set> ...` command names. */
+const uidCount = (command) =>
+  /UID FETCH (\S+)/i.exec(command)[1].split(',').reduce((n, part) => {
+    const [a, b = a] = part.split(':').map(Number);
+    return n + Math.abs(b - a) + 1;
+  }, 0);
+
 // B15 review: the bounds on messages read, on the header path and on Gmail's.
 describe('get_thread reads at most 1,000 messages a call (B15)', () => {
-  const many = (n, extra) =>
-    Array.from({ length: n }, (_, i) => ({ raw: threadMsg(`m-${i}`, { subject: 'many', extra: i ? extra : '' }), internaldate: new Date(Date.UTC(2026, 6, 1, 0, 0, i)), 'X-GM-THRID': '950' }));
+  // `subject(i)`: message i's subject; B17's review gives the replies their own, so only the ID search finds them.
+  const many = (n, extra, subject = () => 'many') =>
+    Array.from({ length: n }, (_, i) => ({ raw: threadMsg(`m-${i}`, { subject: subject(i), extra: i ? extra : '' }), internaldate: new Date(Date.UTC(2026, 6, 1, 0, 0, i)), 'X-GM-THRID': '950' }));
   const run = async (layout, storage, plugins, starts = [{ uid: 1 }]) => {
     const server = hoodiecrow({ storage, plugins: [...LAYOUTS[layout].plugins, ...plugins] });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -6561,13 +6744,18 @@ describe('get_thread reads at most 1,000 messages a call (B15)', () => {
 
   it('the header path: a root with 1,001 replies reads 1,000 messages and says links_not_followed', async () => {
     const storage = LAYOUTS.plain.storage();
-    storage.INBOX = { messages: many(1002, 'In-Reply-To: <m-0@example.com>\r\n') };
-    const res = await run('plain', storage, []);
+    // The replies' subjects differ from the root's, so the SUBJECT search gathers none and the ID search reads them.
+    storage.INBOX = { messages: many(1002, 'In-Reply-To: <m-0@example.com>\r\n', (i) => (i ? `reply ${i}` : 'many')) };
+    const fetches = [];
+    const res = await run('plain', storage, [recordCommands(['UID FETCH'], fetches)]);
     assert.ok(!res.error, res.error);
     assert.equal(res.method, 'headers');
     assert.equal(res.total, 1000);
     assert.equal(res.truncated, true);
     assert.equal(res.links_not_followed, true);
+    // Read by the ID search: 999 of the 1,001 replies (with the start message, 1,000), not all of them.
+    const linking = fetches.filter((f) => /HEADER\.FIELDS \(MESSAGE-ID/i.test(f));
+    assert.equal(linking.reduce((n, f) => n + uidCount(f), 0), 1 + 999, linking.join(''));
   });
 
   it('Gmail: a 1,001-message thread reads the newest 1,000 and says links_not_followed', async () => {
