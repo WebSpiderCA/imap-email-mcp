@@ -27,19 +27,35 @@
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { MAX_ACCOUNTS } from './accounts.js';
 import { ATTACHMENTS_DISABLED } from './attachments.js';
 import { accountName, accountsOf, toolSelection, toolView } from './config.js';
 import { VERSION } from './constants.js';
 import { attachmentHandlers, attachmentTools } from './tools/attachments.js';
 import { draftHandlers, draftTools } from './tools/drafts.js';
 import { organiseHandlers, organiseTools } from './tools/organise.js';
-import { readHandlers, readTools } from './tools/read.js';
+import { accountReads, readHandlers, readTools } from './tools/read.js';
 import { SEND_DISABLED, sendHandlers, sendTools } from './tools/send.js';
 
 /**
+ * The tools that read several accounts in one call, given `account: "all"` or a list of names (B22, D34 4). Every
+ * other tool takes one account: a UID means something only in one account's folder, and an acting tool never acts
+ * on several (D41).
+ */
+export const MULTI_ACCOUNT_TOOLS = Object.keys(accountReads);
+
+/**
+ * The most messages one call across accounts lists in all (B22). Measured in the spec's Step 0: a listed message is
+ * about 680 bytes as the result prints it, so 100 is about 68 KB, as large as one account's largest list (limit 100).
+ * config.accountResultLimit lowers it in tests.
+ */
+export const ACCOUNT_RESULT_LIMIT = 100;
+
+/**
  * The tool list. With several accounts (B21, D41) a tool is listed when at least one account allows it (toolView),
- * and every tool takes `account`, required, one of the names. With one account the list is exactly the single
- * account's (no `account` in it: the argument is still accepted, but only the account's own name).
+ * and every tool takes `account`, required: one of the names, or for the MULTI_ACCOUNT_TOOLS also "all" or a list
+ * (B22). With one account the list is exactly the single account's (no `account` in it: the argument is still
+ * accepted, but only the account's own name, or "all" or a list of it for the MULTI_ACCOUNT_TOOLS).
  */
 export function toolDefinitions(config) {
   const view = toolView(config);
@@ -51,26 +67,56 @@ export function toolDefinitions(config) {
   const listed = selection ? tools.filter((t) => selection.names.has(t.name)) : tools;
   const accounts = accountsOf(config);
   if (accounts.length < 2) return listed;
-  const prop = accountProp(accounts);
+  const one = accountProp(accounts, false);
+  const several = accountProp(accounts, true, config.accountResultLimit ?? ACCOUNT_RESULT_LIMIT);
   return listed.map((t) => ({
     ...t,
-    inputSchema: { ...t.inputSchema, properties: { account: prop, ...t.inputSchema.properties }, required: ['account', ...(t.inputSchema.required || [])] },
+    inputSchema: {
+      ...t.inputSchema,
+      properties: { account: MULTI_ACCOUNT_TOOLS.includes(t.name) ? several : one, ...t.inputSchema.properties },
+      required: ['account', ...(t.inputSchema.required || [])],
+    },
   }));
 }
 
-/** The `account` parameter with several accounts: its names, and which allow sending, permanent delete and attachments. */
-function accountProp(accounts) {
+/**
+ * The `account` parameter with several accounts: its names, and which allow sending, permanent delete and attachments.
+ * For the MULTI_ACCOUNT_TOOLS (`multi`) also "all" or a list of names, and the grouped result.
+ */
+function accountProp(accounts, multi, cap) {
   const names = accounts.map(accountName);
   const which = (key) => accounts.filter((a) => a[key]).map(accountName).join(', ') || 'none';
+  const switches =
+    `Sending (ALLOW_SEND): ${which('allowSend')}. Permanent delete (ALLOW_PERMANENT_DELETE): ` +
+    `${which('allowPermanentDelete')}. Attachments (ATTACHMENT_DIR): ${which('attachmentDir')}. A call that needs one ` +
+    "of these for an account without it is refused, nothing done. Every successful result has account, the account's " +
+    "name (list_folders' list is in folders, any other list in result); an error does not.";
+  if (!multi) {
+    return {
+      type: 'string',
+      enum: names,
+      description:
+        `The account (mailbox) to use: ${names.join(', ')}. Required: this server has several accounts, and a call acts on ` +
+        `the one named only: one account, never "all" or a list (only ${MULTI_ACCOUNT_TOOLS.join(', ')} read several). ` +
+        switches,
+    };
+  }
   return {
-    type: 'string',
-    enum: names,
+    anyOf: [
+      { type: 'string', enum: [...names, 'all'] },
+      { type: 'array', items: { type: 'string', enum: names }, minItems: 1, maxItems: names.length, uniqueItems: true },
+    ],
     description:
-      `The account (mailbox) to use: ${names.join(', ')}. Required: this server has several accounts, and a call acts on ` +
-      `the one named only. Sending (ALLOW_SEND): ${which('allowSend')}. Permanent delete (ALLOW_PERMANENT_DELETE): ` +
-      `${which('allowPermanentDelete')}. Attachments (ATTACHMENT_DIR): ${which('attachmentDir')}. A call that needs one ` +
-      "of these for an account without it is refused, nothing done. Every successful result has account, the account's " +
-      "name (list_folders' list is in folders, any other list in result); an error does not.",
+      `The account (mailbox) to read: ${names.join(', ')}; "all" for every account (in that order); or a list of names ` +
+      '(read in the order given). Required: this server has several accounts. ' +
+      switches +
+      ' With "all" or a list the accounts are read one after another, each as it would be alone (folder, limit and ' +
+      'the other arguments apply to each), and the result is { accounts: [...], accounts_failed: [...] }: each entry ' +
+      "is that account's result with account, or { account, error } when its connection, login or folder failed " +
+      `(never shown as empty; its name is then in accounts_failed). At most ${cap} messages are listed in all: an ` +
+      `account is read only while the messages already listed plus limit are at most ${cap}, the rest are listed as ` +
+      '{ account, not_read: "result limit" } and the result has result_limit_reached: true (a smaller limit reads ' +
+      'more accounts in one call).',
   };
 }
 
@@ -129,6 +175,80 @@ function chooseAccount(accounts, args) {
 }
 
 /**
+ * The accounts a call to one of the MULTI_ACCOUNT_TOOLS names with `account: "all"` or a list (B22), and its
+ * arguments without `account`; the refusal; or null when `account` is neither (one account, chooseAccount). "all" is
+ * every account in configuration order; a list is 1 to 20 distinct names, in its order. Every entry is checked before
+ * any connection, and only names in the config are used.
+ */
+function chooseAccounts(accounts, args) {
+  if (!Object.hasOwn(args, 'account')) return null;
+  const { account: value, ...rest } = args;
+  if (value !== 'all' && !Array.isArray(value)) return null;
+  if (value === 'all') return { accounts, args: rest };
+  const names = accounts.map(accountName);
+  const list = `the accounts are ${names.join(', ')}`;
+  if (!value.length) return { error: `account is an empty list: name one or more accounts, or "all" (${list})` };
+  if (value.length > MAX_ACCOUNTS) return { error: `account lists ${value.length} names; the most is ${MAX_ACCOUNTS} (${list})` };
+  const chosen = [];
+  for (const entry of value) {
+    const i = typeof entry === 'string' ? names.indexOf(entry) : -1;
+    if (i < 0) return { error: `Unknown account ${shownAccount(entry)} in the list: ${list}` };
+    if (chosen.includes(accounts[i])) return { error: `account "${entry}" is in the list twice: name each account once (${list})` };
+    chosen.push(accounts[i]);
+  }
+  return { accounts: chosen, args: rest };
+}
+
+/** A tool outside MULTI_ACCOUNT_TOOLS given "all" or a list: refused, naming the tools that read several (D41). */
+function singleAccountOnly(tool, accounts, args) {
+  if (!Object.hasOwn(args, 'account') || (args.account !== 'all' && !Array.isArray(args.account))) return null;
+  return (
+    `${tool} takes one account, not "all" or a list: only ${MULTI_ACCOUNT_TOOLS.join(', ')} read several ` +
+    `(the accounts are ${accounts.map(accountName).join(', ')})`
+  );
+}
+
+/**
+ * One of the MULTI_ACCOUNT_TOOLS across `chosen` (B22, D34 4): its arguments are checked once, before any connection
+ * (a problem refuses the call), then each account is read in turn over its own connection, closed before the next
+ * opens. An account that fails is `{ account, error }` (the message a call for it alone would give) and is listed in
+ * accounts_failed, never shown as empty. An account is read only while the messages already listed plus the call's
+ * limit are at most `cap` (the first always is), so the total never passes it and no account's list is cut short; the
+ * rest are `{ account, not_read: "result limit" }`, with result_limit_reached.
+ */
+async function readAccounts(tool, chosen, args, { all, several, cap }) {
+  const { limit, read } = accountReads[tool](args);
+  const entries = [];
+  const failed = [];
+  let listed = 0;
+  let stopped = false;
+  for (const [i, account] of chosen.entries()) {
+    const name = accountName(account);
+    if (stopped || (i > 0 && listed + limit > cap)) {
+      stopped = true;
+      entries.push({ account: name, not_read: 'result limit' });
+      continue;
+    }
+    // The account's own switches, as a call for it alone checks them (none gates a read today).
+    const refused = several ? accountRefusal(tool, account, args, all) : null;
+    try {
+      if (refused) throw new Error(refused);
+      const data = await read(account);
+      entries.push(withAccount(tool, name, data));
+      if (Array.isArray(data?.messages)) listed += data.messages.length;
+    } catch (err) {
+      entries.push({ account: name, error: err?.message || String(err) });
+      failed.push(name);
+    }
+  }
+  return {
+    accounts: entries,
+    ...(failed.length ? { accounts_failed: failed } : {}),
+    ...(stopped ? { result_limit_reached: true } : {}),
+  };
+}
+
+/**
  * A result with several accounts: `account` first; list_folders' list goes in `folders`, any other list (such as
  * download_attachment's) or anything else not an object in `result`.
  */
@@ -159,6 +279,7 @@ export function createServer(config) {
   // Each account's config, made once at startup: a handler is given the chosen account's and nothing else.
   const accounts = accountsOf(config);
   const several = accounts.length > 1;
+  const cap = config.accountResultLimit ?? ACCOUNT_RESULT_LIMIT;
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolDefinitions(config) }));
 
@@ -175,7 +296,22 @@ export function createServer(config) {
       if (name === 'list_attachments' || name === 'download_attachment') return fail(ATTACHMENTS_DISABLED);
       return fail(`Unknown tool: ${name}`);
     }
-    const chosen = chooseAccount(accounts, args && typeof args === 'object' ? args : {});
+    const input = args && typeof args === 'object' ? args : {};
+    if (MULTI_ACCOUNT_TOOLS.includes(name)) {
+      const across = chooseAccounts(accounts, input);
+      if (across?.error) return fail(across.error);
+      if (across) {
+        try {
+          return ok(await readAccounts(name, across.accounts, across.args, { all: accounts, several, cap }));
+        } catch (err) {
+          return fail(err?.message || String(err));
+        }
+      }
+    } else {
+      const refusal = singleAccountOnly(name, accounts, input);
+      if (refusal) return fail(refusal);
+    }
+    const chosen = chooseAccount(accounts, input);
     if (chosen.error) return fail(chosen.error);
     const refused = several ? accountRefusal(name, chosen.account, chosen.args, accounts) : null;
     if (refused) return fail(refused);

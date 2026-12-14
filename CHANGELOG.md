@@ -24,6 +24,14 @@ Also:
   is listed when any account allows it and refused for an account that doesn't. The single-account variables work
   as before, as one account named `default`, with no `account` argument needed and the same results and startup
   message.
+- **Reading several accounts in one call** (see [Several accounts](README.md#several-accounts)): `list_emails`,
+  `search_emails` (with or without `all_folders`) and `list_folders` take `account: "all"` or a list of names. The
+  accounts are read one after another, each with the call's arguments as it would be alone, and the result is
+  `{ accounts: [...] }` in that order, each entry the account's own result with `account`; an account whose
+  connection, login or folder fails is `{ account, error }` and named in `accounts_failed`, never shown as empty. At
+  most 100 messages are listed in all: the accounts past that are `{ account, not_read: "result limit" }` with
+  `result_limit_reached: true`. Every other tool takes one account. With one account, `"all"` gives the same grouped
+  shape, so a scheduled check works however many accounts are configured.
 - **`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first** (among the copies read), as
   `get_thread` does since 2.2.0, so a later message reusing the ID of one you sent no longer stands in for yours; a
   copy that differs in From, Subject or Date is listed as well, each listed copy carrying `duplicate_message_id: true`

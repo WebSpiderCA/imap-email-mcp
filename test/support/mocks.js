@@ -161,6 +161,23 @@ export async function startImap(layout, extraPlugins = []) {
 }
 
 /**
+ * A mock IMAP server for one account of several (B21): it accepts only `user` (and testuser, for inspect), recording
+ * each LOGIN and counting connections.
+ */
+export async function accountImap(layout, user, password) {
+  const logins = [];
+  const server = hoodiecrow({
+    storage: LAYOUTS[layout].storage(),
+    plugins: [...LAYOUTS[layout].plugins, recordCommands(['LOGIN'], logins)],
+    users: { [user]: { password }, testuser: { password: 'testpass' } },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const state = { server, logins, connections: 0, port: server.address().port };
+  server.server.on('connection', () => state.connections++);
+  return state;
+}
+
+/**
  * A capturing SMTP server. rejectData refuses every message at DATA; rejectRcpt lists addresses refused at RCPT TO
  * (550); onMessage runs before a message is accepted.
  * starttls offers STARTTLS and secure starts in TLS (both with smtp-server's built-in certificate); auths records each

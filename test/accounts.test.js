@@ -1,8 +1,6 @@
 // B21: several accounts in one server. The three ways of configuring them (one at a time), every refusal at startup,
 // and two accounts end to end against two mock IMAP servers (each accepting only its own user and password) and two
 // capturing SMTP servers: each call reaches only its account's servers, with only its account's password.
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -15,9 +13,9 @@ import { ACCOUNT_SETTINGS, duplicateKey, SERVER_WIDE_SETTINGS } from '../src/lib
 import { loadConfig, prepareAttachments, validateConfig } from '../src/lib/config.js';
 import { resolvePasswords } from '../src/lib/credentials.js';
 import { readSignature } from '../src/lib/signatureFile.js';
-import { createServer, toolDefinitions } from '../src/lib/server.js';
-import { call, connectMcp, envFor, indexEnv, SERVER_SETTINGS } from './support/mcp.js';
-import { hoodiecrow, inspect, LAYOUTS, recordCommands, startImap, startSmtp } from './support/mocks.js';
+import { toolDefinitions } from '../src/lib/server.js';
+import { call, connectConfig, connectMcp, envFor, indexEnv, SERVER_SETTINGS } from './support/mcp.js';
+import { accountImap, inspect, startImap, startSmtp } from './support/mocks.js';
 
 /** A temp folder for one test; removed by `done`. */
 function tempDir() {
@@ -346,28 +344,6 @@ describe('several accounts: attachment folders and signatures (B21)', () => {
   });
 });
 
-/** A mock IMAP server that accepts only `user` (and testuser, for inspect), recording each LOGIN and counting connections. */
-async function accountImap(layout, user, password) {
-  const logins = [];
-  const server = hoodiecrow({
-    storage: LAYOUTS[layout].storage(),
-    plugins: [...LAYOUTS[layout].plugins, recordCommands(['LOGIN'], logins)],
-    users: { [user]: { password }, testuser: { password: 'testpass' } },
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const state = { server, logins, connections: 0, port: server.address().port };
-  server.server.on('connection', () => state.connections++);
-  return state;
-}
-
-async function connectConfig(config) {
-  const server = createServer(config);
-  const client = new Client({ name: 'test', version: '1.0.0' });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(a), client.connect(b)]);
-  return client;
-}
-
 /** Each account's settings by their single-account names (typed, as an accounts file holds them). */
 function accountSettings({ imap, smtp, dir, user, from, extra }) {
   return {
@@ -450,7 +426,9 @@ for (const way of ['numbered', 'file']) {
       for (const name of ['send_email', 'send_draft', 'list_attachments', 'download_attachment']) assert.ok(names.includes(name), `${name}: allowed by work, so listed`);
       for (const tool of tools) {
         const prop = tool.inputSchema.properties.account;
-        assert.deepEqual([prop.type, prop.enum], ['string', ['work', 'home']], tool.name);
+        // The read tools that take several accounts (B22) take "all" or a list as well; test/multiread.test.js pins them.
+        const one = ['list_folders', 'list_emails', 'search_emails'].includes(tool.name) ? prop.anyOf[0] : prop;
+        assert.deepEqual([one.type, one.enum.filter((n) => n !== 'all')], ['string', ['work', 'home']], tool.name);
         assert.ok(tool.inputSchema.required.includes('account'), tool.name);
         assert.match(prop.description, /Sending \(ALLOW_SEND\): work\. Permanent delete \(ALLOW_PERMANENT_DELETE\): work\. Attachments \(ATTACHMENT_DIR\): work\./);
       }
@@ -462,9 +440,11 @@ for (const way of ['numbered', 'file']) {
       assert.equal((await call(mcp, 'list_folders')).error, 'Error: account is required: this server has several accounts (work, home)');
       assert.equal((await call(mcp, 'list_emails', { account: null })).error, 'Error: account is required: this server has several accounts (work, home)');
       assert.equal((await call(mcp, 'list_folders', { account: 'office' })).error, 'Error: Unknown account "office": the accounts are work, home');
-      assert.equal((await call(mcp, 'list_folders', { account: 'all' })).error, 'Error: Unknown account "all": the accounts are work, home');
+      // "all" and a list are only for list_folders, list_emails and search_emails (B22, test/multiread.test.js).
+      assert.match((await call(mcp, 'list_drafts', { account: 'all' })).error, /^Error: list_drafts takes one account, not "all" or a list/);
       assert.equal((await call(mcp, 'list_folders', { account: 'WORK' })).error, 'Error: Unknown account "WORK": the accounts are work, home');
-      assert.equal((await call(mcp, 'list_folders', { account: ['work'] })).error, 'Error: Unknown account of type array: the accounts are work, home');
+      assert.match((await call(mcp, 'list_drafts', { account: ['work'] })).error, /^Error: list_drafts takes one account, not "all" or a list/);
+      assert.equal((await call(mcp, 'list_folders', { account: { name: 'work' } })).error, 'Error: Unknown account of type object: the accounts are work, home');
       assert.equal((await call(mcp, 'list_folders', { account: 'x'.repeat(100) })).error, `Error: Unknown account "${'x'.repeat(40)}...": the accounts are work, home`);
       assert.equal((await call(mcp, 'list_folders', { account: '__proto__' })).error, 'Error: Unknown account "__proto__": the accounts are work, home');
       assert.deepEqual([work.connections, home.connections], before);

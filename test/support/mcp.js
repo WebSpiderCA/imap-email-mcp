@@ -6,8 +6,11 @@ import assert from 'node:assert/strict';
 import { loadConfig } from '../../src/lib/config.js';
 import { createServer } from '../../src/lib/server.js';
 
-export async function connectMcp(env) {
-  const server = createServer(loadConfig(env));
+export const connectMcp = (env) => connectConfig(loadConfig(env));
+
+/** The MCP client connected in-process to a server made from `config` (a test may set a test-only limit on it first). */
+export async function connectConfig(config) {
+  const server = createServer(config);
   const client = new Client({ name: 'test', version: '1.0.0' });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
