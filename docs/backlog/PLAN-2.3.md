@@ -18,7 +18,7 @@ the tag `v2.3.0` and the email.
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
-| **B18** | Dependencies to their latest within the major version, Actions pins (D39); the Linux CI speed experiment (D40) | S | [B18](specs/B18-deps-ci-speed.md) | To do |
+| **B18** | Dependencies to their latest within the major version, Actions pins (D39); the Linux CI speed experiment (D40) | S | [B18](specs/B18-deps-ci-speed.md) | PR #27 |
 | **B19** | The `src/` layout: `src/index.js`, `src/lib/*.js` by responsibility, `scripts/`, tests split the same way; no behaviour change (D27) | L | B19 | To do |
 | **B20** | `search_emails` `all_folders`: the first-arriving copy of a Message-ID is listed, as `get_thread` does since 2.2 (the 2.2 audit's SE1, deferred) | S | B20 | To do |
 | **B21** | Several accounts: an accounts file or numbered variables, the single-account settings as account `default`, per-account safety settings, an `account` argument on every tool (D34) | L | B21 | To do |
