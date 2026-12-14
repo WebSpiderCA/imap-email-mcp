@@ -166,8 +166,7 @@ describe('reads across accounts (B22)', () => {
       const [work, broken] = res.accounts;
       assert.ok(!work.error && (work.messages?.length || work.folders?.length), `${tool}: ${JSON.stringify(work)}`);
       assert.deepEqual(Object.keys(broken), ['account', 'error'], `${tool}: never shown as empty`);
-      assert.equal(typeof broken.error, 'string');
-      assert.ok(broken.error.length > 0);
+      assert.equal(broken.error, 'Login failed for account "broken": Login failed: authentication failure', `${tool}: the account and the server's reason (2.3 live check)`);
       assert.ok(!broken.error.includes('wrong-password') && !broken.error.includes(accounts.work.password), 'no password');
     }
     // The error is what a call for that account alone says.
@@ -249,9 +248,13 @@ describe('reads across accounts (B22)', () => {
 
   // Review fix (minor note 2): a test cap that is not a whole number of at least 1 would never stop (NaN) or stop all.
   it('an accountResultLimit that is not a whole number of at least 1 is refused before any connection', async () => {
-    for (const bad of [Number.NaN, 'five', 2.5, 0]) {
+    for (const bad of [Number.NaN, 'five', 2.5, 0, Symbol('cap'), {}]) {
       const odd = await connectConfig(configFor([accounts.work, accounts.home], bad));
       try {
+        // The tool list neither shows the bad value nor fails (B22 leftover nit): it states the default cap.
+        const { tools } = await odd.listTools();
+        const account = tools.find((t) => t.name === 'list_emails').inputSchema.properties.account;
+        assert.match(JSON.stringify(account), /At most 100 messages are listed in all/, String(bad));
         const res = await reached(() => call(odd, 'list_emails', { account: 'all' }));
         assert.equal(res.out.error, 'Error: accountResultLimit must be a whole number of at least 1', String(bad));
         assert.deepEqual(res.counts, { work: 0, home: 0, side: 0 }, String(bad));

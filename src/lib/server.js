@@ -78,7 +78,14 @@ export function toolDefinitions(config) {
   const accounts = accountsOf(config);
   if (accounts.length < 2) return listed;
   const one = accountProp(accounts, false);
-  const several = accountProp(accounts, true, config.accountResultLimit ?? ACCOUNT_RESULT_LIMIT);
+  // The cap a call applies; a bad test value (refused by every call across accounts) is neither shown nor thrown here.
+  let cap = ACCOUNT_RESULT_LIMIT;
+  try {
+    cap = accountResultCap(config);
+  } catch {
+    // keep ACCOUNT_RESULT_LIMIT
+  }
+  const several = accountProp(accounts, true, cap);
   return listed.map((t) => ({
     ...t,
     inputSchema: {

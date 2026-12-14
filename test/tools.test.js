@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { loginError } from '../src/lib/imapClient.js';
 import { assertQuotesValue, call, connectMcp, envFor } from './support/mcp.js';
 import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from './support/mocks.js';
 
@@ -698,3 +699,66 @@ for (const layout of Object.keys(LAYOUTS)) {
     });
   });
 }
+
+// The 2.3 live check: every tool reported a refused login as only "Error: Command failed". imapflow's error carries
+// authenticationFailed and the server's text; withImap's error names the account and quotes that text, never the
+// password.
+for (const layout of Object.keys(LAYOUTS)) {
+  describe(`${layout} layout: a refused login names the account and the server's reason (2.3 live check)`, () => {
+    const PASSWORD = 'wrong-Secret-9';
+    const TOOLS = [['list_folders', {}], ['list_emails', {}], ['search_emails', { subject: 'x' }], ['get_email', { uid: 1 }], ['get_thread', { uid: 1 }], ['list_drafts', {}]];
+    const refusedLogin = async (plugins, check) => {
+      const imap = await startImap(layout, plugins);
+      const mcp = await connectMcp(envFor(imap.address().port, { IMAP_PASSWORD: PASSWORD }));
+      try {
+        for (const [tool, args] of TOOLS) {
+          const res = await call(mcp, tool, args);
+          check(res.error, tool);
+          assert.ok(!res.error.includes(PASSWORD), `${tool}: no password`);
+        }
+      } finally {
+        await mcp.close();
+        await new Promise((resolve) => imap.close(resolve));
+      }
+    };
+
+    it('every tool says "Login failed for account "default": <the server\'s text>"', async () => {
+      await refusedLogin([], (error, tool) => assert.equal(error, 'Error: Login failed for account "default": Login failed: authentication failure', tool));
+    });
+
+    it('a server listing X-GM-EXT-1 adds that Gmail needs an app password', async () => {
+      await refusedLogin(['X-GM-EXT-1'], (error, tool) =>
+        assert.equal(error, 'Error: Login failed for account "default": Login failed: authentication failure. Gmail needs an app password (2-step verification on); see the README', tool)
+      );
+    });
+  });
+}
+
+describe('loginError: what a refused login says (2.3 live check)', () => {
+  const config = (host, pass = 'pw-Secret') => ({ name: 'work', imap: { host, pass } });
+  const refused = (props) => Object.assign(new Error('Command failed'), { authenticationFailed: true, ...props });
+
+  it('the server\'s response text for the bare "Command failed"; imapflow\'s own message otherwise', () => {
+    assert.equal(loginError(config('mail.example.com'), new Map(), refused({ responseText: 'Invalid credentials (Failure)' })).message, 'Login failed for account "work": Invalid credentials (Failure)');
+    const own = Object.assign(new Error('No password configured'), { authenticationFailed: true });
+    assert.equal(loginError(config('mail.example.com'), new Map(), own).message, 'Login failed for account "work": No password configured');
+    assert.equal(loginError({ imap: { host: 'h' } }, new Map(), refused({})).message, 'Login failed for account "default": the server refused the login');
+  });
+
+  it('a Gmail host gets the app-password advice, by name or by X-GM-EXT-1', () => {
+    for (const host of ['imap.gmail.com', 'IMAP.Gmail.com ', 'imap.googlemail.com']) {
+      assert.match(loginError(config(host), new Map(), refused({ responseText: 'Invalid credentials (Failure)' })).message, /\(Failure\)\. Gmail needs an app password \(2-step verification on\); see the README$/, host);
+    }
+    assert.match(loginError(config('mail.example.com'), new Map([['X-GM-EXT-1', true]]), refused({ responseText: 'No' })).message, /Gmail needs an app password/);
+    assert.doesNotMatch(loginError(config('mail.example.com'), new Map(), refused({ responseText: 'No' })).message, /Gmail/);
+  });
+
+  it('never the password, one line, at most 300 characters of the server\'s text; any other error unchanged', () => {
+    const echoed = loginError(config('h', 'pw-Secret'), new Map(), refused({ responseText: 'bad password pw-Secret\r\nfor‮ you' })).message;
+    assert.equal(echoed, 'Login failed for account "work": bad password [password] for you');
+    const long = loginError(config('h'), new Map(), refused({ responseText: 'x'.repeat(1000) })).message;
+    assert.equal(long, `Login failed for account "work": ${'x'.repeat(300)}...`);
+    const other = new Error('Connection timed out');
+    assert.equal(loginError(config('h'), new Map(), other), other);
+  });
+});

@@ -10,6 +10,7 @@ import { ImapFlow } from 'imapflow';
 // and its path normalization, so a folder argument is compared with Trash as the server will be asked for it
 // (R2.2, DG1)
 import { hasCapability, normalizePath } from 'imapflow/lib/tools.js';
+import { accountName } from './config.js';
 import { VERSION } from './constants.js';
 import { certificateAdvice, InputError, TLS_CERT_ERROR } from './errors.js';
 
@@ -28,6 +29,31 @@ function imapTlsError(client, err) {
   }
   const advice = TLS_CERT_ERROR.test(String(err.code ?? '')) ? certificateAdvice('IMAP') : IMAP_TLS_ADVICE;
   return new Error(`STARTTLS with the IMAP server failed (${err.message}), so the password was not sent. ${advice}`);
+}
+
+/** The most of the server's text a failed login's error quotes. */
+const MAX_LOGIN_TEXT = 300;
+
+/** Gmail's advice after a refused login (a Gmail host, or a server listing X-GM-EXT-1). */
+const GMAIL_LOGIN_ADVICE = 'Gmail needs an app password (2-step verification on); see the README';
+
+/**
+ * A refused login (imapflow sets authenticationFailed on a tagged NO or BAD to LOGIN or AUTHENTICATE) as
+ * `Login failed for account "<name>": <the server's text>`, instead of imapflow's bare "Command failed". The text is
+ * the server's response text when the message is that bare one (else the message, as imapflow's own "No password
+ * configured"), on one line, at most MAX_LOGIN_TEXT characters, and never the password: a server that echoes it gets
+ * it replaced. Any other error is returned as it is. `capabilities` is the server's (before login, as it greeted).
+ */
+export function loginError(config, capabilities, err) {
+  if (!err?.authenticationFailed) return err;
+  const given = typeof err.message === 'string' && err.message && err.message !== 'Command failed' ? err.message : '';
+  let text = String(given || err.responseText || 'the server refused the login').replace(/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+  const pass = config.imap?.pass;
+  if (typeof pass === 'string' && pass && text.includes(pass)) text = text.split(pass).join('[password]');
+  if (text.length > MAX_LOGIN_TEXT) text = `${text.slice(0, MAX_LOGIN_TEXT)}...`;
+  const host = String(config.imap?.host ?? '').trim().toLowerCase();
+  const gmail = host === 'imap.gmail.com' || host === 'imap.googlemail.com' || Boolean(capabilities?.has?.('X-GM-EXT-1'));
+  return new Error(`Login failed for account "${accountName(config)}": ${text}${gmail ? `. ${GMAIL_LOGIN_ADVICE}` : ''}`);
 }
 
 export async function withImap(config, fn) {
@@ -55,7 +81,7 @@ export async function withImap(config, fn) {
   try {
     await client.connect();
   } catch (err) {
-    throw requireStartTls ? imapTlsError(client, err) : err;
+    throw loginError(config, client.capabilities, requireStartTls ? imapTlsError(client, err) : err);
   }
   try {
     return await fn(client);

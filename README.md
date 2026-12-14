@@ -2,9 +2,9 @@
 
 A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that provides email capabilities to Claude Code, Claude Desktop, Cursor, and other MCP-compatible AI tools. Connect to any IMAP/SMTP email provider to read, search, compose, and manage emails directly from your AI assistant.
 
-> **This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp) with safety and correctness fixes. The npm package `imap-email-mcp` is the original, so `npx -y imap-email-mcp` does **not** run this fork. Run it from a clone (below) or with `npx -y github:drmadcow/imap-email-mcp`.
+> **This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp) with safety and correctness fixes. The npm package `imap-email-mcp` is the original, so `npx -y imap-email-mcp` does **not** run this fork. Run it from a clone (below) or with `npx -y github:WebSpiderCA/imap-email-mcp`.
 
-> **What's new:** 2.2.0 adds forwarding with the original's attachments (`forward_uid` on `create_draft` and `send_email`), `get_thread` for a whole conversation in one call, bulk `delete_email` to Trash, and `IMAP_TOOLS` to expose fewer tools. See the [changelog](CHANGELOG.md) for every release.
+> **What's new:** 2.3.0 adds [several accounts](#several-accounts) in one server (read together with `account: "all"`), [new mail since the last check](#new-mail-since-the-last-check), an [ignore list for automated senders](#ignoring-automated-senders), [compact lists](#compact-lists), [unanswered mail and safer replies](#unanswered-mail-and-safe-replies), and [trimmed reading](#reading-less) with a whole conversation's text in one `get_thread` call. **The entry point moved to `src/index.js`:** change your MCP client's config (see [Quick Start](#quick-start)). See the [changelog](CHANGELOG.md) for every release.
 
 > **Safe by default:** sending mail and permanent deletion are off until you turn them on (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`). An AI assistant that reads your email also reads text written by strangers, and that text can try to instruct it. Keep send/delete behind your MCP client's approval prompt even when enabled.
 
@@ -14,7 +14,7 @@ An MCP server or plugin runs on your computer with your permissions, and this on
 
 Before installing, have Claude review the code. For example, in Claude Code:
 
-> Review https://github.com/drmadcow/imap-email-mcp before I install it. Check what it sends where, what it can do to my mailbox and files, whether email content could trick you into harmful actions, and whether its dependencies have known vulnerabilities.
+> Review https://github.com/WebSpiderCA/imap-email-mcp before I install it. Check what it sends where, what it can do to my mailbox and files, whether email content could trick you into harmful actions, and whether its dependencies have known vulnerabilities.
 
 A good review reads the actual source rather than the README. It should also confirm that what you're about to run is that same code. A package published to npm can differ from its GitHub repository, and the original `imap-email-mcp` on npm is not this fork. Re-check after updates, because a server you reviewed once can change.
 
@@ -25,7 +25,7 @@ The review that produced this fork found a delete that could empty a whole folde
 Requires Node.js 22 or later (`node --version`). Clone and install once:
 
 ```bash
-git clone https://github.com/drmadcow/imap-email-mcp.git
+git clone https://github.com/WebSpiderCA/imap-email-mcp.git
 cd imap-email-mcp
 npm install
 ```
@@ -339,11 +339,12 @@ it hasn't. Name every account in accounts_failed or not_read and say why. Never 
 folder in your own profile). It holds, per account and folder, the folder's UIDVALIDITY, the highest UID marked and
 when, plus a 16-character hash of the account's host, port and user: no password, no message content, no subjects and
 no addresses. Nothing is stored on the mail server and nothing is changed there: folders are opened read-only and no
-message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID while the UIDVALIDITY is the same), writes a temporary file
-in the same folder and renames it over `state.json`, so two servers sharing the folder never leave half a file (a race
-costs at most a repeated message, never a skipped one). Entries for accounts you no longer configure are kept. At most
-20 accounts and 500 folders per account (a mark past that is refused, naming the cap), and 1 MiB. A folder whose name
-is over 1,000 characters or holds a line break can be listed with `new_only` but not marked checked.
+message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID while the UIDVALIDITY is
+the same), writes a temporary file in the same folder and renames it over `state.json`, so two servers sharing the
+folder never leave half a file (a race costs at most a repeated message, never a skipped one). Entries for accounts
+you no longer configure are kept. At most 20 accounts and 500 folders per account (a mark past that is refused,
+naming the cap), and 1 MiB. A folder whose name is over 1,000 characters or holds a line break can be listed with
+`new_only` but not marked checked.
 
 ### Ignoring automated senders
 
@@ -379,8 +380,9 @@ one more UID-only `SEARCH` per folder (no message is fetched). Without a list th
 
 **With `new_only`,** a mark moves to the highest UID *listed*: a hidden message below it is passed over (you asked
 for it to be hidden), and one above it stays new, so the next check counts it in `ignored_hidden` again until newer
-mail is listed and marked. A first check counts the whole folder's hidden mail, as its `total_matches` counts all
-the folder's mail shown, not only the newest `limit` listed.
+mail is listed and marked. A first check counts the folder's hidden matches (`unseen_only`, `since_date` and
+`before_date` still apply), as its `total_matches` counts all the folder's matches shown, not only the newest `limit`
+listed.
 
 ### Compact lists
 
@@ -506,7 +508,8 @@ The rules read the text as the sender wrote it, so a message can make itself loo
 **`get_thread` with `include_text: true`** adds each listed message's `text`, read as `get_email` reads it and
 trimmed (`trim: false` for the whole texts), with its `trimmed` and `text_untrimmed_chars`. The sources are fetched
 over the connection `get_thread` already holds, newest first, 10 at a time and one folder at a time, only for the
-messages listed (at most 50) and none once the budget below is spent, without marking anything read. Bounds:
+messages listed (at most 50), without marking anything read. Once the budget below is spent no further batch is
+fetched (the batch of 10 that spends it was fetched whole). Bounds:
 
 - A message over 1 MiB gets `text_omitted: "too large"` (its source isn't fetched); `get_email` reads it.
 - The texts share one budget, `MAX_BODY_CHARS` (20,000 characters by default), filled **newest first**: the message
@@ -514,6 +517,8 @@ messages listed (at most 50) and none once the budget below is spent, without ma
   the result says `text_budget_reached: true`.
 - A message whose source can't be read gets `text_omitted: "failed: <why>"`; the others still come back (a lost
   connection fails the whole call).
+- Past the spent budget, `"result limit"` comes first: an older message over 1 MiB or one that can't be read gets
+  `"result limit"` too, not `"too large"` or `"failed: <why>"`.
 
 Measured on a synthetic 10-message Outlook conversation, each reply quoting the whole history (step 0 of the B26
 spec; tokens estimated as characters / 4): the ten texts are 21,638 characters (about 5,400 tokens), trimmed 1,636
@@ -610,7 +615,7 @@ Every `uid` must be a single message UID; ranges such as `1:*` are rejected. Wit
 
 **Replies.** With `reply_to_uid`, To is the original's Reply-To (or From); `reply_all: true` adds its To, and Cc gets its Cc. Your own addresses (the address in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`) are left out and each address appears once; if only Cc is left, its first address moves to To. An explicit `to` or `cc` replaces that computed field (a blank one counts as not given); in a reply to your own message where only an explicit `cc` is left, its first address moves to To. When the computed To is the original's Reply-To and that isn't its From, the result has `reply_to_differs: { from, reply_to }`: the sender chose where your reply goes, so check it. Recipients come from the original's address headers, never from its text or display names. In-Reply-To and References name the original's Message-ID and its References' IDs, each at most 900 bytes (a longer one is left out, so no header line passes RFC 5322's 998), and References keeps the thread's first ID and the newest 19. The original's plain text is quoted below your body (`On <date>, <sender> wrote:`, each line prefixed `> `, at most 50,000 characters, counted as Unicode code points); with `html`, the same text is added as escaped HTML (the attribution in a `<p>`, the text in a `<blockquote>`). The original's HTML is never copied, so its remote images and scripts stay out of your mail. A reply is refused when its conversation has a newer message from someone else (`reply_to_latest: false` replies anyway), and a sent reply flags its original `\Answered`; see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies).
 
-**Forwarding.** With `forward_uid` (and `forward_folder`, default INBOX), `create_draft` and `send_email` forward that message: your body and signature, then a `---------- Forwarded message ----------` block with the original's From, Date, Subject, To and Cc (each on one line: control characters, line and paragraph separators and bidi controls in them become spaces), then its plain text, unquoted (at most 50,000 characters; `[forwarded text truncated]` marks a cut). The subject is `Fwd: <original subject>` (not doubled; a `subject` you give wins, a blank one doesn't). `to` is required: a forward is never addressed from the original, and it can't be combined with `reply_to_uid`, `reply_to_folder`, `reply_all`, `quote_original` or `reply_to_latest`. With `html`, or when the original has HTML, the message also has an HTML part: your HTML (or your text) and the same block as escaped text; the original's HTML, its scripts and its images are never copied. The original's attachments come along, as `download_attachment` counts them (not embedded images, body text parts or signatures), each with its filename and type, before any `attachments` from `outbox/`; the result's `forwarded_attachments` lists them (`filename`, `size`, and `risky: true` for a type that runs code when opened, as `download_attachment` flags it: it goes out from your address, so check it). A forwarded message (`.eml`, `message/rfc822`) whose bytes can't be sent as 8-bit text (a NUL, a bare CR, a line over 998 bytes) goes as `application/octet-stream` (base64) under the same name. A forward carries at most 100 attachments, and with the `outbox/` files the message is at most 25 MiB once encoded; over either nothing is saved or sent (an original with more parts is refused from its structure, before any is fetched) and the error says so, and `include_attachments: false` forwards without them. An original over 50 MiB is refused, as `get_email` refuses it, and so is one whose structure the server doesn't give unless `include_attachments: false`. The forward starts a new conversation (no In-Reply-To or References); the original's Message-ID, when it is exactly one ID, is kept in `X-Forwarded-Message-Id` so `get_thread` can link the forward back to it. That header goes to the forward's recipients too, and a Message-ID can name the original sender's mail host (`...@mail.corp.example`): little next to the forwarded headers and text themselves, but leave the forward out if that host must stay private. `update_draft` on a forwarded draft keeps its attachments and that header, but a new `body` replaces the whole body, the forwarded block included, as for any draft. Reading the original doesn't mark it read.
+**Forwarding.** With `forward_uid` (and `forward_folder`, default INBOX), `create_draft` and `send_email` forward that message: your body and signature, then a `---------- Forwarded message ----------` block with the original's From, Date, Subject, To and Cc (each on one line: control characters, line and paragraph separators and bidi controls in them become spaces), then its plain text, unquoted (at most 50,000 characters; `[forwarded text truncated]` marks a cut). The subject is `Fwd: <original subject>` (not doubled; a `subject` you give wins, a blank one doesn't). `to` is required: a forward is never addressed from the original, and it can't be combined with `reply_to_uid`, `reply_to_folder`, `reply_all`, `quote_original` or `reply_to_latest`. With `html`, or when the original has HTML, the message also has an HTML part: your HTML (or your text) and the same block as escaped text; the original's HTML, its scripts and its images are never copied. The original's attachments come along, as `download_attachment` counts them (not embedded images, body text parts or signatures), each with its filename and type, before any `attachments` from `outbox/`; the result's `forwarded_attachments` lists them (`filename`, `size`, and `risky: true` for a type that runs code when opened, as `download_attachment` flags it: it goes out from your address, so check it). A forwarded message (`.eml`, `message/rfc822`) whose bytes can't be sent as 8-bit text (a NUL, a bare CR, a line over 998 bytes) goes as `application/octet-stream` (base64) under the same name. A bare LF is a line break and stays 7bit or 8bit: the saved draft and the Sent copy keep it, and sending makes it CRLF. A forward carries at most 100 attachments, and with the `outbox/` files the message is at most 25 MiB once encoded; over either nothing is saved or sent (an original with more parts is refused from its structure, before any is fetched) and the error says so, and `include_attachments: false` forwards without them. An original over 50 MiB is refused, as `get_email` refuses it, and so is one whose structure the server doesn't give unless `include_attachments: false`. The forward starts a new conversation (no In-Reply-To or References); the original's Message-ID, when it is exactly one ID, is kept in `X-Forwarded-Message-Id` so `get_thread` can link the forward back to it. That header goes to the forward's recipients too, and a Message-ID can name the original sender's mail host (`...@mail.corp.example`): little next to the forwarded headers and text themselves, but leave the forward out if that host must stay private. `update_draft` on a forwarded draft keeps its attachments and that header, but a new `body` replaces the whole body, the forwarded block included, as for any draft. Reading the original doesn't mark it read.
 
 ### Signature
 
@@ -688,8 +693,11 @@ Once configured, use natural language:
 
 ## Troubleshooting
 
-**Authentication failed**
+**"Login failed for account …"** (authentication failed)
+- The mail server refused the user name or password; the error names the account and quotes the server's own text
+  (never your password)
 - Verify your app password is correct
+- Gmail (`imap.gmail.com`) needs an app password, which needs 2-step verification on (see [Provider Settings](#provider-settings))
 - Ensure IMAP access is enabled in your email provider's settings
 
 **Drafts, Sent or Trash folder not found**
@@ -771,7 +779,7 @@ MIT License - see [LICENSE](LICENSE) for details.
 
 ## Links
 
-- [This fork](https://github.com/drmadcow/imap-email-mcp)
+- [This fork](https://github.com/WebSpiderCA/imap-email-mcp)
 - [Changelog](CHANGELOG.md)
 - [Original project](https://github.com/jdickey1/imap-email-mcp)
 - [MCP Protocol](https://modelcontextprotocol.io/)

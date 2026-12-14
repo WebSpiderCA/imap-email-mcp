@@ -77,8 +77,6 @@ Status cell `PR #<n>` and Spec cell linked.
 
 ## Review
 
-(The review stage fills this in.)
-
 ### B20 review (PR #29), step 1
 
 omp (DeepSeek V4.1 Flash) on 322d1f2, 2026-12-14 02:19:27–02:28:59 (9 min 32 s), 59,246 input, 74,967 output and

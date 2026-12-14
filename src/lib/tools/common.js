@@ -135,7 +135,8 @@ export const replyProps = {
       're-adds people the conversation dropped and may answer a settled question. Your own later messages don\'t count. ' +
       'false skips the check (the result says reply_to_latest: "skipped"); give it only when the user means that older ' +
       'message. The result says reply_to_latest: "checked", or "not checked: <why>" when the conversation couldn\'t be ' +
-      'read whole (a failed folder, a bound get_thread stops at, no Message-ID): the reply then goes ahead.',
+      'read whole (a failed folder, a bound get_thread stops at, no usable Message-ID, In-Reply-To or References): the ' +
+      'reply then goes ahead.',
   },
 };
 

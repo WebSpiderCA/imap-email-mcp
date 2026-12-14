@@ -191,7 +191,7 @@ README (config examples, the Development section's file names, any link to `serv
 
 ## Review
 
-(The review stage fills this in.) For omp: review the seams (module boundaries, imports, exports, cycles, the test
+For omp: review the seams (module boundaries, imports, exports, cycles, the test
 split, package.json and docs), not each moved function: the proof script shows they're unchanged. Run it yourself.
 
 ### B19 review (PR #28), step 1

@@ -85,7 +85,12 @@ const oddExamine = (code, value) => (server) => {
   });
 };
 
-/** A hoodiecrow plugin that delivers a message to INBOX just before the server answers its second UID SEARCH. */
+/**
+ * A hoodiecrow plugin that delivers a message to INBOX just before the server answers its second UID SEARCH. A
+ * new_only call's searches on a first check without a usable UIDNEXT (oddExamine) are, in order, the baseline (UID
+ * SEARCH ALL for the highest UID, taken before the listing) and then the listing; the message arrives between the two. A later change adding a search before the listing would move the
+ * delivery, so the test using this checks the listing's result, not only the count of searches.
+ */
 const deliverBeforeSecondSearch = (subject) => (server) => {
   const original = server.getCommandHandler('UID SEARCH');
   let searches = 0;
@@ -483,7 +488,9 @@ describe('new mail since the last check (B23)', () => {
       const copy = join(dir, `${STATE_FILE}.corrupt-2026-12-14T08-00-00.000Z`);
       writeState(dir, 'not json');
       writeFileSync(copy, 'another process\'s copy');
-      // The other process takes the name after any check for it: existsSync can't see it.
+      // The writer doesn't check for the name: it claims it by creating it exclusively ('wx'), taking -1 when it is
+      // there. The stub (existsSync never sees a file) is only for the old check-then-rename, which would overwrite the
+      // other process's copy: it keeps this test failing if that ever comes back.
       mock.method(fs, 'existsSync', () => false);
       syncBuiltinESMExports();
       try {

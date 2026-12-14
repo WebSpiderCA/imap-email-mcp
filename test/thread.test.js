@@ -5,6 +5,7 @@
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { replyableId } from '../src/lib/messageIds.js';
 import { call, connectMcp, envFor, sendEnv } from './support/mcp.js';
 import { hoodiecrow, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse, startSmtp } from './support/mocks.js';
 
@@ -686,6 +687,28 @@ describe('get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)', () 
       const long = await call(client, 'get_thread', { uid: 3, previews: false });
       assert.equal(long.messages[0].message_id, undefined, 'an ID over 900 characters is not reported');
     });
+  });
+
+  it('an ID with a format character (a bidi override, a zero-width space) is not reported or named in a reply (R2.2 nit)', async () => {
+    // hoodiecrow serves a raw string's characters as bytes, so the UTF-8 is given as its bytes
+    const utf8 = (s) => Buffer.from(s).toString('latin1');
+    const inbox = [
+      { raw: utf8('From: a@example.com\r\nSubject: bidi\r\nMessage-ID: <evil‮gnp.exe@example.com>\r\n\r\nx\r\n'), internaldate: threadDay(1) },
+      { raw: utf8('From: b@example.com\r\nSubject: Re: bidi\r\nMessage-ID: <ok-bidi@example.com>\r\nIn-Reply-To: <zero​width@example.com>\r\n\r\ny\r\n'), internaldate: threadDay(2) },
+    ];
+    await withThreadServer({ inbox }, async (client) => {
+      const bidi = await call(client, 'get_thread', { uid: 1, previews: false });
+      assert.ok(!bidi.error, bidi.error);
+      assert.equal(bidi.messages[0].message_id, undefined);
+      const reply = await call(client, 'get_thread', { uid: 2, previews: false });
+      assert.ok(!reply.error, reply.error);
+      const own = reply.messages.find((m) => m.uid === 2);
+      assert.deepEqual([own.message_id, own.in_reply_to], ['<ok-bidi@example.com>', undefined]);
+    });
+    assert.equal(replyableId('<café@example.com>'), true, 'non-ASCII stays');
+    for (const id of ['<a‮@example.com>', '<a​@example.com>', '<a⁦b@example.com>', '<a﻿@example.com>']) {
+      assert.equal(replyableId(id), false, JSON.stringify(id));
+    }
   });
 });
 

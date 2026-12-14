@@ -116,7 +116,8 @@ const includeTextHint = (config) =>
   'filled newest first: the message that overflows it is cut to fit (text_truncated: true), each older one gets ' +
   `text_omitted: "result limit", and the result text_budget_reached: true. A message over ${MAX_THREAD_TEXT_MIB} gets text_omitted: ` +
   '"too large", and one that can\'t be read text_omitted: "failed: <why>" (a lost connection fails the call): read ' +
-  'those with get_email. No source is fetched once the budget is spent.';
+  'those with get_email. Past the spent budget every older message gets "result limit", whatever its size. The ' +
+  'sources are fetched 10 at a time, and no further batch once the budget is spent.';
 
 /** get_thread's include_text and trim (B26). */
 const THREAD_TEXT_PROPS = {

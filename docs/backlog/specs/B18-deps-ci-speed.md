@@ -39,7 +39,10 @@ upstream fix commits):
 **Where the sockets are (correcting this spec's design).** The tests do not run the server in a child process:
 `connectMcp` (`test/server.test.js:254`) creates the server in the test process and links it to the client with
 `InMemoryTransport`. imapflow, nodemailer and the mocks all open their sockets in the test file's process. The only
-spawned `index.js` processes (`test/server.test.js:4382`, `4401`, `7368`; `test/credentials.test.js:402`, `418`) check startup messages and exit codes and open
+spawned `index.js` processes (`test/server.test.js:4418`, `4437`, `7404` at B18's head, after its review fix;
+`test/credentials.test.js:402`, `418`; since B19 the spawns are in `test/attachments.test.js`, `test/config.test.js`
+and `test/credentials.test.js`, of `src/index.js`, and B21 added one in `test/accounts.test.js`) check startup
+messages and exit codes and open
 no IMAP or SMTP connection. So the preload is needed only in the test processes, by `--import` in `npm test`; no
 `NODE_OPTIONS` or `execArgv` for the spawned server. `node --test` passes `--import` on to each test file's process
 (checked: the file's `process.execArgv` is `["--import","./test/support/nodelay.js"]`).
