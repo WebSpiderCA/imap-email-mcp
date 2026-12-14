@@ -5,8 +5,6 @@
  * @license MIT
  */
 
-// imapflow's UID-set packing (package export ./lib/*.js), for get_thread's fetches
-import { packMessageRange } from 'imapflow/lib/tools.js';
 import { simpleParser } from 'mailparser';
 import { fromOwner, ownAddresses } from './compose.js';
 import { InputError } from './errors.js';
@@ -14,7 +12,7 @@ import { hasFlag } from './format.js';
 import { hasCap, resolveSpecialFolder, searchUids } from './imapClient.js';
 import { messageText } from './message.js';
 import { copyShape, extractMessageIds, firstId, messageIdOf } from './messageIds.js';
-import { fetchPreviews } from './messageParts.js';
+import { fetchByUid, fetchPreviews } from './messageParts.js';
 import { arrival, LIST_FETCH, SCAN_BATCH, summarize } from './search.js';
 
 /** The most messages get_thread returns. */
@@ -97,7 +95,7 @@ const linkQuery = (ids) => ({ or: ids.flatMap((id) => THREAD_HEADERS.map((field)
 async function fetchThreadRows(client, uids, into) {
   const rows = [];
   for (let i = 0; i < uids.length; i += SCAN_BATCH) {
-    for (const row of await client.fetchAll(packMessageRange(uids.slice(i, i + SCAN_BATCH)), THREAD_FETCH, { uid: true })) {
+    for (const row of await fetchByUid(client, uids.slice(i, i + SCAN_BATCH), THREAD_FETCH)) {
       row.links = linkIds(row, { cap: true });
       delete row.headers;
       into.set(row.uid, row);
@@ -445,7 +443,7 @@ async function batchTexts(client, batch, { trim, budget }) {
     try {
       await client.mailboxOpen(f, { readOnly: true });
       const sizes = new Map();
-      for (const row of await client.fetchAll(packMessageRange(here.map((c) => c.msg.uid)), { uid: true, size: true }, { uid: true })) {
+      for (const row of await fetchByUid(client, here.map((c) => c.msg.uid), { size: true })) {
         sizes.set(row.uid, row.size);
       }
       const wanted = [];
@@ -455,8 +453,8 @@ async function batchTexts(client, batch, { trim, budget }) {
       }
       const rows = new Map();
       if (wanted.length) {
-        const query = { uid: true, size: true, source: { maxLength: MAX_THREAD_TEXT_BYTES + 1 } };
-        for (const row of await client.fetchAll(packMessageRange(wanted.map((c) => c.msg.uid)), query, { uid: true })) rows.set(row.uid, row);
+        const query = { size: true, source: { maxLength: MAX_THREAD_TEXT_BYTES + 1 } };
+        for (const row of await fetchByUid(client, wanted.map((c) => c.msg.uid), query)) rows.set(row.uid, row);
       }
       for (const c of wanted) {
         const row = rows.get(c.msg.uid);
@@ -547,14 +545,45 @@ export async function newerInThread(client, config, folder, uid) {
   const own = ownAddresses(config);
   const id = messageIdOf(found.start);
   const after = arrival(found.start);
+  // The original's UID in each folder it is in (its copies by Message-ID: Gmail's All Mail), to order a message that
+  // arrived in the same second (2.3 audit, RS4).
+  const startUid = new Map([[folder, uid]]);
+  for (const c of found.all) if (id && messageIdOf(c.msg) === id && !startUid.has(c.folder)) startUid.set(c.folder, c.msg.uid);
   let newest = null;
+  let tie = null;
   // Oldest first, so the last one that counts is the newest.
   for (const c of found.all) {
     if ((c.folder === folder && c.msg.uid === uid) || (id && messageIdOf(c.msg) === id)) continue;
     if (fromOwner(c.msg, own) || hasFlag(c.msg.flags, '\\Draft')) continue;
-    if (arrival(c.msg) > after) newest = c;
+    const t = arrival(c.msg);
+    if (t > after) newest = c;
+    else if (t === after) {
+      // INTERNALDATE counts whole seconds: in one folder a higher UID arrived later; across folders it can't be told.
+      const mine = startUid.get(c.folder);
+      if (mine === undefined) tie = c;
+      else if (c.msg.uid > mine) newest = c;
+    }
   }
-  if (!newest) return { status: 'checked' };
+  if (!newest) {
+    if (tie) {
+      return {
+        status: `not checked: UID ${tie.msg.uid} in ${JSON.stringify(tie.folder)} arrived in the same second as this message, in another folder, so which is newer can't be told`,
+      };
+    }
+    return { status: 'checked' };
+  }
   const { folder: f, uid: u, date, from, subject } = summarize(newest.msg, { folder: newest.folder });
-  return { newer: { folder: f, uid: u, date, from, subject } };
+  const env = newest.msg.envelope || {};
+  const addresses = (list) => (list || []).filter((a) => a?.address).map((a) => String(a.address));
+  const fromAddresses = addresses(env.from);
+  const replyTo = addresses(env.replyTo);
+  // Where a reply to it would go (compose.js's rule: its Reply-To, else its From, less the owner's own addresses and
+  // repeats, as replyRecipients takes them; 2.3 review), and whether that Reply-To isn't its From (as sets).
+  const taken = new Set(own);
+  const to = (replyTo.length ? replyTo : fromAddresses).filter((a) => !taken.has(a.toLowerCase()) && taken.add(a.toLowerCase()));
+  const lower = (list) => new Set(list.map((a) => a.toLowerCase()));
+  const [fromSet, replySet] = [lower(fromAddresses), lower(replyTo)];
+  const differs = replySet.size > 0 && (replySet.size !== fromSet.size || [...replySet].some((a) => !fromSet.has(a)));
+  const ownOnly = !to.length && (replyTo.length > 0 || fromAddresses.length > 0);
+  return { newer: { folder: f, uid: u, date, from, subject, replyTo: to, replyToDiffers: differs, ownOnly } };
 }

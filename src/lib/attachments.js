@@ -16,6 +16,7 @@ import {
   readdirSync,
   readSync,
   realpathSync,
+  statSync,
   unlinkSync,
   writeSync,
 } from 'node:fs';
@@ -691,6 +692,23 @@ function readHandle(fd, size) {
 }
 
 /**
+ * Whether the file the handle holds (`fst`, its bigint fstat) is IMAP_ACCOUNTS_FILE (2.3 audit, AC3): the device and
+ * file id of the file read at startup, or of the file at that path now. Startup refuses the path inside any
+ * ATTACHMENT_DIR; this catches the file moved or renamed into outbox/ later (a hard link is refused anyway). A copy is
+ * another file, and only the user can put one there.
+ */
+function isAccountsFile(config, fst) {
+  const same = (id) => id?.ino !== undefined && id.dev === fst.dev && id.ino === fst.ino;
+  if (same(config.accountsFileId)) return true;
+  if (!config.accountsFile) return false;
+  try {
+    return same(statSync(config.accountsFile, { bigint: true }));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * One file from outbox/, read from the handle that was checked: { name, filename, content, size }. outbox/ must still
  * be the folder found at startup (checkFolder). The name must be a regular file there (lstat: not a link, junction or
  * folder); the handle opened from it must be a regular file with the same device and file id as the lstat (so nothing
@@ -737,6 +755,7 @@ function readOutboxFile(config, folders, name, max, why, ids) {
     if (fst.ino === 0n) throw refuse("is on a file system that gives no file ids, so it can't be checked");
     if (fst.dev !== st.dev || fst.ino !== st.ino) throw refuse('changed while it was being checked');
     if (fst.nlink !== 1n) throw refuse(`has ${fst.nlink} hard links: only a file with no other link can be attached`);
+    if (isAccountsFile(config, fst)) throw refuse('is the accounts file (IMAP_ACCOUNTS_FILE), which is never attached');
     config.outboxHook?.('resolving', name);
     let real;
     let again;

@@ -5,16 +5,16 @@
  * @license MIT
  */
 
-// imapflow's UID-set packing, its SEARCH criteria and its SEARCH answer's limits (package export ./lib/*.js), for
-// all_folders' UID SORT and date fetches (B12, CO5)
-import { EXPANDED_RANGE_LIMIT, isValidSequenceValue, packMessageRange } from 'imapflow/lib/tools.js';
+// imapflow's SEARCH criteria and its SEARCH answer's limits (package export ./lib/*.js), for all_folders' UID SORT
+// (B12, CO5)
+import { EXPANDED_RANGE_LIMIT, isValidSequenceValue } from 'imapflow/lib/tools.js';
 import { searchCompiler } from 'imapflow/lib/search-compiler.js';
 import { compactList } from './compact.js';
 import { ownSearchAddresses } from './compose.js';
 import { formatAddresses, hasFlag, isoDate } from './format.js';
 import { hasCap, searchUids } from './imapClient.js';
 import { copyShape, messageIdOf } from './messageIds.js';
-import { fetchPreviews, hasAttachments, messageParts } from './messageParts.js';
+import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from './messageParts.js';
 
 /**
  * One listed message. seen and flagged come from the flags; has_attachments from the attachment rule (messageParts),
@@ -150,7 +150,7 @@ async function scanAttachments(client, newest, limit, scan) {
     const batch = newest.slice(start, start + Math.min(SCAN_BATCH, scan.remaining));
     start += batch.length;
     scan.remaining -= batch.length;
-    const rows = await client.fetchAll(batch.join(','), { uid: true, bodyStructure: true }, { uid: true });
+    const rows = await fetchByUid(client, batch, { bodyStructure: true });
     // A UID expunged since the SEARCH has no row: it no longer exists, so it is neither scanned nor listed.
     scan.scanned += rows.length;
     const byUid = new Map(rows.map((row) => [row.uid, row]));
@@ -173,8 +173,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 async function arrivalTimes(client, uids) {
   const times = new Map();
   for (let i = 0; i < uids.length; i += DATE_BATCH) {
-    const rows = await client.fetchAll(packMessageRange(uids.slice(i, i + DATE_BATCH)), { uid: true, internalDate: true }, { uid: true });
-    for (const row of rows) times.set(row.uid, arrival(row));
+    for (const row of await fetchByUid(client, uids.slice(i, i + DATE_BATCH), { internalDate: true })) times.set(row.uid, arrival(row));
   }
   return times;
 }
@@ -312,7 +311,8 @@ async function folderMatches(
     else newest = [...uids].reverse();
   }
   const wanted = scan ? await scanAttachments(client, newest, limit, scan) : newest.slice(0, limit);
-  const msgs = wanted.length ? await client.fetchAll(wanted.join(','), LIST_FETCH, { uid: true }) : [];
+  // Only the UIDs asked for, once each (fetchByUid): an unsolicited FETCH is never listed (2.3 audit, ST1).
+  const msgs = await fetchByUid(client, wanted, LIST_FETCH);
   msgs.sort((a, b) => b.uid - a.uid);
   return { total, msgs, byUid, hidden };
 }
@@ -397,7 +397,10 @@ export async function listMessagesAfter(client, folder, allMatches, limit, { pre
         ? Object.fromEntries(rules.map((r) => [r.count, 0]))
         : await hiddenCounts(client, folder, { ...allMatches, ...above }, rules, (u) => u > stored);
   }
-  const msgs = wanted.length ? await client.fetchAll(wanted.join(','), LIST_FETCH, { uid: true }) : [];
+  // Only the UIDs asked for, once each (fetchByUid): listed, highest and the mark come from these rows alone, so an
+  // unsolicited FETCH during the command (another client flagging a newer message) never moves the mark past mail
+  // not listed (2.3 audit, ST1).
+  const msgs = await fetchByUid(client, wanted, LIST_FETCH);
   msgs.sort((a, b) => b.uid - a.uid);
   let highest;
   if (top !== undefined) {

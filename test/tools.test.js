@@ -794,6 +794,20 @@ describe('loginError: what a refused login says (2.3 live check)', () => {
     assert.equal(said('p.a$s(1) and pXa$s(1)', { pass: 'p.a$s(1)' }), `${PREFIX}[password] and pXa$s(1)`);
   });
 
+  // 2.3 audit, AC6: the forms imapflow itself sends were shown: LOGIN's quoted string, AUTHENTICATE's base64.
+  it('the password is replaced as LOGIN quotes it and as AUTHENTICATE PLAIN and LOGIN send it in base64', () => {
+    const pass = 'pa"ss\\word';
+    assert.equal(said('Invalid arguments: LOGIN "me" "pa\\"ss\\\\word"', { pass }), `${PREFIX}Invalid arguments: LOGIN "me" "[password]"`);
+    const plain = Buffer.from('\0u\0hunter2').toString('base64');
+    const alone = Buffer.from('hunter2').toString('base64');
+    const loginAs = (responseText) => loginError({ name: 'work', imap: { host: 'h', user: 'u', pass: 'hunter2' } }, new Map(), refused({ responseText })).message;
+    assert.equal(loginAs(`Invalid response ${plain}`), `${PREFIX}Invalid response [password]`);
+    assert.equal(loginAs(`Invalid response ${alone}`), `${PREFIX}Invalid response [password]`);
+    // The user's own base64 (AUTHENTICATE LOGIN's first step) is not the password.
+    const user = Buffer.from('u').toString('base64');
+    assert.equal(loginAs(`Invalid user ${user}`), `${PREFIX}Invalid user ${user}`);
+  });
+
   // SWEEP-2.3 review: withImap's 'error' listener logged the event's message as it was.
   it('the connection error log replaces an echoed password too', async () => {
     const { connect } = ImapFlow.prototype;
@@ -812,5 +826,26 @@ describe('loginError: what a refused login says (2.3 live check)', () => {
       console.error = error;
     }
     assert.deepEqual(logged, ['[imap-email-mcp] IMAP connection error: socket said [password]']);
+  });
+
+  // The sweep review's N2: the log replaced only the password as sent, not its one-line spelling or encoded forms.
+  it('the connection error log replaces the password\'s one-line spelling and base64 too', async () => {
+    const { connect } = ImapFlow.prototype;
+    const { error } = console;
+    const logged = [];
+    const pass = 'a  b\tc';
+    ImapFlow.prototype.connect = async function () {
+      this.emit('error', new Error(`socket said A B C and ${Buffer.from(pass).toString('base64')}`));
+      throw refused({ responseText: 'no' });
+    };
+    console.error = (line) => logged.push(String(line));
+    try {
+      const imap = { host: 'mail.example.com', port: 993, secure: true, user: 'u', pass, requireTls: true };
+      await assert.rejects(withImap({ name: 'work', imap }, async () => {}), { message: `${PREFIX}no` });
+    } finally {
+      ImapFlow.prototype.connect = connect;
+      console.error = error;
+    }
+    assert.deepEqual(logged, ['[imap-email-mcp] IMAP connection error: socket said [password] and [password]']);
   });
 });

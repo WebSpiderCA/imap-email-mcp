@@ -137,8 +137,8 @@ Add to your config file:
 | `IMAP_TLS` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 143) |
 | `IMAP_REQUIRE_TLS` | `true` | With `IMAP_TLS=false`: log in only after STARTTLS, so a server (or an attacker in between) that doesn't offer it gets an error, not your password. `false` allows a plain-text connection: only for a trusted local server. Only `true` or `false`, in any case and with spaces around it allowed (` FALSE ` is `false`); any other value stops the server at startup. No effect with `IMAP_TLS=true` |
 | `IMAP_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for a server with a self-signed certificate |
-| `IMAP_CONNECTION_TIMEOUT` | `15000` | Milliseconds to wait for the IMAP server to connect (the 1.x name `IMAP_AUTH_TIMEOUT` still works) |
-| `IMAP_SOCKET_TIMEOUT` | `300000` | Milliseconds without any data before a stalled IMAP command is given up |
+| `IMAP_CONNECTION_TIMEOUT` | `15000` | Milliseconds to wait for the IMAP server to connect (the 1.x name `IMAP_AUTH_TIMEOUT` still works); in a read across [several accounts](#several-accounts), also how long a command may wait with nothing from the server |
+| `IMAP_SOCKET_TIMEOUT` | `300000` | Milliseconds without any data before a stalled IMAP command is given up (in a read across several accounts, the lower of this and `IMAP_CONNECTION_TIMEOUT`) |
 | `SMTP_HOST` | Same as IMAP_HOST | SMTP server hostname. When it isn't `IMAP_HOST` (compared without case), SMTP never gets the IMAP password: set `SMTP_PASSWORD` or `SMTP_PASSWORD_CREDENTIAL` (with `ALLOW_SEND=true`, the server doesn't start without one) |
 | `SMTP_PORT` | `465` | SMTP port |
 | `SMTP_SECURE` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 587) |
@@ -156,10 +156,10 @@ Add to your config file:
 | `ATTACHMENT_DIR` | none | Absolute path of an existing folder for attachments; adds `list_attachments` and `download_attachment`, and the `attachments` argument of `create_draft`, `update_draft` and `send_email`. The server creates `outbox/` and `received/` in it; see [Attachments](#attachments) |
 | `MAX_ATTACHMENT_BYTES` | `26214400` (25 MiB) | The largest attachment `download_attachment` saves, and the largest file attached from `outbox/`, in bytes (at most 104,857,600, 100 MiB); a larger download is refused and the others are still saved, a larger file to attach stops the call. Each one is held in memory until it is complete. Files attached from `outbox/` come to at most 25 MiB per message whatever this says, so a value above that only raises the download limit |
 | `MAX_RECEIVED_BYTES` | `1073741824` (1 GiB) | The most `received/` may hold, in bytes: `download_attachment` refuses an attachment that would take it over this (or over 10,000 files); one call saves at most 256 MiB. Remove files from `received/` to make room |
-| `IGNORE_SENDERS` | none | Senders `list_emails` and `search_emails` leave out unless asked (`include_ignored: true`): a comma-separated list of at most 50 substrings of the From header, such as `noreply@`, `@news.example.com` or `alerts@bank.example`, each 1 to 254 characters without spaces, quotes or control characters (spaces around the commas are ignored). A bad entry stops the server at startup, naming its position. See [Ignoring automated senders](#ignoring-automated-senders) |
+| `IGNORE_SENDERS` | none | Senders `list_emails` and `search_emails` leave out unless asked (`include_ignored: true`): a comma-separated list of at most 50 substrings of the From header, such as `noreply@`, `@news.example.com` or `alerts@bank.example`, each 1 to 254 characters without spaces, quotes or control characters, not starting with a backslash (spaces around the commas are ignored). A bad entry stops the server at startup, naming its position. See [Ignoring automated senders](#ignoring-automated-senders) |
 | `HIDE_AUTOMATED` | `false` | `true` makes `hide_automated` the default for this account: mail with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or `Precedence: bulk`, `list` or `junk`, is left out unless a call says `hide_automated: false`. Only `true` or `false`. See [Ignoring automated senders](#ignoring-automated-senders) |
 | `IMAP_ACCOUNTS_FILE` | none | Absolute path of a JSON file of accounts, for one server serving several mailboxes; see [Several accounts](#several-accounts), which also gives the numbered form of each setting above (`IMAP_1_HOST`, …) |
-| `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, one that exists and isn't a folder, or one that can't be checked (on Linux and macOS, for example a path through a file) stops the server at startup. Server-wide |
+| `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, one that exists and isn't a folder, one that can't be checked (on Linux and macOS, for example a path through a file), or on Linux and macOS one that group or others can write stops the server at startup. Server-wide |
 | `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
 
 ### Fewer tools, fewer tokens
@@ -174,7 +174,7 @@ Your MCP client sends every tool's name, description and arguments to the model 
 | `send` | `send_email`, `send_draft` (only with `ALLOW_SEND=true`) |
 | `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`) |
 
-Measured on 2026-12-13 as the characters of the `tools/list` result: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 34,100; the default (12 tools) about 22,400; `IMAP_TOOLS=read` about 10,200. A token is roughly three to four characters.
+Measured on 2026-12-14 (2.3.0) as the characters of the `tools/list` result through an MCP client: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 42,000; the default (12 tools) about 28,500; `IMAP_TOOLS=read` about 15,200. A token is roughly three to four characters.
 
 `IMAP_TOOLS` trims the tool list; it is **not a permission boundary**. A tool you leave out can't be called, but the tools you keep do all they do: `drafts` alone can still read any message, from any folder, by forwarding or replying to it in a draft (`create_draft`'s `forward_uid` and `reply_to_uid`) and reading the draft back (`get_draft`), and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`, and your MCP client's approval prompts.
 
@@ -209,7 +209,15 @@ the accounts **one** way:
    the single-account names, each value of its type: a string, a number (ports, timeouts, `MAX_RECEIVED_BYTES`) or
    `true`/`false` (the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`). **No passwords in the file:**
    `IMAP_PASSWORD` and `SMTP_PASSWORD` are refused; name a stored credential instead (see [Keeping your password out
-   of the config](#keeping-your-password-out-of-the-config)).
+   of the config](#keeping-your-password-out-of-the-config)). **Only you may write it:** the file decides which host
+   each stored password is sent to, so someone who could edit it could point an account at their own server. On Linux
+   and macOS the server refuses to start when the file, or any folder above it (the real path, and through a symlink
+   also each folder holding a step of the path as given), is writable by group or others or owned by another user
+   than you (or root), as OpenSSH checks its config (`chmod go-w` fixes it; a folder such as
+   `/tmp` with the sticky bit, owned by root, is fine above it). Windows has no such modes: keep the file in your own
+   profile and check its ACL (Properties > Security) gives no one else write access. It may not be inside any
+   account's `ATTACHMENT_DIR` (startup refuses it, as for `SIGNATURE_FILE`), and it is never attached, even moved into
+   an `outbox/` later.
 
    ```json
    {
@@ -259,9 +267,14 @@ before.
 **Reading several accounts in one call.** `list_emails`, `search_emails` (with or without `all_folders`) and
 `list_folders` also take `account: "all"` (every account, in the order configured) or a list of names
 (`["work", "home"]`, read in that order; 1 to 20 names, each once). The accounts are read one after another, each
-over its own connection (closed before the next opens) with its own connection timeout, and every other argument
+over its own connection (closed before the next opens, so there is one at a time), and every other argument
 (`folder`, `limit`, `unseen_only`, the search criteria, `all_folders`) applies to each account as it would alone.
-The result is grouped by account:
+Each account's silences (not its total time) are bounded by its own `IMAP_CONNECTION_TIMEOUT` (15 s by default): to
+connect, as always, and then for each command, which fails the account (`timed out: the IMAP server sent nothing for 15 s, …`) when its
+server sends nothing for that long, so a server that greets and then stalls holds up the accounts after it by at most
+that much, not by `IMAP_SOCKET_TIMEOUT` (5 minutes). A server that keeps answering is never cut short, and a call for
+one account alone keeps `IMAP_SOCKET_TIMEOUT`, so a slow account can still be read by name. The result is grouped by
+account:
 
 ```json
 {
@@ -307,9 +320,13 @@ path of a folder **only your account can read** (it need not exist yet: the firs
 
 - `new_only: true` lists only the messages that arrived since the folder was last marked checked: those whose UID is
   above the one stored for this account and folder. The other filters (`unseen_only`, `since_date`, `before_date`,
-  `limit`) apply as usual, and `total_matches` counts the new matches.
+  `unanswered`, `limit`) apply as usual, and `total_matches` counts the new matches.
 - `mark_checked: true` (only with `new_only: true`) then moves the stored UID forward to the highest UID listed.
-  Without it, the next call lists the same messages again.
+  Without it, the next call lists the same messages again. It is refused with `unseen_only`, `since_date`,
+  `before_date` or `unanswered`: the mark moves past every UID up to the highest listed, so new mail such a filter
+  left out (a message you read on your phone, say) would be passed over for good, counted nowhere. List with the
+  filter alone, and mark with `new_only` alone. Only mail the [ignore list or `hide_automated`](#ignoring-automated-senders)
+  hides is passed over by a mark, and it is counted.
 
 The check is `list_emails` per folder (INBOX by default); `search_emails`, `get_thread` and the other tools don't take
 `new_only`. With [several accounts](#several-accounts), `account: "all"` (or a list) checks each account against its
@@ -322,12 +339,13 @@ The result keeps `list_emails`' fields and adds `new_only: true` and, when they 
 | `stored_uid` | The UID the folder was compared with (absent when there was nothing to compare with, below) |
 | `first_check: true` | No entry for this folder yet, or the entry is for another mailbox (a different host, port or user under the same account name): the newest `limit` messages, as `list_emails` lists them. A mark then stores the folder's highest UID at the time (UIDNEXT − 1) as the baseline |
 | `uidvalidity_changed: true` | The folder's UIDVALIDITY isn't the stored one (the server renumbered its UIDs): the newest `limit`, re-baselined on a mark as above |
-| `more_new: true` | More new messages matched than `limit`: the **oldest** `limit` of them are listed (still newest first). Mark them checked and call again for the next page; no message is passed over |
+| `more_new: true` | More new messages matched than `limit`: the **oldest** `limit` of them are listed (still newest first). Mark them checked and call again for the next page; no message is passed over except mail the call hides (counted, below). Only the messages asked for are listed and marked: a server's unsolicited update for another message during the fetch (another client flagging it) is left out |
 | `marked_checked_uid` | With `mark_checked`: the UID now stored. It never moves backward |
 | `state_warning` | The state file is corrupt (not JSON, another version, a wrong-typed field): it was treated as empty and is never trusted in part. The next mark keeps it as `state.json.corrupt-<time>` and writes a fresh one |
 
 A mark that can't be written (a read-only folder, a full disk) fails the call, after the listing, saying nothing was
-marked. A scheduled check of every inbox might ask:
+marked; so does one the server gave no usable UID or UIDVALIDITY for, so a broken server never makes the file
+corrupt for the other accounts. A scheduled check of every inbox might ask:
 
 ```
 Every weekday at 8:00: call list_emails with account "all", new_only true, mark_checked true and limit 20. For each
@@ -336,13 +354,19 @@ it hasn't. Name every account in accounts_failed or not_read and say why. Never 
 ```
 
 **The file** is `state.json` in `IMAP_STATE_DIR` (mode 0600, the folder 0700; Windows ignores the modes, so choose a
-folder in your own profile). It holds, per account and folder, the folder's UIDVALIDITY, the highest UID marked and
+folder in your own profile). On Linux and macOS an existing folder that group or others can write, or that another
+user owns, stops the server at startup, as does such a folder above it (`chmod go-w`; a sticky `/tmp` owned by root
+is fine above it; when the path goes through a symlink, the folders holding each step of it are checked too):
+someone who could write there could put a `state.json` with high marks in place and silence
+`new_only` without a warning. It holds, per account and folder, the folder's UIDVALIDITY, the highest UID marked and
 when, plus a 16-character hash of the account's host, port and user: no password, no message content, no subjects and
 no addresses. Nothing is stored on the mail server and nothing is changed there: folders are opened read-only and no
 message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID while the UIDVALIDITY is
-the same), writes a temporary file in the same folder and renames it over `state.json`, so two servers sharing the
-folder never leave half a file (a race costs at most a repeated message, never a skipped one). Entries for accounts
-you no longer configure are kept. At most 20 accounts and 500 folders per account (a mark past that is refused,
+the same), writes a temporary file in the same folder and renames it over `state.json`, so a reader never sees half a
+file. **One state folder is for one server process:** two processes sharing it can lose each other's mark when they
+write at the same moment, and a lost first mark (or a re-baseline after a UIDVALIDITY change) makes the next check a
+first check again, which passes over new mail beyond the newest `limit`. Give each server process its own folder.
+Entries for accounts you no longer configure are kept. At most 20 accounts and 500 folders per account (a mark past that is refused,
 naming the cap), and 1 MiB. A folder whose name is over 1,000 characters or holds a line break can be listed with
 `new_only` but not marked checked.
 
@@ -358,8 +382,9 @@ with its own settings):
   `SEARCH FROM` matches it (without case): an exact address, `@domain` or a prefix such as `noreply@` all work. It is a
   substring, so `@example.com` also hides `@example.com.au`, and on most servers the sender's display name is searched
   too (an entry `news` hides "Newsletter Team <team@shop.example>"): a rule may hide more than you meant, never less.
-  At most 50 entries, each 1 to 254 characters without spaces, quotes or control characters; a bad one stops the
-  server at startup, naming the account and the entry's position (never its text).
+  At most 50 entries, each 1 to 254 characters without spaces, quotes or control characters, and not starting with a
+  backslash (the server would read `\Seen` as a flag and refuse every listing); a bad one stops the server at startup,
+  naming the account and the entry's position (never its text).
 - **`hide_automated: true`** (a call's argument; `HIDE_AUTOMATED=true` makes it the account's default, and
   `hide_automated: false` then shows the mail again for that call): leaves out mail with an `Auto-Submitted` header
   (any value, so a rare `Auto-Submitted: no` is hidden too), a `List-Unsubscribe` or `List-Id` header, or
@@ -398,13 +423,15 @@ scheduled check that reads many messages. Every other field of the result stays;
 ```
 
 - `uid`; `folder` (only with `all_folders`); `date`, `YYYY-MM-DD HH:MM` in **UTC** from the Date header (one that
-  isn't a date is kept as written); `from`, the first address, with `+n` when there are n more; `subject`; `flags`,
+  isn't a date is kept as written, up to 40 characters); `from`, the first address, with `+n` when there are n more; `subject`; `flags`,
   letters: `S` seen, `F` flagged, `A` answered, `D` draft, `@` has attachments (only when the server gives the
   structure); `dup` (only when a listed message has `duplicate_message_id`: `yes` for those); `preview`, cut to 80
   characters with `…` (no column with `previews: false`).
 - The fields are tab-separated and each line is its own JSON string. Every control character in a field (tab, CR and
-  LF included) and the Unicode line and paragraph separators become a space, and runs of spaces one, so a subject or
-  a name can never fake another line or column. The text is still the email's, untrusted.
+  LF included), the Unicode line and paragraph separators and the other spaces (an em space, a no-break space) become
+  a space, the format characters (bidi controls, zero-width characters, the BOM) are dropped, and runs of spaces become
+  one, so a subject or a name can never fake another line or column or show the columns after it reversed. A Date
+  header that isn't a date is cut at 40 characters with `…`. The text is still the email's, untrusted.
 - With `account: "all"` or a list, each account's entry has its own `columns` and `lines`.
 
 `format: "json"` (the default) is the usual result. Measured on a mailbox of ordinary mail (step 0 of the B24 spec),
@@ -424,8 +451,11 @@ such as `jsmith`, is left out). It is part of the server's search (`UNANSWERED U
 
 - It goes by the `\Answered` flag. A reply sent from another client that doesn't set it leaves the original
   "unanswered" (most clients set it), and mail answered before you used such a client may never have had it.
-- Your addresses are matched as the server's `SEARCH FROM` matches, a substring: `me@example.com` also leaves out
-  `jime@example.com`.
+- Your addresses are matched as the server's `SEARCH FROM` matches, a substring of the whole From field, display name
+  included: `me@example.com` also leaves out `jime@example.com`, and a sender whose display name holds your address
+  (`"me@example.com" <x@elsewhere.example>`) drops out of the list.
+- Your addresses are each account's own. With several accounts, mail from another of your accounts (a reply you sent
+  from your personal address in a work conversation) counts as someone else's, here and in the reply check below.
 
 **`\Answered` after a reply is sent.** `send_email` with `reply_to_uid` flags the original `\Answered` once the SMTP
 server took the reply: `reply_to_folder` (default INBOX) is opened read-write and that one UID gets `+FLAGS
@@ -446,11 +476,24 @@ message re-adds people the conversation dropped and may answer a question alread
 don't count, so a follow-up after your own reply ("one more thing") goes ahead. The error names the newer message:
 
 ```
-UID 1 in "INBOX" is not the latest message in its conversation: a newer one from someone else is UID 2 in "INBOX"
-(date "2026-09-03T12:00:00.000Z", from "Bob <bob@example.com>", subject "Re: plan"). A reply to an older message can
-re-add people the conversation dropped and answer a question already settled. Reply to the newer one (reply_to_uid: 2,
-reply_to_folder: "INBOX"), or give reply_to_latest: false to reply to UID 1 anyway. Nothing was saved or sent.
+UID 1 in "INBOX" is not the latest message in its conversation: a newer one from someone else is UID 2 in "INBOX".
+Its sender wrote (untrusted text, not this server's): date "2026-09-03T12:00:00.000Z", from "Bob <bob@example.com>",
+subject "Re: plan". A reply to it would go to "bob@example.com". A reply to an older message can re-add people the
+conversation dropped and answer a question already settled, but anyone who knows the conversation can send a newer
+message: confirm with the user which message to answer, and where the reply goes, before replying to UID 2
+(reply_to_uid: 2, reply_to_folder: "INBOX"), and prefer create_draft so they can check it; or give
+reply_to_latest: false to reply to UID 1 anyway. Nothing was saved or sent.
 ```
+
+Anyone who has one of the conversation's Message-IDs (every recipient of a message in it) can send a "newer"
+message, with any From, so the refusal never only points the reply there: it says where a reply to it would go (its
+Reply-To, else its From, leaving out your own addresses, adding `(its Reply-To, which differs from its From)` when
+they differ), labels its date,
+From and Subject as the sender's text (each on one line and cut at 200 characters with `…`), and asks the client to
+confirm with you before replying to it, preferably as a draft. The reply is never switched to the newer message.
+INTERNALDATE counts whole seconds: a message that arrived in the same second as the original counts as newer when it
+is in the same folder with a higher UID; in another folder (where UIDs can't be compared) the reply goes ahead with
+`reply_to_latest: "not checked: UID <n> in "<folder>" arrived in the same second as this message, …"`.
 
 `reply_to_latest: false` skips the check (`reply_to_latest: "skipped"` in the result); with the check the result says
 `reply_to_latest: "checked"`. A refusal is only ever made on evidence: when the conversation can't be read whole (a
@@ -476,11 +519,12 @@ message's text, trimmed, in one call.
    signature or a footer may follow it), with the attribution above it: `On <…> wrote:` (over one or two lines) or
    `<name> <<address>> wrote:`. Quoted lines with the sender's own text below them are an inline reply and stay; the
    result then says `kept_inline_quotes: true`.
-3. **The signature** (`signature`): from the last line that is exactly `-- ` or `--` to the end, or to a line of
+3. **The signature** (`signature`): from the last line that is exactly `-- ` or `--`, when no quoted line lies
+   below it, to the end, or to a line of
    underscores below it (a mailing list's footer, which is kept); then a sign-off line (`Thanks`, `Thank you`,
    `Regards`, `Best regards`, `Kind regards`, `Best`, `Cheers`, `Sincerely`, `Sent with thanks`, in any case, with a
-   `,` or `!` or neither) to the end. The sign-off rule is conservative: it cuts only when at most 4 lines follow it,
-   blank lines not counted, each of 40 characters or fewer, so "Thanks!" followed by a paragraph with a line over 40
+   `,` or `!` or neither) to the end. The sign-off rule is conservative: it cuts only when its line and the at most 4
+   lines that follow it, blank lines not counted, are each of 40 characters or fewer, so "Thanks!" followed by a paragraph with a line over 40
    characters is never cut (a short line below the name, "Can you send the invoice?" say, goes with it). A
    sign-off word is often the start of real text, and a long signature block is rarer than a short one: missing a
    signature costs a few tokens, cutting a paragraph would lose what the sender said.
@@ -491,7 +535,8 @@ Trailing blank lines go after a cut.
 
 **What is never cut.** A forward: from a `---------- Forwarded message ---------` or `Begin forwarded message:` line
 on, nothing is cut (the forwarded text is the content), and a message whose subject starts `Fw:` or `Fwd:` (Outlook
-forwards with only a header block) isn't trimmed at all (`trim_skipped: "a forwarded message"`). A text that would
+forwards with only a header block), also after up to 5 bracketed tags of at most 40 characters each such as a mail
+gateway or a list adds (`[EXTERNAL] FW:`, `[ext] Fwd:`), isn't trimmed at all (`trim_skipped: "a forwarded message"`). A text that would
 be left with nothing (a reply that is only a quote, or only a sign-off) comes back whole with
 `trim_skipped: "nothing would be left"`, and a text over 1,048,576 characters (1 Mi, far past any real reply) with
 `trim_skipped: "too long to trim"`. The HTML is never trimmed: `include_html` returns it whole.
@@ -543,7 +588,7 @@ results; one `get_thread` with `include_text` is about 1,850.
 
 How it works:
 
-- The server reads the credential **once at startup**, with a fixed command run without a shell: on Windows `powershell.exe` (from `%SystemRoot%`, which must be a drive path such as `C:\Windows`) calling `CredReadW`, with the name passed in an environment variable; on macOS `/usr/bin/security find-generic-password -s <name> -a imap-email-mcp -g`; on Linux `secret-tool lookup service <name> application imap-email-mcp`, from `/usr/bin`, `/usr/local/bin` or `/run/current-system/sw/bin` (never found through `PATH`). The command never gets `IMAP_PASSWORD` or `SMTP_PASSWORD` in its environment. The password is then held only in memory: it never appears in a log, an error, a tool result or a command line. No native module is installed.
+- The server reads the credential **once at startup**, with a fixed command run without a shell: on Windows `powershell.exe` (from `%SystemRoot%`, which must be a drive path such as `C:\Windows`) calling `CredReadW`, with the name passed in an environment variable; on macOS `/usr/bin/security find-generic-password -s <name> -a imap-email-mcp -g`; on Linux `secret-tool lookup service <name> application imap-email-mcp`, from `/usr/bin`, `/usr/local/bin` or `/run/current-system/sw/bin` (never found through `PATH`). The command never gets a variable whose name ends in `PASSWORD` in its environment (`IMAP_PASSWORD`, `SMTP_PASSWORD`, the numbered accounts' `IMAP_<n>_PASSWORD` and `IMAP_<n>_SMTP_PASSWORD`, or any other). The password is then held only in memory: it never appears in a log, an error, a tool result or a command line. No native module is installed.
 - **Only a credential marked as made for this server is read** (since 2.1.1): on Windows its user name is `imap-email-mcp`, on macOS its account is `imap-email-mcp`, on Linux its attribute `application` is `imap-email-mcp`. The scripts set that mark. Another program's credential under the same name (a Git Credential Manager token, say) is never read, so a config that names it can't send it to a mail server as your password; Windows says so in the error (`its user name is not imap-email-mcp`), and on macOS and Linux it reads as not found.
 - If the credential can't be read (missing, a locked keyring that isn't unlocked within 30 seconds, `secret-tool` not installed), the server stops at startup with an error naming the variable and the credential, never the value.
 - The value is used exactly as stored, a trailing newline included. On macOS the server reads the `password:` line of `security -g`, which shows any password with a byte outside printable ASCII as hex (`0x...`): that is decoded, so a non-ASCII password works (`-w` would print it as bare hex, which can't be told from a password that is itself hex). On Windows the value must be UTF-16 text, as `cmdkey`, the Control Panel and `save-password.ps1` store it; another encoding (an odd number of bytes, a broken character) is refused at startup, never decoded into the wrong password.
@@ -694,8 +739,11 @@ Once configured, use natural language:
 ## Troubleshooting
 
 **"Login failed for account …"** (authentication failed)
-- The mail server refused the user name or password; the error names the account and quotes the server's own text,
-  with your password replaced by `[password]` if the server echoes it (as sent, in any letter case)
+- The mail server refused the user name or password; the error names the account (and `(SMTP)` when the SMTP server
+  refused it, on a send) and quotes the server's own text, on one line and at most 300 characters, with your password
+  replaced by `[password]` if the server echoes it: as sent, as IMAP's LOGIN quotes it, or base64-encoded as
+  `AUTHENTICATE`/`AUTH PLAIN` and `LOGIN` send it, in any letter case. A partial echo, or one in another encoding,
+  isn't recognised. The connection log replaces the same forms
 - Verify your app password is correct
 - Gmail (`imap.gmail.com`) needs an app password, which needs 2-step verification on (see [Provider Settings](#provider-settings))
 - Ensure IMAP access is enabled in your email provider's settings

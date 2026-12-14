@@ -29,8 +29,12 @@ export const MAX_TRIM_CHARS = 1024 * 1024;
 /** A forwarded message's marker (Gmail's and Apple Mail's): from it on, the forwarded text is the content. */
 const FORWARD_MARKER = /^[ \t]*(?:-{2,}[ \t]*Forwarded message[ \t]*-{2,}|Begin forwarded message:)[ \t]*$/i;
 
-/** A subject that says the message is a forward (Fwd:, Fw:), as Outlook's forwards say it: they have no marker. */
-const FORWARD_SUBJECT = /^[ \t]*fwd?[ \t]*:/i;
+/**
+ * A subject that says the message is a forward (Fwd:, Fw:), as Outlook's forwards say it: they have no marker. Up to 5
+ * bracketed tags of at most 40 characters each may come first, as a mail gateway or a list adds them ("[EXTERNAL] FW:",
+ * "[ext] Fwd:"; 2.3 audit, RS3). A tag can't hold "]", so each ends at one place, and the work is bounded by the caps.
+ */
+const FORWARD_SUBJECT = /^[ \t]*(?:\[[^\]\r\n]{0,40}\][ \t]*){0,5}fwd?[ \t]*:/i;
 
 /** Rule 1: Outlook's and other clients' header blocks above the message replied to. */
 const ORIGINAL_MESSAGE = /^[ \t]*-{2,}[ \t]*Original Message[ \t]*-{2,}[ \t]*$/i;
@@ -56,16 +60,21 @@ const ON_LINE = /^[ \t]*On[ \t]/;
 
 const ADDRESS_WROTE = /<[^<>\s@]+@[^<>\s]+>[ \t]*wrote:[ \t]*$/i;
 
-/** Rule 3: the signature delimiter (RFC 3676) and the sign-offs, each alone on its line. */
+/**
+ * Rule 3: the signature delimiter (RFC 3676) and the sign-offs, each alone on its line. No pattern in this module has
+ * two quantifiers next to each other that can match the same characters, nested or one after the other with only
+ * optional parts between (2.3 audit, RS1: SIGN_OFF's `[ \t]*[,!]?[ \t]*` was quadratic on a long run of spaces), and
+ * every line is measured before a pattern runs on it.
+ */
 const SIGNATURE_DELIMITERS = new Set(['-- ', '--']);
 
-const SIGN_OFF = /^[ \t]*(?:thanks|thank you|regards|best regards|kind regards|best|cheers|sincerely|sent with thanks)[ \t]*[,!]?[ \t]*$/i;
+const SIGN_OFF = /^[ \t]*(?:thanks|thank you|regards|best regards|kind regards|best|cheers|sincerely|sent with thanks)[ \t]*(?:[,!][ \t]*)?$/i;
 
 /** Rule 4: the mobile and client footers, each alone on its line near the end. */
 const FOOTERS = [
   /^[ \t]*Sent from my [^ \t].*$/i,
-  /^[ \t]*Get Outlook for (?:iOS|Android)(?:[ \t]*<[^<>\s]*>)?[ \t]*$/i,
-  /^[ \t]*Sent from Mail(?:[ \t]*<[^<>\s]*>)? for Windows(?:[ \t]+\d+)?[ \t]*$/i,
+  /^[ \t]*Get Outlook for (?:iOS|Android)[ \t]*(?:<[^<>\s]*>[ \t]*)?$/i,
+  /^[ \t]*Sent from Mail(?:[ \t]*<[^<>\s]*>)? for Windows(?:[ \t]+(?:\d+[ \t]*)?)?$/i,
   /^[ \t]*Sent from Yahoo Mail(?:[ \t].*)?$/i,
   /^[ \t]*Sent from Proton Mail(?:[ \t].*)?$/i,
 ];
@@ -121,8 +130,9 @@ function signOffStart(rows, k) {
     const { line } = rows[i];
     if (blank(line)) continue;
     if (quoted(line)) break;
-    if (SIGN_OFF.test(line)) found = i;
+    // Measured first: a sign-off is short, so a longer line ends the search before any pattern reads it (RS1).
     if (line.trim().length > MAX_SIGN_OFF_LINE_CHARS) break;
+    if (SIGN_OFF.test(line)) found = i;
     after++;
   }
   return found;

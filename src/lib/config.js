@@ -10,7 +10,7 @@
  * @license MIT
  */
 
-import { accountProblem, crossAccountProblems, findAccounts } from './accounts.js';
+import { accountProblem, accountsFileProblems, crossAccountProblems, findAccounts } from './accounts.js';
 import { attachmentFolders, checkAttachmentDir } from './attachments.js';
 import { stateDirProblem } from './checkState.js';
 import { readSignature } from './signatureFile.js';
@@ -79,6 +79,9 @@ function ignoreEntryProblem(entry) {
   if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(entry)) return 'holds a control character or a line break';
   if (/\s/u.test(entry)) return 'holds a space';
   if (/["']/.test(entry)) return 'holds a quote';
+  // imapflow sends a value made of a backslash and atom characters bare, as it sends a flag (\Seen), and the server
+  // answers BAD to FROM \Seen: every listing of the account would fail (2.3 audit, ST7). Anything else is quoted.
+  if (entry.startsWith('\\')) return 'starts with a backslash';
   return null;
 }
 
@@ -101,7 +104,7 @@ function envIgnoreSenders(env, invalid) {
 }
 
 /** The account the single-account variables make (B21, D34 2). */
-export const DEFAULT_ACCOUNT = 'default';
+const DEFAULT_ACCOUNT = 'default';
 
 /**
  * The config: the single account's, as it always was, or with an accounts file or numbered variables `{ way,
@@ -132,8 +135,11 @@ export function loadConfig(env = process.env) {
   // its own (readSignature): a list of paths, nothing else of the other accounts.
   for (const account of accounts) {
     account.otherAttachmentDirs = accounts.filter((a) => a !== account && a.attachmentDir).map((a) => a.attachmentDir);
+    // The accounts file is never attached (2.3 audit, AC3): readOutboxFile refuses the file it names, and the file read
+    // at startup (its device and file id), wherever it is now.
+    if (found.file) Object.assign(account, { accountsFile: found.file, accountsFileId: found.fileId });
   }
-  return { way: found.way, invalid: [...found.problems, ...server.invalid], accounts, ...shared };
+  return { way: found.way, invalid: [...found.problems, ...server.invalid], accounts, ...(found.file ? { accountsFile: found.file } : {}), ...shared };
 }
 
 /** The server-wide settings' variables (accounts.js's SERVER_WIDE_SETTINGS but the file's own path). */
@@ -163,6 +169,8 @@ export function toolView(config) {
     stateDir: Boolean(config.stateDir),
     allowSend: accounts.some((a) => a.allowSend),
     allowPermanentDelete: accounts.some((a) => a.allowPermanentDelete),
+    // list_emails' and search_emails' ignore-list sentence (2.3 review): true when any account has IGNORE_SENDERS, not the list.
+    anyIgnoreSenders: accounts.some((a) => a.ignoreSenders?.length > 0),
     attachmentDir: withDir.length > 0,
     maxReceivedBytes: limits.length === 1 ? limits[0] : Math.min(...limits),
     // download_attachment's description, when the accounts' MAX_RECEIVED_BYTES differ.
@@ -347,6 +355,7 @@ export function validateConfig(config) {
     problems.push(...configProblems(account, { server: false }).map((p) => accountProblem(account, p)));
   }
   problems.push(...crossAccountProblems(config.accounts));
+  problems.push(...accountsFileProblems(config.accountsFile, config.accounts));
   problems.push(...configProblems(config, { account: false }));
   return problems;
 }

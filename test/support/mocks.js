@@ -162,13 +162,13 @@ export async function startImap(layout, extraPlugins = []) {
 
 /**
  * A mock IMAP server for one account of several (B21): it accepts only `user` (and testuser, for inspect), recording
- * each LOGIN and counting connections.
+ * each LOGIN and counting connections. `plugins` are added to the layout's.
  */
-export async function accountImap(layout, user, password) {
+export async function accountImap(layout, user, password, plugins = []) {
   const logins = [];
   const server = hoodiecrow({
     storage: LAYOUTS[layout].storage(),
-    plugins: [...LAYOUTS[layout].plugins, recordCommands(['LOGIN'], logins)],
+    plugins: [...LAYOUTS[layout].plugins, recordCommands(['LOGIN'], logins), ...plugins],
     users: { [user]: { password }, testuser: { password: 'testpass' } },
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -269,6 +269,40 @@ export const recordCommands = (commands, into) => (server) => {
 };
 
 export const MUTATING_COMMANDS = ['UID STORE', 'UID MOVE', 'UID COPY', 'UID EXPUNGE', 'STORE', 'MOVE', 'COPY', 'EXPUNGE'];
+
+/**
+ * A hoodiecrow plugin for a server that sends an unsolicited FETCH during a command, as one does when another client
+ * flags a message meanwhile (RFC 3501 §7.4.2; 2.3 audit, ST1 and ST2): while `state.row` is `{ seq, uid }`, each UID
+ * FETCH whose text matches `state.when` (default: ENVELOPE, a listing's fetch) is preceded by `* <seq> FETCH (UID <uid>
+ * FLAGS (\Flagged))`, without the UID when `uid` is undefined.
+ */
+export const unsolicitedFetch = (state) => (server) => {
+  const original = server.getCommandHandler('UID FETCH');
+  server.setCommandHandler('UID FETCH', (connection, parsed, data, callback) => {
+    if (state.row && (state.when ?? /ENVELOPE/i).test(String(data))) {
+      const { seq, uid } = state.row;
+      const items = [...(uid === undefined ? [] : [{ type: 'ATOM', value: 'UID' }, uid]), { type: 'ATOM', value: 'FLAGS' }, [{ type: 'ATOM', value: '\\Flagged' }]];
+      connection.send({ tag: '*', attributes: [seq, { type: 'ATOM', value: 'FETCH' }, items] }, 'UID FETCH', parsed, data);
+    }
+    return original(connection, parsed, data, callback);
+  });
+};
+
+/**
+ * A hoodiecrow plugin for a server that greets and then stops answering (2.3 audit, AC1): while `state.stalled`, each
+ * of `commands` the server receives is never answered, so the client waits on it until a timeout.
+ */
+export const stall = (commands, state) => (server) => {
+  for (const command of commands) {
+    const original = server.getCommandHandler(command);
+    if (!original) continue;
+    server.setCommandHandler(command, (connection, parsed, data, callback) => {
+      if (!state.stalled) return original(connection, parsed, data, callback);
+      // Never answered; the connection stays open until the client gives up.
+      return undefined;
+    });
+  }
+};
 
 // B6: listing and search. Its own mailbox per layout, so the shared fixtures above stay as they are.
 export const mime = (type, parts) =>
