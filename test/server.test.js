@@ -1844,10 +1844,11 @@ for (const layout of Object.keys(LAYOUTS)) {
       assert.equal(trashUids.length, 3, 'the three deleted above');
       const before = await snapshot();
       const from = mutations.length;
-      const already = `Error: These emails are already in Trash ("${L.trash}"); permanent deletion takes one uid at a time`;
-      assert.equal((await call(mcp, 'delete_email', { uids: trashUids, folder: L.trash })).error, `${already}, and is disabled on this server.`);
+      // The same refusal with ALLOW_PERMANENT_DELETE: it names no permanent delete to loop over instead (R2.2, DG6)
+      const already = `Error: These emails are already in Trash ("${L.trash}"); a delete with uids never deletes for good.`;
+      assert.equal((await call(mcp, 'delete_email', { uids: trashUids, folder: L.trash })).error, already);
       for (const uids of [trashUids, [trashUids[0]], [...trashUids, 998]]) {
-        assert.equal((await call(permanentMcp, 'delete_email', { uids, folder: L.trash })).error, `${already} (uid with permanent=true).`, JSON.stringify(uids));
+        assert.equal((await call(permanentMcp, 'delete_email', { uids, folder: L.trash })).error, already, JSON.stringify(uids));
       }
       assert.equal(mutations.length, from, 'no STORE, MOVE, COPY or EXPUNGE was sent');
       assert.deepEqual(await snapshot(), before, 'nothing changed');
@@ -1892,7 +1893,7 @@ for (const layout of Object.keys(LAYOUTS)) {
         assert.match(tool.description, /^Move one email \(uid\), or many \(uids\), to Trash/);
         assert.match(tool.description, /partial and partial_uids: copied to Trash but still in the folder, do not retry those/);
         assert.match(tool.description, /with deleted_to, the Trash folder, in place of to/);
-        assert.match(tool.description, /uids in the Trash folder itself are refused: permanent deletion takes one uid at a time/);
+        assert.match(tool.description, /uids in the Trash folder itself \(by any spelling of its name\) are refused: a delete with uids never deletes for good/);
       }
       const permanent = (await permanentMcp.listTools()).tools.find((t) => t.name === 'delete_email');
       assert.match(permanent.description, /permanent=true takes one uid only: with uids it is refused/);
@@ -1930,7 +1931,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 
     it('the Trash refusal comes before the existence check, and a missing Trash folder before both', async () => {
       const from = mutations.length;
-      const already = `Error: These emails are already in Trash ("${L.trash}"); permanent deletion takes one uid at a time, and is disabled on this server.`;
+      const already = `Error: These emails are already in Trash ("${L.trash}"); a delete with uids never deletes for good.`;
       assert.equal((await call(mcp, 'delete_email', { uids: [998], folder: L.trash })).error, already);
       assert.equal(mutations.length, from, 'no STORE, MOVE, COPY or EXPUNGE was sent');
       const noTrash = hoodiecrow({ storage: { INBOX: inbox() }, plugins: LAYOUTS[layout].plugins });
@@ -1949,6 +1950,64 @@ for (const layout of Object.keys(LAYOUTS)) {
     });
   });
 }
+
+// R2.2 (DG1, DG3): a server whose personal namespace is "INBOX." (Courier, a cPanel Dovecot). imapflow adds the prefix
+// to a name without it, so "Trash" and "INBOX.Trash" open the same mailbox; a server that ignores case opens "trash"
+// (INBOX.trash) and "INBOX.TRASH" too. Every spelling of Trash is refused by delete_email (bulk and single), and move_email's same-folder check sees
+// through it, before any command that changes a message; a real folder that differs only in case is still another one.
+describe('a namespace-prefixed server: Trash and a move\'s source by any spelling (R2.2, DG1, DG3)', () => {
+  const msgs = (tag) => Array.from({ length: 3 }, (_, i) => ({ raw: `Subject: ${tag} ${i + 1}\r\nMessage-ID: <${tag}-${i + 1}@example.com>\r\n\r\nbody\r\n` }));
+  for (const plugins of [['NAMESPACE'], ['NAMESPACE', 'UIDPLUS', 'MOVE']]) {
+    it(`${plugins.join(', ')}: refused by name with and without the prefix, and in another case`, async () => {
+      const storage = {
+        INBOX: { messages: msgs('in') },
+        'INBOX.': { type: 'personal', separator: '.', folders: { Trash: { messages: msgs('tr') }, Archive: { messages: msgs('ar') }, archive: { messages: msgs('lc') } } },
+      };
+      const mutations = [];
+      const server = hoodiecrow({ storage, plugins: [...plugins, recordCommands(MUTATING_COMMANDS, mutations)] });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const port = server.address().port;
+      // Trash found by its name (INBOX.Trash, as list_folders shows it), and Trash set without the prefix
+      const found = await connectMcp(envFor(port, { ALLOW_PERMANENT_DELETE: 'true' }));
+      const named = await connectMcp(envFor(port, { IMAP_TRASH_FOLDER: 'Trash' }));
+      const subjects = async (folder) => (await inspect(port, folder)).map((m) => `${m.uid} ${m.parsed.subject}${m.flags.includes('\\Deleted') ? ' [D]' : ''}`);
+      try {
+        const before = { trash: await subjects('INBOX.Trash'), archive: await subjects('INBOX.Archive') };
+        for (const [client, trash, folder] of [
+          [found, 'INBOX.Trash', 'Trash'],
+          [found, 'INBOX.Trash', 'INBOX.TRASH'],
+          [found, 'INBOX.Trash', 'trash'],
+          [named, 'Trash', 'INBOX.Trash'],
+          [named, 'Trash', 'Trash'],
+        ]) {
+          const res = await call(client, 'delete_email', { uids: [1, 2], folder });
+          assert.equal(res.error, `Error: These emails are already in Trash ("${trash}"); a delete with uids never deletes for good.`, folder);
+        }
+        for (const [client, folder] of [[found, 'Trash'], [named, 'INBOX.Trash']]) {
+          assert.match((await call(client, 'delete_email', { uid: 3, folder })).error ?? '', /^Error: The email is already in Trash /, folder);
+        }
+        for (const [source, target] of [['INBOX.Archive', 'Archive'], ['Archive', 'INBOX.Archive']]) {
+          for (const target_ of [{ uid: 1 }, { uids: [1, 2] }]) {
+            const res = await call(found, 'move_email', { ...target_, source_folder: source, target_folder: target });
+            assert.equal(res.error, 'Error: source_folder and target_folder are the same', `${source} -> ${target}`);
+          }
+        }
+        assert.deepEqual(mutations, [], 'no STORE, MOVE, COPY or EXPUNGE was sent');
+        assert.deepEqual({ trash: await subjects('INBOX.Trash'), archive: await subjects('INBOX.Archive') }, before, 'nothing changed');
+        // Not everything is refused: INBOX's mail goes to Trash, and the case-sensitive server's "archive" is its own folder
+        const deleted = await call(named, 'delete_email', { uids: [1] });
+        assert.deepEqual([deleted.moved, deleted.deleted_to], [[1], 'Trash'], JSON.stringify(deleted));
+        const moved = await call(found, 'move_email', { uid: 1, source_folder: 'INBOX.archive', target_folder: 'Archive' });
+        assert.equal(moved.moved, true, JSON.stringify(moved));
+        assert.ok((await subjects('INBOX.Archive')).some((m) => m.endsWith(' lc 1')), 'moved from INBOX.archive into INBOX.Archive');
+      } finally {
+        await found.close();
+        await named.close();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+  }
+});
 
 // B12 (CO5): all_folders takes each folder's newest by arrival date, not by UID. INBOX's UID 2 is old mail moved in
 // after UID 1 (a higher UID, an older INTERNALDATE); Archive holds one message between the two.

@@ -41,8 +41,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { ImapFlow } from 'imapflow';
 // imapflow's own check (package export ./lib/*.js), so our gates agree with the library's choice of MOVE/UID EXPUNGE;
 // its UID-set packing, its SEARCH criteria and its SEARCH answer's limits, for all_folders' UID SORT and date fetches
-// (B12, CO5)
-import { EXPANDED_RANGE_LIMIT, hasCapability, isValidSequenceValue, packMessageRange } from 'imapflow/lib/tools.js';
+// (B12, CO5); and its path normalization, so a folder argument is compared with Trash as the server will be asked for it
+// (R2.2, DG1)
+import { EXPANDED_RANGE_LIMIT, hasCapability, isValidSequenceValue, normalizePath, packMessageRange } from 'imapflow/lib/tools.js';
 import { searchCompiler } from 'imapflow/lib/search-compiler.js';
 import { simpleParser } from 'mailparser';
 import nodemailer from 'nodemailer';
@@ -649,6 +650,23 @@ async function requireSpecialFolder(client, config, kind) {
     );
   }
   return path;
+}
+
+/**
+ * Whether folder names `a` and `b` name the same mailbox on this server (R2.2, DG1, DG3), so no check that refuses a
+ * folder (Trash for a delete, the source for a move) can be passed by another spelling of it. Each is compared as
+ * imapflow will send it (normalizePath: the personal namespace's prefix added where missing, as `INBOX.` on Courier or
+ * a cPanel Dovecot, and INBOX in any case). Names that differ only in case are the same mailbox unless the server lists
+ * both (a case-sensitive server with two such folders): a server that ignores case (Exchange, Gmail's labels) opens
+ * either for the other. A LIST is sent only for that last question.
+ */
+async function sameFolder(client, a, b) {
+  const x = normalizePath(client, a);
+  const y = normalizePath(client, b);
+  if (x === y) return true;
+  if (x.toLowerCase() !== y.toLowerCase()) return false;
+  const listed = new Set((await client.list()).map((box) => box.path));
+  return !(listed.has(x) && listed.has(y));
 }
 
 /**
@@ -3996,7 +4014,7 @@ export function toolDefinitions(config) {
         ` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
         '(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; ' +
         'failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in ' +
-        'the Trash folder itself are refused: permanent deletion takes one uid at a time.',
+        'the Trash folder itself (by any spelling of its name) are refused: a delete with uids never deletes for good.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -4457,9 +4475,13 @@ export const handlers = {
     const { uid, uids } = parseUidTarget(args);
     const source = parseFolder(args.source_folder, 'INBOX', 'source_folder');
     const target = parseFolder(args.target_folder, undefined, 'target_folder');
-    if (source === target) throw new InputError('source_folder and target_folder are the same');
-    if (uids) return withImap(config, (client) => moveMany(client, uids, source, target));
+    const same = () => new InputError('source_folder and target_folder are the same');
+    if (source === target) throw same();
     return withImap(config, async (client) => {
+      // The same mailbox spelled another way (without its namespace prefix, or in another case): refused before anything
+      // is opened, so no copy or expunge runs inside the one folder (R2.2, DG1).
+      if (await sameFolder(client, source, target)) throw same();
+      if (uids) return moveMany(client, uids, source, target);
       await client.mailboxOpen(source);
       await assertExists(client, uid, source);
       const moved = await moveOne(client, uid, target);
@@ -4547,12 +4569,10 @@ export const handlers = {
     if (uids) {
       return withImap(config, async (client) => {
         const trash = await requireSpecialFolder(client, config, 'trash');
-        // A move from Trash to Trash is no deletion, and the only one left would expunge: refused before anything
-        if (trash === folder) {
-          throw new InputError(
-            `These emails are already in Trash ("${trash}"); permanent deletion takes one uid at a time` +
-              (config.allowPermanentDelete ? ' (uid with permanent=true).' : ', and is disabled on this server.')
-          );
+        // A move from Trash to Trash is no deletion, and the only one left would expunge: refused before anything, for
+        // any spelling of the Trash folder (R2.2, DG1, DG3). The error names no other way to delete them (DG6).
+        if (await sameFolder(client, trash, folder)) {
+          throw new InputError(`These emails are already in Trash ("${trash}"); a delete with uids never deletes for good.`);
         }
         // B7's loop: one existence check, then moveOne for each UID found, every command naming one validated UID
         const { from, to, new_uids: newUids, source_message: sourceMessage, ...outcome } = await moveMany(client, uids, folder, trash);
@@ -4591,7 +4611,7 @@ export const handlers = {
         return { deleted: true, permanent: true, uid, folder };
       }
       const trash = await requireSpecialFolder(client, config, 'trash');
-      if (trash === folder) {
+      if (await sameFolder(client, trash, folder)) {
         throw new InputError(
           `The email is already in Trash ("${trash}").` +
             (config.allowPermanentDelete ? ' Use permanent=true to remove it for good.' : ' Permanent deletion is disabled.')
