@@ -331,7 +331,7 @@ Once configured, use natural language:
 **"flagged \Deleted in the source folder, not removed"** / **"flagged \Deleted, not removed"**
 - The copy (or the new draft) was saved, and the original was flagged as deleted but not expunged; your mail client purges it later.
 - How it gets here: a move or delete copies the message when the server lacks MOVE or refused the MOVE, and `update_draft` always saves the new draft first. Only a server with UIDPLUS (IMAP4rev2 servers have it built in) can then expunge the one original. Without UIDPLUS the only expunge would purge every message marked deleted in the folder, which could remove mail another client marked, so the original is only flagged. With UIDPLUS, this message means the server refused to expunge that one message.
-- For `move_email` and `delete_email` the result still says `moved: true`/`deleted: true`, with this message in `source_message`; `update_draft` says it in `old_draft`.
+- For `move_email` and `delete_email` the result still says `moved: true`/`deleted: true` (with `uids`, the UID is in `moved`), with this message in `source_message`; `update_draft` says it in `old_draft`.
 - For `send_draft` it is in `draft`, and the flagged draft alone doesn't make the result `partial` (a failed Sent copy still does): the message was sent and the draft only flagged (a send on a server without UIDPLUS); `send_draft` refuses a draft flagged deleted, so it can't go out twice.
 
 **"lacks UIDPLUS"** (`delete_email` with `permanent: true`)

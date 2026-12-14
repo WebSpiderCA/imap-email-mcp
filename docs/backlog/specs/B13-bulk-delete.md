@@ -71,3 +71,27 @@ follows them):
 README tools table (`delete_email`: one or many, to Trash); PLAN's D4 is marked "replaced by D20 for Trash".
 
 ## Review
+
+### B13 review (PR #19), step 1
+
+omp (D23) reviewed 3ad8e92: 2026-12-13 17:40:49 to 17:49:19 (8.5 min), 53 turns, 58,285 input, 77,288 output (69,244
+reasoning) and 4,179,328 cache-read tokens, $0.0407. Its gate run: 367 tests, 365 pass, 2 skipped (POSIX-only), 0 fail;
+`npm audit --omit=dev` 0; `node --check` clean; the 12 bulk tests fail on the base. Verdict: no blocking issues; 8
+findings (4 test gaps, 4 doc/comment nits), posted on the PR.
+
+### B13 review (PR #19), step 2
+
+| Finding | Outcome |
+|---|---|
+| 1. `permanent: false` with `uids` untested | Fixed: "permanent: false with uids is an ordinary bulk delete, from the folder given" (both clients). Fails with `permanent` read as a presence check. |
+| 2. Bulk delete's `partial`/`partial_uids` untested | Fixed: "a bulk delete_email whose \Deleted flag is refused makes only that UID partial ..." (plain, refused STORE on UID 15; pins the result's keys). Fails when the wrapper drops `partial`/`partial_uids`. |
+| 3. No bulk delete from a folder other than INBOX | Fixed: the test of finding 1 deletes from Odd and checks INBOX's UIDs 1 and 2 untouched. Fails with the source hard-coded to INBOX. |
+| 4. Trash check vs existence check, and no Trash folder, not pinned | Fixed: "the Trash refusal comes before the existence check, and a missing Trash folder before both" (`[998]` in Trash; a server with no Trash folder, `[998]` and `[1, 3]`). Fails with the existence check moved first. |
+| 5. `README.md:334` gives only the single form's fields | Fixed: "(with `uids`, the UID is in `moved`)". |
+| 6. `moveMany`'s and `lostWhileMoving`'s comments say `move_email` only | Fixed: both name `delete_email` too. |
+| 7. `PLAN-2.2.md:54` says "refused for that UID" | Fixed: the whole call is refused (spec step 0). |
+| 8. Single-form hints read as if for both forms; `.env.example:45` | Fixed: the description says "For one uid:" before the flagged hint and "deleted (one uid) is false" in the partial hint (pinned in the schema/description test, which fails on 3ad8e92); `.env.example` says "one uid at a time". |
+
+Findings 1-4 pin behaviour 3ad8e92 already had: their tests pass on it, and each fails on a mutant of the fixed code
+(m1 presence check, m2 INBOX source, m3 existence check first, m4 partial keys dropped). Gate: `npm test` 372 tests,
+370 pass, 0 fail, 2 skipped (POSIX-only FS8, FS5); `npm audit --omit=dev` 0; `node --check` clean.

@@ -2361,10 +2361,10 @@ async function partitionExisting(client, uids, folder) {
 }
 
 /**
- * move_email with uids: one existence check, then moveOne for each UID found, so every MOVE, COPY, STORE and
- * EXPUNGE names one validated UID and each message's outcome is its own. A UID whose original is still in the source
- * folder after the copy is partial (do not retry it); one the server refused (moveOne's "nothing changed") is failed
- * and the rest go on. Any other error, or a connection lost, stops the run: that UID is failed with its state
+ * move_email and delete_email with uids: one existence check, then moveOne for each UID found, so every MOVE, COPY,
+ * STORE and EXPUNGE names one validated UID and each message's outcome is its own. A UID whose original is still in the
+ * source folder after the copy is partial (do not retry it); one the server refused (moveOne's "nothing changed") is
+ * failed and the rest go on. Any other error, or a connection lost, stops the run: that UID is failed with its state
  * unknown, and the UIDs after it are not_attempted.
  */
 async function moveMany(client, uids, source, target) {
@@ -3317,8 +3317,9 @@ export function toolDefinitions(config) {
             'deleted: false means nothing was removed; partial: true says it is flagged \\Deleted for the ' +
             "user's mail client to purge: do not retry. permanent=true takes one uid only: with uids it is refused."
           : 'Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.') +
+        ' For one uid:' +
         flaggedHint('deleted', ...SOURCE_FLAGGED) +
-        partialHint('deleted is false: the email is still in its folder (source_message says what happened to the original)') +
+        partialHint('deleted (one uid) is false: the email is still in its folder (source_message says what happened to the original)') +
         ` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
         '(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; ' +
         'failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in ' +

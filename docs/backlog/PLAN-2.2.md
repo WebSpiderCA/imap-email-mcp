@@ -51,7 +51,7 @@ From `audit-2.1.0-findings.md` (copied to the spec) and B3's leftover nit N4.
 - Each UID moves to Trash on its own through `moveMany`; the result has B7's fields (`moved`, `not_found`, `failed`,
   `partial_uids`, `not_attempted`).
 - `permanent: true` with `uids` is refused ("permanent deletion takes one uid at a time"), even with
-  `ALLOW_PERMANENT_DELETE=true`. A message already in Trash, given in `uids`, is refused for that UID, not
+  `ALLOW_PERMANENT_DELETE=true`. `uids` in the Trash folder itself are refused for the whole call (spec step 0), nothing
   expunged.
 - The single-`uid` form returns exactly what it returns today.
 

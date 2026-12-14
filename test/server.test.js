@@ -1881,12 +1881,55 @@ for (const layout of Object.keys(LAYOUTS)) {
       const permanent = (await permanentMcp.listTools()).tools.find((t) => t.name === 'delete_email');
       assert.match(permanent.description, /permanent=true takes one uid only: with uids it is refused/);
       assert.match(permanent.inputSchema.properties.permanent.description, /one uid only, not with uids/);
+      for (const client of [mcp, permanentMcp]) {
+        const { description } = (await client.listTools()).tools.find((t) => t.name === 'delete_email');
+        assert.match(description, /For one uid: deleted: true with a source_message of/);
+        assert.match(description, /If the result has partial: true, deleted \(one uid\) is false/);
+      }
     });
 
     it('the single uid form returns what it returned before', async () => {
       const res = await call(mcp, 'delete_email', { uid: 21 });
       assert.deepEqual(Object.keys(res), ['deleted', 'permanent', 'uid', 'folder', 'moved_to', 'new_uid', 'source_message']);
       assert.deepEqual([res.deleted, res.permanent, res.uid, res.folder, res.moved_to], [true, false, 21, 'INBOX', L.trash]);
+    });
+
+    it('permanent: false with uids is an ordinary bulk delete, from the folder given', async () => {
+      const inboxBefore = (await inspect(port, 'INBOX')).filter((m) => [1, 2].includes(m.uid));
+      for (const [client, uid] of [[mcp, 1], [permanentMcp, 2]]) {
+        const res = await call(client, 'delete_email', { uids: [uid], permanent: false, folder: L.odd });
+        assert.ok(!res.error, res.error);
+        assert.deepEqual([res.moved, res.from, res.deleted_to, res.permanent], [[uid], L.odd, L.trash, undefined]);
+      }
+      const subjects = (await inspect(port, L.trash)).map((m) => m.parsed.subject);
+      for (const subject of ['bad date', 'tricky name']) assert.ok(subjects.includes(subject), `${subject} is in Trash`);
+      const odd = await inspect(port, L.odd);
+      for (const uid of [1, 2]) {
+        const m = odd.find((msg) => msg.uid === uid);
+        assert.ok(layout === 'gmail' ? !m : m.flags.includes('\\Deleted'), `Odd's UID ${uid} moved, or flagged without UIDPLUS`);
+      }
+      const inbox = (await inspect(port, 'INBOX')).filter((m) => [1, 2].includes(m.uid));
+      assert.deepEqual(inbox.map((m) => [m.uid, m.flags.sort()]), inboxBefore.map((m) => [m.uid, m.flags.sort()]), "INBOX's UIDs 1 and 2 untouched");
+    });
+
+    it('the Trash refusal comes before the existence check, and a missing Trash folder before both', async () => {
+      const from = mutations.length;
+      const already = `Error: These emails are already in Trash ("${L.trash}"); permanent deletion takes one uid at a time, and is disabled on this server.`;
+      assert.equal((await call(mcp, 'delete_email', { uids: [998], folder: L.trash })).error, already);
+      assert.equal(mutations.length, from, 'no STORE, MOVE, COPY or EXPUNGE was sent');
+      const noTrash = hoodiecrow({ storage: { INBOX: inbox() }, plugins: LAYOUTS[layout].plugins });
+      await new Promise((resolve) => noTrash.listen(0, '127.0.0.1', resolve));
+      const client = await connectMcp(envFor(noTrash.address().port));
+      try {
+        const before = (await inspect(noTrash.address().port, 'INBOX')).map((m) => [m.uid, m.flags.sort()]);
+        for (const uids of [[998], [1, 3]]) {
+          assert.match((await call(client, 'delete_email', { uids })).error, /^Error: Could not find the trash folder\. Set IMAP_TRASH_FOLDER/, JSON.stringify(uids));
+        }
+        assert.deepEqual((await inspect(noTrash.address().port, 'INBOX')).map((m) => [m.uid, m.flags.sort()]), before, 'nothing changed');
+      } finally {
+        await client.close();
+        await new Promise((resolve) => noTrash.close(resolve));
+      }
     });
   });
 }
@@ -3393,7 +3436,7 @@ describe('bulk mark and move on servers that refuse or drop part of it (B7)', ()
     });
   };
 
-  /** move_email's reason for a UID whose move the lost connection cut short. */
+  /** move_email's and delete_email's reason for a UID whose move the lost connection cut short. */
   const lostWhileMoving = (uid, folder) =>
     `The connection was lost while moving UID ${uid} to "${folder}" (its state is unknown: check both folders before retrying)`;
 
@@ -3473,6 +3516,20 @@ describe('bulk mark and move on servers that refuse or drop part of it (B7)', ()
       });
     });
   }
+
+  it('a bulk delete_email whose \\Deleted flag is refused makes only that UID partial, with "do not retry" (B13)', async () => {
+    const { trash } = LAYOUTS.plain;
+    await withServer('plain', [refuse('UID STORE', forUid(15, /\\Deleted/i))], async (mcp, port) => {
+      const res = await call(mcp, 'delete_email', { uids: [13, 15, 17, 19] });
+      assert.ok(!res.error, res.error);
+      assert.deepEqual(Object.keys(res), ['moved', 'partial', 'partial_uids', 'not_found', 'from', 'deleted_to', 'new_uids', 'source_message']);
+      assert.deepEqual([res.moved, res.partial, res.partial_uids, res.deleted_to], [[13, 17, 19], true, [15], trash]);
+      assert.match(res.source_message[15], /^still in the source folder: copied.*\(do not retry\)$/);
+      assert.match(res.source_message[13], /^flagged \\Deleted in the source folder/);
+      assert.ok(!(await inspect(port, 'INBOX')).find((m) => m.uid === 15).flags.includes('\\Deleted'), 'UID 15 is still there, unflagged');
+      assert.equal((await inspect(port, trash)).length, 4, 'all four copied');
+    });
+  });
 
   it('a connection lost mid-mark keeps what was marked: that UID not_updated, the rest not_attempted', async () => {
     await withServer('gmail', [dropOn('UID STORE', forUid(5))], async (mcp, port) => {
