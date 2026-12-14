@@ -2239,13 +2239,20 @@ async function searchAllFolders(client, config, query, limit, { previews = true,
 
 /** The most messages get_thread returns. */
 const MAX_THREAD = 50;
-/** The rounds of searching get_thread's header path does, each for the message IDs the round before it found. */
-const THREAD_ROUNDS = 5;
 /** Message IDs looked for in one UID SEARCH, each as one HEADER criterion per THREAD_HEADERS field, OR-ed. */
 const THREAD_ID_GROUP = 10;
-/** The most message IDs the header path follows, and the most messages whose headers it reads. */
+/**
+ * The most message IDs the header path follows; the most messages it keeps, and the most its ID searches read; the
+ * most same-subject candidates it reads per folder (the newest by UID); the most ID searches it runs per folder.
+ */
 const MAX_THREAD_IDS = 500;
 const MAX_THREAD_SCAN = 1000;
+const MAX_SUBJECT_SCAN = 1000;
+const MAX_THREAD_SEARCHES = 100;
+/** The most characters (code points) of a normalized subject a SUBJECT search sends. */
+const MAX_SUBJECT_SEARCH = 200;
+/** A reply's or forward's prefixes, any case and repeated: Re:, Fwd:, Fw:, AW:, SV:, Antw: (B17). */
+const SUBJECT_PREFIX = /^(?:(?:re|fwd?|aw|sv|antw)\s*:\s*)+/i;
 /** The fields whose message IDs link a conversation; X-Forwarded-Message-Id is a forward's (B14). */
 const THREAD_HEADERS = ['message-id', 'in-reply-to', 'references', 'x-forwarded-message-id'];
 /** What get_thread fetches per message: a listing's fields and the linking headers (BODY.PEEK, nothing marked read). */
@@ -2305,67 +2312,158 @@ async function threadByGmailId(client, allMail, threadId, failed) {
 const messageIdOf = (msg) => (msg.envelope?.messageId ? String(msg.envelope.messageId).trim() : '');
 
 /**
- * The start message's IDs to search for, at most MAX_THREAD_IDS: its own Message-ID and In-Reply-To first, then the
- * rest of its linking headers in order. `dropped` says whether some were left out.
+ * The start message's IDs to search for, at most MAX_THREAD_IDS: its own Message-ID, its In-Reply-To and the thread's
+ * root (the first ID in its References) first, then the rest of its linking headers in order. `dropped` says whether
+ * some were left out.
  */
 function startIds(start) {
-  const own = [messageIdOf(start), String(start.envelope?.inReplyTo ?? '').trim()];
+  const refs = start.headers ? String(start.headers.toString().match(/^references:(.*(?:\r?\n[ \t].*)*)/im)?.[1] ?? '') : '';
+  const own = [messageIdOf(start), String(start.envelope?.inReplyTo ?? '').trim(), extractMessageIds(refs)[0] ?? ''];
   const ids = [...new Set([...own, ...linkedIds(start)].filter((id) => THREAD_ID.test(id)))];
   return { ids: ids.slice(0, MAX_THREAD_IDS), dropped: ids.length > MAX_THREAD_IDS };
 }
 
 /**
- * The other servers' path (D22, D30): the start message's folder, Sent and INBOX (only those), each opened read-only,
- * searched for the message IDs known so far (linkQuery), the IDs each found message carries added, until a round finds
- * none new or after THREAD_ROUNDS. `found` maps each folder to its messages (UID to message), the start message already
- * in it; `searched` gets each folder once a search in it has run. A folder that can't be searched goes to `failed` and
- * is left out of later rounds. Returns whether links were left unfollowed (the rounds, MAX_THREAD_IDS or
- * MAX_THREAD_SCAN ran out).
+ * A subject as the header path searches for it (B17): control characters (CR, LF and the rest) made spaces,
+ * whitespace collapsed, the leading Re:/Fwd:/Fw:/AW:/SV:/Antw: prefixes removed. '' for none. Compared without case
+ * (subjectKey).
+ */
+const normalizeSubject = (subject) =>
+  String(subject ?? '').replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim().replace(SUBJECT_PREFIX, '').trim();
+const subjectKey = (subject) => normalizeSubject(subject).toLowerCase();
+
+/** The text a SUBJECT search sends for a normalized subject: its first MAX_SUBJECT_SEARCH code points. */
+const subjectSearchText = (normalized) => [...normalized].slice(0, MAX_SUBJECT_SEARCH).join('').trim();
+
+/**
+ * The other servers' path (D22, D30, B17): the start message's folder, Sent and INBOX (only those), each opened
+ * read-only. Candidates: the messages whose normalized subject is the start message's (a SUBJECT search, the newest
+ * MAX_SUBJECT_SCAN by UID read, then filtered to exact equality; best effort, as the ID searches find the same
+ * messages), and the messages the ID searches find (linkQuery, for every ID a kept message carries, the thread's root
+ * included). Kept: the start message, and every candidate whose linking headers share an ID with a message already
+ * kept, repeated until nothing joins, so a same-subject message of another conversation never does. The ID searches
+ * repeat while kept messages bring new IDs, bounded by MAX_THREAD_IDS, MAX_THREAD_SCAN and MAX_THREAD_SEARCHES.
+ * `found` maps each folder to its kept messages (UID to message), the start message already in it; `searched` gets
+ * each folder once a search in it has run. A folder that can't be opened or searched by ID goes to `failed` and is
+ * left out after. Returns whether links were left unfollowed (a cap was reached).
  */
 async function threadByHeaders(client, folders, start, found, failed, searched) {
   const first = startIds(start);
-  const known = new Set(first.ids);
-  let pending = [...known];
-  let scanned = 1;
   let incomplete = first.dropped;
-  const learn = (row, next) => {
-    for (const id of linkedIds(row)) {
-      if (known.has(id)) continue;
-      if (known.size >= MAX_THREAD_IDS) {
+  const keptIds = new Set();
+  const searchedIds = new Set();
+  /** Each folder's candidates read so far, kept or not: UID to { folder, row, ids, kept }. */
+  const pool = new Map(folders.map((f) => [f, new Map()]));
+  /** The candidates not yet kept, by each ID they carry. */
+  const waiting = new Map();
+  let keptCount = 0;
+  const keep = (entry) => {
+    const queue = [entry];
+    while (queue.length) {
+      const e = queue.pop();
+      if (e.kept) continue;
+      if (keptCount >= MAX_THREAD_SCAN) {
         incomplete = true;
         continue;
       }
-      known.add(id);
-      next.push(id);
+      e.kept = true;
+      keptCount++;
+      found.get(e.folder).set(e.row.uid, e.row);
+      for (const id of e.ids) {
+        if (keptIds.has(id)) continue;
+        if (keptIds.size >= MAX_THREAD_IDS) {
+          incomplete = true;
+          continue;
+        }
+        keptIds.add(id);
+        for (const other of waiting.get(id) ?? []) if (!other.kept) queue.push(other);
+        waiting.delete(id);
+      }
     }
   };
-  for (let round = 0; round < THREAD_ROUNDS && pending.length; round++) {
-    const next = [];
+  const add = (folder, row, ids = linkedIds(row)) => {
+    if (pool.get(folder).has(row.uid)) return;
+    const entry = { folder, row, ids, kept: false };
+    pool.get(folder).set(row.uid, entry);
+    if (ids.some((id) => keptIds.has(id))) return keep(entry);
+    for (const id of ids) {
+      if (!waiting.has(id)) waiting.set(id, []);
+      waiting.get(id).push(entry);
+    }
+  };
+  const startEntry = { folder: folders[0], row: start, ids: first.ids, kept: false };
+  pool.get(folders[0]).set(start.uid, startEntry);
+  found.get(folders[0]).delete(start.uid);
+  keep(startEntry);
+  if (!keptIds.size) return incomplete; // Nothing can link to a message with no IDs.
+  const usable = (folder) => !failed.some((f) => f.folder === folder);
+
+  // Same-subject candidates, once per folder.
+  const subject = normalizeSubject(start.envelope?.subject);
+  const key = subject.toLowerCase();
+  if (subject) {
     for (const folder of folders) {
-      if (failed.some((f) => f.folder === folder)) continue;
-      const have = found.get(folder);
+      try {
+        await client.mailboxOpen(folder, { readOnly: true });
+      } catch (err) {
+        if (!client.usable) throw err;
+        failed.push({ folder, error: err?.message || String(err) });
+        continue;
+      }
+      try {
+        let uids = (await searchUids(client, { subject: subjectSearchText(subject) }, folder)).sort((a, b) => b - a);
+        searched.add(folder);
+        if (uids.length > MAX_SUBJECT_SCAN) {
+          incomplete = true;
+          uids = uids.slice(0, MAX_SUBJECT_SCAN);
+        }
+        const fresh = uids.filter((uid) => !pool.get(folder).has(uid)).sort((a, b) => a - b);
+        for (const row of await fetchThreadRows(client, fresh, new Map())) {
+          if (subjectKey(row.envelope?.subject) === key) add(folder, row);
+        }
+      } catch (err) {
+        if (!client.usable) throw err;
+        // Best effort: a server that refuses this search still gets the ID searches, which find the same messages.
+      }
+    }
+  }
+
+  // The ID searches, while kept messages bring IDs not yet searched for.
+  let scanned = 1;
+  const searches = new Map(folders.map((f) => [f, 0]));
+  for (;;) {
+    const pending = [...keptIds].filter((id) => !searchedIds.has(id));
+    if (!pending.length) break;
+    for (const id of pending) searchedIds.add(id);
+    for (const folder of folders) {
+      if (!usable(folder)) continue;
+      const have = pool.get(folder);
       try {
         await client.mailboxOpen(folder, { readOnly: true });
         const uids = new Set();
         for (let i = 0; i < pending.length; i += THREAD_ID_GROUP) {
+          if (searches.get(folder) >= MAX_THREAD_SEARCHES) {
+            incomplete = true;
+            break;
+          }
+          searches.set(folder, searches.get(folder) + 1);
           for (const uid of await searchUids(client, linkQuery(pending.slice(i, i + THREAD_ID_GROUP)), folder)) uids.add(uid);
+          searched.add(folder);
         }
-        searched.add(folder);
         let fresh = [...uids].filter((uid) => !have.has(uid)).sort((a, b) => a - b);
         if (scanned + fresh.length > MAX_THREAD_SCAN) {
           incomplete = true;
           fresh = fresh.slice(0, Math.max(0, MAX_THREAD_SCAN - scanned));
         }
         scanned += fresh.length;
-        for (const row of await fetchThreadRows(client, fresh, have)) learn(row, next);
+        for (const row of await fetchThreadRows(client, fresh, new Map())) add(folder, row);
       } catch (err) {
         if (!client.usable) throw err;
         failed.push({ folder, error: err?.message || String(err) });
       }
     }
-    pending = next;
   }
-  return incomplete || pending.length > 0;
+  return incomplete;
 }
 
 /**
@@ -3730,9 +3828,12 @@ export function toolDefinitions(config) {
         '"gmail_thread_id") the thread is found by its thread ID in All Mail, and each message has its All Mail uid and ' +
         'folder (a message All Mail leaves out, in Spam or Trash, is listed from its own folder). Elsewhere, or when ' +
         'All Mail is missing, can\'t be searched or finds nothing (method "headers"), only the message\'s folder, Sent ' +
-        'and INBOX are searched, by Message-ID, In-Reply-To, References and X-Forwarded-Message-Id (forwards), ' +
-        `following the links found up to ${THREAD_ROUNDS} rounds. links_not_followed: true means a bound (` +
-        `${MAX_THREAD_IDS} IDs, ${MAX_THREAD_SCAN} messages read) or the rounds left some and messages may be missing. ` +
+        'and INBOX are searched: for the same subject (Re:, Fwd: and the like ignored) and by Message-ID, ' +
+        'In-Reply-To, References and X-Forwarded-Message-Id (forwards), following every link found, so a long ' +
+        'Outlook conversation (each reply citing only its parent) is found whole; only messages linked to this one ' +
+        'by message IDs are listed, never another conversation with the same subject. links_not_followed: true ' +
+        `means a bound (${MAX_THREAD_IDS} IDs, ${MAX_THREAD_SCAN} messages kept or read by ID, ${MAX_SUBJECT_SCAN} ` +
+        `same-subject messages or ${MAX_THREAD_SEARCHES} searches per folder) left some and messages may be missing. ` +
         'Mail in other folders is not found. A message in two folders is listed once (matched by Message-ID, so one ' +
         'without a Message-ID may be listed twice). folders_searched lists the folders searched, folders_failed any ' +
         'where a search failed. Each message is as list_emails shows it, with its folder, message_id and ' +
