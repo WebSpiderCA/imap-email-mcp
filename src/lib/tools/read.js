@@ -183,19 +183,28 @@ export function readTools(config) {
   ];
 }
 
-export const readHandlers = {
-  async list_folders(config) {
-    return withImap(config, async (client) => {
-      const boxes = await client.list();
-      return boxes.map((b) => ({
-        path: b.path,
-        special_use: b.specialUse || undefined,
-        selectable: !b.flags?.has('\\Noselect'),
-      }));
-    });
+/**
+ * The read tools that take several accounts in one call (B22, D34 4): each checks its arguments once, before any
+ * connection, and returns `{ limit, read }`: `read(config)` reads one account as the tool alone would (its own
+ * connection, its own has_attachment budget), `limit` the most messages that read lists (0 for list_folders).
+ */
+export const accountReads = {
+  list_folders() {
+    return {
+      limit: 0,
+      read: (config) =>
+        withImap(config, async (client) => {
+          const boxes = await client.list();
+          return boxes.map((b) => ({
+            path: b.path,
+            special_use: b.specialUse || undefined,
+            selectable: !b.flags?.has('\\Noselect'),
+          }));
+        }),
+    };
   },
 
-  async list_emails(config, args) {
+  list_emails(args) {
     const folder = parseFolder(args.folder, 'INBOX');
     const limit = parseLimit(args.limit);
     const query = {};
@@ -206,21 +215,13 @@ export const readHandlers = {
     if (before) query.before = before;
     if (!Object.keys(query).length) query.all = true;
     const previews = optionalBool(args, 'previews') !== false;
-    return withImap(config, async (client) => ({ folder, ...(await listMessages(client, folder, query, limit, { previews })) }));
+    return {
+      limit,
+      read: (config) => withImap(config, async (client) => ({ folder, ...(await listMessages(client, folder, query, limit, { previews })) })),
+    };
   },
 
-  async get_email(config, args) {
-    const uid = parseUid(args.uid);
-    const folder = parseFolder(args.folder, 'INBOX');
-    const { maxChars, offset, htmlOffset } = parseWindow(config, args);
-    return withImap(config, async (client) => {
-      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: !!args.include_html });
-      if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
-      return publicMessage(msg);
-    });
-  },
-
-  async search_emails(config, args) {
+  search_emails(args) {
     const allFolders = optionalBool(args, 'all_folders') === true;
     // With all_folders the folder argument is ignored, as the schema says.
     const folder = allFolders ? undefined : parseFolder(args.folder, 'INBOX');
@@ -241,15 +242,46 @@ export const readHandlers = {
     if (!Object.keys(query).length) query.all = true;
     const hasAttachment = optionalBool(args, 'has_attachment');
     const previews = optionalBool(args, 'previews') !== false;
-    const scan =
-      hasAttachment === undefined
-        ? undefined
-        : { want: hasAttachment, remaining: attachmentScanBudget(config), scanned: 0, capped: false, unknown: 0 };
-    return withImap(config, (client) =>
-      allFolders
-        ? searchAllFolders(client, config, query, limit, { previews, scan })
-        : listMessages(client, folder, query, limit, { previews, scan }).then((res) => ({ folder, ...res }))
-    );
+    return {
+      limit,
+      read: (config) => {
+        // Each account's own has_attachment budget, as a call for it alone would have.
+        const scan =
+          hasAttachment === undefined
+            ? undefined
+            : { want: hasAttachment, remaining: attachmentScanBudget(config), scanned: 0, capped: false, unknown: 0 };
+        return withImap(config, (client) =>
+          allFolders
+            ? searchAllFolders(client, config, query, limit, { previews, scan })
+            : listMessages(client, folder, query, limit, { previews, scan }).then((res) => ({ folder, ...res }))
+        );
+      },
+    };
+  },
+};
+
+export const readHandlers = {
+  async list_folders(config, args) {
+    return accountReads.list_folders(args).read(config);
+  },
+
+  async list_emails(config, args) {
+    return accountReads.list_emails(args).read(config);
+  },
+
+  async get_email(config, args) {
+    const uid = parseUid(args.uid);
+    const folder = parseFolder(args.folder, 'INBOX');
+    const { maxChars, offset, htmlOffset } = parseWindow(config, args);
+    return withImap(config, async (client) => {
+      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: !!args.include_html });
+      if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
+      return publicMessage(msg);
+    });
+  },
+
+  async search_emails(config, args) {
+    return accountReads.search_emails(args).read(config);
   },
 
   async get_thread(config, args) {
