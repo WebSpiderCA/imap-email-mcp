@@ -51,7 +51,7 @@ export function readSignature(config, { showPath = false } = {}) {
     }
     // With several accounts, no other account's ATTACHMENT_DIR either (B21): the server-wide list of every one's.
     if ((config.otherAttachmentDirs || []).some((dir) => signatureInAttachmentDir(file, dir))) {
-      throw new Error(`${name} is inside another account's ATTACHMENT_DIR; keep the signature outside every attachment folder`);
+      throw new Error(`${name} is inside another account's attachment folder; keep the signature outside every attachment folder`);
     }
   } catch (err) {
     if (err.code === 'ENOENT') throw new Error(`${name} does not exist`);
@@ -75,7 +75,7 @@ export function readSignature(config, { showPath = false } = {}) {
  * or another folder there). An ATTACHMENT_DIR that can't be resolved (missing: validateConfig reports it) holds
  * nothing.
  */
-export function signatureInAttachmentDir(file, dir) {
+function signatureInAttachmentDir(file, dir) {
   let root;
   try {
     root = realpathSync.native(dir);

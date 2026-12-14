@@ -11,7 +11,6 @@
 
 import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { isAbsolute, resolve as resolvePath, sep as pathSep } from 'node:path';
-import { signatureInAttachmentDir } from './signatureFile.js';
 
 /**
  * The per-account settings by their single-account names, and each one's type in an accounts file. A "password" is
@@ -366,9 +365,9 @@ function forms(dir) {
 const within = (p, root) => p === root || p.startsWith(root.endsWith(pathSep) ? root : root + pathSep);
 
 /**
- * The checks between accounts (B21): no two accounts share or nest an ATTACHMENT_DIR (each outbox/ and received/
- * belongs to one account), and no account's SIGNATURE_FILE is inside another account's ATTACHMENT_DIR (its own is
- * checked with the rest of its settings).
+ * The check between accounts (B21): no two accounts share or nest an ATTACHMENT_DIR (each outbox/ and received/
+ * belongs to one account). A SIGNATURE_FILE inside another account's ATTACHMENT_DIR is the account's own problem
+ * (readSignature, given every other account's folder).
  */
 export function crossAccountProblems(accounts) {
   const problems = [];
@@ -382,24 +381,6 @@ export function crossAccountProblems(accounts) {
         problems.push(
           `${a.label} and ${b.label}: ATTACHMENT_DIR "${a.attachmentDir}" and "${b.attachmentDir}" are the same folder ` +
             'or one is inside the other: give each account a folder of its own'
-        );
-      }
-    }
-  }
-  for (const a of accounts) {
-    if (!a.signatureFile || !isAbsolute(a.signatureFile)) continue;
-    for (const b of withDir) {
-      if (b === a) continue;
-      let inside = false;
-      try {
-        inside = signatureInAttachmentDir(a.signatureFile, b.attachmentDir);
-      } catch {
-        // Missing or unreadable: the account's own check reports it.
-      }
-      if (inside) {
-        problems.push(
-          `${a.label}: SIGNATURE_FILE "${a.signatureFile}" is inside ${b.label}'s ATTACHMENT_DIR; keep the signature ` +
-            'outside every attachment folder'
         );
       }
     }
