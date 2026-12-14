@@ -25,7 +25,16 @@ older mail moved into a folder (new UIDs, old dates) crowds out newer mail.
 
 - With SORT (RFC 5256) on the server: `UID SORT (REVERSE ARRIVAL)` with the same criteria, the first `limit`.
 - Without SORT: fetch INTERNALDATE for the folder's matches and take the newest `limit`; the matches fetched count
-  against the existing scan budget, and a folder over it is listed in `folders_not_scanned` as today.
+  against the existing scan budget. A folder with more matches than the budget has left gives its newest by UID
+  instead, scanned as far as the budget goes, as 2.1 did, and is listed in `folders_by_uid` (it may be missing older
+  mail); a folder goes to `folders_not_scanned` only when no budget is left at all (D25, the owner, 2026-12-13; this
+  replaces "a folder over it is listed in `folders_not_scanned`").
+- Review additions (B12 review, step 2): without `has_attachment`, a folder whose candidates would need more than
+  10,000 dates (`DATE_FETCH_LIMIT`) is taken by UID the same way and listed in `folders_by_uid`; a folder of more than
+  500,000 messages (`SORT_MESSAGE_LIMIT`) is not asked for `UID SORT` (imapflow reads a SORT answer token by token, at
+  most 1,000,000 a response, and a longer one fails the connection) but put in order from its dates; a SORT answer
+  keeps only valid UIDs (1 to 2^32 - 1), each once, at most 2^24, as imapflow does for SEARCH, and no untagged SORT
+  falls back to the dates.
 - `search_emails`' description and README lose the "newest by UID" note added in 2.1.1.
 
 ## CO12: folders created before the password check
@@ -98,3 +107,26 @@ Checked against `backlog-v2.2` at d66d5b2 (2026-12-13).
 README: the `search_emails` row (CO5 note removed); CHANGELOG is the sweep's.
 
 ## Review
+
+### B12 review (PR #18), step 1
+
+omp (D23) reviewed 7d62067: 2026-12-13 16:40:41 to 16:55:51 (15 min), 69 turns, 105,172 input, 139,869 output
+(127,771 reasoning) and 7,801,344 cache-read tokens, $0.0744. Its gate run: 339 tests, 337 pass, 2 skipped (POSIX-only),
+0 fail; `npm audit --omit=dev` 0; `node --check` clean. 11 findings (posted on the PR).
+
+### B12 review (PR #18), step 2
+
+| Finding | Outcome |
+|---|---|
+| D25 (owner) | Fixed: with `has_attachment` and no SORT, a folder with more matches than the budget has left is taken newest by UID, scanned as far as the budget goes, and listed in `folders_by_uid`; `folders_not_scanned` only when no budget is left. Test: the CO5 "has_attachment: a folder with more matches than the scan budget has left ..." (fails on 7d62067). Tool description, README row and paragraph, CO5 above. |
+| 1. The early return skips the budget rules (`newestByArrival`) | Covered by D25: a folder with no more matches than `limit` but more than the budget has left is now taken by UID and flagged (it was scanned by UID unflagged). The "dates not charged" half is wrong: that path fetches no dates, so there is nothing to charge; with the budget covering the folder every match is scanned, so the order doesn't change the result. |
+| 2. The SORT handler lacks SEARCH's limits | Fixed: only `isValidSequenceValue` UIDs, each once (a Set), at most `EXPANDED_RANGE_LIMIT`. Test: "a SORT answer is checked as a SEARCH answer is ..." (a UID over 2^32 - 1, a repeat and a 0 added; fails on 7d62067). |
+| 3. No untagged SORT is read as no matches | Fixed: no SORT answer returns false, so the folder is put in order from its dates. Same test (the silent answer). |
+| 4. SORT answers bypass the SEARCH fast path | Fixed: a folder over 500,000 messages (EXISTS; `config.sortMessageLimit` in tests) isn't asked for SORT. Test: "a folder over the SORT size bound ..." (fails on 7d62067). |
+| 5. Unbounded date fetches without SORT | Fixed: more than 10,000 dates for one folder (`config.dateFetchLimit` in tests) takes it by UID, listed in `folders_by_uid`. Test: "more dates than the per-folder bound ..." (fails on 7d62067). |
+| 6. CO6 cut ignores the part's size | Fixed: `messageParts` records the body leaf's `size`; the quote is marked cut when that size is over 2 MiB, as the source path uses RFC822.SIZE (a size merely larger than the bytes given isn't used, so a server's slightly-off size can't bring back CO6's false marker). Test: "a server that gives less of a long text part than asked for ..." (fails on 7d62067). |
+| 7. N4's no-address wording with others isn't pinned | Fixed: Odd folder UID 11 (no From/Reply-To, To Dave) and an assertion of the no-address wording with the advice (pins existing code). |
+| 8. A fractional `attachmentScanLimit` loops | Fixed: the budget is `Math.floor`ed when the scan starts. |
+| 9. README's `has_attachment` sentence | Fixed: "within a budget of 2,000 messages per call", with the date cost named. |
+| 10. `messageParts` JSDoc lacks `flowed` | Fixed: `flowed` and `size` documented. |
+| 11. `index.js`'s `prepareAttachments` output | By design: its lines name the folder and what failed; "Please set these variables" would be wrong for a filesystem failure, and the credential failure path prints its message alone the same way. |

@@ -106,6 +106,8 @@ function oddFolder() {
           'From: astral@example.com\r\nSubject: astral original\r\nMessage-ID: <astral@example.com>\r\nMIME-Version: 1.0\r\n' +
           `Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${ASTRAL_BODY}\r\n`,
       },
+      // UID 11: no From or Reply-To, but a recipient other than you (B12, B3 N4)
+      { raw: 'To: Dave <dave@example.com>\r\nCc: me@example.com\r\nSubject: no sender\r\nMessage-ID: <nosender@example.com>\r\n\r\nnote\r\n' },
     ],
   };
 }
@@ -676,6 +678,11 @@ for (const layout of Object.keys(LAYOUTS)) {
           (await reply(6, { subject: 'nobody' })).error,
           "Error: No one to reply to: every address in the original's Reply-To/From is your own (EMAIL_FROM, SMTP_USER or IMAP_USER). " +
             "Give to, or give reply_all: true to reply to the original's other recipients."
+        );
+        // ... and so does a message with no Reply-To/From but someone else in To (UID 11)
+        assert.equal(
+          (await reply(11, { subject: 'nobody' })).error,
+          "Error: No one to reply to: the original has no address in its Reply-To/From. Give to, or give reply_all: true to reply to the original's other recipients."
         );
         assert.equal(await saved('nobody'), undefined, 'nothing saved');
       });
@@ -1760,9 +1767,12 @@ for (const layout of Object.keys(LAYOUTS)) {
       const L = LAYOUTS[layout];
       let server;
       let port;
-      // Every UID SEARCH and UID SORT the server receives; while refuseSort is set, UID SORT is answered NO
+      // Every UID SEARCH and UID SORT the server receives; while refuseSort is set, UID SORT is answered NO; while
+      // sortAnswer is 'silent', its untagged SORT is left out, and while it is 'junk', a UID over 2^32 - 1, a repeat
+      // of the first UID and a 0 are added to it
       const seen = [];
       let refuseSort = false;
+      let sortAnswer = null;
       before(async () => {
         const storage = L.storage();
         storage.INBOX = { messages: [co5Message('co5 newest', '2026-03-01T12:00:00Z'), co5Message('co5 moved in', '2020-01-01T12:00:00Z')] };
@@ -1777,6 +1787,21 @@ for (const layout of Object.keys(LAYOUTS)) {
                 connection.send({ tag: parsed.tag, command: 'NO', attributes: [{ type: 'TEXT', value: 'No' }] }, command, parsed, data);
                 return callback();
               }
+              if (sortAnswer && command === 'UID SORT') {
+                const send = connection.send;
+                connection.send = (response, ...rest) => {
+                  if (response?.tag === '*' && response.command === 'SORT') {
+                    if (sortAnswer === 'silent') return undefined;
+                    const first = response.attributes[0];
+                    response.attributes.push(4294967296, ...(first === undefined ? [] : [first]), 0);
+                  }
+                  return send.call(connection, response, ...rest);
+                };
+                return original(connection, parsed, data, (...done) => {
+                  connection.send = send;
+                  return callback(...done);
+                });
+              }
               return original(connection, parsed, data, callback);
             });
           }
@@ -1788,9 +1813,9 @@ for (const layout of Object.keys(LAYOUTS)) {
       after(async () => {
         await new Promise((resolve) => server.close(resolve));
       });
-      /** An MCP client whose has_attachment budget is `scanLimit`. */
-      const connect = async (scanLimit) => {
-        const mcpServer = createServer({ ...loadConfig(envFor(port)), ...(scanLimit ? { attachmentScanLimit: scanLimit } : {}) });
+      /** An MCP client with `limits` (attachmentScanLimit, dateFetchLimit, sortMessageLimit) in its config. */
+      const connect = async (limits = {}) => {
+        const mcpServer = createServer({ ...loadConfig(envFor(port)), ...limits });
         const client = new Client({ name: 'test', version: '1.0.0' });
         const [a, b] = InMemoryTransport.createLinkedPair();
         await Promise.all([mcpServer.connect(a), client.connect(b)]);
@@ -1840,7 +1865,7 @@ for (const layout of Object.keys(LAYOUTS)) {
       }
 
       it('has_attachment: the scan follows the date order; without SORT the dates count against the scan budget', async () => {
-        const roomy = await connect(3);
+        const roomy = await connect({ attachmentScanLimit: 3 });
         try {
           const res = await call(roomy, 'search_emails', { all_folders: true, subject: 'co5', has_attachment: false, limit: 1, previews: false });
           assert.ok(!res.error, res.error);
@@ -1848,26 +1873,91 @@ for (const layout of Object.keys(LAYOUTS)) {
           // Without SORT: INBOX's 2 dates and 1 structure spend the budget of 3, so Archive is not scanned
           assert.equal(res.scanned, sort ? 3 : 1);
           assert.deepEqual(res.folders_not_scanned?.includes(L.archive) ?? false, !sort);
+          assert.equal(res.folders_by_uid, undefined, 'every folder in date order');
         } finally {
           await roomy.close();
         }
-        const tight = await connect(1);
+      });
+
+      it('has_attachment: a folder with more matches than the scan budget has left is scanned newest by UID and listed in folders_by_uid (D25)', async () => {
+        const tight = await connect({ attachmentScanLimit: 1 });
         try {
           const res = await call(tight, 'search_emails', { all_folders: true, subject: 'co5', has_attachment: false, limit: 1, previews: false });
           assert.ok(!res.error, res.error);
           assert.equal(res.scan_limit_reached, true);
           if (sort) {
             assert.deepEqual(subjects(res), [['INBOX', 'co5 newest']]);
+            assert.equal(res.folders_by_uid, undefined);
           } else {
-            // INBOX's 2 matches are more than the budget of 1: it is not scanned (not searched), Archive is
-            assert.deepEqual(subjects(res), [[L.archive, 'co5 archived']]);
-            assert.ok(res.folders_not_scanned.includes('INBOX'), res.folders_not_scanned.join(', '));
-            assert.ok(!res.folders_searched.includes('INBOX'));
+            // INBOX's 2 matches are more than the budget of 1: its newest by UID (the moved-in message) is scanned, as
+            // in 2.1, and INBOX is flagged; the budget is then spent, so Archive is not scanned
+            assert.deepEqual(subjects(res), [['INBOX', 'co5 moved in']]);
+            assert.deepEqual(res.folders_by_uid, ['INBOX']);
+            assert.ok(res.folders_searched.includes('INBOX'));
+            assert.ok(!res.folders_not_scanned.includes('INBOX') && res.folders_not_scanned.includes(L.archive), res.folders_not_scanned.join(', '));
           }
         } finally {
           await tight.close();
         }
       });
+
+      it('more dates than the per-folder bound: the folder is taken newest by UID and listed in folders_by_uid (B12 review)', async () => {
+        // INBOX needs 2 dates (its newest UID's, then the candidate's), over a bound of 1; with SORT no dates are fetched
+        const mcp = await connect({ dateFetchLimit: 1 });
+        try {
+          const res = await call(mcp, 'search_emails', { all_folders: true, subject: 'co5', limit: 1, previews: false });
+          assert.ok(!res.error, res.error);
+          if (sort) {
+            assert.deepEqual(subjects(res), [['INBOX', 'co5 newest']]);
+            assert.equal(res.folders_by_uid, undefined);
+          } else {
+            assert.deepEqual(subjects(res), [[L.archive, 'co5 archived']], "INBOX's newest by UID is the moved-in message, older than Archive's");
+            assert.deepEqual(res.folders_by_uid, ['INBOX']);
+            assert.equal(res.total_matches, 3);
+          }
+        } finally {
+          await mcp.close();
+        }
+      });
+
+      if (sort) {
+        it('a folder over the SORT size bound is put in date order from its dates; the others still use SORT (B12 review)', async () => {
+          // INBOX's 2 messages are over a bound of 1; Archive's 1 is not
+          const mcp = await connect({ sortMessageLimit: 1 });
+          try {
+            seen.length = 0;
+            const res = await call(mcp, 'search_emails', { all_folders: true, subject: 'co5', limit: 1, previews: false });
+            assert.ok(!res.error, res.error);
+            assert.deepEqual(subjects(res), [['INBOX', 'co5 newest']]);
+            assert.ok(seen.some((d) => /SINCE 30-Dec-2019/i.test(d)), `INBOX by its dates: ${seen.join(' | ')}`);
+            assert.ok(seen.some((d) => / UID SORT /.test(d)), `Archive by SORT: ${seen.join(' | ')}`);
+          } finally {
+            await mcp.close();
+          }
+        });
+
+        it('a SORT answer is checked as a SEARCH answer is: no answer falls back to the dates; bad and repeated UIDs are dropped (B12 review)', async () => {
+          const mcp = await connect();
+          try {
+            sortAnswer = 'silent';
+            seen.length = 0;
+            const silent = await call(mcp, 'search_emails', { all_folders: true, subject: 'co5', limit: 1, previews: false });
+            assert.ok(!silent.error, silent.error);
+            assert.deepEqual(subjects(silent), [['INBOX', 'co5 newest']], 'not every folder empty');
+            assert.equal(silent.total_matches, 3);
+            assert.ok(seen.some((d) => /SINCE 30-Dec-2019/i.test(d)), seen.join(' | '));
+            sortAnswer = 'junk';
+            const junk = await call(mcp, 'search_emails', { all_folders: true, subject: 'co5', limit: 2, previews: false });
+            assert.ok(!junk.error, junk.error);
+            assert.deepEqual(subjects(junk), [['INBOX', 'co5 newest'], [L.archive, 'co5 archived']]);
+            assert.equal(junk.total_matches, 3, 'only the real matches, each once');
+            assert.equal(junk.folders_failed, undefined);
+          } finally {
+            sortAnswer = null;
+            await mcp.close();
+          }
+        });
+      }
     });
   }
 }
@@ -2372,8 +2462,10 @@ for (const layout of Object.keys(LAYOUTS)) {
     let server;
     let mcp;
     const fetches = [];
-    // While set, the server leaves BODYSTRUCTURE out of its FETCH answers.
+    // While set, the server leaves BODYSTRUCTURE out of its FETCH answers; shortPart: it gives at most 10,000 bytes of a
+    // body part, less than was asked for (and under the quote's 50,000-character cap, so only the size can tell).
     let withoutStructure = false;
+    let shortPart = false;
     before(async () => {
       const storage = L.storage();
       storage.INBOX = { messages: CO6_MESSAGES };
@@ -2387,6 +2479,11 @@ for (const layout of Object.keys(LAYOUTS)) {
             if (withoutStructure && Array.isArray(items)) {
               const at = items.findIndex((a) => a?.type === 'ATOM' && /^BODYSTRUCTURE$/i.test(a.value));
               if (at !== -1) items.splice(at, 2);
+            }
+            if (shortPart && Array.isArray(items)) {
+              const at = items.findIndex((a) => a?.type === 'ATOM' && /^BODY$/i.test(a.value) && a.section);
+              const literal = items[at + 1];
+              if (at !== -1 && literal?.type === 'LITERAL') items[at + 1] = { ...literal, value: literal.value.slice(0, 10000) };
             }
             return send.call(connection, response, ...rest);
           };
@@ -2428,6 +2525,17 @@ for (const layout of Object.keys(LAYOUTS)) {
       assert.equal(long.at(-1), '> [quoted text truncated]');
       assert.ok(long.slice(0, -2).every((l) => l === `> ${'p'.repeat(99)}`), 'the text, line by line, up to the cap');
       assert.deepEqual(await quoted(5, 'flowed'), ['> line one continued']);
+    });
+
+    it('a server that gives less of a long text part than asked for: the part\'s size still marks the quote cut (B12 review)', async () => {
+      shortPart = true;
+      try {
+        const long = await quoted(4, 'text over, short');
+        assert.equal(long.at(-1), '> [quoted text truncated]');
+        assert.deepEqual(await quoted(1, 'short, short'), ['> Café ok'], 'a short part is not marked');
+      } finally {
+        shortPart = false;
+      }
     });
 
     it('without a body structure: the start of the source, as before (the 3 MiB message is marked cut)', async () => {

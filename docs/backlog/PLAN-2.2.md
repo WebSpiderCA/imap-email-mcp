@@ -92,6 +92,7 @@ Continues 2.1's table ([PLAN.md](PLAN.md), D1 to D18; D1, D2, D8, D9 and D11 app
 | D22 | 2026-12-13 | The owner: `get_thread` uses Gmail's thread ID where the server has one, else searches the message's folder and Sent by Message-ID, References and In-Reply-To. It doesn't search every folder. |
 | D23 | 2026-12-13 | The owner: `omp` reviews 2.2's PRs in `pi`'s place, in webspider_cms's `code-reviews.md` steps, set up as in sprint 11's B240n–p brief (below). PR #17 keeps its pi review, which had already started. |
 | D24 | 2026-12-13 | The owner: released as 2.1 was. The version stays 2.1.1 through the items; the nits sweep sets **2.2.0** (`npm version minor --no-git-tag-version`, `server.js` `VERSION`) and adds the CHANGELOG entry. Then an Opus security audit and code review of `backlog-v2.2` against `main`. When the owner says so, the stack is merged into `main` and tagged `v2.2.0`; audit findings go on a new branch that merges as 2.2.1. |
+| D25 | 2026-12-13 | The owner: with `all_folders` and `has_attachment` on a server without SORT (Gmail has none), a folder whose matches exceed the remaining scan budget falls back to its newest matches by UID, within the remaining budget, as 2.1 did, and the result lists it in `folders_by_uid` (it may be missing older mail). A folder goes to `folders_not_scanned` only when no budget is left at all. |
 
 ## The reviewer: omp (D23)
 
