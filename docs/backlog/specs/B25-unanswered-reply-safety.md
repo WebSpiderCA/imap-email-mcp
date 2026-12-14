@@ -191,3 +191,22 @@ and 7,853,568 cache-read tokens, $0.0630. Verdict: approve the design and main p
 Gate after the fixes: `npm test` 664 tests, 661 pass, 0 fail, 3 skipped (the existing POSIX-only ones); `npm audit
 --omit=dev` 0 vulnerabilities; `node --check` on every changed `.js`. Against 7b03edb's `src/` (in `.run/tmp`), 10 of
 the 51 tests in `answered.test.js` fail: per layout, F1's two, F6's two (one per tool) and F3's one.
+
+### B25 review (PR #34), step 3: fix check 1 (b643423)
+
+omp: 2026-12-14 09:16:18 to 09:22:28 (6 min), 51,881 input, 48,535 output (43,117 reasoning) and 1,692,800
+cache-read tokens, $0.0243. F1 (main), F2, F3, F6 and F8 fixed, F4 and F5 covered by tests, F1's related point, F7
+and F9 accepted as by design; no new bug in b643423 (gate green in its worktree: 664/661/0/3, 0 vulnerabilities).
+Confirmed: no defect and no failing gate left.
+
+| Finding | Outcome |
+|---|---|
+| F6 residual (nit): `reply_to_latest`'s description and §3 of this spec still say "no Message-ID" | Nit: recorded below |
+| N1 (nit): step 0's "built with at most 20" reads oddly; F1's row says "501 matches" where the test has 501 containing IDs plus the exact one | Nit: recorded below |
+| N2 (nit): `MAX_ANSWERED_MATCHES` is exported but nothing imports it | Nit: recorded below |
+
+#### Leftover nits (fix check 1)
+
+- `src/lib/tools/common.js:138` and this spec's §3 step 0 (line 52): "no Message-ID" for the not-checked case; say "no usable Message-ID, In-Reply-To or References", as the result and README now do.
+- This spec, line 66: "built with at most 20, more being ..." reads as a bound; say "the build read at most 20 (more was "more than one")"; line 180: "501 matches" is 501 containing IDs plus the exact one (502 matches).
+- `src/lib/send.js:47`: `MAX_ANSWERED_MATCHES` is exported but not imported; make it a plain `const` or use it in the test's regex.
