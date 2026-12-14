@@ -130,3 +130,15 @@ omp (D23) reviewed 7d62067: 2026-12-13 16:40:41 to 16:55:51 (15 min), 69 turns, 
 | 9. README's `has_attachment` sentence | Fixed: "within a budget of 2,000 messages per call", with the date cost named. |
 | 10. `messageParts` JSDoc lacks `flowed` | Fixed: `flowed` and `size` documented. |
 | 11. `index.js`'s `prepareAttachments` output | By design: its lines name the folder and what failed; "Please set these variables" would be wrong for a filesystem failure, and the credential failure path prints its message alone the same way. |
+
+### B12 review (PR #18), step 3: fix check 1
+
+omp checked 99ea9f1: 2026-12-13 17:04:57 to 17:17:39 (13 min), 71 turns, 76,845 input, 100,739 output (90,539
+reasoning) and 7,366,528 cache-read tokens, $0.0588. Its gate run: 353 tests, 351 pass, 2 skipped (POSIX-only), 0 fail;
+`npm audit --omit=dev` 0; `node --check` clean. Verdict: all 11 findings addressed; no defect and no failing gate, so
+**CONFIRMED** (omp's two runs: 28 min, $0.1332).
+
+#### Leftover nits (fix check 1)
+
+- N1 `server.js:1971`: `newestByArrival` builds the by-UID fallback (`[...uids].reverse()`) on every call; build it only on the fallback paths.
+- Finding 8's rest `server.js:3547`: a non-numeric `config.attachmentScanLimit` (test-only) leaves the budget NaN and can spin `scanAttachments`; validate it as a non-negative integer.
