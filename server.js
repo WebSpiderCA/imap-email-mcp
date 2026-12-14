@@ -2684,13 +2684,15 @@ const SOURCE_MESSAGES = {
 };
 
 /**
- * update_draft's old_draft for each state removeOne returns. Its description quotes the 'flagged-deleted' entry
- * through quotedKey when the tool list is built, so this map must keep that entry.
+ * update_draft's old_draft for each state removeOne returns, and 'not-opened' when Drafts couldn't be opened
+ * read-write after the new version was saved. Its description quotes the 'flagged-deleted' entry through quotedKey
+ * when the tool list is built, so this map must keep that entry.
  */
 const OLD_DRAFT_MESSAGES = {
   removed: 'removed',
   'flagged-deleted': 'flagged \\Deleted, not removed (your mail client will purge it)',
   'not-flagged': 'still in Drafts: the new version was saved, but the server refused to flag the old one (do not retry)',
+  'not-opened': 'still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)',
 };
 
 /** send_draft's draft when the sent draft is still in Drafts, unflagged: never retry, it would go out again. */
@@ -3853,8 +3855,8 @@ export function toolDefinitions(config) {
         'In-Reply-To, References and X-Forwarded-Message-Id (forwards), following every link found, so a long ' +
         'Outlook conversation (each reply citing only its parent) is found whole; only messages linked to this one ' +
         'by message IDs are listed, never another conversation with the same subject. links_not_followed: true ' +
-        `means a bound left some out and messages may be missing: on Gmail, a thread of more than ${MAX_THREAD_SCAN} ` +
-        `messages (the newest ${MAX_THREAD_SCAN} are read); elsewhere ${MAX_THREAD_IDS} IDs, ${MAX_THREAD_SCAN} ` +
+        `means a bound left some out and messages may be missing: by thread ID, a thread of more than ${MAX_THREAD_SCAN} ` +
+        `messages (the newest ${MAX_THREAD_SCAN} are read); by headers, ${MAX_THREAD_IDS} IDs, ${MAX_THREAD_SCAN} ` +
         `messages kept or read by ID, ${MAX_SUBJECT_SCAN} same-subject messages or ${MAX_THREAD_SEARCHES} searches ` +
         'per folder. ' +
         'Mail in other folders is not found. A message in two folders is listed once (matched by Message-ID, so one ' +
@@ -4422,22 +4424,23 @@ export const handlers = {
       // Save the new version first, so a failure can never lose the draft. Appended while Drafts is still open
       // read-only (readMessage), so imapflow passes the flags to the server as they are: with Drafts open read-write
       // it drops any flag the folder's PERMANENTFLAGS leaves out, \Draft included (2.2 sweep, 2.1.1's X1). Then
-      // opened read-write to remove the old one; a refused open leaves it, as a refused flag does.
+      // opened read-write to remove the old one. An open that fails, refused or on a lost connection, changed no
+      // message: the old draft is left and the result is partial, not an error, since the APPEND's OK already says
+      // the new version is saved and a retry would add a third copy.
       const res = await client.append(folder, raw, ['\\Draft', '\\Seen'], mail.date);
       if (!res) throw new Error(`Server refused to save the new draft in "${folder}"; the old draft is unchanged`);
       let writable = true;
       try {
         await client.mailboxOpen(folder);
-      } catch (err) {
-        if (!client.usable) throw err;
+      } catch {
         writable = false;
       }
       const changed = writable && String(client.mailbox?.uidValidity) !== String(validity);
-      const removed = changed || !writable ? 'not-flagged' : await removeOne(client, uid);
+      const removed = !writable ? 'not-opened' : changed ? 'not-flagged' : await removeOne(client, uid);
       // updated stays true: the new version is saved, and a retry would only add a third copy
       return {
         updated: true,
-        ...(removed === 'not-flagged' ? { partial: true } : {}),
+        ...(removed === 'not-flagged' || removed === 'not-opened' ? { partial: true } : {}),
         folder,
         new_uid: res.uid ?? null,
         old_uid: uid,

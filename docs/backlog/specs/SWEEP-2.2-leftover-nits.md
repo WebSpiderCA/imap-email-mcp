@@ -103,4 +103,15 @@ Counts: 18 nits; 17 fixed, 1 not changed (F1), 0 deferred to 2.3.
 
 ## Review
 
-(The review stage fills this in.)
+### SWEEP-2.2 review (PR #24), step 1
+
+omp (DeepSeek V4.1 Flash) on 214cbc2, 2026-12-13 21:55:22 to 22:09:21 (14 min), 86 turns, 103,114 input, 99,512
+output and 9,602,432 cache-read tokens, $0.0676. Verdict: approve with minor notes; no defect; gate passed in its
+worktree (461 tests, 459 pass, 2 POSIX-only skipped).
+
+| Finding | Outcome |
+|---|---|
+| 1 (low) `update_draft`: a connection lost at the read-write open after the APPEND rethrew, so a retry would add a third copy | Fixed: any failed open (refused or lost connection) leaves the old draft and returns `updated: true`, `partial: true`; an open changes no message, so the state is known. New test "a connection lost at the read-write open after the APPEND is partial too" (fails on 214cbc2: the result is an error) |
+| 2 (low) the refused open reused "the server refused to flag the old one" | Fixed: its own `old_draft`, "Drafts could not be opened read-write to remove the old one (do not retry)"; README troubleshooting names that cause. The refused-open test now pins the exact text (fails on 214cbc2) |
+| 3 (nit) CHANGELOG/README tool-list sizes were B16's | Fixed: re-measured on the fix commit (JSON of the `tools/list` result): 32,869 / 21,308 / 9,378, so README "about 32,900 / 21,300 / 9,400" and the CHANGELOG line "about 9,400 against about 21,300" |
+| 4 (nit) "on Gmail …; elsewhere …" read as excluding Gmail's header fallback | Fixed: "by thread ID … ; by headers …" in `get_thread`'s description and the README (with the `method` values, "on Gmail too") |

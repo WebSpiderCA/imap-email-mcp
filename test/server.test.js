@@ -7010,9 +7010,41 @@ describe('2.2 sweep: update_draft appends before Drafts is opened read-write (2.
       const res = await call(mcp, 'update_draft', { uid: made.uid, body: 'two' });
       assert.equal(res.updated, true, JSON.stringify(res));
       assert.equal(res.partial, true);
-      assert.match(res.old_draft, /^still in Drafts: the new version was saved/);
+      assert.equal(res.old_draft, 'still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)');
       const drafts = await inspect(imap.address().port, LAYOUTS.gmail.drafts);
       assert.deepEqual(drafts.filter((m) => /x1 refused/.test(m.parsed.subject)).map((m) => m.parsed.text.trim()).sort(), ['one', 'two']);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  });
+
+  it('a connection lost at the read-write open after the APPEND is partial too, not an error that invites a retry', async () => {
+    let armed = false;
+    const dropped = [];
+    const dropSelect = (server) => {
+      const original = server.getCommandHandler('SELECT');
+      server.setCommandHandler('SELECT', (connection, parsed, data, callback) => {
+        if (!armed || !/Drafts/i.test(String(data))) return original(connection, parsed, data, callback);
+        dropped.push(String(data));
+        connection.socket.destroy();
+        return callback();
+      });
+    };
+    const imap = await startImap('gmail', [dropSelect]);
+    const mcp = await connectMcp(envFor(imap.address().port));
+    try {
+      const made = await call(mcp, 'create_draft', { to: 'x@example.com', subject: 'x1 dropped', body: 'one' });
+      assert.ok(!made.error, made.error);
+      armed = true;
+      const res = await call(mcp, 'update_draft', { uid: made.uid, body: 'two' });
+      assert.equal(dropped.length, 1, `the read-write open was dropped: ${JSON.stringify(dropped)}`);
+      assert.ok(!res.error, JSON.stringify(res));
+      assert.equal(res.updated, true, JSON.stringify(res));
+      assert.equal(res.partial, true);
+      assert.match(res.old_draft, /^still in Drafts: the new version was saved, but Drafts could not be opened read-write/);
+      const drafts = await inspect(imap.address().port, LAYOUTS.gmail.drafts);
+      assert.deepEqual(drafts.filter((m) => /x1 dropped/.test(m.parsed.subject)).map((m) => m.parsed.text.trim()).sort(), ['one', 'two']);
     } finally {
       await mcp.close();
       await new Promise((resolve) => imap.close(resolve));
