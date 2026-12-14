@@ -176,6 +176,8 @@ the plain layout.
 
 ## Leftover nits sweep (after B17)
 
+**Status:** PR #24
+
 One branch off B17, one PR: every line under a `Leftover nits` heading in 2.2's specs, those still open from 2.1.1's
 last fix check (`R2.1.1-audit-fixes.md`), and PR #17's below. Also D24's version, `CHANGELOG.md`'s `## 2.2.0` entry, and README's "What's new" line.
 
