@@ -2081,7 +2081,8 @@ async function sortByArrival(client, query) {
  * as in 2.1 (the caller lists the folder in folders_by_uid). With has_attachment (`scan`) the scan goes on past
  * `limit`, so every match's INTERNALDATE is fetched and counts against the scan budget; a folder whose matches, plus
  * `limit` structure checks, are more than the budget has left is taken by UID, its newest scanned as far as the budget
- * goes (D25; R2.2, SE2). Otherwise only the dates
+ * goes (D25; R2.2, SE2). One with at most `limit` matches needs no dates: all are scanned, and it is taken by UID only
+ * when they are more than the budget has left. Otherwise only the dates
  * that can matter are fetched: the `limit` highest UIDs' dates give the oldest of them, D, so the folder's `limit`
  * newest all arrived on or after D, and a second SEARCH with SINCE two days before D (SINCE ignores the time and zone)
  * finds every candidate; more than `dateLimit` dates in all: by UID. All fit: every match is a candidate, and with
@@ -2557,8 +2558,8 @@ async function threadByHeaders(client, folders, start, found, failed, searched) 
   return incomplete;
 }
 
-/** The first message ID in a header's text that is one <id> of printable ASCII, at most 900 characters, or undefined. */
-const firstId = (value) => extractMessageIds(value).find((id) => FORWARDED_ID.test(id));
+/** The first message ID in a header's text that a reply can name (replyableId: at most 900 bytes), or undefined. */
+const firstId = (value) => extractMessageIds(value).find(replyableId);
 
 /**
  * get_thread: the conversation `uid` in `folder` is in (D22). On Gmail (X-GM-EXT-1 and a \All folder) its X-GM-THRID
@@ -2650,7 +2651,7 @@ async function readThread(client, config, folder, uid, { previews }) {
     ...(incomplete ? { links_not_followed: true } : {}),
     messages: chosen.map((c) => ({
       ...summarize(c.msg, { folder: c.folder, preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? '') : undefined }),
-      // The first ID each header holds, at most 900 characters, not the header as the sender wrote it (R2.2, SE7)
+      // The first ID each header holds, at most 900 bytes, not the header as the sender wrote it (R2.2, SE7)
       message_id: firstId(c.msg.envelope?.messageId),
       in_reply_to: firstId(c.msg.envelope?.inReplyTo),
       ...(c.duplicate ? { duplicate_message_id: true } : {}),
@@ -2774,7 +2775,7 @@ const SOURCE_MESSAGES = {
 
 /**
  * update_draft's old_draft for each state removeOne returns, 'not-opened' when Drafts couldn't be opened read-write
- * after the new version was saved, and 'unknown' when removeOne failed part-way (a lost connection). Its description quotes the 'flagged-deleted' entry through quotedKey
+ * after the new version was saved, and 'unknown' when removeOne failed part-way (a lost connection, or a throw). Its description quotes the 'flagged-deleted' entry through quotedKey
  * when the tool list is built, so this map must keep that entry.
  */
 const OLD_DRAFT_MESSAGES = {
@@ -2782,7 +2783,7 @@ const OLD_DRAFT_MESSAGES = {
   'flagged-deleted': 'flagged \\Deleted, not removed (your mail client will purge it)',
   'not-flagged': 'still in Drafts: the new version was saved, but the server refused to flag the old one (do not retry)',
   'not-opened': 'still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)',
-  unknown: 'may still be in Drafts: the new version was saved, but removing the old one failed part-way (the connection was lost) (do not retry: check Drafts and delete the old draft in your mail client)',
+  unknown: 'may still be in Drafts: the new version was saved, but removing the old one failed part-way (the connection was lost, or the server failed) (do not retry: check Drafts and delete the old draft in your mail client)',
 };
 
 /** send_draft's draft when the sent draft is still in Drafts, unflagged: never retry, it would go out again. */
@@ -2950,6 +2951,15 @@ function extractMessageIds(value) {
   return s.match(/<[^<>\s]+>/g) || [];
 }
 
+/**
+ * Whether a message ID (one extractMessageIds found) can be named in a reply's In-Reply-To or References, or reported as
+ * get_thread's message_id and in_reply_to: at most 900 bytes, so no header line passes RFC 5322's 998 (R2.2, SE4, SE7),
+ * and no control character. Non-ASCII IDs (RFC 6532), quotes and backslashes are kept, as replies kept them before
+ * (D33's check); only a forward's X-Forwarded-Message-Id is printable ASCII (FORWARDED_ID).
+ */
+const MAX_REPLY_ID_BYTES = 900;
+const replyableId = (id) => Buffer.byteLength(id) <= MAX_REPLY_ID_BYTES && !/\p{Cc}/u.test(id);
+
 /** A Date header value as nodemailer writes one. */
 const dateValue = (date) => date.toUTCString().replace(/GMT/, '+0000');
 
@@ -3030,10 +3040,10 @@ async function replyContext(client, folder, uid, { quote }) {
   if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}" to reply to`);
   const quoted = quote ? await quotedText(client, uid, msg.bodyStructure) : undefined;
   const env = msg.envelope || {};
-  // Only IDs of at most 900 characters, as a forward's X-Forwarded-Message-Id, so no header line passes RFC 5322's 998
-  // (R2.2, SE4); a longer one is left out. References keeps the thread's root and the newest 19 (RFC 5322 §3.6.4),
-  // so later replies still name the root (R2.2, SE8).
-  const prior = extractMessageIds(msg.headers ? msg.headers.toString().replace(/^references:/im, '') : '').filter((id) => FORWARDED_ID.test(id));
+  // Only IDs of at most 900 bytes (replyableId), so no header line passes RFC 5322's 998 (R2.2, SE4); a longer one is
+  // left out. References keeps the thread's root and the newest 19 (RFC 5322 §3.6.4), so later replies still name the
+  // root (R2.2, SE8).
+  const prior = extractMessageIds(msg.headers ? msg.headers.toString().replace(/^references:/im, '') : '').filter(replyableId);
   const messageId = firstId(env.messageId);
   const chain = messageId ? [...prior.filter((id) => id !== messageId), messageId] : prior;
   const references = chain.length > MAX_REFERENCES ? [chain[0], ...chain.slice(1 - MAX_REFERENCES)] : chain;
@@ -3109,7 +3119,8 @@ const forwardTooBig = (outbox) =>
 
 /**
  * Whether `buf` can be sent as 8bit (RFC 2045 §2.8): no NUL, every CR followed by LF, no line over 998 bytes. A bare
- * LF is taken as a line break (nodemailer writes it as CRLF).
+ * LF is taken as a line break, as in every body this server builds: buildRaw keeps it (so the saved draft or Sent copy
+ * has it, which IMAP servers take on APPEND), and nodemailer's SMTP stream sends every bare LF as CRLF.
  */
 function fitsEightBit(buf) {
   let line = 0;
@@ -3141,7 +3152,7 @@ async function forwardedAttachments(client, uid, parts, budget, outbox) {
   if (chosen.length > MAX_FORWARDED_ATTACHMENTS) {
     throw new InputError(
       `UID ${uid} has ${chosen.length} attachments; a forward carries at most ${MAX_FORWARDED_ATTACHMENTS}. Give ` +
-        'include_attachments: false to forward it without them (save the ones you need with download_attachment). ' +
+        'include_attachments: false to forward it without them (with ATTACHMENT_DIR set, download_attachment saves the ones you need). ' +
         'Nothing was saved or sent.'
     );
   }
@@ -3974,7 +3985,8 @@ export function toolDefinitions(config) {
         'has_attachment the scan cap is spent folder by folder, INBOX first: folders_not_scanned lists the folders ' +
         'it never reached. Where a folder isn\'t put in date order by SORT (a server without SORT or that refuses it, ' +
         'or a folder of over 500,000 messages), putting its matches in date order counts against the cap too; a ' +
-        'folder whose matches, plus limit checks, are more than the cap has left gives its newest by UID instead, ' +
+        'folder with more than limit matches whose matches, plus limit checks, are more than the cap has left, or with ' +
+        'more matches than the cap has left, gives its newest by UID instead, ' +
         'checked as far as the cap goes, and is listed in folders_by_uid: older mail in it may be missing, and older ' +
         'mail moved into it may stand in for newer. Without has_attachment, a folder whose dates are too many to fetch ' +
         'is listed there too.' +
@@ -4026,11 +4038,11 @@ export function toolDefinitions(config) {
         'IDs no search can take (quotes, backslashes, non-ASCII, over 900 characters). ' +
         'Mail in other folders is not found. A message in two folders is listed once (matched by Message-ID, so one ' +
         'without a Message-ID may be listed twice), from the copy that arrived first, so a later message reusing an ' +
-        'ID never replaces it; duplicate_message_id: true marks copies of one Message-ID whose From, Subject or Date ' +
-        'differ (the start message is then listed too): one of them may be a stranger\'s, so read both before relying ' +
-        'on either. folders_searched lists the folders searched, folders_failed any ' +
+        'ID never replaces it; duplicate_message_id: true marks a listed message whose Message-ID another copy shares with ' +
+        'a different From, Subject or Date (only the first copy is listed, and the start message too when it is a later ' +
+        'one): one of them may be a stranger\'s, so read it with get_email before relying on it. folders_searched lists the folders searched, folders_failed any ' +
         'where a search failed. Each message is as list_emails shows it, with its folder, message_id and ' +
-        'in_reply_to (the first ID of each); read one in full with get_email. Does not mark anything read.' +
+        'in_reply_to (the first ID of each header, of at most 900 bytes); read one in full with get_email. Does not mark anything read.' +
         LISTED +
         UNTRUSTED,
       inputSchema: {
@@ -4567,9 +4579,9 @@ export const handlers = {
         subject: oneLine(pick('subject', p.subject || '')),
         text: pick('body', p.text || ''),
         html: pick('html', p.html || undefined),
-        // The stored IDs of at most 900 characters, as a reply writes them (R2.2, SE4)
+        // The stored IDs of at most 900 bytes, as a reply writes them (R2.2, SE4)
         inReplyTo: firstId(p.inReplyTo),
-        references: extractMessageIds(p.references).filter((id) => FORWARDED_ID.test(id)).join(' ') || undefined,
+        references: extractMessageIds(p.references).filter(replyableId).join(' ') || undefined,
         date: new Date(),
         ...NO_CONTENT_ACCESS,
       };
@@ -4643,7 +4655,12 @@ export const handlers = {
     return withImap(config, async (client) => {
       // The same mailbox spelled another way (without its namespace prefix, or in another case): refused before anything
       // is opened, so no copy or expunge runs inside the one folder (R2.2, DG1).
-      if (await sameFolder(client, source, target)) throw same();
+      if (await sameFolder(client, source, target)) {
+        throw new InputError(
+          'source_folder and target_folder are the same folder on this server (compared as it opens them: its namespace ' +
+            'prefix added, and names that differ only in case taken as one folder unless list_folders shows both)'
+        );
+      }
       if (uids) return moveMany(client, uids, source, target);
       await client.mailboxOpen(source);
       await assertExists(client, uid, source);

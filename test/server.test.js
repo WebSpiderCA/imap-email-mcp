@@ -2008,7 +2008,12 @@ describe('a namespace-prefixed server: Trash and a move\'s source by any spellin
         for (const [source, target] of [['INBOX.Archive', 'Archive'], ['Archive', 'INBOX.Archive']]) {
           for (const target_ of [{ uid: 1 }, { uids: [1, 2] }]) {
             const res = await call(found, 'move_email', { ...target_, source_folder: source, target_folder: target });
-            assert.equal(res.error, 'Error: source_folder and target_folder are the same', `${source} -> ${target}`);
+            assert.equal(
+              res.error,
+              'Error: source_folder and target_folder are the same folder on this server (compared as it opens them: its ' +
+                'namespace prefix added, and names that differ only in case taken as one folder unless list_folders shows both)',
+              `${source} -> ${target}`
+            );
           }
         }
         assert.deepEqual(mutations, [], 'no STORE, MOVE, COPY or EXPUNGE was sent');
@@ -6373,7 +6378,7 @@ describe('plain layout: forwarding what the original holds, within bounds (R2.2,
     assert.equal(
       res.error,
       'Error: UID 1 has 101 attachments; a forward carries at most 100. Give include_attachments: false to forward it ' +
-        'without them (save the ones you need with download_attachment). Nothing was saved or sent.'
+        'without them (with ATTACHMENT_DIR set, download_attachment saves the ones you need). Nothing was saved or sent.'
     );
     assert.ok(!fetches.some((f) => /BODY(\.PEEK)?\[\d/i.test(f)), `no part fetched: ${fetches.join(' | ')}`);
     assert.equal((await inspect(port, LAYOUTS.plain.drafts)).length, before, 'no draft saved');
@@ -7068,7 +7073,8 @@ describe('get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)', () 
 
   it('an ID no search can take (non-ASCII, a quote) sets links_not_followed, on the start message or a found one (SE6)', async () => {
     const inbox = [
-      { raw: 'From: a@example.com\r\nSubject: utf\r\nMessage-ID: <caf\u00e9@example.com>\r\n\r\nonly a UTF-8 ID\r\n', internaldate: threadDay(1) },
+      // hoodiecrow serves a raw string's characters as bytes, so the UTF-8 is given as its bytes
+      { raw: Buffer.from('From: a@example.com\r\nSubject: utf\r\nMessage-ID: <caf\u00e9@example.com>\r\n\r\nonly a UTF-8 ID\r\n').toString('latin1'), internaldate: threadDay(1) },
       { raw: threadMsg('ok-0', { subject: 'fine' }), internaldate: threadDay(2) },
       { raw: threadMsg('ok-1', { subject: 'Re: fine', extra: 'In-Reply-To: <ok-0@example.com>\r\nReferences: <ok-0@example.com> <q"x@example.com>\r\n' }), internaldate: threadDay(3) },
       { raw: threadMsg('ok-2', { subject: 'clean' }), internaldate: threadDay(4) },
@@ -7077,6 +7083,7 @@ describe('get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)', () 
       const utf = await call(client, 'get_thread', { uid: 1, previews: false });
       assert.ok(!utf.error, utf.error);
       assert.deepEqual([utf.total, utf.links_not_followed], [1, true]);
+      assert.equal(utf.messages[0].message_id, '<caf\u00e9@example.com>', 'a UTF-8 ID is still reported (R2.2 review)');
       const fine = await call(client, 'get_thread', { uid: 2, previews: false });
       assert.deepEqual([fine.total, fine.links_not_followed], [2, true], 'ok-1, found, carries an ID with a quote');
       const clean = await call(client, 'get_thread', { uid: 4, previews: false });
@@ -7084,7 +7091,7 @@ describe('get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)', () 
     });
   });
 
-  it('message_id and in_reply_to are the first ID of each header, at most 900 characters (SE7)', async () => {
+  it('message_id and in_reply_to are the first ID of each header, at most 900 bytes (SE7)', async () => {
     const inbox = [
       { raw: 'From: a@example.com\r\nSubject: two\r\nMessage-ID: <two@example.com> <ids@example.com>\r\n\r\nx\r\n', internaldate: threadDay(1) },
       {
@@ -7486,7 +7493,7 @@ describe('2.2 sweep: update_draft appends before Drafts is opened read-write (2.
 
 // R2.2: a reply's IDs (SE4, SE8), a forward's options (CO9) and signatures (CS7, CS8), and update_draft's removal
 // (the sweep's leftover). INBOX: UID 1 has a 1,200-character Message-ID, also in its References; UID 2 has 25
-// References; UID 3 ends its text with its sender's own signature.
+// References; UID 3 ends its text with its sender's own signature; UID 4's Message-ID and References are UTF-8 (RFC 6532).
 describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9, CS7, CS8)', () => {
   const LONG = `<${'l'.repeat(1200)}@example.com>`;
   const refs = Array.from({ length: 25 }, (_, i) => `<r-${i}@example.com>`);
@@ -7503,6 +7510,8 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
         { raw: `From: a@example.com\r\nSubject: long id\r\nMessage-ID: ${LONG}\r\nReferences: <root@example.com>\r\n ${LONG}\r\n <p@example.com>\r\n\r\nhi\r\n` },
         { raw: `From: b@example.com\r\nSubject: deep\r\nMessage-ID: <o25@example.com>\r\nReferences: ${refs.join('\r\n ')}\r\n\r\nhi\r\n` },
         { raw: 'From: Stranger <s@example.com>\r\nSubject: signed\r\nMessage-ID: <signed@example.com>\r\n\r\nTheir text\r\n-- \r\nStranger Sig\r\n' },
+        // hoodiecrow serves a raw string's characters as bytes, so the UTF-8 is given as its bytes
+        { raw: Buffer.from('From: c@example.com\r\nSubject: utf id\r\nMessage-ID: <caf\u00e9@example.com>\r\nReferences: <r\u00f6ot@example.com>\r\n\r\nhi\r\n').toString('latin1') },
       ],
     };
     imap = hoodiecrow({ storage });
@@ -7535,6 +7544,26 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
     assert.ok(longest(u.raw) <= 998, `longest line ${longest(u.raw)}`);
     assert.equal(u.parsed.inReplyTo, undefined);
     assert.equal(u.parsed.references, '<root@example.com>');
+  });
+
+  it('a reply keeps a non-ASCII Message-ID (RFC 6532) in In-Reply-To and References, as before 2.2, on create_draft and update_draft (R2.2 review)', async () => {
+    const res = await call(mcp, 'create_draft', { reply_to_uid: 4, body: 'ok', signature: false });
+    assert.equal(res.created, true, JSON.stringify(res));
+    const d = await latest('Re: utf id');
+    const ids = ['<r\u00f6ot@example.com>', '<caf\u00e9@example.com>'];
+    assert.deepEqual([d.parsed.inReplyTo, d.parsed.references], ['<caf\u00e9@example.com>', ids]);
+    const updated = await call(mcp, 'update_draft', { uid: d.uid, body: 'new', signature: false });
+    assert.equal(updated.updated, true, JSON.stringify(updated));
+    const u = await latest('Re: utf id');
+    assert.deepEqual([u.parsed.text.trim(), u.parsed.inReplyTo, u.parsed.references], ['new', '<caf\u00e9@example.com>', ids]);
+  });
+
+  it('the descriptions say which copy duplicate_message_id marks and when a folder is taken by UID (R2.2 review)', async () => {
+    const tools = (await mcp.listTools()).tools;
+    const description = (name) => tools.find((t) => t.name === name).description;
+    assert.match(description('get_thread'), /duplicate_message_id: true marks a listed message whose Message-ID another copy shares with a different From, Subject or Date \(only the first copy is listed, and the start message too when it is a later one\)/);
+    assert.doesNotMatch(description('get_thread'), /read both/);
+    assert.match(description('search_emails'), /a folder with more than limit matches whose matches, plus limit checks, are more than the cap has left, or with more matches than the cap has left, gives its newest by UID instead/);
   });
 
   it('a reply\'s References keeps the thread\'s root and the newest 19 (SE8)', async () => {
@@ -7592,7 +7621,7 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
       const res = await call(client, 'update_draft', { uid: made.uid, body: 'two' });
       assert.ok(!res.error, JSON.stringify(res));
       assert.deepEqual([res.updated, res.partial], [true, true]);
-      assert.match(res.old_draft, /^may still be in Drafts: the new version was saved, but removing the old one failed part-way/);
+      assert.match(res.old_draft, /^may still be in Drafts: the new version was saved, but removing the old one failed part-way \(the connection was lost, or the server failed\)/);
       const kept = (await inspect(gmail.address().port, LAYOUTS.gmail.drafts)).filter((m) => m.parsed.subject === 'lost remove');
       assert.deepEqual(kept.map((m) => m.parsed.text.trim()).sort(), ['one', 'two']);
     } finally {
