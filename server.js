@@ -217,19 +217,24 @@ export const TOOL_GROUPS = {
   attachments: ['list_attachments', 'download_attachment'],
 };
 
-/** The tools that exist only with a setting on, and that setting as the startup error names it. */
+/** The settings a tool may need: the config key that turns it on, and the setting as the startup error names it. */
+const SETTING_SEND = { key: 'allowSend', label: 'ALLOW_SEND=true' };
+const SETTING_ATTACHMENTS = { key: 'attachmentDir', label: 'ATTACHMENT_DIR' };
+
+/**
+ * The tools that exist only with a setting on, and which setting. A new gated tool must be added here too (the test
+ * "IMAP_TOOLS agrees with the other settings on which tools exist" fails otherwise).
+ */
 const TOOL_NEEDS = {
-  send_email: 'ALLOW_SEND=true',
-  send_draft: 'ALLOW_SEND=true',
-  list_attachments: 'ATTACHMENT_DIR',
-  download_attachment: 'ATTACHMENT_DIR',
+  send_email: SETTING_SEND,
+  send_draft: SETTING_SEND,
+  list_attachments: SETTING_ATTACHMENTS,
+  download_attachment: SETTING_ATTACHMENTS,
 };
 
 /** Whether the settings other than IMAP_TOOLS allow the tool (ALLOW_SEND, ATTACHMENT_DIR). */
 function toolAllowed(config, name) {
-  if (TOOL_NEEDS[name] === 'ALLOW_SEND=true') return Boolean(config.allowSend);
-  if (TOOL_NEEDS[name] === 'ATTACHMENT_DIR') return Boolean(config.attachmentDir);
-  return true;
+  return !Object.hasOwn(TOOL_NEEDS, name) || Boolean(config[TOOL_NEEDS[name].key]);
 }
 
 /**
@@ -250,11 +255,11 @@ export function toolSelection(config) {
     if (Object.hasOwn(TOOL_GROUPS, key)) {
       for (const name of TOOL_GROUPS[key]) requested.add(name);
       if (TOOL_GROUPS[key].every((name) => !toolAllowed(config, name))) {
-        notes.add(`${key} adds no tool without ${TOOL_NEEDS[TOOL_GROUPS[key][0]]}`);
+        notes.add(`${key} adds no tool without ${TOOL_NEEDS[TOOL_GROUPS[key][0]].label}`);
       }
     } else if (all.includes(key)) {
       requested.add(key);
-      if (!toolAllowed(config, key)) problems.push(`IMAP_TOOLS: ${key} needs ${TOOL_NEEDS[key]}`);
+      if (!toolAllowed(config, key)) problems.push(`IMAP_TOOLS: ${key} needs ${TOOL_NEEDS[key].label}`);
     } else {
       unknown.push(JSON.stringify(entry));
     }

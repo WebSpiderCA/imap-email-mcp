@@ -6703,6 +6703,25 @@ describe('IMAP_TOOLS: which tools are exposed (B16, D26)', () => {
     assert.deepEqual([...grouped].sort(), [...all].sort());
   });
 
+  it('IMAP_TOOLS agrees with the other settings on which tools exist', () => {
+    const r = attachmentRoot();
+    roots.push(r);
+    const grouped = Object.values(TOOL_GROUPS).flat();
+    for (const send of [false, true]) {
+      for (const attach of [false, true]) {
+        const env = { ...(send ? { ALLOW_SEND: 'true' } : {}), ...(attach ? { ATTACHMENT_DIR: r.dir } : {}) };
+        const label = JSON.stringify(env);
+        const unset = names(env);
+        // Every group: exactly what unset exposes, so no tool gated by a setting is missing from TOOL_NEEDS.
+        assert.deepEqual(names({ ...env, IMAP_TOOLS: Object.keys(TOOL_GROUPS).join(',') }), unset, label);
+        // Every tool named one by one: a startup error for exactly the tools the other settings leave out.
+        const named = problems({ ...env, IMAP_TOOLS: grouped.join(',') });
+        const needs = named.map((p) => p.match(/^IMAP_TOOLS: (\w+) needs /)?.[1]).filter(Boolean);
+        assert.deepEqual(needs.sort(), grouped.filter((n) => !unset.includes(n)).sort(), label);
+      }
+    }
+  });
+
   /** index.js run with `extra`; resolves with its exit code and stderr once it has started (stdin then closed) or stopped. */
   async function startIndex(extra) {
     const env = { ...process.env, IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD: 'p', ...extra };

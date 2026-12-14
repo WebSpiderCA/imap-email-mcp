@@ -172,7 +172,7 @@ Your MCP client sends every tool's name, description and arguments to the model 
 
 Measured on 2026-12-13 as the characters of the `tools/list` result: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 32,500; the default (12 tools) about 20,900; `IMAP_TOOLS=read` about 9,000. A token is roughly three to four characters.
 
-Groups and names mix (`IMAP_TOOLS=read,create_draft`). A group whose setting is off adds nothing (`send` without `ALLOW_SEND`; the startup message says so), and `ALLOW_PERMANENT_DELETE` still adds `permanent` to `delete_email` when `organise` or `delete_email` is listed. A tool you leave out is not only missing from the list: a call to it fails with `Unknown tool`. With `IMAP_TOOLS` set, the startup message ends with `tools: <n> of <m>`.
+Groups and names mix (`IMAP_TOOLS=read,create_draft`). A group whose setting is off adds nothing (`send` without `ALLOW_SEND`; the startup message says so), and `ALLOW_PERMANENT_DELETE` still adds `permanent` to `delete_email` when `organise` or `delete_email` is listed. A tool you leave out is not only missing from the list: a call to it fails with `Unknown tool`. With `IMAP_TOOLS` set, the startup message adds `tools: <n> of <m>`, then any group that added none in brackets.
 
 ### Keeping your password out of the config
 

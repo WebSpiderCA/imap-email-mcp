@@ -95,3 +95,17 @@ README Configuration row and a short "Fewer tools, fewer tokens" note under Conf
 `.env.example`.
 
 ## Review
+
+### B16 review (PR #22), step 1
+
+omp review of f240379: 2026-12-13 20:14:46 to 20:21:38 (6 min 52 s), 54,380 input / 55,659 output / 2,378,240
+cache-read tokens, $0.0287. Verdict: no blocking defect in the production code; one minor finding, two nits.
+
+| Finding | Outcome |
+|---|---|
+| 1. Minor: `test/credentials.test.js:379` and `:396` spawn `index.js` with the inherited env and don't clear `IMAP_TOOLS`, so an invalid ambient value (`IMAP_TOOLS=send_email`) fails both tests | Fixed: `IMAP_TOOLS` added to both delete lists. Proof: with `IMAP_TOOLS=send_email` both tests fail on the old file and pass now |
+| 2. Nit: `README.md:175` says the startup message "ends with" `tools: <n> of <m>`, but the groups that added none follow it in brackets | Fixed: "adds `tools: <n> of <m>`, then any group that added none in brackets" |
+| 3. Nit: `toolAllowed` decided by comparing `TOOL_NEEDS`'s message strings, so a future gated tool missing from `TOOL_NEEDS` (or with a new string) would be treated as allowed | Fixed: `TOOL_NEEDS` maps each gated tool to its setting (`{ key, label }`); `toolAllowed` reads `config[key]` (own keys only); the messages use `label`. New test "IMAP_TOOLS agrees with the other settings on which tools exist": for each ALLOW_SEND × ATTACHMENT_DIR combination, every group exposes exactly what unset does, and every tool named one by one is a startup error for exactly the tools the settings leave out. It passes on f240379 too (a drift guard, like the group-coverage test); with `send_draft` removed from `TOOL_NEEDS` it fails |
+
+Gate after the fixes: `npm test` 446 tests, 444 pass, 0 fail, 2 skipped (POSIX-only, Windows); `npm audit --omit=dev`
+0 vulnerabilities; `node --check` server.js, test/server.test.js, test/credentials.test.js ok.
