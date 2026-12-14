@@ -110,6 +110,7 @@ Add to your config file:
 
 - **Read emails** - List and read emails from any folder, without marking them read
 - **Search** - Search by subject, sender, recipient, body, date and unread status
+- **Threads** - Read a whole conversation in one call (`get_thread`): Gmail's thread ID, or the message's folder and Sent linked by Message-ID, In-Reply-To, References and forwards
 - **Compose** - Create and update drafts, including threaded replies (reply-all, with the original quoted), signed from a signature file you edit
 - **Organize** - Move emails between folders, mark read/unread and flagged
 - **Delete** - Move one or many to Trash (permanent deletion only when enabled, one message at a time)
@@ -225,6 +226,7 @@ Bridge's certificate is self-signed. Trusting it with `NODE_EXTRA_CA_CERTS` (set
 | `list_emails` | Most recently received emails in a folder; `unseen_only`, `since_date` and `before_date` combine. Each has `seen`, `flagged`, `has_attachments` and a `preview` (up to 160 characters of its text; `previews: false` leaves it out) |
 | `get_email` | Read one email (text, optional HTML, attachments with an `index` and the `content_type` the message declares, embedded images marked `embedded: true`); long bodies are read in windows (`max_chars`, `offset`, and `html_offset` for the HTML); an email over 50 MiB is refused (its attachments can still be saved with `download_attachment`); does not mark it read |
 | `search_emails` | Search by subject, from, to, body, `text` (anywhere), dates, unread, `flagged`, `has_attachment`; `all_folders: true` searches every folder except Trash and Junk (`folders_by_uid` names any folder taken newest by UID rather than by date, see Listing and search). Results as in `list_emails` |
+| `get_thread` | The conversation a message is in, oldest first, at most 50 (the 50 newest with `truncated: true` and `total`), each as in `list_emails` with its `folder`, `message_id` and `in_reply_to`. On Gmail (`X-GM-EXT-1`) one search by its thread ID in All Mail (UIDs and `folder` are All Mail's); elsewhere only the message's folder and Sent are searched, by Message-ID, In-Reply-To, References and `X-Forwarded-Message-Id` (forwards), following new links for up to 5 rounds (`links_not_followed: true` when some were left). A message in both folders is listed once; `folders_failed` names a folder that could not be searched; does not mark anything read |
 | `list_drafts` | List drafts, with the same fields as `list_emails` |
 | `get_draft` | Read one draft, with its HTML; attachments as in `get_email` |
 | `create_draft` | New draft; `reply_to_uid` makes it a threaded reply that quotes the original's text (`quote_original: false` to leave it out); `reply_all: true` also addresses the original's To and Cc, leaving out your own addresses; signed from `SIGNATURE_FILE` when set (`signature: false` to leave it out); `attachments` attaches files from `outbox/` by name (only with `ATTACHMENT_DIR`); `forward_uid` forwards a message instead, with its attachments (`include_attachments: false` to leave them out; see Forwarding) |
