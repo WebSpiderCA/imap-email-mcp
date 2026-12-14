@@ -52,7 +52,8 @@ Decisions the spec left open (none changes the goal):
    folder key" is a `__proto__` key whose entry is malformed (validation reaches it; nothing reaches
    `Object.prototype`); a `__proto__` folder with a valid entry is only a key and is kept (its own test).
 8. A `state.json` that exists but can't be opened, or isn't a regular file, fails the call instead of counting as
-   corrupt (it is not renamed).
+   corrupt (it is not renamed). A path through something that isn't a folder (`ENOTDIR` on POSIX, `ENOENT` on Windows)
+   is missing state, as a missing file is; a mark then fails to make the folder (found by CI on Linux).
 9. A mark is refused like the caps when the file would pass 1 MiB, and for a 21st account. A refused or failed mark
    fails the call after the listing; the listing is not returned.
 10. `server` is SHA-256 over the JSON array `[host in lower case, port, user]`.
