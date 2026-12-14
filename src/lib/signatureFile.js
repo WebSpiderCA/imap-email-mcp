@@ -49,6 +49,10 @@ export function readSignature(config, { showPath = false } = {}) {
     if (config.attachmentDir && signatureInAttachmentDir(file, config.attachmentDir)) {
       throw new Error(`${name} is inside ATTACHMENT_DIR; keep the signature outside the attachment folder`);
     }
+    // With several accounts, no other account's ATTACHMENT_DIR either (B21): the server-wide list of every one's.
+    if ((config.otherAttachmentDirs || []).some((dir) => signatureInAttachmentDir(file, dir))) {
+      throw new Error(`${name} is inside another account's attachment folder; keep the signature outside every attachment folder`);
+    }
   } catch (err) {
     if (err.code === 'ENOENT') throw new Error(`${name} does not exist`);
     if (err.code) throw new Error(`${name} can't be read (${err.code})`);

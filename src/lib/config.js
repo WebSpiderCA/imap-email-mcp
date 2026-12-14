@@ -2,9 +2,15 @@
  * IMAP Email MCP Server: the environment read into a config (loadConfig), IMAP_TOOLS's groups (toolSelection), the
  * startup checks (validateConfig) and the attachment folders made at startup (prepareAttachments).
  *
+ * Several accounts (B21): with only the single-account variables, the config is today's, one account named `default`.
+ * With an accounts file or numbered variables (accounts.js finds them), it is `{ accounts: [...], ...server-wide }`:
+ * each account a config of today's shape (its own settings and the server-wide ones), which is all a handler is
+ * given, so no handler can read another account's settings or password.
+ *
  * @license MIT
  */
 
+import { accountProblem, crossAccountProblems, findAccounts } from './accounts.js';
 import { attachmentFolders, checkAttachmentDir } from './attachments.js';
 import { readSignature } from './signatureFile.js';
 import { MAX_CHARS_CEILING, MIN_CHARS } from './validation.js';
@@ -59,7 +65,71 @@ function envName(env, name) {
   return String(raw).trim();
 }
 
+/** The account the single-account variables make (B21, D34 2). */
+export const DEFAULT_ACCOUNT = 'default';
+
+/**
+ * The config: the single account's, as it always was, or with an accounts file or numbered variables `{ way,
+ * accounts, invalid, ...server-wide }`. Each account is read by loadOne from its own settings (under their
+ * single-account names, so every default and check is the same), then given the server-wide settings; nothing is
+ * inherited from another account or from the single-account variables (set together, they are an error).
+ */
 export function loadConfig(env = process.env) {
+  // IMAP_ACCOUNTS_FILE: the accounts file's absolute path (accounts.js reads it).
+  const found = findAccounts(env, env.IMAP_ACCOUNTS_FILE);
+  if (found.way === 'single') return loadOne(env);
+  // The server-wide settings, read from the environment once (loadOne reads only those, as it is given only those).
+  const server = loadOne(Object.fromEntries(SERVER_WIDE.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])));
+  const shared = { maxBodyChars: server.maxBodyChars, maxAttachmentBytes: server.maxAttachmentBytes, tools: server.tools };
+  const accounts = found.accounts.map(({ name, label, prefix, env: settings }) => ({
+    ...loadOne(settings),
+    ...shared,
+    name,
+    label,
+    prefix,
+  }));
+  // Each account's SIGNATURE_FILE is checked against every other account's ATTACHMENT_DIR at every compose, as against
+  // its own (readSignature): a list of paths, nothing else of the other accounts.
+  for (const account of accounts) {
+    account.otherAttachmentDirs = accounts.filter((a) => a !== account && a.attachmentDir).map((a) => a.attachmentDir);
+  }
+  return { way: found.way, invalid: [...found.problems, ...server.invalid], accounts, ...shared };
+}
+
+/** The server-wide settings' variables (accounts.js's SERVER_WIDE_SETTINGS but the file's own path). */
+const SERVER_WIDE = ['MAX_BODY_CHARS', 'MAX_ATTACHMENT_BYTES', 'IMAP_TOOLS'];
+
+/** The config's accounts: each one's config (the single account's config is itself). */
+export const accountsOf = (config) => config.accounts ?? [config];
+
+/** An account's name: the single account is `default`. */
+export const accountName = (account) => account.name ?? DEFAULT_ACCOUNT;
+
+/**
+ * What the tool list is built from (B21, D41): with several accounts, a tool is listed when at least one account
+ * allows it, so the switches are "any account's". Only the switches and the server-wide settings; `attachmentDir` is
+ * true, not a path, so this is never a config a handler could use. The single account's config is itself.
+ */
+export function toolView(config) {
+  if (!config.accounts) return config;
+  const { accounts } = config;
+  const withDir = accounts.filter((a) => a.attachmentDir);
+  const limits = [...new Set(withDir.map((a) => a.maxReceivedBytes))];
+  return {
+    tools: config.tools,
+    maxBodyChars: config.maxBodyChars,
+    maxAttachmentBytes: config.maxAttachmentBytes,
+    allowSend: accounts.some((a) => a.allowSend),
+    allowPermanentDelete: accounts.some((a) => a.allowPermanentDelete),
+    attachmentDir: withDir.length > 0,
+    maxReceivedBytes: limits.length === 1 ? limits[0] : Math.min(...limits),
+    // download_attachment's description, when the accounts' MAX_RECEIVED_BYTES differ.
+    receivedLimit:
+      limits.length > 1 ? `each account's MAX_RECEIVED_BYTES (${withDir.map((a) => `${a.name}: ${a.maxReceivedBytes}`).join(', ')} bytes)` : undefined,
+  };
+}
+
+function loadOne(env) {
   const invalid = [];
   const imapUser = env.IMAP_USER;
   // A password is used as written, but one that is blank (only white space) is unset, as a blank credential name is.
@@ -181,8 +251,10 @@ function toolAllowed(config, name) {
  * expanded), so a call to one it doesn't name is refused as unknown; `problems` the startup errors (an unknown name,
  * a tool named one by one whose setting is off, a list that leaves no tool); `notes` the groups that add no tool.
  */
-export function toolSelection(config) {
-  if (!config.tools) return null;
+export function toolSelection(server) {
+  if (!server.tools) return null;
+  // With several accounts, a tool is allowed when any account allows it (B21, D41).
+  const config = toolView(server);
   const all = Object.values(TOOL_GROUPS).flat();
   const requested = new Set();
   const unknown = [];
@@ -215,50 +287,79 @@ export function toolSelection(config) {
   return { names, requested, problems, notes: [...notes] };
 }
 
+/**
+ * The startup problems, each a line for the operator; none means the server may start. With several accounts: every
+ * account's (each named), the checks between them, then the server-wide ones; nothing has been read or made yet.
+ */
 export function validateConfig(config) {
-  const missing = [];
-  if (!config.imap.host) missing.push('IMAP_HOST');
-  if (!config.imap.user) missing.push('IMAP_USER');
-  if (!config.imap.pass && !config.imap.passCredential) missing.push('IMAP_PASSWORD (or IMAP_PASSWORD_CREDENTIAL)');
-  const problems = missing.length ? [`Missing required environment variables: ${missing.join(', ')}`] : [];
-  for (const kind of config.passwordConflicts || []) {
-    problems.push(`${kind}_PASSWORD and ${kind}_PASSWORD_CREDENTIAL are both set: set only one`);
+  if (!config.accounts) return configProblems(config);
+  const problems = [...config.invalid];
+  for (const account of config.accounts) {
+    problems.push(...configProblems(account, { server: false }).map((p) => accountProblem(account, p)));
   }
-  for (const [variable, name] of [
-    ['IMAP_PASSWORD_CREDENTIAL', config.imap.passCredential],
-    ['SMTP_PASSWORD_CREDENTIAL', config.smtp.passCredential],
-  ]) {
-    if (name && (name.startsWith('-') || name.includes('\0'))) {
-      problems.push(`${variable} must not start with "-" or contain a NUL character`);
+  problems.push(...crossAccountProblems(config.accounts));
+  problems.push(...configProblems(config, { account: false }));
+  return problems;
+}
+
+/**
+ * One config's problems, in the order they have always been listed: `account` the per-account checks, `server` the
+ * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES). The single account's config has both.
+ */
+function configProblems(config, { account = true, server = true } = {}) {
+  const problems = [];
+  if (account) {
+    const missing = [];
+    if (!config.imap.host) missing.push('IMAP_HOST');
+    if (!config.imap.user) missing.push('IMAP_USER');
+    if (!config.imap.pass && !config.imap.passCredential) missing.push('IMAP_PASSWORD (or IMAP_PASSWORD_CREDENTIAL)');
+    // An accounts file's settings are keys, not variables.
+    const what = config.label && !config.prefix ? 'settings' : 'environment variables';
+    if (missing.length) problems.push(`Missing required ${what}: ${missing.join(', ')}`);
+    for (const kind of config.passwordConflicts || []) {
+      problems.push(`${kind}_PASSWORD and ${kind}_PASSWORD_CREDENTIAL are both set: set only one`);
+    }
+    for (const [variable, name] of [
+      ['IMAP_PASSWORD_CREDENTIAL', config.imap.passCredential],
+      ['SMTP_PASSWORD_CREDENTIAL', config.smtp.passCredential],
+    ]) {
+      if (name && (name.startsWith('-') || name.includes('\0'))) {
+        problems.push(`${variable} must not start with "-" or contain a NUL character`);
+      }
     }
   }
-  problems.push(...(config.invalid || []));
-  problems.push(...(toolSelection(config)?.problems || []));
-  if (config.maxBodyChars < MIN_CHARS || config.maxBodyChars > MAX_CHARS_CEILING) {
-    problems.push(`MAX_BODY_CHARS must be from ${MIN_CHARS} to ${MAX_CHARS_CEILING} (got ${config.maxBodyChars})`);
-  }
-  if (!['auto', 'true', 'false'].includes(config.saveSent)) {
-    problems.push(`SMTP_SAVE_SENT must be auto, true or false (got "${config.saveSent}")`);
-  }
-  if (config.allowSend && !config.smtp.sharesImapPassword && !config.smtp.hasOwnPassword) {
-    // The IMAP password is never sent to another host (2.1.1, CR10).
-    problems.push(
-      `SMTP_HOST "${config.smtp.host}" is not IMAP_HOST, so the IMAP password is not sent to it: set SMTP_PASSWORD or ` +
-        'SMTP_PASSWORD_CREDENTIAL (it may name the same credential as IMAP_PASSWORD_CREDENTIAL), or leave SMTP_HOST unset ' +
-        'to send through IMAP_HOST'
-    );
-  }
-  if (config.signatureFile) {
-    try {
-      readSignature(config, { showPath: true });
-    } catch (err) {
-      problems.push(err.message);
+  // The server-wide part of a config with several accounts has its own invalid list (validateConfig adds it).
+  if (account) problems.push(...(config.invalid || []));
+  if (server) {
+    problems.push(...(toolSelection(config)?.problems || []));
+    if (config.maxBodyChars < MIN_CHARS || config.maxBodyChars > MAX_CHARS_CEILING) {
+      problems.push(`MAX_BODY_CHARS must be from ${MIN_CHARS} to ${MAX_CHARS_CEILING} (got ${config.maxBodyChars})`);
     }
   }
-  if (config.maxAttachmentBytes > MAX_ATTACHMENT_CEILING) {
+  if (account) {
+    if (!['auto', 'true', 'false'].includes(config.saveSent)) {
+      problems.push(`SMTP_SAVE_SENT must be auto, true or false (got "${config.saveSent}")`);
+    }
+    if (config.allowSend && !config.smtp.sharesImapPassword && !config.smtp.hasOwnPassword) {
+      // The IMAP password is never sent to another host (2.1.1, CR10).
+      problems.push(
+        `SMTP_HOST "${config.smtp.host}" is not IMAP_HOST, so the IMAP password is not sent to it: set SMTP_PASSWORD or ` +
+          'SMTP_PASSWORD_CREDENTIAL (it may name the same credential as IMAP_PASSWORD_CREDENTIAL), or leave SMTP_HOST unset ' +
+          'to send through IMAP_HOST'
+      );
+    }
+    if (config.signatureFile) {
+      try {
+        readSignature(config, { showPath: true });
+      } catch (err) {
+        problems.push(err.message);
+      }
+    }
+  }
+  if (server && config.maxAttachmentBytes > MAX_ATTACHMENT_CEILING) {
     problems.push(`MAX_ATTACHMENT_BYTES must be at most ${MAX_ATTACHMENT_CEILING} (100 MiB) (got ${config.maxAttachmentBytes})`);
   }
-  if (config.attachmentDir) {
+  if (account && config.attachmentDir) {
     // Only checked (ATTACHMENT_DIR, and outbox/ and received/ where they exist): nothing is created in it here, since
     // the passwords are read after this and may still stop the server (B12, CO12). prepareAttachments creates them.
     try {
@@ -277,6 +378,7 @@ export function validateConfig(config) {
  * ATTACHMENT_DIR, nothing. A server made without it (the tests) finds them on the first tool call that needs them.
  */
 export function prepareAttachments(config) {
+  if (config.accounts) return config.accounts.flatMap((account) => prepareAttachments(account).map((p) => accountProblem(account, p)));
   if (!config.attachmentDir) return [];
   try {
     attachmentFolders(config);

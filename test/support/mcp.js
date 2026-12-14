@@ -87,10 +87,14 @@ export const SERVER_SETTINGS = [
   'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_TLS_REJECT_UNAUTHORIZED', 'SMTP_REQUIRE_TLS', 'EMAIL_FROM',
   'ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'SMTP_SAVE_SENT', 'IMAP_DRAFTS_FOLDER', 'IMAP_SENT_FOLDER', 'IMAP_TRASH_FOLDER',
   'MAX_BODY_CHARS', 'SIGNATURE_FILE', 'ATTACHMENT_DIR', 'MAX_ATTACHMENT_BYTES', 'MAX_RECEIVED_BYTES', 'IMAP_TOOLS',
+  'IMAP_ACCOUNTS_FILE',
 ];
 
-/** process.env without SERVER_SETTINGS, then `settings`: the environment index.js is started with. */
-export const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k))), ...settings });
+/**
+ * process.env without SERVER_SETTINGS or a numbered account variable (IMAP_<n>_..., B21), then `settings`: the
+ * environment index.js is started with.
+ */
+export const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k) && !/^IMAP_\d+_/i.test(k))), ...settings });
 
 export function envFor(imapPort, extra = {}) {
   return {

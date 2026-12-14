@@ -48,7 +48,7 @@ export function attachmentTools(config) {
         'Returns one entry per attachment: index, filename (as the sender named it), and saved_as ("received/<name>", ' +
         'the name actually written) with size in bytes, or refused (over the size limit, ' +
         `${config.maxAttachmentBytes} bytes) or failed with the reason; the others are still saved. Also refused when it would ` +
-        `take received/ over ${config.maxReceivedBytes} bytes (MAX_RECEIVED_BYTES) or ${MAX_RECEIVED_FILES} files, or this call over ` +
+        `take received/ over ${config.receivedLimit ?? `${config.maxReceivedBytes} bytes (MAX_RECEIVED_BYTES)`} or ${MAX_RECEIVED_FILES} files, or this call over ` +
         `${config.downloadCallBytes ?? MAX_DOWNLOAD_CALL_BYTES} bytes saved. At most ${MAX_SAVES} ` +
         'attachments are tried per call (saved, refused or failed); the rest are listed as not attempted. Does not mark the email as read. ' +
         'A saved file is marked as downloaded from the internet where the system has such a mark (Windows ' +

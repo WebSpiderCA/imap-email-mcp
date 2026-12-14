@@ -49,8 +49,9 @@ const SENT_DRAFT_MESSAGES = {
 
 /**
  * The drafts a send_draft call in this process is sending now, so a concurrent call can't send one twice. The key is
- * the account and the UID, not the folder: the Drafts folder is one per account (it is found before the claim can
- * name it). It covers send_draft against send_draft only: send_email sends new text, never a stored draft, and
+ * the mailbox (IMAP host, port and user) and the UID, not the folder: the Drafts folder is one per mailbox (it is
+ * found only after the claim, so the claim can't name it). With several accounts (B21) the key is the mailbox, not
+ * the account's name, so two accounts configured for one mailbox share it and can't send one draft twice. It covers send_draft against send_draft only: send_email sends new text, never a stored draft, and
  * another process (a second server on the same account) isn't seen; the \Deleted check covers a draft it sent.
  */
 const draftsInFlight = new Set();

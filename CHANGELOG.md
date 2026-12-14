@@ -16,6 +16,14 @@ tag up to `v2.1.1` still has them there.
 
 Also:
 
+- **Several accounts in one server** (see [Several accounts](README.md#several-accounts)): an accounts file
+  (`IMAP_ACCOUNTS_FILE`, JSON, no passwords in it) or numbered variables (`IMAP_1_NAME`, `IMAP_1_HOST`, …, for 1 to 20),
+  each account with its own host, user, stored password, SMTP server and its own `ALLOW_SEND`,
+  `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR` and `SIGNATURE_FILE`, off unless it sets them. More than one way set
+  stops the server. With several accounts every tool takes `account` (required) and every successful result carries it; a tool
+  is listed when any account allows it and refused for an account that doesn't. The single-account variables work
+  as before, as one account named `default`, with no `account` argument needed and the same results and startup
+  message.
 - **`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first** (among the copies read), as
   `get_thread` does since 2.2.0, so a later message reusing the ID of one you sent no longer stands in for yours; a
   copy that differs in From, Subject or Date is listed as well, each listed copy carrying `duplicate_message_id: true`

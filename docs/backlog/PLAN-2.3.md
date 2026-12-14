@@ -21,7 +21,7 @@ the tag `v2.3.0` and the email.
 | **B18** | Dependencies to their latest within the major version, Actions pins (D39); the Linux CI speed experiment (D40) | S | [B18](specs/B18-deps-ci-speed.md) | PR #27 |
 | **B19** | The `src/` layout: `src/index.js`, `src/lib/*.js` by responsibility, `scripts/`, tests split the same way; no behaviour change (D27) | L | [B19](specs/B19-src-layout.md) | PR #28 |
 | **B20** | `search_emails` `all_folders`: the first-arriving copy of a Message-ID is listed, as `get_thread` does since 2.2 (the 2.2 audit's SE1, deferred) | S | [B20](specs/B20-all-folders-first-copy.md) | PR #29 |
-| **B21** | Several accounts: an accounts file or numbered variables, the single-account settings as account `default`, per-account safety settings, an `account` argument on every tool (D34) | L | B21 | To do |
+| **B21** | Several accounts: an accounts file or numbered variables, the single-account settings as account `default`, per-account safety settings, an `account` argument on every tool (D34) | L | [B21](specs/B21-accounts.md) | PR #30 |
 | **B22** | Read tools across accounts: `account: "all"` or a list; results grouped by account, a failed account listed as failed (D34 4) | M | B22 | To do |
 | **B23** | New mail since the last check: a stored UIDVALIDITY and last UID per account and folder (D33) | M | B23 | To do |
 | **B24** | A per-account ignore list of automated senders, hidden unless asked; a compact one-line-per-message list format (D33) | M | B24 | To do |
