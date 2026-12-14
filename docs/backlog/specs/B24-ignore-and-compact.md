@@ -199,3 +199,17 @@ and 6,417,024 cache-read tokens, $0.0463. Verdict: no blocking issues.
 | F5 (observation): a `new_only` first check counts the folder's hidden mail, not only among the newest `limit` | By design (as `total_matches` on a first check); now said in the README's "With `new_only`" paragraph and pinned by F4's test (4 hidden while 3 are listed) |
 
 Against f559975's `compact.js`, the F1 test fails; the F4/F5 tests are coverage of code that was already right.
+
+### B24 review (PR #33), step 3: fix check 1 (ff38347)
+
+omp: 2026-12-14 08:30:11 to 08:34:24 (4 min), 40,079 input, 29,602 output (24,861 reasoning) and 1,295,360
+cache-read tokens, $0.0164. F1 to F5 fixed (F1's test confirmed to fail on f559975's `compact.js`); no new bug in
+ff38347. Confirmed: no defect and no failing gate left.
+
+| Finding | Outcome |
+|---|---|
+| N1 (Nit): the README's first-check sentence says "the whole folder's hidden mail", though with `unseen_only`/`since_date`/`before_date` the count follows those filters, as `total_matches` does | Nit: recorded below |
+
+#### Leftover nits (fix check 1)
+
+- `README.md:382-383`: "A first check counts the whole folder's hidden mail" leaves out that `unseen_only`, `since_date` and `before_date` still apply (as for `total_matches`); say "the folder's hidden matches".
