@@ -183,3 +183,17 @@ connection, password or folders); 7 findings.
 The new assertions fail on 9b61b32's code (5 failing tests there: the four checks above, the attachments one in both
 end-to-end configurations) and pass with the fixes. Gate: npm test 550 pass, 0 fail, 2 skipped (platform-only);
 npm audit --omit=dev 0 vulnerabilities; node --check on every changed .js.
+
+### B21 review (PR #30), step 3: fix check 1
+
+omp fix check of af8e190, 2026-12-14 06:08:33-06:16:03 (7.5 min): input 72,551 tokens, output 59,990, cache read
+3,119,488, reasoning 51,372; cost $0.0339. Verdict: findings 1, 2, 4 and 6 fixed, 5 fixed for the case reported,
+3 by design and 7 dismissed as recorded; no new functional or isolation bug. CONFIRMED: no defect, no failing gate.
+
+#### Leftover nits (fix check 1)
+
+- src/lib/tools/send.js:51-56: the comment says the Drafts folder is one per mailbox; two accounts on one mailbox with different IMAP_DRAFTS_FOLDER can have two drafts with one UID, and the shared key then refuses the other's (a false refusal, never a double send) (N1).
+- src/lib/accounts.js:322-324: a negative non-safe number (-1e21, -1.5) is reported as "a whole number of at most ..." rather than "a positive whole number" (N2).
+- src/lib/accounts.js:343-346: a value interpolated with plain quotes that holds a `"` (or ends in a backslash) isn't matched whole, so a setting name in it can still be renamed (finding 4's residual; cosmetic).
+- src/lib/accounts.js:322-324: a safe integer such as 1e15 still passes as a port or timeout and fails only at connection, as the variables' check does (finding 5's residual).
+- Finding 7 (named pipe) stays dismissed; omp notes the claim wasn't verified on a busy pipe.
