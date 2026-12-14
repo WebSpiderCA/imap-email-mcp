@@ -28,7 +28,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { ATTACHMENTS_DISABLED } from './attachments.js';
-import { toolSelection } from './config.js';
+import { accountName, accountsOf, toolSelection, toolView } from './config.js';
 import { VERSION } from './constants.js';
 import { attachmentHandlers, attachmentTools } from './tools/attachments.js';
 import { draftHandlers, draftTools } from './tools/drafts.js';
@@ -36,13 +36,103 @@ import { organiseHandlers, organiseTools } from './tools/organise.js';
 import { readHandlers, readTools } from './tools/read.js';
 import { SEND_DISABLED, sendHandlers, sendTools } from './tools/send.js';
 
+/**
+ * The tool list. With several accounts (B21, D41) a tool is listed when at least one account allows it (toolView),
+ * and every tool takes `account`, required, one of the names. With one account the list is exactly the single
+ * account's (no `account` in it: the argument is still accepted, but only the account's own name).
+ */
 export function toolDefinitions(config) {
-  const tools = [...readTools(config), ...draftTools(config), ...organiseTools(config)];
-  if (config.attachmentDir) tools.push(...attachmentTools(config));
-  if (config.allowSend) tools.push(...sendTools(config));
+  const view = toolView(config);
+  const tools = [...readTools(view), ...draftTools(view), ...organiseTools(view)];
+  if (view.attachmentDir) tools.push(...attachmentTools(view));
+  if (view.allowSend) tools.push(...sendTools(view));
   // IMAP_TOOLS only narrows (B16, D26): the tools above are already those the other settings allow.
   const selection = toolSelection(config);
-  return selection ? tools.filter((t) => selection.names.has(t.name)) : tools;
+  const listed = selection ? tools.filter((t) => selection.names.has(t.name)) : tools;
+  const accounts = accountsOf(config);
+  if (accounts.length < 2) return listed;
+  const prop = accountProp(accounts);
+  return listed.map((t) => ({
+    ...t,
+    inputSchema: { ...t.inputSchema, properties: { account: prop, ...t.inputSchema.properties }, required: ['account', ...(t.inputSchema.required || [])] },
+  }));
+}
+
+/** The `account` parameter with several accounts: its names, and which allow sending, permanent delete and attachments. */
+function accountProp(accounts) {
+  const names = accounts.map(accountName);
+  const which = (key) => accounts.filter((a) => a[key]).map(accountName).join(', ') || 'none';
+  return {
+    type: 'string',
+    enum: names,
+    description:
+      `The account (mailbox) to use: ${names.join(', ')}. Required: this server has several accounts, and a call acts on ` +
+      `the one named only. Sending (ALLOW_SEND): ${which('allowSend')}. Permanent delete (ALLOW_PERMANENT_DELETE): ` +
+      `${which('allowPermanentDelete')}. Attachments (ATTACHMENT_DIR): ${which('attachmentDir')}. A call that needs one ` +
+      "of these for an account without it is refused, nothing done. Every result has account, the account's name " +
+      "(list_folders' list is in folders).",
+  };
+}
+
+/** The tools each per-account switch gates, for the refusal with several accounts (the single account's tools aren't listed without it). */
+const SEND_TOOLS = ['send_email', 'send_draft'];
+const ATTACHMENT_TOOLS = ['list_attachments', 'download_attachment'];
+const ATTACHING_TOOLS = ['create_draft', 'update_draft', 'send_email'];
+
+/**
+ * With several accounts: why this call is refused for this account, before anything is done (B21, D41), or null. A
+ * tool is listed when any account allows it, so the account's own switch is checked here; the handler checks it again.
+ */
+function accountRefusal(name, account, args, accounts) {
+  const others = (key) => accounts.filter((a) => a[key]).map(accountName).join(', ') || 'none';
+  const who = `account "${accountName(account)}"`;
+  if (SEND_TOOLS.includes(name) && !account.allowSend) {
+    return `Sending is not allowed for ${who} (its ALLOW_SEND is off); accounts that can send: ${others('allowSend')}. Nothing was sent.`;
+  }
+  if (name === 'delete_email' && args.permanent === true && !account.allowPermanentDelete) {
+    return (
+      `Permanent deletion is not allowed for ${who} (its ALLOW_PERMANENT_DELETE is off); accounts that allow it: ` +
+      `${others('allowPermanentDelete')}. Nothing was deleted.`
+    );
+  }
+  const attaching = ATTACHING_TOOLS.includes(name) && args.attachments !== undefined && args.attachments !== null;
+  if ((ATTACHMENT_TOOLS.includes(name) || attaching) && !account.attachmentDir) {
+    return `Attachments are not set up for ${who} (it has no ATTACHMENT_DIR); accounts with attachments: ${others('attachmentDir')}. Nothing was done.`;
+  }
+  return null;
+}
+
+/** An `account` value for a message: a string JSON-quoted and cut at 40 characters, anything else by its kind. */
+const shownAccount = (v) =>
+  typeof v === 'string' ? JSON.stringify(v.length > 40 ? `${v.slice(0, 40)}...` : v) : `of type ${v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v}`;
+
+/**
+ * The account a call names, and its arguments without `account`; or the refusal. With one account `account` may be
+ * left out (the call is exactly today's); with several it is required. Only a name in the config is ever used, so
+ * no argument can reach another account's settings, connection or password.
+ */
+function chooseAccount(accounts, args) {
+  const names = accounts.map(accountName);
+  const given = Object.hasOwn(args, 'account') && args.account !== undefined && args.account !== null;
+  if (!Object.hasOwn(args, 'account')) {
+    if (accounts.length > 1) return { error: `account is required: this server has several accounts (${names.join(', ')})` };
+    return { account: accounts[0], args };
+  }
+  const { account: value, ...rest } = args;
+  if (!given) {
+    if (accounts.length > 1) return { error: `account is required: this server has several accounts (${names.join(', ')})` };
+    return { account: accounts[0], args: rest };
+  }
+  const i = typeof value === 'string' ? names.indexOf(value) : -1;
+  if (i < 0) return { error: `Unknown account ${shownAccount(value)}: the accounts are ${names.join(', ')}` };
+  return { account: accounts[i], args: rest };
+}
+
+/** A result with several accounts: `account` first; a list (list_folders') goes in `folders`, anything else not an object in `result`. */
+function withAccount(name, data) {
+  if (Array.isArray(data)) return { account: name, folders: data };
+  if (data === null || typeof data !== 'object') return { account: name, result: data };
+  return { account: name, ...data };
 }
 
 function ok(data) {
@@ -63,6 +153,9 @@ export const handlers = {
 
 export function createServer(config) {
   const server = new Server({ name: 'imap-email-mcp', version: VERSION }, { capabilities: { tools: {} } });
+  // Each account's config, made once at startup: a handler is given the chosen account's and nothing else.
+  const accounts = accountsOf(config);
+  const several = accounts.length > 1;
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolDefinitions(config) }));
 
@@ -79,8 +172,13 @@ export function createServer(config) {
       if (name === 'list_attachments' || name === 'download_attachment') return fail(ATTACHMENTS_DISABLED);
       return fail(`Unknown tool: ${name}`);
     }
+    const chosen = chooseAccount(accounts, args && typeof args === 'object' ? args : {});
+    if (chosen.error) return fail(chosen.error);
+    const refused = several ? accountRefusal(name, chosen.account, chosen.args, accounts) : null;
+    if (refused) return fail(refused);
     try {
-      return ok(await handler(config, args || {}));
+      const result = await handler(chosen.account, chosen.args);
+      return ok(several ? withAccount(accountName(chosen.account), result) : result);
     } catch (err) {
       return fail(err?.message || String(err));
     }
