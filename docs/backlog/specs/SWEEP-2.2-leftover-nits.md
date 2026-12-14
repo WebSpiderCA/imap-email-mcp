@@ -115,3 +115,14 @@ worktree (461 tests, 459 pass, 2 POSIX-only skipped).
 | 2 (low) the refused open reused "the server refused to flag the old one" | Fixed: its own `old_draft`, "Drafts could not be opened read-write to remove the old one (do not retry)"; README troubleshooting names that cause. The refused-open test now pins the exact text (fails on 214cbc2) |
 | 3 (nit) CHANGELOG/README tool-list sizes were B16's | Fixed: re-measured on the fix commit (JSON of the `tools/list` result): 32,869 / 21,308 / 9,378, so README "about 32,900 / 21,300 / 9,400" and the CHANGELOG line "about 9,400 against about 21,300" |
 | 4 (nit) "on Gmail …; elsewhere …" read as excluding Gmail's header fallback | Fixed: "by thread ID … ; by headers …" in `get_thread`'s description and the README (with the `method` values, "on Gmail too") |
+
+### SWEEP-2.2 review (PR #24), fix check 1
+
+omp on 5722a10, 2026-12-13 22:13:38 to 22:19:17 (6 min), 50 turns, 39,882 input, 34,279 output and 2,117,248
+cache-read tokens, $0.0202. Verdict: all four findings fixed, no new defect; gate passed in its worktree (462 tests,
+460 pass, 2 POSIX-only skipped). **CONFIRMED.**
+
+#### Leftover nits (fix check 1)
+
+- README.md:366: the parenthetical "(for `update_draft`, or Drafts couldn't be opened read-write to remove it)" reads as if a refusal to flag were `update_draft`'s cause too before the "or"; reword as "the old one was not removed: the server refused to flag it, or, for `update_draft`, Drafts couldn't be opened read-write".
+- server.js:4442 (pre-existing, not introduced by this PR): a connection lost during `update_draft`'s `removeOne` after a successful read-write open still throws after the new version is saved, so a retry could add a third copy; for the 2.2 audit.
