@@ -17,7 +17,7 @@ cut with.
 Items [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https://github.com/WebSpiderCA/imap-email-mcp/pull/35) (B18 to B26), [#36](https://github.com/WebSpiderCA/imap-email-mcp/pull/36) (leftover nits) and [#37](https://github.com/WebSpiderCA/imap-email-mcp/pull/37) (the 2.3 security audit's fixes); the release PR is linked here when it is opened.
 
 **Compatibility:** one change is breaking: the entry point moved to `src/index.js`, so an MCP client config that runs
-`index.js` must change (below). Two behaviours of an existing argument changed: a reply (`reply_to_uid`) to a message
+`index.js` must change (below). Three behaviours of existing arguments changed: a reply (`reply_to_uid`) to a message
 that isn't the latest in its conversation is refused unless `reply_to_latest: false`, and a sent reply flags its
 original `\Answered`; with one account, an `account` argument other than `default` (or `"all"` or a list of it, for
 the reads that take several) is now an error, where 2.2 ignored it. Results changed only at the edges: a reply's
@@ -232,7 +232,7 @@ and the new tools, arguments and settings are optional. Some arguments are check
 - `mark_email` and `move_email` take `uids` (up to 200) to mark or move many emails in one call, with each UID's outcome in the result. See [Many at once](README.md#available-tools).
 - `IMAP_PASSWORD_CREDENTIAL` and `SMTP_PASSWORD_CREDENTIAL` read the password from Windows Credential Manager, the macOS Keychain or the Linux Secret Service keyring at startup, so it needn't sit in the MCP client's config; `save-password.ps1` and `save-password.sh` store it. See [Keeping your password out of the config](README.md#keeping-your-password-out-of-the-config).
 - `ATTACHMENT_DIR` adds `list_attachments` and `download_attachment`, which saves an email's attachments into `ATTACHMENT_DIR/received/` under a safe name made from the attachment's filename, never overwriting a file (`MAX_ATTACHMENT_BYTES`, 25 MiB by default, caps each). No tool takes a path. See [Attachments](README.md#attachments).
-- New: `create_draft`, `update_draft` and `send_email` take `attachments`, the bare names of files in `ATTACHMENT_DIR/outbox/` (at most 10, the message at most 25 MiB); nothing outside `outbox/` can be attached, and a link, junction or hard-linked file is refused. `update_draft` now keeps a draft's attachments (2.0 dropped them) unless `attachments` replaces them. `body` and `html` must be text: before, a `body` given as `{ "path": ... }` made nodemailer read that file into the message. See [Attaching files](README.md#attachments).
+- `create_draft`, `update_draft` and `send_email` take `attachments`, the bare names of files in `ATTACHMENT_DIR/outbox/` (at most 10, the message at most 25 MiB); nothing outside `outbox/` can be attached, and a link, junction or hard-linked file is refused. `update_draft` now keeps a draft's attachments (2.0 dropped them) unless `attachments` replaces them. `body` and `html` must be text: before, a `body` given as `{ "path": ... }` made nodemailer read that file into the message. See [Attaching files](README.md#attachments).
 - The client identifies itself with IMAP ID (name and version only) when the server supports it, as 163.com and other NetEase servers require; `SMTP_SAVE_SENT=auto` also skips the Sent copy for Proton Mail Bridge, which files sent mail itself. See [Provider Settings](README.md#provider-settings) and [Proton Mail Bridge](README.md#proton-mail-bridge).
 
 ### Changed

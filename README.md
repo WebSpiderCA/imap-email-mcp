@@ -356,7 +356,8 @@ it hasn't. Name every account in accounts_failed or not_read and say why. Never 
 **The file** is `state.json` in `IMAP_STATE_DIR` (mode 0600, the folder 0700; Windows ignores the modes, so choose a
 folder in your own profile). On Linux and macOS an existing folder that group or others can write, or that another
 user owns, stops the server at startup, as does such a folder above it (`chmod go-w`; a sticky `/tmp` owned by root
-is fine above it): someone who could write there could put a `state.json` with high marks in place and silence
+is fine above it; when the path goes through a symlink, the folders holding each step of it are checked too):
+someone who could write there could put a `state.json` with high marks in place and silence
 `new_only` without a warning. It holds, per account and folder, the folder's UIDVALIDITY, the highest UID marked and
 when, plus a 16-character hash of the account's host, port and user: no password, no message content, no subjects and
 no addresses. Nothing is stored on the mail server and nothing is changed there: folders are opened read-only and no
@@ -486,7 +487,8 @@ reply_to_latest: false to reply to UID 1 anyway. Nothing was saved or sent.
 
 Anyone who has one of the conversation's Message-IDs (every recipient of a message in it) can send a "newer"
 message, with any From, so the refusal never only points the reply there: it says where a reply to it would go (its
-Reply-To, else its From, adding `(its Reply-To, which differs from its From)` when they differ), labels its date,
+Reply-To, else its From, leaving out your own addresses, adding `(its Reply-To, which differs from its From)` when
+they differ), labels its date,
 From and Subject as the sender's text (each on one line and cut at 200 characters with `…`), and asks the client to
 confirm with you before replying to it, preferably as a draft. The reply is never switched to the newer message.
 INTERNALDATE counts whole seconds: a message that arrived in the same second as the original counts as newer when it
