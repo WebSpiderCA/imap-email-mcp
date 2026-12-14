@@ -3012,6 +3012,13 @@ function forwardOptions(args) {
   return { uid, folder, attachments: include !== false };
 }
 
+/**
+ * The most attachments a forward carries (R2.2, CS1): the 100 download_attachment tries in one call (MAX_SAVES). Each
+ * is its own FETCH and its own entry in the result, so an original with thousands of tiny parts is refused, from its
+ * structure, before anything is fetched.
+ */
+const MAX_FORWARDED_ATTACHMENTS = MAX_SAVES;
+
 /** The error for a forward whose attachments, with the files from outbox/, would pass the per-message cap (D21). */
 const forwardTooBig = (outbox) =>
   new InputError(
@@ -3019,6 +3026,25 @@ const forwardTooBig = (outbox) =>
       `(${MAX_SEND_MIB}), the most one message carries. Give include_attachments: false to forward it without them. ` +
       'Nothing was saved or sent.'
   );
+
+/**
+ * Whether `buf` can be sent as 8bit (RFC 2045 §2.8): no NUL, every CR followed by LF, no line over 998 bytes. A bare
+ * LF is taken as a line break (nodemailer writes it as CRLF).
+ */
+function fitsEightBit(buf) {
+  let line = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    if (b === 0) return false;
+    if (b === 13) {
+      if (buf[i + 1] !== 10) return false;
+      i++;
+      line = 0;
+    } else if (b === 10) line = 0;
+    else if (++line > 998) return false;
+  }
+  return true;
+}
 
 /**
  * The original's attachments a forward carries (D21): the parts messageParts counts as attachments (as
@@ -3032,6 +3058,13 @@ const forwardTooBig = (outbox) =>
  */
 async function forwardedAttachments(client, uid, parts, budget, outbox) {
   const chosen = parts.attachments.filter((a) => !notAttachment(a));
+  if (chosen.length > MAX_FORWARDED_ATTACHMENTS) {
+    throw new InputError(
+      `UID ${uid} has ${chosen.length} attachments; a forward carries at most ${MAX_FORWARDED_ATTACHMENTS}. Give ` +
+        'include_attachments: false to forward it without them (save the ones you need with download_attachment). ' +
+        'Nothing was saved or sent.'
+    );
+  }
   if (chosen.reduce((n, a) => n + leastSize(a), 0) > budget) throw forwardTooBig(outbox);
   const out = [];
   let total = 0;
@@ -3051,10 +3084,15 @@ async function forwardedAttachments(client, uid, parts, budget, outbox) {
     if (total > budget) throw forwardTooBig(outbox);
     const type = String(a.content_type || '').toLowerCase();
     const filename = typeof a.filename === 'string' ? a.filename.replace(/[\p{Cc}]/gu, '') : '';
+    const content = Buffer.concat(data.chunks, data.length);
+    // A message/* part goes out as 7bit or 8bit, the only encodings RFC 2046 allows it; bytes 8bit can't carry (a
+    // part the sender base64-encoded anyway, or an .eml with long lines) go as application/octet-stream, which is
+    // base64, under the same .eml name (R2.2, CS2).
+    const asMessage = type.startsWith('message/') && fitsEightBit(content);
     out.push({
       filename: filename || safeFileName(undefined, a.index, type),
-      content: Buffer.concat(data.chunks, data.length),
-      contentType: !MIME_TYPE.test(type) || type.startsWith('multipart/')
+      content,
+      contentType: !MIME_TYPE.test(type) || type.startsWith('multipart/') || (type.startsWith('message/') && !asMessage)
         ? 'application/octet-stream'
         : a.charset && type.startsWith('text/') ? `${type}; charset=${a.charset}` : type,
       contentDisposition: 'attachment',
@@ -3314,6 +3352,17 @@ function fwdSubject(subject) {
 }
 
 /**
+ * A header value of the original as the forwarded block writes it (R2.2, CS3): every control character (C0 and C1, CR
+ * and LF among them), line and paragraph separator (U+2028, U+2029) and bidi control (U+061C, U+200E, U+200F,
+ * U+202A-U+202E, U+2066-U+2069) made a space, so no client shows a line break or reordered text that the sender wrote
+ * as part of a header line. Other format characters (the zero-width joiner in an emoji) are kept.
+ */
+const blockLine = (value) =>
+  value === undefined || value === null
+    ? ''
+    : String(value).replace(/[\p{Cc}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/gu, ' ');
+
+/**
  * The forwarded block's lines (B14): the "---------- Forwarded message ----------" line; From, Date, Subject, To and
  * Cc of the original, one line each (Subject always, the others when the original has them); a blank line and the
  * original's plain text, unquoted, cut at MAX_QUOTE_CHARS code points, then "[forwarded text truncated]" when it was
@@ -3324,14 +3373,14 @@ function forwardLines(fwd) {
   const end = codePointCut(text, MAX_QUOTE_CHARS);
   if (end !== -1) text = text.slice(0, end);
   const truncated = end !== -1 || fwd.textCut === true;
-  const date = fwd.date instanceof Date ? dateValue(fwd.date) : oneLine(fwd.date);
-  const field = (name, value) => (value ? [`${name}: ${oneLine(value)}`] : []);
+  const date = fwd.date instanceof Date ? dateValue(fwd.date) : blockLine(fwd.date);
+  const field = (name, value) => (value ? [`${name}: ${blockLine(value)}`] : []);
   const body = [...(text ? text.split('\n') : []), ...(truncated ? ['[forwarded text truncated]'] : [])];
   return [
     '---------- Forwarded message ----------',
     ...field('From', formatAddresses(fwd.from)),
     ...field('Date', date),
-    `Subject: ${oneLine(fwd.subject)}`,
+    `Subject: ${blockLine(fwd.subject)}`,
     ...field('To', formatAddresses(fwd.to)),
     ...field('Cc', formatAddresses(fwd.cc)),
     ...(body.length ? ['', ...body] : []),
@@ -3405,7 +3454,13 @@ function mailFromArgs(config, args, reply, { replyAll }, fwd) {
   if (fwd?.messageId) mail.headers = { 'X-Forwarded-Message-Id': { prepared: true, value: fwd.messageId } };
   if (fwd?.included) {
     // The result's forwarded_attachments (the original's, as attached); not enumerable, so it never reaches nodemailer.
-    const list = fwd.attachments.map((a) => ({ filename: a.filename, size: a.content.length }));
+    // risky: true for a name download_attachment would flag (R2.2, CS5): it runs code when opened, and goes out from
+    // the user's own address.
+    const list = fwd.attachments.map((a) => ({
+      filename: a.filename,
+      size: a.content.length,
+      ...(riskyName(safeFileName(a.filename)) ? { risky: true } : {}),
+    }));
     Object.defineProperty(mail, 'forwardedAttachments', { value: list, enumerable: false });
   }
   // 2.1.1 (CS4): a computed reply goes to the original's Reply-To; when that is not its From, the result says so.
@@ -3731,9 +3786,10 @@ const forwardProps = {
     type: 'boolean',
     description:
       "Only with forward_uid: attach the original's attachments (not its embedded images), default true; the result's " +
-      "forwarded_attachments lists them (filename, size). With the original's attachments and any files from " +
-      'attachments the message is at most ' +
-      `${MAX_SEND_BYTES} bytes (${MAX_SEND_MIB}) once encoded; over that the call fails, and false forwards without them.`,
+      'forwarded_attachments lists them (filename, size, and risky: true for a type that runs code when opened, as ' +
+      'download_attachment flags it: tell the user, since it goes out from their address). At most ' +
+      `${MAX_FORWARDED_ATTACHMENTS} attachments, and with any files from attachments the message is at most ` +
+      `${MAX_SEND_BYTES} bytes (${MAX_SEND_MIB}) once encoded; over either the call fails, and false forwards without them.`,
   },
 };
 

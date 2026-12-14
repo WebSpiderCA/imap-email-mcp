@@ -6233,6 +6233,115 @@ for (const layout of Object.keys(LAYOUTS)) {
 // are in INBOX, and in Archive (never searched from INBOX) a reply to A, a 60-message thread, a 7-message chain linked
 // only by In-Reply-To, a root and a reply to it whose References holds 600 other IDs before the root's (In-Reply-To
 // after it), and a message with no Message-ID or links.
+// R2.2: what the original can make a forward do. UID 1 has 101 one-byte attachments (CS1); UID 2 executable and
+// macro types beside a PDF (CS5); UID 3 a forwarded .eml the sender base64-encoded holding a NUL, a bare CR and a
+// 1,500-byte line, beside a clean one (CS2); UID 4 a Subject and a From name with an ESC, bidi controls and U+2028 and
+// U+2029 before a fake header (CS3).
+const R22_EML = Buffer.concat([Buffer.from('From: x@example.com\r\nSubject: raw\r\n\r\nNUL\0 bare\rCR\r\n'), Buffer.from(`${'L'.repeat(1500)}\r\n`)]);
+const R22_FORWARD = [
+  fwdMessage('From: many@example.com\r\nSubject: many parts\r\nMessage-ID: <many@example.com>\r\n', 'mixed', [
+    'Content-Type: text/plain\r\n\r\nlots\r\n',
+    ...Array.from({ length: 101 }, (_, i) => `Content-Type: application/x-a; name="f${i}.bin"\r\n\r\nx\r\n`),
+  ]),
+  fwdMessage('From: phish@example.com\r\nSubject: invoice\r\nMessage-ID: <phish@example.com>\r\n', 'mixed', [
+    'Content-Type: text/plain\r\n\r\nplease pay\r\n',
+    fwdPart('application/octet-stream', 'invoice.pdf.exe', 'MZ'),
+    fwdPart('application/vnd.ms-word.document.macroEnabled.12', 'terms.docm', 'PK'),
+    fwdPart('application/pdf', 'invoice.pdf', '%PDF'),
+  ]),
+  fwdMessage('From: eml@example.com\r\nSubject: emls\r\nMessage-ID: <emls@example.com>\r\n', 'mixed', [
+    'Content-Type: text/plain\r\n\r\ntwo messages\r\n',
+    fwdPart('message/rfc822', 'raw.eml', R22_EML),
+    'Content-Type: message/rfc822; name="clean.eml"\r\nContent-Disposition: attachment; filename="clean.eml"\r\n\r\nFrom: y@example.com\r\nSubject: clean\r\n\r\nclean body\r\n',
+  ]),
+  {
+    raw:
+      `From: ${encodedWord('Sam\u2029To: boss@example.com')} <sam@example.com>\r\nTo: me@example.com\r\n` +
+      `Subject: ${encodedWord('ctl \x1b[31m\u202e evil\u2028Bcc: x@evil.example\u2066!')}\r\nMessage-ID: <ctl@example.com>\r\n\r\nbody\r\n`,
+  },
+];
+
+describe('plain layout: forwarding what the original holds, within bounds (R2.2, CS1, CS2, CS3, CS5)', () => {
+  let imap;
+  let port;
+  let mcp;
+  const fetches = [];
+  before(async () => {
+    const storage = LAYOUTS.plain.storage();
+    storage.INBOX = { messages: R22_FORWARD };
+    imap = hoodiecrow({ storage, plugins: [recordCommands(['UID FETCH'], fetches)] });
+    await new Promise((resolve) => imap.listen(0, '127.0.0.1', resolve));
+    port = imap.address().port;
+    mcp = await connectMcp(envFor(port));
+  });
+  after(async () => {
+    await mcp.close();
+    await new Promise((resolve) => imap.close(resolve));
+  });
+  const fwd = (args) => call(mcp, 'create_draft', { to: 'r@example.com', ...args });
+  const draft = async (subject) => (await inspect(port, LAYOUTS.plain.drafts)).filter((m) => m.parsed.subject === subject).at(-1);
+
+  it('an original with more than 100 attachments is refused from its structure, before any part is fetched (CS1)', async () => {
+    const before = (await inspect(port, LAYOUTS.plain.drafts)).length;
+    fetches.length = 0;
+    const res = await fwd({ forward_uid: 1 });
+    assert.equal(
+      res.error,
+      'Error: UID 1 has 101 attachments; a forward carries at most 100. Give include_attachments: false to forward it ' +
+        'without them (save the ones you need with download_attachment). Nothing was saved or sent.'
+    );
+    assert.ok(!fetches.some((f) => /BODY(\.PEEK)?\[\d/i.test(f)), `no part fetched: ${fetches.join(' | ')}`);
+    assert.equal((await inspect(port, LAYOUTS.plain.drafts)).length, before, 'no draft saved');
+    const without = await fwd({ forward_uid: 1, include_attachments: false });
+    assert.equal(without.created, true, JSON.stringify(without));
+    assert.deepEqual(without.forwarded_attachments, undefined);
+    const tool = (await mcp.listTools()).tools.find((t) => t.name === 'create_draft');
+    assert.match(tool.inputSchema.properties.include_attachments.description, /At most 100 attachments/);
+  });
+
+  it('forwarded_attachments flags a type that runs code, as download_attachment does (CS5)', async () => {
+    const res = await fwd({ forward_uid: 2 });
+    assert.equal(res.created, true, JSON.stringify(res));
+    assert.deepEqual(res.forwarded_attachments, [
+      { filename: 'invoice.pdf.exe', size: 2, risky: true },
+      { filename: 'terms.docm', size: 2, risky: true },
+      { filename: 'invoice.pdf', size: 4 },
+    ]);
+    const tool = (await mcp.listTools()).tools.find((t) => t.name === 'create_draft');
+    assert.match(tool.inputSchema.properties.include_attachments.description, /risky: true for a type that runs code when opened/);
+  });
+
+  it('a forwarded .eml that 8bit can\'t carry goes as base64 octets under its name; a clean one stays message/rfc822 (CS2)', async () => {
+    const res = await fwd({ forward_uid: 3 });
+    assert.equal(res.created, true, JSON.stringify(res));
+    const d = await draft('Fwd: emls');
+    const longest = Math.max(...d.raw.split('\r\n').map((l) => Buffer.byteLength(l)));
+    assert.ok(longest <= 998, `no line over 998 bytes (longest ${longest})`);
+    assert.ok(!d.raw.includes('\0'), 'no NUL in the message');
+    const [raw, clean] = d.parsed.attachments;
+    // As sent (mailparser's own contentType guesses message/rfc822 from the .eml name)
+    assert.deepEqual([raw.filename, raw.headers.get('content-type').value, raw.headers.get('content-transfer-encoding')], ['raw.eml', 'application/octet-stream', 'base64']);
+    assert.ok(raw.content.equals(R22_EML), 'the bytes as the sender gave them');
+    assert.deepEqual([clean.filename, clean.headers.get('content-type').value], ['clean.eml', 'message/rfc822']);
+    assert.match(clean.content.toString(), /Subject: clean\r\n\r\nclean body/);
+  });
+
+  it('the forwarded block turns control, separator and bidi characters in the original\'s headers into spaces (CS3)', async () => {
+    const res = await fwd({ forward_uid: 4, signature: false });
+    assert.equal(res.created, true, JSON.stringify(res));
+    const d = await draft(res.subject);
+    const lines = d.parsed.text.replace(/\n+$/, '').split('\n');
+    assert.deepEqual(lines.slice(0, 5), [
+      '---------- Forwarded message ----------',
+      'From: "Sam To: boss@example.com" <sam@example.com>',
+      'Subject: ctl  [31m  evil Bcc: x@evil.example !',
+      'To: me@example.com',
+      '',
+    ]);
+    assert.ok(!/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(lines.join('')), JSON.stringify(lines));
+  });
+});
+
 const threadDay = (d, h = 12) => new Date(Date.UTC(2026, 3, d, h));
 const threadMsg = (id, { subject = 'plan', from = 'alice@example.com', extra = '', body = `text of ${id}` } = {}) =>
   `From: ${from}\r\nTo: me@example.com\r\nSubject: ${subject}\r\nMessage-ID: <${id}@example.com>\r\n${extra}\r\n${body}\r\n`;
