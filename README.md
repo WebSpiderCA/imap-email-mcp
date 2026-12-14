@@ -30,7 +30,7 @@ cd imap-email-mcp
 npm install
 ```
 
-The examples below run `node /path/to/imap-email-mcp/index.js`; use the full path of your clone.
+The examples below run `node /path/to/imap-email-mcp/src/index.js`; use the full path of your clone.
 
 ### Claude Code (CLI)
 
@@ -39,8 +39,8 @@ The examples below run `node /path/to/imap-email-mcp/index.js`; use the full pat
 First save the mail password in your OS credential store, from the folder of your clone (the script asks for it without echo, so it never reaches your shell history; see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
 
 ```bash
-./save-password.sh imap-email-mcp                                                # macOS, Linux
-powershell -NoProfile -ExecutionPolicy Bypass -File save-password.ps1 imap-email-mcp   # Windows
+./scripts/save-password.sh imap-email-mcp                                                      # macOS, Linux
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp   # Windows
 ```
 
 Then add the server with the credential's name, not the password:
@@ -50,7 +50,7 @@ claude mcp add imap-email -s user \
   -e IMAP_USER=you@example.com \
   -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp \
   -e IMAP_HOST=imap.example.com \
-  -- node /path/to/imap-email-mcp/index.js
+  -- node /path/to/imap-email-mcp/src/index.js
 ```
 
 > **Warning:** `-e IMAP_PASSWORD='your-app-password'` instead also works, but the password then sits in your shell's history and in plain text in Claude Code's config. If you use it, wrap a password with special shell characters (`%`, `^`, `*`, `$`, `!`, etc.) in single quotes, and clear the line from your history afterwards.
@@ -75,7 +75,7 @@ claude mcp remove imap-email -s user
 Add new MCP server:
 - **Name:** `imap-email`
 - **Type:** `command`
-- **Command:** `node /path/to/imap-email-mcp/index.js`
+- **Command:** `node /path/to/imap-email-mcp/src/index.js`
 
 Then set environment variables in Cursor's MCP settings:
 ```
@@ -95,7 +95,7 @@ Add to your config file:
   "mcpServers": {
     "imap-email": {
       "command": "node",
-      "args": ["/path/to/imap-email-mcp/index.js"],
+      "args": ["/path/to/imap-email-mcp/src/index.js"],
       "env": {
         "IMAP_USER": "your-email@example.com",
         "IMAP_PASSWORD": "your-app-password",
@@ -183,11 +183,11 @@ Groups and names mix (`IMAP_TOOLS=read,create_draft`). A group whose setting is 
 1. From the folder of your clone, save it under a name of your choice (here `imap-email-mcp`). The script asks for the password twice without echo (it is never a command-line argument), saves it, checks it can be read back without printing it, and prints the setting to use (as a JSON string, for the client's config file):
    - **Windows** (Credential Manager, a Generic credential):
      ```powershell
-     powershell -NoProfile -ExecutionPolicy Bypass -File save-password.ps1 imap-email-mcp
+     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp
      ```
    - **macOS** (Keychain; `security` asks for the password itself) and **Linux** (Secret Service, e.g. GNOME Keyring or KWallet; needs `secret-tool`, package `libsecret-tools` on Debian/Ubuntu, `libsecret` on Fedora/Arch):
      ```bash
-     ./save-password.sh imap-email-mcp
+     ./scripts/save-password.sh imap-email-mcp
      ```
 2. In the MCP client's config, replace `IMAP_PASSWORD=...` with `IMAP_PASSWORD_CREDENTIAL=imap-email-mcp`. For a name with spaces, quotes, a backslash or a control character, copy the JSON line the script printed into the client's JSON config as it is (it is already escaped); in a shell command such as `claude mcp add -e`, quote the name for that shell. For a separate SMTP password, save a second one and set `SMTP_PASSWORD_CREDENTIAL`; otherwise SMTP uses the IMAP password, but only when `SMTP_HOST` is unset or the same host as `IMAP_HOST`. For a provider with its own SMTP host (Gmail, Outlook, Yahoo, ...) set `SMTP_PASSWORD_CREDENTIAL` to the same name.
 3. To delete it: the same command with `--remove`.
@@ -411,11 +411,13 @@ npm install
 npm test
 ```
 
-The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched. `npm test` also loads `test/support/nodelay.js` (`--import`), which turns off Nagle's algorithm on the tests' own sockets; without it (`node --test test/server.test.js` directly) the tests still pass but run about ten times slower on Linux, and the check that the preload works is skipped.
+The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched. `npm test` also loads `test/support/nodelay.js` (`--import`), which turns off Nagle's algorithm on the tests' own sockets; without it (`node --test test/read.test.js` directly, say) the tests still pass but run about ten times slower on Linux, and the check that the preload works is skipped.
 
-`test/credentials.test.js` covers the credential-store reader (`credentials.js`) with a stand-in for `execFile` on every OS, and `save-password.sh`'s Linux path under bash with stand-ins for `uname` and `secret-tool` (on Windows, Git for Windows' bash); on Windows it also writes uniquely named test credentials to Credential Manager (directly and through `save-password.ps1`), reads them back with the server's reader, starts `index.js` with one, and deletes them.
+`test/credentials.test.js` covers the credential-store reader (`src/lib/credentials.js`) with a stand-in for `execFile` on every OS, and `save-password.sh`'s Linux path under bash with stand-ins for `uname` and `secret-tool` (on Windows, Git for Windows' bash); on Windows it also writes uniquely named test credentials to Credential Manager (directly and through `save-password.ps1`), reads them back with the server's reader, starts `src/index.js` with one, and deletes them.
 
-Embedding the server: `loadConfig` only records `IMAP_PASSWORD_CREDENTIAL` / `SMTP_PASSWORD_CREDENTIAL`; call `resolvePasswords(config)` from `credentials.js` between `validateConfig` and `createServer`, as `index.js` does, or the server has no password; then `prepareAttachments(config)`, which creates `ATTACHMENT_DIR`'s `outbox/` and `received/` and returns any problems as `validateConfig` does (`validateConfig` only checks the folder, so a startup that stops on its password creates nothing).
+Embedding the server (`loadConfig`, `validateConfig` and `prepareAttachments` are in `src/lib/config.js`, `createServer` in `src/lib/server.js`): `loadConfig` only records `IMAP_PASSWORD_CREDENTIAL` / `SMTP_PASSWORD_CREDENTIAL`; call `resolvePasswords(config)` from `src/lib/credentials.js` between `validateConfig` and `createServer`, as `src/index.js` does, or the server has no password; then `prepareAttachments(config)`, which creates `ATTACHMENT_DIR`'s `outbox/` and `received/` and returns any problems as `validateConfig` does (`validateConfig` only checks the folder, so a startup that stops on its password creates nothing).
+
+The code is in `src/`: `src/index.js` is the stdio entry and the only place the pieces are put together (configuration, its checks, the stored passwords, the attachment folders, the server). `src/lib/` holds the modules, one responsibility each: `config.js` (the environment, `IMAP_TOOLS`, the startup checks), `credentials.js`, `validation.js` (tool arguments), `imapClient.js` and `smtpClient.js` (the connections; no tool rules), `search.js`, `thread.js`, `message.js`, `messageParts.js`, `move.js`, `compose.js`, `send.js`, `attachments.js` and a few small shared ones, and `tools/` the tools by group (`read.js`, `drafts.js`, `organise.js`, `attachments.js`, `send.js`, and `common.js` for what they share); `server.js` assembles the tool list and handlers and makes the MCP server. A module imports only from modules below it (tools from the feature modules, those from the clients), never in a cycle, and exports only what another module or a test uses. The rules every change keeps: arguments are validated before anything is sent to a server; every loop over the server's data is bounded; a lost connection in a bulk operation reports the rest as `not_attempted`. `scripts/` holds the password scripts. The tests are split the same way (`test/read.test.js`, `test/drafts.test.js`, ..., `test/config.test.js`, `test/credentials.test.js`, and `test/tools.test.js` for every tool end to end), with the mock servers and the MCP client helpers in `test/support/`.
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 22, 24 and 26.
 
