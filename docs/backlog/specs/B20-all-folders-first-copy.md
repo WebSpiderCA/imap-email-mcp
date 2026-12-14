@@ -98,3 +98,14 @@ tests didn't cover (all as documented).
 
 Gate after the fixes: `npm test` 508 tests, 506 pass, 2 skipped (POSIX-only), 0 fail; `npm audit --omit=dev` 0
 vulnerabilities; `node --check` ok on `src/lib/search.js`, `src/lib/tools/read.js`, `test/read.test.js`.
+
+### B20 review (PR #29), fix check 1
+
+omp on c5fada5, 2026-12-14 02:32:21–02:35:28 (3 min 7 s), 24,013 input, 22,692 output and 980,224 cache-read tokens,
+$0.0119. Verdict: all five findings fixed, no new finding; omp reran the gate (508 tests, 506 pass, 2 skipped) and the
+two new tests on B19's `search.js` and both mutations (they fail in each). **CONFIRMED.**
+
+#### Leftover nits (fix check 1)
+
+- `docs/backlog/PLAN-2.3.md:65`: the B20 paragraph still opens "lists each Message-ID once" before the parenthetical
+  that qualifies it.
