@@ -106,3 +106,19 @@ omp (D23) reviewed 65e5675: 2026-12-13 19:13:27 to 19:24:40 (11 min 13 s), 79 tu
 | F8 (nit) The spec says a server with OBJECTID and X-GM-EXT-1 falls back; the code doesn't check OBJECTID | Spec reworded, code unchanged: imapflow fetches and searches THREADID there, so a numeric one finds the same thread in All Mail; only a non-numeric one falls back |
 | F9 (nits) Dedup without a Message-ID; All Mail in `folders_failed` on the header path; the forward test changes Sent | Dedup: by design (the spec's "same Message-ID"); the description now says one without a Message-ID may be listed twice. All Mail in `folders_failed`: by design (step 0's Gmail fallbacks). The forward test: a comment says it adds to Sent and runs after the tests that count the thread |
 | D30 (owner) Started in Sent, the replies in INBOX weren't found | Fixed: the header path searches the message's folder, Sent and INBOX, each once; test "started from a sent message, finds its replies in INBOX (D30)" (both layouts; fails on 65e5675); the description, README, this spec and PLAN-2.2's B15 section and D30 row |
+
+### B15 review (PR #21), step 3: fix check 1
+
+omp checked fd7ee06: 2026-12-13 19:33:04 to 19:39:37 (6 min 33 s), 32 turns, 41,199 input + 56,010 output (50,229
+reasoning) tokens, 1,986,048 cache reads, $0.0263. Its gate run: 435 tests, 433 pass, 2 skipped (POSIX-only), 0 fail;
+`npm audit --omit=dev` 0; `node --check` clean. Verdict: F1, F3-F9 and D30 addressed; F2 fixed for Spam and Trash but
+not for a start message in All Mail past the newest 1,000 (N1, a new low defect); two doc nits.
+
+| Finding | Outcome |
+|---|---|
+| N1 (low, defect) Started from All Mail in a thread over 1,000, the start message is dropped: the result's map got its All Mail key twice | Fixed: a start message in All Mail that wasn't read is added to All Mail's messages, so it is always counted; the Gmail 1,000-message test also starts from the oldest message (`total: 1001`; fails on fd7ee06) |
+
+#### Leftover nits (fix check 1)
+
+- N2 `docs/backlog/specs/B15-get-thread.md:25`: the Behaviour bullet still says "A message in both folders"; with D30 there can be three.
+- N3 `README.md:229` and `server.js` get_thread description: `links_not_followed` and the bounds are explained in the header-path clause only; the Gmail path sets it too (over 1,000 messages).

@@ -2311,11 +2311,14 @@ async function readThread(client, config, folder, uid, { previews }) {
     const allMail = (await client.list()).find((b) => b.specialUse === '\\All' && !hasFlag(b.flags, '\\Noselect'))?.path;
     const res = allMail ? await threadByGmailId(client, allMail, String(start.threadId), failed) : null;
     if (res) {
-      // All Mail leaves out Spam and Trash: a start message there is listed from its own folder.
+      // The start message is always listed: from All Mail when it is there (even past the newest MAX_THREAD_SCAN),
+      // else from its own folder (All Mail leaves out Spam and Trash).
       const id = messageIdOf(start);
       const holdsStart =
         folder === allMail ? res.msgs.has(start.uid) : Boolean(id) && [...res.msgs.values()].some((m) => messageIdOf(m) === id);
-      found = new Map([...(holdsStart ? [] : [[folder, new Map([[start.uid, start]])]]), [allMail, res.msgs]]);
+      if (!holdsStart && folder === allMail) res.msgs.set(start.uid, start);
+      const own = holdsStart || folder === allMail ? [] : [[folder, new Map([[start.uid, start]])]];
+      found = new Map([...own, [allMail, res.msgs]]);
       searched.add(allMail);
       method = 'gmail_thread_id';
       incomplete = res.incomplete;

@@ -6545,12 +6545,14 @@ describe('gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
 describe('get_thread reads at most 1,000 messages a call (B15)', () => {
   const many = (n, extra) =>
     Array.from({ length: n }, (_, i) => ({ raw: threadMsg(`m-${i}`, { subject: 'many', extra: i ? extra : '' }), internaldate: new Date(Date.UTC(2026, 6, 1, 0, 0, i)), 'X-GM-THRID': '950' }));
-  const run = async (layout, storage, plugins) => {
+  const run = async (layout, storage, plugins, starts = [{ uid: 1 }]) => {
     const server = hoodiecrow({ storage, plugins: [...LAYOUTS[layout].plugins, ...plugins] });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const client = await connectMcp(envFor(server.address().port));
     try {
-      return await call(client, 'get_thread', { uid: 1, previews: false });
+      const results = [];
+      for (const start of starts) results.push(await call(client, 'get_thread', { ...start, previews: false }));
+      return starts.length === 1 ? results[0] : results;
     } finally {
       await client.close();
       await new Promise((resolve) => server.close(resolve));
@@ -6573,7 +6575,7 @@ describe('get_thread reads at most 1,000 messages a call (B15)', () => {
     const msgs = many(1001, 'In-Reply-To: <m-0@example.com>\r\n');
     storage.INBOX = { messages: [{ ...msgs[1000] }] };
     storage[''].folders['[Gmail]'].folders['All Mail'] = { 'special-use': '\\All', messages: msgs };
-    const res = await run('gmail', storage, ['X-GM-EXT-1']);
+    const [res, fromOldest] = await run('gmail', storage, ['X-GM-EXT-1'], [{ uid: 1 }, { uid: 1, folder: '[Gmail]/All Mail' }]);
     assert.ok(!res.error, res.error);
     assert.equal(res.method, 'gmail_thread_id');
     assert.equal(res.total, 1000);
@@ -6581,5 +6583,10 @@ describe('get_thread reads at most 1,000 messages a call (B15)', () => {
     assert.equal(res.links_not_followed, true);
     assert.equal(res.messages.at(-1).message_id, '<m-1000@example.com>');
     assert.equal(res.messages[0].message_id, '<m-951@example.com>');
+    // Started from the oldest, past the newest 1,000: the start message is still counted, from All Mail.
+    assert.ok(!fromOldest.error, fromOldest.error);
+    assert.equal(fromOldest.total, 1001);
+    assert.equal(fromOldest.links_not_followed, true);
+    assert.deepEqual(fromOldest.messages.map((m) => m.message_id), res.messages.map((m) => m.message_id));
   });
 });
