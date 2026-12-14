@@ -226,3 +226,15 @@ omp (v19.6.0, DeepSeek V4.1 Flash) reviewed e67e629: 2026-12-14 09:48:48 to 10:0
 
 Tests: 9 new (713: 710 pass, 3 skipped POSIX-only). Against e67e629's code the "too long to trim" test and the "no
 source once the budget is spent" test (both layouts) fail; the other new ones pin behaviour that was already right.
+
+### B26 review (PR #35), step 3: fix check 1
+
+omp checked cd0e06b: 2026-12-14 10:11:30 to 10:20:16 (9 min), 56,525 input, 71,434 output (64,234 reasoning),
+2,672,000 cache-read tokens, $0.0344. Findings 1 to 8 fixed (8d, 8e by design). No defect, no failing gate:
+**confirmed**. Three new nits, recorded for the 2.3 sweep.
+
+#### Leftover nits (fix check 1)
+
+- N1: `src/lib/thread.js:501`: past the spent budget a message over 1 MiB or an unreadable one gets `"result limit"`, not `"too large"`/`"failed: …"`; README.md:511, the bullet below it and CHANGELOG.md state those reasons without saying so, and no test pins the precedence.
+- N2: `src/lib/tools/read.js:119` (and README.md's "none once the budget below is spent", CHANGELOG.md): sources stop per batch of 10, not per message (the batch that spends the budget is fetched whole); `test/trim.test.js:515`'s comment says "the newest 10 fill" the budget, when the newest 6 do.
+- N3: `test/trim.test.js:394`: the cross-folder test reads Sent, but only Archive is checked for `\Seen`.
