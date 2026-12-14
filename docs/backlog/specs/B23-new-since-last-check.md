@@ -221,3 +221,13 @@ in d9fb297.
 - `test/newsince.test.js` (the corrupt-copy test): the `existsSync` stub only defeats the old check-then-rename; its comment reads as if the new code still checks. Reword it (keep the stub for the regression value).
 - `README.md:340` (151 characters) and `.env.example:88` (131): re-wrap to the surrounding ~120 columns.
 - This spec's normative sections lag the code: decision 5 (an out-of-range UIDNEXT, and the baseline taken before the listing), "The setting" (a path that can't be checked stops the server), and the writer's folder-key rule (only in the Review table).
+
+### B23 review (PR #32), step 3: fix check 2 (c53c9c2)
+
+omp: 2026-12-14 07:49:00 to 07:53:07 (4 min), 35,176 input, 28,745 output (24,524 reasoning) and 995,200 cache-read
+tokens, $0.0148. The baseline defect fixed (its test fails on d9fb297), F1 to F3 still fixed, no new production bug,
+no failing gate: confirmed.
+
+#### Leftover nits (fix check 2)
+
+- `test/newsince.test.js` (`deliverBeforeSecondSearch`): it keys on the second UID SEARCH; name the two searches (baseline, then listing) in its comment, or trigger on the query, so a later extra search can't hide the window.
