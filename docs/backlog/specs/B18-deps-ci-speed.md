@@ -124,10 +124,10 @@ cell to `PR #<n>`.
 
 ## Review
 
-### B18 review (PR #27), step 1
+### B18 review (PR #27), step 2
 
-omp (DeepSeek V4.1 Flash) on f7bb5d9, 2026-12-14 01:00:07–01:09:41 (9 min 34 s), 45,294 input, 71,933 output and
-3,159,424 cache-read tokens, $0.0349. Verdict: no blocking issue; one risk, three nits, two notes.
+omp review of f7bb5d9: 2026-12-14 01:00:07 to 01:09:41 (9 min 34 s), 45,294 input, 71,933 output (61,906
+reasoning) and 3,159,424 cache-read tokens, $0.0349. Verdict: no blocking issue; one risk, three nits, two notes.
 
 | Finding | Outcome |
 |---|---|
@@ -137,3 +137,21 @@ omp (DeepSeek V4.1 Flash) on f7bb5d9, 2026-12-14 01:00:07–01:09:41 (9 min 34 s
 | 4. The changelog's imapflow note leaves out the AUTH=LOGIN prompt, and "FETCH keys" is loose | Fixed: the three linear scans named |
 | 5. The preload applies only through `npm test` | By design (the spec loads it with `--import` in `npm test`); the README's Development section now says so and what a direct `node --test` run gives up |
 | 6. nodemailer 10.6.7's `addressparser` change is untested | Fixed: "EMAIL_FROM with a second @ after the mailbox names no address" (`test/server.test.js`, configuration) pins it through `ownAddresses` (`envelopeSender` uses the same parse); with nodemailer 10.6.6 it fails (`me@evil.example` taken) |
+
+Gate after the fixes (534f75b): `npm test` 496 tests, 494 pass, 0 fail, 2 skipped (POSIX-only, Windows); `npm audit
+--omit=dev` 0 vulnerabilities; `node --check` test/server.test.js, test/support/nodelay.js ok. CI run 49242086851
+green on all six jobs; the guard test runs on each.
+
+### B18 review (PR #27), fix check 1
+
+omp fix check 1 of 534f75b: 2026-12-14 01:15:12 to 01:19:50 (4 min 38 s), 20,121 input / 33,550 output (28,322
+reasoning) / 779,648 cache-read tokens, $0.0141. Verdict: findings 1-6 addressed, no defect in the fix commit; no
+defect, no failing gate: **confirmed**. omp total for B18: 14 min 12 s, $0.0490.
+
+#### Leftover nits (fix check 1)
+
+- N1: `docs/backlog/specs/B18-deps-ci-speed.md:42`: Step 0 still cites `test/server.test.js:4382`, `4401`, `7368`;
+  the fix commit moved those spawns to `4418`, `4437`, `7404` (B19's split will move them again).
+- N2: `test/server.test.js:2600`: the guard test reads Node's internal `kSetNoDelay` symbol (green on Node 22, 24 and
+  26 in CI) and is skipped, not failed, if `--import` stops reaching the test file's process.
+- N3: PR #27's description says 494 tests; there are 496 since 534f75b.
