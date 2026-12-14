@@ -62,6 +62,18 @@ Also:
   `reply_to_uid` find the conversation as `get_thread` does and refuse a reply when a newer message from someone
   else is there, naming it; your own later messages don't count, `reply_to_latest: false` replies anyway, and a
   conversation that can't be read whole goes ahead with `reply_to_latest: "not checked: <why>"`.
+- **Trimmed reading** (see [Reading less](README.md#reading-less)): `get_email` takes `trim: true` (default false, so
+  the result is unchanged without it), which cuts what replies repeat from the plain text: the trailing quote and its
+  "On … wrote:", Outlook's `From:`/`Sent:`/`Subject:` blocks and `-----Original Message-----`, a `-- ` signature or a
+  short sign-off block, and mobile footers ("Sent from my iPhone"). `trimmed` counts what was cut and
+  `text_untrimmed_chars` gives the whole length; `offset` then counts in the trimmed text. Inline replies keep their
+  quotes (`kept_inline_quotes: true`), forwards are never cut, and a text that would be left empty comes back whole
+  (`trim_skipped`). The HTML is never trimmed, and `get_draft` and `update_draft` never trim.
+- **A conversation's text in one call**: `get_thread` takes `include_text: true`, adding each listed message's text,
+  trimmed unless `trim: false`, within one `MAX_BODY_CHARS` budget filled newest first (`text_omitted: "result
+  limit"` for older messages past it, `text_truncated` for the one cut to fit, `text_budget_reached` on the result); a
+  message over 1 MiB gets `text_omitted: "too large"` and one that can't be read `"failed: <why>"`. On a synthetic
+  10-message Outlook conversation the texts drop from 21,638 characters to 1,636, and one call replaces eleven.
 - **`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first** (among the copies read), as
   `get_thread` does since 2.2.0, so a later message reusing the ID of one you sent no longer stands in for yours; a
   copy that differs in From, Subject or Date is listed as well, each listed copy carrying `duplicate_message_id: true`

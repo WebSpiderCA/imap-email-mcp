@@ -95,11 +95,11 @@ for (const layout of Object.keys(LAYOUTS)) {
     };
     const ids = (res) => res.messages.map((m) => `${m.message_id} ${m.folder}`);
 
-    it('is a read-only tool taking uid, folder and previews', async () => {
+    it('is a read-only tool taking uid, folder, previews, and include_text with trim (B26)', async () => {
       const tool = (await mcp.listTools()).tools.find((t) => t.name === 'get_thread');
       assert.ok(tool, 'get_thread is listed');
       assert.deepEqual(tool.annotations, { readOnlyHint: true });
-      assert.deepEqual(Object.keys(tool.inputSchema.properties), ['uid', 'folder', 'previews']);
+      assert.deepEqual(Object.keys(tool.inputSchema.properties), ['uid', 'folder', 'previews', 'include_text', 'trim']);
       assert.deepEqual(tool.inputSchema.required, ['uid']);
       assert.match(tool.description, /only the message's folder, Sent and INBOX are searched/);
       assert.match((await call(mcp, 'get_thread', { uid: '1:*' })).error, /uid/);

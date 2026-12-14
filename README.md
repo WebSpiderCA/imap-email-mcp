@@ -151,7 +151,7 @@ Add to your config file:
 | `ALLOW_PERMANENT_DELETE` | `false` | `true` lets `delete_email` remove mail for good (`permanent: true`, one `uid` at a time) |
 | `SMTP_SAVE_SENT` | `auto` | Copy sent mail to Sent: `auto` skips Gmail and Outlook/Office 365 (by `SMTP_HOST`) and [Proton Mail Bridge](#proton-mail-bridge) (by the IMAP server's ID), which file it themselves; `true` always, `false` never |
 | `IMAP_DRAFTS_FOLDER` / `IMAP_SENT_FOLDER` / `IMAP_TRASH_FOLDER` | auto-detected | Folder path, if detection picks the wrong one |
-| `MAX_BODY_CHARS` | `20000` | Default window for `get_email`/`get_draft` text and HTML, in characters (100 to 100,000) |
+| `MAX_BODY_CHARS` | `20000` | Default window for `get_email`/`get_draft` text and HTML, in characters (100 to 100,000); also the budget `get_thread`'s `include_text` shares across the conversation's texts (see [Reading less](#reading-less)) |
 | `SIGNATURE_FILE` | none | Absolute path of a UTF-8 text file (at most 10 KB, not inside `ATTACHMENT_DIR`) appended as your signature to new mail and replies; see [Signature](#signature) |
 | `ATTACHMENT_DIR` | none | Absolute path of an existing folder for attachments; adds `list_attachments` and `download_attachment`, and the `attachments` argument of `create_draft`, `update_draft` and `send_email`. The server creates `outbox/` and `received/` in it; see [Attachments](#attachments) |
 | `MAX_ATTACHMENT_BYTES` | `26214400` (25 MiB) | The largest attachment `download_attachment` saves, and the largest file attached from `outbox/`, in bytes (at most 104,857,600, 100 MiB); a larger download is refused and the others are still saved, a larger file to attach stops the call. Each one is held in memory until it is complete. Files attached from `outbox/` come to at most 25 MiB per message whatever this says, so a value above that only raises the download limit |
@@ -459,6 +459,63 @@ message filed elsewhere isn't seen. `send_draft` doesn't check: the draft was ch
 yours to review. The check costs one conversation lookup per reply: on the test mock about 3 ms, on a real server
 roughly a dozen IMAP round trips.
 
+### Reading less
+
+Most of a reply is what it repeats: the whole conversation quoted below it, a signature, "Sent from my iPhone".
+`trim: true` on `get_email` cuts those from the plain text, and `include_text: true` on `get_thread` returns every
+message's text, trimmed, in one call.
+
+**What is cut**, in this order (English clients only; a localized "Von:" or "Le … a écrit" is kept):
+
+1. **Header blocks** (`header_block`): a `-----Original Message-----` line, or a `From:` line with a `Sent:` (or
+   `Date:`) and a `Subject:` line in its next 5 lines, as Outlook writes above the message replied to, with the line
+   of underscores above it. Everything from there to the end goes.
+2. **The trailing quote** (`quoted`): the last run of lines starting with `>` that reaches the end (blank lines, a
+   signature or a footer may follow it), with the attribution above it: `On <…> wrote:` (over one or two lines) or
+   `<name> <<address>> wrote:`. Quoted lines with the sender's own text below them are an inline reply and stay; the
+   result then says `kept_inline_quotes: true`.
+3. **The signature** (`signature`): from the last line that is exactly `-- ` or `--` to the end, or to a line of
+   underscores below it (a mailing list's footer, which is kept); then a sign-off line (`Thanks`, `Thank you`,
+   `Regards`, `Best regards`, `Kind regards`, `Best`, `Cheers`, `Sincerely`, `Sent with thanks`, in any case, with a
+   `,` or `!` or neither) to the end. The sign-off rule is conservative: it cuts only when at most 4 lines follow it,
+   blank lines not counted, each of 40 characters or fewer, so "Thanks!" followed by a paragraph is never cut. A
+   sign-off word is often the start of real text, and a long signature block is rarer than a short one: missing a
+   signature costs a few tokens, cutting a paragraph would lose what the sender said.
+4. **Mobile and client footers** (`footer`), as the last line that isn't blank: `Sent from my …`, `Get Outlook for
+   iOS`/`Android`, `Sent from Mail for Windows`, `Sent from Yahoo Mail …`, `Sent from Proton Mail …`.
+
+Trailing blank lines go after a cut.
+
+**What is never cut.** A forward: from a `---------- Forwarded message ---------` or `Begin forwarded message:` line
+on, nothing is cut (the forwarded text is the content), and a message whose subject starts `Fw:` or `Fwd:` (Outlook
+forwards with only a header block) isn't trimmed at all (`trim_skipped: "a forwarded message"`). A text that would
+be left with nothing (a reply that is only a quote, or only a sign-off) comes back whole with
+`trim_skipped: "nothing would be left"`. The HTML is never trimmed: `include_html` returns it whole.
+
+**What the result says.** `trimmed` counts the characters cut by kind, only the non-zero ones (`{}` when nothing
+was), and `text_untrimmed_chars` is the whole text's length. With `trim`, `offset`, `text_total_chars` and
+`text_next_offset` count in the trimmed text. `trim: false` (the default for `get_email`) is the result as before.
+
+The rules read the text as the sender wrote it, so a message can make itself look trimmed, with a fake
+`-----Original Message-----` say. It can only hide its own text, never another message's or anything else:
+`trim: false` shows all of it.
+
+**`get_thread` with `include_text: true`** adds each listed message's `text`, read as `get_email` reads it and
+trimmed (`trim: false` for the whole texts), with its `trimmed` and `text_untrimmed_chars`. The sources are fetched
+over the connection `get_thread` already holds, one folder at a time, only for the messages listed (at most 50),
+without marking anything read. Bounds:
+
+- A message over 1 MiB gets `text_omitted: "too large"` (its source isn't fetched); `get_email` reads it.
+- The texts share one budget, `MAX_BODY_CHARS` (20,000 characters by default), filled **newest first**: the message
+  that overflows it is cut to fit (`text_truncated: true`), every older one gets `text_omitted: "result limit"`, and
+  the result says `text_budget_reached: true`.
+- A message whose source can't be read gets `text_omitted: "failed: <why>"`; the others still come back.
+
+Measured on a synthetic 10-message Outlook conversation, each reply quoting the whole history (step 0 of the B26
+spec; tokens estimated as characters / 4): the ten texts are 21,638 characters (about 5,400 tokens), trimmed 1,636
+(about 400), 7.6%. Reading the conversation took `get_thread` and ten `get_email` calls, about 7,550 tokens of
+results; one `get_thread` with `include_text` is about 1,850.
+
 ### Keeping your password out of the config
 
 `IMAP_PASSWORD` sits in plain text in your MCP client's config file. Instead, store the password in your operating system's credential store and give the server only its name:
@@ -526,9 +583,9 @@ Bridge's certificate is self-signed. Trusting it with `NODE_EXTRA_CA_CERTS` (set
 |------|-------------|
 | `list_folders` | List folders with their special use (Drafts, Sent, Trash...). Takes `account: "all"` or a list of accounts (see [Several accounts](#several-accounts)) |
 | `list_emails` | Most recently received emails in a folder; `unseen_only`, `since_date` and `before_date` combine. Each has `seen`, `flagged`, `has_attachments` and a `preview` (up to 160 characters of its text; `previews: false` leaves it out). Takes `account: "all"` or a list of accounts, the result grouped by account (see [Several accounts](#several-accounts)). With `IMAP_STATE_DIR`, `new_only: true` lists only what arrived since the folder was last marked checked, and `mark_checked: true` marks it (see [New mail since the last check](#new-mail-since-the-last-check)). Leaves out the account's `IGNORE_SENDERS` (`include_ignored: true` shows them) and, with `hide_automated: true`, automated mail, counting each in `ignored_hidden` and `automated_hidden` (see [Ignoring automated senders](#ignoring-automated-senders)); `format: "compact"` gives one line per message (see [Compact lists](#compact-lists)); `unanswered: true` lists only mail nobody has answered (see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies)) |
-| `get_email` | Read one email (text, optional HTML, attachments with an `index` and the `content_type` the message declares, embedded images marked `embedded: true`); long bodies are read in windows (`max_chars`, `offset`, and `html_offset` for the HTML); an email over 50 MiB is refused (its attachments can still be saved with `download_attachment`); does not mark it read |
+| `get_email` | Read one email (text, optional HTML, attachments with an `index` and the `content_type` the message declares, embedded images marked `embedded: true`); long bodies are read in windows (`max_chars`, `offset`, and `html_offset` for the HTML); `trim: true` cuts the quoted history, Outlook header blocks, signature and mobile footer from the text, counting what it cut (see [Reading less](#reading-less)); an email over 50 MiB is refused (its attachments can still be saved with `download_attachment`); does not mark it read |
 | `search_emails` | Search by subject, from, to, body, `text` (anywhere), dates, unread, `flagged`, `has_attachment`; `all_folders: true` searches every folder except Trash and Junk (`folders_by_uid` names any folder taken newest by UID rather than by date, see Listing and search). Results as in `list_emails`; takes `account: "all"` or a list of accounts, `unanswered`, `include_ignored`, `hide_automated` and `format` as `list_emails` does |
-| `get_thread` | The conversation a message is in, oldest first, at most 50 (the 50 newest with `truncated: true` and `total`), each as in `list_emails` with its `folder`, `message_id` and `in_reply_to`. On Gmail (`X-GM-EXT-1`) one search by its thread ID in All Mail (UIDs and `folder` are All Mail's; a start message All Mail leaves out, in Spam or Trash, is listed from its own folder). Elsewhere, or when Gmail has no All Mail folder, it can't be searched or the search finds nothing (`method: "headers"`), only the message's folder, Sent and INBOX are searched: for messages with the same subject (`Re:`, `Fwd:`, `Fw:`, `AW:`, `SV:`, `Antw:` ignored) and by Message-ID, In-Reply-To, References and `X-Forwarded-Message-Id` (forwards), following every link found, so a long Outlook conversation (each reply citing only its parent) is found whole. Only messages linked to this one through message IDs are listed: another conversation with the same subject never is. `links_not_followed: true` means a bound left some out and messages may be missing: by thread ID (`method: "gmail_thread_id"`), a thread of more than 1,000 messages (the newest 1,000 are read); by headers (`method: "headers"`, on Gmail too), 500 IDs, 1,000 messages kept or read by ID, 1,000 same-subject messages or 100 searches per folder, or IDs not followed: a found message's References past its first and newest 50 (so a stranger's message with thousands of IDs holds only those), and IDs no search can take (a quote, a backslash, non-ASCII, over 900 characters). A message in two folders is listed once (by Message-ID), from the copy that arrived first, so a later message reusing an ID (a stranger's, say, copying your reply's Message-ID into your INBOX) never replaces your copy in Sent; when copies of one Message-ID differ in From, Subject or Date, the listed ones carry `duplicate_message_id: true` (and the start message is listed too when it is the later one). `message_id` and `in_reply_to` are the first ID of each header of at most 900 bytes. `folders_searched` lists the folders searched, `folders_failed` any where a search failed; does not mark anything read |
+| `get_thread` | The conversation a message is in, oldest first, at most 50 (the 50 newest with `truncated: true` and `total`), each as in `list_emails` with its `folder`, `message_id` and `in_reply_to`. On Gmail (`X-GM-EXT-1`) one search by its thread ID in All Mail (UIDs and `folder` are All Mail's; a start message All Mail leaves out, in Spam or Trash, is listed from its own folder). Elsewhere, or when Gmail has no All Mail folder, it can't be searched or the search finds nothing (`method: "headers"`), only the message's folder, Sent and INBOX are searched: for messages with the same subject (`Re:`, `Fwd:`, `Fw:`, `AW:`, `SV:`, `Antw:` ignored) and by Message-ID, In-Reply-To, References and `X-Forwarded-Message-Id` (forwards), following every link found, so a long Outlook conversation (each reply citing only its parent) is found whole. Only messages linked to this one through message IDs are listed: another conversation with the same subject never is. `links_not_followed: true` means a bound left some out and messages may be missing: by thread ID (`method: "gmail_thread_id"`), a thread of more than 1,000 messages (the newest 1,000 are read); by headers (`method: "headers"`, on Gmail too), 500 IDs, 1,000 messages kept or read by ID, 1,000 same-subject messages or 100 searches per folder, or IDs not followed: a found message's References past its first and newest 50 (so a stranger's message with thousands of IDs holds only those), and IDs no search can take (a quote, a backslash, non-ASCII, over 900 characters). A message in two folders is listed once (by Message-ID), from the copy that arrived first, so a later message reusing an ID (a stranger's, say, copying your reply's Message-ID into your INBOX) never replaces your copy in Sent; when copies of one Message-ID differ in From, Subject or Date, the listed ones carry `duplicate_message_id: true` (and the start message is listed too when it is the later one). `message_id` and `in_reply_to` are the first ID of each header of at most 900 bytes. `folders_searched` lists the folders searched, `folders_failed` any where a search failed. `include_text: true` adds each message's text, trimmed unless `trim: false`, within one `MAX_BODY_CHARS` budget filled newest first (see [Reading less](#reading-less)); does not mark anything read |
 | `list_drafts` | List drafts, with the same fields as `list_emails` |
 | `get_draft` | Read one draft, with its HTML; attachments as in `get_email` |
 | `create_draft` | New draft; `reply_to_uid` makes it a threaded reply that quotes the original's text (`quote_original: false` to leave it out); `reply_all: true` also addresses the original's To and Cc, leaving out your own addresses; signed from `SIGNATURE_FILE` when set (`signature: false` to leave it out); `attachments` attaches files from `outbox/` by name (only with `ATTACHMENT_DIR`); `forward_uid` forwards a message instead, with its attachments (`include_attachments: false` to leave them out; see Forwarding); a reply to a message that isn't the newest in its conversation from someone else is refused unless `reply_to_latest: false` (see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies)) |

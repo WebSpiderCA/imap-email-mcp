@@ -28,6 +28,7 @@ import {
   MAX_THREAD_IDS,
   MAX_THREAD_SCAN,
   MAX_THREAD_SEARCHES,
+  MAX_THREAD_TEXT_BYTES,
   readThread,
 } from '../thread.js';
 import {
@@ -86,6 +87,38 @@ const UNANSWERED_HINT =
   'addresses (EMAIL_FROM\'s address, and SMTP_USER and IMAP_USER when they are addresses, matched as the server\'s ' +
   'SEARCH FROM matches, a substring), left out in the server\'s search before limit, so the counts see only those. A reply sent from another ' +
   'client that doesn\'t set \\Answered, or mail answered before the flag was kept, still shows as unanswered.';
+
+/** What trim cuts and never cuts (B26, D33), for get_email's and get_thread's descriptions. */
+const TRIM_RULES =
+  'the quoted history at the end (its > lines and the "On … wrote:" above them; quoted lines with the sender\'s own ' +
+  'text below them stay, and kept_inline_quotes: true says so), Outlook\'s header blocks ("From: … Sent: … Subject: …", ' +
+  '"-----Original Message-----") and everything below them, a signature ("-- " and below, or a sign-off such as ' +
+  '"Thanks," with at most 4 short lines below it) and a mobile footer ("Sent from my …", "Get Outlook for iOS"). A ' +
+  'forward\'s text is never cut. trimmed counts the characters cut by kind (quoted, header_block, signature, footer), ' +
+  'text_untrimmed_chars is the whole text\'s length, and trim_skipped says why nothing was cut ("nothing would be ' +
+  'left", "a forwarded message"). The HTML is never trimmed. A message can make its own text look like quoted history, ' +
+  'so a trimmed text may hide some of what the sender wrote, never anything else';
+
+/** get_email's word on trim (B26). */
+const GET_EMAIL_TRIM_HINT =
+  `trim: true cuts what replies repeat from the text: ${TRIM_RULES}; trim: false (the default) shows it all. With ` +
+  'trim, offset and the text_* window fields count in the trimmed text. ';
+
+const MAX_THREAD_TEXT_MIB = `${MAX_THREAD_TEXT_BYTES / (1024 * 1024)} MiB`;
+
+/** get_thread's word on include_text (B26). */
+const includeTextHint = (config) =>
+  ' include_text: true adds each listed message\'s text, read as get_email reads it and trimmed (trim: false for the ' +
+  `whole texts): ${TRIM_RULES}. The texts share one budget of MAX_BODY_CHARS (${config.maxBodyChars} characters), ` +
+  'filled newest first: the message that overflows it is cut to fit (text_truncated: true), each older one gets ' +
+  `text_omitted: "result limit", and the result text_budget_reached: true. A message over ${MAX_THREAD_TEXT_MIB} gets text_omitted: ` +
+  '"too large", and one that can\'t be read text_omitted: "failed: <why>": read those with get_email.';
+
+/** get_thread's include_text and trim (B26). */
+const THREAD_TEXT_PROPS = {
+  include_text: { type: 'boolean', description: "Also return each message's text, trimmed unless trim: false (default false)" },
+  trim: { type: 'boolean', description: 'With include_text: trim each text (default true); false gives the whole texts' },
+};
 
 /** list_emails' and search_emails' unanswered, include_ignored, hide_automated and format (B24, B25). */
 const LISTING_PROPS = {
@@ -168,6 +201,7 @@ export function readTools(config) {
         'windowed separately (html_offset = html_next_offset), so a call returns up to max_chars of each. ' +
         'text_past_end (or html_past_end) means the offset was at or past the end: the body is text_total_chars long. ' +
         `An email over ${MAX_READ_MIB} is refused (its attachments can still be saved with download_attachment). ` +
+        GET_EMAIL_TRIM_HINT +
         'Does not mark it as read.' + UNTRUSTED,
       inputSchema: {
         type: 'object',
@@ -175,6 +209,10 @@ export function readTools(config) {
           uid: uidProp(),
           folder: folderProp(),
           include_html: { type: 'boolean', description: 'Also return the HTML body (default false)' },
+          trim: {
+            type: 'boolean',
+            description: 'Cut the quoted history, header blocks, signature and mobile footer from the text (default false)',
+          },
           ...windowProps(config),
         },
         required: ['uid'],
@@ -266,6 +304,7 @@ export function readTools(config) {
         'where a search failed. Each message is as list_emails shows it, with its folder, message_id and ' +
         'in_reply_to (the first ID of each header, of at most 900 bytes); read one in full with get_email. Does not mark anything read.' +
         LISTED +
+        includeTextHint(config) +
         UNTRUSTED,
       inputSchema: {
         type: 'object',
@@ -273,6 +312,7 @@ export function readTools(config) {
           uid: uidProp(),
           folder: folderProp(),
           ...previewsProp,
+          ...THREAD_TEXT_PROPS,
         },
         required: ['uid'],
       },
@@ -454,8 +494,9 @@ export const readHandlers = {
     const uid = parseUid(args.uid);
     const folder = parseFolder(args.folder, 'INBOX');
     const { maxChars, offset, htmlOffset } = parseWindow(config, args);
+    const trim = optionalBool(args, 'trim') === true;
     return withImap(config, async (client) => {
-      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: !!args.include_html });
+      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: !!args.include_html, trim });
       if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
       return publicMessage(msg);
     });
@@ -469,6 +510,13 @@ export const readHandlers = {
     const uid = parseUid(args.uid);
     const folder = parseFolder(args.folder, 'INBOX');
     const previews = optionalBool(args, 'previews') !== false;
-    return withImap(config, (client) => readThread(client, config, folder, uid, { previews }));
+    // include_text (B26): trimmed unless trim: false; trim alone would say nothing, so it is refused.
+    const includeText = optionalBool(args, 'include_text') === true;
+    const trim = optionalBool(args, 'trim');
+    if (trim !== undefined && !includeText) {
+      throw new InputError('trim needs include_text: true (get_thread returns no text without it; get_email takes trim for one message)');
+    }
+    const text = includeText ? { trim: trim !== false, budget: config.maxBodyChars } : undefined;
+    return withImap(config, (client) => readThread(client, config, folder, uid, { previews, text }));
   },
 };

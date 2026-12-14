@@ -26,7 +26,7 @@ the tag `v2.3.0` and the email.
 | **B23** | New mail since the last check: a stored UIDVALIDITY and last UID per account and folder (D33) | M | [B23](specs/B23-new-since-last-check.md) | PR #32 |
 | **B24** | A per-account ignore list of automated senders, hidden unless asked; a compact one-line-per-message list format (D33) | M | [B24](specs/B24-ignore-and-compact.md) | PR #33 |
 | **B25** | `unanswered` filter; `\Answered` set on the original when a reply is sent; a reply to a message that isn't the conversation's latest refused unless forced (D33) | M | [B25](specs/B25-unanswered-reply-safety.md) | PR #34 |
-| **B26** | Trimmed reading: quoted history, signatures, mobile footers and Outlook header blocks cut (full text on request); `get_thread` can return the conversation's text in one call (D33) | L | B26 | To do |
+| **B26** | Trimmed reading: quoted history, signatures, mobile footers and Outlook header blocks cut (full text on request); `get_thread` can return the conversation's text in one call (D33) | L | [B26](specs/B26-trimmed-reading.md) | To do |
 
 ## Order
 

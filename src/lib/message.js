@@ -9,6 +9,7 @@ import { simpleParser } from 'mailparser';
 import { InputError } from './errors.js';
 import { isoDate } from './format.js';
 import { attachmentList } from './messageParts.js';
+import { trimFields, trimText } from './trim.js';
 
 /** A window of `text` from `offset`, at most `max` characters. */
 function textWindow(text, offset, max) {
@@ -36,7 +37,22 @@ export const MAX_READ_BYTES = 50 * 1024 * 1024;
 /** MAX_READ_BYTES as the descriptions and errors write it. */
 export const MAX_READ_MIB = `${MAX_READ_BYTES / (1024 * 1024)} MiB`;
 
-export async function readMessage(client, folder, uid, { maxChars, includeHtml, offset = 0, htmlOffset = 0, structure = true, keepCidLinks = false }) {
+/**
+ * A parsed message's plain text as get_email reads it (mailparser's text, '' for none), and with `trim` (B26) trimmed
+ * (trimText; the subject tells a forward) with its trimFields. The HTML is never trimmed.
+ */
+export function messageText(parsed, { trim = false } = {}) {
+  const text = parsed.text || '';
+  if (!trim) return { text, fields: {} };
+  const result = trimText(text, { subject: parsed.subject });
+  return { text: result.text, fields: trimFields(result, text.length) };
+}
+
+/**
+ * One message read whole. With `trim` (get_email's, B26) the text is trimmed and `offset` and the text window count in
+ * the trimmed text; get_draft and update_draft never pass it.
+ */
+export async function readMessage(client, folder, uid, { maxChars, includeHtml, offset = 0, htmlOffset = 0, structure = true, keepCidLinks = false, trim = false }) {
   await client.mailboxOpen(folder, { readOnly: true });
   // The body structure is for the attachment list; a caller that doesn't show it (update_draft) passes structure: false.
   // At most MAX_READ_BYTES + 1 bytes of the source are fetched, in the same FETCH as its size, so a huge message is
@@ -68,7 +84,9 @@ export async function readMessage(client, folder, uid, { maxChars, includeHtml, 
     flags: msg.flags ? [...msg.flags] : [],
     in_reply_to: parsed.inReplyTo,
   };
-  addWindow(out, 'text', textWindow(parsed.text || '', offset, maxChars), offset);
+  const { text, fields } = messageText(parsed, { trim });
+  addWindow(out, 'text', textWindow(text, offset, maxChars), offset);
+  Object.assign(out, fields);
   if (includeHtml && parsed.html) {
     addWindow(out, 'html', textWindow(parsed.html, htmlOffset, maxChars), htmlOffset);
   } else if (parsed.html) {

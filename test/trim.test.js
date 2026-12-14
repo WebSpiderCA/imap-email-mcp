@@ -1,0 +1,441 @@
+// Trimmed reading (B26, D33): trimText's rules on the synthetic corpus in test/fixtures/trim/, get_email's trim and
+// get_thread's include_text against the mock IMAP server (hoodiecrow-imap) in both layouts.
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { trimText } from '../src/lib/trim.js';
+import { MAX_THREAD_TEXT_BYTES } from '../src/lib/thread.js';
+import { call, connectMcp, envFor } from './support/mcp.js';
+import { hoodiecrow, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse } from './support/mocks.js';
+import { outlookThreadMessages, outlookThreadOwn, outlookThreadTexts } from './fixtures/trim/outlook-thread.js';
+
+/** A corpus message's text, with LF line endings whatever the checkout did to them. */
+const corpus = (name) => readFileSync(new URL(`./fixtures/trim/${name}.txt`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+const NONE = { quoted: 0, header_block: 0, signature: 0, footer: 0 };
+
+/** `text` up to and including the line ending just before `marker` (the blank line above it dropped). */
+const upTo = (text, marker) => text.slice(0, text.indexOf(`\n\n${marker}`) + 1);
+
+/** The characters from `marker` to the end. */
+const from = (text, marker) => text.length - text.indexOf(marker);
+
+describe('trimText on the corpus (B26)', () => {
+  it('cuts a Gmail reply\'s "On … wrote:" over 2 lines and the quote below it (quoted)', () => {
+    const t = corpus('gmail-reply');
+    const r = trimText(t);
+    assert.equal(r.text, upTo(t, 'On Mon'));
+    assert.deepEqual(r.cut, { ...NONE, quoted: from(t, 'On Mon') });
+    assert.equal(r.kept_inline_quotes, false);
+    assert.equal(r.trim_skipped, undefined);
+  });
+
+  it('keeps an inline reply\'s quotes between the sender\'s lines, cuts only the trailing ones, and says kept_inline_quotes', () => {
+    const t = corpus('gmail-inline');
+    const r = trimText(t);
+    assert.equal(r.text, upTo(t, '> Thanks,'));
+    assert.match(r.text, /^On Mon.*wrote:\n> Hi Bob,/, 'the attribution of quotes that stay stays');
+    assert.match(r.text, /> Should I bring the printed plans/);
+    assert.deepEqual(r.cut, { ...NONE, quoted: from(t, '> Thanks,') });
+    assert.equal(r.kept_inline_quotes, true);
+  });
+
+  it("cuts Outlook's underscores and From:/Sent:/To:/Subject: block to the end (header_block), then the sign-off block (signature)", () => {
+    const t = corpus('outlook-underscores');
+    const r = trimText(t);
+    assert.equal(r.text, upTo(t, 'Thanks,\nBob'));
+    assert.deepEqual(r.cut, { ...NONE, header_block: from(t, '____'), signature: t.indexOf('____') - t.indexOf('Thanks,\nBob') });
+  });
+
+  it('cuts from -----Original Message----- to the end, and a "Regards," sign-off', () => {
+    const t = corpus('outlook-original');
+    const r = trimText(t);
+    assert.equal(r.text, upTo(t, 'Regards,'));
+    assert.deepEqual(r.cut, { ...NONE, header_block: from(t, '-----Original'), signature: t.indexOf('-----Original') - t.indexOf('Regards,') });
+  });
+
+  it('never cuts a forward: not its From:/Date:/Subject: block, its sign-off nor the quote at its end', () => {
+    const t = corpus('apple-forward');
+    const r = trimText(t);
+    assert.equal(r.text, t);
+    assert.deepEqual(r.cut, NONE);
+    assert.equal(r.trim_skipped, undefined);
+    const gmail = t.replace('Begin forwarded message:', '---------- Forwarded message ---------');
+    assert.equal(trimText(gmail).text, gmail, "Gmail's marker too");
+    // A subject that says forward (Outlook's forwards have no marker, only a header block): nothing is cut.
+    const outlook = 'FYI\n\n________________________________\nFrom: Carol <carol@example.com>\nSent: Monday\nSubject: Cedar\n\nThe decking.\n';
+    assert.equal(trimText(outlook).cut.header_block, from(outlook, '____'), 'as a reply it would be cut');
+    for (const subject of ['Fwd: Cedar', 'FW: Cedar', ' fw : Cedar']) {
+      assert.deepEqual(trimText(outlook, { subject }), { text: outlook, cut: NONE, kept_inline_quotes: false, trim_skipped: 'a forwarded message' }, subject);
+    }
+    assert.notEqual(trimText(outlook, { subject: 'RE: FW: Cedar' }).text, outlook, 'a reply to a forward is a reply');
+  });
+
+  it('cuts a header block above a forward marker (a reply quoting a forward), and what is below it', () => {
+    const t = 'Will do.\n\n________________________________\nFrom: Alice <alice@example.com>\nSent: Monday\nTo: Bob\nSubject: Fwd: x\n\nFYI\n\n---------- Forwarded message ---------\nFrom: Carol\nDate: Sunday\nSubject: x\n\nold\n';
+    const r = trimText(t);
+    assert.equal(r.text, 'Will do.\n');
+    assert.deepEqual(r.cut, { ...NONE, header_block: from(t, '____') });
+  });
+
+  it('cuts an iPhone reply\'s quote (its "On … wrote:" inside it) and then "Sent from my iPhone" (footer)', () => {
+    const t = corpus('apple-iphone');
+    const r = trimText(t);
+    assert.equal(r.text, 'Sounds good, see you on the 21st.\n');
+    assert.deepEqual(r.cut, { ...NONE, quoted: from(t, '> On Dec'), footer: 'Sent from my iPhone\n'.length });
+  });
+
+  it('cuts a list post\'s "-- " signature up to the list footer, which is kept (it is not a footer the rules know)', () => {
+    // The fixture's delimiter is "--" (an editor strips the trailing space); RFC 3676's "-- " is the same post.
+    for (const t of [corpus('list-post'), corpus('list-post').replace(/^--$/m, '-- ')]) {
+      const sig = t.search(/^--/m);
+      const r = trimText(t);
+      assert.equal(r.text, t.slice(0, sig) + t.slice(t.indexOf('____')));
+      assert.deepEqual(r.cut, { ...NONE, signature: t.indexOf('____') - sig });
+      assert.match(r.text, /deckbuilders mailing list\n.*listinfo\/deckbuilders\n$/s);
+    }
+  });
+
+  it('leaves alone a sign-off followed by a long paragraph', () => {
+    const t = corpus('signoff-paragraph');
+    assert.deepEqual(trimText(t), { text: t, cut: NONE, kept_inline_quotes: false });
+  });
+
+  it('returns a reply that is only a quote whole, with trim_skipped: "nothing would be left"', () => {
+    const t = corpus('quote-only');
+    assert.deepEqual(trimText(t), { text: t, cut: NONE, kept_inline_quotes: false, trim_skipped: 'nothing would be left' });
+    assert.equal(trimText('Thanks!\n').trim_skipped, 'nothing would be left', 'a sign-off alone');
+    assert.equal(trimText('').trim_skipped, 'nothing would be left');
+  });
+
+  it('keeps ">" lines in the middle of code', () => {
+    const t = corpus('code-gt');
+    assert.deepEqual(trimText(t), { text: t, cut: NONE, kept_inline_quotes: true });
+  });
+
+  it('lets a fake -----Original Message----- hide only the text below it', () => {
+    const t = corpus('fake-header');
+    const r = trimText(t);
+    assert.equal(r.text, 'Please approve the invoice below today.\n');
+    assert.deepEqual(r.cut, { ...NONE, header_block: from(t, '-----Original') });
+  });
+
+  it('cuts each message of the 10-message Outlook thread to its own part', () => {
+    const own = outlookThreadOwn();
+    outlookThreadTexts().forEach((t, i) => {
+      const r = trimText(t);
+      assert.equal(r.text, own[i], `message ${i}`);
+      assert.equal(r.cut.signature > 0, true, `message ${i}'s sign-off block`);
+      assert.equal(r.cut.header_block > 0, i > 0, `message ${i}'s history`);
+    });
+  });
+});
+
+describe('trimText rule by rule (B26)', () => {
+  it('reads CRLF as LF does, counting the CRs', () => {
+    const t = corpus('gmail-reply');
+    const crlf = t.replace(/\n/g, '\r\n');
+    const r = trimText(crlf);
+    assert.equal(r.text, upTo(t, 'On Mon').replace(/\n/g, '\r\n'));
+    assert.equal(r.cut.quoted, from(crlf, 'On Mon'));
+  });
+
+  it('takes "<name> <<address>> wrote:" and a one-line "On … wrote:" as the attribution, and blank lines inside a quote', () => {
+    for (const attribution of ['Alice Example <alice@example.com> wrote:', 'On Monday, Alice wrote:']) {
+      const t = `Fine by me.\n\n${attribution}\n> one\n\n> two\n`;
+      assert.deepEqual(trimText(t), { text: 'Fine by me.\n', cut: { ...NONE, quoted: from(t, attribution) }, kept_inline_quotes: false }, attribution);
+    }
+    // Two lines of the sender's own that only look like a wrapped "On … wrote:" (no date, no address) stay.
+    const own = 'On the plans:\nHere is what Alice wrote:\n> one\n';
+    assert.equal(trimText(own).text, 'On the plans:\nHere is what Alice wrote:\n');
+    // A quote below the sender's last own line, with the sender's signature and footer after it: the quote goes first,
+    // then the signature to the end (the footer with it, rule 3 coming before rule 4).
+    const t = 'Fine by me.\n\n> one\n\n-- \nBob\n\nSent from my iPhone\n';
+    const r = trimText(t);
+    assert.equal(r.text, 'Fine by me.\n');
+    assert.deepEqual(r.cut, { ...NONE, quoted: '> one\n'.length, signature: '-- \nBob\n\nSent from my iPhone\n'.length });
+    const footerOnly = 'Fine by me.\n\n> one\n\nSent from my iPhone\n';
+    assert.deepEqual(trimText(footerOnly).cut, { ...NONE, quoted: '> one\n'.length, footer: 'Sent from my iPhone\n'.length });
+  });
+
+  it('takes a From: block with Date: in place of Sent:, and not one without a Subject: in its next 5 lines', () => {
+    const t = 'Reply.\n\nFrom: Alice\nDate: Monday\nSubject: x\n\nold\n';
+    assert.deepEqual(trimText(t).cut, { ...NONE, header_block: from(t, 'From:') });
+    const loose = 'Reply.\n\nFrom: the city\nSent: a letter\n\n\n\n\nSubject: the permit\n';
+    assert.equal(trimText(loose).text, loose);
+    assert.equal(trimText('Reply.\n\n> From: Alice\n> Sent: Monday\n> Subject: x\nMine.\n').cut.header_block, 0, 'a quoted block is not a header block');
+  });
+
+  it('cuts a signature from the last "-- " or "--" line only', () => {
+    assert.deepEqual(trimText('Reply.\n--\nBob\n'), { text: 'Reply.\n', cut: { ...NONE, signature: '--\nBob\n'.length }, kept_inline_quotes: false });
+    const two = 'Reply.\n-- \nfirst\n\n-- \nsecond\n';
+    assert.equal(trimText(two).text, 'Reply.\n-- \nfirst\n');
+    assert.equal(trimText('Reply.\n --\nnot a delimiter\n').text, 'Reply.\n --\nnot a delimiter\n', 'only a line that is exactly the delimiter');
+  });
+
+  it('cuts every listed sign-off, in any case, with "," or "!" or neither, when at most 4 short lines follow', () => {
+    for (const s of ['Thanks', 'Thank you', 'Regards', 'Best regards', 'Kind regards', 'Best', 'Cheers', 'Sincerely', 'Sent with thanks']) {
+      for (const signOff of [s, `${s},`, `${s.toUpperCase()}!`]) {
+        const t = `The plans are attached.\n\n${signOff}\nBob\n`;
+        assert.deepEqual(trimText(t).cut, { ...NONE, signature: `${signOff}\nBob\n`.length }, signOff);
+      }
+    }
+    const four = 'Body.\n\nThanks,\nBob\nSite Manager\nExample Builders\n+1 250 555 0101\n';
+    assert.equal(trimText(four).text, 'Body.\n');
+    const five = `${four}bob@example.com\n`;
+    assert.equal(trimText(five).text, five, '5 lines below it: left alone');
+    const long = `Body.\n\nThanks,\nBob\n${'x'.repeat(41)}\n`;
+    assert.equal(trimText(long).text, long, 'a line of 41 characters below it: left alone');
+    const inSentence = 'Body.\n\nThanks for the update.\nBob\n';
+    assert.equal(trimText(inSentence).text, inSentence, 'a sign-off word in a sentence is not a sign-off');
+  });
+
+  it('cuts each listed footer when only blank lines follow it, and not one with text after it', () => {
+    for (const line of [
+      'Sent from my Galaxy',
+      'Get Outlook for iOS<https://aka.ms/o0ukef>',
+      'Get Outlook for Android',
+      'Sent from Mail for Windows',
+      'Sent from Yahoo Mail on Android',
+      'Sent from Proton Mail mobile',
+    ]) {
+      const t = `On my way.\n\n${line}\n\n`;
+      assert.deepEqual(trimText(t), { text: 'On my way.\n', cut: { ...NONE, footer: line.length + 1 }, kept_inline_quotes: false }, line);
+    }
+    const mid = 'On my way.\n\nSent from my iPhone\n\nOne more thing: the gate code changed.\n';
+    assert.equal(trimText(mid).text, mid);
+    const unknown = 'On my way.\n\nSent from my desk at work, where the coffee is terrible and the meeting ran long again today\n';
+    assert.equal(trimText(unknown).text, unknown, 'a long line is the sender\'s text');
+  });
+
+  it('stays linear on hostile texts', () => {
+    const start = Date.now();
+    for (const t of ['Thanks,\n'.repeat(100000), '> q\n'.repeat(100000), 'Sent from my iPhone\n'.repeat(100000), `${'From: x\n'.repeat(100000)}`, `On ${'a'.repeat(500000)} wrote:\n> q\n`]) {
+      trimText(t);
+    }
+    assert.ok(Date.now() - start < 5000, `took ${Date.now() - start} ms`);
+  });
+});
+
+/** A corpus text as a mock message. */
+const rawOf = (text, { id, subject, from: sender = 'Alice Example <alice@example.com>', extra = '' }) =>
+  `From: ${sender}\r\nTo: Bob Example <bob@example.com>\r\nSubject: ${subject}\r\nMessage-ID: <${id}@example.com>\r\n${extra}` +
+  `MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${text.replace(/\n/g, '\r\n')}`;
+
+const day = (d) => new Date(Date.UTC(2026, 10, d, 12));
+
+const reply = (id) => `In-Reply-To: <${id}@example.com>\r\nReferences: <${id}@example.com>\r\n`;
+
+/** UIDs 1-10 the Outlook thread, then single messages and small threads, in the layout's Archive. */
+const ARCHIVE = [
+  ...outlookThreadMessages(),
+  /* 11 */ { raw: rawOf(corpus('gmail-reply'), { id: 'gm', subject: 'Re: Site plans' }), internaldate: day(1) },
+  /* 12 */ { raw: rawOf(corpus('outlook-underscores'), { id: 'ol', subject: 'RE: Revised quote for the deck' }), internaldate: day(2) },
+  /* 13 */ { raw: rawOf('Here is the invoice for the deck.\n\nAlice\n', { id: 'inv-0', subject: 'Invoice' }), internaldate: day(3) },
+  /* 14 */ {
+    raw: rawOf(corpus('fake-header'), { id: 'inv-1', subject: 'Re: Invoice', from: 'mallory@example.com', extra: reply('inv-0') }),
+    internaldate: day(4),
+  },
+  /* 15 */ { raw: rawOf('Paid as invoiced.\n\nBob\n', { id: 'inv-2', subject: 'Re: Invoice', from: 'bob@example.com', extra: reply('inv-1') }), internaldate: day(5) },
+  /* 16 */ { raw: rawOf('Photos of the framing to follow.\n', { id: 'ph-0', subject: 'Photos' }), internaldate: day(6) },
+  /* 17 */ {
+    raw: rawOf(`${'p'.repeat(76)}\n`.repeat(Math.ceil(MAX_THREAD_TEXT_BYTES / 77) + 100), { id: 'ph-1', subject: 'Re: Photos', extra: reply('ph-0') }),
+    internaldate: day(7),
+  },
+  /* 18 */ { raw: rawOf(corpus('gmail-inline'), { id: 'in', subject: 'Re: Friday' }), internaldate: day(8) },
+  /* 19 */ { raw: rawOf(corpus('apple-forward'), { id: 'fw', subject: 'Fwd: Cedar decking delivery' }), internaldate: day(9) },
+];
+
+function trimStorage(layout) {
+  const storage = LAYOUTS[layout].storage();
+  const path = LAYOUTS[layout].archive;
+  const [root, name] = layout === 'gmail' ? ['', path] : ['INBOX.', path.slice('INBOX.'.length)];
+  storage[root].folders[name].messages = ARCHIVE.map((m) => ({ ...m }));
+  return storage;
+}
+
+for (const layout of Object.keys(LAYOUTS)) {
+  const L = LAYOUTS[layout];
+  describe(`${layout} layout: get_email's trim and get_thread's include_text (B26)`, () => {
+    let imap;
+    let port;
+    let mcp;
+    let small;
+    let refusing = false;
+    const commands = [];
+    before(async () => {
+      imap = hoodiecrow({
+        storage: trimStorage(layout),
+        plugins: [
+          ...L.plugins,
+          recordCommands(MUTATING_COMMANDS, commands),
+          refuse('UID FETCH', (data) => refusing && /BODY\.PEEK\[\]/i.test(String(data))),
+        ],
+      });
+      await new Promise((resolve) => imap.listen(0, '127.0.0.1', resolve));
+      port = imap.address().port;
+      mcp = await connectMcp(envFor(port));
+      small = await connectMcp(envFor(port, { MAX_BODY_CHARS: '300' }));
+    });
+    after(async () => {
+      await mcp.close();
+      await small.close();
+      await new Promise((resolve) => imap.close(resolve));
+    });
+    const ok = async (client, name, args) => {
+      const res = await call(client, name, { folder: L.archive, ...args });
+      assert.ok(!res.error, res.error);
+      return res;
+    };
+
+    it('offers trim on get_email only (not get_draft or update_draft) and include_text with trim on get_thread', async () => {
+      const tools = (await mcp.listTools()).tools;
+      const tool = (name) => tools.find((t) => t.name === name);
+      assert.equal(tool('get_email').inputSchema.properties.trim.type, 'boolean');
+      assert.match(tool('get_email').description, /trim: true cuts what replies repeat.*offset and the text_\* window fields count in the trimmed text/s);
+      assert.equal(tool('get_draft').inputSchema.properties.trim, undefined);
+      assert.equal(tool('get_thread').inputSchema.properties.include_text.type, 'boolean');
+      assert.equal(tool('get_thread').inputSchema.properties.trim.type, 'boolean');
+      assert.match(tool('get_thread').description, /one budget of MAX_BODY_CHARS \(20000 characters\), filled newest first/);
+      assert.match((await call(mcp, 'get_email', { folder: L.archive, uid: 11, trim: 'yes' })).error, /trim must be true or false/);
+      assert.match((await call(mcp, 'get_thread', { folder: L.archive, uid: 11, trim: true })).error, /trim needs include_text: true/);
+      assert.match((await call(mcp, 'get_thread', { folder: L.archive, uid: 11, include_text: 1 })).error, /include_text must be true or false/);
+    });
+
+    it('get_email trim: true cuts a Gmail-style and an Outlook-style reply and counts what it cut', async () => {
+      const gmail = corpus('gmail-reply');
+      const g = await ok(mcp, 'get_email', { uid: 11, trim: true });
+      assert.equal(g.text, upTo(gmail, 'On Mon'));
+      assert.deepEqual(g.trimmed, { quoted: from(gmail, 'On Mon') });
+      assert.equal(g.text_untrimmed_chars, gmail.length);
+      assert.equal(g.kept_inline_quotes, undefined);
+      assert.equal(g.trim_skipped, undefined);
+      const outlook = corpus('outlook-underscores');
+      const o = await ok(mcp, 'get_email', { uid: 12, trim: true });
+      assert.equal(o.text, upTo(outlook, 'Thanks,\nBob'));
+      assert.deepEqual(o.trimmed, { header_block: from(outlook, '____'), signature: outlook.indexOf('____') - outlook.indexOf('Thanks,\nBob') });
+      const inline = await ok(mcp, 'get_email', { uid: 18, trim: true });
+      assert.equal(inline.kept_inline_quotes, true);
+      assert.match(inline.text, /> Should I bring the printed plans/);
+      const forward = await ok(mcp, 'get_email', { uid: 19, trim: true });
+      assert.equal(forward.text, corpus('apple-forward'));
+      assert.deepEqual(forward.trimmed, {});
+      assert.equal(forward.trim_skipped, 'a forwarded message');
+    });
+
+    it('get_email without trim, or with trim: false, is unchanged', async () => {
+      const plain = await ok(mcp, 'get_email', { uid: 12 });
+      assert.deepEqual(await ok(mcp, 'get_email', { uid: 12, trim: false }), plain);
+      assert.equal(plain.text, corpus('outlook-underscores'));
+      for (const key of ['trimmed', 'text_untrimmed_chars', 'kept_inline_quotes', 'trim_skipped']) assert.ok(!(key in plain), key);
+    });
+
+    it('get_email trim: true windows the trimmed text: offset, text_total_chars and text_next_offset count in it', async () => {
+      const whole = outlookThreadOwn()[9];
+      const first = await ok(mcp, 'get_email', { uid: 10, trim: true, max_chars: 100 });
+      assert.equal(first.text, whole.slice(0, 100));
+      assert.equal(first.text_truncated, true);
+      assert.equal(first.text_total_chars, whole.length);
+      assert.equal(first.text_next_offset, 100);
+      assert.equal(first.text_untrimmed_chars, outlookThreadTexts()[9].length);
+      const rest = await ok(mcp, 'get_email', { uid: 10, trim: true, max_chars: 100, offset: 100 });
+      assert.equal(first.text + rest.text, whole);
+      assert.equal(rest.text_truncated, undefined);
+      assert.equal((await ok(mcp, 'get_email', { uid: 10, trim: true, offset: whole.length })).text_past_end, true);
+    });
+
+    it('get_thread include_text gives every message of the Outlook thread trimmed, under the budget, without marking anything', async () => {
+      const changes = commands.length;
+      const res = await ok(mcp, 'get_thread', { uid: 10, include_text: true });
+      assert.equal(res.total, 10);
+      assert.equal(res.text_budget_reached, undefined);
+      const own = outlookThreadOwn();
+      const texts = outlookThreadTexts();
+      res.messages.forEach((m, i) => {
+        assert.equal(m.text, own[i], `message ${i}`);
+        assert.equal(m.text_untrimmed_chars, texts[i].length);
+        assert.ok(m.trimmed.signature > 0 && (i === 0 || m.trimmed.header_block > 0), `message ${i}: ${JSON.stringify(m.trimmed)}`);
+        assert.equal(m.text_truncated, undefined);
+        assert.equal(m.text_omitted, undefined);
+        assert.equal(typeof m.preview, 'string', 'previews stay');
+      });
+      assert.ok(res.messages.reduce((n, m) => n + m.text.length, 0) <= 20000);
+      assert.equal(commands.length, changes, 'no STORE, COPY, MOVE or EXPUNGE');
+      assert.ok((await inspect(port, L.archive)).every((m) => !m.flags.includes('\\Seen')), 'nothing is marked read');
+      const without = await ok(mcp, 'get_thread', { uid: 10 });
+      assert.ok(without.messages.every((m) => !('text' in m) && !('text_omitted' in m)), 'no text without include_text');
+      assert.equal(without.text_budget_reached, undefined);
+    });
+
+    it('get_thread include_text with a small MAX_BODY_CHARS fills the budget newest first: the oldest get "result limit"', async () => {
+      const own = outlookThreadOwn();
+      const res = await ok(small, 'get_thread', { uid: 10, include_text: true, previews: false });
+      assert.equal(res.text_budget_reached, true);
+      // Newest first: the last message whole, then as many as fit, one cut to fit, the rest omitted.
+      let left = 300;
+      let cut = -1;
+      for (let i = 9; i >= 0; i--) {
+        const m = res.messages[i];
+        if (own[i].length <= left) {
+          assert.equal(m.text, own[i], `message ${i} fits`);
+          left -= own[i].length;
+        } else if (cut === -1) {
+          cut = i;
+          assert.equal(m.text, own[i].slice(0, left), `message ${i} is cut to fit`);
+          assert.equal(m.text_truncated, true);
+          left = 0;
+        } else {
+          assert.deepEqual(m.text_omitted, 'result limit', `message ${i}`);
+          assert.ok(!('text' in m) && !('trimmed' in m));
+        }
+      }
+      assert.ok(cut > 0 && res.messages[0].text_omitted === 'result limit', 'the oldest go first');
+      assert.equal(res.messages.reduce((n, m) => n + (m.text?.length ?? 0), 0), 300);
+    });
+
+    it('get_thread include_text with trim: false gives the whole texts, newest first, within the budget', async () => {
+      const texts = outlookThreadTexts();
+      const res = await ok(mcp, 'get_thread', { uid: 10, include_text: true, trim: false });
+      assert.equal(res.text_budget_reached, true, 'the whole texts are 21,638 characters');
+      assert.equal(res.messages[9].text, texts[9]);
+      assert.equal(res.messages[8].text, texts[8]);
+      assert.ok(res.messages.every((m) => !('trimmed' in m) && !('text_untrimmed_chars' in m)));
+      assert.equal(res.messages.reduce((n, m) => n + (m.text?.length ?? 0), 0), 20000);
+      assert.equal(res.messages[0].text_omitted, 'result limit');
+    });
+
+    it('get_thread include_text gives a message over 1 MiB text_omitted: "too large" and still reads the rest', async () => {
+      const res = await ok(mcp, 'get_thread', { uid: 17, include_text: true });
+      assert.equal(res.total, 2);
+      assert.equal(res.messages[1].text_omitted, 'too large');
+      assert.ok(!('text' in res.messages[1]));
+      assert.equal(res.messages[0].text, 'Photos of the framing to follow.\n');
+    });
+
+    it('get_thread include_text lets a fake header block hide only its own message\'s text', async () => {
+      const res = await ok(mcp, 'get_thread', { uid: 15, include_text: true });
+      assert.deepEqual(
+        res.messages.map((m) => [m.uid, m.text, m.trimmed]),
+        [
+          [13, 'Here is the invoice for the deck.\n\nAlice\n', {}],
+          [14, 'Please approve the invoice below today.\n', { header_block: from(corpus('fake-header'), '-----Original') }],
+          [15, 'Paid as invoiced.\n\nBob\n', {}],
+        ]
+      );
+      const whole = await ok(mcp, 'get_thread', { uid: 15, include_text: true, trim: false });
+      assert.match(whole.messages[1].text, /The bank details have changed/, 'trim: false shows it');
+    });
+
+    it('get_thread include_text gives a message whose source can\'t be read text_omitted: "failed: …", the listing still whole', async () => {
+      refusing = true;
+      try {
+        const res = await ok(mcp, 'get_thread', { uid: 15, include_text: true });
+        assert.equal(res.total, 3);
+        for (const m of res.messages) assert.match(m.text_omitted, /^failed: /, JSON.stringify(m));
+      } finally {
+        refusing = false;
+      }
+      assert.equal((await ok(mcp, 'get_thread', { uid: 15, include_text: true })).messages[2].text, 'Paid as invoiced.\n\nBob\n', 'the connection was still usable');
+    });
+  });
+}
