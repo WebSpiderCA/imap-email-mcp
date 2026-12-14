@@ -122,3 +122,10 @@ not for a start message in All Mail past the newest 1,000 (N1, a new low defect)
 
 - N2 `docs/backlog/specs/B15-get-thread.md:25`: the Behaviour bullet still says "A message in both folders"; with D30 there can be three.
 - N3 `README.md:229` and `server.js` get_thread description: `links_not_followed` and the bounds are explained in the header-path clause only; the Gmail path sets it too (over 1,000 messages).
+
+### B15 review (PR #21), step 3: fix check 2
+
+omp checked ea2a29e: 2026-12-13 19:41:53 to 19:45:09 (3 min 16 s), 14 turns, 32,094 input + 27,050 output (24,289
+reasoning) tokens, 559,488 cache reads, $0.0127. Its gate run: 435 tests, 433 pass, 2 skipped (POSIX-only), 0 fail;
+`npm audit --omit=dev` 0; `node --check` clean. Verdict: N1 fixed, no new findings; N2 and N3 (recorded above; N2 also
+covers the step 1 table's F2 row, which predates N1's fix) left for the nits sweep. Confirmed: no defect, no failing gate.
