@@ -356,14 +356,14 @@ export function parseUid(value, field = 'uid') {
   return n;
 }
 
-/** The most UIDs one mark_email or move_email call takes in uids. */
+/** The most UIDs one mark_email, move_email or delete_email call takes in uids. */
 const MAX_BULK = 200;
 
 /**
- * mark_email's and move_email's target: exactly one of uid (returned as { uid }) and uids (returned as { uids }).
- * uids is a list of 1 to MAX_BULK entries, counted as given; each entry passes parseUid on its own (the error names
- * its position), and duplicates are dropped, keeping the order of first appearance. A uid or uids of null counts as
- * not given.
+ * mark_email's, move_email's and delete_email's target: exactly one of uid (returned as { uid }) and uids (returned
+ * as { uids }). uids is a list of 1 to MAX_BULK entries, counted as given; each entry passes parseUid on its own (the
+ * error names its position), and duplicates are dropped, keeping the order of first appearance. A uid or uids of null
+ * counts as not given.
  */
 function parseUidTarget(args) {
   const given = (key) => args[key] !== undefined && args[key] !== null;
@@ -3000,7 +3000,7 @@ const uidProp = (description = 'Message UID (a single number from list_emails or
   minimum: 1,
   description,
 });
-/** mark_email's and move_email's list of UIDs, the alternative to uid. */
+/** mark_email's, move_email's and delete_email's list of UIDs, the alternative to uid. */
 const uidsProp = (verb) => ({
   type: 'array',
   items: { type: 'integer', minimum: 1 },
@@ -3313,22 +3313,31 @@ export function toolDefinitions(config) {
       name: 'delete_email',
       description:
         (config.allowPermanentDelete
-          ? 'Move one email to Trash. With permanent=true, remove it for good (cannot be undone): there is no copy in Trash, and ' +
+          ? 'Move one email (uid), or many (uids), to Trash. With permanent=true, remove it for good (cannot be undone): there is no copy in Trash, and ' +
             'deleted: false means nothing was removed; partial: true says it is flagged \\Deleted for the ' +
-            "user's mail client to purge: do not retry."
-          : 'Move one email to Trash (recoverable). Permanent deletion is disabled on this server.') +
+            "user's mail client to purge: do not retry. permanent=true takes one uid only: with uids it is refused."
+          : 'Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.') +
         flaggedHint('deleted', ...SOURCE_FLAGGED) +
-        partialHint('deleted is false: the email is still in its folder (source_message says what happened to the original)'),
+        partialHint('deleted is false: the email is still in its folder (source_message says what happened to the original)') +
+        ` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
+        '(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; ' +
+        'failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in ' +
+        'the Trash folder itself are refused: permanent deletion takes one uid at a time.',
       inputSchema: {
         type: 'object',
         properties: {
-          uid: uidProp(),
+          uid: uidProp('Message UID (a single number from list_emails or search_emails); or give uids'),
+          uids: uidsProp('move to Trash'),
           folder: folderProp(),
           ...(config.allowPermanentDelete
-            ? { permanent: { type: 'boolean', description: 'Delete for good instead of moving to Trash (default false)' } }
+            ? {
+                permanent: {
+                  type: 'boolean',
+                  description: 'Delete for good instead of moving to Trash (default false); one uid only, not with uids',
+                },
+              }
             : {}),
         },
-        required: ['uid'],
       },
       annotations: { readOnlyHint: false, destructiveHint: true },
     },
@@ -3815,13 +3824,30 @@ export const handlers = {
   },
 
   async delete_email(config, args) {
-    // One message at a time (D4). uids is refused even next to uid, so one deletion is never read as many.
-    if (args.uids !== undefined && args.uids !== null) {
-      throw new InputError('delete_email deletes one message at a time: give uid, not uids');
-    }
-    const uid = parseUid(args.uid);
+    const { uid, uids } = parseUidTarget(args);
     const folder = parseFolder(args.folder, 'INBOX');
     const permanent = args.permanent === true;
+    // D20: bulk is to Trash only, whatever ALLOW_PERMANENT_DELETE says, so this comes before that setting's check
+    if (uids && permanent) {
+      throw new InputError(
+        'uids are never deleted for good: permanent deletion takes one uid at a time (without permanent, uids are moved to Trash)'
+      );
+    }
+    if (uids) {
+      return withImap(config, async (client) => {
+        const trash = await requireSpecialFolder(client, config, 'trash');
+        // A move from Trash to Trash is no deletion, and the only one left would expunge: refused before anything
+        if (trash === folder) {
+          throw new InputError(
+            `These emails are already in Trash ("${trash}"); permanent deletion takes one uid at a time` +
+              (config.allowPermanentDelete ? ' (uid with permanent=true).' : ', and is disabled on this server.')
+          );
+        }
+        // B7's loop: one existence check, then moveOne for each UID found, every command naming one validated UID
+        const { from, to, new_uids: newUids, source_message: sourceMessage, ...outcome } = await moveMany(client, uids, folder, trash);
+        return { ...outcome, from, deleted_to: to, new_uids: newUids, source_message: sourceMessage };
+      });
+    }
     if (permanent && !config.allowPermanentDelete) {
       throw new InputError('Permanent deletion is disabled (set ALLOW_PERMANENT_DELETE=true to enable it)');
     }

@@ -12,7 +12,7 @@ say-so.
 **Reviewer:** `omp` in `pi`'s place (D23). One review step at a time (the items are stacked, so they're reviewed in
 order).
 
-**Size:** 4 items, then a nits sweep that sets 2.2.0, then an Opus security audit. One PR and one omp review each.
+**Size:** 5 items, then a nits sweep that sets 2.2.0, then an Opus security audit. One PR and one omp review each.
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
@@ -20,11 +20,13 @@ order).
 | **B13** | Bulk `delete_email`: `uids` (up to 200) moves them to Trash; permanent delete stays one at a time | S | [B13](specs/B13-bulk-delete.md) | To do |
 | **B14** | Forwarding: `forward_uid` on `create_draft` and `send_email`, with the original's attachments | M | [B14](specs/B14-forward.md) | To do |
 | **B15** | `get_thread`: every message of a conversation, oldest first | M | [B15](specs/B15-get-thread.md) | To do |
+| **B16** | `IMAP_TOOLS`: choose which tools are exposed (names or groups), to cut the tool list's tokens; it only narrows what the other settings allow | S | [B16](specs/B16-tool-list.md) | To do |
 
 ## Order
 
 B12 first: CO6 changes how a reply reads its original (`replyContext`), which B14's forward reuses. B13 reuses B7's
-per-message loop (`moveMany`). B14 before B15, so `get_thread` can show forwarded messages in a conversation.
+per-message loop (`moveMany`). B14 before B15, so `get_thread` can show forwarded messages in a conversation. B16
+last: it filters the final tool list, get_thread included.
 
 ## Items
 
@@ -80,6 +82,16 @@ From `audit-2.1.0-findings.md` (copied to the spec) and B3's leftover nit N4.
   `get_email` reads one. A message in two folders (Gmail labels) is listed once.
 - Read-only: folders opened read-only, nothing marked read.
 
+### B16: `IMAP_TOOLS` (D26)
+
+- A comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`); unset or
+  empty is every tool, as today.
+- It only narrows: naming a tool whose setting is off (`send_email` without `ALLOW_SEND`) stops the server at startup;
+  a group adds only the tools that are allowed.
+- Hidden tools are refused when called, not only left out of `tools/list`.
+- Measured 2026-12-13: every tool is about 25,800 characters of tool list (6,400–8,000 tokens); `read` would be about
+  6,500.
+
 ## Decisions
 
 Continues 2.1's table ([PLAN.md](PLAN.md), D1 to D18; D1, D2, D8, D9 and D11 apply unchanged). D7's README "What changed" section is gone since PR #17: release notes are in `CHANGELOG.md`, and only the sweep writes 2.2's entry.
@@ -93,6 +105,7 @@ Continues 2.1's table ([PLAN.md](PLAN.md), D1 to D18; D1, D2, D8, D9 and D11 app
 | D23 | 2026-12-13 | The owner: `omp` reviews 2.2's PRs in `pi`'s place, in webspider_cms's `code-reviews.md` steps, set up as in sprint 11's B240n–p brief (below). PR #17 keeps its pi review, which had already started. |
 | D24 | 2026-12-13 | The owner: released as 2.1 was. The version stays 2.1.1 through the items; the nits sweep sets **2.2.0** (`npm version minor --no-git-tag-version`, `server.js` `VERSION`) and adds the CHANGELOG entry. Then an Opus security audit and code review of `backlog-v2.2` against `main`. When the owner says so, the stack is merged into `main` and tagged `v2.2.0`; audit findings go on a new branch that merges as 2.2.1. |
 | D25 | 2026-12-13 | The owner: with `all_folders` and `has_attachment` on a server without SORT (Gmail has none), a folder whose matches exceed the remaining scan budget falls back to its newest matches by UID, within the remaining budget, as 2.1 did, and the result lists it in `folders_by_uid` (it may be missing older mail). A folder goes to `folders_not_scanned` only when no budget is left at all. |
+| D26 | 2026-12-13 | The owner: B16 is added to 2.2 ("Yes, add B16"): `IMAP_TOOLS` lists the tools to expose, by name or group, to cut the tokens the tool list costs on every request. It can only narrow what `ALLOW_SEND`, `ATTACHMENT_DIR` and `ALLOW_PERMANENT_DELETE` allow, never widen it. |
 
 ## The reviewer: omp (D23)
 
@@ -140,9 +153,9 @@ As 2.1's: `npm test` all pass, none skipped; `npm audit --omit=dev` 0 vulnerabil
 fails without the change. B15's Gmail path is tested with hoodiecrow's `X-GM-EXT-1` plugin, and its other path with
 the plain layout.
 
-## Leftover nits sweep (after B15)
+## Leftover nits sweep (after B16)
 
-One branch off B15, one PR: every line under a `Leftover nits` heading in 2.2's specs, those still open from 2.1.1's
+One branch off B16, one PR: every line under a `Leftover nits` heading in 2.2's specs, those still open from 2.1.1's
 last fix check (`R2.1.1-audit-fixes.md`), and PR #17's below. Also D24's version, `CHANGELOG.md`'s `## 2.2.0` entry, and README's "What's new" line.
 
 #### Leftover nits from PR #17 (the changelog, pi fix check 1)
