@@ -1,0 +1,14 @@
+Bob,
+
+That's fine, the 21st it is. I'll send the invoice once the crew is booked.
+
+Regards,
+Alice
+
+-----Original Message-----
+From: Bob Example [mailto:bob@example.com]
+Sent: Monday, December 14, 2026 10:15 AM
+To: Alice Example
+Subject: RE: Revised quote for the deck
+
+Please go ahead and book the crew for the 21st.

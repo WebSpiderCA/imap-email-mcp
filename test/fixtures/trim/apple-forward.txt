@@ -1,0 +1,19 @@
+FYI, see the note from the supplier below.
+
+Begin forwarded message:
+
+From: Carol Supplier <carol@example.com>
+Subject: Cedar decking delivery
+Date: December 14, 2026 at 8:30:00 AM PST
+To: Alice Example <alice@example.com>
+
+Hi Alice,
+
+The cedar decking will arrive on the 19th, not the 18th.
+
+Thanks!
+Carol
+
+> On Dec 13, 2026, at 4:00 PM, Alice Example <alice@example.com> wrote:
+>
+> When will the cedar decking arrive?

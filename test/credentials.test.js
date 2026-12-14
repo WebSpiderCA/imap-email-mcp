@@ -23,14 +23,14 @@ import {
   parseMacPassword,
   readCredential,
   resolvePasswords,
-} from '../credentials.js';
-import { loadConfig, validateConfig } from '../server.js';
+} from '../src/lib/credentials.js';
+import { loadConfig, validateConfig } from '../src/lib/config.js';
 
 /**
  * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
- * DG5), then with the test's own settings. test/server.test.js and test/credentials.test.js keep the same list, and
- * each checks it against server.js.
+ * DG5), then with the test's own settings. test/support/mcp.js (for the other test files) and this file keep the same
+ * list, and test/config.test.js and this file each check it against src/lib/config.js.
  */
 const SERVER_SETTINGS = [
   'IMAP_HOST', 'IMAP_PORT', 'IMAP_TLS', 'IMAP_USER', 'IMAP_PASSWORD', 'IMAP_PASSWORD_CREDENTIAL', 'IMAP_TLS_REJECT_UNAUTHORIZED',
@@ -38,12 +38,16 @@ const SERVER_SETTINGS = [
   'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_TLS_REJECT_UNAUTHORIZED', 'SMTP_REQUIRE_TLS', 'EMAIL_FROM',
   'ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'SMTP_SAVE_SENT', 'IMAP_DRAFTS_FOLDER', 'IMAP_SENT_FOLDER', 'IMAP_TRASH_FOLDER',
   'MAX_BODY_CHARS', 'SIGNATURE_FILE', 'ATTACHMENT_DIR', 'MAX_ATTACHMENT_BYTES', 'MAX_RECEIVED_BYTES', 'IMAP_TOOLS',
+  'IMAP_ACCOUNTS_FILE', 'IMAP_STATE_DIR', 'IGNORE_SENDERS', 'HIDE_AUTOMATED',
 ];
-/** process.env without SERVER_SETTINGS, then `settings`: the environment index.js is started with. */
-const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k))), ...settings });
-/** The variables server.js reads from the environment, from its source. */
+/**
+ * process.env without SERVER_SETTINGS or a numbered account variable (IMAP_<n>_..., B21), then `settings`: the
+ * environment index.js is started with.
+ */
+const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k) && !/^IMAP_\d+_/i.test(k))), ...settings });
+/** The variables src/lib/config.js reads from the environment, from its source. */
 const settingsRead = () =>
-  [...new Set([...readFileSync(fileURLToPath(new URL('../server.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
+  [...new Set([...readFileSync(fileURLToPath(new URL('../src/lib/config.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
 
 const SECRET = 'S3cret-pw "q" $(x)';
 /** A name with every character a shell or script would treat specially, including a line break. */
@@ -167,6 +171,24 @@ describe('credential store: the command per platform (B8)', () => {
       for (const k of Object.keys(options.env)) assert.ok(!/^(IMAP|SMTP)_PASSWORD$/i.test(k), `${platform}: ${k} reached the child`);
       assert.equal(options.env.PATH, '/usr/bin', platform);
       assert.equal(options.env.DBUS_SESSION_BUS_ADDRESS, 'unix:path=/run/user/1/bus', `${platform}: the keyring's bus address is kept`);
+    }
+  });
+
+  // 2.3 audit, AC5: only IMAP_PASSWORD and SMTP_PASSWORD were dropped, so the numbered accounts' plain passwords
+  // (IMAP_1_PASSWORD, IMAP_2_SMTP_PASSWORD) reached the child.
+  it('the child gets no variable whose name ends in PASSWORD: the numbered accounts\' neither (AC5)', () => {
+    const env = {
+      PATH: '/usr/bin',
+      IMAP_1_PASSWORD: 'p1',
+      IMAP_2_SMTP_PASSWORD: 'p2',
+      imap_20_password: 'p3',
+      IMAP_3_PASSWORD_CREDENTIAL: 'imap-email-mcp-three',
+      SOME_TOOL_PASSWORD: 'p4',
+    };
+    for (const platform of ['win32', 'darwin', 'linux']) {
+      const { options } = credentialCommand('n', { platform, env });
+      assert.deepEqual(Object.keys(options.env).filter((k) => /PASSWORD/i.test(k)), ['IMAP_3_PASSWORD_CREDENTIAL'], platform);
+      assert.equal(options.env.PATH, '/usr/bin', platform);
     }
   });
 
@@ -399,7 +421,7 @@ describe('IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)'
   it('index.js stops at startup with the credential named when it cannot be read', async () => {
     const name = `imap-email-mcp-test-missing-${randomUUID()}`;
     const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name });
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => (stderr += d));
     const code = await new Promise((resolve) => child.on('exit', resolve));
@@ -415,7 +437,7 @@ describe('IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)'
  */
 function startIndex(settings) {
   const env = indexEnv(settings);
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (d) => {
     stderr += d;
@@ -559,7 +581,7 @@ describe('credential store: a real round-trip through Windows Credential Manager
   it('save-password.ps1 warns when a piped password has a "?" (PowerShell 5.1 pipes non-ASCII as "?": CR6)', async () => {
     const name = `imap-email-mcp-test-${randomUUID()}`;
     const { file } = credentialCommand('x', { platform: 'win32' });
-    const script = fileURLToPath(new URL('../save-password.ps1', import.meta.url));
+    const script = fileURLToPath(new URL('../scripts/save-password.ps1', import.meta.url));
     const run = (args, stdin = '') =>
       new Promise((resolve) => {
         const child = execFile(file, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { timeout: 60000, windowsHide: true }, (err, stdout, stderr) =>
@@ -587,7 +609,7 @@ describe('credential store: a real round-trip through Windows Credential Manager
     const name = `imap-email-mcp-test-${randomUUID()}${extra}`;
     const value = `pw-${randomUUID()} ünï "z"`;
     const { file } = credentialCommand('x', { platform: 'win32' });
-    const script = fileURLToPath(new URL('../save-password.ps1', import.meta.url));
+    const script = fileURLToPath(new URL('../scripts/save-password.ps1', import.meta.url));
     const run = (args, stdin = '') =>
       new Promise((resolve) => {
         const child = execFile(file, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { timeout: 60000, windowsHide: true }, (err, stdout, stderr) =>
@@ -662,7 +684,7 @@ if (action === 'lookup') {
 `;
 
 describe('save-password.sh on Linux, with stand-ins for uname and secret-tool (B8)', { skip: !BASH && 'no bash (Git for Windows) found' }, () => {
-  const script = fileURLToPath(new URL('../save-password.sh', import.meta.url));
+  const script = fileURLToPath(new URL('../scripts/save-password.sh', import.meta.url));
 
   /** A fresh stand-in keyring holding `items`; run(args, stdin) runs the script against it. */
   function keyring(items) {

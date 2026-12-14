@@ -1,0 +1,12 @@
+Hi Alice,
+
+The deploy script stops at the heredoc. This is what I typed at the prompt:
+
+    $ cat <<EOF > config.txt
+> host=example.com
+> port=8080
+> EOF
+
+and the shell said "unexpected end of file". Any idea?
+
+Bob
