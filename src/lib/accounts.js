@@ -47,6 +47,9 @@ export const ACCOUNT_SETTINGS = {
   SIGNATURE_FILE: 'string',
   ATTACHMENT_DIR: 'string',
   MAX_RECEIVED_BYTES: 'number',
+  // The listings' ignore list and hide_automated's default (B24): a comma-separated string in the file too.
+  IGNORE_SENDERS: 'string',
+  HIDE_AUTOMATED: 'boolean',
 };
 
 /** The settings that are the server's, not an account's: set once, as plain variables, whichever way accounts are configured. */

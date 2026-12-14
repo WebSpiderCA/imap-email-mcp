@@ -40,6 +40,17 @@ Also:
   a local `state.json` (owner-only, written atomically; no message content, subjects or addresses); a corrupt one is
   reported as `state_warning`, treated as empty and kept aside on the next mark. Nothing is stored or changed on the
   mail server. With several accounts each account keeps its own entry.
+- **Ignoring automated senders** (see [Ignoring automated senders](README.md#ignoring-automated-senders)): a
+  per-account `IGNORE_SENDERS` (at most 50 From substrings, such as `noreply@` or `@news.example.com`) leaves those
+  senders' mail out of `list_emails` and `search_emails`, in the server's search, so `limit` and `total_matches`
+  count only what is shown; the result says how many were hidden (`ignored_hidden`) and `include_ignored: true` shows
+  them. `hide_automated: true` (or the account's `HIDE_AUTOMATED=true`) also leaves out mail with an
+  `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header or `Precedence: bulk`, `list` or `junk`, counted in
+  `automated_hidden`. A bad entry stops the server at startup, naming its position.
+- **Compact lists** (see [Compact lists](README.md#compact-lists)): `format: "compact"` on `list_emails` and
+  `search_emails` gives `columns` and one tab-separated line per message (UID, UTC date, first sender, subject, flag
+  letters, an 80-character preview) instead of `messages`, about 37% of the JSON's size for 20 or 100 messages.
+  Control characters and line separators in a field become spaces, so no field can fake another line or column.
 - **`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first** (among the copies read), as
   `get_thread` does since 2.2.0, so a later message reusing the ID of one you sent no longer stands in for yours; a
   copy that differs in From, Subject or Date is listed as well, each listed copy carrying `duplicate_message_id: true`

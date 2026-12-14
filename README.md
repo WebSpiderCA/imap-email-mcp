@@ -156,6 +156,8 @@ Add to your config file:
 | `ATTACHMENT_DIR` | none | Absolute path of an existing folder for attachments; adds `list_attachments` and `download_attachment`, and the `attachments` argument of `create_draft`, `update_draft` and `send_email`. The server creates `outbox/` and `received/` in it; see [Attachments](#attachments) |
 | `MAX_ATTACHMENT_BYTES` | `26214400` (25 MiB) | The largest attachment `download_attachment` saves, and the largest file attached from `outbox/`, in bytes (at most 104,857,600, 100 MiB); a larger download is refused and the others are still saved, a larger file to attach stops the call. Each one is held in memory until it is complete. Files attached from `outbox/` come to at most 25 MiB per message whatever this says, so a value above that only raises the download limit |
 | `MAX_RECEIVED_BYTES` | `1073741824` (1 GiB) | The most `received/` may hold, in bytes: `download_attachment` refuses an attachment that would take it over this (or over 10,000 files); one call saves at most 256 MiB. Remove files from `received/` to make room |
+| `IGNORE_SENDERS` | none | Senders `list_emails` and `search_emails` leave out unless asked (`include_ignored: true`): a comma-separated list of at most 50 substrings of the From header, such as `noreply@`, `@news.example.com` or `alerts@bank.example`, each 1 to 254 characters without spaces, quotes or control characters (spaces around the commas are ignored). A bad entry stops the server at startup, naming its position. See [Ignoring automated senders](#ignoring-automated-senders) |
+| `HIDE_AUTOMATED` | `false` | `true` makes `hide_automated` the default for this account: mail with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or `Precedence: bulk`, `list` or `junk`, is left out unless a call says `hide_automated: false`. Only `true` or `false`. See [Ignoring automated senders](#ignoring-automated-senders) |
 | `IMAP_ACCOUNTS_FILE` | none | Absolute path of a JSON file of accounts, for one server serving several mailboxes; see [Several accounts](#several-accounts), which also gives the numbered form of each setting above (`IMAP_1_HOST`, …) |
 | `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, one that exists and isn't a folder, or one that can't be checked (on Linux and macOS, for example a path through a file) stops the server at startup. Server-wide |
 | `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
@@ -234,9 +236,9 @@ default in every account, with nothing taken from another account: `ALLOW_SEND`,
 
 | Setting | Scope | In an accounts file |
 |---|---|---|
-| `IMAP_HOST`, `IMAP_USER`, `IMAP_PASSWORD_CREDENTIAL`, `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD_CREDENTIAL`, `EMAIL_FROM`, `SMTP_SAVE_SENT`, `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER`, `IMAP_TRASH_FOLDER`, `SIGNATURE_FILE`, `ATTACHMENT_DIR` | per account | string |
+| `IMAP_HOST`, `IMAP_USER`, `IMAP_PASSWORD_CREDENTIAL`, `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD_CREDENTIAL`, `EMAIL_FROM`, `SMTP_SAVE_SENT`, `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER`, `IMAP_TRASH_FOLDER`, `SIGNATURE_FILE`, `ATTACHMENT_DIR`, `IGNORE_SENDERS` (comma-separated, as the variable) | per account | string |
 | `IMAP_PORT`, `IMAP_CONNECTION_TIMEOUT` (or `IMAP_AUTH_TIMEOUT`), `IMAP_SOCKET_TIMEOUT`, `SMTP_PORT`, `MAX_RECEIVED_BYTES` | per account | number |
-| `IMAP_TLS`, `IMAP_REQUIRE_TLS`, `IMAP_TLS_REJECT_UNAUTHORIZED`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, `SMTP_TLS_REJECT_UNAUTHORIZED`, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` | per account | `true` / `false` |
+| `IMAP_TLS`, `IMAP_REQUIRE_TLS`, `IMAP_TLS_REJECT_UNAUTHORIZED`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, `SMTP_TLS_REJECT_UNAUTHORIZED`, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `HIDE_AUTOMATED` | per account | `true` / `false` |
 | `IMAP_PASSWORD`, `SMTP_PASSWORD` | per account | refused (numbered variables only: `IMAP_1_PASSWORD`) |
 | `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `IMAP_TOOLS`, `IMAP_STATE_DIR`, `IMAP_ACCOUNTS_FILE` | server-wide: set once, as plain variables | not in the file |
 
@@ -343,6 +345,69 @@ costs at most a repeated message, never a skipped one). Entries for accounts you
 20 accounts and 500 folders per account (a mark past that is refused, naming the cap), and 1 MiB. A folder whose name
 is over 1,000 characters or holds a line break can be listed with `new_only` but not marked checked.
 
+### Ignoring automated senders
+
+A scheduled check reads less noise when the mail you never read is left out. Two rules do that, in `list_emails` and
+`search_emails` (with or without `all_folders`, with `new_only`, and for each account in a call across accounts, each
+with its own settings):
+
+- **`IGNORE_SENDERS`** (per account): a comma-separated list of senders, such as
+  `IGNORE_SENDERS=noreply@,@news.example.com,alerts@bank.example` (`IMAP_1_IGNORE_SENDERS` in the numbered way, a
+  string in an accounts file). Each entry is a **substring of the From header**, matched as the server's IMAP
+  `SEARCH FROM` matches it (without case): an exact address, `@domain` or a prefix such as `noreply@` all work. It is a
+  substring, so `@example.com` also hides `@example.com.au`, and on most servers the sender's display name is searched
+  too (an entry `news` hides "Newsletter Team <team@shop.example>"): a rule may hide more than you meant, never less.
+  At most 50 entries, each 1 to 254 characters without spaces, quotes or control characters; a bad one stops the
+  server at startup, naming the account and the entry's position (never its text).
+- **`hide_automated: true`** (a call's argument; `HIDE_AUTOMATED=true` makes it the account's default, and
+  `hide_automated: false` then shows the mail again for that call): leaves out mail with an `Auto-Submitted` header
+  (any value, so a rare `Auto-Submitted: no` is hidden too), a `List-Unsubscribe` or `List-Id` header, or
+  `Precedence: bulk`, `list` or `junk`.
+
+Both are part of the server's search (`NOT (OR FROM … HEADER …)`), so `limit`, `total_matches`, `new_only` and
+`has_attachment`'s scan count only the mail shown: `limit: 3` gives the 3 newest messages not hidden. A server that
+refuses such a search fails the folder as any failed search does (an error, or `folders_failed` with `all_folders`);
+it is never listed unfiltered.
+
+**The counts.** The result always says what was hidden: `ignored_hidden` (the account has `IGNORE_SENDERS` and the
+call has no `include_ignored: true`) and `automated_hidden` (with `hide_automated`), each the matches its own rule
+hid, so a message both rules hide is counted in both. With `all_folders` each is the sum over `folders_searched`; with
+`has_attachment` it counts the hidden matches of the other criteria, without checking their attachments. Each costs
+one more UID-only `SEARCH` per folder (no message is fetched). Without a list there is no `ignored_hidden`.
+
+**`include_ignored: true`** lists the ignored senders' mail again for that call (`hide_automated` still applies).
+
+**With `new_only`,** a mark moves to the highest UID *listed*: a hidden message below it is passed over (you asked
+for it to be hidden), and one above it stays new, so the next check counts it in `ignored_hidden` again until newer
+mail is listed and marked.
+
+### Compact lists
+
+`format: "compact"` on `list_emails` and `search_emails` gives one line per message instead of an object, for a
+scheduled check that reads many messages. Every other field of the result stays; `messages` is replaced by:
+
+```json
+{
+  "format": "compact",
+  "columns": ["uid", "date", "from", "subject", "flags", "preview"],
+  "lines": ["4512\t2026-12-14 08:00\tAlice Example <alice@example.com>\tLunch?\tS A\tAre you free on Friday? I was thinking of the new place on…"]
+}
+```
+
+- `uid`; `folder` (only with `all_folders`); `date`, `YYYY-MM-DD HH:MM` in **UTC** from the Date header (one that
+  isn't a date is kept as written); `from`, the first address, with `+n` when there are n more; `subject`; `flags`,
+  letters: `S` seen, `F` flagged, `A` answered, `D` draft, `@` has attachments (only when the server gives the
+  structure); `dup` (only when a listed message has `duplicate_message_id`: `yes` for those); `preview`, cut to 80
+  characters with `…` (no column with `previews: false`).
+- The fields are tab-separated and each line is its own JSON string. Every control character in a field (tab, CR and
+  LF included) and the Unicode line and paragraph separators become a space, and runs of spaces one, so a subject or
+  a name can never fake another line or column. The text is still the email's, untrusted.
+- With `account: "all"` or a list, each account's entry has its own `columns` and `lines`.
+
+`format: "json"` (the default) is the usual result. Measured on a mailbox of ordinary mail (step 0 of the B24 spec),
+as the server prints it: 20 messages take 10,006 bytes as JSON and 3,815 compact (38%, about 2,500 tokens against
+950), 100 messages 49,692 and 18,290 (37%); with `previews: false`, 33% and 31%.
+
 ### Keeping your password out of the config
 
 `IMAP_PASSWORD` sits in plain text in your MCP client's config file. Instead, store the password in your operating system's credential store and give the server only its name:
@@ -409,9 +474,9 @@ Bridge's certificate is self-signed. Trusting it with `NODE_EXTRA_CA_CERTS` (set
 | Tool | Description |
 |------|-------------|
 | `list_folders` | List folders with their special use (Drafts, Sent, Trash...). Takes `account: "all"` or a list of accounts (see [Several accounts](#several-accounts)) |
-| `list_emails` | Most recently received emails in a folder; `unseen_only`, `since_date` and `before_date` combine. Each has `seen`, `flagged`, `has_attachments` and a `preview` (up to 160 characters of its text; `previews: false` leaves it out). Takes `account: "all"` or a list of accounts, the result grouped by account (see [Several accounts](#several-accounts)). With `IMAP_STATE_DIR`, `new_only: true` lists only what arrived since the folder was last marked checked, and `mark_checked: true` marks it (see [New mail since the last check](#new-mail-since-the-last-check)) |
+| `list_emails` | Most recently received emails in a folder; `unseen_only`, `since_date` and `before_date` combine. Each has `seen`, `flagged`, `has_attachments` and a `preview` (up to 160 characters of its text; `previews: false` leaves it out). Takes `account: "all"` or a list of accounts, the result grouped by account (see [Several accounts](#several-accounts)). With `IMAP_STATE_DIR`, `new_only: true` lists only what arrived since the folder was last marked checked, and `mark_checked: true` marks it (see [New mail since the last check](#new-mail-since-the-last-check)). Leaves out the account's `IGNORE_SENDERS` (`include_ignored: true` shows them) and, with `hide_automated: true`, automated mail, counting each in `ignored_hidden` and `automated_hidden` (see [Ignoring automated senders](#ignoring-automated-senders)); `format: "compact"` gives one line per message (see [Compact lists](#compact-lists)) |
 | `get_email` | Read one email (text, optional HTML, attachments with an `index` and the `content_type` the message declares, embedded images marked `embedded: true`); long bodies are read in windows (`max_chars`, `offset`, and `html_offset` for the HTML); an email over 50 MiB is refused (its attachments can still be saved with `download_attachment`); does not mark it read |
-| `search_emails` | Search by subject, from, to, body, `text` (anywhere), dates, unread, `flagged`, `has_attachment`; `all_folders: true` searches every folder except Trash and Junk (`folders_by_uid` names any folder taken newest by UID rather than by date, see Listing and search). Results as in `list_emails`; takes `account: "all"` or a list of accounts as `list_emails` does |
+| `search_emails` | Search by subject, from, to, body, `text` (anywhere), dates, unread, `flagged`, `has_attachment`; `all_folders: true` searches every folder except Trash and Junk (`folders_by_uid` names any folder taken newest by UID rather than by date, see Listing and search). Results as in `list_emails`; takes `account: "all"` or a list of accounts, `include_ignored`, `hide_automated` and `format` as `list_emails` does |
 | `get_thread` | The conversation a message is in, oldest first, at most 50 (the 50 newest with `truncated: true` and `total`), each as in `list_emails` with its `folder`, `message_id` and `in_reply_to`. On Gmail (`X-GM-EXT-1`) one search by its thread ID in All Mail (UIDs and `folder` are All Mail's; a start message All Mail leaves out, in Spam or Trash, is listed from its own folder). Elsewhere, or when Gmail has no All Mail folder, it can't be searched or the search finds nothing (`method: "headers"`), only the message's folder, Sent and INBOX are searched: for messages with the same subject (`Re:`, `Fwd:`, `Fw:`, `AW:`, `SV:`, `Antw:` ignored) and by Message-ID, In-Reply-To, References and `X-Forwarded-Message-Id` (forwards), following every link found, so a long Outlook conversation (each reply citing only its parent) is found whole. Only messages linked to this one through message IDs are listed: another conversation with the same subject never is. `links_not_followed: true` means a bound left some out and messages may be missing: by thread ID (`method: "gmail_thread_id"`), a thread of more than 1,000 messages (the newest 1,000 are read); by headers (`method: "headers"`, on Gmail too), 500 IDs, 1,000 messages kept or read by ID, 1,000 same-subject messages or 100 searches per folder, or IDs not followed: a found message's References past its first and newest 50 (so a stranger's message with thousands of IDs holds only those), and IDs no search can take (a quote, a backslash, non-ASCII, over 900 characters). A message in two folders is listed once (by Message-ID), from the copy that arrived first, so a later message reusing an ID (a stranger's, say, copying your reply's Message-ID into your INBOX) never replaces your copy in Sent; when copies of one Message-ID differ in From, Subject or Date, the listed ones carry `duplicate_message_id: true` (and the start message is listed too when it is the later one). `message_id` and `in_reply_to` are the first ID of each header of at most 900 bytes. `folders_searched` lists the folders searched, `folders_failed` any where a search failed; does not mark anything read |
 | `list_drafts` | List drafts, with the same fields as `list_emails` |
 | `get_draft` | Read one draft, with its HTML; attachments as in `get_email` |
