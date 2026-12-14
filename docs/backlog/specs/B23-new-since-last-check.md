@@ -44,8 +44,9 @@ Decisions the spec left open (none changes the goal):
    IMAP's maximum (4294967295) searches nothing.
 3. `stored_uid` is left out after a UIDVALIDITY change too (nothing was compared), not only on a first check.
 4. A server that reports no UIDVALIDITY for the folder fails a new_only call: it can't tell which messages are new.
-5. The baseline is UIDNEXT − 1 as the folder was opened (without UIDNEXT, the highest UID from a search), and never
-   below the highest UID listed.
+5. The baseline is UIDNEXT − 1 as the folder was opened, and never below the highest UID listed. Without a usable
+   UIDNEXT (none, or one above 2^32 − 1, review F2) it is the highest UID from a search, taken right after the folder
+   opens and before the listing (fix check 1), so a message arriving meanwhile is listed, never marked unlisted.
 6. With new_only, `total_matches` counts the new matches.
 7. Corrupt also covers: a key twice in one object (B21's `duplicateKey`), any unknown key, an account key that isn't an
    account name, more than 20 accounts or 500 folders, a file that isn't UTF-8 or is over 1 MiB. The test's "`__proto__`
@@ -72,7 +73,8 @@ mutations of the `N:*` filter and the oldest-first page each fail their tests.
 
 - `IMAP_STATE_DIR`: an absolute path, **server-wide** (one for every account, added with `MAX_BODY_CHARS` and the
   others to both server-wide lists, so it is refused in the accounts file and as `IMAP_<n>_STATE_DIR`). A relative path,
-  or a path that exists and is not a directory, is a startup error naming the variable, not the path.
+  a path that exists and is not a directory, or a path that can't be checked (on Linux and macOS, for example a path
+  through a file: review step 2), is a startup error naming the variable, not the path.
 - Unset or empty: the feature is off. `new_only` and `mark_checked` are then **absent from the schema** (as B21 leaves
   out `account` with one account) and refused if passed, saying to set `IMAP_STATE_DIR`.
 - The directory is created on the first write if it doesn't exist (mode `0o700`), and the file inside it is
@@ -130,6 +132,8 @@ mutations of the `N:*` filter and the oldest-first page each fail their tests.
     **corrupt**. It is reported in the result as `state_warning` (the variable's name and what was wrong, no path, no
     content) and treated as empty state, never trusted in part.
 - **Write (only on `mark_checked`):**
+  - A folder key the reader would refuse (over 1,000 characters, or holding CR, LF or NUL) is refused before
+    anything is made: the folder is listed but not marked (review F1, one rule `isFolderKey` for reader and writer).
   - Re-read the file, merge in this folder's entry (for the same server and UIDVALIDITY, keep the larger
     `last_uid`), and write to a temporary file in the same directory. fsync it, then rename it over `state.json`.
   - Two server processes sharing the directory therefore never leave a half-written file. A lost race costs at most

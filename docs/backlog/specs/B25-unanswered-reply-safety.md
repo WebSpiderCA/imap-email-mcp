@@ -49,7 +49,7 @@ set `links_not_followed`. Design details the spec leaves open:
 - Skipped: the original and its copies (same Message-ID), messages From one of `ownAddresses` (logins compared whole),
   and messages flagged `\Draft` (Gmail's All Mail holds drafts).
 - "Not checked": the lookup threw; `links_not_followed`; any folder in `folders_failed` (a newer message may be in
-  it); or the original has no Message-ID, In-Reply-To or References (the headers path can't find anything).
+  it); or the original has no usable Message-ID, In-Reply-To or References (the headers path can't find anything).
 - The refusal quotes the newer message's Date (an unparsable one is kept as written), From and Subject through
   `blockLine` and `JSON.stringify`, so the sender's text stays on one line of the error.
 - `reply_to_latest` is checked with `reply_all` and `quote_original` in `replyOptions` (a boolean, only with
@@ -63,8 +63,8 @@ and a changed UIDVALIDITY flags nothing (`failed: the UIDVALIDITY of "<folder>" 
 
 **`send_draft`.** `create_draft` writes `In-Reply-To` from `replyContext` and `update_draft` keeps it (`firstId`), so a
 draft made here has one ID. The first ID of the draft's `In-Reply-To` is taken. `SEARCH HEADER Message-ID` matches a
-substring, so the matches' envelopes are fetched (built with at most 20, more being "more than one"; the review's F1
-made it 100 at a time up to 500, more being "not set: ... too many to check") and only an exact Message-ID
+substring, so the matches' envelopes are fetched (the build read at most 20, more was "more than one"; the review's
+F1 made it 100 at a time up to 500, more being "not set: ... too many to check") and only an exact Message-ID
 counts. An ID that fails `THREAD_ID` sends no SEARCH and gives `answered: "not set: the draft's In-Reply-To is not a
 Message-ID that can be searched for"` (a reason the spec didn't list). `answered` never makes the result `partial`:
 the draft is sent either way and a retry wouldn't set it.
@@ -177,7 +177,7 @@ and 7,853,568 cache-read tokens, $0.0630. Verdict: approve the design and main p
 
 | Finding | Outcome |
 |---|---|
-| F1 (low/medium): `markAnsweredById` with more than 20 `SEARCH HEADER` matches (substring) reports "more than one" without reading them, so a single exact Message-ID among them is never flagged | Fixed: the matches' envelopes are read 100 at a time until two exact ones are found, up to 500 matches; past 500, `answered: "not set: more than 500 messages in INBOX have a Message-ID containing that ID, too many to check"` and nothing is flagged. Tests (both layouts): one exact among 120 containing ones is set and only it changes; 501 matches give "not set" and change nothing (both fail on 7b03edb's `send.js`) |
+| F1 (low/medium): `markAnsweredById` with more than 20 `SEARCH HEADER` matches (substring) reports "more than one" without reading them, so a single exact Message-ID among them is never flagged | Fixed: the matches' envelopes are read 100 at a time until two exact ones are found, up to 500 matches; past 500, `answered: "not set: more than 500 messages in INBOX have a Message-ID containing that ID, too many to check"` and nothing is flagged. Tests (both layouts): one exact among 120 containing ones is set and only it changes; 501 containing IDs plus the exact one (502 matches) give "not set" and change nothing (both fail on 7b03edb's `send.js`) |
 | F1, related: a Message-ID with a comment (`<id> (comment)`) is compared raw, so it isn't found | By design: the whole Message-ID as the server's envelope gives it (`messageIdOf`) is what identifies a message in `get_thread`, the `all_folders` dedup and this check; comparing first IDs would let `<id><junk>` count as a second copy. Both ways fail safe (nothing flagged) |
 | F2 (docs): the `"not set: ..."` reason isn't in the `send_draft` description or the README | Fixed: both list `"not set: <why>"` (an ID that can't be searched for, or too many matches), and the README says matches are compared whole |
 | F3 (consistency): `forward_uid` with `reply_to_latest` is refused by `replyOptions`, not with the forward message | Fixed: `forwardOptions` refuses it ("forward_uid can't be used with reply_to_latest"), and the README's Forwarding sentence and the `forward_uid` description list it. Test on `create_draft` and `send_email` (fails on 7b03edb); `drafts.test.js`'s description check updated |

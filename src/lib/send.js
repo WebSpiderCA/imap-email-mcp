@@ -44,7 +44,7 @@ export async function markAnswered(client, target) {
  * The most matches of a draft's In-Reply-To whose envelopes are read (SEARCH HEADER matches a substring, so a
  * malformed Message-ID that contains the ID matches too); more is "not set: ... too many to check".
  */
-export const MAX_ANSWERED_MATCHES = 500;
+const MAX_ANSWERED_MATCHES = 500;
 
 /** How many of those matches' envelopes are read at a time, until two exact ones are found. */
 const ANSWERED_BATCH = 100;

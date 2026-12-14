@@ -323,8 +323,10 @@ function readAccountsFile(path) {
       } else if (kindOf(value) !== type) {
         problem = `${key} must be a ${type} (got ${kindOf(value)})`;
       } else if (type === 'number' && !Number.isSafeInteger(value)) {
-        // JSON reads 1e21 as a number; as text ("1e+21") it would pass config.js's positive-whole-number check.
-        problem = `${key} must be a whole number of at most ${Number.MAX_SAFE_INTEGER} (got ${quoted(value)})`;
+        // JSON reads 1e21 as a number; as text ("1e+21") it would pass config.js's positive-whole-number check. Only a
+        // value too large is told the limit; a negative or fractional one (-1e21, -1.5) is told what config.js says.
+        const limit = value > Number.MAX_SAFE_INTEGER ? ` of at most ${Number.MAX_SAFE_INTEGER}` : '';
+        problem = `${key} must be a positive whole number${limit} (got ${quoted(value)})`;
       }
       if (problem) {
         problems.push(`${label}: ${problem}`);

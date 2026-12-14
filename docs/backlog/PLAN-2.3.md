@@ -1,8 +1,8 @@
 # Backlog 2.3: plan
 
 **Focus:** the repository's layout (D27 part 1), several accounts in one server (D27 part 2, D34) and the scheduled-
-check features that build on them (D33's 2.3 ideas), released as **2.3.0** under the name "IMAP Email MCP Server
-(Enterprise Fork)" (D28). The safety model is unchanged: single validated UIDs, no folder-wide purge, sending,
+check features that build on them (D33's 2.3 ideas), released as **2.3.0** under today's name (the rename moved to
+3.0: D44). The safety model is unchanged: single validated UIDs, no folder-wide purge, sending,
 permanent delete and attachments opt-in (now per account), email treated as untrusted.
 
 **Base:** branch `backlog-v2.3`, cut from `main` at 2.2.0 (021fde0). It holds this plan; each item's spec is added
@@ -11,7 +11,7 @@ later item branches off the previous item's branch once that one's review is con
 
 **Reviewer:** `omp` (D23), one review step at a time. **Emails:** one summary when 2.3.0 is merged and tagged, plus
 one whenever a run stops and needs the owner (D36). **Close:** runs on its own as 2.2's did (D31, D36): nits sweep
-(2.3.0, the rename, CHANGELOG), an Opus audit of `main...` the stack head, its fixes in their own PR, then the merge,
+(2.3.0, CHANGELOG; no rename: D44), an Opus audit of `main...` the stack head, its fixes in their own PR, then the merge,
 the tag `v2.3.0` and the email.
 
 **Size:** 9 items, then the sweep, the audit and its fixes. One PR and one omp review each.
@@ -27,6 +27,7 @@ the tag `v2.3.0` and the email.
 | **B24** | A per-account ignore list of automated senders, hidden unless asked; a compact one-line-per-message list format (D33) | M | [B24](specs/B24-ignore-and-compact.md) | PR #33 |
 | **B25** | `unanswered` filter; `\Answered` set on the original when a reply is sent; a reply to a message that isn't the conversation's latest refused unless forced (D33) | M | [B25](specs/B25-unanswered-reply-safety.md) | PR #34 |
 | **B26** | Trimmed reading: quoted history, signatures, mobile footers and Outlook header blocks cut (full text on request); `get_thread` can return the conversation's text in one call (D33) | L | [B26](specs/B26-trimmed-reading.md) | PR #35 |
+| **SWEEP-2.3** | Leftover nits sweep: 2.3.0, the CHANGELOG in Keep a Changelog form (D43), D42–D44, WebSpiderCA links, the login error | M | [SWEEP-2.3](specs/SWEEP-2.3-leftover-nits.md) | PR #36 |
 
 ## Order
 
@@ -62,9 +63,9 @@ function's body is byte-for-byte the one it moved from (a script can show it), s
 
 ### B20: `all_folders` first copy (2.2 audit SE1, deferred)
 
-`search_emails` with `all_folders` lists each Message-ID once, from the copy that arrived first (INTERNALDATE, then
-folder order, then UID), as `get_thread` does since 2.2.0, and flags a differing copy `duplicate_message_id: true`
-(Step 0: the differing copy is listed too, and every listed copy of that ID is flagged).
+`search_emails` with `all_folders` lists identical copies of a Message-ID once, from the copy that arrived first
+(INTERNALDATE, then folder order, then UID), as `get_thread` does since 2.2.0; a copy that differs in From, Subject or
+Date is listed too, and every listed copy of that ID is flagged `duplicate_message_id: true` (Step 0).
 The merge reads only each folder's `limit` newest, so the spec says what "first" means when the earliest copy isn't
 among them (the default: first among the copies read, documented as such).
 
@@ -132,9 +133,8 @@ thread whole and trimmed.
 
 One branch off B26, one PR: every line under a `Leftover nits` heading in 2.3's specs, and the two from 2.2's R2.2
 fix check (below). Also the version 2.3.0 (`npm version minor --no-git-tag-version`, `VERSION`), `CHANGELOG.md`'s
-`## 2.3.0` entry, README's "What's new" line, and the rename (D28): "IMAP Email MCP Server (Enterprise Fork)" in the
-README title, the startup message, the file header comments, `.env.example`'s first line, the MCP server info if it
-carries the display name, and `package.json`'s description. The npm package name stays `imap-email-mcp` until 3.0
+`## 2.3.0` entry and README's "What's new" line; the rename (D28) is not in 2.3, it moved to 3.0 (D44). The npm
+package name stays `imap-email-mcp` until 3.0
 publishes it as `@drmadcow/imap-email-mcp` (D35, D41).
 
 #### Leftover nits from 2.2 (R2.2, omp fix check 1)
@@ -152,3 +152,6 @@ D1–D40 are in `PLAN-2.2.md` (and `PLAN.md` for 2.1); they still apply where th
 | # | Date | Decision |
 |---|---|---|
 | D41 | 2026-12-14 | Claude's defaults for what D27 and D34 left to this plan (the owner may change any before its item is built): more than one way of configuring accounts is a startup error, not a precedence order, so a forgotten variable never silently changes which mailbox a tool acts on; account names are lower-case `[a-z0-9_-]`, at most 32; a tool is listed when any account allows it and refused per account otherwise; acting tools never take `"all"`; the npm package name stays `imap-email-mcp` in 2.3 (D35 renames it in 3.0); "new since the last check" keeps its state in a file the owner points to (`IMAP_STATE_DIR`), off by default, rather than on the mail server. |
+| D42 | 2026-12-14 | The owner: when 2.3.0 is released, 3.0 is not started on its own ("When 2.3 don't start 3.0. I will wait for my weekly reset to start it."). The close ends with the merge, the tag `v2.3.0` and the release email; no `backlog-v3.0` branch is cut until the owner starts 3.0. |
+| D43 | 2026-12-14 | The owner: from 2.3.0 on, `CHANGELOG.md` follows Keep a Changelog ("Start with 2.3.0"), as nikolausm/imap-mcp-server's does. Each release is `## [x.y.z] - YYYY-MM-DD`, with its PR linked on the next line. Its first line is a compatibility statement: whether any tool, argument, result shape, setting or entry point was renamed, removed or changed meaning. Then come `### Breaking` (only when there is something), `### Added`, `### Changed`, `### Fixed`, `### Removed` and `### Security` (each only when non-empty). Each change is one bullet of a few sentences, linking the README section instead of repeating it. `## [Unreleased]` is kept at the top, and version links are at the foot. Every earlier release, back to the first, is rewritten in the same layout ("Can we update all the old versions to adhere to the new layout so the entire changelog is consistent?"), keeping each version, its date, its PR links and every fact; the tags keep the old text where they were cut. From 3.0, the release workflow can copy a version's section into the GitHub Release. |
+| D44 | 2026-12-14 | The owner: the rename to "IMAP Email MCP Server (Enterprise Fork)" (D28) moves from 2.3.0 to **3.0** ("Put the enterprise fork rename in version 3.0"). 2.3.0 is released under today's name, "IMAP Email MCP Server". 3.0's plan does the rename in the places D28 lists, alongside 3.0's npm name (D35). This replaces D28's "as part of finishing 2.3.0". |

@@ -269,14 +269,26 @@ const LONG = Array.from({ length: 22 }, (_, i) => {
   return { raw: rawOf(longText(i), { id: `long-${i}`, subject: i ? 'Re: Site schedule' : 'Site schedule', extra }), internaldate: date };
 });
 
+/**
+ * A 3-message conversation for the order of the omitted reasons (B26 N1): the oldest over 1 MiB (Archive UID 31), a
+ * short reply in Sent (UID 12), and the newest (Archive UID 32), whose 400 characters overflow a 300-character budget.
+ */
+const GUTTERS_OLDEST = {
+  raw: rawOf(`${'g'.repeat(76)}\n`.repeat(Math.ceil(MAX_THREAD_TEXT_BYTES / 77) + 100), { id: 'gut-0', subject: 'Gutters' }),
+  internaldate: day(10),
+};
+const GUTTERS_SENT = { raw: rawOf('Gutters booked.\n', { id: 'gut-1', subject: 'Re: Gutters', extra: reply('gut-0') }), internaldate: day(11) };
+const GUTTERS_NEWEST = { raw: rawOf(`${'n'.repeat(39)}\n`.repeat(10), { id: 'gut-2', subject: 'Re: Gutters', extra: reply('gut-1') }), internaldate: day(12) };
+
 function trimStorage(layout) {
   const storage = LAYOUTS[layout].storage();
   const path = LAYOUTS[layout].archive;
   const [root, name] = layout === 'gmail' ? ['', path] : ['INBOX.', path.slice('INBOX.'.length)];
-  // UIDs 1-19 as ARCHIVE lists them, then the long conversation's even messages (UIDs 20-30)
-  storage[root].folders[name].messages = [...ARCHIVE, ...LONG.filter((_, i) => i % 2 === 0)].map((m) => ({ ...m }));
+  // UIDs 1-19 as ARCHIVE lists them, then the long conversation's even messages (UIDs 20-30), then UIDs 31-32
+  storage[root].folders[name].messages = [...ARCHIVE, ...LONG.filter((_, i) => i % 2 === 0), GUTTERS_OLDEST, GUTTERS_NEWEST].map((m) => ({ ...m }));
   const sent = layout === 'gmail' ? storage[''].folders['[Gmail]'].folders['Sent Mail'] : storage['INBOX.'].folders.Sent;
-  sent.messages = LONG.filter((_, i) => i % 2 === 1).map((m) => ({ ...m }));
+  // UIDs 1-11 the long conversation's odd messages, then UID 12
+  sent.messages = [...LONG.filter((_, i) => i % 2 === 1), GUTTERS_SENT].map((m) => ({ ...m }));
   return storage;
 }
 
@@ -289,6 +301,7 @@ for (const layout of Object.keys(LAYOUTS)) {
     let small;
     let refusing = false;
     let refusingSizes = false;
+    let refusingUid12Source = false;
     const commands = [];
     const fetches = [];
     before(async () => {
@@ -300,6 +313,7 @@ for (const layout of Object.keys(LAYOUTS)) {
           recordCommands(['UID FETCH'], fetches),
           refuse('UID FETCH', (data) => refusing && /BODY\.PEEK\[\]/i.test(String(data))),
           refuse('UID FETCH', (data) => refusingSizes && /\(UID RFC822\.SIZE\)/i.test(String(data))),
+          refuse('UID FETCH', (data) => refusingUid12Source && /UID FETCH 12 \(.*BODY\.PEEK\[\]/i.test(String(data))),
         ],
       });
       await new Promise((resolve) => imap.listen(0, '127.0.0.1', resolve));
@@ -391,7 +405,9 @@ for (const layout of Object.keys(LAYOUTS)) {
       });
       assert.ok(res.messages.reduce((n, m) => n + m.text.length, 0) <= 20000);
       assert.equal(commands.length, changes, 'no STORE, COPY, MOVE or EXPUNGE');
-      assert.ok((await inspect(port, L.archive)).every((m) => !m.flags.includes('\\Seen')), 'nothing is marked read');
+      for (const folder of [L.archive, L.sent]) {
+        assert.ok((await inspect(port, folder)).every((m) => !m.flags.includes('\\Seen')), `nothing in ${folder} is marked read`);
+      }
       const without = await ok(mcp, 'get_thread', { uid: 10 });
       assert.ok(without.messages.every((m) => !('text' in m) && !('text_omitted' in m)), 'no text without include_text');
       assert.equal(without.text_budget_reached, undefined);
@@ -506,13 +522,35 @@ for (const layout of Object.keys(LAYOUTS)) {
         if (i >= 16) assert.equal(m.text, longText(i), `message ${i}`);
         else assert.deepEqual([m.text, m.text_omitted], [undefined, 'result limit'], `message ${i}`);
       });
+      // Both folders were read (B26 N3): neither has a message marked read.
+      for (const folder of [L.archive, L.sent]) {
+        assert.ok((await inspect(port, folder)).every((m) => !m.flags.includes('\\Seen')), `nothing in ${folder} is marked read`);
+      }
+    });
+
+    it('get_thread include_text: past the spent budget "result limit" comes before "too large" and "failed: <why>"', async () => {
+      const reasons = (res) => res.messages.map((m) => [m.uid, m.text_omitted ?? (m.text_truncated ? 'cut' : 'whole')]);
+      refusingUid12Source = true;
+      try {
+        // With room for all: the oldest is too large and the Sent reply can't be read.
+        const roomy = await ok(mcp, 'get_thread', { uid: 32, include_text: true, previews: false });
+        assert.equal(roomy.total, 3);
+        assert.deepEqual(reasons(roomy).map(([, r]) => r.replace(/^failed: .*/, 'failed')), ['too large', 'failed', 'whole']);
+        // A budget of 300: the newest is cut to fit and both older ones get "result limit" instead.
+        const tight = await ok(small, 'get_thread', { uid: 32, include_text: true, previews: false });
+        assert.deepEqual(reasons(tight), [[31, 'result limit'], [12, 'result limit'], [32, 'cut']]);
+        assert.equal(tight.text_budget_reached, true);
+      } finally {
+        refusingUid12Source = false;
+      }
     });
 
     it('get_thread include_text fetches no source once the budget is spent', async () => {
       const before = fetches.length;
       await ok(small, 'get_thread', { uid: 30, include_text: true, previews: false });
       const sources = fetches.slice(before).filter((f) => /BODY\.PEEK\[\]/i.test(f));
-      // The newest 10 fill the 300-character budget: one source fetch in each folder, the 12 older never fetched.
+      // The newest 6 fill the 300-character budget (50 characters each), but the batch of 10 they are in is fetched
+      // whole: one source fetch in each folder for it, and the 12 older (the next batches) are never fetched.
       assert.equal(sources.length, 2, sources.join('\n'));
     });
   });

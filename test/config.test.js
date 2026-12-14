@@ -49,12 +49,20 @@ describe('test helpers', () => {
 
 describe('the no-delay preload (B18, D40)', () => {
   // npm test loads test/support/nodelay.js with --import; a run without it (node --test on a file) skips this check.
+  // Under npm test (npm sets npm_lifecycle_event) it never skips: a preload that stopped reaching the test file's
+  // process fails the first test below (B18 N2).
   const loaded = process.execArgv.some((arg) => /(^|[\\/])nodelay\.js$/.test(arg));
-  // Node keeps a socket's setNoDelay setting under an internal symbol; undefined if it is gone.
+  const underNpmTest = process.env.npm_lifecycle_event === 'test';
+  // Node keeps a socket's setNoDelay setting under an internal symbol (Node 22, 24 and 26 in CI); undefined if a
+  // release drops it, which fails the second test rather than passing it.
   const noDelayOf = (socket) => {
     const key = Object.getOwnPropertySymbols(socket).find((s) => s.description === 'kSetNoDelay');
     return key ? socket[key] : undefined;
   };
+
+  it('npm test loads the preload into each test file\'s process', { skip: !underNpmTest && 'run outside npm test' }, () => {
+    assert.ok(loaded, `process.execArgv is ${JSON.stringify(process.execArgv)}: npm test's --import ./test/support/nodelay.js did not reach it`);
+  });
 
   it('npm test turns off Nagle\'s algorithm on both ends of a loopback connection', { skip: !loaded && 'run without npm test\'s --import' }, async () => {
     let accepted;

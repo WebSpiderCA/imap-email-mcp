@@ -485,9 +485,10 @@ async function batchTexts(client, batch, { trim, budget }) {
 /**
  * get_thread's include_text (B26): each listed message's text (`chosen`, oldest first; batchTexts) over the connection
  * get_thread holds. The texts share `budget` characters (MAX_BODY_CHARS), filled newest first: the message that
- * overflows it is cut to fit (text_truncated: true), every older one gets text_omitted: "result limit", and `reached`
- * says so. The messages are read newest first, TEXT_BATCH at a time (at most TEXT_BATCH MAX_THREAD_TEXT_BYTES held),
- * and none once the budget is spent. `shown` maps each entry of `chosen` to the fields its message gains.
+ * overflows it is cut to fit (text_truncated: true), every older one gets text_omitted: "result limit" (even one
+ * batchTexts found too large or failed: the limit comes first), and `reached` says so. The messages are read newest
+ * first, TEXT_BATCH at a time (at most TEXT_BATCH MAX_THREAD_TEXT_BYTES held), and no further batch once the budget is
+ * spent (the batch that spends it was read whole). `shown` maps each entry of `chosen` to the fields its message gains.
  */
 async function threadTexts(client, chosen, { trim, budget }) {
   const shown = new Map();

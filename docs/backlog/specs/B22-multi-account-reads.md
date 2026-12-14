@@ -39,7 +39,7 @@ equal to `MAX_LIMIT`): a grouped result is never larger than one account's large
 **Changes to the design, and why:**
 
 1. **How the cap is applied.** An account is read only while the messages already listed plus the call's `limit` are
-   at most the cap (the first account always is; the cap is never below `MAX_LIMIT`). So the total never passes the
+   at most the cap (the first account always is; outside tests the cap is never below `MAX_LIMIT`). So the total never passes the
    cap and no account's own list is ever cut short (which giving the next account only the room left would do,
    unseen); an account that lists fewer than `limit` leaves room for the next. With the default `limit` of 20 at least
    five accounts are read; a smaller `limit` reads more. `list_folders` lists no messages, so the cap never stops it.

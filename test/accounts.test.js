@@ -205,9 +205,14 @@ describe('several accounts: the accounts file (B21)', () => {
   it('a number must be a safe whole number: 1e21 is not a port (review finding 5)', () => {
     // The text '1e21' is a JSON number that String() writes as 1e+21, which the variables' check would take.
     assert.deepEqual(fileProblems(`{"accounts": {"work": {"IMAP_HOST": "h", "IMAP_USER": "u", "IMAP_PASSWORD_CREDENTIAL": "c", "IMAP_PORT": 1e21}}}`), [
-      'account "work" (IMAP_ACCOUNTS_FILE): IMAP_PORT must be a whole number of at most 9007199254740991 (got "1e+21")',
+      'account "work" (IMAP_ACCOUNTS_FILE): IMAP_PORT must be a positive whole number of at most 9007199254740991 (got "1e+21")',
     ]);
-    assert.match(fileProblems({ accounts: { work: { ...fileAccount, SMTP_PORT: 1.5 } } }).join('\n'), /SMTP_PORT must be a whole number of at most 9007199254740991 \(got "1.5"\)/);
+    // A negative or fractional one is not told a limit it is under (B21 N2): what config.js says of "-1" or "1.5".
+    for (const value of [1.5, -1.5, -1e21]) {
+      assert.deepEqual(fileProblems({ accounts: { work: { ...fileAccount, SMTP_PORT: value } } }), [
+        `account "work" (IMAP_ACCOUNTS_FILE): SMTP_PORT must be a positive whole number (got ${JSON.stringify(String(value))})`,
+      ]);
+    }
     assert.deepEqual(fileProblems({ accounts: { work: { ...fileAccount, IMAP_PORT: 993 } } }), []);
   });
 
