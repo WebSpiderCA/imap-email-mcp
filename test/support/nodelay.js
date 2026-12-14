@@ -6,7 +6,8 @@
 import diagnosticsChannel from 'node:diagnostics_channel';
 import net from 'node:net';
 
-// A client socket is published as it is created; Node keeps the setting and applies it once connected.
+// A client socket is published when its connect() is called, before it has a handle; Node keeps the setting and
+// applies it once connected.
 diagnosticsChannel.subscribe('net.client.socket', ({ socket }) => socket.setNoDelay(true));
 
 // A server's accepted sockets: `noDelay` (net.createServer's option) is applied to each before 'connection' is

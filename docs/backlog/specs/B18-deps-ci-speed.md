@@ -39,13 +39,13 @@ upstream fix commits):
 **Where the sockets are (correcting this spec's design).** The tests do not run the server in a child process:
 `connectMcp` (`test/server.test.js:254`) creates the server in the test process and links it to the client with
 `InMemoryTransport`. imapflow, nodemailer and the mocks all open their sockets in the test file's process. The only
-spawned `index.js` processes (`test/server.test.js:4382`, `4401`, `7368`) check startup messages and exit codes and open
+spawned `index.js` processes (`test/server.test.js:4382`, `4401`, `7368`; `test/credentials.test.js:402`, `418`) check startup messages and exit codes and open
 no IMAP or SMTP connection. So the preload is needed only in the test processes, by `--import` in `npm test`; no
 `NODE_OPTIONS` or `execArgv` for the spawned server. `node --test` passes `--import` on to each test file's process
 (checked: the file's `process.execArgv` is `["--import","./test/support/nodelay.js"]`).
 
 **The module** (`test/support/nodelay.js`): client sockets through the `net.client.socket` diagnostics channel
-(published at creation; Node keeps the setting and applies it on connect), server sockets by setting a server's
+(published when `connect` is called, before the socket has a handle; Node keeps the setting and applies it on connect), server sockets by setting a server's
 `noDelay` (`net.createServer`'s option) as it starts listening, so each accepted socket has it before `connection` is
 emitted. The `net.server.socket` channel was tried first: on Node 22 it is published after `connection`, too late for
 a greeting written in the handler. A scratch test showed both ends `noDelay` with the preload and neither without.
@@ -124,4 +124,16 @@ cell to `PR #<n>`.
 
 ## Review
 
-(The review stage fills this in.)
+### B18 review (PR #27), step 1
+
+omp (DeepSeek V4.1 Flash) on f7bb5d9, 2026-12-14 01:00:07–01:09:41 (9 min 34 s), 45,294 input, 71,933 output and
+3,159,424 cache-read tokens, $0.0349. Verdict: no blocking issue; one risk, three nits, two notes.
+
+| Finding | Outcome |
+|---|---|
+| 1. `timeout-minutes: 10` is below the unoptimised Linux time, so a preload that silently stops working shows as a timeout | The 10 minutes is the spec's decision (D40). Fixed the other half: a guard test, "npm test turns off Nagle's algorithm on both ends of a loopback connection" (`test/server.test.js`), checks both ends of a loopback connection; it fails with a no-op preload and is skipped when the tests run without `npm test`'s `--import` |
+| 2. Step 0's list of spawned `index.js` processes misses `test/credentials.test.js:402`, `418` | Fixed (the conclusion stands: they open no IMAP or SMTP connection) |
+| 3. "Published at creation": Node publishes `net.client.socket` in `connect()` | Confirmed on Node 22.22.3; fixed in `test/support/nodelay.js` and Step 0 |
+| 4. The changelog's imapflow note leaves out the AUTH=LOGIN prompt, and "FETCH keys" is loose | Fixed: the three linear scans named |
+| 5. The preload applies only through `npm test` | By design (the spec loads it with `--import` in `npm test`); the README's Development section now says so and what a direct `node --test` run gives up |
+| 6. nodemailer 10.6.7's `addressparser` change is untested | Fixed: "EMAIL_FROM with a second @ after the mailbox names no address" (`test/server.test.js`, configuration) pins it through `ownAddresses` (`envelopeSender` uses the same parse); with nodemailer 10.6.6 it fails (`me@evil.example` taken) |

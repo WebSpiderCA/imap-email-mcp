@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
-import { createServer as createNetServer } from 'node:net';
+import { connect as connectNet, createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2593,6 +2593,35 @@ describe('test helpers', () => {
   });
 });
 
+describe('the no-delay preload (B18, D40)', () => {
+  // npm test loads test/support/nodelay.js with --import; a run without it (node --test on a file) skips this check.
+  const loaded = process.execArgv.some((arg) => /(^|[\\/])nodelay\.js$/.test(arg));
+  // Node keeps a socket's setNoDelay setting under an internal symbol; undefined if it is gone.
+  const noDelayOf = (socket) => {
+    const key = Object.getOwnPropertySymbols(socket).find((s) => s.description === 'kSetNoDelay');
+    return key ? socket[key] : undefined;
+  };
+
+  it('npm test turns off Nagle\'s algorithm on both ends of a loopback connection', { skip: !loaded && 'run without npm test\'s --import' }, async () => {
+    let accepted;
+    const server = createNetServer((socket) => {
+      accepted = noDelayOf(socket);
+      socket.end();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const client = connectNet(server.address().port, '127.0.0.1');
+      await new Promise((resolve, reject) => client.once('connect', resolve).once('error', reject));
+      const dialled = noDelayOf(client);
+      await new Promise((resolve) => client.once('close', resolve).resume());
+      assert.equal(dialled, true, 'the client socket (as imapflow and nodemailer open theirs)');
+      assert.equal(accepted, true, 'the accepted socket (as hoodiecrow-imap, smtp-server and the mocks accept theirs)');
+    } finally {
+      server.close();
+    }
+  });
+});
+
 describe('version', () => {
   it('VERSION matches package.json', () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -3382,6 +3411,13 @@ describe('configuration', () => {
     const { loadConfig: load, ownAddresses } = await import('../server.js');
     const env = { IMAP_HOST: 'h', IMAP_PASSWORD: 'p', IMAP_USER: 'Box@Example.com', SMTP_USER: 'Login@Example.com', EMAIL_FROM: '"Me, Really" <Me@Example.com>' };
     assert.deepEqual([...ownAddresses(load(env))].sort(), ['box@example.com', 'login@example.com', 'me@example.com']);
+  });
+
+  it('EMAIL_FROM with a second @ after the mailbox names no address (nodemailer 10.6.7, B18)', async () => {
+    const { loadConfig: load, ownAddresses } = await import('../server.js');
+    const env = { IMAP_HOST: 'h', IMAP_PASSWORD: 'p', IMAP_USER: 'box@example.com' };
+    assert.deepEqual([...ownAddresses(load({ ...env, EMAIL_FROM: 'me@evil.example\u00a0@example.com' }))], ['box@example.com'], 'the mailbox before the second @ is not taken');
+    assert.deepEqual([...ownAddresses(load({ ...env, EMAIL_FROM: '"Team @ Acme" <team@example.com>' }))].sort(), ['box@example.com', 'team@example.com'], 'an @ in a quoted display name still leaves the address');
   });
 
   it('create_draft and send_email take reply_all and quote_original as booleans', async () => {
