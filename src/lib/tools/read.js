@@ -4,6 +4,8 @@
  * @license MIT
  */
 
+import { markChecked, readState, serverId } from '../checkState.js';
+import { accountName } from '../config.js';
 import { InputError } from '../errors.js';
 import { withImap } from '../imapClient.js';
 import { MAX_READ_MIB, publicMessage, readMessage } from '../message.js';
@@ -11,6 +13,7 @@ import {
   ATTACHMENT_SCAN_LIMIT,
   attachmentScanBudget,
   listMessages,
+  listMessagesAfter,
   MAX_SEARCH_FOLDERS,
   SCAN_BATCH,
   searchAllFolders,
@@ -27,6 +30,7 @@ import {
 import {
   MAX_SEARCH_TEXT,
   optionalBool,
+  optionalString,
   parseDate,
   parseFolder,
   parseLimit,
@@ -35,6 +39,31 @@ import {
   searchText,
 } from '../validation.js';
 import { folderProp, limitProp, LISTED, previewsProp, uidProp, UNTRUSTED, windowProps } from './common.js';
+
+/** list_emails' description with IMAP_STATE_DIR set (B23). */
+const NEW_ONLY_HINT =
+  ' new_only: true lists only the messages that arrived since this account\'s folder was last marked checked: those ' +
+  'whose UID is above stored_uid, with the other filters applied. When more than limit are new, the oldest limit of ' +
+  'them are listed (still newest first) with more_new: true: mark them checked and call again for the next page, so ' +
+  'no message is passed over. With no stored entry (or one for another mailbox under this account name) the result ' +
+  'is the newest limit, with first_check: true; when the folder\'s UIDVALIDITY changed (its UIDs were renumbered), ' +
+  'the newest limit with uidvalidity_changed: true. mark_checked: true (only with new_only) then stores the highest ' +
+  'UID listed, or on a first check or a UIDVALIDITY change the folder\'s highest UID as the baseline, and gives it as ' +
+  'marked_checked_uid; without mark_checked the next call lists the same messages again. The state is a local file ' +
+  '(IMAP_STATE_DIR): nothing is changed on the mail server and nothing is marked read. state_warning means the file ' +
+  'was unreadable and treated as empty; a write that fails is an error saying nothing was marked.';
+
+/** list_emails' new_only and mark_checked, only with IMAP_STATE_DIR (B23). */
+const NEW_ONLY_PROPS = {
+  new_only: {
+    type: 'boolean',
+    description: 'Only the messages that arrived since this folder was last marked checked (default false)',
+  },
+  mark_checked: {
+    type: 'boolean',
+    description: 'With new_only: true, after listing, mark the folder checked up to the highest UID listed (default false)',
+  },
+};
 
 export function readTools(config) {
   return [
@@ -47,7 +76,8 @@ export function readTools(config) {
     {
       name: 'list_emails',
       description: 'List the most recently received emails in a folder. Filters combine.' +
-        ' Newest first by arrival (server UID order), not by the Date header.' + LISTED + UNTRUSTED,
+        ' Newest first by arrival (server UID order), not by the Date header.' + LISTED +
+        (config.stateDir ? NEW_ONLY_HINT : '') + UNTRUSTED,
       inputSchema: {
         type: 'object',
         properties: {
@@ -57,6 +87,7 @@ export function readTools(config) {
           since_date: { type: 'string', description: 'Only emails on or after this date (YYYY-MM-DD)' },
           before_date: { type: 'string', description: 'Only emails before this date (YYYY-MM-DD)' },
           ...previewsProp,
+          ...(config.stateDir ? NEW_ONLY_PROPS : {}),
         },
       },
       annotations: { readOnlyHint: true },
@@ -183,10 +214,67 @@ export function readTools(config) {
   ];
 }
 
+/** new_only or mark_checked passed without IMAP_STATE_DIR. */
+const newOnlyDisabled = (key) =>
+  `${key} needs IMAP_STATE_DIR: set it to an absolute path of a folder only your account can read, where the server keeps ` +
+  'what each folder was last marked checked up to (nothing is stored on the mail server)';
+
+/**
+ * list_emails with new_only (B23, D33) for one account: the stored entry for this account and folder (state.json,
+ * read now) decides what is new; with mark, the stored UID moves to the highest listed, or on a first check or after
+ * a UIDVALIDITY change to the folder's highest UID (the baseline), written only once the listing is done. An entry
+ * for another server (host, port, user) is a first check. A read that fails writes nothing, so another account's or a
+ * failed account's entry is never touched.
+ */
+async function listNew(config, folder, query, limit, { previews, mark }) {
+  const dir = config.stateDir;
+  const account = accountName(config);
+  const server = serverId(config);
+  const state = readState(dir);
+  const entry = state.accounts.get(account);
+  let reason = null;
+  let uidvalidity;
+  let key;
+  const listing = await withImap(config, (client) =>
+    listMessagesAfter(client, folder, query, limit, {
+      previews,
+      baseline: mark,
+      after: (box) => {
+        if (box?.uidValidity === undefined || box?.uidValidity === null || box?.uidValidity === false) {
+          throw new Error(`The server gave no UIDVALIDITY for "${folder}", so new_only can't tell which of its messages are new`);
+        }
+        uidvalidity = String(box.uidValidity);
+        // The folder as the server was asked for it (INBOX in any case is INBOX), so one folder has one entry.
+        key = typeof box.path === 'string' && box.path ? box.path : folder;
+        const stored = entry && entry.server === server ? entry.folders.get(key) : undefined;
+        if (!stored) reason = 'first_check';
+        else if (stored.uidvalidity !== uidvalidity) reason = 'uidvalidity_changed';
+        return reason ? null : stored.last_uid;
+      },
+    })
+  );
+  let marked;
+  if (mark) {
+    const uid = reason ? listing.highest : listing.messages.reduce((m, msg) => Math.max(m, msg.uid), listing.stored);
+    marked = markChecked(dir, { account, server, folder: key, uidvalidity, uid });
+  }
+  return {
+    folder,
+    new_only: true,
+    ...(reason ? { [reason]: true } : { stored_uid: listing.stored }),
+    ...(listing.moreNew ? { more_new: true } : {}),
+    ...(mark ? { marked_checked_uid: marked } : {}),
+    ...(state.warning ? { state_warning: state.warning } : {}),
+    total_matches: listing.total,
+    messages: listing.messages,
+  };
+}
+
 /**
  * The read tools that take several accounts in one call (B22, D34 4): each checks its arguments once, before any
  * connection, and returns `{ limit, read }`: `read(config)` reads one account as the tool alone would (its own
- * connection, its own has_attachment budget), `limit` the most messages that read lists (0 for list_folders).
+ * connection, its own has_attachment budget, list_emails' new_only against its own entry), `limit` the most messages
+ * that read lists (0 for list_folders). The second argument is the server's config, for its server-wide settings.
  */
 export const accountReads = {
   list_folders() {
@@ -204,7 +292,15 @@ export const accountReads = {
     };
   },
 
-  list_emails(args) {
+  /** `server`: the server's config (or the one account's); only its IMAP_STATE_DIR, which is server-wide, is read. */
+  list_emails(args, server) {
+    // new_only and mark_checked exist only with IMAP_STATE_DIR (B23); passed without it, they are refused.
+    for (const key of ['new_only', 'mark_checked']) {
+      if (!server?.stateDir && optionalString(args, key) !== undefined) throw new InputError(newOnlyDisabled(key));
+    }
+    const newOnly = optionalBool(args, 'new_only') === true;
+    const mark = optionalBool(args, 'mark_checked') === true;
+    if (mark && !newOnly) throw new InputError('mark_checked: true needs new_only: true (it marks what a new_only listing showed)');
     const folder = parseFolder(args.folder, 'INBOX');
     const limit = parseLimit(args.limit);
     const query = {};
@@ -215,6 +311,7 @@ export const accountReads = {
     if (before) query.before = before;
     if (!Object.keys(query).length) query.all = true;
     const previews = optionalBool(args, 'previews') !== false;
+    if (newOnly) return { limit, read: (config) => listNew(config, folder, query, limit, { previews, mark }) };
     return {
       limit,
       read: (config) => withImap(config, async (client) => ({ folder, ...(await listMessages(client, folder, query, limit, { previews })) })),
@@ -266,7 +363,7 @@ export const readHandlers = {
   },
 
   async list_emails(config, args) {
-    return accountReads.list_emails(args).read(config);
+    return accountReads.list_emails(args, config).read(config);
   },
 
   async get_email(config, args) {

@@ -245,11 +245,61 @@ const scanResult = (scan) => ({
  */
 export async function listMessages(client, folder, query, limit, { previews = true, scan } = {}) {
   const { total, msgs } = await folderMatches(client, folder, query, limit, scan);
-  const shown = previews && msgs.length ? await fetchPreviews(client, msgs) : null;
   return {
     ...(scan ? scanResult(scan) : { total_matches: total }),
-    messages: msgs.map((m) => summarize(m, { preview: shown ? (shown.get(m.uid) ?? '') : undefined })),
+    messages: await summaries(client, msgs, previews),
   };
+}
+
+/** The messages summarized, newest first as given, each with its preview unless previews is false. */
+async function summaries(client, msgs, previews) {
+  const shown = previews && msgs.length ? await fetchPreviews(client, msgs) : null;
+  return msgs.map((m) => summarize(m, { preview: shown ? (shown.get(m.uid) ?? '') : undefined }));
+}
+
+/** The highest UID IMAP has. */
+const MAX_UID = 4294967295;
+
+/**
+ * list_emails with new_only (B23): one folder's listing, as listMessages gives it, but compared with a stored UID.
+ * The folder is opened read-only and `after(box)` is given what imapflow reports of it (path, uidValidity, uidNext),
+ * returning the stored UID to compare with, or null (no usable entry: the folder's newest `limit` matches by UID, as
+ * listMessages lists them). With a stored UID only the matches above it are kept: the search asks for `<stored+1>:*`,
+ * and since `N:*` also returns the folder's last message when its UID is below N, every UID is checked again here.
+ * When more than `limit` are new, the oldest `limit` are listed (newest first, as always) with moreNew, so marking
+ * them checked never passes over a message the client wasn't shown. `baseline`: also give the folder's highest UID
+ * (UIDNEXT - 1, else from a search), for a first mark.
+ */
+export async function listMessagesAfter(client, folder, query, limit, { previews = true, after, baseline = false }) {
+  const box = await client.mailboxOpen(folder, { readOnly: true });
+  // As the folder was opened: a message that arrives later has a UID at or above it.
+  const next = box?.uidNext;
+  const stored = after(box);
+  let uids;
+  let wanted;
+  let moreNew = false;
+  if (stored === null) {
+    uids = (await searchUids(client, query, folder)).sort((a, b) => a - b);
+    wanted = uids.slice(-limit);
+  } else {
+    const found = stored >= MAX_UID ? [] : await searchUids(client, { ...query, uid: `${stored + 1}:*` }, folder);
+    uids = found.filter((u) => u > stored).sort((a, b) => a - b);
+    wanted = uids.slice(0, limit);
+    moreNew = uids.length > limit;
+  }
+  const msgs = wanted.length ? await client.fetchAll(wanted.join(','), LIST_FETCH, { uid: true }) : [];
+  msgs.sort((a, b) => b.uid - a.uid);
+  let highest;
+  if (baseline && stored === null) {
+    const top =
+      Number.isSafeInteger(next) && next >= 1
+        ? next - 1
+        : (await searchUids(client, { all: true }, folder)).reduce((m, u) => Math.max(m, u), 0);
+    // A message listed that arrived after the folder was opened is above UIDNEXT - 1: the baseline is never below
+    // what the client was shown.
+    highest = msgs.reduce((m, msg) => Math.max(m, msg.uid), top);
+  }
+  return { box, stored, total: uids.length, moreNew, highest, messages: await summaries(client, msgs, previews) };
 }
 
 export const arrival = (msg) => {

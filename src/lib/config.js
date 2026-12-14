@@ -12,6 +12,7 @@
 
 import { accountProblem, crossAccountProblems, findAccounts } from './accounts.js';
 import { attachmentFolders, checkAttachmentDir } from './attachments.js';
+import { stateDirProblem } from './checkState.js';
 import { readSignature } from './signatureFile.js';
 import { MAX_CHARS_CEILING, MIN_CHARS } from './validation.js';
 
@@ -80,7 +81,12 @@ export function loadConfig(env = process.env) {
   if (found.way === 'single') return loadOne(env);
   // The server-wide settings, read from the environment once (loadOne reads only those, as it is given only those).
   const server = loadOne(Object.fromEntries(SERVER_WIDE.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])));
-  const shared = { maxBodyChars: server.maxBodyChars, maxAttachmentBytes: server.maxAttachmentBytes, tools: server.tools };
+  const shared = {
+    maxBodyChars: server.maxBodyChars,
+    maxAttachmentBytes: server.maxAttachmentBytes,
+    tools: server.tools,
+    stateDir: server.stateDir,
+  };
   const accounts = found.accounts.map(({ name, label, prefix, env: settings }) => ({
     ...loadOne(settings),
     ...shared,
@@ -97,7 +103,7 @@ export function loadConfig(env = process.env) {
 }
 
 /** The server-wide settings' variables (accounts.js's SERVER_WIDE_SETTINGS but the file's own path). */
-const SERVER_WIDE = ['MAX_BODY_CHARS', 'MAX_ATTACHMENT_BYTES', 'IMAP_TOOLS'];
+const SERVER_WIDE = ['MAX_BODY_CHARS', 'MAX_ATTACHMENT_BYTES', 'IMAP_TOOLS', 'IMAP_STATE_DIR'];
 
 /** The config's accounts: each one's config (the single account's config is itself). */
 export const accountsOf = (config) => config.accounts ?? [config];
@@ -119,6 +125,8 @@ export function toolView(config) {
     tools: config.tools,
     maxBodyChars: config.maxBodyChars,
     maxAttachmentBytes: config.maxAttachmentBytes,
+    // list_emails' new_only and mark_checked (B23): true, not the path.
+    stateDir: Boolean(config.stateDir),
     allowSend: accounts.some((a) => a.allowSend),
     allowPermanentDelete: accounts.some((a) => a.allowPermanentDelete),
     attachmentDir: withDir.length > 0,
@@ -209,6 +217,10 @@ function loadOne(env) {
       env.IMAP_TOOLS !== undefined && String(env.IMAP_TOOLS).trim() !== ''
         ? String(env.IMAP_TOOLS).split(',').map((s) => s.trim()).filter(Boolean)
         : null,
+    // IMAP_STATE_DIR (B23, D41): where list_emails' new_only keeps what was marked checked, as the operator wrote it
+    // (validateConfig requires an absolute path); null when unset or blank, which leaves new_only and mark_checked out.
+    stateDir:
+      env.IMAP_STATE_DIR !== undefined && String(env.IMAP_STATE_DIR).trim() !== '' ? String(env.IMAP_STATE_DIR).trim() : null,
   };
 }
 
@@ -304,7 +316,8 @@ export function validateConfig(config) {
 
 /**
  * One config's problems, in the order they have always been listed: `account` the per-account checks, `server` the
- * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES). The single account's config has both.
+ * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, IMAP_STATE_DIR). The single account's config has
+ * both.
  */
 function configProblems(config, { account = true, server = true } = {}) {
   const problems = [];
@@ -358,6 +371,11 @@ function configProblems(config, { account = true, server = true } = {}) {
   }
   if (server && config.maxAttachmentBytes > MAX_ATTACHMENT_CEILING) {
     problems.push(`MAX_ATTACHMENT_BYTES must be at most ${MAX_ATTACHMENT_CEILING} (100 MiB) (got ${config.maxAttachmentBytes})`);
+  }
+  if (server && config.stateDir) {
+    // Only checked: the folder is created on the first mark_checked (B23), so a startup that fails makes nothing.
+    const problem = stateDirProblem(config.stateDir);
+    if (problem) problems.push(problem);
   }
   if (account && config.attachmentDir) {
     // Only checked (ATTACHMENT_DIR, and outbox/ and received/ where they exist): nothing is created in it here, since

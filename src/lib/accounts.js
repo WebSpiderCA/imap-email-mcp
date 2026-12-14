@@ -50,7 +50,7 @@ export const ACCOUNT_SETTINGS = {
 };
 
 /** The settings that are the server's, not an account's: set once, as plain variables, whichever way accounts are configured. */
-export const SERVER_WIDE_SETTINGS = ['MAX_BODY_CHARS', 'MAX_ATTACHMENT_BYTES', 'IMAP_TOOLS', 'IMAP_ACCOUNTS_FILE'];
+export const SERVER_WIDE_SETTINGS = ['MAX_BODY_CHARS', 'MAX_ATTACHMENT_BYTES', 'IMAP_TOOLS', 'IMAP_STATE_DIR', 'IMAP_ACCOUNTS_FILE'];
 
 /** At most 20 accounts, numbered 1 to 20 in the numbered way. */
 export const MAX_ACCOUNTS = 20;
@@ -127,8 +127,8 @@ export function findAccounts(env, file) {
       accounts: [],
       problems: [
         `Accounts are configured more than one way: ${ways.join(' and ')}. Use one: IMAP_ACCOUNTS_FILE, the numbered ` +
-          'IMAP_<n>_ variables, or the single-account variables (the server-wide MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES ' +
-          'and IMAP_TOOLS go with any of them)',
+          'IMAP_<n>_ variables, or the single-account variables (the server-wide MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, ' +
+          'IMAP_TOOLS and IMAP_STATE_DIR go with any of them)',
       ],
     };
   }
