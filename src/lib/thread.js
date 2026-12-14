@@ -430,20 +430,18 @@ export const MAX_THREAD_TEXT_BYTES = 1024 * 1024;
 const TEXT_BATCH = 10;
 
 /**
- * get_thread's include_text (B26): each listed message's text (`chosen`, oldest first), read as get_email reads it
- * (messageText, trimmed with `trim`) over the connection get_thread holds, one folder at a time, each opened read-only
- * (BODY.PEEK, nothing marked read). The sizes are fetched first, and a message over MAX_THREAD_TEXT_BYTES gets
- * text_omitted: "too large" without its source fetched; then at most MAX_THREAD_TEXT_BYTES + 1 bytes of each other
- * source, TEXT_BATCH at a time. One that can't be read gets text_omitted: "failed: <why>" and the others still come
- * back; a lost connection is an error. The texts share `budget` characters (MAX_BODY_CHARS), filled newest first: the
- * message that overflows it is cut to fit (text_truncated: true), every older one gets text_omitted: "result limit",
- * and `reached` says so. `shown` maps each entry of `chosen` to the fields its message gains.
+ * include_text's read of `batch` (at most TEXT_BATCH entries of `chosen`): each message's text, read as get_email reads
+ * it (messageText, trimmed with `trim`), one folder at a time, each opened read-only (BODY.PEEK, nothing marked read).
+ * The sizes are fetched first, and a message over MAX_THREAD_TEXT_BYTES gets text_omitted: "too large" without its
+ * source fetched; then at most MAX_THREAD_TEXT_BYTES + 1 bytes of each other source. One that can't be read gets
+ * text_omitted: "failed: <why>" and the others still come back; a lost connection is an error. Each text is kept to
+ * `budget` characters (no message gets more), with its length in `chars` to tell a cut.
  */
-async function threadTexts(client, chosen, { trim, budget }) {
+async function batchTexts(client, batch, { trim, budget }) {
   const read = new Map();
   const failed = (c, err) => read.set(c, { text_omitted: `failed: ${err?.message || String(err)}` });
-  for (const f of new Set(chosen.map((c) => c.folder))) {
-    const here = chosen.filter((c) => c.folder === f);
+  for (const f of new Set(batch.map((c) => c.folder))) {
+    const here = batch.filter((c) => c.folder === f);
     try {
       await client.mailboxOpen(f, { readOnly: true });
       const sizes = new Map();
@@ -455,56 +453,67 @@ async function threadTexts(client, chosen, { trim, budget }) {
         if (sizes.get(c.msg.uid) > MAX_THREAD_TEXT_BYTES) read.set(c, { text_omitted: 'too large' });
         else wanted.push(c);
       }
-      for (let i = 0; i < wanted.length; i += TEXT_BATCH) {
-        const batch = wanted.slice(i, i + TEXT_BATCH);
-        const rows = new Map();
-        try {
-          const query = { uid: true, size: true, source: { maxLength: MAX_THREAD_TEXT_BYTES + 1 } };
-          for (const row of await client.fetchAll(packMessageRange(batch.map((c) => c.msg.uid)), query, { uid: true })) rows.set(row.uid, row);
-        } catch (err) {
-          if (!client.usable) throw err;
-          for (const c of batch) failed(c, err);
-          continue;
-        }
-        for (const c of batch) {
-          const row = rows.get(c.msg.uid);
-          if (!row?.source) {
-            failed(c, 'the server gave no source for it');
-          } else if (row.size > MAX_THREAD_TEXT_BYTES || row.source.length > MAX_THREAD_TEXT_BYTES) {
-            read.set(c, { text_omitted: 'too large' });
-          } else {
-            try {
-              const { text, fields } = messageText(await simpleParser(row.source), { trim });
-              // No message gets more than the whole budget, so no more of it is held (and its length, to tell a cut).
-              read.set(c, { text: text.slice(0, budget), chars: text.length, fields });
-            } catch (err) {
-              failed(c, err);
-            }
+      const rows = new Map();
+      if (wanted.length) {
+        const query = { uid: true, size: true, source: { maxLength: MAX_THREAD_TEXT_BYTES + 1 } };
+        for (const row of await client.fetchAll(packMessageRange(wanted.map((c) => c.msg.uid)), query, { uid: true })) rows.set(row.uid, row);
+      }
+      for (const c of wanted) {
+        const row = rows.get(c.msg.uid);
+        if (!row?.source) {
+          failed(c, 'the server gave no source for it');
+        } else if (row.size > MAX_THREAD_TEXT_BYTES || row.source.length > MAX_THREAD_TEXT_BYTES) {
+          read.set(c, { text_omitted: 'too large' });
+        } else {
+          try {
+            const { text, fields } = messageText(await simpleParser(row.source), { trim });
+            read.set(c, { text: text.slice(0, budget), chars: text.length, fields });
+          } catch (err) {
+            failed(c, err);
           }
-          rows.delete(c.msg.uid);
         }
+        rows.delete(c.msg.uid);
       }
     } catch (err) {
       if (!client.usable) throw err;
       for (const c of here) if (!read.has(c)) failed(c, err);
     }
   }
+  return read;
+}
+
+/**
+ * get_thread's include_text (B26): each listed message's text (`chosen`, oldest first; batchTexts) over the connection
+ * get_thread holds. The texts share `budget` characters (MAX_BODY_CHARS), filled newest first: the message that
+ * overflows it is cut to fit (text_truncated: true), every older one gets text_omitted: "result limit", and `reached`
+ * says so. The messages are read newest first, TEXT_BATCH at a time (at most TEXT_BATCH MAX_THREAD_TEXT_BYTES held),
+ * and none once the budget is spent. `shown` maps each entry of `chosen` to the fields its message gains.
+ */
+async function threadTexts(client, chosen, { trim, budget }) {
   const shown = new Map();
   let left = budget;
   let reached = false;
-  for (const c of [...chosen].reverse()) {
-    const r = read.get(c) ?? { text_omitted: 'failed: not read' };
-    if (r.text_omitted) shown.set(c, r);
-    else if (r.chars <= left) {
-      shown.set(c, { text: r.text, ...r.fields });
-      left -= r.chars;
-    } else if (left > 0) {
-      shown.set(c, { text: r.text.slice(0, left), text_truncated: true, ...r.fields });
-      left = 0;
-      reached = true;
-    } else {
-      shown.set(c, { text_omitted: 'result limit' });
-      reached = true;
+  const newest = [...chosen].reverse();
+  for (let i = 0; i < newest.length; i += TEXT_BATCH) {
+    const batch = newest.slice(i, i + TEXT_BATCH);
+    const read = left > 0 ? await batchTexts(client, batch, { trim, budget }) : new Map();
+    for (const c of batch) {
+      if (left === 0) {
+        shown.set(c, { text_omitted: 'result limit' });
+        reached = true;
+        continue;
+      }
+      // Defensive: batchTexts sets every entry of its batch, or throws.
+      const r = read.get(c) ?? { text_omitted: 'failed: not read' };
+      if (r.text_omitted) shown.set(c, r);
+      else if (r.chars <= left) {
+        shown.set(c, { text: r.text, ...r.fields });
+        left -= r.chars;
+      } else {
+        shown.set(c, { text: r.text.slice(0, left), text_truncated: true, ...r.fields });
+        left = 0;
+        reached = true;
+      }
     }
   }
   return { shown, reached };

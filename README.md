@@ -478,7 +478,8 @@ message's text, trimmed, in one call.
    underscores below it (a mailing list's footer, which is kept); then a sign-off line (`Thanks`, `Thank you`,
    `Regards`, `Best regards`, `Kind regards`, `Best`, `Cheers`, `Sincerely`, `Sent with thanks`, in any case, with a
    `,` or `!` or neither) to the end. The sign-off rule is conservative: it cuts only when at most 4 lines follow it,
-   blank lines not counted, each of 40 characters or fewer, so "Thanks!" followed by a paragraph is never cut. A
+   blank lines not counted, each of 40 characters or fewer, so "Thanks!" followed by a paragraph with a line over 40
+   characters is never cut (a short line below the name, "Can you send the invoice?" say, goes with it). A
    sign-off word is often the start of real text, and a long signature block is rarer than a short one: missing a
    signature costs a few tokens, cutting a paragraph would lose what the sender said.
 4. **Mobile and client footers** (`footer`), as the last line that isn't blank: `Sent from my …`, `Get Outlook for
@@ -490,10 +491,12 @@ Trailing blank lines go after a cut.
 on, nothing is cut (the forwarded text is the content), and a message whose subject starts `Fw:` or `Fwd:` (Outlook
 forwards with only a header block) isn't trimmed at all (`trim_skipped: "a forwarded message"`). A text that would
 be left with nothing (a reply that is only a quote, or only a sign-off) comes back whole with
-`trim_skipped: "nothing would be left"`. The HTML is never trimmed: `include_html` returns it whole.
+`trim_skipped: "nothing would be left"`, and a text over 1,048,576 characters (1 Mi, far past any real reply) with
+`trim_skipped: "too long to trim"`. The HTML is never trimmed: `include_html` returns it whole.
 
 **What the result says.** `trimmed` counts the characters cut by kind, only the non-zero ones (`{}` when nothing
-was), and `text_untrimmed_chars` is the whole text's length. With `trim`, `offset`, `text_total_chars` and
+was), and `text_untrimmed_chars` is the whole text's length; the blank lines dropped at the end after a cut are in
+neither count, so `text_untrimmed_chars` less the trimmed text's length can exceed the sum by a few. With `trim`, `offset`, `text_total_chars` and
 `text_next_offset` count in the trimmed text. `trim: false` (the default for `get_email`) is the result as before.
 
 The rules read the text as the sender wrote it, so a message can make itself look trimmed, with a fake
@@ -502,14 +505,15 @@ The rules read the text as the sender wrote it, so a message can make itself loo
 
 **`get_thread` with `include_text: true`** adds each listed message's `text`, read as `get_email` reads it and
 trimmed (`trim: false` for the whole texts), with its `trimmed` and `text_untrimmed_chars`. The sources are fetched
-over the connection `get_thread` already holds, one folder at a time, only for the messages listed (at most 50),
-without marking anything read. Bounds:
+over the connection `get_thread` already holds, newest first, 10 at a time and one folder at a time, only for the
+messages listed (at most 50) and none once the budget below is spent, without marking anything read. Bounds:
 
 - A message over 1 MiB gets `text_omitted: "too large"` (its source isn't fetched); `get_email` reads it.
 - The texts share one budget, `MAX_BODY_CHARS` (20,000 characters by default), filled **newest first**: the message
   that overflows it is cut to fit (`text_truncated: true`), every older one gets `text_omitted: "result limit"`, and
   the result says `text_budget_reached: true`.
-- A message whose source can't be read gets `text_omitted: "failed: <why>"`; the others still come back.
+- A message whose source can't be read gets `text_omitted: "failed: <why>"`; the others still come back (a lost
+  connection fails the whole call).
 
 Measured on a synthetic 10-message Outlook conversation, each reply quoting the whole history (step 0 of the B26
 spec; tokens estimated as characters / 4): the ten texts are 21,638 characters (about 5,400 tokens), trimmed 1,636

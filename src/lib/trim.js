@@ -20,6 +20,12 @@ const MAX_FOOTER_LINE_CHARS = 80;
 /** The most signatures rule 2 looks past below a trailing quote. */
 const MAX_TAIL_PASSES = 4;
 
+/**
+ * The longest text trimmed, in characters (as long as include_text's largest source): the rules hold a row per line,
+ * tens of bytes each, so a longer text (up to get_email's 50 MiB of short lines) comes back whole, trim_skipped.
+ */
+export const MAX_TRIM_CHARS = 1024 * 1024;
+
 /** A forwarded message's marker (Gmail's and Apple Mail's): from it on, the forwarded text is the content. */
 const FORWARD_MARKER = /^[ \t]*(?:-{2,}[ \t]*Forwarded message[ \t]*-{2,}|Begin forwarded message:)[ \t]*$/i;
 
@@ -179,8 +185,9 @@ function trailingQuote(rows) {
  *    then a sign-off with only a short block below it (signOffStart) cuts to the end (signature);
  * 4. a footer as the last line that isn't blank is cut, repeatedly (footer).
  * Text from a forward marker on is never cut, except by rule 1 above it (a reply quoting a forward), and a message whose
- * `subject` says it is a forward (Fwd:, Fw:) is not trimmed (trim_skipped). Trailing blank lines go after a cut. When
- * nothing but blanks would be left, the text comes back whole with trim_skipped: "nothing would be left".
+ * `subject` says it is a forward (Fwd:, Fw:) is not trimmed (trim_skipped), nor is a text over MAX_TRIM_CHARS ("too long
+ * to trim"). Trailing blank lines go after a cut, uncounted. When nothing but blanks would be left, the text comes back
+ * whole with trim_skipped: "nothing would be left".
  */
 export function trimText(text, { subject } = {}) {
   const source = typeof text === 'string' ? text : '';
@@ -192,6 +199,7 @@ export function trimText(text, { subject } = {}) {
     trim_skipped: reason,
   });
   if (FORWARD_SUBJECT.test(String(subject ?? ''))) return whole('a forwarded message');
+  if (source.length > MAX_TRIM_CHARS) return whole('too long to trim');
   let rows = rowsOf(source);
   const forwardAt = (list) => {
     const i = list.findIndex((r) => FORWARD_MARKER.test(r.line));

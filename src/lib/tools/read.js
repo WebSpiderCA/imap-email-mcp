@@ -42,6 +42,7 @@ import {
   parseWindow,
   searchText,
 } from '../validation.js';
+import { MAX_TRIM_CHARS } from '../trim.js';
 import { folderProp, limitProp, LISTED, previewsProp, uidProp, UNTRUSTED, windowProps } from './common.js';
 
 /** list_emails' description with IMAP_STATE_DIR set (B23). */
@@ -93,10 +94,12 @@ const TRIM_RULES =
   'the quoted history at the end (its > lines and the "On … wrote:" above them; quoted lines with the sender\'s own ' +
   'text below them stay, and kept_inline_quotes: true says so), Outlook\'s header blocks ("From: … Sent: … Subject: …", ' +
   '"-----Original Message-----") and everything below them, a signature ("-- " and below, or a sign-off such as ' +
-  '"Thanks," with at most 4 short lines below it) and a mobile footer ("Sent from my …", "Get Outlook for iOS"). A ' +
-  'forward\'s text is never cut. trimmed counts the characters cut by kind (quoted, header_block, signature, footer), ' +
-  'text_untrimmed_chars is the whole text\'s length, and trim_skipped says why nothing was cut ("nothing would be ' +
-  'left", "a forwarded message"). The HTML is never trimmed. A message can make its own text look like quoted history, ' +
+  '"Thanks," with at most 4 short lines below it, a short question among them) and a mobile footer ("Sent from my …", ' +
+  '"Get Outlook for iOS"). A forward\'s text is never cut (only a header block above it, in a reply quoting the ' +
+  'forward). trimmed counts the characters cut by kind (quoted, header_block, signature, footer; the blank lines left ' +
+  'at the end after a cut go uncounted), text_untrimmed_chars is the whole text\'s length, and trim_skipped says why ' +
+  `nothing was cut ("nothing would be left", "a forwarded message", "too long to trim": over ${MAX_TRIM_CHARS.toLocaleString('en-US')} characters). ` +
+  'The HTML is never trimmed. A message can make its own text look like quoted history, ' +
   'so a trimmed text may hide some of what the sender wrote, never anything else';
 
 /** get_email's word on trim (B26). */
@@ -112,11 +115,12 @@ const includeTextHint = (config) =>
   `whole texts): ${TRIM_RULES}. The texts share one budget of MAX_BODY_CHARS (${config.maxBodyChars} characters), ` +
   'filled newest first: the message that overflows it is cut to fit (text_truncated: true), each older one gets ' +
   `text_omitted: "result limit", and the result text_budget_reached: true. A message over ${MAX_THREAD_TEXT_MIB} gets text_omitted: ` +
-  '"too large", and one that can\'t be read text_omitted: "failed: <why>": read those with get_email.';
+  '"too large", and one that can\'t be read text_omitted: "failed: <why>" (a lost connection fails the call): read ' +
+  'those with get_email. No source is fetched once the budget is spent.';
 
 /** get_thread's include_text and trim (B26). */
 const THREAD_TEXT_PROPS = {
-  include_text: { type: 'boolean', description: "Also return each message's text, trimmed unless trim: false (default false)" },
+  include_text: { type: 'boolean', description: "Also return each message's text (default false); the texts are trimmed unless trim: false" },
   trim: { type: 'boolean', description: 'With include_text: trim each text (default true); false gives the whole texts' },
 };
 

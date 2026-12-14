@@ -201,4 +201,28 @@ Synthetic messages written for the tests. No real mail; names and addresses are 
 
 ## Review
 
-(The review stage fills this in.)
+### B26 review (PR #35), step 1
+
+omp (v19.6.0, DeepSeek V4.1 Flash) reviewed e67e629: 2026-12-14 09:48:48 to 10:04:11 (15 min), 73,279 input,
+129,688 output (119,050 reasoning), 6,879,616 cache-read tokens, $0.0655. No defect that changes a documented result;
+4 minor findings and 4 nits.
+
+### B26 review (PR #35), step 2
+
+| Finding | Outcome |
+|---|---|
+| 1. README's sign-off example ("Thanks!" then a paragraph is never cut) overstates it: a short line below is cut | Fixed (docs): the README says a paragraph with a line over 40 characters is kept and a short line goes with the block; the tool description says so too. The rule is the spec's (rule 3); a test pins the short-question case |
+| 2. include_text never tested across two folders; the folder-level failure path untested | Fixed (tests): a 22-message conversation, even messages in Archive, odd in Sent, read whole and with a 300-character budget across both; a refused sizes fetch gives every message `"failed: …"` with the connection still usable |
+| 3. "too large" without the source fetched not proven | Fixed (test): uid 17's thread with source fetches refused still gives the 1 MiB message `"too large"` |
+| 4. `trimText` holds a row object per line: ~47× the text on short lines, so a 50 MiB text could take gigabytes | Fixed: `MAX_TRIM_CHARS` (1,048,576 characters, as long as include_text's largest source); a longer text comes back whole with `trim_skipped: "too long to trim"` (README, description, CHANGELOG). Test fails without it |
+| 5. Nit: `trimmed` leaves out the trailing blank lines dropped after a cut | Fixed (docs): README "What the result says" and the description say they go uncounted (by design: the spec removes them after the cuts) |
+| 6. Nit: unreachable `failed: not read` fallback | Fixed: kept as a commented defensive default ("batchTexts sets every entry of its batch, or throws") |
+| 7. Nit: include_text fetches and parses every message even after the budget is spent | Fixed: `threadTexts` reads newest first, 10 at a time (`batchTexts`, per folder), and fetches nothing once the budget is spent; every older message gets `"result limit"` (a "too large" or unreadable one past the budget too, as the description says). Test: the 22-message thread at a 300 budget makes 2 source fetches (4 before) |
+| 8a. Nit: include_text's "(default false)" reads as trim's default | Fixed: "Also return each message's text (default false); the texts are trimmed unless trim: false" |
+| 8b. Nit: "A forward's text is never cut" vs rule 1 above the marker | Fixed: "(only a header block above it, in a reply quoting the forward)" |
+| 8c. Nit: README omits that a lost connection fails the call | Fixed: README and get_thread's description |
+| 8d. Nit: `"nothing would be left"` on an empty text reads as if something was cut | By design: the spec's rule 5 wording, pinned by a test; an empty text does leave nothing |
+| 8e. Nit: `trim: false` without include_text is refused | By design: the spec refuses `trim` without `include_text` (as B23 does `mark_checked` without `new_only`) |
+
+Tests: 9 new (713: 710 pass, 3 skipped POSIX-only). Against e67e629's code the "too long to trim" test and the "no
+source once the budget is spent" test (both layouts) fail; the other new ones pin behaviour that was already right.
