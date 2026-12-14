@@ -32,6 +32,14 @@ Also:
   most 100 messages are listed in all: the accounts past that are `{ account, not_read: "result limit" }` with
   `result_limit_reached: true`. Every other tool takes one account. With one account, `"all"` gives the same grouped
   shape, so a scheduled check works however many accounts are configured.
+- **New mail since the last check** (see [New mail since the last check](README.md#new-mail-since-the-last-check)):
+  with `IMAP_STATE_DIR` set (an absolute path; off when unset), `list_emails` takes `new_only: true`, listing only the
+  messages whose UID is above the one stored for the account and folder, and `mark_checked: true`, moving the stored
+  UID to the highest listed. More new messages than `limit` lists the oldest `limit` with `more_new: true`, so paging
+  with marks never passes one over; a first check or a changed UIDVALIDITY lists the newest and says so. The state is
+  a local `state.json` (owner-only, written atomically; no message content, subjects or addresses); a corrupt one is
+  reported as `state_warning`, treated as empty and kept aside on the next mark. Nothing is stored or changed on the
+  mail server. With several accounts each account keeps its own entry.
 - **`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first** (among the copies read), as
   `get_thread` does since 2.2.0, so a later message reusing the ID of one you sent no longer stands in for yours; a
   copy that differs in From, Subject or Date is listed as well, each listed copy carrying `duplicate_message_id: true`

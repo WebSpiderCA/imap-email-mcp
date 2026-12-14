@@ -228,8 +228,9 @@ function singleAccountOnly(tool, accounts, args) {
  * cut short (a test cap below the limit lets the first account pass it); the
  * rest are `{ account, not_read: "result limit" }`, with result_limit_reached.
  */
-async function readAccounts(tool, chosen, args, { all, several, cap }) {
-  const { limit, read } = accountReads[tool](args);
+async function readAccounts(tool, chosen, args, { all, several, cap, server }) {
+  // `server`: the server's config, for its server-wide settings (list_emails' IMAP_STATE_DIR, B23).
+  const { limit, read } = accountReads[tool](args, server);
   const entries = [];
   const failed = [];
   let listed = 0;
@@ -314,7 +315,7 @@ export function createServer(config) {
       if (across) {
         try {
           const cap = accountResultCap(config);
-          return ok(await readAccounts(name, across.accounts, across.args, { all: accounts, several, cap }));
+          return ok(await readAccounts(name, across.accounts, across.args, { all: accounts, several, cap, server: config }));
         } catch (err) {
           return fail(err?.message || String(err));
         }
