@@ -693,8 +693,8 @@ describe('get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)', () 
     // hoodiecrow serves a raw string's characters as bytes, so the UTF-8 is given as its bytes
     const utf8 = (s) => Buffer.from(s).toString('latin1');
     const inbox = [
-      { raw: utf8('From: a@example.com\r\nSubject: bidi\r\nMessage-ID: <evil‮gnp.exe@example.com>\r\n\r\nx\r\n'), internaldate: threadDay(1) },
-      { raw: utf8('From: b@example.com\r\nSubject: Re: bidi\r\nMessage-ID: <ok-bidi@example.com>\r\nIn-Reply-To: <zero​width@example.com>\r\n\r\ny\r\n'), internaldate: threadDay(2) },
+      { raw: utf8('From: a@example.com\r\nSubject: bidi\r\nMessage-ID: <evil\u{202E}gnp.exe@example.com>\r\n\r\nx\r\n'), internaldate: threadDay(1) },
+      { raw: utf8('From: b@example.com\r\nSubject: Re: bidi\r\nMessage-ID: <ok-bidi@example.com>\r\nIn-Reply-To: <zero\u{200B}width@example.com>\r\n\r\ny\r\n'), internaldate: threadDay(2) },
     ];
     await withThreadServer({ inbox }, async (client) => {
       const bidi = await call(client, 'get_thread', { uid: 1, previews: false });
@@ -706,7 +706,7 @@ describe('get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)', () 
       assert.deepEqual([own.message_id, own.in_reply_to], ['<ok-bidi@example.com>', undefined]);
     });
     assert.equal(replyableId('<café@example.com>'), true, 'non-ASCII stays');
-    for (const id of ['<a‮@example.com>', '<a​@example.com>', '<a⁦b@example.com>', '<a﻿@example.com>']) {
+    for (const id of ['<a\u{202E}@example.com>', '<a\u{200B}@example.com>', '<a\u{2066}b@example.com>', '<a\u{FEFF}@example.com>']) {
       assert.equal(replyableId(id), false, JSON.stringify(id));
     }
   });

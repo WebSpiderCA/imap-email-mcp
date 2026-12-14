@@ -3,13 +3,14 @@
 // and a capturing SMTP server (smtp-server). Two IMAP layouts are covered:
 //   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
+import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loginError } from '../src/lib/imapClient.js';
+import { loginError, withImap } from '../src/lib/imapClient.js';
 import { assertQuotesValue, call, connectMcp, envFor } from './support/mcp.js';
 import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from './support/mocks.js';
 
@@ -706,7 +707,15 @@ for (const layout of Object.keys(LAYOUTS)) {
 for (const layout of Object.keys(LAYOUTS)) {
   describe(`${layout} layout: a refused login names the account and the server's reason (2.3 live check)`, () => {
     const PASSWORD = 'wrong-Secret-9';
-    const TOOLS = [['list_folders', {}], ['list_emails', {}], ['search_emails', { subject: 'x' }], ['get_email', { uid: 1 }], ['get_thread', { uid: 1 }], ['list_drafts', {}]];
+    const TOOLS = [
+      ['list_folders', {}],
+      ['list_emails', {}],
+      ['search_emails', { subject: 'x' }],
+      ['get_email', { uid: 1 }],
+      ['get_thread', { uid: 1 }],
+      ['list_drafts', {}],
+    ];
+    const REFUSED = 'Error: Login failed for account "default": Login failed: authentication failure';
     const refusedLogin = async (plugins, check) => {
       const imap = await startImap(layout, plugins);
       const mcp = await connectMcp(envFor(imap.address().port, { IMAP_PASSWORD: PASSWORD }));
@@ -723,13 +732,12 @@ for (const layout of Object.keys(LAYOUTS)) {
     };
 
     it('every tool says "Login failed for account "default": <the server\'s text>"', async () => {
-      await refusedLogin([], (error, tool) => assert.equal(error, 'Error: Login failed for account "default": Login failed: authentication failure', tool));
+      await refusedLogin([], (error, tool) => assert.equal(error, REFUSED, tool));
     });
 
     it('a server listing X-GM-EXT-1 adds that Gmail needs an app password', async () => {
-      await refusedLogin(['X-GM-EXT-1'], (error, tool) =>
-        assert.equal(error, 'Error: Login failed for account "default": Login failed: authentication failure. Gmail needs an app password (2-step verification on); see the README', tool)
-      );
+      const advice = 'Gmail needs an app password (2-step verification on); see the README';
+      await refusedLogin(['X-GM-EXT-1'], (error, tool) => assert.equal(error, `${REFUSED}. ${advice}`, tool));
     });
   });
 }
@@ -737,28 +745,72 @@ for (const layout of Object.keys(LAYOUTS)) {
 describe('loginError: what a refused login says (2.3 live check)', () => {
   const config = (host, pass = 'pw-Secret') => ({ name: 'work', imap: { host, pass } });
   const refused = (props) => Object.assign(new Error('Command failed'), { authenticationFailed: true, ...props });
+  /** The message for a refused login whose server text is `responseText`. */
+  const said = (responseText, { host = 'mail.example.com', pass, caps = new Map() } = {}) =>
+    loginError(config(host, pass), caps, refused({ responseText })).message;
+  const PREFIX = 'Login failed for account "work": ';
+  const ADVICE = 'Gmail needs an app password (2-step verification on); see the README';
 
   it('the server\'s response text for the bare "Command failed"; imapflow\'s own message otherwise', () => {
-    assert.equal(loginError(config('mail.example.com'), new Map(), refused({ responseText: 'Invalid credentials (Failure)' })).message, 'Login failed for account "work": Invalid credentials (Failure)');
+    assert.equal(said('Invalid credentials (Failure)'), `${PREFIX}Invalid credentials (Failure)`);
     const own = Object.assign(new Error('No password configured'), { authenticationFailed: true });
-    assert.equal(loginError(config('mail.example.com'), new Map(), own).message, 'Login failed for account "work": No password configured');
-    assert.equal(loginError({ imap: { host: 'h' } }, new Map(), refused({})).message, 'Login failed for account "default": the server refused the login');
+    assert.equal(loginError(config('mail.example.com'), new Map(), own).message, `${PREFIX}No password configured`);
+    const bare = loginError({ imap: { host: 'h' } }, new Map(), refused({})).message;
+    assert.equal(bare, 'Login failed for account "default": the server refused the login');
   });
 
   it('a Gmail host gets the app-password advice, by name or by X-GM-EXT-1', () => {
     for (const host of ['imap.gmail.com', 'IMAP.Gmail.com ', 'imap.googlemail.com']) {
-      assert.match(loginError(config(host), new Map(), refused({ responseText: 'Invalid credentials (Failure)' })).message, /\(Failure\)\. Gmail needs an app password \(2-step verification on\); see the README$/, host);
+      assert.equal(said('Invalid credentials (Failure)', { host }), `${PREFIX}Invalid credentials (Failure). ${ADVICE}`, host);
     }
-    assert.match(loginError(config('mail.example.com'), new Map([['X-GM-EXT-1', true]]), refused({ responseText: 'No' })).message, /Gmail needs an app password/);
-    assert.doesNotMatch(loginError(config('mail.example.com'), new Map(), refused({ responseText: 'No' })).message, /Gmail/);
+    assert.equal(said('No', { caps: new Map([['X-GM-EXT-1', true]]) }), `${PREFIX}No. ${ADVICE}`);
+    assert.doesNotMatch(said('No'), /Gmail/);
   });
 
-  it('never the password, one line, at most 300 characters of the server\'s text; any other error unchanged', () => {
-    const echoed = loginError(config('h', 'pw-Secret'), new Map(), refused({ responseText: 'bad password pw-Secret\r\nfor‮ you' })).message;
-    assert.equal(echoed, 'Login failed for account "work": bad password [password] for you');
-    const long = loginError(config('h'), new Map(), refused({ responseText: 'x'.repeat(1000) })).message;
-    assert.equal(long, `Login failed for account "work": ${'x'.repeat(300)}...`);
+  it('a server text that ends a sentence gets the advice without a second period (SWEEP-2.3 review)', () => {
+    assert.equal(said('Invalid credentials (Failure).', { host: 'imap.gmail.com' }), `${PREFIX}Invalid credentials (Failure). ${ADVICE}`);
+    assert.equal(said('Try again!', { host: 'imap.gmail.com' }), `${PREFIX}Try again! ${ADVICE}`);
+  });
+
+  it('an echoed password replaced, one line, at most 300 characters of the server\'s text; any other error unchanged', () => {
+    assert.equal(said('bad password pw-Secret\r\nfor\u{202E} you'), `${PREFIX}bad password [password] for you`);
+    assert.equal(said('x'.repeat(1000)), `${PREFIX}${'x'.repeat(300)}...`);
     const other = new Error('Connection timed out');
     assert.equal(loginError(config('h'), new Map(), other), other);
+  });
+
+  it('the 300 are code points: a character outside the BMP counts once and is never split (SWEEP-2.3 review)', () => {
+    const smile = '\u{1F600}';
+    assert.equal(said(smile.repeat(400)), `${PREFIX}${smile.repeat(300)}...`);
+    assert.equal(said(`${'x'.repeat(299)}${smile}${smile}`), `${PREFIX}${'x'.repeat(299)}${smile}...`);
+  });
+
+  // SWEEP-2.3 review: the replacement was exact (case-sensitive) and ran after the text was put on one line, so a
+  // password with a run of spaces or a tab, echoed as sent, came back with its spacing collapsed.
+  it('the password is replaced in any letter case, as sent or with its spacing put on one line, and only as itself', () => {
+    assert.equal(said('bad PW-SECRET and pw-secret'), `${PREFIX}bad [password] and [password]`);
+    assert.equal(said('bad a  b\tc x', { pass: 'a  b\tc' }), `${PREFIX}bad [password] x`);
+    assert.equal(said('bad a\r\n b c x', { pass: 'a  b\tc' }), `${PREFIX}bad [password] x`);
+    assert.equal(said('p.a$s(1) and pXa$s(1)', { pass: 'p.a$s(1)' }), `${PREFIX}[password] and pXa$s(1)`);
+  });
+
+  // SWEEP-2.3 review: withImap's 'error' listener logged the event's message as it was.
+  it('the connection error log replaces an echoed password too', async () => {
+    const { connect } = ImapFlow.prototype;
+    const { error } = console;
+    const logged = [];
+    ImapFlow.prototype.connect = async function () {
+      this.emit('error', new Error('socket said PW-Secret'));
+      throw refused({ responseText: 'no' });
+    };
+    console.error = (line) => logged.push(String(line));
+    try {
+      const imap = { host: 'mail.example.com', port: 993, secure: true, user: 'u', pass: 'pw-Secret', requireTls: true };
+      await assert.rejects(withImap({ name: 'work', imap }, async () => {}), { message: `${PREFIX}no` });
+    } finally {
+      ImapFlow.prototype.connect = connect;
+      console.error = error;
+    }
+    assert.deepEqual(logged, ['[imap-email-mcp] IMAP connection error: socket said [password]']);
   });
 });

@@ -19,8 +19,10 @@ Items [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https
 **Compatibility:** one change is breaking: the entry point moved to `src/index.js`, so an MCP client config that runs
 `index.js` must change (below). Two behaviours of an existing argument changed: a reply (`reply_to_uid`) to a message
 that isn't the latest in its conversation is refused unless `reply_to_latest: false`, and a sent reply flags its
-original `\Answered`. Every other existing tool, argument, result and setting is unchanged, and the new ones are
-optional.
+original `\Answered`. Results changed only at the edges: `search_emails` with `all_folders` lists the copy of a
+Message-ID that arrived first, a Message-ID holding a format character is no longer reported or used in a reply,
+and a refused login's error names the account and the server's text (Changed and Fixed below). Every other existing
+tool, argument, result and setting is unchanged, and the new ones are optional.
 
 ### Breaking
 
@@ -33,21 +35,22 @@ optional.
 
 - **Several accounts in one server:** an accounts file (`IMAP_ACCOUNTS_FILE`, no passwords in it) or numbered
   variables (`IMAP_1_NAME`, … for 1 to 20), each account with its own servers, stored password and its own
-  `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR` and `SIGNATURE_FILE`. Every tool then takes `account`; the
-  single-account variables work as before, as account `default`. See [Several accounts](README.md#several-accounts).
+  `ALLOW_SEND` and `ALLOW_PERMANENT_DELETE` (off unless it sets them), `ATTACHMENT_DIR` and `SIGNATURE_FILE`. Every
+  tool then takes `account`; the single-account variables work as before, as account `default`. See
+  [Several accounts](README.md#several-accounts).
 - **Reading several accounts in one call:** `list_emails`, `search_emails` and `list_folders` take `account: "all"` or
   a list of names, giving `{ accounts: [...] }` with a failed account as `{ account, error }` (never empty) and at most
   100 messages in all. See [Several accounts](README.md#several-accounts).
 - **New mail since the last check:** with `IMAP_STATE_DIR` set, `list_emails` takes `new_only: true` (only UIDs above
   the one stored for the account and folder; more than `limit` lists the oldest with `more_new: true`) and
-  `mark_checked: true`. The state is a local, owner-only `state.json` with no message content; nothing changes on the
-  mail server. See [New mail since the last check](README.md#new-mail-since-the-last-check).
+  `mark_checked: true`. The state is a local, owner-only `state.json` with no message content, subjects or
+  addresses; nothing changes on the mail server. See [New mail since the last check](README.md#new-mail-since-the-last-check).
 - **Ignoring automated senders:** a per-account `IGNORE_SENDERS` (From substrings such as `noreply@`) and
   `hide_automated: true` (list and bulk headers) leave such mail out of `list_emails` and `search_emails` in the
   server's search, counted in `ignored_hidden` and `automated_hidden`. See
   [Ignoring automated senders](README.md#ignoring-automated-senders).
 - **Compact lists:** `format: "compact"` on `list_emails` and `search_emails` gives one tab-separated line per message,
-  about 37% of the JSON's size. See [Compact lists](README.md#compact-lists).
+  38% of the JSON's size for 20 messages and 37% for 100 (measured on ordinary mail). See [Compact lists](README.md#compact-lists).
 - **Unanswered mail:** `unanswered: true` on `list_emails` and `search_emails` lists only mail without `\Answered`,
   not a draft and not from your own addresses. See
   [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
@@ -70,7 +73,8 @@ optional.
   as `get_thread` does, so a later message reusing your message's ID no longer stands in for it. See
   [Listing and search](README.md#available-tools).
 - **A refused login names the account and the server's reason:** `Login failed for account "<name>": <the server's
-  text>` instead of `Command failed`, adding for Gmail that it needs an app password; never the password. See
+  text>` instead of `Command failed`, adding for Gmail that it needs an app password; a password the server echoes
+  (in any letter case) is replaced with `[password]`, in the error and in the connection log. See
   [Troubleshooting](README.md#troubleshooting).
 
 ### Fixed

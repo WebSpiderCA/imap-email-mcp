@@ -694,8 +694,8 @@ Once configured, use natural language:
 ## Troubleshooting
 
 **"Login failed for account …"** (authentication failed)
-- The mail server refused the user name or password; the error names the account and quotes the server's own text
-  (never your password)
+- The mail server refused the user name or password; the error names the account and quotes the server's own text,
+  with your password replaced by `[password]` if the server echoes it (as sent, in any letter case)
 - Verify your app password is correct
 - Gmail (`imap.gmail.com`) needs an app password, which needs 2-step verification on (see [Provider Settings](#provider-settings))
 - Ensure IMAP access is enabled in your email provider's settings

@@ -18,13 +18,14 @@ later item. What the code showed, and the choices made within the goal:
 - **Login errors:** imapflow sets `authenticationFailed` only on a tagged NO or BAD to LOGIN or AUTHENTICATE (a lost
   connection or a timeout during login doesn't), and its own refusals (`No password configured`, …) carry their own
   message, which is kept; the bare `Command failed` is replaced by `responseText`. The text is put on one line, cut
-  at 300 characters, and a password the server echoes is replaced with `[password]`. Gmail is the host
+  at 300 characters, and a password the server echoes is replaced with `[password]` (in any letter case, as sent or
+  with its spacing put on one line, and in the connection log too: the review's finding 1). Gmail is the host
   `imap.gmail.com` or `imap.googlemail.com`, or `X-GM-EXT-1` in the capabilities the server greeted with.
   `loginError` is exported for its unit test. The README's Troubleshooting entry names the new message.
 - **Version places:** `package.json`, `package-lock.json` (its two root entries), `VERSION` in
   `src/lib/constants.js`, README's "What's new". The lock file's other `2.2.0`s are dependencies' ranges.
 - **Repository links:** `package.json`, README (the fork note's `npx`, the review prompt, the clone, the links list)
-  and the CHANGELOG's links. `grep -rn drmadcow` leaves three, on purpose: `PLAN-2.2.md` D35 and `PLAN-2.3.md`'s sweep
+  and the CHANGELOG's links. Outside this spec, `grep -rn drmadcow` leaves three, on purpose: `PLAN-2.2.md` D35 and `PLAN-2.3.md`'s sweep
   section name the npm scope `@drmadcow/imap-email-mcp` (D35's decision, not a repository URL; 3.0's plan settles it),
   and B1's spec records the API call it made on 2026-12-12 under the old path (history).
 - **CHANGELOG:** the old releases' tag links (`tree/vX`) stay, on the PR line; the foot has compare links (2.0.0's is
@@ -188,4 +189,28 @@ Each gets a fix and a test against the mocks:
 
 ## Review
 
-(The review stage fills this in.)
+### SWEEP-2.3 review (PR #36), step 1
+
+omp (DeepSeek V4.1 Flash) on f736dd3, 2026-12-14 10:52:12 to 11:03:26 (11 min); 107,001 input, 94,531 output
+(76,242 reasoning) and 8,775,936 cache-read tokens; $0.0641. Verdict: approve with two low findings and nits. The
+three checks asked for: the layout commit 89621e5 lost no fact (pass, checked on its own); the login error's
+password (an exact echo replaced; the variants below were not); the tests appended to `test/tools.test.js` (sound:
+they run, and three mutations each fail them).
+
+| Finding | Outcome |
+|---|---|
+| 1 (low): the password is replaced only as an exact, case-sensitive echo, after the text is put on one line (so a password with a run of spaces or a tab leaked in its one-line form); README and CHANGELOG said "never" | Fixed: replaced in any letter case, in the server's text as sent and again after it is put on one line (with the password put on one line the same way), as a literal (no regular-expression characters); a partial or encoded echo is not recognised, and the README, CHANGELOG and the function's comment now say what is replaced instead of "never". Test |
+| 2 (low): the 2.3.0 compatibility line called every other result unchanged, though the format-character fix changes `get_thread`'s result | Fixed: the line names the edge-case result changes (all_folders' first-arrived copy, the format-character IDs, the login error) |
+| 3 (nit): literal U+202E/U+200B/U+2066/U+FEFF in `test/tools.test.js` and `test/thread.test.js`; the appended lines were the file's longest | Fixed: `\u{…}` escapes; the appended block re-wrapped (now at most 150 columns, the file's old maximum 166) |
+| 4 (nit): the 300-character cut counts UTF-16 units and can split a surrogate pair; the Gmail advice doubles a period | Fixed: `codePointCut` (code points, a pair never split); no second period after `.`, `!` or `?`. Tests |
+| 5 (note): withImap's `error` listener logged the event's message as it was | Fixed: the listener replaces an echoed password as `loginError` does. Test (imapflow's `connect` stubbed to emit an error and refuse) |
+| Minor: the 2.3.0 "Several accounts" bullet lost "off unless it sets them" | Fixed |
+| Minor: "Compact lists" gave 37% without its sample | Fixed: 38% for 20 messages, 37% for 100 |
+| Minor: "New mail" said only "no message content" | Fixed: "no message content, subjects or addresses" |
+| Minor: step 0's "`grep -rn drmadcow` leaves three" is now self-referential | Fixed: "Outside this spec" |
+| Minor: the `## Review` placeholder | Filled (this section) |
+
+Tests new in the fixes (they fail on f736dd3's `src/`, copied to `.run/tmp/`): the period, the code-point cut, the
+password in any case and spacing, the connection log. Gate: `npm test` 728 tests, 725 pass, 0 fail, 3 skipped
+(POSIX-only); `npm audit --omit=dev` 0 vulnerabilities; `node --check` ok. The CHANGELOG check against 5085742 still
+finds every fact of 2.0.0 to 2.2.0 (2.1.1's "Also" label the one word gone); against f736dd3, only 2.3.0's "about".

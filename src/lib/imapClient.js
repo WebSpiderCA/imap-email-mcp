@@ -13,6 +13,7 @@ import { hasCapability, normalizePath } from 'imapflow/lib/tools.js';
 import { accountName } from './config.js';
 import { VERSION } from './constants.js';
 import { certificateAdvice, InputError, TLS_CERT_ERROR } from './errors.js';
+import { codePointCut } from './format.js';
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = 'Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.';
@@ -37,23 +38,36 @@ const MAX_LOGIN_TEXT = 300;
 /** Gmail's advice after a refused login (a Gmail host, or a server listing X-GM-EXT-1). */
 const GMAIL_LOGIN_ADVICE = 'Gmail needs an app password (2-step verification on); see the README';
 
+/** A run of white space, control, format or line/paragraph separator characters (put on one line as one space). */
+const LOGIN_TEXT_BREAKS = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
+
+/** `text` with each occurrence of `pass`, in any letter case, replaced by `[password]`. */
+function redactPassword(text, pass) {
+  if (typeof pass !== 'string' || !pass) return text;
+  return text.replace(new RegExp(pass.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'giu'), '[password]');
+}
+
 /**
  * A refused login (imapflow sets authenticationFailed on a tagged NO or BAD to LOGIN or AUTHENTICATE) as
  * `Login failed for account "<name>": <the server's text>`, instead of imapflow's bare "Command failed". The text is
  * the server's response text when the message is that bare one (else the message, as imapflow's own "No password
- * configured"), on one line, at most MAX_LOGIN_TEXT characters, and never the password: a server that echoes it gets
- * it replaced. Any other error is returned as it is. `capabilities` is the server's (before login, as it greeted).
+ * configured"), on one line, at most MAX_LOGIN_TEXT characters (code points). A password the server echoes, in any
+ * letter case, as sent or with its spacing put on one line, is replaced; a partial or encoded echo is not recognised.
+ * Any other error is returned as it is. `capabilities` is the server's (before login, as it greeted).
  */
 export function loginError(config, capabilities, err) {
   if (!err?.authenticationFailed) return err;
   const given = typeof err.message === 'string' && err.message && err.message !== 'Command failed' ? err.message : '';
-  let text = String(given || err.responseText || 'the server refused the login').replace(/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();
   const pass = config.imap?.pass;
-  if (typeof pass === 'string' && pass && text.includes(pass)) text = text.split(pass).join('[password]');
-  if (text.length > MAX_LOGIN_TEXT) text = `${text.slice(0, MAX_LOGIN_TEXT)}...`;
+  let text = redactPassword(String(given || err.responseText || 'the server refused the login'), pass);
+  text = text.replace(LOGIN_TEXT_BREAKS, ' ').trim();
+  if (typeof pass === 'string') text = redactPassword(text, pass.replace(LOGIN_TEXT_BREAKS, ' ').trim());
+  const cut = codePointCut(text, MAX_LOGIN_TEXT);
+  if (cut >= 0) text = `${text.slice(0, cut)}...`;
   const host = String(config.imap?.host ?? '').trim().toLowerCase();
   const gmail = host === 'imap.gmail.com' || host === 'imap.googlemail.com' || Boolean(capabilities?.has?.('X-GM-EXT-1'));
-  return new Error(`Login failed for account "${accountName(config)}": ${text}${gmail ? `. ${GMAIL_LOGIN_ADVICE}` : ''}`);
+  const advice = gmail ? `${/[.!?]$/.test(text) ? '' : '.'} ${GMAIL_LOGIN_ADVICE}` : '';
+  return new Error(`Login failed for account "${accountName(config)}": ${text}${advice}`);
 }
 
 export async function withImap(config, fn) {
@@ -76,8 +90,11 @@ export async function withImap(config, fn) {
     clientInfo: { name: 'imap-email-mcp', version: VERSION, vendor: null, 'support-url': null },
   });
   // An 'error' event with no listener would crash the process. The awaited command reports the
-  // failure to the caller; the event is logged to stderr for the operator.
-  client.on('error', (err) => console.error(`[imap-email-mcp] IMAP connection error: ${err?.message || err}`));
+  // failure to the caller; the event is logged to stderr for the operator, an echoed password replaced as in
+  // loginError.
+  client.on('error', (err) => {
+    console.error(`[imap-email-mcp] IMAP connection error: ${redactPassword(String(err?.message || err), config.imap.pass)}`);
+  });
   try {
     await client.connect();
   } catch (err) {
