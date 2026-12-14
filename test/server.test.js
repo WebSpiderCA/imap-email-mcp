@@ -4415,7 +4415,7 @@ describe('attachment folder: startup and changes after it (B9)', () => {
   it('index.js says attachments are enabled at startup', async () => {
     const r = fresh();
     const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD: 'p', ATTACHMENT_DIR: r.dir });
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => {
       stderr += d;
@@ -4434,7 +4434,7 @@ describe('attachment folder: startup and changes after it (B9)', () => {
     // A uniquely named credential that doesn't exist (imap-email-mcp-test-*): nothing stored is read or changed.
     const name = `imap-email-mcp-test-missing-${randomUUID()}`;
     const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name, ATTACHMENT_DIR: r.dir });
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => (stderr += d));
     const guard = setTimeout(() => child.kill(), 60000);
@@ -7401,7 +7401,7 @@ describe('IMAP_TOOLS: which tools are exposed (B16, D26)', () => {
   /** index.js run with `extra`; resolves with its exit code and stderr once it has started (stdin then closed) or stopped. */
   async function startIndex(extra) {
     const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD: 'p', ...extra });
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => {
       stderr += d;

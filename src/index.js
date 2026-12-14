@@ -10,8 +10,8 @@
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createServer, loadConfig, prepareAttachments, toolDefinitions, toolSelection, validateConfig, VERSION } from './server.js';
-import { resolvePasswords } from './credentials.js';
+import { createServer, loadConfig, prepareAttachments, toolDefinitions, toolSelection, validateConfig, VERSION } from '../server.js';
+import { resolvePasswords } from './lib/credentials.js';
 
 async function main() {
   const config = loadConfig();

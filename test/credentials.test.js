@@ -23,7 +23,7 @@ import {
   parseMacPassword,
   readCredential,
   resolvePasswords,
-} from '../credentials.js';
+} from '../src/lib/credentials.js';
 import { loadConfig, validateConfig } from '../server.js';
 
 /**
@@ -399,7 +399,7 @@ describe('IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)'
   it('index.js stops at startup with the credential named when it cannot be read', async () => {
     const name = `imap-email-mcp-test-missing-${randomUUID()}`;
     const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name });
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => (stderr += d));
     const code = await new Promise((resolve) => child.on('exit', resolve));
@@ -415,7 +415,7 @@ describe('IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)'
  */
 function startIndex(settings) {
   const env = indexEnv(settings);
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (d) => {
     stderr += d;
@@ -559,7 +559,7 @@ describe('credential store: a real round-trip through Windows Credential Manager
   it('save-password.ps1 warns when a piped password has a "?" (PowerShell 5.1 pipes non-ASCII as "?": CR6)', async () => {
     const name = `imap-email-mcp-test-${randomUUID()}`;
     const { file } = credentialCommand('x', { platform: 'win32' });
-    const script = fileURLToPath(new URL('../save-password.ps1', import.meta.url));
+    const script = fileURLToPath(new URL('../scripts/save-password.ps1', import.meta.url));
     const run = (args, stdin = '') =>
       new Promise((resolve) => {
         const child = execFile(file, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { timeout: 60000, windowsHide: true }, (err, stdout, stderr) =>
@@ -587,7 +587,7 @@ describe('credential store: a real round-trip through Windows Credential Manager
     const name = `imap-email-mcp-test-${randomUUID()}${extra}`;
     const value = `pw-${randomUUID()} ünï "z"`;
     const { file } = credentialCommand('x', { platform: 'win32' });
-    const script = fileURLToPath(new URL('../save-password.ps1', import.meta.url));
+    const script = fileURLToPath(new URL('../scripts/save-password.ps1', import.meta.url));
     const run = (args, stdin = '') =>
       new Promise((resolve) => {
         const child = execFile(file, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { timeout: 60000, windowsHide: true }, (err, stdout, stderr) =>
@@ -662,7 +662,7 @@ if (action === 'lookup') {
 `;
 
 describe('save-password.sh on Linux, with stand-ins for uname and secret-tool (B8)', { skip: !BASH && 'no bash (Git for Windows) found' }, () => {
-  const script = fileURLToPath(new URL('../save-password.sh', import.meta.url));
+  const script = fileURLToPath(new URL('../scripts/save-password.sh', import.meta.url));
 
   /** A fresh stand-in keyring holding `items`; run(args, stdin) runs the script against it. */
   function keyring(items) {
