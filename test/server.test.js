@@ -17,7 +17,7 @@ import { simpleParser } from 'mailparser';
 import { SMTPServer } from 'smtp-server';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createServer, loadConfig, sentCopySkipped, buildRaw, sendMessage, SERVER_ID_NAME_CHARS, VERSION } from '../server.js';
+import { createServer, loadConfig, sentCopySkipped, buildRaw, sendMessage, SERVER_ID_NAME_CHARS, TOOL_GROUPS, toolDefinitions, toolSelection, validateConfig, VERSION } from '../server.js';
 
 const require = createRequire(import.meta.url);
 const hoodiecrow = require('hoodiecrow-imap');
@@ -4212,7 +4212,7 @@ describe('attachment folder: startup and changes after it (B9)', () => {
   it('index.js says attachments are enabled at startup', async () => {
     const r = fresh();
     const env = { ...process.env, IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD: 'p', ATTACHMENT_DIR: r.dir };
-    for (const k of ['ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'IMAP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD', 'MAX_ATTACHMENT_BYTES']) delete env[k];
+    for (const k of ['ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'IMAP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD', 'MAX_ATTACHMENT_BYTES', 'IMAP_TOOLS']) delete env[k];
     const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => {
@@ -4232,7 +4232,7 @@ describe('attachment folder: startup and changes after it (B9)', () => {
     // A uniquely named credential that doesn't exist (imap-email-mcp-test-*): nothing stored is read or changed.
     const name = `imap-email-mcp-test-missing-${randomUUID()}`;
     const env = { ...process.env, IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name, ATTACHMENT_DIR: r.dir };
-    for (const k of ['IMAP_PASSWORD', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'MAX_ATTACHMENT_BYTES']) delete env[k];
+    for (const k of ['IMAP_PASSWORD', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'MAX_ATTACHMENT_BYTES', 'IMAP_TOOLS']) delete env[k];
     const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => (stderr += d));
@@ -6588,5 +6588,152 @@ describe('get_thread reads at most 1,000 messages a call (B15)', () => {
     assert.equal(fromOldest.total, 1001);
     assert.equal(fromOldest.links_not_followed, true);
     assert.deepEqual(fromOldest.messages.map((m) => m.message_id), res.messages.map((m) => m.message_id));
+  });
+});
+
+describe('IMAP_TOOLS: which tools are exposed (B16, D26)', () => {
+  const base = { IMAP_HOST: 'h', IMAP_USER: 'u', IMAP_PASSWORD: 'p' };
+  const names = (env) => toolDefinitions(loadConfig({ ...base, ...env })).map((t) => t.name);
+  const problems = (env) => validateConfig(loadConfig({ ...base, ...env }));
+  let imap;
+  let port;
+  const roots = [];
+  before(async () => {
+    imap = await startImap('gmail');
+    port = imap.address().port;
+  });
+  after(async () => {
+    await new Promise((resolve) => imap.close(resolve));
+    for (const r of roots) rmSync(r.base, { recursive: true, force: true });
+  });
+
+  it('read: exactly its tools, in tools/list order; a hidden tool is refused as unknown when called', async () => {
+    assert.deepEqual(problems({ IMAP_TOOLS: 'read' }), []);
+    const mcp = await connectMcp(envFor(port, { IMAP_TOOLS: 'read' }));
+    try {
+      const listed = (await mcp.listTools()).tools.map((t) => t.name);
+      assert.deepEqual(listed, ['list_folders', 'list_emails', 'get_email', 'search_emails', 'get_thread']);
+      const moved = await call(mcp, 'move_email', { uid: 1, to_folder: 'Archive' });
+      assert.equal(moved.error, 'Error: Unknown tool: move_email');
+      assert.equal((await call(mcp, 'create_draft', { to: 'x@example.com', subject: 's', body: 'b' })).error, 'Error: Unknown tool: create_draft');
+      // Not named, so unknown even though its own setting is the reason it would be missing anyway.
+      assert.equal((await call(mcp, 'send_email', { to: 'x@example.com', subject: 's', body: 'b' })).error, 'Error: Unknown tool: send_email');
+      assert.equal((await call(mcp, 'list_attachments')).error, 'Error: Unknown tool: list_attachments');
+      // The exposed tools work.
+      const folders = await call(mcp, 'list_folders');
+      assert.ok(Array.isArray(folders) && folders.some((f) => f.path === 'INBOX'), JSON.stringify(folders));
+    } finally {
+      await mcp.close();
+    }
+    // Nothing was moved: the hidden tool never ran.
+    assert.equal((await inspect(port, 'Archive')).length, 0);
+  });
+
+  it('names one by one, spaces around them ignored and compared without case; groups too', () => {
+    assert.deepEqual(names({ IMAP_TOOLS: 'get_email, Search_Emails' }), ['get_email', 'search_emails']);
+    assert.deepEqual(problems({ IMAP_TOOLS: 'get_email, Search_Emails' }), []);
+    assert.deepEqual(names({ IMAP_TOOLS: ' DRAFTS ,,get_email, drafts ' }), ['get_email', 'list_drafts', 'get_draft', 'create_draft', 'update_draft']);
+    assert.deepEqual(names({ IMAP_TOOLS: 'organise,read' }), ['list_folders', 'list_emails', 'get_email', 'search_emails', 'get_thread', 'move_email', 'mark_email', 'delete_email']);
+  });
+
+  it('a tool named one by one whose setting is off stops the server; a group whose setting is off adds none', async () => {
+    assert.deepEqual(problems({ IMAP_TOOLS: 'read,send_email' }), ['IMAP_TOOLS: send_email needs ALLOW_SEND=true']);
+    assert.deepEqual(problems({ IMAP_TOOLS: 'read,send_draft' }), ['IMAP_TOOLS: send_draft needs ALLOW_SEND=true']);
+    assert.deepEqual(problems({ IMAP_TOOLS: 'read,Download_Attachment' }), ['IMAP_TOOLS: download_attachment needs ATTACHMENT_DIR']);
+    assert.deepEqual(problems({ IMAP_TOOLS: 'read,send_email', ALLOW_SEND: 'true' }), []);
+    assert.deepEqual(problems({ IMAP_TOOLS: 'read,send,attachments' }), []);
+    assert.deepEqual(names({ IMAP_TOOLS: 'read,send,attachments' }), ['list_folders', 'list_emails', 'get_email', 'search_emails', 'get_thread']);
+    assert.deepEqual(toolSelection(loadConfig({ ...base, IMAP_TOOLS: 'read,send,attachments' })).notes, [
+      'send adds no tool without ALLOW_SEND=true',
+      'attachments adds no tool without ATTACHMENT_DIR',
+    ]);
+    assert.deepEqual(names({ IMAP_TOOLS: 'read,send', ALLOW_SEND: 'true' }).slice(-2), ['send_email', 'send_draft']);
+    // It never widens: every tool the settings allow, and no more, even when everything is named.
+    const every = Object.keys(TOOL_GROUPS).join(',');
+    assert.deepEqual(names({ IMAP_TOOLS: every }), names({}));
+    // The send group named without ALLOW_SEND: send_email is still refused with the setting it needs.
+    const mcp = await connectMcp(envFor(port, { IMAP_TOOLS: 'read,send' }));
+    try {
+      assert.match((await call(mcp, 'send_email', { to: 'x@example.com', subject: 's', body: 'b' })).error, /Sending is disabled/);
+      assert.equal((await call(mcp, 'mark_email', { uid: 1, seen: true })).error, 'Error: Unknown tool: mark_email');
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it('with ATTACHMENT_DIR the attachments group adds its tools', () => {
+    const r = attachmentRoot();
+    roots.push(r);
+    assert.deepEqual(names({ IMAP_TOOLS: 'attachments', ATTACHMENT_DIR: r.dir }), ['list_attachments', 'download_attachment']);
+    assert.deepEqual(problems({ IMAP_TOOLS: 'list_attachments', ATTACHMENT_DIR: r.dir }), []);
+  });
+
+  it('an unknown name stops the server with the valid names and groups; so does a list that leaves no tool', () => {
+    const [unknown, ...rest] = problems({ IMAP_TOOLS: 'read, nope ,__proto__,constructor' });
+    assert.deepEqual(rest, []);
+    assert.match(unknown, /^IMAP_TOOLS: unknown tool or group "nope", "__proto__", "constructor"\. Groups: read, organise, drafts, send, attachments; tools: /);
+    for (const name of Object.values(TOOL_GROUPS).flat()) assert.ok(unknown.includes(name), `${name} listed`);
+    assert.deepEqual(problems({ IMAP_TOOLS: 'send' }), [
+      'IMAP_TOOLS leaves no tool to expose (send adds no tool without ALLOW_SEND=true): name at least one',
+    ]);
+    assert.deepEqual(problems({ IMAP_TOOLS: ' , ' }), ['IMAP_TOOLS leaves no tool to expose: name at least one']);
+  });
+
+  it('unset, empty or blank is every tool the other settings allow', () => {
+    for (const value of [undefined, '', '   ']) {
+      const config = loadConfig({ ...base, ...(value === undefined ? {} : { IMAP_TOOLS: value }) });
+      assert.equal(config.tools, null);
+      assert.equal(toolSelection(config), null);
+      assert.equal(toolDefinitions(config).length, 12, `${JSON.stringify(value)}: every tool without send or attachments`);
+    }
+  });
+
+  it('organise with ALLOW_PERMANENT_DELETE: delete_email takes permanent', () => {
+    const tools = toolDefinitions(loadConfig({ ...base, IMAP_TOOLS: 'organise', ALLOW_PERMANENT_DELETE: 'true' }));
+    assert.deepEqual(tools.map((t) => t.name), ['move_email', 'mark_email', 'delete_email']);
+    assert.equal(tools.find((t) => t.name === 'delete_email').inputSchema.properties.permanent.type, 'boolean');
+  });
+
+  it('every tool is in exactly one group', () => {
+    const r = attachmentRoot();
+    roots.push(r);
+    const all = names({ ALLOW_SEND: 'true', ALLOW_PERMANENT_DELETE: 'true', ATTACHMENT_DIR: r.dir });
+    const grouped = Object.values(TOOL_GROUPS).flat();
+    assert.equal(new Set(grouped).size, grouped.length, 'no tool in two groups');
+    assert.deepEqual([...grouped].sort(), [...all].sort());
+  });
+
+  /** index.js run with `extra`; resolves with its exit code and stderr once it has started (stdin then closed) or stopped. */
+  async function startIndex(extra) {
+    const env = { ...process.env, IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD: 'p', ...extra };
+    for (const k of ['ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'ATTACHMENT_DIR', 'IMAP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD', 'SMTP_HOST', 'IMAP_TOOLS', 'MAX_ATTACHMENT_BYTES', 'MAX_BODY_CHARS', 'SIGNATURE_FILE']) {
+      if (!(k in extra)) delete env[k];
+    }
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (d) => {
+      stderr += d;
+      if (/running on stdio/.test(stderr)) child.stdin.end();
+    });
+    const guard = setTimeout(() => child.kill(), 60000);
+    const code = await new Promise((resolve) => child.on('exit', resolve));
+    clearTimeout(guard);
+    return { code, stderr };
+  }
+
+  it('index.js says how many tools are exposed and which group added none', async () => {
+    const { code, stderr } = await startIndex({ IMAP_TOOLS: 'read,send' });
+    assert.equal(code, 0, stderr);
+    assert.match(stderr, /running on stdio \(send and permanent delete disabled\), tools: 5 of 12 \(send adds no tool without ALLOW_SEND=true\)$/m);
+    const plain = await startIndex({});
+    assert.equal(plain.code, 0, plain.stderr);
+    assert.doesNotMatch(plain.stderr, /tools: /, 'unset: no count');
+  });
+
+  it('index.js does not start with a tool named whose setting is off', async () => {
+    const { code, stderr } = await startIndex({ IMAP_TOOLS: 'read,send_email' });
+    assert.equal(code, 1, stderr);
+    assert.match(stderr, /^IMAP_TOOLS: send_email needs ALLOW_SEND=true$/m);
+    assert.doesNotMatch(stderr, /running on stdio/);
   });
 });

@@ -10,7 +10,7 @@
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createServer, loadConfig, prepareAttachments, validateConfig, VERSION } from './server.js';
+import { createServer, loadConfig, prepareAttachments, toolDefinitions, toolSelection, validateConfig, VERSION } from './server.js';
 import { resolvePasswords } from './credentials.js';
 
 async function main() {
@@ -44,9 +44,16 @@ async function main() {
   const enabled = [config.allowSend && 'send', config.allowPermanentDelete && 'permanent delete', config.attachmentDir && 'attachments'].filter(
     Boolean
   );
+  // With IMAP_TOOLS: how many of the tools the other settings allow are exposed, and any group that adds none (B16).
+  const selection = toolSelection(config);
+  const tools = selection
+    ? `, tools: ${selection.names.size} of ${toolDefinitions({ ...config, tools: null }).length}` +
+      (selection.notes.length ? ` (${selection.notes.join('; ')})` : '')
+    : '';
   console.error(
     `IMAP Email MCP Server ${VERSION} running on stdio` +
-      (enabled.length ? ` (enabled: ${enabled.join(', ')})` : ' (send and permanent delete disabled)')
+      (enabled.length ? ` (enabled: ${enabled.join(', ')})` : ' (send and permanent delete disabled)') +
+      tools
   );
 }
 

@@ -196,7 +196,80 @@ export function loadConfig(env = process.env) {
     maxAttachmentBytes: envInt(env, 'MAX_ATTACHMENT_BYTES', DEFAULT_ATTACHMENT_BYTES, invalid),
     // The most received/ may hold, in bytes (2.1.1, FS2): download_attachment refuses a file that would pass it.
     maxReceivedBytes: envInt(env, 'MAX_RECEIVED_BYTES', DEFAULT_RECEIVED_BYTES, invalid),
+    // IMAP_TOOLS (B16, D26): the tool names and groups to expose, as written (trimmed, blank entries dropped); null
+    // when unset or blank, which is every tool the other settings allow. toolSelection reads it.
+    tools:
+      env.IMAP_TOOLS !== undefined && String(env.IMAP_TOOLS).trim() !== ''
+        ? String(env.IMAP_TOOLS).split(',').map((s) => s.trim()).filter(Boolean)
+        : null,
   };
+}
+
+/**
+ * IMAP_TOOLS's groups (B16, D26). A group adds the tools it names that the other settings allow; every tool is in
+ * exactly one group.
+ */
+export const TOOL_GROUPS = {
+  read: ['list_folders', 'list_emails', 'get_email', 'search_emails', 'get_thread'],
+  organise: ['move_email', 'mark_email', 'delete_email'],
+  drafts: ['list_drafts', 'get_draft', 'create_draft', 'update_draft'],
+  send: ['send_email', 'send_draft'],
+  attachments: ['list_attachments', 'download_attachment'],
+};
+
+/** The tools that exist only with a setting on, and that setting as the startup error names it. */
+const TOOL_NEEDS = {
+  send_email: 'ALLOW_SEND=true',
+  send_draft: 'ALLOW_SEND=true',
+  list_attachments: 'ATTACHMENT_DIR',
+  download_attachment: 'ATTACHMENT_DIR',
+};
+
+/** Whether the settings other than IMAP_TOOLS allow the tool (ALLOW_SEND, ATTACHMENT_DIR). */
+function toolAllowed(config, name) {
+  if (TOOL_NEEDS[name] === 'ALLOW_SEND=true') return Boolean(config.allowSend);
+  if (TOOL_NEEDS[name] === 'ATTACHMENT_DIR') return Boolean(config.attachmentDir);
+  return true;
+}
+
+/**
+ * IMAP_TOOLS resolved (B16, D26), or null when it is unset (every tool the other settings allow). It only narrows:
+ * `names` are the tools exposed, those it names that the other settings allow; `requested` every tool it names (groups
+ * expanded), so a call to one it doesn't name is refused as unknown; `problems` the startup errors (an unknown name,
+ * a tool named one by one whose setting is off, a list that leaves no tool); `notes` the groups that add no tool.
+ */
+export function toolSelection(config) {
+  if (!config.tools) return null;
+  const all = Object.values(TOOL_GROUPS).flat();
+  const requested = new Set();
+  const unknown = [];
+  const problems = [];
+  const notes = new Set();
+  for (const entry of config.tools) {
+    const key = entry.toLowerCase();
+    if (Object.hasOwn(TOOL_GROUPS, key)) {
+      for (const name of TOOL_GROUPS[key]) requested.add(name);
+      if (TOOL_GROUPS[key].every((name) => !toolAllowed(config, name))) {
+        notes.add(`${key} adds no tool without ${TOOL_NEEDS[TOOL_GROUPS[key][0]]}`);
+      }
+    } else if (all.includes(key)) {
+      requested.add(key);
+      if (!toolAllowed(config, key)) problems.push(`IMAP_TOOLS: ${key} needs ${TOOL_NEEDS[key]}`);
+    } else {
+      unknown.push(JSON.stringify(entry));
+    }
+  }
+  if (unknown.length) {
+    problems.unshift(
+      `IMAP_TOOLS: unknown tool or group ${unknown.join(', ')}. Groups: ${Object.keys(TOOL_GROUPS).join(', ')}; ` +
+        `tools: ${all.join(', ')}`
+    );
+  }
+  const names = new Set([...requested].filter((name) => toolAllowed(config, name)));
+  if (!problems.length && !names.size) {
+    problems.push(`IMAP_TOOLS leaves no tool to expose${notes.size ? ` (${[...notes].join('; ')})` : ''}: name at least one`);
+  }
+  return { names, requested, problems, notes: [...notes] };
 }
 
 export function validateConfig(config) {
@@ -217,6 +290,7 @@ export function validateConfig(config) {
     }
   }
   problems.push(...(config.invalid || []));
+  problems.push(...(toolSelection(config)?.problems || []));
   if (config.maxBodyChars < MIN_CHARS || config.maxBodyChars > MAX_CHARS_CEILING) {
     problems.push(`MAX_BODY_CHARS must be from ${MIN_CHARS} to ${MAX_CHARS_CEILING} (got ${config.maxBodyChars})`);
   }
@@ -3893,7 +3967,9 @@ export function toolDefinitions(config) {
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     });
   }
-  return tools;
+  // IMAP_TOOLS only narrows (B16, D26): the tools above are already those the other settings allow.
+  const selection = toolSelection(config);
+  return selection ? tools.filter((t) => selection.names.has(t.name)) : tools;
 }
 
 // ---------------------------------------------------------------------------
@@ -4549,6 +4625,10 @@ export function createServer(config) {
     const listed = toolDefinitions(config).some((t) => t.name === name);
     const handler = Object.prototype.hasOwnProperty.call(handlers, name) ? handlers[name] : null;
     if (!handler || !listed) {
+      // A tool IMAP_TOOLS doesn't name is unknown here (B16): hidden tools are refused, not only left out of the list.
+      // One it names whose setting is off (the send group without ALLOW_SEND) still says which setting.
+      const selection = toolSelection(config);
+      if (selection && !selection.requested.has(name)) return fail(`Unknown tool: ${name}`);
       if (Object.prototype.hasOwnProperty.call(SEND_DISABLED, name)) return fail(SEND_DISABLED[name]);
       if (name === 'list_attachments' || name === 'download_attachment') return fail(ATTACHMENTS_DISABLED);
       return fail(`Unknown tool: ${name}`);

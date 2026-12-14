@@ -52,7 +52,42 @@ the other settings allow, never widen it.
 
 ## Step 0 (the spec against the code)
 
-To be filled in by the build stage.
+Checked on `b15-get-thread` (2026-12-13):
+
+- **Sixteen tools now, not fifteen:** B15 added `get_thread`, in `read` (as the table says). Measured again on this
+  branch, as the JSON of the `tools/list` result (`JSON.stringify({ tools })`): **everything** (`ALLOW_SEND`,
+  `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) 32,484 characters; **the default** (no setting, 12
+  tools) 20,923; **`read`** (5 tools) 8,993. B13 to B15 grew the descriptions, so `read` is about 9,000 characters
+  rather than the 6,500 estimated, still under a third of everything. The Goal's figures are kept as the estimate made
+  when B16 was added.
+- **"Fails as an unknown tool does today":** today a hidden sending tool says "Sending is disabled ..." and a hidden
+  attachment tool "Attachments are disabled ...", not `Unknown tool`. Kept that way only for a tool `IMAP_TOOLS`
+  names (one by one or by its group) whose setting is off, which can only be a group, since a tool named one by one
+  with its setting off stops the server: `IMAP_TOOLS=read,send` without `ALLOW_SEND` still says which setting
+  `send_email` needs. A tool `IMAP_TOOLS` doesn't name is `Unknown tool: <name>` whatever its setting. The refusal
+  is the existing check that the tool is in `toolDefinitions(config)`, which `IMAP_TOOLS` now filters, so a hidden
+  tool's handler never runs.
+- **Mentions of other tools in descriptions** (in every-setting-on order): `list_emails` names `list_folders`;
+  `get_email` names `list_folders`, `list_emails`, `search_emails`, `download_attachment`; `get_thread` names
+  `list_folders`, `list_emails`, `get_email`, `search_emails`; `get_draft` names `get_email`, `list_drafts`;
+  `create_draft` names `list_attachments`; `update_draft` names `list_drafts`, `list_attachments`; `move_email` and
+  `mark_email` name `list_folders`, `list_emails`, `search_emails`; `delete_email` names those and `move_email`;
+  `list_attachments` names `download_attachment`; `download_attachment` names `list_folders`, `list_emails`,
+  `get_email`, `search_emails`; `send_email` names `create_draft`, `list_attachments`; `send_draft` names
+  `list_drafts`. **Decision: no "(not exposed)" note.** Most mentions are of `read`'s tools, which a narrowed list
+  nearly always keeps; a note would make each description depend on the setting and add tokens to a list meant to
+  shrink; and a call to a hidden tool gets a plain `Unknown tool` error. This is as today without `ATTACHMENT_DIR`,
+  where `get_email`'s description already names `download_attachment` though it isn't listed.
+- **Where the checks run:** `loadConfig` keeps the entries as written (`config.tools`, trimmed, blank entries
+  dropped; `null` when unset or blank); `toolSelection(config)` resolves them against `ALLOW_SEND` and
+  `ATTACHMENT_DIR` and returns the exposed names, the names asked for, the startup problems and the groups that add
+  none; `validateConfig` reports its problems, so `index.js` stops before reading a stored password, as for every
+  other invalid setting. A list of only commas (`IMAP_TOOLS=","`) is set but names nothing: the "leaves no tool"
+  error, not every tool. All unknown entries are reported in one line, with the groups and every tool name.
+- **Startup message:** `tools: <n> of <m>` is appended to the `running on stdio (...)` line, `<m>` being the tools
+  the other settings allow (what an unset `IMAP_TOOLS` would expose), then the groups that added none in brackets
+  (`send adds no tool without ALLOW_SEND=true`).
+- No group is named `organize`: only the spec's five groups are accepted.
 
 ## Docs
 
