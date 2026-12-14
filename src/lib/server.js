@@ -248,7 +248,9 @@ async function readAccounts(tool, chosen, args, { all, several, cap, server }) {
       if (refused) throw new Error(refused);
       const data = await read(account);
       entries.push(withAccount(tool, name, data));
+      // A compact listing (B24) has its messages as lines.
       if (Array.isArray(data?.messages)) listed += data.messages.length;
+      else if (Array.isArray(data?.lines)) listed += data.lines.length;
     } catch (err) {
       entries.push({ account: name, error: err?.message || String(err) });
       failed.push(name);

@@ -66,6 +66,40 @@ function envName(env, name) {
   return String(raw).trim();
 }
 
+/** The most entries IGNORE_SENDERS takes (B24). */
+export const MAX_IGNORE_SENDERS = 50;
+
+/** The longest IGNORE_SENDERS entry, in characters (an address is at most 254). */
+const MAX_IGNORE_ENTRY = 254;
+
+/** What is wrong with one IGNORE_SENDERS entry (trimmed), or null. Never its text: the message names its position. */
+function ignoreEntryProblem(entry) {
+  if (!entry) return 'is empty (two commas together, or one at the start or end)';
+  if ([...entry].length > MAX_IGNORE_ENTRY) return `is over ${MAX_IGNORE_ENTRY} characters`;
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(entry)) return 'holds a control character or a line break';
+  if (/\s/u.test(entry)) return 'holds a space';
+  if (/["']/.test(entry)) return 'holds a quote';
+  return null;
+}
+
+/**
+ * IGNORE_SENDERS (B24, D33): the From substrings the account's listings leave out, comma-separated, each trimmed; null
+ * when unset or blank. A bad entry or more than MAX_IGNORE_SENDERS is reported by validateConfig, naming the entry by
+ * its position, never its text; the list is then null.
+ */
+function envIgnoreSenders(env, invalid) {
+  const raw = env.IGNORE_SENDERS;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  const entries = String(raw).split(',').map((s) => s.trim());
+  if (entries.length > MAX_IGNORE_SENDERS) {
+    invalid.push(`IGNORE_SENDERS has ${entries.length} entries; the most is ${MAX_IGNORE_SENDERS}`);
+    return null;
+  }
+  const problems = entries.map((entry, i) => [i + 1, ignoreEntryProblem(entry)]).filter(([, problem]) => problem);
+  for (const [n, problem] of problems) invalid.push(`IGNORE_SENDERS entry ${n} ${problem}`);
+  return problems.length ? null : entries;
+}
+
 /** The account the single-account variables make (B21, D34 2). */
 export const DEFAULT_ACCOUNT = 'default';
 
@@ -211,6 +245,9 @@ function loadOne(env) {
     maxAttachmentBytes: envInt(env, 'MAX_ATTACHMENT_BYTES', DEFAULT_ATTACHMENT_BYTES, invalid),
     // The most received/ may hold, in bytes (2.1.1, FS2): download_attachment refuses a file that would pass it.
     maxReceivedBytes: envInt(env, 'MAX_RECEIVED_BYTES', DEFAULT_RECEIVED_BYTES, invalid),
+    // IGNORE_SENDERS and HIDE_AUTOMATED (B24): what list_emails and search_emails leave out for this account.
+    ignoreSenders: envIgnoreSenders(env, invalid),
+    hideAutomated: envTrueFalse(env, 'HIDE_AUTOMATED', false, invalid),
     // IMAP_TOOLS (B16, D26): the tool names and groups to expose, as written (trimmed, blank entries dropped); null
     // when unset or blank, which is every tool the other settings allow. toolSelection reads it.
     tools:

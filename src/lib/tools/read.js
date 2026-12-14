@@ -9,9 +9,11 @@ import { accountName } from '../config.js';
 import { InputError } from '../errors.js';
 import { withImap } from '../imapClient.js';
 import { MAX_READ_MIB, publicMessage, readMessage } from '../message.js';
+import { COMPACT_PREVIEW_CHARS } from '../compact.js';
 import {
   ATTACHMENT_SCAN_LIMIT,
   attachmentScanBudget,
+  hidingRules,
   listMessages,
   listMessagesAfter,
   MAX_SEARCH_FOLDERS,
@@ -65,6 +67,49 @@ const NEW_ONLY_PROPS = {
   },
 };
 
+/** list_emails' and search_emails' word on hiding and the compact format (B24, D33). */
+const HIDING_HINT =
+  " An account's IGNORE_SENDERS (substrings of the From header, set by the user) leaves those senders' mail out, " +
+  'before limit: the result then has ignored_hidden, how many matches it hid; include_ignored: true shows them. ' +
+  'hide_automated: true (or the account\'s HIDE_AUTOMATED) also leaves out mail with an Auto-Submitted, ' +
+  'List-Unsubscribe or List-Id header or Precedence bulk, list or junk, counted in automated_hidden (a message both ' +
+  'rules hide counts in both); false shows it. format: "compact" replaces messages with columns (their names) and lines, ' +
+  'one tab-separated line per message: uid, folder (all_folders only), date (YYYY-MM-DD HH:MM, UTC), from (the first ' +
+  'address, +n for more), subject, flags (S seen, F flagged, A answered, D draft, @ attachments), dup ("yes" for ' +
+  `duplicate_message_id, only when some message has it) and preview (up to ${COMPACT_PREVIEW_CHARS} characters, ` +
+  '"…" when cut; not with previews: false); tabs and line breaks in a field are spaces.';
+
+/** list_emails' and search_emails' include_ignored, hide_automated and format (B24). */
+const LISTING_PROPS = {
+  include_ignored: { type: 'boolean', description: "Also list mail from the account's IGNORE_SENDERS (default false)" },
+  hide_automated: {
+    type: 'boolean',
+    description: "Leave out automated mail (mailing lists, newsletters, auto-replies); default the account's HIDE_AUTOMATED, else false",
+  },
+  format: {
+    type: 'string',
+    enum: ['json', 'compact'],
+    description: '"json" (default): an object per message; "compact": one tab-separated line per message, fewer tokens',
+  },
+};
+
+/** format: "json" (the default) or "compact" (B24). */
+function parseFormat(args) {
+  const format = optionalString(args, 'format');
+  if (format === undefined) return 'json';
+  if (format !== 'json' && format !== 'compact') throw new InputError('format must be "json" or "compact"');
+  return format;
+}
+
+/** The B24 arguments list_emails and search_emails share, checked once before any connection. */
+function listingOptions(args) {
+  return {
+    includeIgnored: optionalBool(args, 'include_ignored') === true,
+    hideAutomated: optionalBool(args, 'hide_automated'),
+    format: parseFormat(args),
+  };
+}
+
 export function readTools(config) {
   return [
     {
@@ -77,7 +122,7 @@ export function readTools(config) {
       name: 'list_emails',
       description: 'List the most recently received emails in a folder. Filters combine.' +
         ' Newest first by arrival (server UID order), not by the Date header.' + LISTED +
-        (config.stateDir ? NEW_ONLY_HINT : '') + UNTRUSTED,
+        (config.stateDir ? NEW_ONLY_HINT : '') + HIDING_HINT + UNTRUSTED,
       inputSchema: {
         type: 'object',
         properties: {
@@ -88,6 +133,7 @@ export function readTools(config) {
           before_date: { type: 'string', description: 'Only emails before this date (YYYY-MM-DD)' },
           ...previewsProp,
           ...(config.stateDir ? NEW_ONLY_PROPS : {}),
+          ...LISTING_PROPS,
         },
       },
       annotations: { readOnlyHint: true },
@@ -145,6 +191,7 @@ export function readTools(config) {
         'checked as far as the cap goes, and is listed in folders_by_uid: older mail in it may be missing, and older ' +
         'mail moved into it may stand in for newer. Without has_attachment, a folder whose dates are too many to fetch ' +
         'is listed there too.' +
+        HIDING_HINT +
         UNTRUSTED,
       inputSchema: {
         type: 'object',
@@ -169,6 +216,7 @@ export function readTools(config) {
           },
           limit: limitProp,
           ...previewsProp,
+          ...LISTING_PROPS,
         },
       },
       annotations: { readOnlyHint: true },
@@ -224,9 +272,10 @@ const newOnlyDisabled = (key) =>
  * read now) decides what is new; with mark, the stored UID moves to the highest listed, or on a first check or after
  * a UIDVALIDITY change to the folder's highest UID (the baseline), written only once the listing is done. An entry
  * for another server (host, port, user) is a first check. A read that fails writes nothing, so another account's or a
- * failed account's entry is never touched.
+ * failed account's entry is never touched. `hiding` (B24): the call's include_ignored and hide_automated, applied with
+ * this account's own settings; a hidden message is never listed, so a mark can move past it.
  */
-async function listNew(config, folder, query, limit, { previews, mark }) {
+async function listNew(config, folder, query, limit, { previews, mark, hiding, format }) {
   const dir = config.stateDir;
   const account = accountName(config);
   const server = serverId(config);
@@ -238,6 +287,8 @@ async function listNew(config, folder, query, limit, { previews, mark }) {
   const listing = await withImap(config, (client) =>
     listMessagesAfter(client, folder, query, limit, {
       previews,
+      rules: hidingRules(config, hiding),
+      format,
       baseline: mark,
       after: (box) => {
         if (box?.uidValidity === undefined || box?.uidValidity === null || box?.uidValidity === false) {
@@ -255,7 +306,7 @@ async function listNew(config, folder, query, limit, { previews, mark }) {
   );
   let marked;
   if (mark) {
-    const uid = reason ? listing.highest : listing.messages.reduce((m, msg) => Math.max(m, msg.uid), listing.stored);
+    const uid = reason ? listing.highest : listing.listed.reduce((m, listed) => Math.max(m, listed), listing.stored);
     marked = markChecked(dir, { account, server, folder: key, uidvalidity, uid });
   }
   return {
@@ -266,7 +317,8 @@ async function listNew(config, folder, query, limit, { previews, mark }) {
     ...(mark ? { marked_checked_uid: marked } : {}),
     ...(state.warning ? { state_warning: state.warning } : {}),
     total_matches: listing.total,
-    messages: listing.messages,
+    ...listing.hidden,
+    ...listing.shown,
   };
 }
 
@@ -311,10 +363,15 @@ export const accountReads = {
     if (before) query.before = before;
     if (!Object.keys(query).length) query.all = true;
     const previews = optionalBool(args, 'previews') !== false;
-    if (newOnly) return { limit, read: (config) => listNew(config, folder, query, limit, { previews, mark }) };
+    const { format, ...hiding } = listingOptions(args);
+    if (newOnly) return { limit, read: (config) => listNew(config, folder, query, limit, { previews, mark, hiding, format }) };
     return {
       limit,
-      read: (config) => withImap(config, async (client) => ({ folder, ...(await listMessages(client, folder, query, limit, { previews })) })),
+      read: (config) =>
+        withImap(config, async (client) => ({
+          folder,
+          ...(await listMessages(client, folder, query, limit, { previews, rules: hidingRules(config, hiding), format })),
+        })),
     };
   },
 
@@ -339,6 +396,7 @@ export const accountReads = {
     if (!Object.keys(query).length) query.all = true;
     const hasAttachment = optionalBool(args, 'has_attachment');
     const previews = optionalBool(args, 'previews') !== false;
+    const { format, ...hiding } = listingOptions(args);
     return {
       limit,
       read: (config) => {
@@ -347,10 +405,12 @@ export const accountReads = {
           hasAttachment === undefined
             ? undefined
             : { want: hasAttachment, remaining: attachmentScanBudget(config), scanned: 0, capped: false, unknown: 0 };
+        // And its own ignore list and HIDE_AUTOMATED (B24).
+        const rules = hidingRules(config, hiding);
         return withImap(config, (client) =>
           allFolders
-            ? searchAllFolders(client, config, query, limit, { previews, scan })
-            : listMessages(client, folder, query, limit, { previews, scan }).then((res) => ({ folder, ...res }))
+            ? searchAllFolders(client, config, query, limit, { previews, scan, rules, format })
+            : listMessages(client, folder, query, limit, { previews, scan, rules, format }).then((res) => ({ folder, ...res }))
         );
       },
     };

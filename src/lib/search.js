@@ -9,6 +9,7 @@
 // all_folders' UID SORT and date fetches (B12, CO5)
 import { EXPANDED_RANGE_LIMIT, isValidSequenceValue, packMessageRange } from 'imapflow/lib/tools.js';
 import { searchCompiler } from 'imapflow/lib/search-compiler.js';
+import { compactList } from './compact.js';
 import { formatAddresses, hasFlag, isoDate } from './format.js';
 import { hasCap, searchUids } from './imapClient.js';
 import { copyShape, messageIdOf } from './messageIds.js';
@@ -33,6 +34,62 @@ export function summarize(msg, { folder, preview } = {}) {
     ...(msg.bodyStructure ? { has_attachments: hasAttachments(messageParts(msg.bodyStructure)) } : {}),
     ...(preview !== undefined ? { preview } : {}),
   };
+}
+
+/**
+ * A listing's messages as the result gives them (B24): `rows` newest first, each `{ msg, folder, preview, duplicate }`
+ * (preview undefined without previews), as `messages` (each summarized, with duplicate_message_id where set) or, with
+ * format "compact", as compactList's `format`, `columns` and `lines`. `folders`: an all-folder search.
+ */
+function present(rows, { format = 'json', previews = true, folders = false } = {}) {
+  const listed = rows.map((r) => ({ ...r, summary: summarize(r.msg, { folder: r.folder, preview: r.preview }) }));
+  if (format === 'compact') return compactList(listed, { previews, folders });
+  return { messages: listed.map((r) => ({ ...r.summary, ...(r.duplicate ? { duplicate_message_id: true } : {}) })) };
+}
+
+/**
+ * hide_automated's headers (B24, D33): a message with any of them is mail a machine sent. HEADER <name> "" asks only
+ * that the header is there (any value, so a rare Auto-Submitted: no is hidden too); Precedence by its value.
+ */
+const AUTOMATED_HEADERS = [
+  { header: { 'auto-submitted': '' } },
+  { header: { 'list-unsubscribe': '' } },
+  { header: { 'list-id': '' } },
+  { header: { precedence: 'bulk' } },
+  { header: { precedence: 'list' } },
+  { header: { precedence: 'junk' } },
+];
+
+/**
+ * What one account's listing hides (B24, D33), as rules: `count`, the result's key for how many it hid, and `any`, the
+ * criteria any one of which hides a message. The account's IGNORE_SENDERS as FROM keys (matched as the server's SEARCH
+ * FROM matches), unless include_ignored; the automated headers with hide_automated, the call's or else the account's
+ * HIDE_AUTOMATED. No rule: nothing is hidden and no count is given.
+ */
+export function hidingRules(config, { includeIgnored = false, hideAutomated } = {}) {
+  const rules = [];
+  if (config.ignoreSenders?.length && !includeIgnored) {
+    rules.push({ count: 'ignored_hidden', any: config.ignoreSenders.map((from) => ({ from })) });
+  }
+  if (hideAutomated ?? config.hideAutomated) rules.push({ count: 'automated_hidden', any: AUTOMATED_HEADERS });
+  return rules;
+}
+
+/**
+ * `query` without the messages the rules hide: NOT (OR ...), in imapflow's form, which nests the ORs two by two itself.
+ * It is part of the server's search, so limit, total_matches, new_only and has_attachment's scan see only what is shown.
+ */
+const shownOnly = (query, rules) => (rules.length ? { ...query, not: { or: rules.flatMap((r) => r.any) } } : query);
+
+/**
+ * How many of `query`'s matches each rule hides, by its count key: one UID-only SEARCH per rule for the matches it
+ * catches, which is the matches without the rule less those with it (and never below 0 when mail arrives between the
+ * two). A message two rules catch counts in both. `keep` filters the UIDs (new_only: those above the stored UID).
+ */
+async function hiddenCounts(client, folder, query, rules, keep = () => true) {
+  const counts = {};
+  for (const rule of rules) counts[rule.count] = (await searchUids(client, { ...query, or: rule.any }, folder)).filter(keep).length;
+  return counts;
 }
 
 /** The most messages has_attachment checks in one search_emails call (config.attachmentScanLimit lowers it in tests). */
@@ -208,10 +265,20 @@ async function newestByArrival(client, folder, query, uids, limit, scan, dateLim
  * CO5), by arrival date (sortByArrival, else newestByArrival). The folder is opened read-only. With `scan`
  * (has_attachment), the matches are checked by structure first, in that order. total is the number of matches;
  * byUid: with `byDate`, the folder's dates couldn't all be fetched (the scan budget, or `dateLimit`), so its matches
- * were taken newest by UID instead. SORT is asked only of a folder of at most `sortLimit` messages.
+ * were taken newest by UID instead. SORT is asked only of a folder of at most `sortLimit` messages. `rules` (B24,
+ * hidingRules): the messages they hide are left out of the search itself, and hidden counts how many each hid.
  */
-async function folderMatches(client, folder, query, limit, scan, { byDate = false, dateLimit = DATE_FETCH_LIMIT, sortLimit = SORT_MESSAGE_LIMIT } = {}) {
+async function folderMatches(
+  client,
+  folder,
+  allMatches,
+  limit,
+  scan,
+  { byDate = false, dateLimit = DATE_FETCH_LIMIT, sortLimit = SORT_MESSAGE_LIMIT, rules = [] } = {}
+) {
   const box = await client.mailboxOpen(folder, { readOnly: true });
+  const query = shownOnly(allMatches, rules);
+  const hidden = await hiddenCounts(client, folder, allMatches, rules);
   const sortable = byDate && hasCap(client, 'SORT') && !(box?.exists > sortLimit);
   const sorted = sortable ? await sortByArrival(client, query) : false;
   let total;
@@ -229,7 +296,7 @@ async function folderMatches(client, folder, query, limit, scan, { byDate = fals
   const wanted = scan ? await scanAttachments(client, newest, limit, scan) : newest.slice(0, limit);
   const msgs = wanted.length ? await client.fetchAll(wanted.join(','), LIST_FETCH, { uid: true }) : [];
   msgs.sort((a, b) => b.uid - a.uid);
-  return { total, msgs, byUid };
+  return { total, msgs, byUid, hidden };
 }
 
 /** has_attachment's part of a result: what was checked, and whether the cap stopped it. */
@@ -241,20 +308,26 @@ const scanResult = (scan) => ({
 
 /**
  * One folder's listing, newest first: total_matches (or, with has_attachment, scanned instead, since only the scanned
- * messages are known), and each message summarized, with its preview unless previews is false.
+ * messages are known), and each message summarized, with its preview unless previews is false. With `rules` (B24)
+ * the hidden messages are left out and counted (ignored_hidden, automated_hidden); `format` "compact" gives the
+ * messages as lines (present).
  */
-export async function listMessages(client, folder, query, limit, { previews = true, scan } = {}) {
-  const { total, msgs } = await folderMatches(client, folder, query, limit, scan);
+export async function listMessages(client, folder, query, limit, { previews = true, scan, rules = [], format } = {}) {
+  const { total, msgs, hidden } = await folderMatches(client, folder, query, limit, scan, { rules });
   return {
     ...(scan ? scanResult(scan) : { total_matches: total }),
-    messages: await summaries(client, msgs, previews),
+    ...hidden,
+    ...(await presentFolder(client, msgs, { previews, format })),
   };
 }
 
-/** The messages summarized, newest first as given, each with its preview unless previews is false. */
-async function summaries(client, msgs, previews) {
+/** One folder's messages (open), newest first as given, presented with their previews unless previews is false. */
+async function presentFolder(client, msgs, { previews, format }) {
   const shown = previews && msgs.length ? await fetchPreviews(client, msgs) : null;
-  return msgs.map((m) => summarize(m, { preview: shown ? (shown.get(m.uid) ?? '') : undefined }));
+  return present(
+    msgs.map((msg) => ({ msg, preview: shown ? (shown.get(msg.uid) ?? '') : undefined })),
+    { format, previews }
+  );
 }
 
 /** The highest UID IMAP has. */
@@ -268,9 +341,10 @@ const MAX_UID = 4294967295;
  * and since `N:*` also returns the folder's last message when its UID is below N, every UID is checked again here.
  * When more than `limit` are new, the oldest `limit` are listed (newest first, as always) with moreNew, so marking
  * them checked never passes over a message the client wasn't shown. `baseline`: also give the folder's highest UID
- * (UIDNEXT - 1, else from a search), for a first mark.
+ * (UIDNEXT - 1, else from a search), for a first mark. `rules` and `format` as for listMessages (B24): the hidden
+ * messages are left out of the new ones and counted among them; listed gives the UIDs listed, for the mark.
  */
-export async function listMessagesAfter(client, folder, query, limit, { previews = true, after, baseline = false }) {
+export async function listMessagesAfter(client, folder, allMatches, limit, { previews = true, after, baseline = false, rules = [], format }) {
   const box = await client.mailboxOpen(folder, { readOnly: true });
   // As the folder was opened: a message that arrives later has a UID at or above it.
   const next = box?.uidNext;
@@ -285,17 +359,25 @@ export async function listMessagesAfter(client, folder, query, limit, { previews
         ? next - 1
         : (await searchUids(client, { all: true }, folder)).reduce((m, u) => Math.max(m, u), 0);
   }
+  const query = shownOnly(allMatches, rules);
   let uids;
   let wanted;
+  let hidden;
   let moreNew = false;
   if (stored === null) {
     uids = (await searchUids(client, query, folder)).sort((a, b) => a - b);
     wanted = uids.slice(-limit);
+    hidden = await hiddenCounts(client, folder, allMatches, rules);
   } else {
-    const found = stored >= MAX_UID ? [] : await searchUids(client, { ...query, uid: `${stored + 1}:*` }, folder);
+    const above = { uid: `${stored + 1}:*` };
+    const found = stored >= MAX_UID ? [] : await searchUids(client, { ...query, ...above }, folder);
     uids = found.filter((u) => u > stored).sort((a, b) => a - b);
     wanted = uids.slice(0, limit);
     moreNew = uids.length > limit;
+    hidden =
+      stored >= MAX_UID
+        ? Object.fromEntries(rules.map((r) => [r.count, 0]))
+        : await hiddenCounts(client, folder, { ...allMatches, ...above }, rules, (u) => u > stored);
   }
   const msgs = wanted.length ? await client.fetchAll(wanted.join(','), LIST_FETCH, { uid: true }) : [];
   msgs.sort((a, b) => b.uid - a.uid);
@@ -305,7 +387,16 @@ export async function listMessagesAfter(client, folder, query, limit, { previews
     // client was shown.
     highest = msgs.reduce((m, msg) => Math.max(m, msg.uid), top);
   }
-  return { box, stored, total: uids.length, moreNew, highest, messages: await summaries(client, msgs, previews) };
+  return {
+    box,
+    stored,
+    total: uids.length,
+    moreNew,
+    highest,
+    hidden,
+    listed: msgs.map((m) => m.uid),
+    shown: await presentFolder(client, msgs, { previews, format }),
+  };
 }
 
 export const arrival = (msg) => {
@@ -345,15 +436,17 @@ async function searchableFolders(client, config) {
  * without SORT each folder's dates count against it too); the folders it never reached are listed in folders_not_scanned, not
  * folders_searched. A folder whose dates couldn't all be fetched (more matches than the budget has left, D25, or, without
  * has_attachment, more dates than DATE_FETCH_LIMIT) gives its newest by UID, as in 2.1, and is listed in folders_by_uid
- * as well as folders_searched.
+ * as well as folders_searched. `rules` and `format` as for listMessages (B24): each count is the sum over the folders
+ * searched; a folder whose hidden count can't be searched fails as any search does, never shown unfiltered.
  */
-export async function searchAllFolders(client, config, query, limit, { previews = true, scan } = {}) {
+export async function searchAllFolders(client, config, query, limit, { previews = true, scan, rules = [], format } = {}) {
   const { folders, more } = await searchableFolders(client, config);
   const candidates = [];
   const searched = [];
   const failed = [];
   const notScanned = [];
   const byUid = [];
+  const hidden = Object.fromEntries(rules.map((r) => [r.count, 0]));
   let total = 0;
   for (const [order, folder] of folders.entries()) {
     if (scan && scan.remaining <= 0) {
@@ -367,6 +460,7 @@ export async function searchAllFolders(client, config, query, limit, { previews 
         byDate: true,
         dateLimit: config.dateFetchLimit ?? DATE_FETCH_LIMIT,
         sortLimit: config.sortMessageLimit ?? SORT_MESSAGE_LIMIT,
+        rules,
       });
     } catch (err) {
       if (!client.usable) throw err;
@@ -376,6 +470,7 @@ export async function searchAllFolders(client, config, query, limit, { previews 
     searched.push(folder);
     if (found.byUid) byUid.push(folder);
     total += found.total;
+    for (const [key, n] of Object.entries(found.hidden)) hidden[key] += n;
     for (const msg of found.msgs) candidates.push({ folder, order, msg });
   }
   // One entry per Message-ID, from the copy that arrived first (then folder order, then UID), as get_thread does
@@ -425,10 +520,16 @@ export async function searchAllFolders(client, config, query, limit, { previews 
     ...(notScanned.length ? { folders_not_scanned: notScanned } : {}),
     ...(byUid.length ? { folders_by_uid: byUid } : {}),
     ...(scan ? scanResult(scan) : { total_matches: total }),
+    ...hidden,
     ...(duplicates ? { duplicates_skipped: duplicates } : {}),
-    messages: chosen.map((c) => ({
-      ...summarize(c.msg, { folder: c.folder, preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? '') : undefined }),
-      ...(c.duplicate ? { duplicate_message_id: true } : {}),
-    })),
+    ...present(
+      chosen.map((c) => ({
+        msg: c.msg,
+        folder: c.folder,
+        preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? '') : undefined,
+        duplicate: c.duplicate,
+      })),
+      { format, previews, folders: true }
+    ),
   };
 }
