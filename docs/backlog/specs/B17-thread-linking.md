@@ -96,3 +96,17 @@ reasoning) and 3,402,496 cache-read tokens, $0.0394. Verdict: no blocking defect
 | N2: README's Threads feature bullet omits the same-subject source | Fixed |
 | N3: `MAX_THREAD_SEARCHES` untested | Fixed: new test "get_thread runs at most 100 ID searches a folder": a 102-message chain linked by In-Reply-To only, distinct subjects, from its root lists 101 with `links_not_followed`, 200 HEADER searches (INBOX and Sent); fails with the cap lifted |
 | N4: B15's leftover nit N3 (the bounds explained only in the header path's text) | Not changed: B15's recorded leftover, for the 2.2 nits sweep |
+
+Gate after the fixes: `npm test` 454 tests, 452 pass, 0 fail, 2 skipped (POSIX-only, Windows); `npm audit --omit=dev`
+0 vulnerabilities; `node --check` server.js, test/server.test.js ok.
+
+### B17 review (PR #23), fix check 1
+
+omp fix check 1 of 8b0d7e2: 2026-12-13 21:11:50 to 21:18:51 (7 min 1 s), 37,867 input / 54,299 output (44,150
+reasoning) / 2,371,840 cache-read tokens, $0.0266. Verdict: F1, F2, N1-N3 fixed, N4 unchanged as recorded, no new
+finding in the fix commit; no defect, no failing gate: **confirmed**. omp total for B17: 17 min 27 s, $0.0660.
+
+#### Leftover nits (fix check 1)
+
+- N1: `test/server.test.js:6758`: the read-by-ID test counts the UIDs fetched, not which ones, so a slice taking the
+  wrong end of the ascending `fresh` would still pass; asserting a message ID at the boundary would pin it.
