@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test --import ./test/support/nodelay.js test/server.test.js test/credentials.test.js"
+    "test": "node --test --import ./test/support/nodelay.js \"test/*.test.js\""
   },
   "keywords": [
     "mcp",
