@@ -95,3 +95,15 @@ findings (4 test gaps, 4 doc/comment nits), posted on the PR.
 Findings 1-4 pin behaviour 3ad8e92 already had: their tests pass on it, and each fails on a mutant of the fixed code
 (m1 presence check, m2 INBOX source, m3 existence check first, m4 partial keys dropped). Gate: `npm test` 372 tests,
 370 pass, 0 fail, 2 skipped (POSIX-only FS8, FS5); `npm audit --omit=dev` 0; `node --check` clean.
+
+### B13 review (PR #19), step 3: fix check 1
+
+omp checked 3437a60: 2026-12-13 17:53:46 to 17:59:28 (6 min), 35 turns, 64,790 input, 52,454 output (46,626
+reasoning) and 2,581,888 cache-read tokens, $0.0294. Its gate run: 372 tests, 370 pass, 2 skipped (POSIX-only), 0 fail;
+`npm audit --omit=dev` 0; `node --check` clean; it reproduced the four mutants. Verdict: findings 1-4, 7 and 8 fixed,
+5 and 6 partly; no new bugs; no defect and no failing gate, so **CONFIRMED** (omp's two runs: 14 min, $0.0701).
+
+#### Leftover nits (fix check 1)
+
+- N1 `README.md:334`: "the result still says `moved: true`/`deleted: true` (with `uids`, the UID is in `moved`)" still reads as if the bulk result had `deleted`; name the single form for `moved: true`/`deleted: true`.
+- N2 `server.js:10`: the safety-model comment says only `mark_email` and `move_email` take `uids`; add `delete_email`.
