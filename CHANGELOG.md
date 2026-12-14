@@ -1,8 +1,23 @@
 # Changelog
 
 What changed in each release of this fork, newest first. Each version is tagged (`v2.1.1`, …) on `main`.
-Links point into the [README](README.md). Up to 2.1.1 these notes were the README's "What changed" sections; the
-`v2.1.1` tag still has them there.
+Links point into the [README](README.md). Up to 2.1.1 these notes were the README's "What changed" sections; each
+tag up to `v2.1.1` still has them there.
+
+## [2.2.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.2.0) (2026-12-13, PRs [#18](https://github.com/drmadcow/imap-email-mcp/pull/18)–[#23](https://github.com/drmadcow/imap-email-mcp/pull/23) and [#24](https://github.com/drmadcow/imap-email-mcp/pull/24))
+
+Forwarding, whole conversations, bulk delete and a shorter tool list, plus the items 2.1.1 left open. Nothing is
+breaking: every new argument and setting is optional.
+
+- New: `get_thread` returns the conversation a message is in, oldest first (at most 50, the newest with `truncated: true` and `total`), each message as `list_emails` shows it with its `folder`, `message_id` and `in_reply_to`. On Gmail it is one search by the thread ID in All Mail; elsewhere the message's folder, Sent and INBOX are searched by subject and by Message-ID, In-Reply-To, References and `X-Forwarded-Message-Id`, following every link, so a long Outlook conversation (each reply citing only its parent) is found whole, and only messages linked by message IDs are listed, never another conversation with the same subject. `links_not_followed: true` says a bound left some out. Nothing is marked read. See [Available Tools](README.md#available-tools).
+- New: forwarding. `create_draft` and `send_email` take `forward_uid` (and `forward_folder`): your body and signature, then a "Forwarded message" block with the original's From, Date, Subject, To and Cc and its plain text (never its HTML), subject `Fwd: ...`, `to` required. The original's attachments come along (`include_attachments: false` leaves them out; at most 25 MiB with any `outbox/` files); the forward starts a new conversation and keeps the original's Message-ID in `X-Forwarded-Message-Id`. See [Available Tools](README.md#available-tools).
+- New: `delete_email` takes `uids` (up to 200) and moves each to Trash, with each UID's outcome in the result, as `move_email` does. `permanent: true` still takes one `uid` only, and `uids` in the Trash folder itself are refused.
+- New: `IMAP_TOOLS` exposes only the tools and groups you list (`read`, `organise`, `drafts`, `send`, `attachments`), so the tool list the client sends with every request is shorter (`IMAP_TOOLS=read` is about 9,400 characters against about 21,300 for the default). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow; a left-out tool fails with `Unknown tool`. See [Fewer tools, fewer tokens](README.md#fewer-tools-fewer-tokens).
+- `search_emails` with `all_folders` gives each folder's newest matches by received date (`UID SORT` where the server offers SORT, else the matches' INTERNALDATE), so older mail moved into a folder no longer crowds out newer mail; a folder that couldn't be put in date order within the budget is taken newest by UID, as in 2.1, and listed in `folders_by_uid`. See [Available Tools](README.md#available-tools).
+- A reply's quote is marked `[quoted text truncated]` only when the text itself was cut, not when a large attachment made the message long.
+- At startup the passwords are read before `ATTACHMENT_DIR`'s `outbox/` and `received/` are created, so a startup that fails on its password or stored credential leaves no folders behind.
+- "No one to reply to" suggests `reply_all: true` when the original's To or Cc has other people.
+- Smaller fixes from the backlog's reviews: `update_draft` saves the new version before it opens Drafts read-write, so `\Draft` reaches the server as given (if Drafts then can't be opened read-write, the result is `partial` and the old draft stays); `IMAP_HOST` is trimmed like `SMTP_HOST`, and a blank one is reported missing; the README and `get_thread`'s description say that `links_not_followed` is also set on Gmail (a thread of over 1,000 messages); the README's list of risky Office types names the template, add-in and binary ones too.
 
 ## [2.1.1](https://github.com/drmadcow/imap-email-mcp/tree/v2.1.1) (2026-12-12, PR [#16](https://github.com/drmadcow/imap-email-mcp/pull/16))
 
@@ -17,7 +32,7 @@ Also:
 
 - Saved attachments are marked as downloaded from the internet (Windows Mark-of-the-Web, macOS quarantine); a name ending in a type that runs code gets `risky: true`; an extension is never made up from the sender's Content-Type for an executable type; saved files are owner-only.
 - `received/` is capped (`MAX_RECEIVED_BYTES`, 1 GiB by default, and 10,000 files), and one `download_attachment` call saves at most 256 MiB.
-- A blank (only spaces) `SMTP_HOST`, `IMAP_PASSWORD` or `SMTP_PASSWORD` counts as unset, as blank settings already did; a password is otherwise used exactly as written.
+- A blank (empty or only white space) `SMTP_HOST`, `IMAP_PASSWORD` or `SMTP_PASSWORD` counts as unset, as blank settings already did; a password is otherwise used exactly as written.
 - A footer text part, Apple Mail's split HTML and a signed message's signature are no longer counted as attachments (`body_part: true`, `signature: true`); real attachments keep their `index`.
 - macOS: the Keychain is read with `security -g`, so a password with non-ASCII characters is no longer returned as hex. Windows: a stored value that isn't UTF-16 is refused instead of decoded into garbage, and `%SystemRoot%` must be a drive path. Linux: `secret-tool` is run from a fixed folder, never through `PATH`; no reader gets the password variables.
 - `send_draft` refuses to send again a draft whose send ended "unknown whether it was sent"; it reads at most 25 MiB of the draft; `\Deleted` is checked in any case.
@@ -26,7 +41,7 @@ Also:
 - Saving and attaching re-check the file at its real path against the open file, so a folder swapped for a junction and back can't redirect a write or an attachment; tool errors no longer show absolute paths; `list_attachments` leaves out outbox files that can never be attached.
 - `save-password.ps1` warns when a piped password holds a `?` (PowerShell 5.1 pipes non-ASCII as `?`). The README leads with the credential store instead of a password on the command line.
 
-## [2.1.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.1.0) (2026-12-12, PR [#15](https://github.com/drmadcow/imap-email-mcp/pull/15))
+## [2.1.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.1.0) (2026-12-12, PR [#15](https://github.com/drmadcow/imap-email-mcp/pull/15), merging [#2](https://github.com/drmadcow/imap-email-mcp/pull/2)–[#11](https://github.com/drmadcow/imap-email-mcp/pull/11), [#13](https://github.com/drmadcow/imap-email-mcp/pull/13) and [#14](https://github.com/drmadcow/imap-email-mcp/pull/14))
 
 - CI on GitHub Actions runs the tests and `npm audit --omit=dev` on every push and pull request; Dependabot proposes dependency and action updates monthly.
 - New: `send_draft` (with `ALLOW_SEND`) sends a saved draft exactly as written, then removes it from Drafts: draft, review, then send. Only `Date` changes; `Bcc` goes in the envelope, not the headers; drafts over 25 MiB (26,214,400 bytes) are refused.

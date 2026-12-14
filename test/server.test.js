@@ -1537,6 +1537,22 @@ for (const layout of Object.keys(LAYOUTS)) {
       }
     });
 
+    // 2.2 sweep (B12's leftover finding 8): a budget that isn't a whole number was NaN, and the scan never ended.
+    it('search_emails: an attachmentScanLimit that is not a whole number of at least 0 is refused, not scanned forever', { timeout: 20000 }, async () => {
+      for (const bad of [Number.NaN, 'three', 2.5, -1]) {
+        const server = createServer({ ...loadConfig(envFor(port)), attachmentScanLimit: bad });
+        const odd = new Client({ name: 'test', version: '1.0.0' });
+        const [a, b] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(a), odd.connect(b)]);
+        try {
+          const res = await call(odd, 'search_emails', { has_attachment: true });
+          assert.match(res.error ?? '', /attachmentScanLimit must be a whole number of at least 0/, `${bad}: ${JSON.stringify(res)}`);
+        } finally {
+          await odd.close();
+        }
+      }
+    });
+
     it('search_emails: a folder whose matches use up the scan cap exactly leaves the next folders not scanned, and says so', async () => {
       // INBOX has 11 matches: a cap of 11 is spent with nothing left over, so the check stops between folders.
       const server = createServer({ ...loadConfig(envFor(port)), attachmentScanLimit: 11 });
@@ -6756,6 +6772,9 @@ describe('get_thread reads at most 1,000 messages a call (B15)', () => {
     // Read by the ID search: 999 of the 1,001 replies (with the start message, 1,000), not all of them.
     const linking = fetches.filter((f) => /HEADER\.FIELDS \(MESSAGE-ID/i.test(f));
     assert.equal(linking.reduce((n, f) => n + uidCount(f), 0), 1 + 999, linking.join(''));
+    // Which 999: the oldest (the lowest UIDs), so the newest message read is reply 999, not 1,000 or 1,001.
+    assert.equal(res.messages.at(-1).message_id, '<m-999@example.com>');
+    assert.equal(res.messages[0].message_id, '<m-950@example.com>');
   });
 
   it('Gmail: a 1,001-message thread reads the newest 1,000 and says links_not_followed', async () => {
@@ -6900,9 +6919,11 @@ describe('IMAP_TOOLS: which tools are exposed (B16, D26)', () => {
         const env = { ...(send ? { ALLOW_SEND: 'true' } : {}), ...(attach ? { ATTACHMENT_DIR: r.dir } : {}) };
         const label = JSON.stringify(env);
         const unset = names(env);
-        // Every group: exactly what unset exposes, so no tool gated by a setting is missing from TOOL_NEEDS.
+        // Every group: exactly what unset exposes. This can't catch a gated tool missing from TOOL_NEEDS (toolDefinitions
+        // applies the other settings first, so the groups are already narrowed); the startup errors below do.
         assert.deepEqual(names({ ...env, IMAP_TOOLS: Object.keys(TOOL_GROUPS).join(',') }), unset, label);
-        // Every tool named one by one: a startup error for exactly the tools the other settings leave out.
+        // Every tool named one by one: a startup error for exactly the tools the other settings leave out, so a gated
+        // tool missing from TOOL_NEEDS (named without its setting, no error) fails here.
         const named = problems({ ...env, IMAP_TOOLS: grouped.join(',') });
         const needs = named.map((p) => p.match(/^IMAP_TOOLS: (\w+) needs /)?.[1]).filter(Boolean);
         assert.deepEqual(needs.sort(), grouped.filter((n) => !unset.includes(n)).sort(), label);
@@ -6942,5 +6963,108 @@ describe('IMAP_TOOLS: which tools are exposed (B16, D26)', () => {
     assert.equal(code, 1, stderr);
     assert.match(stderr, /^IMAP_TOOLS: send_email needs ALLOW_SEND=true$/m);
     assert.doesNotMatch(stderr, /running on stdio/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 2.2 sweep: the leftover nits that change behaviour (docs/backlog/specs/SWEEP-2.2-leftover-nits.md).
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('2.2 sweep: update_draft appends before Drafts is opened read-write (2.1.1 X1)', () => {
+  for (const layout of ['gmail', 'plain']) {
+    const D = LAYOUTS[layout].drafts;
+    it(`${layout}: the APPEND comes while Drafts is open read-only, the read-write SELECT after it`, async () => {
+      const commands = [];
+      const imap = await startImap(layout, [recordCommands(['SELECT', 'EXAMINE', 'APPEND'], commands)]);
+      const mcp = await connectMcp(envFor(imap.address().port));
+      try {
+        const made = await call(mcp, 'create_draft', { to: 'x@example.com', subject: 'x1 order', body: 'one' });
+        assert.ok(!made.error, made.error);
+        // Without UIDPLUS there is no APPENDUID: the draft is found by its subject.
+        const uid = made.uid ?? (await inspect(imap.address().port, D)).find((m) => m.parsed.subject === 'x1 order').uid;
+        commands.length = 0;
+        const res = await call(mcp, 'update_draft', { uid, body: 'two' });
+        assert.equal(res.updated, true, JSON.stringify(res));
+        assert.equal(res.old_draft, layout === 'gmail' ? 'removed' : 'flagged \\Deleted, not removed (your mail client will purge it)');
+        const verbs = commands.map((c) => /^\S+ (SELECT|EXAMINE|APPEND) /i.exec(c)?.[1].toUpperCase());
+        const append = verbs.indexOf('APPEND');
+        assert.ok(append > 0, commands.join(' | '));
+        // imapflow filters APPEND's flags by PERMANENTFLAGS only when the target is selected read-write.
+        assert.equal(verbs.slice(0, append).at(-1), 'EXAMINE', `Drafts open read-only at the APPEND: ${commands.join(' | ')}`);
+        assert.ok(verbs.slice(append + 1).includes('SELECT'), `opened read-write after it: ${commands.join(' | ')}`);
+        const stored = (await inspect(imap.address().port, D)).find((m) => m.parsed.subject === 'x1 order' && m.parsed.text.trim() === 'two');
+        assert.ok(stored.flags.includes('\\Draft'), stored.flags.join(' '));
+      } finally {
+        await mcp.close();
+        await new Promise((resolve) => imap.close(resolve));
+      }
+    });
+  }
+
+  it('a refused read-write open after the APPEND keeps the new version and reports the old one left (partial)', async () => {
+    const imap = await startImap('gmail', [refuse('SELECT', (data) => /Drafts/i.test(String(data)))]);
+    const mcp = await connectMcp(envFor(imap.address().port));
+    try {
+      const made = await call(mcp, 'create_draft', { to: 'x@example.com', subject: 'x1 refused', body: 'one' });
+      assert.ok(!made.error, made.error);
+      const res = await call(mcp, 'update_draft', { uid: made.uid, body: 'two' });
+      assert.equal(res.updated, true, JSON.stringify(res));
+      assert.equal(res.partial, true);
+      assert.equal(res.old_draft, 'still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)');
+      const drafts = await inspect(imap.address().port, LAYOUTS.gmail.drafts);
+      assert.deepEqual(drafts.filter((m) => /x1 refused/.test(m.parsed.subject)).map((m) => m.parsed.text.trim()).sort(), ['one', 'two']);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  });
+
+  it('a connection lost at the read-write open after the APPEND is partial too, not an error that invites a retry', async () => {
+    let armed = false;
+    const dropped = [];
+    const dropSelect = (server) => {
+      const original = server.getCommandHandler('SELECT');
+      server.setCommandHandler('SELECT', (connection, parsed, data, callback) => {
+        if (!armed || !/Drafts/i.test(String(data))) return original(connection, parsed, data, callback);
+        dropped.push(String(data));
+        connection.socket.destroy();
+        return callback();
+      });
+    };
+    const imap = await startImap('gmail', [dropSelect]);
+    const mcp = await connectMcp(envFor(imap.address().port));
+    try {
+      const made = await call(mcp, 'create_draft', { to: 'x@example.com', subject: 'x1 dropped', body: 'one' });
+      assert.ok(!made.error, made.error);
+      armed = true;
+      const res = await call(mcp, 'update_draft', { uid: made.uid, body: 'two' });
+      assert.equal(dropped.length, 1, `the read-write open was dropped: ${JSON.stringify(dropped)}`);
+      assert.ok(!res.error, JSON.stringify(res));
+      assert.equal(res.updated, true, JSON.stringify(res));
+      assert.equal(res.partial, true);
+      assert.match(res.old_draft, /^still in Drafts: the new version was saved, but Drafts could not be opened read-write/);
+      const drafts = await inspect(imap.address().port, LAYOUTS.gmail.drafts);
+      assert.deepEqual(drafts.filter((m) => /x1 dropped/.test(m.parsed.subject)).map((m) => m.parsed.text.trim()).sort(), ['one', 'two']);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  });
+});
+
+describe('2.2 sweep: IMAP_HOST is trimmed like SMTP_HOST (2.1.1 X5)', () => {
+  const base = { IMAP_USER: 'u', IMAP_PASSWORD: 'p' };
+  it('spaces around IMAP_HOST are dropped, for IMAP and for SMTP when SMTP_HOST is unset', () => {
+    const config = loadConfig({ ...base, IMAP_HOST: '  imap.example.com\t' });
+    assert.equal(config.imap.host, 'imap.example.com');
+    assert.equal(config.smtp.host, 'imap.example.com');
+    assert.equal(config.smtp.sharesImapPassword, true);
+    assert.equal(loadConfig({ ...base, IMAP_HOST: ' imap.example.com ', SMTP_HOST: 'IMAP.example.com' }).smtp.sharesImapPassword, true);
+  });
+
+  it('a blank IMAP_HOST is missing', () => {
+    for (const host of ['', '   ', '\t']) {
+      assert.deepEqual(validateConfig(loadConfig({ ...base, IMAP_HOST: host })), ['Missing required environment variables: IMAP_HOST'], JSON.stringify(host));
+    }
   });
 });
