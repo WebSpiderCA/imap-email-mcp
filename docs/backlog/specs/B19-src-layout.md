@@ -210,3 +210,14 @@ proof (PROOF CLEAN), compared `toolDefinitions` for 11 configurations and every 
 
 omp's notes (handlers' key order, one process per test file, `HOW_TO_CREATE` and the ps1 usage line still naming the
 scripts without `scripts/`) restate decisions recorded in Step 0 and the PR: by design, nothing changed.
+
+### B19 review (PR #28), fix check 1
+
+omp on 8cd26ff, 2026-12-14 02:04:39–02:08:55 (4 min 16 s), 31,690 input, 32,745 output and 896,512 cache-read
+tokens, $0.0154. Verdict: all four findings fixed, no new bug: **CONFIRMED**. omp reran `npm test` (496: 494 pass,
+2 skipped), the changed case alone, `node --check` and `npm audit --omit=dev`, and checked the new existence guard.
+
+#### Leftover nits (fix check 1)
+
+- `docs/backlog/specs/B19-src-layout.md:194`: the "(The review stage fills this in.)" placeholder is still above the
+  filled review section.
