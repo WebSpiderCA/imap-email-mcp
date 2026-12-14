@@ -7,6 +7,7 @@
 
 import { MAX_ATTACHMENTS, MAX_OUTBOX_NAME } from '../attachments.js';
 import {
+  blockLine,
   forwardContext,
   mailFromArgs,
   MAX_FORWARDED_ATTACHMENTS,
@@ -20,6 +21,7 @@ import { InputError } from '../errors.js';
 import { hasFlag } from '../format.js';
 import { MAX_READ_MIB } from '../message.js';
 import { PREVIEW_CHARS } from '../messageParts.js';
+import { newerInThread } from '../thread.js';
 import { DEFAULT_LIMIT, MAX_CHARS_CEILING, MAX_LIMIT, MIN_CHARS, parseFolder, parseUid } from '../validation.js';
 
 /** The part of a result message a description quotes: the text before its parenthetical advice, " (…)". */
@@ -124,6 +126,17 @@ export const replyProps = {
       "Only with reply_to_uid: quote the original's plain text below the body (\"On <date>, <sender> wrote:\", each " +
       `line prefixed "> ", at most ${MAX_QUOTE_CHARS.toLocaleString('en-US')} characters); with html, also as escaped HTML (the attribution in a <p>, the text in a <blockquote>). Default true.`,
   },
+  reply_to_latest: {
+    type: 'boolean',
+    description:
+      'Only with reply_to_uid. Default true: before anything is sent or saved, the conversation is found as get_thread ' +
+      'finds it, and a reply to a message that is not its newest from someone other than you is refused, naming the ' +
+      'newer message (folder, uid, date, from, subject): reply to that one instead, since a reply to an older message ' +
+      're-adds people the conversation dropped and may answer a settled question. Your own later messages don\'t count. ' +
+      'false skips the check (the result says reply_to_latest: "skipped"); give it only when the user means that older ' +
+      'message. The result says reply_to_latest: "checked", or "not checked: <why>" when the conversation couldn\'t be ' +
+      'read whole (a failed folder, a bound get_thread stops at, no Message-ID): the reply then goes ahead.',
+  },
 };
 
 /** A forward's parameters (B14), on create_draft and send_email. */
@@ -184,6 +197,7 @@ export async function draftFromArgs(client, config, args, forward, files) {
   const options = replyOptions(args);
   let reply;
   let fwd;
+  let latest;
   if (forward) {
     const outbox = (files || []).reduce((n, f) => n + f.size, 0);
     fwd = await forwardContext(client, forward.folder, forward.uid, { attachments: forward.attachments, budget: MAX_SEND_BYTES - outbox, outbox: outbox > 0 });
@@ -191,9 +205,39 @@ export async function draftFromArgs(client, config, args, forward, files) {
     const uid = parseUid(args.reply_to_uid, 'reply_to_uid');
     const folder = parseFolder(args.reply_to_folder, 'INBOX', 'reply_to_folder');
     reply = await replyContext(client, folder, uid, { quote: options.quote });
+    latest = options.latest ? await latestCheck(client, config, folder, uid) : 'skipped';
   }
-  return mailFromArgs(config, args, reply, options, fwd);
+  const mail = mailFromArgs(config, args, reply, options, fwd);
+  if (reply) {
+    // Not enumerable, so they never reach nodemailer: the result's reply_to_latest, and the original send_email flags
+    // \Answered once the reply is sent (B25).
+    Object.defineProperty(mail, 'replyToLatest', { value: latest, enumerable: false });
+    Object.defineProperty(mail, 'replyTarget', { value: reply.target, enumerable: false });
+  }
+  return mail;
 }
+
+/**
+ * B25's check before a reply to `uid` in `folder` is sent or saved (newerInThread): "checked" or "not checked: <why>",
+ * or an InputError naming the newer message when the original is not the newest in its conversation from someone else.
+ * The newer message's Date (kept as written when it isn't a date), From and Subject are the sender's text: each on one
+ * line (blockLine) and quoted as a JSON string.
+ */
+async function latestCheck(client, config, folder, uid) {
+  const { status, newer } = await newerInThread(client, config, folder, uid);
+  if (!newer) return status;
+  const quote = (v) => JSON.stringify(blockLine(v ?? ''));
+  throw new InputError(
+    `UID ${uid} in "${folder}" is not the latest message in its conversation: a newer one from someone else is UID ` +
+      `${newer.uid} in "${newer.folder}" (date ${newer.date ? quote(newer.date) : 'unknown'}, from ${quote(newer.from)}, subject ` +
+      `${quote(newer.subject)}). A reply to an older message can re-add people the conversation dropped and ` +
+      `answer a question already settled. Reply to the newer one (reply_to_uid: ${newer.uid}, reply_to_folder: ` +
+      `${JSON.stringify(newer.folder)}), or give reply_to_latest: false to reply to UID ${uid} anyway. Nothing was saved or sent.`
+  );
+}
+
+/** A reply's reply_to_latest for the result (B25): "checked", "skipped" or "not checked: <why>". */
+export const replyResult = (mail) => (mail.replyToLatest ? { reply_to_latest: mail.replyToLatest } : {});
 
 /** A result's forwarded_attachments, for a forward with include_attachments (B14). */
 export const forwardedResult = (mail) => (mail.forwardedAttachments ? { forwarded_attachments: mail.forwardedAttachments } : {});

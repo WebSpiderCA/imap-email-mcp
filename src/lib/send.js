@@ -5,10 +5,73 @@
  * @license MIT
  */
 
+// imapflow's UID-set packing (package export ./lib/*.js), for the In-Reply-To matches' envelopes
+import { packMessageRange } from 'imapflow/lib/tools.js';
 import addressparser from 'nodemailer/lib/addressparser';
 import { InputError } from './errors.js';
 import { dateValue } from './format.js';
-import { requireSpecialFolder } from './imapClient.js';
+import { requireSpecialFolder, searchUids } from './imapClient.js';
+import { extractMessageIds, messageIdOf } from './messageIds.js';
+import { THREAD_ID } from './thread.js';
+import { parseUid } from './validation.js';
+
+/**
+ * B25: set \Answered on the original a sent reply answered (send_email's reply_to_uid): `target` is replyContext's
+ * { folder, uid, uidValidity }. The folder is opened read-write; a changed UIDVALIDITY (the UID may now be another
+ * message) or a UID no longer there flags nothing. Then one UID STORE +FLAGS (\Answered) on that one UID: the other
+ * flags are left as they are. 'set', or 'failed: <why>'. Never throws: the mail has already gone out.
+ */
+export async function markAnswered(client, target) {
+  try {
+    const uid = parseUid(target.uid);
+    const box = await client.mailboxOpen(target.folder);
+    if (target.uidValidity !== undefined && String(box?.uidValidity) !== String(target.uidValidity)) {
+      return `failed: the UIDVALIDITY of "${target.folder}" changed, so UID ${uid} may now be another message`;
+    }
+    if (!(await searchUids(client, { uid: String(uid) }, target.folder)).includes(uid)) {
+      return `failed: UID ${uid} is no longer in "${target.folder}"`;
+    }
+    if (!(await client.messageFlagsAdd(String(uid), ['\\Answered'], { uid: true }))) {
+      return 'failed: the server refused to set the flag';
+    }
+    return 'set';
+  } catch (err) {
+    return `failed: ${err?.message || String(err)}`;
+  }
+}
+
+/** The most matches of a draft's In-Reply-To whose envelopes are read; more is "more than one". */
+const MAX_ANSWERED_MATCHES = 20;
+
+/**
+ * B25: set \Answered on the message a sent draft replies to, found by the draft's In-Reply-To in INBOX only (`parsed`,
+ * the draft's headers as mailparser reads them). Undefined when the draft has no In-Reply-To (not a reply: nothing is
+ * done). Its first ID must pass get_thread's THREAD_ID before it reaches a SEARCH; then UID SEARCH HEADER Message-ID
+ * in INBOX, opened read-write, and of what it finds (a substring match) only the messages whose Message-ID is exactly
+ * that ID count. Exactly one: UID STORE +FLAGS (\Answered) on it ('set', or 'failed: <why>'); none or more than one:
+ * nothing is flagged and the result says why. Never throws: the mail has already gone out.
+ */
+export async function markAnsweredById(client, parsed) {
+  if (!parsed.headers?.has('in-reply-to')) return undefined;
+  const id = extractMessageIds(parsed.inReplyTo ?? parsed.headers.get('in-reply-to'))[0];
+  if (!id || !THREAD_ID.test(id)) return 'not set: the draft\'s In-Reply-To is not a Message-ID that can be searched for';
+  try {
+    await client.mailboxOpen('INBOX');
+    const uids = await searchUids(client, { header: { 'message-id': id } }, 'INBOX');
+    const rows =
+      uids.length && uids.length <= MAX_ANSWERED_MATCHES
+        ? await client.fetchAll(packMessageRange(uids.sort((a, b) => a - b)), { uid: true, envelope: true }, { uid: true })
+        : [];
+    const exact = uids.length > MAX_ANSWERED_MATCHES ? uids : rows.filter((row) => messageIdOf(row) === id).map((row) => row.uid);
+    if (!exact.length) return 'not found in INBOX';
+    if (exact.length > 1) return 'more than one message in INBOX has that Message-ID';
+    const uid = parseUid(exact[0]);
+    if (!(await client.messageFlagsAdd(String(uid), ['\\Answered'], { uid: true }))) return 'failed: the server refused to set the flag';
+    return 'set';
+  } catch (err) {
+    return `failed: ${err?.message || String(err)}`;
+  }
+}
 
 function providerSavesSent(host) {
   return /(^|\.)(gmail\.com|googlemail\.com|office365\.com|outlook\.com|hotmail\.com|live\.com)$/i.test(host || '');

@@ -51,6 +51,17 @@ Also:
   `search_emails` gives `columns` and one tab-separated line per message (UID, UTC date, first sender, subject, flag
   letters, an 80-character preview) instead of `messages`, about 37% of the JSON's size for 20 or 100 messages.
   Control characters and line separators in a field become spaces, so no field can fake another line or column.
+- **Unanswered mail** (see [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies)):
+  `unanswered: true` on `list_emails` and `search_emails` (with `all_folders`, `new_only` and across accounts) lists
+  only mail without `\Answered`, not a draft and not from your own addresses, in the server's search, so `limit` and
+  the counts see only that mail.
+- **A sent reply flags its original `\Answered`**: `send_email` with `reply_to_uid` sets it on that UID once the reply
+  is sent, and `send_draft` on the one INBOX message with the draft's `In-Reply-To` Message-ID. The result's
+  `answered` says `"set"` or why not; a failure is never an error after the send.
+- **A reply to a message that isn't the latest in its conversation is refused**: `send_email` and `create_draft` with
+  `reply_to_uid` find the conversation as `get_thread` does and refuse a reply when a newer message from someone
+  else is there, naming it; your own later messages don't count, `reply_to_latest: false` replies anyway, and a
+  conversation that can't be read whole goes ahead with `reply_to_latest: "not checked: <why>"`.
 - **`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first** (among the copies read), as
   `get_thread` does since 2.2.0, so a later message reusing the ID of one you sent no longer stands in for yours; a
   copy that differs in From, Subject or Date is listed as well, each listed copy carrying `duplicate_message_id: true`

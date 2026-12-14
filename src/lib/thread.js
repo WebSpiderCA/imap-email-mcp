@@ -7,6 +7,7 @@
 
 // imapflow's UID-set packing (package export ./lib/*.js), for get_thread's fetches
 import { packMessageRange } from 'imapflow/lib/tools.js';
+import { fromOwner, ownAddresses } from './compose.js';
 import { InputError } from './errors.js';
 import { hasFlag } from './format.js';
 import { hasCap, resolveSpecialFolder, searchUids } from './imapClient.js';
@@ -48,7 +49,7 @@ const THREAD_FETCH = { ...LIST_FETCH, headers: THREAD_HEADERS };
  * A message ID that may reach a search: one <id> of printable ASCII without quotes, backslashes or angle brackets, at
  * most 900 characters. extractMessageIds already drops an ID with whitespace (a CRLF) in it; this drops the rest.
  */
-const THREAD_ID = /^<[\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x7e]{1,898}>$/;
+export const THREAD_ID = /^<[\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x7e]{1,898}>$/;
 
 /** An X-GM-THRID as Gmail gives it: an unsigned 64-bit number. */
 const GMAIL_THREAD_ID = /^\d{1,20}$/;
@@ -306,14 +307,15 @@ async function threadByHeaders(client, folders, start, found, failed, searched) 
 }
 
 /**
- * get_thread: the conversation `uid` in `folder` is in (D22). On Gmail (X-GM-EXT-1 and a \All folder) its X-GM-THRID
- * searched in All Mail (the start message added from its own folder when All Mail doesn't hold it); otherwise, or when
- * that finds nothing, threadByHeaders. A message in two folders (same Message-ID) is listed once, the copy that arrived
- * first (SE1); oldest first by INTERNALDATE (then folder, then UID), and with more than MAX_THREAD the newest
- * MAX_THREAD with truncated: true. Every folder is opened read-only and previews
- * use BODY.PEEK, so nothing is marked read.
+ * The conversation `uid` in `folder` is in (D22), as get_thread and B25's reply check find it. On Gmail (X-GM-EXT-1
+ * and a \All folder) its X-GM-THRID searched in All Mail (the start message added from its own folder when All Mail
+ * doesn't hold it); otherwise, or when that finds nothing, threadByHeaders. Every folder is opened read-only. Returns
+ * the start message, the method, the folders searched and failed, whether links were left unfollowed (`incomplete`),
+ * whether the start message had no ID to look for (`unlinked`, headers path only) and `all`: every message found, each
+ * `{ folder, order, msg }`, oldest first by INTERNALDATE (then folder order, then UID), copies of one Message-ID
+ * included.
  */
-export async function readThread(client, config, folder, uid, { previews }) {
+async function findThread(client, config, folder, uid) {
   await client.mailboxOpen(folder, { readOnly: true });
   const gmail = hasCap(client, 'X-GM-EXT-1');
   const start = await client.fetchOne(String(uid), { ...THREAD_FETCH, ...(gmail ? { threadId: true } : {}) }, { uid: true });
@@ -323,6 +325,7 @@ export async function readThread(client, config, folder, uid, { previews }) {
   let found = null;
   let method = 'headers';
   let incomplete = false;
+  let unlinked = false;
   if (gmail && GMAIL_THREAD_ID.test(String(start.threadId ?? ''))) {
     const allMail = (await client.list()).find((b) => b.specialUse === '\\All' && !hasFlag(b.flags, '\\Noselect'))?.path;
     const res = allMail ? await threadByGmailId(client, allMail, String(start.threadId), failed) : null;
@@ -348,15 +351,27 @@ export async function readThread(client, config, folder, uid, { previews }) {
     for (const f of [folder, sent, 'INBOX']) if (f && !folders.some((x) => key(x) === key(f))) folders.push(f);
     found = new Map(folders.map((f) => [f, new Map()]));
     found.get(folder).set(start.uid, start);
+    unlinked = !startIds(start).ids.length;
     incomplete = await threadByHeaders(client, folders, start, found, failed, searched);
   }
+  const all = [];
+  for (const [order, [f, msgs]] of [...found].entries()) for (const msg of msgs.values()) all.push({ folder: f, order, msg });
+  all.sort((a, b) => arrival(a.msg) - arrival(b.msg) || a.order - b.order || a.msg.uid - b.msg.uid);
+  return { start, method, searched, failed, incomplete, unlinked, all };
+}
+
+/**
+ * get_thread: the conversation `uid` in `folder` is in (findThread). A message in two folders (same Message-ID) is
+ * listed once, the copy that arrived first (SE1); oldest first by INTERNALDATE (then folder, then UID), and with more
+ * than MAX_THREAD the newest MAX_THREAD with truncated: true. Every folder is opened read-only and previews use
+ * BODY.PEEK, so nothing is marked read.
+ */
+export async function readThread(client, config, folder, uid, { previews }) {
+  const { method, searched, failed, incomplete, all } = await findThread(client, config, folder, uid);
   // One entry per Message-ID (R2.2, SE1): the copy that arrived first (then folder order, then UID). A stranger who
   // reuses an ID learns it only once the real message exists, so a later copy (in INBOX, say) never stands in for the
   // owner's in Sent. Copies that differ in From, Subject or Date are flagged duplicate_message_id, and the start message,
   // when it is such a later copy, is listed as well: it is the one asked about.
-  const all = [];
-  for (const [order, [f, msgs]] of [...found].entries()) for (const msg of msgs.values()) all.push({ folder: f, order, msg });
-  all.sort((a, b) => arrival(a.msg) - arrival(b.msg) || a.order - b.order || a.msg.uid - b.msg.uid);
   const groups = new Map();
   const candidates = [];
   for (const c of all) {
@@ -400,4 +415,43 @@ export async function readThread(client, config, folder, uid, { previews }) {
       ...(c.duplicate ? { duplicate_message_id: true } : {}),
     })),
   };
+}
+
+/**
+ * B25's check before a reply to `uid` in `folder` is sent or saved: whether a newer message in its conversation, from
+ * anyone but the owner, is there to reply to instead. The conversation is found as get_thread finds it (findThread),
+ * within its bounds, on the reply's own connection. Every message found counts except the original (and its copies,
+ * by Message-ID), the owner's own (From one of ownAddresses: a follow-up after the owner's reply is the usual case) and
+ * drafts; the newest of them by get_thread's order (INTERNALDATE, else the Date header) that arrived after the
+ * original is `newer`, as a listing shows it (folder, uid, date, from, subject). A check that can't decide never
+ * refuses: when the lookup fails, a folder can't be searched, a bound left links unfollowed or the original has no ID
+ * to link by, `status` is "not checked: <why>"; with nothing newer, "checked".
+ */
+export async function newerInThread(client, config, folder, uid) {
+  let found;
+  try {
+    found = await findThread(client, config, folder, uid);
+  } catch (err) {
+    return { status: `not checked: the conversation could not be read (${err?.message || String(err)})` };
+  }
+  if (found.unlinked) return { status: 'not checked: the message has no Message-ID, In-Reply-To or References to find its conversation by' };
+  if (found.incomplete) {
+    return { status: 'not checked: the conversation reached a bound get_thread follows (links_not_followed), so a newer message may be missing' };
+  }
+  if (found.failed.length) {
+    return { status: `not checked: ${found.failed.map((f) => JSON.stringify(f.folder)).join(', ')} could not be searched` };
+  }
+  const own = ownAddresses(config);
+  const id = messageIdOf(found.start);
+  const after = arrival(found.start);
+  let newest = null;
+  // Oldest first, so the last one that counts is the newest.
+  for (const c of found.all) {
+    if ((c.folder === folder && c.msg.uid === uid) || (id && messageIdOf(c.msg) === id)) continue;
+    if (fromOwner(c.msg, own) || hasFlag(c.msg.flags, '\\Draft')) continue;
+    if (arrival(c.msg) > after) newest = c;
+  }
+  if (!newest) return { status: 'checked' };
+  const { folder: f, uid: u, date, from, subject } = summarize(newest.msg, { folder: newest.folder });
+  return { newer: { folder: f, uid: u, date, from, subject } };
 }
