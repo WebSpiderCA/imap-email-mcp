@@ -545,6 +545,22 @@ describe('the reply check names where a reply to the newer message would go, and
             `Subject: ${subject}\r\nMessage-ID: <x1@evil.example>\r\nIn-Reply-To: <inv-42@example.com>\r\n\r\nSmall update.\r\n`,
           internaldate: hour(10),
         },
+        // 3 and 4: a newer message whose Reply-To is the owner's own address (and the From's name repeated).
+        { raw: 'From: Carol <carol@example.com>\r\nTo: me@example.com\r\nSubject: Own\r\nMessage-ID: <own-1@example.com>\r\n\r\nq\r\n', internaldate: hour(9) },
+        {
+          raw:
+            'From: Dan <dan@example.com>\r\nReply-To: Me <ME@example.com>, me@example.com\r\nTo: me@example.com\r\nSubject: Re: Own\r\n' +
+            'Message-ID: <own-2@example.com>\r\nIn-Reply-To: <own-1@example.com>\r\n\r\nr\r\n',
+          internaldate: hour(10),
+        },
+        // 5 and 6: a newer message from two people whose Reply-To is only one of them.
+        { raw: 'From: Erin <erin@example.com>\r\nTo: me@example.com\r\nSubject: Pair\r\nMessage-ID: <pair-1@example.com>\r\n\r\nq\r\n', internaldate: hour(9) },
+        {
+          raw:
+            'From: Erin <erin@example.com>, Frank <frank@example.com>\r\nReply-To: frank@example.com\r\nTo: me@example.com\r\n' +
+            'Subject: Re: Pair\r\nMessage-ID: <pair-2@example.com>\r\nIn-Reply-To: <pair-1@example.com>\r\n\r\nr\r\n',
+          internaldate: hour(10),
+        },
       ],
     };
     imap = hoodiecrow({ storage, plugins: LAYOUTS.plain.plugins });
@@ -575,6 +591,17 @@ describe('the reply check names where a reply to the newer message would go, and
       assert.equal((await inspect(imap.address().port, LAYOUTS.plain.drafts)).length, drafts);
     });
   }
+
+  // 2.3 review (omp note 4): the owner's own addresses were named as where a reply would go, and a Reply-To that is
+  // only part of the From was not labelled.
+  it('names no own address as a recipient, and labels a Reply-To that is part of the From', async () => {
+    const own = await call(mcp, 'create_draft', { reply_to_uid: 3, body: 'x' });
+    assert.match(own.error, /a newer one from someone else is UID 4 in "INBOX"\./);
+    assert.match(own.error, /A reply to it would go to no one but you: its Reply-To, else its From, holds only your own addresses \(its Reply-To, which differs from its From\)\. /);
+    const pair = await call(mcp, 'create_draft', { reply_to_uid: 5, body: 'x' });
+    assert.match(pair.error, /A reply to it would go to "frank@example\.com" \(its Reply-To, which differs from its From\)\. /);
+    assert.equal(smtp.received.length, 0);
+  });
 });
 
 describe('the reply check orders a message that arrived in the same second (2.3 audit, RS4)', () => {

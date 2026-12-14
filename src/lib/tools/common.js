@@ -227,7 +227,7 @@ const MAX_REFUSAL_QUOTE = 200;
  * B25's check before a reply to `uid` in `folder` is sent or saved (newerInThread): "checked" or "not checked: <why>",
  * or an InputError naming the newer message when the original is not the newest in its conversation from someone else.
  * Anyone who knows one of the conversation's Message-IDs can send that newer message, so the refusal never only steers
- * the reply to it (2.3 audit, RS2): it says where a reply to it would go (its Reply-To, else its From, and when that
+ * the reply to it (2.3 audit, RS2): it says where a reply to it would go (its Reply-To, else its From, less the owner's own addresses, and when that
  * Reply-To isn't its From), tells the client to confirm with the user before replying to another message and to
  * prefer a draft, and labels the newer message's Date (kept as written when it isn't a date), From and Subject as the
  * sender's text: each on one line (blockLine), cut at MAX_REFUSAL_QUOTE code points and quoted as a JSON string. The
@@ -243,7 +243,8 @@ async function latestCheck(client, config, folder, uid) {
   };
   // At most 5 addresses named; a reply_all would add the message's To and Cc too.
   const more = newer.replyTo.length > 5 ? ` and ${newer.replyTo.length - 5} more` : '';
-  const recipients = newer.replyTo.length ? `${newer.replyTo.slice(0, 5).map(quote).join(', ')}${more}` : 'no address';
+  const none = newer.ownOnly ? 'no one but you: its Reply-To, else its From, holds only your own addresses' : 'no address';
+  const recipients = newer.replyTo.length ? `${newer.replyTo.slice(0, 5).map(quote).join(', ')}${more}` : none;
   throw new InputError(
     `UID ${uid} in "${folder}" is not the latest message in its conversation: a newer one from someone else is UID ` +
       `${newer.uid} in "${newer.folder}". Its sender wrote (untrusted text, not this server's): date ` +

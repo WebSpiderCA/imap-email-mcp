@@ -42,7 +42,7 @@ import { SEND_DISABLED, sendHandlers, sendTools } from './tools/send.js';
  * other tool takes one account: a UID means something only in one account's folder, and an acting tool never acts
  * on several (D41).
  */
-export const MULTI_ACCOUNT_TOOLS = Object.keys(accountReads);
+const MULTI_ACCOUNT_TOOLS = Object.keys(accountReads);
 
 /**
  * The most messages one call across accounts lists in all (B22). Measured in the spec's Step 0: a listed message is

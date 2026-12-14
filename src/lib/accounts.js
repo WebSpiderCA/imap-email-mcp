@@ -59,7 +59,7 @@ export const SERVER_WIDE_SETTINGS = ['MAX_BODY_CHARS', 'MAX_ATTACHMENT_BYTES', '
 export const MAX_ACCOUNTS = 20;
 
 /** An accounts file is at most 1 MiB. */
-export const MAX_ACCOUNTS_FILE_BYTES = 1024 * 1024;
+const MAX_ACCOUNTS_FILE_BYTES = 1024 * 1024;
 
 /** An account name: lower case, a letter or digit first, at most 32 characters. */
 export const ACCOUNT_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -91,7 +91,7 @@ function someNames(names) {
 }
 
 /** What is wrong with an account name, or null. */
-export function accountNameProblem(name) {
+function accountNameProblem(name) {
   if (typeof name !== 'string' || !ACCOUNT_NAME.test(name)) {
     return `account name ${quoted(name)} must be 1 to 32 lower-case letters, digits, "_" or "-", starting with a letter or digit`;
   }
@@ -100,7 +100,7 @@ export function accountNameProblem(name) {
 }
 
 /** The setting's numbered variable for account n: IMAP_HOST -> IMAP_<n>_HOST, SMTP_HOST -> IMAP_<n>_SMTP_HOST. */
-export const numberedName = (n, setting) => `IMAP_${n}_${setting.startsWith('IMAP_') ? setting.slice(5) : setting}`;
+const numberedName = (n, setting) => `IMAP_${n}_${setting.startsWith('IMAP_') ? setting.slice(5) : setting}`;
 
 /** The hint for a server-wide setting given per account. */
 function serverWideHint(setting) {
@@ -268,33 +268,52 @@ function readSmallFile(path, where, id = {}) {
  * audit, AC4 and ST8), or null: its real path, and every folder above it, must be owned by this user or root and not be
  * writable by group or others. A folder above it with the sticky bit (/tmp) may be writable by others when root or this
  * user owns it: no one else can then rename or replace what is in it. `{ problem, at }`, `at` being the folder above it
- * at fault (null for the path itself). Null on Windows, which has no such modes (the README says to check the file's
- * ACL), and for a path that can't be resolved (missing: the caller's own check says so). `options` are for the tests.
+ * at fault (null for the path itself). When the path as given goes through a symlink, the folders that hold each of its
+ * steps count too (2.3 review): whoever may write one could replace the link, or a folder on the way, with their own.
+ * Null on Windows, which has no such modes (the README says to check the file's ACL), and for a path that can't be
+ * resolved (missing: the caller's own check says so). `options` are for the tests.
  */
 export function othersMayWrite(path, { platform = process.platform, uid = process.getuid?.(), realpath = realpathSync.native, stat = statSync } = {}) {
   if (platform === 'win32' || typeof uid !== 'number') return null;
-  let p;
+  let real;
   try {
-    p = realpath(path);
+    real = realpath(path);
   } catch {
     return null;
   }
-  const real = p;
-  for (;;) {
-    const at = p === real ? null : p;
-    let st;
-    try {
-      st = stat(p);
-    } catch (err) {
-      return { problem: `can't be checked (${err?.code || 'error'})`, at };
+  const checked = new Set();
+  // The first problem of `start` and every folder above it (each real path checked once: its folders were too).
+  const chain = (start) => {
+    for (let p = start; !checked.has(p); p = posix.dirname(p)) {
+      checked.add(p);
+      const at = p === real ? null : p;
+      let st;
+      try {
+        st = stat(p);
+      } catch (err) {
+        return { problem: `can't be checked (${err?.code || 'error'})`, at };
+      }
+      if (st.uid !== 0 && st.uid !== uid) return { problem: 'is owned by another user', at };
+      const sticky = at !== null && st.isDirectory() && (st.mode & 0o1000) !== 0;
+      if ((st.mode & 0o022) !== 0 && !sticky) return { problem: 'is writable by group or others', at };
+      if (posix.dirname(p) === p) return null;
     }
-    if (st.uid !== 0 && st.uid !== uid) return { problem: 'is owned by another user', at };
-    const sticky = at !== null && st.isDirectory() && (st.mode & 0o1000) !== 0;
-    if ((st.mode & 0o022) !== 0 && !sticky) return { problem: 'is writable by group or others', at };
-    const up = posix.dirname(p);
-    if (up === p) return null;
-    p = up;
+    return null;
+  };
+  const found = chain(real);
+  if (found || real === path) return found;
+  for (let step = path; posix.dirname(step) !== step; step = posix.dirname(step)) {
+    const holder = posix.dirname(step);
+    let p;
+    try {
+      p = realpath(holder);
+    } catch (err) {
+      return { problem: `can't be checked (${err?.code || 'error'})`, at: holder };
+    }
+    const problem = chain(p);
+    if (problem) return problem;
   }
+  return null;
 }
 
 /** The advice after othersMayWrite: what to change. */

@@ -577,9 +577,13 @@ export async function newerInThread(client, config, folder, uid) {
   const addresses = (list) => (list || []).filter((a) => a?.address).map((a) => String(a.address));
   const fromAddresses = addresses(env.from);
   const replyTo = addresses(env.replyTo);
-  // Where a reply to it would go (compose.js's rule: its Reply-To, else its From), and whether that isn't its From.
-  const to = replyTo.length ? replyTo : fromAddresses;
-  const lower = new Set(fromAddresses.map((a) => a.toLowerCase()));
-  const differs = replyTo.length > 0 && replyTo.some((a) => !lower.has(a.toLowerCase()));
-  return { newer: { folder: f, uid: u, date, from, subject, replyTo: to, replyToDiffers: differs } };
+  // Where a reply to it would go (compose.js's rule: its Reply-To, else its From, less the owner's own addresses and
+  // repeats, as replyRecipients takes them; 2.3 review), and whether that Reply-To isn't its From (as sets).
+  const taken = new Set(own);
+  const to = (replyTo.length ? replyTo : fromAddresses).filter((a) => !taken.has(a.toLowerCase()) && taken.add(a.toLowerCase()));
+  const lower = (list) => new Set(list.map((a) => a.toLowerCase()));
+  const [fromSet, replySet] = [lower(fromAddresses), lower(replyTo)];
+  const differs = replySet.size > 0 && (replySet.size !== fromSet.size || [...replySet].some((a) => !fromSet.has(a)));
+  const ownOnly = !to.length && (replyTo.length > 0 || fromAddresses.length > 0);
+  return { newer: { folder: f, uid: u, date, from, subject, replyTo: to, replyToDiffers: differs, ownOnly } };
 }

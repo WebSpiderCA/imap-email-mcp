@@ -29,13 +29,13 @@ import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_AD
 import { InputError } from './errors.js';
 
 /** The setting, as every message about the state names it (never the path). */
-export const STATE_VAR = 'IMAP_STATE_DIR';
+const STATE_VAR = 'IMAP_STATE_DIR';
 
 /** The file in IMAP_STATE_DIR. */
 export const STATE_FILE = 'state.json';
 
 /** The file's format. */
-export const STATE_VERSION = 1;
+const STATE_VERSION = 1;
 
 /** state.json is at most 1 MiB: a larger one is corrupt, and a mark that would make it larger is refused. */
 export const MAX_STATE_BYTES = 1024 * 1024;

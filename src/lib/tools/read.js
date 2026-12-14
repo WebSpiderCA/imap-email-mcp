@@ -74,10 +74,11 @@ const NEW_ONLY_PROPS = {
 
 /**
  * list_emails' and search_emails' word on hiding and the compact format (B24, D33). The ignore list's sentence only
- * when an account has IGNORE_SENDERS (2.3 audit, CO1: the README has the rest).
+ * when an account has IGNORE_SENDERS (2.3 audit, CO1: the README has the rest): the single account's own list, or with
+ * several accounts toolView's anyIgnoreSenders.
  */
 const hidingHint = (config) =>
-  (config.ignoreSenders?.length
+  (config.ignoreSenders?.length || config.anyIgnoreSenders
     ? " The account's IGNORE_SENDERS (From substrings the user set) leaves those senders' mail out before limit, " +
       'counted in ignored_hidden; include_ignored: true shows it.'
     : '') +

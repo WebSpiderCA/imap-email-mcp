@@ -211,8 +211,9 @@ the accounts **one** way:
    `IMAP_PASSWORD` and `SMTP_PASSWORD` are refused; name a stored credential instead (see [Keeping your password out
    of the config](#keeping-your-password-out-of-the-config)). **Only you may write it:** the file decides which host
    each stored password is sent to, so someone who could edit it could point an account at their own server. On Linux
-   and macOS the server refuses to start when the file, or any folder above it, is writable by group or others or
-   owned by another user than you (or root), as OpenSSH checks its config (`chmod go-w` fixes it; a folder such as
+   and macOS the server refuses to start when the file, or any folder above it (the real path, and through a symlink
+   also each folder holding a step of the path as given), is writable by group or others or owned by another user
+   than you (or root), as OpenSSH checks its config (`chmod go-w` fixes it; a folder such as
    `/tmp` with the sticky bit, owned by root, is fine above it). Windows has no such modes: keep the file in your own
    profile and check its ACL (Properties > Security) gives no one else write access. It may not be inside any
    account's `ATTACHMENT_DIR` (startup refuses it, as for `SIGNATURE_FILE`), and it is never attached, even moved into
@@ -268,8 +269,8 @@ before.
 (`["work", "home"]`, read in that order; 1 to 20 names, each once). The accounts are read one after another, each
 over its own connection (closed before the next opens, so there is one at a time), and every other argument
 (`folder`, `limit`, `unseen_only`, the search criteria, `all_folders`) applies to each account as it would alone.
-Each account's part is bounded by its own `IMAP_CONNECTION_TIMEOUT` (15 s by default): to connect, as always, and
-then for each command, which fails the account (`timed out: the IMAP server sent nothing for 15 s, …`) when its
+Each account's silences (not its total time) are bounded by its own `IMAP_CONNECTION_TIMEOUT` (15 s by default): to
+connect, as always, and then for each command, which fails the account (`timed out: the IMAP server sent nothing for 15 s, …`) when its
 server sends nothing for that long, so a server that greets and then stalls holds up the accounts after it by at most
 that much, not by `IMAP_SOCKET_TIMEOUT` (5 minutes). A server that keeps answering is never cut short, and a call for
 one account alone keeps `IMAP_SOCKET_TIMEOUT`, so a slow account can still be read by name. The result is grouped by
@@ -338,7 +339,7 @@ The result keeps `list_emails`' fields and adds `new_only: true` and, when they 
 | `stored_uid` | The UID the folder was compared with (absent when there was nothing to compare with, below) |
 | `first_check: true` | No entry for this folder yet, or the entry is for another mailbox (a different host, port or user under the same account name): the newest `limit` messages, as `list_emails` lists them. A mark then stores the folder's highest UID at the time (UIDNEXT − 1) as the baseline |
 | `uidvalidity_changed: true` | The folder's UIDVALIDITY isn't the stored one (the server renumbered its UIDs): the newest `limit`, re-baselined on a mark as above |
-| `more_new: true` | More new messages matched than `limit`: the **oldest** `limit` of them are listed (still newest first). Mark them checked and call again for the next page; no message is passed over. Only the messages asked for are listed and marked: a server's unsolicited update for another message during the fetch (another client flagging it) is left out |
+| `more_new: true` | More new messages matched than `limit`: the **oldest** `limit` of them are listed (still newest first). Mark them checked and call again for the next page; no message is passed over except mail the call hides (counted, below). Only the messages asked for are listed and marked: a server's unsolicited update for another message during the fetch (another client flagging it) is left out |
 | `marked_checked_uid` | With `mark_checked`: the UID now stored. It never moves backward |
 | `state_warning` | The state file is corrupt (not JSON, another version, a wrong-typed field): it was treated as empty and is never trusted in part. The next mark keeps it as `state.json.corrupt-<time>` and writes a fresh one |
 
@@ -516,7 +517,8 @@ message's text, trimmed, in one call.
    signature or a footer may follow it), with the attribution above it: `On <…> wrote:` (over one or two lines) or
    `<name> <<address>> wrote:`. Quoted lines with the sender's own text below them are an inline reply and stay; the
    result then says `kept_inline_quotes: true`.
-3. **The signature** (`signature`): from the last line that is exactly `-- ` or `--` to the end, or to a line of
+3. **The signature** (`signature`): from the last line that is exactly `-- ` or `--`, when no quoted line lies
+   below it, to the end, or to a line of
    underscores below it (a mailing list's footer, which is kept); then a sign-off line (`Thanks`, `Thank you`,
    `Regards`, `Best regards`, `Kind regards`, `Best`, `Cheers`, `Sincerely`, `Sent with thanks`, in any case, with a
    `,` or `!` or neither) to the end. The sign-off rule is conservative: it cuts only when its line and the at most 4

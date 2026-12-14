@@ -104,7 +104,7 @@ function envIgnoreSenders(env, invalid) {
 }
 
 /** The account the single-account variables make (B21, D34 2). */
-export const DEFAULT_ACCOUNT = 'default';
+const DEFAULT_ACCOUNT = 'default';
 
 /**
  * The config: the single account's, as it always was, or with an accounts file or numbered variables `{ way,
@@ -169,6 +169,8 @@ export function toolView(config) {
     stateDir: Boolean(config.stateDir),
     allowSend: accounts.some((a) => a.allowSend),
     allowPermanentDelete: accounts.some((a) => a.allowPermanentDelete),
+    // list_emails' and search_emails' ignore-list sentence (2.3 review): true when any account has IGNORE_SENDERS, not the list.
+    anyIgnoreSenders: accounts.some((a) => a.ignoreSenders?.length > 0),
     attachmentDir: withDir.length > 0,
     maxReceivedBytes: limits.length === 1 ? limits[0] : Math.min(...limits),
     // download_attachment's description, when the accounts' MAX_RECEIVED_BYTES differ.

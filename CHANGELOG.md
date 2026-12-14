@@ -19,9 +19,12 @@ Items [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https
 **Compatibility:** one change is breaking: the entry point moved to `src/index.js`, so an MCP client config that runs
 `index.js` must change (below). Two behaviours of an existing argument changed: a reply (`reply_to_uid`) to a message
 that isn't the latest in its conversation is refused unless `reply_to_latest: false`, and a sent reply flags its
-original `\Answered`. Results changed only at the edges: `search_emails` with `all_folders` lists the copy of a
-Message-ID that arrived first, a Message-ID holding a format character is no longer reported or used in a reply,
-and a refused IMAP or SMTP login's error names the account and the server's text (Changed and Fixed below). Code
+original `\Answered`; with one account, an `account` argument other than `default` (or `"all"` or a list of it, for
+the reads that take several) is now an error, where 2.2 ignored it. Results changed only at the edges: a reply's
+result gains `reply_to_latest` (`create_draft`, `send_email`) and `answered` (`send_email`, `send_draft`),
+`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first, a Message-ID holding a format
+character is no longer reported or used in a reply, and a refused IMAP or SMTP login's error names the account and
+the server's text (Changed and Fixed below). Code
 that embeds the server must change its imports: the root `server.js` and `credentials.js` are gone; `createServer` is
 in `src/lib/server.js`, `loadConfig`, `validateConfig` and `prepareAttachments` are in `src/lib/config.js`, and
 `resolvePasswords` is in `src/lib/credentials.js` (see [Development](README.md#development)). Every other existing
@@ -46,8 +49,8 @@ tool, argument, result and setting is unchanged, and the new ones are optional.
   100 messages in all. See [Several accounts](README.md#several-accounts).
 - **New mail since the last check:** with `IMAP_STATE_DIR` set, `list_emails` takes `new_only: true` (only UIDs above
   the one stored for the account and folder; more than `limit` lists the oldest with `more_new: true`) and
-  `mark_checked: true`. The state is a local, owner-only `state.json` with no message content, subjects or
-  addresses; nothing changes on the mail server. See [New mail since the last check](README.md#new-mail-since-the-last-check).
+  `mark_checked: true`. The state is a local `state.json` (owner-only on Linux and macOS; Windows ignores the
+  modes) with no message content, subjects or addresses; nothing changes on the mail server. See [New mail since the last check](README.md#new-mail-since-the-last-check).
 - **Ignoring automated senders:** a per-account `IGNORE_SENDERS` (From substrings such as `noreply@`) and
   `hide_automated: true` (list and bulk headers) leave such mail out of `list_emails` and `search_emails` in the
   server's search, counted in `ignored_hidden` and `automated_hidden`. See
@@ -82,8 +85,8 @@ tool, argument, result and setting is unchanged, and the new ones are optional.
 - **A refused SMTP login says so the same way:** `Login failed for account "<name>" (SMTP): <the server's text>`, on
   one line, at most 300 characters, an echoed password replaced, instead of nodemailer's `Invalid login: <the
   server's whole reply>` (2.3 audit). See [Troubleshooting](README.md#troubleshooting).
-- **The reply-to-latest refusal says where a reply to the newer message would go** (its Reply-To, and when that
-  differs from its From), labels that message's date, From and Subject as its sender's text (cut at 200 characters),
+- **The reply-to-latest refusal says where a reply to the newer message would go** (its Reply-To, else its From,
+  without your own addresses, and when that Reply-To differs from its From), labels that message's date, From and Subject as its sender's text (cut at 200 characters),
   and asks the client to confirm with the user, preferably with a draft, before replying to it: anyone who knows the
   conversation can send a "newer" message (2.3 audit). See
   [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
@@ -121,10 +124,12 @@ tool, argument, result and setting is unchanged, and the new ones are optional.
   recipient), mailparser 3.15.5, and smtp-server 3.21.12 for the tests.
 - From the 2.3 security audit:
   - Trimming can no longer be made to hang the server: a sign-off pattern backtracked quadratically on a long run of
-    spaces, so one stranger's message blocked every call for minutes; every line is measured before a pattern reads
-    it, and no pattern has quantifiers that can match the same text.
+    spaces, so one stranger's message blocked every call for minutes; the sign-off and footer patterns run only on
+    lines short enough to be one, the whole text is bounded, and no pattern has quantifiers that can match the same
+    text.
   - On Linux and macOS the accounts file, and an existing `IMAP_STATE_DIR`, must be writable only by you (or root),
-    as must every folder above them, or the server doesn't start. The accounts file may not be inside any account's
+    as must every folder above them (and, when the path goes through a symlink, every folder holding a step of it), or
+    the server doesn't start. The accounts file may not be inside any account's
     `ATTACHMENT_DIR`, and it is never attached. See [Several accounts](README.md#several-accounts).
   - The credential reader's child gets no variable whose name ends in `PASSWORD`: the numbered accounts' plain
     passwords reached it. A refused login's error also replaces the password as IMAP's LOGIN quotes it and as

@@ -519,7 +519,7 @@ describe('the compact format (B24)', () => {
     assert.equal(res.columns.length, 6);
   });
 
-  it('is smaller than the JSON form: under 60% for 20 listed messages', async () => {
+  it('is smaller than the JSON form: under 40% for 20 listed messages', async () => {
     const big = await startImap('gmail');
     const client = await connectMcp(envFor(big.address().port));
     try {
@@ -527,7 +527,8 @@ describe('the compact format (B24)', () => {
       const size = async (args) => Buffer.byteLength(JSON.stringify(await call(client, 'list_emails', { limit: 20, ...args }), null, 2));
       const json = await size({});
       const compact = await size({ format: 'compact' });
-      assert.ok(compact < json * 0.6, `compact ${compact} bytes, JSON ${json}`);
+      // 34% here (the README's sample: 38%); 2.3 review, CO12: the bound was 60%.
+      assert.ok(compact < json * 0.4, `compact ${compact} bytes, JSON ${json}`);
     } finally {
       await client.close();
       await close(big);

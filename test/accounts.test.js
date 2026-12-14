@@ -5,7 +5,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -274,6 +274,16 @@ describe('several accounts: the tool list (B21)', () => {
     assert.match(tool({ IMAP_1_MAX_RECEIVED_BYTES: '100', IMAP_2_MAX_RECEIVED_BYTES: '200' }).description, /take received\/ over each account's MAX_RECEIVED_BYTES \(work: 100, home: 200 bytes\) or /);
     assert.match(tool({ IMAP_1_MAX_RECEIVED_BYTES: '100', IMAP_2_MAX_RECEIVED_BYTES: '100' }).description, /take received\/ over 100 bytes \(MAX_RECEIVED_BYTES\) or /);
   });
+
+  // 2.3 review (omp F1): toolView carried no ignore list, so with several accounts the sentence was never shown.
+  it('list_emails and search_emails explain IGNORE_SENDERS when any account has it', () => {
+    const said = (env) =>
+      toolDefinitions(loadConfig({ ...numbered, ...env }))
+        .filter((t) => t.name === 'list_emails' || t.name === 'search_emails')
+        .map((t) => t.description.includes("The account's IGNORE_SENDERS"));
+    assert.deepEqual(said({ IMAP_2_IGNORE_SENDERS: 'noreply@' }), [true, true]);
+    assert.deepEqual(said({}), [false, false]);
+  });
 });
 
 describe('several accounts: attachment folders and signatures (B21)', () => {
@@ -420,6 +430,18 @@ describe('several accounts: the accounts file\'s own safety (2.3 audit)', () => 
     const seen = [];
     othersMayWrite('/link', { platform: 'darwin', uid: 1000, realpath: () => '/home/me/cfg/accounts.json', stat: (p) => (seen.push(p), p === '/' || p === '/home' ? dir(0, 0o755) : p.endsWith('.json') ? file(1000, 0o600) : dir(1000, 0o700)) });
     assert.deepEqual(seen, ['/home/me/cfg/accounts.json', '/home/me/cfg', '/home/me', '/home', '/']);
+    // 2.3 review (omp note 2): the folders that hold the link count too, as someone who may write one can swap the link.
+    const viaLink = (shared) =>
+      othersMayWrite('/shared/in/link', {
+        platform: 'linux',
+        uid: 1000,
+        realpath: (p) => (p === '/shared/in/link' ? '/home/me/cfg/accounts.json' : p),
+        stat: (p) => (p === '/shared' ? shared : p === '/' || p === '/home' ? dir(0, 0o755) : p.endsWith('.json') ? file(1000, 0o600) : dir(1000, 0o700)),
+      });
+    assert.equal(viaLink(dir(0, 0o755)), null);
+    assert.equal(viaLink(dir(0, 0o1777)), null, 'a sticky folder owned by root');
+    assert.deepEqual(viaLink(dir(0, 0o777)), { problem: 'is writable by group or others', at: '/shared' });
+    assert.deepEqual(viaLink(dir(1001, 0o755)), { problem: 'is owned by another user', at: '/shared' });
     // Windows has no such modes; a missing file is left to the read's own error.
     assert.equal(othersMayWrite('C:\\x', { platform: 'win32', uid: 0, stat: () => file(1, 0o666) }), null);
     assert.equal(othersMayWrite('/missing', { platform: 'linux', uid: 1000, realpath: () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }); } }), null);
@@ -445,6 +467,17 @@ describe('several accounts: the accounts file\'s own safety (2.3 audit)', () => 
         `IMAP_ACCOUNTS_FILE "${path}": the folder "${realpathSync(cfg)}" above it is writable by group or others; someone else could point its accounts at their own server: ${advice}`,
       ]);
       chmodSync(cfg, 0o700);
+      // 2.3 review: a link to the safe file, in a folder others may write, is refused (they could swap the link).
+      const shared = join(t.dir, 'shared');
+      mkdirSync(shared, { mode: 0o700 });
+      const link = join(shared, 'accounts.json');
+      symlinkSync(path, link);
+      assert.deepEqual(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: link })), []);
+      chmodSync(shared, 0o777);
+      assert.deepEqual(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: link })), [
+        `IMAP_ACCOUNTS_FILE "${link}": the folder "${realpathSync(shared)}" above it is writable by group or others; someone else could point its accounts at their own server: ${advice}`,
+      ]);
+      chmodSync(shared, 0o700);
     } finally {
       t.done();
     }
