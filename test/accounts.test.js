@@ -412,11 +412,11 @@ for (const way of ['numbered', 'file']) {
       assert.deepEqual(prepareAttachments(config), []);
       mcp = await connectConfig(config);
     });
+    // Everything started is stopped even when `before` failed part way, so a failing run ends instead of hanging.
     after(async () => {
-      await mcp.close();
-      for (const s of [work, home]) await new Promise((resolve) => s.server.close(resolve));
-      for (const s of [smtpWork, smtpHome]) await new Promise((resolve) => s.server.close(resolve));
-      dirs.done();
+      await mcp?.close();
+      for (const s of [work, home, smtpWork, smtpHome].filter(Boolean)) await new Promise((resolve) => s.server.close(resolve));
+      dirs?.done();
     });
 
     /** `fn`'s call reached only `target`'s IMAP server (at least once) and never the other's. */
