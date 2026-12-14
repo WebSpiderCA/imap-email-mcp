@@ -109,3 +109,14 @@ cache-read tokens, $0.0287. Verdict: no blocking defect in the production code; 
 
 Gate after the fixes: `npm test` 446 tests, 444 pass, 0 fail, 2 skipped (POSIX-only, Windows); `npm audit --omit=dev`
 0 vulnerabilities; `node --check` server.js, test/server.test.js, test/credentials.test.js ok.
+
+### B16 review (PR #22), fix check 1
+
+omp fix check 1 of 5ab9f9a: 2026-12-13 20:24:38 to 20:28:06 (3 min 28 s), 25,760 input / 22,229 output / 1,163,008
+cache-read tokens, $0.0125. Verdict: all three step-1 findings fixed; no defect, no failing gate: **confirmed**.
+omp total for B16: 10 min 20 s, $0.0412.
+
+#### Leftover nits (fix check 1)
+- N1: `test/server.test.js:6715`: the inline comment credits the first assertion ("every group: exactly what unset
+  exposes") with catching a gated tool missing from `TOOL_NEEDS`; that comparison still passes then (toolDefinitions
+  already applies the settings), and it is the second assertion (the per-tool startup errors) that fails.
