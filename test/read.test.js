@@ -41,7 +41,8 @@ const b6Archive = () => ({
   messages: [
     { raw: 'Subject: archived needle\r\nMessage-ID: <b6-arch@example.com>\r\n\r\nneedle archived', internaldate: new Date('2026-03-20T12:00:00Z') },
     { raw: 'Subject: archived file\r\nMessage-ID: <b6-file@example.com>\r\n' + mime('mixed', ['Content-Type: text/plain\r\n\r\nfile', 'Content-Type: application/zip; name=z.zip\r\n\r\nPK']), internaldate: new Date('2026-02-01T12:00:00Z') },
-    { raw: 'Subject: b6 message 11\r\nMessage-ID: <b6-11@example.com>\r\n\r\nPlain part wins', internaldate: new Date('2026-03-11T12:00:00Z') },
+    // INBOX 11's From, To and Subject (it has no Date), so the same message as far as all_folders compares (B20)
+    { raw: 'From: s11@example.com\r\nTo: me@example.com\r\nSubject: b6 message 11\r\nMessage-ID: <b6-11@example.com>\r\n\r\nPlain part wins', internaldate: new Date('2026-03-11T12:00:00Z') },
   ],
 });
 
@@ -579,6 +580,101 @@ describe('all_folders without SORT: candidates are searched from the oldest of t
     }
   });
 });
+
+// B20 (the 2.2 audit's SE1): all_folders lists each Message-ID from the copy that arrived first among those read, as
+// get_thread does. Sent holds the owner's "b20 plans"; INBOX a later copy with its Message-ID, From the owner and
+// another subject (a stranger's). "b20 label" is in Archive and, arriving later, in INBOX (first in folder order);
+// "b20 two labels" in Archive and, later, Sent; "b20 no id" (no Message-ID) in INBOX and Archive.
+const b20Message = (subject, id, date, arrived = date) => ({
+  raw:
+    `From: Me <me@example.com>\r\nTo: friend@example.com\r\nSubject: ${subject}\r\n` +
+    (id ? `Message-ID: <${id}@example.com>\r\n` : '') +
+    `Date: ${new Date(date).toUTCString()}\r\n\r\n${subject}\r\n`,
+  internaldate: new Date(arrived),
+});
+
+for (const layout of Object.keys(LAYOUTS)) {
+  describe(`${layout} layout: all_folders lists the first-arriving copy of a Message-ID (B20)`, () => {
+    const L = LAYOUTS[layout];
+    let server;
+    let mcp;
+    before(async () => {
+      const storage = L.storage();
+      const folders = (storage[''] || storage['INBOX.']).folders;
+      const sent = layout === 'gmail' ? folders['[Gmail]'].folders['Sent Mail'] : folders.Sent;
+      delete folders.Odd; // its "plans" would match too
+      storage.INBOX = {
+        messages: [
+          b20Message('b20 no id', '', '2026-02-01T12:00:00Z'),
+          b20Message('b20 label', 'b20-label', '2026-04-02T12:00:00Z', '2026-04-03T12:00:00Z'),
+          b20Message('b20 changed plans', 'b20-plans', '2026-04-05T12:00:00Z'),
+        ],
+      };
+      sent.messages = [b20Message('b20 plans', 'b20-plans', '2026-04-01T12:00:00Z'), b20Message('b20 two labels', 'b20-two', '2026-03-02T12:00:00Z', '2026-03-03T12:00:00Z')];
+      folders.Archive = {
+        messages: [
+          b20Message('b20 two labels', 'b20-two', '2026-03-02T12:00:00Z'),
+          b20Message('b20 label', 'b20-label', '2026-04-02T12:00:00Z'),
+          b20Message('b20 no id', '', '2026-02-01T12:00:00Z', '2026-02-02T12:00:00Z'),
+        ],
+      };
+      server = hoodiecrow({ storage, plugins: L.plugins });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      mcp = await connectMcp(envFor(server.address().port));
+    });
+    after(async () => {
+      await mcp.close();
+      await new Promise((resolve) => server.close(resolve));
+    });
+    const search = async (args) => {
+      const res = await call(mcp, 'search_emails', { all_folders: true, previews: false, ...args });
+      assert.ok(!res.error, res.error);
+      return res;
+    };
+    const listed = (res) => res.messages.map((m) => [m.folder, m.subject, ...(m.duplicate_message_id ? ['duplicate'] : [])]);
+
+    it('a later copy that differs (a stranger reusing the ID of your sent message) is listed beside yours, both flagged', async () => {
+      const res = await search({ subject: 'plans' });
+      assert.deepEqual(listed(res), [['INBOX', 'b20 changed plans', 'duplicate'], [L.sent, 'b20 plans', 'duplicate']]);
+      assert.equal(res.duplicates_skipped, undefined, 'nothing is left out');
+      assert.ok(res.messages.every((m) => m.duplicate_message_id === true), JSON.stringify(res.messages));
+    });
+
+    it('identical copies in two folders: one entry, from the folder of the copy that arrived first', async () => {
+      const res = await search({ subject: 'two labels' });
+      assert.deepEqual(listed(res), [[L.archive, 'b20 two labels']], 'Archive\'s copy (3 March), not Sent\'s (4 March)');
+      assert.equal(res.duplicates_skipped, 1);
+      assert.equal(res.total_matches, 2);
+    });
+
+    it('an identical copy that arrived later in a folder earlier in folder order (INBOX) does not stand in for the first', async () => {
+      const res = await search({ subject: 'b20 label' });
+      assert.deepEqual(res.folders_searched[0], 'INBOX');
+      assert.deepEqual(listed(res), [[L.archive, 'b20 label']]);
+      assert.equal(res.duplicates_skipped, 1);
+    });
+
+    it('limit applies after the copies are merged; messages without a Message-ID are never merged', async () => {
+      const all = await search({ subject: 'b20', limit: 10 });
+      assert.deepEqual(listed(all), [
+        ['INBOX', 'b20 changed plans', 'duplicate'],
+        [L.archive, 'b20 label'],
+        [L.sent, 'b20 plans', 'duplicate'],
+        [L.archive, 'b20 two labels'],
+        [L.archive, 'b20 no id'],
+        ['INBOX', 'b20 no id'],
+      ]);
+      assert.equal(all.duplicates_skipped, 2);
+      for (const limit of [1, 2, 3]) {
+        const res = await search({ subject: 'b20', limit });
+        assert.ok(res.messages.length <= limit, `limit ${limit}: ${JSON.stringify(listed(res))}`);
+        assert.deepEqual(listed(res), listed(all).slice(0, limit), `limit ${limit}`);
+        // Only the copies of a listed message count: with limit 1, b20 label's INBOX copy is not counted
+        assert.equal(res.duplicates_skipped, limit === 1 ? undefined : 1, `limit ${limit}`);
+      }
+    });
+  });
+}
 
 describe('listing and all_folders on awkward accounts', () => {
   /** A server with `storage` (the gmail B6 mailbox by default) and `plugins`, and an MCP client on it. */
