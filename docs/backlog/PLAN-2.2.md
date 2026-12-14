@@ -20,7 +20,7 @@ order).
 | **B13** | Bulk `delete_email`: `uids` (up to 200) moves them to Trash; permanent delete stays one at a time | S | [B13](specs/B13-bulk-delete.md) | PR #19 |
 | **B14** | Forwarding: `forward_uid` on `create_draft` and `send_email`, with the original's attachments | M | [B14](specs/B14-forward.md) | PR #20 |
 | **B15** | `get_thread`: every message of a conversation, oldest first | M | [B15](specs/B15-get-thread.md) | PR #21 |
-| **B16** | `IMAP_TOOLS`: choose which tools are exposed (names or groups), to cut the tool list's tokens; it only narrows what the other settings allow | S | [B16](specs/B16-tool-list.md) | To do |
+| **B16** | `IMAP_TOOLS`: choose which tools are exposed (names or groups), to cut the tool list's tokens; it only narrows what the other settings allow | S | [B16](specs/B16-tool-list.md) | PR #22 |
 
 ## Order
 
