@@ -2296,17 +2296,50 @@ const THREAD_ID = /^<[\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x7e]{1,898}>$/;
 /** An X-GM-THRID as Gmail gives it: an unsigned 64-bit number. */
 const GMAIL_THREAD_ID = /^\d{1,20}$/;
 
-/** The message IDs in a fetched message's linking headers (THREAD_HEADERS), each one that may reach a search. */
-const linkedIds = (msg) => extractMessageIds(msg.headers ? msg.headers.toString() : '').filter((id) => THREAD_ID.test(id));
+/**
+ * The most of a message's header IDs the header path takes from a message other than the start (R2.2, SE3): its
+ * References root and its newest MAX_LINK_IDS, as RFC 5322 §3.6.4 lets References be trimmed.
+ */
+const MAX_LINK_IDS = 50;
+
+/** The text of a header block's References field (folded lines included), or ''. */
+const referencesField = (text) => text.match(/^references:(.*(?:\r?\n[ \t].*)*)/im)?.[1] ?? '';
+
+/**
+ * A fetched message's link IDs: its envelope's Message-ID and In-Reply-To and the IDs in its linking headers
+ * (THREAD_HEADERS), each one that may reach a search (THREAD_ID). With `cap` (every message but the start), at most its
+ * References root and the newest MAX_LINK_IDS of its header IDs, so a stranger's message with thousands of IDs holds a
+ * bounded number (R2.2, SE3). `cut`: the cap left some out; `dropped`: some are IDs no search can take (a quote, a
+ * backslash, a non-ASCII character, over 900 characters; R2.2, SE6). Either may leave links unfollowed.
+ */
+function linkIds(msg, { cap = false } = {}) {
+  const text = msg.headers ? msg.headers.toString() : '';
+  const all = extractMessageIds(text);
+  const env = msg.envelope || {};
+  const own = extractMessageIds([env.messageId, env.inReplyTo].filter(Boolean).join(' '));
+  const cut = cap && all.length > MAX_LINK_IDS + 1;
+  const picked = [...own, ...(cut ? [...extractMessageIds(referencesField(text)).slice(0, 1), ...all.slice(-MAX_LINK_IDS)] : all)];
+  return {
+    ids: [...new Set(picked.filter((id) => THREAD_ID.test(id)))],
+    cut,
+    dropped: own.some((id) => !THREAD_ID.test(id)) || all.some((id) => !THREAD_ID.test(id)),
+  };
+}
 
 /** A UID SEARCH for messages that are, reply to, refer to or forward any of `ids` (each already a THREAD_ID). */
 const linkQuery = (ids) => ({ or: ids.flatMap((id) => THREAD_HEADERS.map((field) => ({ header: { [field]: id } }))) });
 
-/** Fetch `uids` (THREAD_FETCH) in the open folder, SCAN_BATCH at a time, into `into` (a map of UID to message). */
+/**
+ * Fetch `uids` (THREAD_FETCH) in the open folder, SCAN_BATCH at a time, into `into` (a map of UID to message). Each
+ * row's link IDs are read (linkIds, capped) into row.links and its linking headers dropped, so what is kept of a
+ * message is bounded however long its headers were (R2.2, SE3); at most one batch's headers are held at a time.
+ */
 async function fetchThreadRows(client, uids, into) {
   const rows = [];
   for (let i = 0; i < uids.length; i += SCAN_BATCH) {
     for (const row of await client.fetchAll(packMessageRange(uids.slice(i, i + SCAN_BATCH)), THREAD_FETCH, { uid: true })) {
+      row.links = linkIds(row, { cap: true });
+      delete row.headers;
       into.set(row.uid, row);
       rows.push(row);
     }
@@ -2344,14 +2377,16 @@ const messageIdOf = (msg) => (msg.envelope?.messageId ? String(msg.envelope.mess
 
 /**
  * The start message's IDs to search for, at most MAX_THREAD_IDS: its own Message-ID, its In-Reply-To and the thread's
- * root (the first ID in its References) first, then the rest of its linking headers in order. `dropped` says whether
- * some were left out.
+ * root (the first ID in its References) first, then the rest of its linking headers in order (not capped by
+ * MAX_LINK_IDS: it is the one message asked about). `dropped` says whether some were left out: past MAX_THREAD_IDS, or
+ * IDs no search can take (R2.2, SE6).
  */
 function startIds(start) {
-  const refs = start.headers ? String(start.headers.toString().match(/^references:(.*(?:\r?\n[ \t].*)*)/im)?.[1] ?? '') : '';
+  const refs = start.headers ? referencesField(start.headers.toString()) : '';
   const own = [messageIdOf(start), String(start.envelope?.inReplyTo ?? '').trim(), extractMessageIds(refs)[0] ?? ''];
-  const ids = [...new Set([...own, ...linkedIds(start)].filter((id) => THREAD_ID.test(id)))];
-  return { ids: ids.slice(0, MAX_THREAD_IDS), dropped: ids.length > MAX_THREAD_IDS };
+  const links = linkIds(start);
+  const ids = [...new Set([...own, ...links.ids].filter((id) => THREAD_ID.test(id)))];
+  return { ids: ids.slice(0, MAX_THREAD_IDS), dropped: ids.length > MAX_THREAD_IDS || links.dropped };
 }
 
 /**
@@ -2400,6 +2435,8 @@ async function threadByHeaders(client, folders, start, found, failed, searched) 
       }
       e.kept = true;
       keptCount++;
+      // A kept message whose IDs were capped or couldn't all be searched may link to messages not found (SE3, SE6)
+      if (e.partial) incomplete = true;
       found.get(e.folder).set(e.row.uid, e.row);
       for (const id of e.ids) {
         if (keptIds.has(id)) continue;
@@ -2414,9 +2451,10 @@ async function threadByHeaders(client, folders, start, found, failed, searched) 
     }
   };
   /** Pool a candidate (once), kept at once when it carries a kept ID; its entry. */
-  const add = (folder, row, ids = linkedIds(row)) => {
+  const add = (folder, row) => {
     if (pool.get(folder).has(row.uid)) return pool.get(folder).get(row.uid);
-    const entry = { folder, row, ids, kept: false };
+    const { ids, cut, dropped } = row.links ?? linkIds(row, { cap: true });
+    const entry = { folder, row, ids, kept: false, partial: cut || dropped };
     pool.get(folder).set(row.uid, entry);
     if (ids.some((id) => keptIds.has(id))) {
       keep(entry);
@@ -2433,7 +2471,14 @@ async function threadByHeaders(client, folders, start, found, failed, searched) 
   found.get(folders[0]).delete(start.uid);
   keep(startEntry);
   if (!keptIds.size) return incomplete; // Nothing can link to a message with no IDs.
-  const usable = (folder) => !failed.some((f) => f.folder === folder);
+  // The folders this path couldn't search: its own list, so a folder the Gmail path failed in (All Mail, when its
+  // X-GM-THRID search was refused) is still searched by ID here (R2.2, CO2). Every failure also goes to `failed`.
+  const failedHere = new Set();
+  const failure = (folder, err) => {
+    failedHere.add(folder);
+    failed.push({ folder, error: err?.message || String(err) });
+  };
+  const usable = (folder) => !failedHere.has(folder);
 
   // Same-subject candidates, once per folder.
   const subject = normalizeSubject(start.envelope?.subject);
@@ -2444,7 +2489,7 @@ async function threadByHeaders(client, folders, start, found, failed, searched) 
         await client.mailboxOpen(folder, { readOnly: true });
       } catch (err) {
         if (!client.usable) throw err;
-        failed.push({ folder, error: err?.message || String(err) });
+        failure(folder, err);
         continue;
       }
       try {
@@ -2498,18 +2543,21 @@ async function threadByHeaders(client, folders, start, found, failed, searched) 
         for (const row of await fetchThreadRows(client, fresh, new Map())) keep(add(folder, row));
       } catch (err) {
         if (!client.usable) throw err;
-        failed.push({ folder, error: err?.message || String(err) });
+        failure(folder, err);
       }
     }
   }
   return incomplete;
 }
 
+/** The first message ID in a header's text that is one <id> of printable ASCII, at most 900 characters, or undefined. */
+const firstId = (value) => extractMessageIds(value).find((id) => FORWARDED_ID.test(id));
+
 /**
  * get_thread: the conversation `uid` in `folder` is in (D22). On Gmail (X-GM-EXT-1 and a \All folder) its X-GM-THRID
  * searched in All Mail (the start message added from its own folder when All Mail doesn't hold it); otherwise, or when
- * that finds nothing, threadByHeaders. A message in two folders (same Message-ID) is listed once, from the start
- * folder first; oldest first by INTERNALDATE (then folder, then UID), and with more than MAX_THREAD the newest
+ * that finds nothing, threadByHeaders. A message in two folders (same Message-ID) is listed once, the copy that arrived
+ * first (SE1); oldest first by INTERNALDATE (then folder, then UID), and with more than MAX_THREAD the newest
  * MAX_THREAD with truncated: true. Every folder is opened read-only and previews
  * use BODY.PEEK, so nothing is marked read.
  */
@@ -2550,17 +2598,31 @@ async function readThread(client, config, folder, uid, { previews }) {
     found.get(folder).set(start.uid, start);
     incomplete = await threadByHeaders(client, folders, start, found, failed, searched);
   }
+  // One entry per Message-ID (R2.2, SE1): the copy that arrived first (then folder order, then UID). A stranger who
+  // reuses an ID learns it only once the real message exists, so a later copy (in INBOX, say) never stands in for the
+  // owner's in Sent. Copies that differ in From, Subject or Date are flagged duplicate_message_id, and the start message,
+  // when it is such a later copy, is listed as well: it is the one asked about.
+  const all = [];
+  for (const [order, [f, msgs]] of [...found].entries()) for (const msg of msgs.values()) all.push({ folder: f, order, msg });
+  all.sort((a, b) => arrival(a.msg) - arrival(b.msg) || a.order - b.order || a.msg.uid - b.msg.uid);
+  const shape = (m) => JSON.stringify([formatAddresses(m.envelope?.from) ?? '', m.envelope?.subject ?? '', isoDate(m.envelope?.date) ?? '']);
+  const groups = new Map();
   const candidates = [];
-  const seenIds = new Set();
-  for (const [order, [f, msgs]] of [...found].entries()) {
-    for (const msg of [...msgs.values()].sort((a, b) => a.uid - b.uid)) {
-      const id = messageIdOf(msg);
-      if (id && seenIds.has(id)) continue;
-      if (id) seenIds.add(id);
-      candidates.push({ folder: f, order, msg });
+  for (const c of all) {
+    const id = messageIdOf(c.msg);
+    const group = id ? groups.get(id) : undefined;
+    if (!group) {
+      if (id) groups.set(id, { shape: shape(c.msg), listed: [c] });
+      candidates.push(c);
+    } else if (shape(c.msg) !== group.shape) {
+      for (const listed of group.listed) listed.duplicate = true;
+      c.duplicate = true;
+      if (c.folder === folder && c.msg.uid === uid) {
+        group.listed.push(c);
+        candidates.push(c);
+      }
     }
   }
-  candidates.sort((a, b) => arrival(a.msg) - arrival(b.msg) || a.order - b.order || a.msg.uid - b.msg.uid);
   const total = candidates.length;
   const chosen = candidates.slice(-MAX_THREAD);
   const shown = new Map();
@@ -2581,8 +2643,10 @@ async function readThread(client, config, folder, uid, { previews }) {
     ...(incomplete ? { links_not_followed: true } : {}),
     messages: chosen.map((c) => ({
       ...summarize(c.msg, { folder: c.folder, preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? '') : undefined }),
-      message_id: c.msg.envelope?.messageId || undefined,
-      in_reply_to: c.msg.envelope?.inReplyTo || undefined,
+      // The first ID each header holds, at most 900 characters, not the header as the sender wrote it (R2.2, SE7)
+      message_id: firstId(c.msg.envelope?.messageId),
+      in_reply_to: firstId(c.msg.envelope?.inReplyTo),
+      ...(c.duplicate ? { duplicate_message_id: true } : {}),
     })),
   };
 }
@@ -3923,7 +3987,8 @@ export function toolDefinitions(config) {
         `The conversation an email is in, in one call: its messages oldest first by received date, at most ${MAX_THREAD} ` +
         `(with more, the ${MAX_THREAD} newest, truncated: true; total counts them all). On Gmail (method ` +
         '"gmail_thread_id") the thread is found by its thread ID in All Mail, and each message has its All Mail uid and ' +
-        'folder (a message All Mail leaves out, in Spam or Trash, is listed from its own folder). Elsewhere, or when ' +
+        'folder (the start message, when All Mail leaves it out (Spam, Trash), is listed from its own folder; other ' +
+        'messages there are not). Elsewhere, or when ' +
         'All Mail is missing, can\'t be searched or finds nothing (method "headers"), only the message\'s folder, Sent ' +
         'and INBOX are searched: for the same subject (Re:, Fwd: and the like ignored) and by Message-ID, ' +
         'In-Reply-To, References and X-Forwarded-Message-Id (forwards), following every link found, so a long ' +
@@ -3932,11 +3997,15 @@ export function toolDefinitions(config) {
         `means a bound left some out and messages may be missing: by thread ID, a thread of more than ${MAX_THREAD_SCAN} ` +
         `messages (the newest ${MAX_THREAD_SCAN} are read); by headers, ${MAX_THREAD_IDS} IDs, ${MAX_THREAD_SCAN} ` +
         `messages kept or read by ID, ${MAX_SUBJECT_SCAN} same-subject messages or ${MAX_THREAD_SEARCHES} searches ` +
-        'per folder. ' +
+        `per folder, or IDs not followed: a found message's References past its first and newest ${MAX_LINK_IDS}, and ` +
+        'IDs no search can take (quotes, backslashes, non-ASCII, over 900 characters). ' +
         'Mail in other folders is not found. A message in two folders is listed once (matched by Message-ID, so one ' +
-        'without a Message-ID may be listed twice). folders_searched lists the folders searched, folders_failed any ' +
+        'without a Message-ID may be listed twice), from the copy that arrived first, so a later message reusing an ' +
+        'ID never replaces it; duplicate_message_id: true marks copies of one Message-ID whose From, Subject or Date ' +
+        'differ (the start message is then listed too): one of them may be a stranger\'s, so read both before relying ' +
+        'on either. folders_searched lists the folders searched, folders_failed any ' +
         'where a search failed. Each message is as list_emails shows it, with its folder, message_id and ' +
-        'in_reply_to; read one in full with get_email. Does not mark anything read.' +
+        'in_reply_to (the first ID of each); read one in full with get_email. Does not mark anything read.' +
         LISTED +
         UNTRUSTED,
       inputSchema: {
