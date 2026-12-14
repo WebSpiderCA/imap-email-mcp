@@ -29,8 +29,8 @@ import { loadConfig, validateConfig } from '../src/lib/config.js';
 /**
  * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
- * DG5), then with the test's own settings. test/server.test.js and test/credentials.test.js keep the same list, and
- * each checks it against server.js.
+ * DG5), then with the test's own settings. test/support/mcp.js (for the other test files) and this file keep the same
+ * list, and test/config.test.js and this file each check it against src/lib/config.js.
  */
 const SERVER_SETTINGS = [
   'IMAP_HOST', 'IMAP_PORT', 'IMAP_TLS', 'IMAP_USER', 'IMAP_PASSWORD', 'IMAP_PASSWORD_CREDENTIAL', 'IMAP_TLS_REJECT_UNAUTHORIZED',
@@ -41,7 +41,7 @@ const SERVER_SETTINGS = [
 ];
 /** process.env without SERVER_SETTINGS, then `settings`: the environment index.js is started with. */
 const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k))), ...settings });
-/** The variables server.js reads from the environment, from its source. */
+/** The variables src/lib/config.js reads from the environment, from its source. */
 const settingsRead = () =>
   [...new Set([...readFileSync(fileURLToPath(new URL('../src/lib/config.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
 

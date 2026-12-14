@@ -7,7 +7,7 @@ import { ImapFlow } from 'imapflow';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect as connectNet, createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ import { toolDefinitions } from '../src/lib/server.js';
 import { call, connectMcp, envFor, indexEnv, SERVER_SETTINGS, showArg } from './support/mcp.js';
 import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } from './support/mocks.js';
 
-/** The variables server.js reads from the environment, from its source. */
+/** The variables src/lib/config.js reads from the environment, from its source. */
 const settingsRead = () =>
   [...new Set([...readFileSync(fileURLToPath(new URL('../src/lib/config.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
 
@@ -423,7 +423,9 @@ describe('configuration', () => {
       // 2.1.1 (CR7): a relative path is refused, never resolved against the client's working directory.
       assert.equal(load({ ...base, SIGNATURE_FILE: ' sig.txt ' }).signatureFile, 'sig.txt', 'kept as written (trimmed)');
       assert.deepEqual(check(' sig.txt '), ['SIGNATURE_FILE "sig.txt" must be an absolute path']);
-      assert.deepEqual(check(join('.', 'test', 'server.test.js')), [`SIGNATURE_FILE "${join('.', 'test', 'server.test.js')}" must be an absolute path`], 'an existing file too');
+      const existing = join('.', 'test', 'config.test.js');
+      assert.ok(existsSync(join(fileURLToPath(new URL('..', import.meta.url)), existing)), 'the relative path names a file that exists');
+      assert.deepEqual(check(existing), [`SIGNATURE_FILE "${existing}" must be an absolute path`], 'an existing file too');
       assert.deepEqual(check(file('ok.txt', 'Me\n')), []);
       assert.deepEqual(check(file('max.txt', 'x'.repeat(10240))), [], 'exactly 10 KB is allowed');
       assert.deepEqual(check(file('empty.txt', '')), [], 'an empty file is allowed (no signature)');

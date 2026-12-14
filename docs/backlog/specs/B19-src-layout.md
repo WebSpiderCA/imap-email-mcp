@@ -193,3 +193,20 @@ README (config examples, the Development section's file names, any link to `serv
 
 (The review stage fills this in.) For omp: review the seams (module boundaries, imports, exports, cycles, the test
 split, package.json and docs), not each moved function: the proof script shows they're unchanged. Run it yourself.
+
+### B19 review (PR #28), step 1
+
+omp (DeepSeek V4.1 Flash) on 558d7bd, 2026-12-14 01:50:41–02:01:23 (10 min 42 s), 118,482 input, 83,316 output and
+8,261,248 cache-read tokens, $0.0604. Verdict: approve; one minor test finding, three nits. omp ran the gate and the
+proof (PROOF CLEAN), compared `toolDefinitions` for 11 configurations and every test, hook and helper body of B18's
+`test/server.test.js` against the split files (all identical apart from import paths and `settingsRead`'s path).
+
+| Finding | Outcome |
+|---|---|
+| 1. `test/config.test.js:426`: the "an existing file too" `SIGNATURE_FILE` case names `test/server.test.js`, which this PR deletes, so it no longer tests an existing relative file | Fixed: it names `test/config.test.js`, and a new assertion checks that the path exists (from the repository root), so it fails if the file goes again (it fails with `test/server.test.js`). The test's name is unchanged |
+| 2. Comments naming the old layout: `test/support/mcp.js:62` (quotedKey), `mcp.js:81-82` and `test/credentials.test.js:32-33` (which files keep SERVER_SETTINGS), `test/config.test.js:22` and `test/credentials.test.js:44` (settingsRead), `test/attachments.test.js:526` (node:fs bindings), `test/support/nodelay.js:5` | Fixed: they name `src/lib/tools/common.js`, `src/lib/config.js`, `src/lib/attachments.js`, and "the code in src/" |
+| 3. The PR description says `npm test` runs eight files in parallel; it runs nine (with `test/credentials.test.js`) | Fixed in the PR description (and the handoff) |
+| 4. `test/send.test.js:3`'s header says two IMAP layouts are covered; the file uses only gmail | Fixed: the header says gmail only, as B18's send tests were (no coverage lost) |
+
+omp's notes (handlers' key order, one process per test file, `HOW_TO_CREATE` and the ps1 usage line still naming the
+scripts without `scripts/`) restate decisions recorded in Step 0 and the PR: by design, nothing changed.

@@ -59,7 +59,7 @@ export function showArg(v) {
 
 /**
  * A description quotes a flagged result as `<field> of "<key>"`, where the key is the value up to its parenthetical
- * advice, " (…)" (server.js's quotedKey). Pins that the tool's description quotes exactly one key for the field, and
+ * advice, " (…)" (src/lib/tools/common.js's quotedKey). Pins that the tool's description quotes exactly one key for the field, and
  * that the key is the start of the value. Only for the 'flagged-deleted' entry of SOURCE_MESSAGES/OLD_DRAFT_MESSAGES:
  * the 'removed' and 'not-flagged' values are quoted by no description, and delete_email's permanent branch messages
  * are in no map.
@@ -78,8 +78,8 @@ export async function assertQuotesValue(mcp, tool, field, value) {
 /**
  * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
- * DG5), then with the test's own settings. test/server.test.js and test/credentials.test.js keep the same list, and
- * each checks it against server.js.
+ * DG5), then with the test's own settings. This module (for the other test files) and test/credentials.test.js keep
+ * the same list, and test/config.test.js and test/credentials.test.js each check it against src/lib/config.js.
  */
 export const SERVER_SETTINGS = [
   'IMAP_HOST', 'IMAP_PORT', 'IMAP_TLS', 'IMAP_USER', 'IMAP_PASSWORD', 'IMAP_PASSWORD_CREDENTIAL', 'IMAP_TLS_REJECT_UNAUTHORIZED',

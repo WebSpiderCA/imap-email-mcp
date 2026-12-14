@@ -1,8 +1,7 @@
 // The send group: send_email and send_draft, the Sent copy, and an SMTP failure after the message was handed over.
 // End-to-end: the MCP server runs in-process against a mock IMAP server (hoodiecrow-imap)
-// and a capturing SMTP server (smtp-server). Two IMAP layouts are covered:
-//   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE
-//   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
+// and a capturing SMTP server (smtp-server), in the gmail layout ("/" separator, [Gmail]/... special-use folders,
+// UIDPLUS and MOVE) only, as B18's send tests were.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

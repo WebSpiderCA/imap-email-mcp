@@ -2,7 +2,7 @@
 // (imapflow, nodemailer) and server side (hoodiecrow-imap, smtp-server, the tests' own mocks), so a small write on
 // loopback is not held back for Linux's delayed ACK. `npm test` loads it with `node --import`; `node --test` passes
 // that on to each test file's process. The tests run the MCP server in this process (InMemoryTransport), so its
-// imapflow and nodemailer sockets are covered; server.js and index.js are not changed (D40).
+// imapflow and nodemailer sockets are covered; the code in src/ is not changed (D40).
 import diagnosticsChannel from 'node:diagnostics_channel';
 import net from 'node:net';
 
