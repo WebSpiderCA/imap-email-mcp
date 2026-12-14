@@ -379,7 +379,8 @@ one more UID-only `SEARCH` per folder (no message is fetched). Without a list th
 
 **With `new_only`,** a mark moves to the highest UID *listed*: a hidden message below it is passed over (you asked
 for it to be hidden), and one above it stays new, so the next check counts it in `ignored_hidden` again until newer
-mail is listed and marked.
+mail is listed and marked. A first check counts the whole folder's hidden mail, as its `total_matches` counts all
+the folder's mail shown, not only the newest `limit` listed.
 
 ### Compact lists
 

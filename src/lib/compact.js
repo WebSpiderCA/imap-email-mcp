@@ -29,9 +29,12 @@ const oneField = (value) =>
     .replace(/ {2,}/g, ' ')
     .trim();
 
-/** The listed date (ISO, UTC) as YYYY-MM-DD HH:MM; a Date header that isn't a date stays its own text, as one field. */
+/**
+ * The listed date (ISO, UTC) as YYYY-MM-DD HH:MM; a Date header that isn't a date stays its own text, as one field.
+ * Only the whole form isoDate gives a real date is cut, so a header that merely starts like one is kept as written.
+ */
 function compactDate(iso) {
-  if (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso)) return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
+  if (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(iso)) return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
   return oneField(iso);
 }
 

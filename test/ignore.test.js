@@ -346,6 +346,42 @@ describe('the ignore list across accounts and with new_only (B24)', () => {
       rmSync(base, { recursive: true, force: true });
     }
   });
+
+  it('include_ignored keeps hide_automated; new_only in compact form marks what it listed; a first check counts the folder', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'imap-mcp-b24-'));
+    const imap = await startServer(storage());
+    const port = imap.address().port;
+    const mcp = await connectMcp(envFor(port, { IMAP_STATE_DIR: join(base, 'state'), IGNORE_SENDERS: IGNORE }));
+    const append = (from, subject) => appendRaw(port, 'INBOX', `From: ${from}\r\nSubject: ${subject}\r\nMessage-ID: <${randomUUID()}@example.com>\r\n\r\nnew`, []);
+    const lineUids = (res) => res.lines.map((line) => line.split('\t')[0]);
+    try {
+      const both = await call(mcp, 'list_emails', { limit: 50, include_ignored: true, hide_automated: true });
+      assert.deepEqual(uids(both), [16, 14, 13, 12, 11, 4, 3, 2, 1], 'the ignored senders are back, the automated mail is not');
+      assert.equal(both.automated_hidden, 7);
+      assert.equal('ignored_hidden' in both, false);
+
+      const first = await call(mcp, 'list_emails', { new_only: true, mark_checked: true, format: 'compact', limit: 3 });
+      assert.equal(first.first_check, true);
+      assert.equal(first.messages, undefined);
+      assert.equal(first.format, 'compact');
+      assert.deepEqual(lineUids(first), ['16', '14', '12']);
+      assert.equal(first.total_matches, 12, 'a first check counts the folder\'s mail shown');
+      assert.equal(first.ignored_hidden, 4, 'and the folder\'s mail hidden, not only among the newest listed');
+      assert.equal(first.marked_checked_uid, 16);
+
+      await append('noreply@shop.example', 'ignored'); // 17
+      await append('friend@example.com', 'shown'); // 18
+      const next = await call(mcp, 'list_emails', { new_only: true, mark_checked: true, format: 'compact' });
+      assert.deepEqual(lineUids(next), ['18']);
+      assert.equal(next.ignored_hidden, 1);
+      assert.equal(next.marked_checked_uid, 18, 'the mark moves to the highest UID listed in compact form too');
+      assert.deepEqual((await call(mcp, 'list_emails', { new_only: true, format: 'compact' })).lines, []);
+    } finally {
+      await mcp.close();
+      await close(imap);
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
 });
 
 /** The compact fixture, by UID: two senders and an attachment; an unparsable date and a long preview; a Message-ID Archive shares. */
@@ -367,7 +403,7 @@ function compactStorage() {
           internaldate: at(1),
         },
         {
-          raw: `From: ${evil} <plain@example.com>\r\nSubject: Plain\r\nMessage-ID: <c2@example.com>\r\nDate: soon\r\n\r\n${'word '.repeat(40)}`,
+          raw: `From: ${evil} <plain@example.com>\r\nSubject: Plain\r\nMessage-ID: <c2@example.com>\r\nDate: 2026-13-45T99:99 soon\r\n\r\n${'word '.repeat(40)}`,
           flags: ['\\Flagged', '\\Draft'],
           internaldate: at(2),
         },
@@ -405,7 +441,7 @@ describe('the compact format (B24)', () => {
     assert.deepEqual(res.columns, ['uid', 'date', 'from', 'subject', 'flags', 'preview']);
     const [third, second, first] = fields(res);
     assert.deepEqual(first, ['1', '2026-12-14 08:30', 'Ann <ann@example.com> +1', 'Line one Line two three four', 'S A @', 'Hello there world']);
-    assert.deepEqual(second.slice(0, 5), ['2', 'soon', '"Evil Name X" <plain@example.com>', 'Plain', 'F D']);
+    assert.deepEqual(second.slice(0, 5), ['2', '2026-13-45T99:99 soon', '"Evil Name X" <plain@example.com>', 'Plain', 'F D'], 'a Date header that only starts like a date is kept whole');
     assert.equal(third[1], '2026-12-01 08:03');
     assert.equal(third[4], '', 'no flags');
   });
@@ -447,6 +483,9 @@ describe('the compact format (B24)', () => {
     const plain = await call(mcp, 'search_emails', { subject: 'Plain', format: 'compact' });
     assert.deepEqual(plain.columns, ['uid', 'date', 'from', 'subject', 'flags', 'preview'], 'no dup column without a duplicate');
     assert.equal(plain.folder, 'INBOX');
+    const short = await call(mcp, 'search_emails', { all_folders: true, format: 'compact', previews: false });
+    assert.deepEqual(short.columns, ['uid', 'folder', 'date', 'from', 'subject', 'flags', 'dup'], 'dup last without previews');
+    assert.deepEqual(fields(short).map((f) => [f.length, f[6]]), [[7, 'yes'], [7, 'yes'], [7, ''], [7, '']]);
   });
 
   it('an empty list has its columns and no lines', async () => {

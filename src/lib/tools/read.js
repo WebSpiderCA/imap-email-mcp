@@ -73,7 +73,7 @@ const HIDING_HINT =
   'before limit: the result then has ignored_hidden, how many matches it hid; include_ignored: true shows them. ' +
   'hide_automated: true (or the account\'s HIDE_AUTOMATED) also leaves out mail with an Auto-Submitted, ' +
   'List-Unsubscribe or List-Id header or Precedence bulk, list or junk, counted in automated_hidden (a message both ' +
-  'hide counts in both); false shows it. format: "compact" replaces messages with columns (their names) and lines, ' +
+  'rules hide counts in both); false shows it. format: "compact" replaces messages with columns (their names) and lines, ' +
   'one tab-separated line per message: uid, folder (all_folders only), date (YYYY-MM-DD HH:MM, UTC), from (the first ' +
   'address, +n for more), subject, flags (S seen, F flagged, A answered, D draft, @ attachments), dup ("yes" for ' +
   `duplicate_message_id, only when some message has it) and preview (up to ${COMPACT_PREVIEW_CHARS} characters, ` +

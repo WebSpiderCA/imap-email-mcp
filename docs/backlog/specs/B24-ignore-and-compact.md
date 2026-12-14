@@ -185,4 +185,17 @@ The original checklist:
 
 ## Review
 
-(The review stage fills this in.)
+### B24 review (PR #33), step 2
+
+omp's review of f559975: 2026-12-14 08:17:33 to 08:26:27 (9 min), 85,064 input, 64,942 output (55,553 reasoning)
+and 6,417,024 cache-read tokens, $0.0463. Verdict: no blocking issues.
+
+| Finding | Outcome |
+|---|---|
+| F1 (Low): `compactDate` tests only an ISO prefix, so an unparsable Date header that starts like one (`2026-13-45T99:99 soon`) is cut to 16 characters, against "kept as written" | Fixed: only the whole form `isoDate` gives a real date (`YYYY-MM-DDTHH:MM:SS.sssZ`) is reformatted; anything else is the header's text as one field. Test: the compact fixture's unparsable Date is now ISO-like and its line keeps it whole (fails on f559975's `compact.js`) |
+| F2 (Nit): tool description "a message both hide counts in both" | Fixed ("both rules hide") |
+| F3 (Nit): `.env.example` says each result counts ignored_hidden, though `include_ignored: true` has no count | Fixed ("Unless a call sets include_ignored: true …") |
+| F4 (coverage): `format: "compact"` with `new_only`/`mark_checked`; `include_ignored` with `hide_automated`; `dup` with `previews: false` | Added: one test for the first two (compact lines, the mark at the highest listed UID, then nothing new), and the `dup`-last column order without previews in the all-folders test |
+| F5 (observation): a `new_only` first check counts the folder's hidden mail, not only among the newest `limit` | By design (as `total_matches` on a first check); now said in the README's "With `new_only`" paragraph and pinned by F4's test (4 hidden while 3 are listed) |
+
+Against f559975's `compact.js`, the F1 test fails; the F4/F5 tests are coverage of code that was already right.
