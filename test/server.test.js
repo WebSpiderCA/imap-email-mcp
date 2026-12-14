@@ -5876,6 +5876,13 @@ const FWD_MESSAGES = [
   { raw: 'From: a@example.com\r\nSubject: FW: shouting\r\nMessage-ID: <two@example.com> <ids@example.com>\r\n\r\nx\r\n' },
   // UID 5: a short text and a 3 MiB attachment, for the cap
   co6Message('big one', ['Content-Type: text/plain\r\n\r\nsee big.bin\r\n', CO6_ATTACHMENT]),
+  // UID 6 (review): no From, To or Cc; a Date that doesn't parse; a text over 50,000 characters; a part without a
+  // filename; a forwarded .eml
+  fwdMessage('Subject: odd one\r\nDate: sometime last week\r\nMessage-ID: <odd@example.com>\r\n', 'mixed', [
+    `Content-Type: text/plain\r\n\r\n${'a'.repeat(30000)}\r\n${'b'.repeat(30000)}\r\n`,
+    `Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n${FWD_PDF.subarray(0, 40).toString('base64')}\r\n`,
+    'Content-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\nFrom: Inner <inner@example.com>\r\nSubject: inner\r\n\r\ninner body\r\n',
+  ]),
 ];
 const FWD_BLOCK = [
   '---------- Forwarded message ----------',
@@ -6090,6 +6097,57 @@ for (const layout of Object.keys(LAYOUTS)) {
       const d = await draft('fwd edited');
       assert.equal(d.parsed.headers.get('x-forwarded-message-id'), '<files@example.com>');
       assert.deepEqual((await attachmentsOf(d.raw)).map((a) => a.content), [FWD_PDF, FWD_NOTES]);
+      assert.match(d.parsed.text, /^v2\n/, 'a new body replaces the whole body');
+      assert.ok(!d.parsed.text.includes('Forwarded message'), 'the forwarded block too, as for any draft');
+    });
+
+    it('a blank subject is not given: the forward gets Fwd: and the original\'s subject', async () => {
+      assert.equal((await fwd({ forward_uid: 4, subject: '' })).subject, 'FW: shouting');
+      const res = await fwd({ forward_uid: 3, subject: ' \n ', include_attachments: false });
+      assert.equal(res.subject, 'Fwd: already forwarded', JSON.stringify(res));
+    });
+
+    it('an original without From, To or Cc, a Date that doesn\'t parse, a long text, an unnamed part and a forwarded .eml', async () => {
+      const res = await fwd({ forward_uid: 6, signature: false });
+      assert.equal(res.created, true, JSON.stringify(res));
+      assert.equal(res.subject, 'Fwd: odd one');
+      assert.deepEqual(res.forwarded_attachments.map((a) => a.filename), ['attachment-0', 'attachment-1.eml']);
+      const d = await draft('Fwd: odd one');
+      assert.deepEqual(lines(d), [
+        '---------- Forwarded message ----------',
+        'Date: sometime last week',
+        'Subject: odd one',
+        '',
+        'a'.repeat(30000),
+        'b'.repeat(19999),
+        '[forwarded text truncated]',
+      ]);
+      const [unnamed, eml] = await attachmentsOf(d.raw);
+      assert.deepEqual(unnamed, { filename: 'attachment-0', contentType: 'application/octet-stream', content: FWD_PDF.subarray(0, 40) });
+      assert.equal(eml.filename, 'attachment-1.eml');
+      assert.equal(eml.contentType, 'message/rfc822');
+      assert.equal(eml.content.toString(), 'From: Inner <inner@example.com>\r\nSubject: inner\r\n\r\ninner body');
+      assert.match(d.raw, /Content-Type: message\/rfc822[\s\S]*?Content-Transfer-Encoding: 7bit/i, 'a message/* part is not base64 (RFC 2046)');
+    });
+
+    it('a forward with cc and bcc; send_email with include_attachments: false sends none of the original\'s', async () => {
+      const before = smtp.received.length;
+      const res = await call(mcp, 'send_email', {
+        to: 'r@example.com', cc: 'c@example.com', bcc: 'b@example.com', forward_uid: 1, subject: 'fwd sent bare', include_attachments: false, signature: false,
+      });
+      assert.equal(res.sent, true, JSON.stringify(res));
+      assert.equal(res.forwarded_attachments, undefined);
+      assert.equal(smtp.received.length, before + 1);
+      const sent = smtp.received.at(-1);
+      assert.deepEqual(sent.envelope.rcptTo.map((r) => r.address).sort(), ['b@example.com', 'c@example.com', 'r@example.com']);
+      const wire = await simpleParser(sent.raw);
+      assert.equal(wire.cc.text, 'c@example.com');
+      assert.equal(wire.headers.get('bcc'), undefined, 'no Bcc header on the wire');
+      assert.deepEqual(wire.attachments, []);
+      assert.deepEqual(wire.text.replace(/\n+$/, '').split('\n'), FWD_BLOCK);
+      assert.equal(wire.headers.get('x-forwarded-message-id'), '<files@example.com>');
+      const copy = (await inspect(port, L.sent)).find((m) => m.parsed.subject === 'fwd sent bare');
+      assert.deepEqual(copy.parsed.attachments, []);
     });
   });
 }

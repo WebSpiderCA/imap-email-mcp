@@ -86,3 +86,17 @@ Checked on `b13-bulk-delete` (6ac3166). No question for the owner; these settle 
 README tools table (`create_draft`, `send_email`), Usage Examples (one forward).
 
 ## Review
+
+### B14 review (PR #20), step 1
+
+omp (D23) reviewed 9efe12d: 2026-12-13 18:29:27 to 18:37:03 (7 min 36 s), 42 turns, 78,286 input + 65,821 output
+tokens (3,245,056 cache reads), $0.0366. Verdict: no blocking issues; 2 low, 4 info.
+
+| Finding | Outcome |
+|---|---|
+| 1 (low) A blank `subject` gave a forward an empty Subject instead of `Fwd: <original>` | Fixed: a blank subject is not given for a forward (`mailFromArgs`); test "a blank subject is not given" (fails on 9efe12d). A reply's blank subject (`Re: `) is pre-existing and unchanged |
+| 2 (low) Test gaps: unnamed part, `message/rfc822`, the 50,000-character cut, an unparsable Date and no From/To/Cc, user cc/bcc, `send_email` with `include_attachments: false` | Fixed: two tests (an original without From/To/Cc, with an unparsable Date, a 60,000-character text, an unnamed part and a forwarded .eml, which is 7bit; `send_email` with cc, bcc and `include_attachments: false`). Coverage of existing behaviour, so they pass on 9efe12d too |
+| 3 (info) Docs don't say `X-Forwarded-Message-Id` needs exactly one Message-ID | Fixed: README and the `forward_uid` description say "when it is exactly one ID" |
+| 4 (info) The cap's wording names only the outbox files | Fixed: README and `include_attachments` say "the original's attachments and the files from outbox/" |
+| 5 (info) Forwarded filenames lose only control characters | By design (Step 0): the name is the sender's, encoded by MailComposer, never a path; `safeFileName` applies only to a name saved to disk |
+| 6 (info) `update_draft` with a new body drops the forwarded block | By design ("as for any draft"); now in the README, and the update_draft test checks it |

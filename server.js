@@ -2945,7 +2945,8 @@ function mailFromArgs(config, args, reply, { replyAll }, fwd) {
   }
   let subject = oneLine(textArg(args, 'subject'));
   if (reply) subject = reSubject(subject ?? reply.subject);
-  if (fwd) subject = subject ?? oneLine(fwdSubject(fwd.subject));
+  // A blank subject is not given for a forward: it gets "Fwd: <original subject>" (B14 review).
+  if (fwd && (subject === undefined || subject.trim() === '')) subject = oneLine(fwdSubject(fwd.subject));
   if (subject === undefined) throw new InputError('subject is required');
   // Body, then the signature, then (for a reply) the quote or (for a forward) the forwarded block.
   const signature = signatureOption(args) ? composeSignature(config) : null;
@@ -3284,7 +3285,8 @@ const forwardProps = {
     'UID of a message to forward. The body is your text (and signature), then a "---------- Forwarded message ----------" ' +
       "block with the original's From, Date, Subject, To and Cc and its plain text, unquoted (at most " +
       `${MAX_QUOTE_CHARS.toLocaleString('en-US')} characters); with html, or when the original has HTML, also as escaped ` +
-      "HTML: the original's HTML is never copied. The subject defaults to \"Fwd: <original subject>\". to is required " +
+      "HTML: the original's HTML is never copied. The subject defaults to \"Fwd: <original subject>\" (also for a blank " +
+      "subject). The original's Message-ID, when it is exactly one ID, goes in X-Forwarded-Message-Id. to is required " +
       '(a forward is never addressed from the original); not with reply_to_uid, reply_all or quote_original. The ' +
       "original's attachments come along (see include_attachments). An original over " +
       `${MAX_READ_MIB} is refused. The original is not marked read.`
@@ -3294,7 +3296,8 @@ const forwardProps = {
     type: 'boolean',
     description:
       "Only with forward_uid: attach the original's attachments (not its embedded images), default true; the result's " +
-      `forwarded_attachments lists them (filename, size). With any files from attachments the message is at most ` +
+      "forwarded_attachments lists them (filename, size). With the original's attachments and any files from " +
+      'attachments the message is at most ' +
       `${MAX_SEND_BYTES} bytes (${MAX_SEND_MIB}) once encoded; over that the call fails, and false forwards without them.`,
   },
 };
