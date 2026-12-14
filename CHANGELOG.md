@@ -4,6 +4,13 @@ What changed in each release of this fork, newest first. Each version is tagged 
 Links point into the [README](README.md). Up to 2.1.1 these notes were the README's "What changed" sections; each
 tag up to `v2.1.1` still has them there.
 
+## Unreleased
+
+- Dependencies updated within their major versions: imapflow 2.12.4 (three regular expressions with a
+  quadratic worst case replaced by linear scans: a part's Content-Transfer-Encoding, the AUTH=LOGIN prompt and a
+  FETCH response's header-field names), nodemailer 10.6.7 (an address with a second `@` after the mailbox names
+  no recipient), mailparser 3.15.5, and smtp-server 3.21.12 for the tests.
+
 ## [2.2.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.2.0) (2026-12-14, PR [#26](https://github.com/drmadcow/imap-email-mcp/pull/26), merging [#18](https://github.com/drmadcow/imap-email-mcp/pull/18)–[#25](https://github.com/drmadcow/imap-email-mcp/pull/25))
 
 Forwarding, whole conversations, bulk delete and a shorter tool list, plus the items 2.1.1 left open and the fixes

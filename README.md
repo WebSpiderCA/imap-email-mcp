@@ -411,7 +411,7 @@ npm install
 npm test
 ```
 
-The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched.
+The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched. `npm test` also loads `test/support/nodelay.js` (`--import`), which turns off Nagle's algorithm on the tests' own sockets; without it (`node --test test/server.test.js` directly) the tests still pass but run about ten times slower on Linux, and the check that the preload works is skipped.
 
 `test/credentials.test.js` covers the credential-store reader (`credentials.js`) with a stand-in for `execFile` on every OS, and `save-password.sh`'s Linux path under bash with stand-ins for `uname` and `secret-tool` (on Windows, Git for Windows' bash); on Windows it also writes uniquely named test credentials to Credential Manager (directly and through `save-password.ps1`), reads them back with the server's reader, starts `index.js` with one, and deletes them.
 
