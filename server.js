@@ -2154,6 +2154,223 @@ async function searchAllFolders(client, config, query, limit, { previews = true,
   };
 }
 
+// ---------------------------------------------------------------------------
+// Threads (get_thread, B15, D22)
+// ---------------------------------------------------------------------------
+
+/** The most messages get_thread returns. */
+const MAX_THREAD = 50;
+/** The rounds of searching get_thread's header path does, each for the message IDs the round before it found. */
+const THREAD_ROUNDS = 5;
+/** Message IDs looked for in one UID SEARCH, each as one HEADER criterion per THREAD_HEADERS field, OR-ed. */
+const THREAD_ID_GROUP = 10;
+/** The most message IDs the header path follows, and the most messages whose headers it reads. */
+const MAX_THREAD_IDS = 500;
+const MAX_THREAD_SCAN = 1000;
+/** The fields whose message IDs link a conversation; X-Forwarded-Message-Id is a forward's (B14). */
+const THREAD_HEADERS = ['message-id', 'in-reply-to', 'references', 'x-forwarded-message-id'];
+/** What get_thread fetches per message: a listing's fields and the linking headers (BODY.PEEK, nothing marked read). */
+const THREAD_FETCH = { ...LIST_FETCH, headers: THREAD_HEADERS };
+/**
+ * A message ID that may reach a search: one <id> of printable ASCII without quotes, backslashes or angle brackets, at
+ * most 900 characters. extractMessageIds already drops an ID with whitespace (a CRLF) in it; this drops the rest.
+ */
+const THREAD_ID = /^<[\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x7e]{1,898}>$/;
+/** An X-GM-THRID as Gmail gives it: an unsigned 64-bit number. */
+const GMAIL_THREAD_ID = /^\d{1,20}$/;
+
+/** The message IDs in a fetched message's linking headers (THREAD_HEADERS), each one that may reach a search. */
+const linkedIds = (msg) => extractMessageIds(msg.headers ? msg.headers.toString() : '').filter((id) => THREAD_ID.test(id));
+
+/** A UID SEARCH for messages that are, reply to, refer to or forward any of `ids` (each already a THREAD_ID). */
+const linkQuery = (ids) => ({ or: ids.flatMap((id) => THREAD_HEADERS.map((field) => ({ header: { [field]: id } }))) });
+
+/** Fetch `uids` (THREAD_FETCH) in the open folder, SCAN_BATCH at a time, into `into` (a map of UID to message). */
+async function fetchThreadRows(client, uids, into) {
+  const rows = [];
+  for (let i = 0; i < uids.length; i += SCAN_BATCH) {
+    for (const row of await client.fetchAll(packMessageRange(uids.slice(i, i + SCAN_BATCH)), THREAD_FETCH, { uid: true })) {
+      into.set(row.uid, row);
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+/**
+ * Gmail's path (X-GM-EXT-1): one UID SEARCH X-GM-THRID in All Mail (`allMail`, the \All folder), opened read-only,
+ * and the newest MAX_THREAD_SCAN of what it finds read. `{ msgs, incomplete }` (msgs a map of UID to message,
+ * incomplete when more were found than read), or null when All Mail can't be searched (`failed` says why) or the
+ * search finds nothing (the start message may be in Trash or Spam, which All Mail leaves out).
+ */
+async function threadByGmailId(client, allMail, threadId, failed) {
+  const msgs = new Map();
+  let incomplete = false;
+  try {
+    await client.mailboxOpen(allMail, { readOnly: true });
+    let uids = (await searchUids(client, { threadId }, allMail)).sort((a, b) => a - b);
+    if (uids.length > MAX_THREAD_SCAN) {
+      incomplete = true;
+      uids = uids.slice(-MAX_THREAD_SCAN);
+    }
+    await fetchThreadRows(client, uids, msgs);
+  } catch (err) {
+    if (!client.usable) throw err;
+    failed.push({ folder: allMail, error: err?.message || String(err) });
+    return null;
+  }
+  return msgs.size ? { msgs, incomplete } : null;
+}
+
+/** A fetched message's Message-ID, trimmed, or '' without one. */
+const messageIdOf = (msg) => (msg.envelope?.messageId ? String(msg.envelope.messageId).trim() : '');
+
+/**
+ * The start message's IDs to search for, at most MAX_THREAD_IDS: its own Message-ID and In-Reply-To first, then the
+ * rest of its linking headers in order. `dropped` says whether some were left out.
+ */
+function startIds(start) {
+  const own = [messageIdOf(start), String(start.envelope?.inReplyTo ?? '').trim()];
+  const ids = [...new Set([...own, ...linkedIds(start)].filter((id) => THREAD_ID.test(id)))];
+  return { ids: ids.slice(0, MAX_THREAD_IDS), dropped: ids.length > MAX_THREAD_IDS };
+}
+
+/**
+ * The other servers' path (D22, D30): the start message's folder, Sent and INBOX (only those), each opened read-only,
+ * searched for the message IDs known so far (linkQuery), the IDs each found message carries added, until a round finds
+ * none new or after THREAD_ROUNDS. `found` maps each folder to its messages (UID to message), the start message already
+ * in it; `searched` gets each folder once a search in it has run. A folder that can't be searched goes to `failed` and
+ * is left out of later rounds. Returns whether links were left unfollowed (the rounds, MAX_THREAD_IDS or
+ * MAX_THREAD_SCAN ran out).
+ */
+async function threadByHeaders(client, folders, start, found, failed, searched) {
+  const first = startIds(start);
+  const known = new Set(first.ids);
+  let pending = [...known];
+  let scanned = 1;
+  let incomplete = first.dropped;
+  const learn = (row, next) => {
+    for (const id of linkedIds(row)) {
+      if (known.has(id)) continue;
+      if (known.size >= MAX_THREAD_IDS) {
+        incomplete = true;
+        continue;
+      }
+      known.add(id);
+      next.push(id);
+    }
+  };
+  for (let round = 0; round < THREAD_ROUNDS && pending.length; round++) {
+    const next = [];
+    for (const folder of folders) {
+      if (failed.some((f) => f.folder === folder)) continue;
+      const have = found.get(folder);
+      try {
+        await client.mailboxOpen(folder, { readOnly: true });
+        const uids = new Set();
+        for (let i = 0; i < pending.length; i += THREAD_ID_GROUP) {
+          for (const uid of await searchUids(client, linkQuery(pending.slice(i, i + THREAD_ID_GROUP)), folder)) uids.add(uid);
+        }
+        searched.add(folder);
+        let fresh = [...uids].filter((uid) => !have.has(uid)).sort((a, b) => a - b);
+        if (scanned + fresh.length > MAX_THREAD_SCAN) {
+          incomplete = true;
+          fresh = fresh.slice(0, Math.max(0, MAX_THREAD_SCAN - scanned));
+        }
+        scanned += fresh.length;
+        for (const row of await fetchThreadRows(client, fresh, have)) learn(row, next);
+      } catch (err) {
+        if (!client.usable) throw err;
+        failed.push({ folder, error: err?.message || String(err) });
+      }
+    }
+    pending = next;
+  }
+  return incomplete || pending.length > 0;
+}
+
+/**
+ * get_thread: the conversation `uid` in `folder` is in (D22). On Gmail (X-GM-EXT-1 and a \All folder) its X-GM-THRID
+ * searched in All Mail (the start message added from its own folder when All Mail doesn't hold it); otherwise, or when
+ * that finds nothing, threadByHeaders. A message in two folders (same Message-ID) is listed once, from the start
+ * folder first; oldest first by INTERNALDATE (then folder, then UID), and with more than MAX_THREAD the newest
+ * MAX_THREAD with truncated: true. Every folder is opened read-only and previews
+ * use BODY.PEEK, so nothing is marked read.
+ */
+async function readThread(client, config, folder, uid, { previews }) {
+  await client.mailboxOpen(folder, { readOnly: true });
+  const gmail = hasCap(client, 'X-GM-EXT-1');
+  const start = await client.fetchOne(String(uid), { ...THREAD_FETCH, ...(gmail ? { threadId: true } : {}) }, { uid: true });
+  if (!start) throw new InputError(`No message with UID ${uid} in "${folder}"`);
+  const failed = [];
+  const searched = new Set();
+  let found = null;
+  let method = 'headers';
+  let incomplete = false;
+  if (gmail && GMAIL_THREAD_ID.test(String(start.threadId ?? ''))) {
+    const allMail = (await client.list()).find((b) => b.specialUse === '\\All' && !hasFlag(b.flags, '\\Noselect'))?.path;
+    const res = allMail ? await threadByGmailId(client, allMail, String(start.threadId), failed) : null;
+    if (res) {
+      // The start message is always listed: from All Mail when it is there (even past the newest MAX_THREAD_SCAN),
+      // else from its own folder (All Mail leaves out Spam and Trash).
+      const id = messageIdOf(start);
+      const holdsStart =
+        folder === allMail ? res.msgs.has(start.uid) : Boolean(id) && [...res.msgs.values()].some((m) => messageIdOf(m) === id);
+      if (!holdsStart && folder === allMail) res.msgs.set(start.uid, start);
+      const own = holdsStart || folder === allMail ? [] : [[folder, new Map([[start.uid, start]])]];
+      found = new Map([...own, [allMail, res.msgs]]);
+      searched.add(allMail);
+      method = 'gmail_thread_id';
+      incomplete = res.incomplete;
+    }
+  }
+  if (!found) {
+    // D30: the message's folder, Sent and INBOX, each once (INBOX in any case).
+    const sent = await resolveSpecialFolder(client, config, 'sent');
+    const key = (f) => (/^inbox$/i.test(f) ? 'INBOX' : f);
+    const folders = [];
+    for (const f of [folder, sent, 'INBOX']) if (f && !folders.some((x) => key(x) === key(f))) folders.push(f);
+    found = new Map(folders.map((f) => [f, new Map()]));
+    found.get(folder).set(start.uid, start);
+    incomplete = await threadByHeaders(client, folders, start, found, failed, searched);
+  }
+  const candidates = [];
+  const seenIds = new Set();
+  for (const [order, [f, msgs]] of [...found].entries()) {
+    for (const msg of [...msgs.values()].sort((a, b) => a.uid - b.uid)) {
+      const id = messageIdOf(msg);
+      if (id && seenIds.has(id)) continue;
+      if (id) seenIds.add(id);
+      candidates.push({ folder: f, order, msg });
+    }
+  }
+  candidates.sort((a, b) => arrival(a.msg) - arrival(b.msg) || a.order - b.order || a.msg.uid - b.msg.uid);
+  const total = candidates.length;
+  const chosen = candidates.slice(-MAX_THREAD);
+  const shown = new Map();
+  if (previews) {
+    for (const f of new Set(chosen.map((c) => c.folder))) {
+      await client.mailboxOpen(f, { readOnly: true });
+      shown.set(f, await fetchPreviews(client, chosen.filter((c) => c.folder === f).map((c) => c.msg)));
+    }
+  }
+  return {
+    folder,
+    uid,
+    method,
+    folders_searched: [...searched],
+    ...(failed.length ? { folders_failed: failed } : {}),
+    total,
+    ...(total > chosen.length ? { truncated: true } : {}),
+    ...(incomplete ? { links_not_followed: true } : {}),
+    messages: chosen.map((c) => ({
+      ...summarize(c.msg, { folder: c.folder, preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? '') : undefined }),
+      message_id: c.msg.envelope?.messageId || undefined,
+      in_reply_to: c.msg.envelope?.inReplyTo || undefined,
+    })),
+  };
+}
+
 /** A window of `text` from `offset`, at most `max` characters. */
 function textWindow(text, offset, max) {
   if (typeof text !== 'string') return { value: text, truncated: false };
@@ -3427,6 +3644,34 @@ export function toolDefinitions(config) {
       annotations: { readOnlyHint: true },
     },
     {
+      name: 'get_thread',
+      description:
+        `The conversation an email is in, in one call: its messages oldest first by received date, at most ${MAX_THREAD} ` +
+        `(with more, the ${MAX_THREAD} newest, truncated: true; total counts them all). On Gmail (method ` +
+        '"gmail_thread_id") the thread is found by its thread ID in All Mail, and each message has its All Mail uid and ' +
+        'folder (a message All Mail leaves out, in Spam or Trash, is listed from its own folder). Elsewhere, or when ' +
+        'All Mail is missing, can\'t be searched or finds nothing (method "headers"), only the message\'s folder, Sent ' +
+        'and INBOX are searched, by Message-ID, In-Reply-To, References and X-Forwarded-Message-Id (forwards), ' +
+        `following the links found up to ${THREAD_ROUNDS} rounds. links_not_followed: true means a bound (` +
+        `${MAX_THREAD_IDS} IDs, ${MAX_THREAD_SCAN} messages read) or the rounds left some and messages may be missing. ` +
+        'Mail in other folders is not found. A message in two folders is listed once (matched by Message-ID, so one ' +
+        'without a Message-ID may be listed twice). folders_searched lists the folders searched, folders_failed any ' +
+        'where a search failed. Each message is as list_emails shows it, with its folder, message_id and ' +
+        'in_reply_to; read one in full with get_email. Does not mark anything read.' +
+        LISTED +
+        UNTRUSTED,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          uid: uidProp(),
+          folder: folderProp(),
+          ...previewsProp,
+        },
+        required: ['uid'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
       name: 'list_drafts',
       description: 'List drafts, most recently saved first.' + LISTED + UNTRUSTED,
       inputSchema: { type: 'object', properties: { limit: limitProp, ...previewsProp } },
@@ -3796,6 +4041,13 @@ export const handlers = {
         ? searchAllFolders(client, config, query, limit, { previews, scan })
         : listMessages(client, folder, query, limit, { previews, scan }).then((res) => ({ folder, ...res }))
     );
+  },
+
+  async get_thread(config, args) {
+    const uid = parseUid(args.uid);
+    const folder = parseFolder(args.folder, 'INBOX');
+    const previews = optionalBool(args, 'previews') !== false;
+    return withImap(config, (client) => readThread(client, config, folder, uid, { previews }));
   },
 
   async list_drafts(config, args) {
