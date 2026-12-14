@@ -10,7 +10,7 @@
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createServer, loadConfig, validateConfig, VERSION } from './server.js';
+import { createServer, loadConfig, prepareAttachments, toolDefinitions, toolSelection, validateConfig, VERSION } from './server.js';
 import { resolvePasswords } from './credentials.js';
 
 async function main() {
@@ -28,6 +28,12 @@ async function main() {
     console.error(err.message);
     process.exit(1);
   }
+  // ATTACHMENT_DIR's outbox/ and received/ are created last, so a startup that fails before this creates nothing (B12, CO12).
+  const late = prepareAttachments(config);
+  if (late.length) {
+    for (const p of late) console.error(p);
+    process.exit(1);
+  }
 
   const server = createServer(config);
   await server.connect(new StdioServerTransport());
@@ -35,12 +41,31 @@ async function main() {
   // Exit when the client closes the pipe, so the process never lingers after a session ends.
   process.stdin.on('close', () => process.exit(0));
 
-  const enabled = [config.allowSend && 'send', config.allowPermanentDelete && 'permanent delete', config.attachmentDir && 'attachments'].filter(
-    Boolean
-  );
+  // The switches that are on, each named as enabled only when IMAP_TOOLS exposes a tool it adds to (R2.2, DG4): one
+  // whose tools are all hidden is named apart, so the line never says a hidden tool is on.
+  const exposed = new Set(toolDefinitions(config).map((t) => t.name));
+  const switches = [
+    [config.allowSend, 'send', ['send_email', 'send_draft']],
+    [config.allowPermanentDelete, 'permanent delete', ['delete_email']],
+    [config.attachmentDir, 'attachments', ['list_attachments', 'download_attachment', 'create_draft', 'update_draft', 'send_email']],
+  ].filter(([on]) => on);
+  const shown = (tools) => tools.some((name) => exposed.has(name));
+  const enabled = switches.filter(([, , tools]) => shown(tools)).map(([, name]) => name);
+  const hidden = switches.filter(([, , tools]) => !shown(tools)).map(([, name]) => name);
+  const state = [
+    enabled.length && `enabled: ${enabled.join(', ')}`,
+    hidden.length && `enabled but not exposed by IMAP_TOOLS: ${hidden.join(', ')}`,
+  ].filter(Boolean);
+  // With IMAP_TOOLS: how many of the tools the other settings allow are exposed, and any group that adds none (B16).
+  const selection = toolSelection(config);
+  const tools = selection
+    ? `, tools: ${selection.names.size} of ${toolDefinitions({ ...config, tools: null }).length}` +
+      (selection.notes.length ? ` (${selection.notes.join('; ')})` : '')
+    : '';
   console.error(
     `IMAP Email MCP Server ${VERSION} running on stdio` +
-      (enabled.length ? ` (enabled: ${enabled.join(', ')})` : ' (send and permanent delete disabled)')
+      (state.length ? ` (${state.join('; ')})` : ' (send and permanent delete disabled)') +
+      tools
   );
 }
 
