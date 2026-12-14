@@ -214,3 +214,14 @@ Tests new in the fixes (they fail on f736dd3's `src/`, copied to `.run/tmp/`): t
 password in any case and spacing, the connection log. Gate: `npm test` 728 tests, 725 pass, 0 fail, 3 skipped
 (POSIX-only); `npm audit --omit=dev` 0 vulnerabilities; `node --check` ok. The CHANGELOG check against 5085742 still
 finds every fact of 2.0.0 to 2.2.0 (2.1.1's "Also" label the one word gone); against f736dd3, only 2.3.0's "about".
+
+### SWEEP-2.3 review (PR #36), fix check 1
+
+omp on c95d8f4, 2026-12-14 11:08:53 to 11:17:43 (9 min); 46,269 input, 73,498 output (63,163 reasoning) and
+2,716,160 cache-read tokens; $0.0341. Verdict: every finding and minor note of step 1 fixed; the three checks still
+pass; two new findings, both nits (no defect, no failing gate): **confirmed**.
+
+#### Leftover nits (fix check 1)
+
+- N1: `src/lib/imapClient.js:64`: the second `redactPassword` pass also scans the `[password]` markers the first put in, so a password inside the word "[password]" (`pass`, `a`, `[`) garbles the marker (`[[password]word]`); no password shown. Skip the second pass when the one-line password equals the password, or replace both in one pass.
+- N2: `src/lib/imapClient.js:96`: the connection log replaces only the password as sent (any letter case), not its one-line form as `loginError` also does, though its comment says "as in loginError"; the login path doesn't reach that listener.
