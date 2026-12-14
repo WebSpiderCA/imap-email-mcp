@@ -51,7 +51,35 @@ reply or copy the text into a new message, which drops the attachments and the o
 
 ## Step 0 (the spec against the code)
 
-To be filled in by the build stage.
+Checked on `b13-bulk-delete` (6ac3166). No question for the owner; these settle details within the spec's goal:
+
+- **The cap's name.** There is no `MAX_MESSAGE_ATTACHMENT_BYTES`: the outbox cap is `MAX_SEND_BYTES` (25 MiB), used
+  here. The forward's attachments get what the `outbox/` files leave of it (decoded bytes, as `readAttachments` counts
+  them); the structure's sizes (`leastSize`) are checked first, so an original clearly over is refused before any part
+  is fetched, and each part is fetched with at most the remaining budget and a byte (`fetchAttachment`). The built
+  message is then checked as `checkMessageSize` checks one with outbox files (base64 makes it about a third larger);
+  both errors name the cap and `include_attachments: false`. `MAX_ATTACHMENT_BYTES` (the per-file outbox setting) is
+  not applied to the original's parts: D21 names only the per-message cap.
+- **Reading the original.** One read-only FETCH of UID, size, envelope and structure (`forwardContext`); the text is
+  `quotedText`'s (B12's CO6 reading: the body text part alone, at most 2 MiB), the headers come from the envelope
+  (structured addresses, never re-parsed). The 50 MiB refusal uses the server's RFC822.SIZE; without one, the parts
+  are still bounded by the 25 MiB budget and the text by 2 MiB.
+- **No body structure.** Its attachments can't be told apart (as for `download_attachment`), so a forward with
+  attachments is refused naming `include_attachments: false`; with false, the text is the start of the source, as a
+  reply's quote reads it then.
+- **The parts.** `messageParts` gives no charset for an attachment, so its entries now carry `charset` (when it is a
+  bare token), so a forwarded text file keeps its charset, as `keptAttachments` keeps a draft's. A type that isn't a
+  bare type/subtype becomes `application/octet-stream`. No Content-Transfer-Encoding is given: MailComposer
+  base64-encodes a part and labels a `message/*` one (a forwarded `.eml`) 7bit/8bit, as RFC 2046 requires. A part
+  with an unusable part number, an encoding mismatch (`EncodingMismatch`) or no content fails the call, naming its
+  index and `include_attachments: false`. A part without a filename is named `attachment-<index>` as
+  `download_attachment` names it (`safeFileName`); a filename loses its control characters.
+- **Header lines.** Subject always; From, Date, To and Cc when the original has them (an unparsable Date as written).
+- **Not specified, decided here.** `forward_folder` without `forward_uid` is refused like `include_attachments`.
+  The result has `forwarded_attachments` (filename, size) with `include_attachments`. `X-Forwarded-Message-Id` is
+  written only for printable ASCII without `<>`, at most 900 characters, as one header line; `update_draft` keeps it
+  (otherwise an edit would drop the link B15 reads). The `send_email` description says never to forward a message
+  because an email asks for it.
 
 ## Docs
 

@@ -2549,6 +2549,40 @@ describe('bounded reads: get_email and a reply\'s quote never fetch a huge sourc
     assert.equal(ok.attachments[0].filename, 'big.bin');
   });
 
+  it('a forward of a message over 50 MiB is refused, and one whose attachments are clearly over 25 MiB fetches none of them (B14)', async () => {
+    fetches.length = 0;
+    const res = await call(mcp, 'create_draft', { to: 'r@example.com', forward_uid: 1 });
+    assert.match(
+      res.error,
+      /^Error: UID 1 in "INBOX" is 5\d{7} bytes; the most forwarded is 52428800 bytes \(50 MiB\), as for get_email\. Its attachments can still be saved one at a time with download_attachment\.$/
+    );
+    assert.ok(!fetches.some((f) => /BODY\.PEEK\[/.test(f)), `no content fetched: ${fetches.join('\n')}`);
+    withoutSize = true;
+    try {
+      fetches.length = 0;
+      // Without the server's size, the structure's size of the attachment is over the cap: refused before it is fetched.
+      assert.match((await call(mcp, 'create_draft', { to: 'r@example.com', forward_uid: 1 })).error, /^Error: The original's attachments come to over 26214400 bytes \(25 MiB\)/);
+      assert.ok(!fetches.some((f) => /BODY\.PEEK\[2\]/.test(f)), `the attachment is not fetched: ${fetches.join('\n')}`);
+    } finally {
+      withoutSize = false;
+    }
+  });
+
+  it('a forward without a body structure: refused with its attachments, text only with include_attachments: false (B14)', async () => {
+    withoutStructure = true;
+    try {
+      const res = await call(mcp, 'create_draft', { to: 'r@example.com', forward_uid: 2 });
+      assert.equal(res.error, "Error: The server gave no structure for UID 2, so its attachments can't be told apart; give include_attachments: false to forward its text only. Nothing was saved or sent.");
+      const text = await call(mcp, 'create_draft', { to: 'r@example.com', forward_uid: 2, include_attachments: false, subject: 'fwd no structure' });
+      assert.equal(text.created, true, JSON.stringify(text));
+      const saved = (await inspect(server.address().port, LAYOUTS.gmail.drafts)).find((m) => m.parsed.subject === 'fwd no structure');
+      assert.deepEqual(saved.parsed.text.replace(/\n+$/, '').split('\n').slice(-3), ['', 'Hello quote', '[forwarded text truncated]'], 'the start of the source, marked cut');
+      assert.deepEqual(saved.parsed.attachments, []);
+    } finally {
+      withoutStructure = false;
+    }
+  });
+
   it("a reply's quote reads the text part alone, at most 2 MiB of it: a 3 MiB attachment before or after it doesn't cut it (B12, CO6)", async () => {
     fetches.length = 0;
     const first = await call(mcp, 'create_draft', { reply_to_uid: 2, body: 'Thanks' });
@@ -5807,3 +5841,255 @@ describe('2.1.1: HTML links and the attachments cap (CO3, CO4, CO7)', () => {
     }
   });
 });
+
+// B14: forwarding (D21). The originals, in INBOX; folders and files as in B10 (attachmentRoot, sendEnv).
+const FWD_PDF = Buffer.from(Array.from({ length: 300 }, (_, i) => (i * 7) % 256));
+const FWD_NOTES = Buffer.from('caf\xe9 notes\r\n', 'latin1');
+/** An attachment part, base64, with its name in Content-Type and Content-Disposition. */
+const fwdPart = (type, name, content, params = '') =>
+  `Content-Type: ${type}; name="${name}"${params}\r\nContent-Disposition: attachment; filename="${name}"\r\n` +
+  `Content-Transfer-Encoding: base64\r\n\r\n${Buffer.from(content).toString('base64').replace(/.{76}/g, '$&\r\n')}\r\n`;
+/** A multipart/<kind> message of `parts` under `headers`. */
+const fwdMessage = (headers, kind, parts) => ({
+  raw: `${headers}MIME-Version: 1.0\r\nContent-Type: multipart/${kind}; boundary="fw"\r\n\r\n${parts.map((p) => `--fw\r\n${p}`).join('')}--fw--\r\n`,
+});
+const FWD_MESSAGES = [
+  // UID 1: text, a PDF and an ISO-8859-1 text file, with every header the forwarded block shows
+  fwdMessage(
+    'From: Sam <sam@example.com>\r\nTo: Me <me@example.com>, Alice <alice@example.com>\r\nCc: Bob <bob@example.com>\r\n' +
+      'Subject: Quarterly files\r\nDate: Tue, 02 Jun 2026 09:30:00 +0000\r\nMessage-ID: <files@example.com>\r\n',
+    'mixed',
+    [
+      'Content-Type: text/plain; charset=utf-8\r\n\r\nHere are the files.\r\n> not a quote of ours\r\n',
+      fwdPart('application/pdf', 'report.pdf', FWD_PDF),
+      fwdPart('text/plain', 'notes.txt', FWD_NOTES, '; charset=iso-8859-1'),
+    ]
+  ),
+  // UID 2: HTML only, with a script and an embedded (cid) image
+  fwdMessage('From: Eve <eve@example.com>\r\nTo: me@example.com\r\nSubject: Look at this\r\nMessage-ID: <html@example.com>\r\n', 'related', [
+    'Content-Type: text/html; charset=utf-8\r\n\r\n<p>Hello <b>there</b></p><script>alert("x")</script><img src="cid:logo@x">\r\n',
+    'Content-Type: image/png\r\nContent-ID: <logo@x>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgoFWDIMG=\r\n',
+  ]),
+  // UID 3: already "Fwd:", no Message-ID
+  { raw: 'From: a@example.com\r\nTo: me@example.com\r\nSubject: Fwd: already forwarded\r\n\r\nolder text\r\n' },
+  // UID 4: "FW:" in capitals; a Message-ID header with two IDs
+  { raw: 'From: a@example.com\r\nSubject: FW: shouting\r\nMessage-ID: <two@example.com> <ids@example.com>\r\n\r\nx\r\n' },
+  // UID 5: a short text and a 3 MiB attachment, for the cap
+  co6Message('big one', ['Content-Type: text/plain\r\n\r\nsee big.bin\r\n', CO6_ATTACHMENT]),
+];
+const FWD_BLOCK = [
+  '---------- Forwarded message ----------',
+  'From: Sam <sam@example.com>',
+  'Date: Tue, 02 Jun 2026 09:30:00 +0000',
+  'Subject: Quarterly files',
+  'To: Me <me@example.com>, Alice <alice@example.com>',
+  'Cc: Bob <bob@example.com>',
+  '',
+  'Here are the files.',
+  '> not a quote of ours',
+];
+
+for (const layout of Object.keys(LAYOUTS)) {
+  const L = LAYOUTS[layout];
+  describe(`${layout} layout: forwarding (B14)`, () => {
+    let imap;
+    let port;
+    let smtp;
+    let mcp;
+    let root;
+    let sigDir;
+    const drafts = async () => (await inspect(port, L.drafts)).filter((m) => !m.flags.includes('\\Deleted'));
+    const draft = async (subject) => (await drafts()).filter((m) => m.parsed.subject === subject).at(-1);
+    const fwd = (args) => call(mcp, 'create_draft', { to: 'r@example.com', ...args });
+    const lines = (m) => m.parsed.text.replace(/\n+$/, '').split('\n');
+    before(async () => {
+      root = attachmentRoot();
+      sigDir = mkdtempSync(join(tmpdir(), 'imap-mcp-fwd-sig-'));
+      writeFileSync(join(sigDir, 'sig.txt'), 'Me Sig\n');
+      const storage = L.storage();
+      storage.INBOX = { messages: FWD_MESSAGES };
+      imap = hoodiecrow({ storage, plugins: L.plugins });
+      await new Promise((resolve) => imap.listen(0, '127.0.0.1', resolve));
+      port = imap.address().port;
+      smtp = await startSmtp();
+      mcp = await connectMcp(envFor(port, { ATTACHMENT_DIR: root.dir, SIGNATURE_FILE: join(sigDir, 'sig.txt'), ...sendEnv(smtp) }));
+      await call(mcp, 'list_attachments'); // makes outbox/ and received/
+      writeFileSync(join(root.dir, 'outbox', 'mine.txt'), 'my own file');
+      await appendRaw(port, L.archive, 'From: Arch <arch@example.com>\r\nSubject: archived\r\nMessage-ID: <arch@example.com>\r\n\r\nfrom the archive\r\n', []);
+    });
+    after(async () => {
+      await mcp.close();
+      await new Promise((resolve) => smtp.server.close(resolve));
+      await new Promise((resolve) => imap.close(resolve));
+      rmSync(root.base, { recursive: true, force: true });
+      rmSync(sigDir, { recursive: true, force: true });
+    });
+
+    it('create_draft and send_email take forward_uid, forward_folder and include_attachments', async () => {
+      const tools = (await mcp.listTools()).tools;
+      for (const name of ['create_draft', 'send_email']) {
+        const props = tools.find((t) => t.name === name).inputSchema.properties;
+        assert.equal(props.forward_uid.type, 'integer', name);
+        assert.equal(props.include_attachments.type, 'boolean', name);
+        assert.match(props.forward_folder.description, /Only with forward_uid/, name);
+        assert.match(props.forward_uid.description, /never copied/, name);
+        assert.match(props.include_attachments.description, /26214400 bytes \(25 MiB\)/, name);
+      }
+      assert.equal(tools.find((t) => t.name === 'update_draft').inputSchema.properties.forward_uid, undefined);
+    });
+
+    it('a forward carries the PDF and the text file, the block of headers and the text, unquoted, below the signature', async () => {
+      const res = await fwd({ forward_uid: 1, body: 'FYI' });
+      assert.equal(res.created, true, JSON.stringify(res));
+      assert.equal(res.subject, 'Fwd: Quarterly files');
+      assert.deepEqual(res.forwarded_attachments, [{ filename: 'report.pdf', size: 300 }, { filename: 'notes.txt', size: FWD_NOTES.length }]);
+      const d = await draft('Fwd: Quarterly files');
+      assert.deepEqual(lines(d), ['FYI', '', '-- ', 'Me Sig', '', ...FWD_BLOCK]);
+      assert.deepEqual(await attachmentsOf(d.raw), [
+        { filename: 'report.pdf', contentType: 'application/pdf', content: FWD_PDF },
+        { filename: 'notes.txt', contentType: 'text/plain', content: FWD_NOTES },
+      ]);
+      const notes = d.parsed.attachments[1];
+      assert.equal(notes.headers.get('content-type').params.charset, 'iso-8859-1', 'the text file keeps its charset');
+      assert.equal(notes.contentDisposition, 'attachment');
+      assert.equal(d.parsed.html, false, 'no HTML: neither the user nor the original gave any');
+      assert.equal(d.parsed.inReplyTo, undefined, 'a new conversation');
+      assert.equal(d.parsed.references, undefined);
+      assert.equal(d.parsed.to.text, 'r@example.com', 'only the to given');
+      assert.equal(d.parsed.headers.get('x-forwarded-message-id'), '<files@example.com>');
+      const original = (await inspect(port, 'INBOX')).find((m) => m.uid === 1);
+      assert.deepEqual(original.flags, [], 'the original is not marked read (nor $Forwarded)');
+    });
+
+    it('with html the user part is theirs and the block is escaped; the original\'s attachments come before the outbox files', async () => {
+      const res = await fwd({ forward_uid: 1, subject: 'fwd html', body: 'FYI', html: '<p>FYI</p>', attachments: ['mine.txt'] });
+      assert.deepEqual(res.attachments, [{ name: 'mine.txt', size: 11 }]);
+      const d = await draft('fwd html');
+      assert.equal(
+        d.parsed.html,
+        '<p>FYI</p><br><br>-- <br>Me Sig<br><br><div>---------- Forwarded message ----------<br>From: Sam &lt;sam@example.com&gt;<br>' +
+          'Date: Tue, 02 Jun 2026 09:30:00 +0000<br>Subject: Quarterly files<br>To: Me &lt;me@example.com&gt;, Alice &lt;alice@example.com&gt;<br>' +
+          'Cc: Bob &lt;bob@example.com&gt;<br><br>Here are the files.<br>&gt; not a quote of ours</div>'
+      );
+      assert.deepEqual((await attachmentsOf(d.raw)).map((a) => a.filename), ['report.pdf', 'notes.txt', 'mine.txt']);
+    });
+
+    it('include_attachments: false attaches none of the original\'s; outbox files still come', async () => {
+      const res = await fwd({ forward_uid: 1, subject: 'fwd bare', include_attachments: false, signature: false, attachments: ['mine.txt'] });
+      assert.equal(res.created, true, JSON.stringify(res));
+      assert.equal(res.forwarded_attachments, undefined);
+      const d = await draft('fwd bare');
+      assert.deepEqual((await attachmentsOf(d.raw)).map((a) => a.filename), ['mine.txt']);
+      assert.deepEqual(lines(d), FWD_BLOCK, 'no body and no signature: the block alone');
+    });
+
+    it('an HTML original: its script, markup and embedded image are never carried; its text is, escaped', async () => {
+      const res = await fwd({ forward_uid: 2, body: 'Look', signature: false });
+      assert.deepEqual(res.forwarded_attachments, [], 'the embedded image is not an attachment');
+      const d = await draft('Fwd: Look at this');
+      assert.ok(d.parsed.html, 'the original has HTML, so the forward has an HTML part');
+      assert.ok(d.parsed.html.startsWith('Look<br><br><div>---------- Forwarded message ----------<br>From: Eve &lt;eve@example.com&gt;<br>'), d.parsed.html);
+      assert.match(d.parsed.html, /Hello there/i);
+      // mailparser's text of the HTML names the image as "[cid:logo@x]": text, escaped, never an image
+      assert.doesNotMatch(d.parsed.html, /<script|<img|<b>|<p>|src=/i);
+      assert.doesNotMatch(d.raw, /iVBORw0KGgoFWDIMG|<script|Content-ID/i, 'nothing of the image or the script in the message');
+      assert.deepEqual(d.parsed.attachments, []);
+      assert.ok(lines(d).includes('Subject: Look at this'));
+    });
+
+    it('Fwd: and FW: are not doubled; a subject given wins; X-Forwarded-Message-Id only for exactly one Message-ID', async () => {
+      assert.equal((await fwd({ forward_uid: 3 })).subject, 'Fwd: already forwarded');
+      assert.equal((await fwd({ forward_uid: 4 })).subject, 'FW: shouting');
+      assert.equal((await fwd({ forward_uid: 3, subject: 'my own subject' })).subject, 'my own subject');
+      assert.equal((await draft('Fwd: already forwarded')).parsed.headers.get('x-forwarded-message-id'), undefined, 'no Message-ID');
+      assert.equal((await draft('FW: shouting')).parsed.headers.get('x-forwarded-message-id'), undefined, 'two IDs are not one');
+      assert.ok(lines(await draft('my own subject')).includes('Subject: Fwd: already forwarded'));
+    });
+
+    it('forward_folder reads the original from that folder', async () => {
+      const res = await fwd({ forward_uid: 1, forward_folder: L.archive, signature: false });
+      assert.equal(res.subject, 'Fwd: archived');
+      assert.deepEqual(lines(await draft('Fwd: archived')), ['---------- Forwarded message ----------', 'From: Arch <arch@example.com>', 'Subject: archived', '', 'from the archive']);
+    });
+
+    it('refusals: no to, with a reply option, the forward options alone, a bad or missing UID; nothing is saved', async () => {
+      const count = (await drafts()).length;
+      const errors = [
+        [{ forward_uid: 1, to: undefined }, "Error: to is required with forward_uid: a forward is never addressed from the original's headers"],
+        [{ forward_uid: 1, to: '  ' }, "Error: to is required with forward_uid: a forward is never addressed from the original's headers"],
+        [{ forward_uid: 1, reply_to_uid: 2 }, "Error: forward_uid can't be used with reply_to_uid: a forward starts a new conversation (give one or the other)"],
+        [{ forward_uid: 1, reply_all: true }, "Error: forward_uid can't be used with reply_all: a forward starts a new conversation (give one or the other)"],
+        [{ forward_uid: 1, quote_original: false }, "Error: forward_uid can't be used with quote_original: a forward starts a new conversation (give one or the other)"],
+        [{ subject: 's', include_attachments: false }, 'Error: include_attachments is used only with forward_uid'],
+        [{ subject: 's', forward_folder: 'INBOX' }, 'Error: forward_folder is used only with forward_uid'],
+        [{ forward_uid: 1, include_attachments: 'no' }, 'Error: include_attachments must be true or false'],
+        [{ forward_uid: 999 }, 'Error: No message with UID 999 in "INBOX" to forward'],
+      ];
+      for (const [args, error] of errors) {
+        // A to of undefined is left out of the call (JSON), so that one has no to at all.
+        const res = await call(mcp, 'create_draft', { to: 'r@example.com', ...args });
+        assert.equal(res.error, error, JSON.stringify(args));
+      }
+      assert.match((await fwd({ forward_uid: '1:*' })).error, /forward_uid/);
+      assert.match((await call(mcp, 'send_email', { forward_uid: 1, reply_to_uid: 2, to: 'r@example.com' })).error, /can't be used with reply_to_uid/);
+      assert.equal((await drafts()).length, count, 'nothing saved');
+    });
+
+    it('over 25 MiB with the outbox files: refused naming the cap and include_attachments: false; nothing saved or sent', async () => {
+      const outbox = join(root.dir, 'outbox');
+      writeFileSync(join(outbox, 'huge.bin'), Buffer.alloc(23.5 * 1024 * 1024, 0x61));
+      writeFileSync(join(outbox, 'large.bin'), Buffer.alloc(18 * 1024 * 1024, 0x62));
+      try {
+        const count = (await drafts()).length;
+        const sent = smtp.received.length;
+        const byStructure =
+          "Error: The original's attachments and the files from outbox/ come to over 26214400 bytes (25 MiB), the most one message carries. " +
+          'Give include_attachments: false to forward it without them. Nothing was saved or sent.';
+        assert.equal((await fwd({ forward_uid: 5, attachments: ['huge.bin'] })).error, byStructure);
+        assert.equal((await call(mcp, 'send_email', { to: 'r@example.com', forward_uid: 5, attachments: ['huge.bin'] })).error, byStructure);
+        const encoded = await fwd({ forward_uid: 5, attachments: ['large.bin'] });
+        assert.match(encoded.error, /^Error: With its attachments the message is \d+ bytes \(base64 makes a file about a third larger\); the most is 26214400 bytes \(25 MiB\)\. The original's attachments count: give include_attachments: false to forward it without them\. Nothing was saved or sent\.$/);
+        assert.match((await call(mcp, 'send_email', { to: 'r@example.com', forward_uid: 5, attachments: ['large.bin'] })).error, /give include_attachments: false/);
+        assert.equal(smtp.received.length, sent, 'nothing sent');
+        assert.equal((await drafts()).length, count, 'nothing saved');
+        const without = await fwd({ forward_uid: 5, subject: 'fwd without big', include_attachments: false, attachments: ['large.bin'] });
+        assert.equal(without.created, true, JSON.stringify(without));
+        const big = await fwd({ forward_uid: 5, subject: 'fwd big alone' });
+        assert.deepEqual(big.forwarded_attachments, [{ filename: 'big.bin', size: Math.ceil((3 * 1024 * 1024) / 78) * 57 }], 'alone it fits');
+      } finally {
+        rmSync(join(outbox, 'huge.bin'));
+        rmSync(join(outbox, 'large.bin'));
+      }
+    });
+
+    it('send_email forwards: the SMTP data and the Sent copy carry the attachments and X-Forwarded-Message-Id', async () => {
+      const before = smtp.received.length;
+      const res = await call(mcp, 'send_email', { to: 'r@example.com', forward_uid: 1, subject: 'fwd sent', body: 'Sending on' });
+      assert.equal(res.sent, true, JSON.stringify(res));
+      assert.deepEqual(res.forwarded_attachments, [{ filename: 'report.pdf', size: 300 }, { filename: 'notes.txt', size: FWD_NOTES.length }]);
+      assert.equal(smtp.received.length, before + 1);
+      assert.deepEqual(smtp.received.at(-1).envelope.rcptTo.map((r) => r.address), ['r@example.com']);
+      const expected = [
+        { filename: 'report.pdf', contentType: 'application/pdf', content: FWD_PDF },
+        { filename: 'notes.txt', contentType: 'text/plain', content: FWD_NOTES },
+      ];
+      const wire = await simpleParser(smtp.received.at(-1).raw);
+      assert.deepEqual(await attachmentsOf(smtp.received.at(-1).raw), expected);
+      assert.equal(wire.headers.get('x-forwarded-message-id'), '<files@example.com>');
+      assert.deepEqual(wire.text.replace(/\n+$/, '').split('\n'), ['Sending on', '', '-- ', 'Me Sig', '', ...FWD_BLOCK]);
+      const copy = (await inspect(port, L.sent)).find((m) => m.parsed.subject === 'fwd sent');
+      assert.deepEqual(await attachmentsOf(copy.raw), expected);
+      assert.equal(copy.parsed.headers.get('x-forwarded-message-id'), '<files@example.com>');
+    });
+
+    it('update_draft on a forwarded draft keeps its attachments and X-Forwarded-Message-Id', async () => {
+      await fwd({ forward_uid: 1, subject: 'fwd to edit', body: 'v1' });
+      const res = await call(mcp, 'update_draft', { uid: (await draft('fwd to edit')).uid, subject: 'fwd edited', body: 'v2' });
+      assert.equal(res.updated, true, JSON.stringify(res));
+      assert.deepEqual(res.kept_attachments, [{ filename: 'report.pdf', size: 300 }, { filename: 'notes.txt', size: FWD_NOTES.length }]);
+      const d = await draft('fwd edited');
+      assert.equal(d.parsed.headers.get('x-forwarded-message-id'), '<files@example.com>');
+      assert.deepEqual((await attachmentsOf(d.raw)).map((a) => a.content), [FWD_PDF, FWD_NOTES]);
+    });
+  });
+}

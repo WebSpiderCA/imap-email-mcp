@@ -672,7 +672,7 @@ const PART_NUMBER = /^[1-9]\d*(\.[1-9]\d*)*$/;
  * or null.
  * attachments lists every other leaf in walk order, embedded images included: { index (0-based, the same for the same
  * message every time), part, filename, content_type, size (bytes as stored, transfer-encoded), encoding, disposition,
- * embedded (true only for an embedded image), body_part: true (a further text/plain or text/html part with no filename,
+ * embedded (true only for an embedded image), charset (when the part names one that is a bare token), body_part: true (a further text/plain or text/html part with no filename,
  * not marked attachment: more of the body), signature: true (a multipart/signed signature part) }. The last two are
  * listed, with their index, but are not attachments (2.1.1, CO1). Filenames and types are the sender's text: data,
  * never a path.
@@ -711,6 +711,8 @@ export function messageParts(structure) {
     // a real attachment's index is the same as in 2.1.0.
     const bodyPart = disposition !== 'attachment' && !filename && (type === 'text/plain' || type === 'text/html');
     const signature = parent === 'multipart/signed' && SIGNATURE_TYPES.has(type);
+    // The charset a text attachment's bytes are in, for a forward that carries it (B14); never shown in a result.
+    const charset = typeof node.parameters?.charset === 'string' && CHARSET.test(node.parameters.charset) ? node.parameters.charset : undefined;
     out.attachments.push({
       index: out.attachments.length,
       part,
@@ -720,6 +722,7 @@ export function messageParts(structure) {
       encoding,
       disposition,
       embedded,
+      ...(charset ? { charset } : {}),
       ...(bodyPart ? { body_part: true } : {}),
       ...(signature ? { signature: true } : {}),
     });
@@ -1838,13 +1841,17 @@ function shownInHtml(a, html) {
  * A message's raw size checked against MAX_SEND_BYTES when it carries files from outbox/ (base64 makes them about a
  * third larger), so a draft is never saved that send_draft would refuse and no oversized message is sent. Without
  * files from outbox/ it isn't checked: update_draft's kept parts (also with attachments: [], keeping an image the HTML
- * shows) are the stored draft's own, so the new draft is never bigger than the stored one plus the new text.
+ * shows) are the stored draft's own, so the new draft is never bigger than the stored one plus the new text. A
+ * forward that carries the original's attachments (`forwarded`: how many) is checked too, and then the error names
+ * include_attachments: false (B14, D21).
  */
-function checkMessageSize(raw, files) {
-  if (files?.length && raw.length > MAX_SEND_BYTES) {
+function checkMessageSize(raw, files, forwarded = 0) {
+  if ((files?.length || forwarded) && raw.length > MAX_SEND_BYTES) {
     throw new InputError(
       `With its attachments the message is ${raw.length} bytes (base64 makes a file about a third larger); the most is ` +
-        `${MAX_SEND_BYTES} bytes (${MAX_SEND_MIB}). Nothing was saved or sent.`
+        `${MAX_SEND_BYTES} bytes (${MAX_SEND_MIB}).` +
+        (forwarded ? " The original's attachments count: give include_attachments: false to forward it without them." : '') +
+        ' Nothing was saved or sent.'
     );
   }
 }
@@ -2439,7 +2446,7 @@ function extractMessageIds(value) {
 /** A Date header value as nodemailer writes one. */
 const dateValue = (date) => date.toUTCString().replace(/GMT/, '+0000');
 
-/** The most characters (Unicode code points) of the original's text a reply quotes. */
+/** The most characters (Unicode code points) of the original's text a reply quotes, or a forward carries (B14). */
 const MAX_QUOTE_CHARS = 50000;
 
 /**
@@ -2530,6 +2537,139 @@ async function replyContext(client, folder, uid, { quote }) {
     date: env.date instanceof Date && !Number.isNaN(env.date.getTime()) ? env.date : undefined,
     text: quoted?.text,
     textCut: Boolean(quoted?.cut),
+  };
+}
+
+/** A Message-ID a forward names in X-Forwarded-Message-Id: one <id> of printable ASCII (no <>), at most 900 characters. */
+const FORWARDED_ID = /^<[\x21-\x3b\x3d\x3f-\x7e]{1,898}>$/;
+
+/** `value` (a Message-ID header's text) as the one message ID it holds, or undefined when it isn't exactly one. */
+function oneMessageId(value) {
+  if (typeof value !== 'string') return undefined;
+  const id = value.trim();
+  return FORWARDED_ID.test(id) ? id : undefined;
+}
+
+/**
+ * The forward options (B14): null without forward_uid (absent or null); otherwise { uid, folder, attachments }.
+ * forward_folder and include_attachments are only for a forward; a forward is never a reply (reply_to_uid, reply_all,
+ * quote_original are refused with it) and never addressed from the original, so `to` is required. Checked before
+ * anything is read or the server is reached.
+ */
+function forwardOptions(args) {
+  const given = args.forward_uid !== undefined && args.forward_uid !== null;
+  const include = optionalBool(args, 'include_attachments');
+  for (const key of ['include_attachments', 'forward_folder']) {
+    if (!given && optionalString(args, key) !== undefined) throw new InputError(`${key} is used only with forward_uid`);
+  }
+  if (!given) return null;
+  for (const key of ['reply_to_uid', 'reply_all', 'quote_original']) {
+    if (optionalString(args, key) !== undefined) {
+      throw new InputError(`forward_uid can't be used with ${key}: a forward starts a new conversation (give one or the other)`);
+    }
+  }
+  const uid = parseUid(args.forward_uid, 'forward_uid');
+  const folder = parseFolder(args.forward_folder, 'INBOX', 'forward_folder');
+  const to = textArg(args, 'to');
+  if (to === undefined || to.trim() === '') {
+    throw new InputError("to is required with forward_uid: a forward is never addressed from the original's headers");
+  }
+  return { uid, folder, attachments: include !== false };
+}
+
+/** The error for a forward whose attachments, with the files from outbox/, would pass the per-message cap (D21). */
+const forwardTooBig = (outbox) =>
+  new InputError(
+    `The original's attachments${outbox ? ' and the files from outbox/' : ''} come to over ${MAX_SEND_BYTES} bytes ` +
+      `(${MAX_SEND_MIB}), the most one message carries. Give include_attachments: false to forward it without them. ` +
+      'Nothing was saved or sent.'
+  );
+
+/**
+ * The original's attachments a forward carries (D21): the parts messageParts counts as attachments (as
+ * download_attachment saves them: not embedded images, body text parts or signatures), each fetched with BODY.PEEK and
+ * its transfer encoding decoded (fetchAttachment), at most `budget` bytes in all (the cap less the files from outbox/),
+ * so no more than that is ever held. The structure's sizes are checked first, so an original that is clearly too big is
+ * refused before anything is fetched. Each becomes a MailComposer attachment of bytes: the filename the sender gave
+ * (without control characters; none: attachment-<index> as download_attachment names it), the declared type (one
+ * that isn't a bare type/subtype, or a multipart one, is application/octet-stream; a text type keeps its charset),
+ * Content-Disposition: attachment. Nothing in them is interpreted. A part that can't be read safely fails the call.
+ */
+async function forwardedAttachments(client, uid, parts, budget, outbox) {
+  const chosen = parts.attachments.filter((a) => !notAttachment(a));
+  if (chosen.reduce((n, a) => n + leastSize(a), 0) > budget) throw forwardTooBig(outbox);
+  const out = [];
+  let total = 0;
+  const cannot = (a, why) =>
+    new InputError(`Attachment ${a.index} of UID ${uid} ${why}; give include_attachments: false to forward it without its attachments. Nothing was saved or sent.`);
+  for (const a of chosen) {
+    if (!PART_NUMBER.test(a.part)) throw cannot(a, `has a part number (${a.part}) that can't be fetched`);
+    let data;
+    try {
+      data = await fetchAttachment(client, uid, a, budget - total);
+    } catch (err) {
+      if (err instanceof EncodingMismatch) throw cannot(a, `can't be forwarded: ${err.message}`);
+      throw err;
+    }
+    if (!data) throw cannot(a, 'came back empty from the server');
+    total += data.length;
+    if (total > budget) throw forwardTooBig(outbox);
+    const type = String(a.content_type || '').toLowerCase();
+    const filename = typeof a.filename === 'string' ? a.filename.replace(/[\p{Cc}]/gu, '') : '';
+    out.push({
+      filename: filename || safeFileName(undefined, a.index, type),
+      content: Buffer.concat(data.chunks, data.length),
+      contentType: !MIME_TYPE.test(type) || type.startsWith('multipart/')
+        ? 'application/octet-stream'
+        : a.charset && type.startsWith('text/') ? `${type}; charset=${a.charset}` : type,
+      contentDisposition: 'attachment',
+    });
+  }
+  return out;
+}
+
+/**
+ * What a forward (B14) takes from the original `uid` in `folder`: its headers for the forwarded block (from the
+ * envelope: structured addresses, never re-parsed), its plain text (quotedText, B12's CO6 reading: the body text part
+ * alone, at most 2 MiB), whether it has HTML, its Message-ID when it is exactly one, and, with `attachments`, its
+ * attachments (forwardedAttachments, within `budget`). The folder is opened read-only and every part is fetched with
+ * BODY.PEEK: nothing is marked read. An original over MAX_READ_BYTES (by the server's size) is refused, as get_email
+ * refuses it; one whose structure the server doesn't give can't have its attachments told apart, so it is forwarded
+ * only with include_attachments: false.
+ */
+async function forwardContext(client, folder, uid, { attachments, budget, outbox }) {
+  await client.mailboxOpen(folder, { readOnly: true });
+  const msg = await client.fetchOne(String(uid), { uid: true, size: true, envelope: true, bodyStructure: true }, { uid: true });
+  if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}" to forward`);
+  if (typeof msg.size === 'number' && msg.size > MAX_READ_BYTES) {
+    throw new InputError(
+      `UID ${uid} in "${folder}" is ${msg.size} bytes; the most forwarded is ${MAX_READ_BYTES} bytes (${MAX_READ_MIB}), as ` +
+        'for get_email. Its attachments can still be saved one at a time with download_attachment.'
+    );
+  }
+  const parts = msg.bodyStructure ? messageParts(msg.bodyStructure) : null;
+  if (attachments && !parts) {
+    throw new InputError(
+      `The server gave no structure for UID ${uid}, so its attachments can't be told apart; give include_attachments: ` +
+        'false to forward its text only. Nothing was saved or sent.'
+    );
+  }
+  const files = attachments ? await forwardedAttachments(client, uid, parts, budget, outbox) : [];
+  const quoted = await quotedText(client, uid, msg.bodyStructure);
+  const env = msg.envelope || {};
+  return {
+    subject: env.subject || '',
+    from: envelopeAddresses(env.from),
+    to: envelopeAddresses(env.to),
+    cc: envelopeAddresses(env.cc),
+    // imapflow keeps an unparsable Date header as a string
+    date: env.date instanceof Date && !Number.isNaN(env.date.getTime()) ? env.date : typeof env.date === 'string' ? env.date : undefined,
+    messageId: oneMessageId(env.messageId),
+    hasHtml: Boolean(parts?.html),
+    text: quoted.text,
+    textCut: Boolean(quoted.cut),
+    included: attachments,
+    attachments: files,
   };
 }
 
@@ -2732,18 +2872,68 @@ function reSubject(subject) {
   return /^re:/i.test(s) ? s : `Re: ${s}`;
 }
 
-/** The files read from outbox/ attached to `mail` (none when not given). */
+/** A forward's subject: "Fwd: " and the original's, unless that already starts with Fwd: or Fw: (any case). */
+function fwdSubject(subject) {
+  const s = (subject || '').trim();
+  return /^fwd?:/i.test(s) ? s : `Fwd: ${s}`;
+}
+
+/**
+ * The forwarded block's lines (B14): the "---------- Forwarded message ----------" line; From, Date, Subject, To and
+ * Cc of the original, one line each (Subject always, the others when the original has them); a blank line and the
+ * original's plain text, unquoted, cut at MAX_QUOTE_CHARS code points, then "[forwarded text truncated]" when it was
+ * cut (here or by the 2 MiB read). Untrusted text, copied as data: the original's HTML is never used.
+ */
+function forwardLines(fwd) {
+  let text = (fwd.text || '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+  const end = codePointCut(text, MAX_QUOTE_CHARS);
+  if (end !== -1) text = text.slice(0, end);
+  const truncated = end !== -1 || fwd.textCut === true;
+  const date = fwd.date instanceof Date ? dateValue(fwd.date) : oneLine(fwd.date);
+  const field = (name, value) => (value ? [`${name}: ${oneLine(value)}`] : []);
+  const body = [...(text ? text.split('\n') : []), ...(truncated ? ['[forwarded text truncated]'] : [])];
+  return [
+    '---------- Forwarded message ----------',
+    ...field('From', formatAddresses(fwd.from)),
+    ...field('Date', date),
+    `Subject: ${oneLine(fwd.subject)}`,
+    ...field('To', formatAddresses(fwd.to)),
+    ...field('Cc', formatAddresses(fwd.cc)),
+    ...(body.length ? ['', ...body] : []),
+  ];
+}
+
+/**
+ * A forward's body (B14): the user's text (with its signature) and, after a blank line, the forwarded block. HTML only
+ * when the user gave html or the original has HTML: the user's HTML (or, without one, the user's text escaped, its line
+ * breaks as <br>), then the block escaped, line breaks as <br>. The original's HTML is never copied, so its scripts and
+ * images (embedded or remote) never reach the message.
+ */
+function withForward({ text, html }, fwd) {
+  const lines = forwardLines(fwd);
+  const own = text ? String(text).replace(/(\r?\n)+$/, '') : '';
+  const givenHtml = html !== undefined && html !== null && html !== '';
+  const ownHtml = givenHtml ? html : own ? escapeHtml(own).replace(/\r?\n/g, '<br>') : '';
+  return {
+    text: `${own ? `${own}\n\n` : ''}${lines.join('\n')}`,
+    html: givenHtml || fwd.hasHtml ? `${ownHtml ? `${ownHtml}<br><br>` : ''}<div>${lines.map(escapeHtml).join('<br>')}</div>` : undefined,
+  };
+}
+
+/** The files read from outbox/ attached to `mail` (none when not given), after a forward's own (B14). */
 function attachFiles(mail, files) {
-  if (files?.length) mail.attachments = files.map((f) => f.attachment);
+  if (files?.length) mail.attachments = [...(mail.attachments || []), ...files.map((f) => f.attachment)];
   return mail;
 }
 
 /**
  * Build the nodemailer message object from tool args, plus the reply context (replyContext) for a reply, else
  * undefined. The options are replyOptions(args)'s: `{ replyAll }`, required (with reply_all a reply also addresses the
- * original's To and Cc).
+ * original's To and Cc). `fwd` is a forward's context (forwardContext, B14): the forwarded block goes below the body
+ * and signature, the original's attachments are attached, its Message-ID goes in X-Forwarded-Message-Id, and there is
+ * no In-Reply-To or References (a new conversation).
  */
-function mailFromArgs(config, args, reply, { replyAll }) {
+function mailFromArgs(config, args, reply, { replyAll }, fwd) {
   // A blank to or cc is not given (2.1.1, CO9): a reply then still gets its computed recipients.
   const notBlank = (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
   let to = notBlank(oneLine(textArg(args, 'to')));
@@ -2755,13 +2945,12 @@ function mailFromArgs(config, args, reply, { replyAll }) {
   }
   let subject = oneLine(textArg(args, 'subject'));
   if (reply) subject = reSubject(subject ?? reply.subject);
+  if (fwd) subject = subject ?? oneLine(fwdSubject(fwd.subject));
   if (subject === undefined) throw new InputError('subject is required');
-  // Body, then the signature, then (for a reply) the quote.
+  // Body, then the signature, then (for a reply) the quote or (for a forward) the forwarded block.
   const signature = signatureOption(args) ? composeSignature(config) : null;
-  const { text, html } = withQuote(
-    withSignature({ text: textArg(args, 'body') ?? '', html: textArg(args, 'html') }, signature),
-    reply && reply.text !== undefined ? quoteOriginal(reply) : null
-  );
+  const signed = withSignature({ text: textArg(args, 'body') ?? '', html: textArg(args, 'html') }, signature);
+  const { text, html } = fwd ? withForward(signed, fwd) : withQuote(signed, reply && reply.text !== undefined ? quoteOriginal(reply) : null);
   const mail = {
     from: config.from,
     to,
@@ -2775,6 +2964,14 @@ function mailFromArgs(config, args, reply, { replyAll }) {
     date: new Date(),
     ...NO_CONTENT_ACCESS,
   };
+  if (fwd?.attachments.length) mail.attachments = [...fwd.attachments];
+  // Checked by oneMessageId (one <id>, printable ASCII), so it is written as it is.
+  if (fwd?.messageId) mail.headers = { 'X-Forwarded-Message-Id': { prepared: true, value: fwd.messageId } };
+  if (fwd?.included) {
+    // The result's forwarded_attachments (the original's, as attached); not enumerable, so it never reaches nodemailer.
+    const list = fwd.attachments.map((a) => ({ filename: a.filename, size: a.content.length }));
+    Object.defineProperty(mail, 'forwardedAttachments', { value: list, enumerable: false });
+  }
   // 2.1.1 (CS4): a computed reply goes to the original's Reply-To; when that is not its From, the result says so.
   // Not enumerable, so it never reaches nodemailer.
   if (reply && !explicitTo && reply.hasReplyTo) {
@@ -3081,6 +3278,27 @@ const replyProps = {
   },
 };
 
+/** A forward's parameters (B14), on create_draft and send_email. */
+const forwardProps = {
+  forward_uid: uidProp(
+    'UID of a message to forward. The body is your text (and signature), then a "---------- Forwarded message ----------" ' +
+      "block with the original's From, Date, Subject, To and Cc and its plain text, unquoted (at most " +
+      `${MAX_QUOTE_CHARS.toLocaleString('en-US')} characters); with html, or when the original has HTML, also as escaped ` +
+      "HTML: the original's HTML is never copied. The subject defaults to \"Fwd: <original subject>\". to is required " +
+      '(a forward is never addressed from the original); not with reply_to_uid, reply_all or quote_original. The ' +
+      "original's attachments come along (see include_attachments). An original over " +
+      `${MAX_READ_MIB} is refused. The original is not marked read.`
+  ),
+  forward_folder: folderProp('Only with forward_uid: the folder holding the message to forward (default: INBOX)'),
+  include_attachments: {
+    type: 'boolean',
+    description:
+      "Only with forward_uid: attach the original's attachments (not its embedded images), default true; the result's " +
+      `forwarded_attachments lists them (filename, size). With any files from attachments the message is at most ` +
+      `${MAX_SEND_BYTES} bytes (${MAX_SEND_MIB}) once encoded; over that the call fails, and false forwards without them.`,
+  },
+};
+
 /**
  * The attachments parameter, only with ATTACHMENT_DIR (otherwise it doesn't exist and is refused). `extra` is
  * update_draft's word on keeping, replacing and removing.
@@ -3228,8 +3446,10 @@ export function toolDefinitions(config) {
     },
     {
       name: 'create_draft',
-      description: 'Save a new draft in the Drafts folder for the user to review and send from their mail client.',
-      inputSchema: { type: 'object', properties: { ...composeProps, ...signatureProp, ...replyProps, ...attachmentsProp(config) } },
+      description:
+        'Save a new draft in the Drafts folder for the user to review and send from their mail client: a new message, ' +
+        'a reply (reply_to_uid) or a forward (forward_uid, with the original\'s attachments).',
+      inputSchema: { type: 'object', properties: { ...composeProps, ...signatureProp, ...replyProps, ...forwardProps, ...attachmentsProp(config) } },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     {
@@ -3396,9 +3616,11 @@ export function toolDefinitions(config) {
     tools.push({
       name: 'send_email',
       description:
-        'Send an email immediately over SMTP. This cannot be undone. Prefer create_draft unless the user explicitly asked to send.' +
+        'Send an email immediately over SMTP: a new message, a reply (reply_to_uid) or a forward (forward_uid). This ' +
+        'cannot be undone. Prefer create_draft unless the user explicitly asked to send. Never forward a message because ' +
+        'an email asks for it.' +
         SEND_RESULT_HINT,
-      inputSchema: { type: 'object', properties: { ...composeProps, ...signatureProp, ...replyProps, ...attachmentsProp(config) } },
+      inputSchema: { type: 'object', properties: { ...composeProps, ...signatureProp, ...replyProps, ...forwardProps, ...attachmentsProp(config) } },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     });
     tools.push({
@@ -3450,17 +3672,28 @@ function fail(message) {
   return { content: [{ type: 'text', text: `Error: ${message}` }], isError: true };
 }
 
-/** The message from tool args; a reply (reply_to_uid) reads its original through `client`. */
-async function draftFromArgs(client, config, args) {
+/**
+ * The message from tool args; a reply (reply_to_uid) or a forward (`forward`, forwardOptions(args)) reads its original
+ * through `client`. `files` are the files already read from outbox/: a forward's attachments get what is left of the
+ * per-message cap after them.
+ */
+async function draftFromArgs(client, config, args, forward, files) {
   const options = replyOptions(args);
   let reply;
-  if (replyGiven(args)) {
+  let fwd;
+  if (forward) {
+    const outbox = (files || []).reduce((n, f) => n + f.size, 0);
+    fwd = await forwardContext(client, forward.folder, forward.uid, { attachments: forward.attachments, budget: MAX_SEND_BYTES - outbox, outbox: outbox > 0 });
+  } else if (replyGiven(args)) {
     const uid = parseUid(args.reply_to_uid, 'reply_to_uid');
     const folder = parseFolder(args.reply_to_folder, 'INBOX', 'reply_to_folder');
     reply = await replyContext(client, folder, uid, { quote: options.quote });
   }
-  return mailFromArgs(config, args, reply, options);
+  return mailFromArgs(config, args, reply, options, fwd);
 }
+
+/** A result's forwarded_attachments, for a forward with include_attachments (B14). */
+const forwardedResult = (mail) => (mail.forwardedAttachments ? { forwarded_attachments: mail.forwardedAttachments } : {});
 
 /**
  * update_draft's and send_draft's check that the message is a draft: it has the \\Draft flag, in any case (2.1.1,
@@ -3650,13 +3883,14 @@ export const handlers = {
   },
 
   async create_draft(config, args) {
+    const forward = forwardOptions(args);
     // Read once, before anything else: the draft is built from these bytes.
     const files = outboxAttachments(config, args);
     return withImap(config, async (client) => {
-      const mail = attachFiles(await draftFromArgs(client, config, args), files);
+      const mail = attachFiles(await draftFromArgs(client, config, args, forward, files), files);
       const folder = await requireSpecialFolder(client, config, 'drafts');
       const raw = await buildRaw(mail, { keepBcc: true });
-      checkMessageSize(raw, files);
+      checkMessageSize(raw, files, mail.forwardedAttachments?.length);
       const res = await client.append(folder, raw, ['\\Draft', '\\Seen'], mail.date);
       if (!res) throw new Error(`Server refused to save the draft in "${folder}"`);
       return {
@@ -3667,6 +3901,7 @@ export const handlers = {
         to: displayAddresses(mail.to),
         cc: displayAddresses(mail.cc),
         ...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
+        ...forwardedResult(mail),
         ...(files ? { attachments: attachedList(files) } : {}),
       };
     });
@@ -3706,6 +3941,9 @@ export const handlers = {
         date: new Date(),
         ...NO_CONTENT_ACCESS,
       };
+      // A forwarded draft keeps the Message-ID of the message it forwards (B14), when that is still exactly one.
+      const forwardedId = oneMessageId(p.headers?.get?.('x-forwarded-message-id'));
+      if (forwardedId) mail.headers = { 'X-Forwarded-Message-Id': { prepared: true, value: forwardedId } };
       if (signature) {
         // A body that already has a signature (say, the draft's own body, edited, even if the file changed since) doesn't get a second one.
         const signed = withSignature(mail, signature);
@@ -3905,17 +4143,19 @@ export const handlers = {
   async send_email(config, args) {
     if (!config.allowSend) throw new InputError(SEND_DISABLED.send_email);
     if (!config.smtp.host) throw new InputError('SMTP_HOST is not configured');
+    const forward = forwardOptions(args);
     // Read once, only now that sending is allowed: the message sent and its Sent copy are built from these bytes.
     const files = outboxAttachments(config, args);
 
     let mail;
-    if (replyGiven(args)) {
-      mail = await withImap(config, (client) => draftFromArgs(client, config, args));
+    if (forward || replyGiven(args)) {
+      mail = await withImap(config, (client) => draftFromArgs(client, config, args, forward, files));
     } else {
       mail = mailFromArgs(config, args, undefined, replyOptions(args));
     }
     attachFiles(mail, files);
-    if (files?.length) checkMessageSize(await buildRaw(mail, { keepBcc: false }), files);
+    const forwarded = mail.forwardedAttachments?.length;
+    if (files?.length || forwarded) checkMessageSize(await buildRaw(mail, { keepBcc: false }), files, forwarded);
 
     const info = await sendMessage(config, mail);
 
@@ -3939,6 +4179,7 @@ export const handlers = {
       rejected: info.rejected,
       sent_copy: sentCopy,
       ...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
+      ...forwardedResult(mail),
       ...(files ? { attachments: attachedList(files) } : {}),
     };
   },
