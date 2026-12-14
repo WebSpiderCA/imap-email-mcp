@@ -150,6 +150,9 @@ mutations of the `N:*` filter and the oldest-first page each fail their tests.
 
 ## Tests (each fails on B22's head)
 
+Except two (review step 2): the never-backward merge test calls the new module alone, so it passes with B22's other
+code, and the mode test is skipped on Windows, where the build was checked.
+
 - Off: with no `IMAP_STATE_DIR` the schema has no `new_only` or `mark_checked`, and passing them is refused. Startup
   errors for a relative path and for a path that is a file.
 - First check: lists the newest `limit` messages with `first_check: true`. `mark_checked` stores `uidNext - 1`, and the
@@ -180,4 +183,24 @@ mutations of the `N:*` filter and the oldest-first page each fail their tests.
 
 ## Review
 
-(The review stage fills this in.)
+### B23 review (PR #32), step 2
+
+omp's review of 6e7c6eb: 2026-12-14 07:14:00 to 07:31:56 (18 min), 85,159 input, 129,548 output (119,409 reasoning)
+and 5,434,496 cache-read tokens, $0.0624.
+
+| Finding | Outcome |
+|---|---|
+| F1: `markChecked` writes a folder key `readState` rejects (over 1000 characters, CR/LF/NUL), so the next read calls the file corrupt and the other entries are lost | Fixed: one rule (`isFolderKey`) for reader and writer; a mark of such a folder is refused (InputError, nothing marked) before anything is made. Tests: the module refusal and the 1000-character round trip; through the tool, a 1001-character folder is listed but not marked and the file is unchanged |
+| F2: a UIDNEXT above 2^32 - 1 baselines above every UID and disables the folder | Fixed: such a UIDNEXT is unusable, and the search gives the highest UID, as without UIDNEXT. Test: a mock answering EXAMINE with UIDNEXT 9999999999 baselines at 31 |
+| F3: `keepCorrupt` checks a name, then renames: two processes in the same millisecond can overwrite a copy | Fixed: the name is claimed by an exclusive create (`wx`, a taken one gets the next suffix), then renamed over. Test: a name taken after any check (existsSync stubbed) is not overwritten; the copy goes to `-1` |
+| F4: a refused mark still makes the state folder | Wrong for the caps: a cap or size refusal needs a `state.json` in the folder, so it exists already. The one refusal possible with no file (F1's) comes before the folder is made, and its test checks that |
+| F5: `readOnlyHint: true` with `mark_checked` | By design (decision 12); the owner's call, noted separately. Unchanged |
+| README: "keeping the larger UID" without the UIDVALIDITY condition | Fixed ("while the UIDVALIDITY is the same") |
+| `.env.example`: "made on first use" | Fixed ("made on the first mark_checked") |
+| Tool description: "state_warning means the file was unreadable" | Fixed ("was corrupt"; a file that can't be read fails the call) |
+| Spec: "Tests (each fails on B22's head)" overstates | Fixed: a note names the two exceptions |
+| README: startup sentence leaves out a path that can't be checked | Fixed (on Linux and macOS, for example a path through a file) |
+| Test gaps 1 to 6 | Added: the F1 tests; the 1 MiB read cap, non-UTF-8, `state.json` a directory (read and mark fail), the 21st account and a mark past 1 MiB refused; `since_date`/`before_date` with `new_only` and `new_only: false`; no UIDVALIDITY fails the call, no UIDNEXT and an out-of-range one baseline by search; one account by name in a multi-account config; startup with a path through a file (ENOTDIR on POSIX) |
+
+Against 6e7c6eb's `checkState.js`, `search.js` and `tools/read.js`, the F1 (2), F2 and F3 tests fail; the others
+are coverage of code that was already right.

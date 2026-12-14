@@ -157,7 +157,7 @@ Add to your config file:
 | `MAX_ATTACHMENT_BYTES` | `26214400` (25 MiB) | The largest attachment `download_attachment` saves, and the largest file attached from `outbox/`, in bytes (at most 104,857,600, 100 MiB); a larger download is refused and the others are still saved, a larger file to attach stops the call. Each one is held in memory until it is complete. Files attached from `outbox/` come to at most 25 MiB per message whatever this says, so a value above that only raises the download limit |
 | `MAX_RECEIVED_BYTES` | `1073741824` (1 GiB) | The most `received/` may hold, in bytes: `download_attachment` refuses an attachment that would take it over this (or over 10,000 files); one call saves at most 256 MiB. Remove files from `received/` to make room |
 | `IMAP_ACCOUNTS_FILE` | none | Absolute path of a JSON file of accounts, for one server serving several mailboxes; see [Several accounts](#several-accounts), which also gives the numbered form of each setting above (`IMAP_1_HOST`, …) |
-| `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, or one that exists and isn't a folder, stops the server at startup. Server-wide |
+| `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, one that exists and isn't a folder, or one that can't be checked (on Linux and macOS, for example a path through a file) stops the server at startup. Server-wide |
 | `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
 
 ### Fewer tools, fewer tokens
@@ -337,10 +337,11 @@ it hasn't. Name every account in accounts_failed or not_read and say why. Never 
 folder in your own profile). It holds, per account and folder, the folder's UIDVALIDITY, the highest UID marked and
 when, plus a 16-character hash of the account's host, port and user: no password, no message content, no subjects and
 no addresses. Nothing is stored on the mail server and nothing is changed there: folders are opened read-only and no
-message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID), writes a temporary file
+message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID while the UIDVALIDITY is the same), writes a temporary file
 in the same folder and renames it over `state.json`, so two servers sharing the folder never leave half a file (a race
 costs at most a repeated message, never a skipped one). Entries for accounts you no longer configure are kept. At most
-20 accounts and 500 folders per account (a mark past that is refused, naming the cap), and 1 MiB.
+20 accounts and 500 folders per account (a mark past that is refused, naming the cap), and 1 MiB. A folder whose name
+is over 1,000 characters or holds a line break can be listed with `new_only` but not marked checked.
 
 ### Keeping your password out of the config
 

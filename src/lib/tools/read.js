@@ -51,7 +51,7 @@ const NEW_ONLY_HINT =
   'UID listed, or on a first check or a UIDVALIDITY change the folder\'s highest UID as the baseline, and gives it as ' +
   'marked_checked_uid; without mark_checked the next call lists the same messages again. The state is a local file ' +
   '(IMAP_STATE_DIR): nothing is changed on the mail server and nothing is marked read. state_warning means the file ' +
-  'was unreadable and treated as empty; a write that fails is an error saying nothing was marked.';
+  'was corrupt and treated as empty; a write that fails is an error saying nothing was marked.';
 
 /** list_emails' new_only and mark_checked, only with IMAP_STATE_DIR (B23). */
 const NEW_ONLY_PROPS = {

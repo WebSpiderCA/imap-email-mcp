@@ -291,8 +291,9 @@ export async function listMessagesAfter(client, folder, query, limit, { previews
   msgs.sort((a, b) => b.uid - a.uid);
   let highest;
   if (baseline && stored === null) {
+    // A UIDNEXT past what a UID can be (a broken server) would baseline above every UID: the search decides instead.
     const top =
-      Number.isSafeInteger(next) && next >= 1
+      Number.isSafeInteger(next) && next >= 1 && next - 1 <= MAX_UID
         ? next - 1
         : (await searchUids(client, { all: true }, folder)).reduce((m, u) => Math.max(m, u), 0);
     // A message listed that arrived after the folder was opened is above UIDNEXT - 1: the baseline is never below

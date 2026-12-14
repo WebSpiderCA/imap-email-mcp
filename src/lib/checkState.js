@@ -14,7 +14,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants as fsConstants,
-  existsSync,
   fstatSync,
   fsyncSync,
   mkdirSync,
@@ -46,6 +45,9 @@ export const MAX_STATE_FOLDERS = 500;
 
 /** A folder name in the file: what parseFolder takes (no line break or NUL), at most this long. */
 const MAX_FOLDER_NAME = 1000;
+
+/** Whether `folder` can be a folder key in the file: the reader and the writer apply the same rule. */
+const isFolderKey = (folder) => typeof folder === 'string' && folder.length > 0 && folder.length <= MAX_FOLDER_NAME && !/[\r\n\0]/.test(folder);
 
 /** The file is opened read-only and never waits on a FIFO (where the platform has O_NONBLOCK). */
 const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
@@ -111,7 +113,7 @@ function parseState(text) {
     const folders = new Map();
     for (const folder of folderNames) {
       const f = entry.folders[folder];
-      if (!folder || folder.length > MAX_FOLDER_NAME || /[\r\n\0]/.test(folder)) return bad('has a folder key that is not a folder name');
+      if (!isFolderKey(folder)) return bad('has a folder key that is not a folder name');
       if (!isPlainObject(f)) return bad("has a folder entry that isn't an object");
       if (extraKeys(f, ['uidvalidity', 'last_uid', 'checked_at']).length) return bad('has a folder key other than uidvalidity, last_uid and checked_at');
       if (typeof f.uidvalidity !== 'string' || !/^\d{1,20}$/.test(f.uidvalidity)) return bad("has a folder's uidvalidity that isn't a string of digits");
@@ -188,12 +190,33 @@ function serialize(accounts) {
   return `${JSON.stringify({ version: STATE_VERSION, accounts: out }, null, 2)}\n`;
 }
 
-/** A corrupt state.json kept beside it as state.json.corrupt-<ISO time, colons replaced>, never deleted or overwritten. */
+/**
+ * A corrupt state.json kept beside it as state.json.corrupt-<ISO time, colons replaced>, never deleted or overwritten.
+ * The name is claimed first by creating it exclusively (a taken one gets -1, -2, …), so another process keeping its
+ * own copy at the same moment can't take the same name; the file is then renamed over its own empty claim.
+ */
 function keepCorrupt(dir, now) {
   const base = join(dir, `${STATE_FILE}.corrupt-${now.toISOString().replace(/:/g, '-')}`);
   let target = base;
-  for (let n = 1; existsSync(target); n++) target = `${base}-${n}`;
-  renameSync(join(dir, STATE_FILE), target);
+  for (let n = 1; ; n++) {
+    try {
+      closeSync(openSync(target, 'wx', 0o600));
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      target = `${base}-${n}`;
+    }
+  }
+  try {
+    renameSync(join(dir, STATE_FILE), target);
+  } catch (err) {
+    try {
+      unlinkSync(target);
+    } catch {
+      // Already gone.
+    }
+    throw err;
+  }
 }
 
 /** `text` written to a temporary file in `dir` (owner-only), fsynced, then renamed over state.json. */
@@ -230,6 +253,13 @@ function writeAtomically(dir, text) {
 export function markChecked(dir, { account, server, folder, uidvalidity, uid, now = new Date() }) {
   const failed = (err) =>
     new Error(`${STATE_VAR}: the state could not be written (${err?.code || err?.message || 'error'}), so nothing was marked checked`);
+  // The server names the folder (box.path): one the reader would reject is refused here, before anything is made, so
+  // a mark never writes a file the next read calls corrupt.
+  if (!isFolderKey(folder)) {
+    throw new InputError(
+      `${STATE_VAR} can't store this folder's name (at most ${MAX_FOLDER_NAME} characters, no line break or NUL), so nothing was marked checked`
+    );
+  }
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch (err) {

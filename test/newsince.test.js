@@ -2,14 +2,17 @@
 // stored for the account and folder) and mark_checked (move the stored UID forward). The state is a local file,
 // state.json, per account and folder the folder's UIDVALIDITY and the highest UID marked; nothing changes on the mail
 // server. Every test has its own temporary directory, removed in a finally, and its own mock IMAP server.
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { markChecked, MAX_STATE_FOLDERS, readState, serverId, STATE_FILE } from '../src/lib/checkState.js';
+import { ImapFlow } from 'imapflow';
+import { markChecked, MAX_STATE_BYTES, MAX_STATE_FOLDERS, readState, serverId, STATE_FILE } from '../src/lib/checkState.js';
 import { loadConfig, validateConfig } from '../src/lib/config.js';
+import { InputError } from '../src/lib/errors.js';
 import { call, connectConfig, connectMcp, envFor } from './support/mcp.js';
 import { accountImap, appendRaw, startImap } from './support/mocks.js';
 
@@ -27,9 +30,9 @@ async function inTempDir(fn) {
  * `fn({ mcp, port, stateDir, base, env })` against a fresh mock server (gmail layout: INBOX holds UIDs 1 to 31, so
  * UIDNEXT is 32) and a server whose IMAP_STATE_DIR is <base>/state, not yet made; everything is closed and removed after.
  */
-async function withState(fn, { extra = {}, stateDir: dirOf = (base) => join(base, 'state') } = {}) {
+async function withState(fn, { extra = {}, stateDir: dirOf = (base) => join(base, 'state'), plugins = [] } = {}) {
   return inTempDir(async (base) => {
-    const imap = await startImap('gmail');
+    const imap = await startImap('gmail', plugins);
     const port = imap.address().port;
     const stateDir = dirOf(base);
     const env = envFor(port, { IMAP_STATE_DIR: stateDir, ...extra });
@@ -59,6 +62,42 @@ const append = (port, subject, flags = []) =>
 
 /** The mock's INBOX entry as a mark stores it, for the hand-written files. */
 const inboxEntry = (last_uid, uidvalidity = '1') => ({ uidvalidity, last_uid, checked_at: '2026-12-14T08:00:00.000Z' });
+
+/**
+ * A hoodiecrow plugin for a server that answers EXAMINE (a read-only open) oddly: each untagged response named `<code>`
+ * (UIDVALIDITY, UIDNEXT) is left out, or with `value` its number is replaced.
+ */
+const oddExamine = (code, value) => (server) => {
+  const original = server.getCommandHandler('EXAMINE');
+  server.setCommandHandler('EXAMINE', (connection, parsed, data, callback) => {
+    const send = connection.send;
+    connection.send = function (response, description, ...rest) {
+      if (!String(description).endsWith(` ${code}`)) return send.call(this, response, description, ...rest);
+      if (value === undefined) return undefined;
+      const [section, ...others] = response.attributes;
+      const edited = { ...response, attributes: [{ ...section, section: [section.section[0], value] }, ...others] };
+      return send.call(this, edited, description, ...rest);
+    };
+    return original(connection, parsed, data, (...args) => {
+      connection.send = send;
+      return callback(...args);
+    });
+  });
+};
+
+/** `fn` throws an InputError (a refusal, shown as given) whose message matches `re`. */
+const refused = (fn, re, message) => assert.throws(fn, (err) => err instanceof InputError && re.test(err.message), message);
+
+/** Make `folder` on the mock, as another mail client would. */
+async function createFolder(port, folder) {
+  const c = new ImapFlow({ host: '127.0.0.1', port, secure: false, auth: { user: 'testuser', pass: 'testpass' }, logger: false });
+  await c.connect();
+  try {
+    await c.mailboxCreate(folder);
+  } finally {
+    await c.logout();
+  }
+}
 
 describe('new mail since the last check (B23)', () => {
   it('off without IMAP_STATE_DIR: no new_only or mark_checked in the schema, and passing either is refused', async () => {
@@ -106,6 +145,9 @@ describe('new mail since the last check (B23)', () => {
       const problems = (value) => validateConfig(loadConfig(envFor(1, { IMAP_STATE_DIR: value })));
       assert.deepEqual(problems('relative/state'), ['IMAP_STATE_DIR must be an absolute path']);
       assert.deepEqual(problems(file), ['IMAP_STATE_DIR exists and is not a directory']);
+      // Through a file: POSIX can't check it (ENOTDIR) and stops the server; Windows says it is missing, so the first
+      // mark fails instead (the failed-write test).
+      assert.deepEqual(problems(join(file, 'state')), process.platform === 'win32' ? [] : ["IMAP_STATE_DIR can't be checked (ENOTDIR)"]);
       assert.deepEqual(problems(join(base, 'missing', 'state')), [], 'a missing folder is made on the first mark');
       assert.deepEqual(problems(base), []);
       assert.equal(existsSync(join(base, 'missing')), false, 'startup makes nothing');
@@ -222,6 +264,40 @@ describe('new mail since the last check (B23)', () => {
       assert.equal(res.total_matches, 2);
       assert.deepEqual(uids(await call(mcp, 'list_emails', { new_only: true })), [34, 33, 32]);
     });
+  });
+
+  it('since_date and before_date with new_only; new_only: false is the plain listing', async () => {
+    await withState(async ({ mcp, port, stateDir }) => {
+      const plain = await call(mcp, 'list_emails', { new_only: false, limit: 3 });
+      assert.deepEqual([uids(plain), plain.new_only, plain.first_check], [[31, 30, 29], undefined, undefined]);
+      assert.equal(existsSync(stateDir), false, 'a plain listing makes nothing');
+      await call(mcp, 'list_emails', { new_only: true, mark_checked: true });
+      await append(port, 'today');
+      assert.deepEqual(uids(await call(mcp, 'list_emails', { new_only: true, since_date: '2000-01-01' })), [32]);
+      const before = await call(mcp, 'list_emails', { new_only: true, before_date: '2000-01-01' });
+      assert.deepEqual([uids(before), before.stored_uid, before.total_matches], [[], 31, 0]);
+    });
+  });
+
+  it('a server giving no UIDVALIDITY fails the call; without UIDNEXT, or with one past the largest UID, the baseline is the highest UID', async () => {
+    await withState(
+      async ({ mcp, stateDir }) => {
+        const res = await call(mcp, 'list_emails', { new_only: true, mark_checked: true });
+        assert.match(res.error ?? '', /^Error: The server gave no UIDVALIDITY for "INBOX", so new_only can't tell which of its messages are new$/);
+        assert.equal(existsSync(stateDir), false);
+      },
+      { plugins: [oddExamine('UIDVALIDITY')] }
+    );
+    for (const [name, plugin] of [['no UIDNEXT', oddExamine('UIDNEXT')], ['UIDNEXT past 2^32 - 1', oddExamine('UIDNEXT', 9999999999)]]) {
+      await withState(
+        async ({ mcp, stateDir }) => {
+          const first = await call(mcp, 'list_emails', { new_only: true, mark_checked: true, limit: 2 });
+          assert.deepEqual([uids(first), first.first_check, first.marked_checked_uid], [[31, 30], true, 31], name);
+          assert.equal(stateOf(stateDir).accounts.default.folders.INBOX.last_uid, 31, name);
+        },
+        { plugins: [plugin] }
+      );
+    }
   });
 
   it('a changed UIDVALIDITY: uidvalidity_changed, re-baselined on mark; another server is a first check, its entry replaced', async () => {
@@ -351,6 +427,104 @@ describe('new mail since the last check (B23)', () => {
       assert.equal(statSync(stateDir).mode & 0o777, 0o700);
     });
   });
+
+  it('a folder name the file can\'t hold (over 1000 characters, a line break, NUL) is refused at mark, before anything is made', async () => {
+    await inTempDir(async (base) => {
+      const dir = join(base, 'state');
+      const mark = (folder) => markChecked(dir, { account: 'work', server: '0123456789abcdef', folder, uidvalidity: '1', uid: 5 });
+      for (const folder of ['F'.repeat(1001), 'a\nb', 'a\rb', 'a\0b', '']) {
+        refused(() => mark(folder), /^IMAP_STATE_DIR can't store this folder's name \(at most 1000 characters, no line break or NUL\), so nothing was marked checked$/, JSON.stringify(folder.slice(0, 5)));
+        assert.equal(existsSync(dir), false, 'nothing made');
+      }
+      assert.equal(mark('F'.repeat(1000)), 5);
+      const state = readState(dir);
+      assert.equal(state.warning, undefined, 'what a mark writes, the next read takes');
+      assert.equal(state.accounts.get('work').folders.get('F'.repeat(1000)).last_uid, 5);
+    });
+  });
+
+  it('through the tool: a folder named over 1000 characters is listed but not marked, and the file is unchanged', async () => {
+    await withState(async ({ mcp, port, stateDir }) => {
+      const long = 'L'.repeat(1001);
+      await createFolder(port, long);
+      await call(mcp, 'list_emails', { new_only: true, mark_checked: true });
+      const before = readFileSync(join(stateDir, STATE_FILE), 'utf8');
+      assert.equal((await call(mcp, 'list_emails', { folder: long, new_only: true })).first_check, true, 'listed');
+      const res = await call(mcp, 'list_emails', { folder: long, new_only: true, mark_checked: true });
+      assert.match(res.error ?? '', /^Error: IMAP_STATE_DIR can't store this folder's name .*, so nothing was marked checked$/);
+      assert.equal(readFileSync(join(stateDir, STATE_FILE), 'utf8'), before);
+      assert.equal((await call(mcp, 'list_emails', { new_only: true })).state_warning, undefined, 'the other entries stay usable');
+    });
+  });
+
+  it('a corrupt copy never overwrites another taken at the same moment', async () => {
+    await inTempDir(async (base) => {
+      const dir = join(base, 'state');
+      const now = new Date('2026-12-14T08:00:00.000Z');
+      const copy = join(dir, `${STATE_FILE}.corrupt-2026-12-14T08-00-00.000Z`);
+      writeState(dir, 'not json');
+      writeFileSync(copy, 'another process\'s copy');
+      // The other process takes the name after any check for it: existsSync can't see it.
+      mock.method(fs, 'existsSync', () => false);
+      syncBuiltinESMExports();
+      try {
+        markChecked(dir, { account: 'work', server: '0123456789abcdef', folder: 'INBOX', uidvalidity: '1', uid: 5, now });
+      } finally {
+        mock.restoreAll();
+        syncBuiltinESMExports();
+      }
+      assert.equal(readFileSync(copy, 'utf8'), 'another process\'s copy', 'not overwritten');
+      assert.equal(readFileSync(`${copy}-1`, 'utf8'), 'not json');
+      assert.deepEqual(readdirSync(dir).sort(), [STATE_FILE, `${STATE_FILE}.corrupt-2026-12-14T08-00-00.000Z`, `${STATE_FILE}.corrupt-2026-12-14T08-00-00.000Z-1`]);
+    });
+  });
+
+  it('the caps on read and write: over 1 MiB or not UTF-8 is corrupt, a directory fails, the 21st account and a mark past 1 MiB are refused', async () => {
+    await inTempDir(async (base) => {
+      const dir = join(base, 'state');
+      const mark = (account, folder = 'INBOX') => markChecked(dir, { account, server: '0123456789abcdef', folder, uidvalidity: '1', uid: 5 });
+      writeState(dir, `{"version":1,"accounts":{}}${' '.repeat(MAX_STATE_BYTES)}`);
+      assert.match(readState(dir).warning, /^IMAP_STATE_DIR: state\.json is over 1048576 bytes \(1 MiB\), so it was treated as empty/);
+      writeFileSync(join(dir, STATE_FILE), Buffer.from([0x7b, 0xff, 0x7d]));
+      assert.match(readState(dir).warning, /^IMAP_STATE_DIR: state\.json is not UTF-8 text, so it was treated as empty/);
+      rmSync(join(dir, STATE_FILE));
+      mkdirSync(join(dir, STATE_FILE));
+      assert.throws(() => readState(dir), /^Error: IMAP_STATE_DIR: state\.json (is not a file|can't be read \(\w+\))$/);
+      assert.throws(() => mark('work'), /^Error: IMAP_STATE_DIR: state\.json (is not a file|can't be read \(\w+\))$/, 'a mark fails too');
+      rmSync(join(dir, STATE_FILE), { recursive: true });
+      // 20 accounts: the 21st is refused and the file is unchanged; one of the 20 is still marked.
+      const entry = { server: '0123456789abcdef', folders: { INBOX: inboxEntry(1) } };
+      writeState(dir, { version: 1, accounts: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`a${i}`, entry])) });
+      const twenty = readFileSync(join(dir, STATE_FILE), 'utf8');
+      refused(() => mark('a20'), /^IMAP_STATE_DIR holds 20 accounts, the most, so account "a20" was not marked checked$/);
+      assert.equal(readFileSync(join(dir, STATE_FILE), 'utf8'), twenty);
+      assert.equal(mark('a0'), 5);
+      // Just under 1 MiB as a mark writes it: one more long folder name would pass it.
+      const name = (i) => `${String(i).padStart(4, '0')}${'n'.repeat(990)}`;
+      const accounts = {};
+      let n = 0;
+      for (let a = 0; ; a++) {
+        const folders = {};
+        for (let f = 0; f < MAX_STATE_FOLDERS; f++) folders[name(n++)] = inboxEntry(1);
+        accounts[`b${a}`] = { server: '0123456789abcdef', folders };
+        const size = Buffer.byteLength(JSON.stringify({ version: 1, accounts }, null, 2));
+        if (size > MAX_STATE_BYTES - 200 * 1024) break;
+      }
+      // Folders off the last account until the file (with its final newline) is at most 1 MiB: an entry is 1129 bytes
+      // as written, so it is within one entry of the cap and one more (1131 bytes, a 1000-character name) passes it.
+      const lastName = Object.keys(accounts).at(-1);
+      const last = accounts[lastName].folders;
+      for (const key of Object.keys(last)) {
+        if (Buffer.byteLength(JSON.stringify({ version: 1, accounts }, null, 2)) < MAX_STATE_BYTES) break;
+        delete last[key];
+      }
+      writeFileSync(join(dir, STATE_FILE), `${JSON.stringify({ version: 1, accounts }, null, 2)}\n`);
+      const full = readFileSync(join(dir, STATE_FILE), 'utf8');
+      assert.equal(readState(dir).warning, undefined, 'still readable');
+      refused(() => mark(lastName, 'X'.repeat(1000)), /^IMAP_STATE_DIR: the state would pass 1048576 bytes \(1 MiB\), so nothing was marked checked$/);
+      assert.equal(readFileSync(join(dir, STATE_FILE), 'utf8'), full);
+    });
+  });
 });
 
 describe('new mail since the last check across accounts (B23 with B22)', () => {
@@ -405,6 +579,14 @@ describe('new mail since the last check across accounts (B23 with B22)', () => {
         assert.deepEqual(after.accounts.broken, brokenEntry, 'the failed account\'s entry is untouched');
         assert.equal(after.accounts.work.folders.INBOX.last_uid, 33);
         assert.deepEqual(after.accounts.home, now.accounts.home, 'an account not in this config is kept');
+        // One account by name: its entry alone moves.
+        await appendRaw(accounts.work.imap.port, 'INBOX', 'Subject: work later\r\n\r\nx', []);
+        await appendRaw(accounts.home.imap.port, 'INBOX', 'Subject: home news\r\n\r\nx', []);
+        const one = await call(two, 'list_emails', { account: 'home', new_only: true, mark_checked: true });
+        assert.deepEqual([one.messages.map((m) => m.subject), one.stored_uid, one.marked_checked_uid], [['home news'], 31, 32]);
+        const named = stateOf(stateDir);
+        assert.equal(named.accounts.home.folders.INBOX.last_uid, 32);
+        assert.deepEqual(named.accounts.work, after.accounts.work, 'the other account is untouched');
         // Refused once for the whole call, before any connection, when mark_checked comes without new_only.
         assert.match((await call(two, 'list_emails', { account: 'all', mark_checked: true })).error, /mark_checked: true needs new_only: true/);
       } finally {
