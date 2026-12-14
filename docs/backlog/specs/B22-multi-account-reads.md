@@ -143,3 +143,20 @@ cache-read tokens, $0.0470. No correctness problem found in a production path; f
 | Minor: `list_folders` is never capped | By design (Step 0: the cap counts messages; folder lists are small) |
 | Minor: `config.accountResultLimit` not validated (NaN disables the cap) | Fixed: `accountResultCap` refuses anything but a whole number of at least 1, before any connection; new test fails on cfeec98 |
 | Minor: schema `maxItems: names.length` vs runtime `MAX_ACCOUNTS` | By design: the config refuses more than 20 accounts, so the two cannot differ |
+
+Review fixes: cb59d52. Gate: `npm test` 565 tests, 563 pass, 0 fail, 2 skipped (POSIX-only); `npm audit --omit=dev` 0
+vulnerabilities; `node --check` clean; CI green (runs 49300877618, 49300866132).
+
+### B22 review (PR #31), fix check 1
+
+omp fix check of cb59d52: 2026-12-14 06:47:13 to 06:52:24 (5 min 11 s), 49,613 input, 40,059 output and 1,500,032
+cache-read tokens, $0.0210. All four findings and the validated minor note confirmed fixed (finding 4 accepted as by
+design); the two new tests pin behaviour that was already correct (they pass on cfeec98). No defect, no failing gate:
+confirmed.
+
+#### Leftover nits (fix check 1)
+
+- `docs/backlog/specs/B22-multi-account-reads.md:42`: Step 0 says "the cap is never below `MAX_LIMIT`", which the
+  test hook (cap 5) contradicts; say "outside tests".
+- `src/lib/server.js:81`: `toolDefinitions` interpolates the raw `config.accountResultLimit`, not `accountResultCap`
+  (test-only: a bad hook value shows in the description; a non-primitive one would throw while listing).
