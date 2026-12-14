@@ -584,7 +584,9 @@ describe('all_folders without SORT: candidates are searched from the oldest of t
 // B20 (the 2.2 audit's SE1): all_folders lists each Message-ID from the copy that arrived first among those read, as
 // get_thread does. Sent holds the owner's "b20 plans"; INBOX a later copy with its Message-ID, From the owner and
 // another subject (a stranger's). "b20 label" is in Archive and, arriving later, in INBOX (first in folder order);
-// "b20 two labels" in Archive and, later, Sent; "b20 no id" (no Message-ID) in INBOX and Archive.
+// "b20 two labels" in Archive and, later, Sent; "b20 no id" (no Message-ID) in INBOX and Archive. "c20 forged" is the
+// owner's in Sent; a stranger's copy of it ("c20 forged, changed") arrived in Archive and, later, INBOX, and a third
+// shape ("c20 forged, again") later still in INBOX.
 const b20Message = (subject, id, date, arrived = date) => ({
   raw:
     `From: Me <me@example.com>\r\nTo: friend@example.com\r\nSubject: ${subject}\r\n` +
@@ -608,14 +610,21 @@ for (const layout of Object.keys(LAYOUTS)) {
           b20Message('b20 no id', '', '2026-02-01T12:00:00Z'),
           b20Message('b20 label', 'b20-label', '2026-04-02T12:00:00Z', '2026-04-03T12:00:00Z'),
           b20Message('b20 changed plans', 'b20-plans', '2026-04-05T12:00:00Z'),
+          b20Message('c20 forged, changed', 'c20-forged', '2026-04-09T12:00:00Z', '2026-04-11T12:00:00Z'),
+          b20Message('c20 forged, again', 'c20-forged', '2026-04-12T12:00:00Z'),
         ],
       };
-      sent.messages = [b20Message('b20 plans', 'b20-plans', '2026-04-01T12:00:00Z'), b20Message('b20 two labels', 'b20-two', '2026-03-02T12:00:00Z', '2026-03-03T12:00:00Z')];
+      sent.messages = [
+        b20Message('b20 plans', 'b20-plans', '2026-04-01T12:00:00Z'),
+        b20Message('b20 two labels', 'b20-two', '2026-03-02T12:00:00Z', '2026-03-03T12:00:00Z'),
+        b20Message('c20 forged', 'c20-forged', '2026-04-06T12:00:00Z'),
+      ];
       folders.Archive = {
         messages: [
           b20Message('b20 two labels', 'b20-two', '2026-03-02T12:00:00Z'),
           b20Message('b20 label', 'b20-label', '2026-04-02T12:00:00Z'),
           b20Message('b20 no id', '', '2026-02-01T12:00:00Z', '2026-02-02T12:00:00Z'),
+          b20Message('c20 forged, changed', 'c20-forged', '2026-04-09T12:00:00Z', '2026-04-10T12:00:00Z'),
         ],
       };
       server = hoodiecrow({ storage, plugins: L.plugins });
@@ -672,6 +681,26 @@ for (const layout of Object.keys(LAYOUTS)) {
         // Only the copies of a listed message count: with limit 1, b20 label's INBOX copy is not counted
         assert.equal(res.duplicates_skipped, limit === 1 ? undefined : 1, `limit ${limit}`);
       }
+    });
+
+    it('a differing copy in two folders is listed once, from its first copy; a third shape is listed and flagged too', async () => {
+      const res = await search({ subject: 'forged', limit: 10 });
+      assert.deepEqual(listed(res), [
+        ['INBOX', 'c20 forged, again', 'duplicate'],
+        [L.archive, 'c20 forged, changed', 'duplicate'],
+        [L.sent, 'c20 forged', 'duplicate'],
+      ], 'the stranger\'s INBOX copy (11 April) collapses into its Archive copy (10 April)');
+      assert.equal(res.duplicates_skipped, 1);
+      assert.equal(res.total_matches, 4);
+    });
+
+    it('a listed copy keeps its flag when the copies that differ from it are past limit', async () => {
+      const one = await search({ subject: 'forged', limit: 1 });
+      assert.deepEqual(listed(one), [['INBOX', 'c20 forged, again', 'duplicate']]);
+      assert.equal(one.duplicates_skipped, undefined, 'the left-out copy is of a message past limit');
+      const two = await search({ subject: 'forged', limit: 2 });
+      assert.deepEqual(listed(two), [['INBOX', 'c20 forged, again', 'duplicate'], [L.archive, 'c20 forged, changed', 'duplicate']]);
+      assert.equal(two.duplicates_skipped, 1);
     });
   });
 }

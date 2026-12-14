@@ -78,3 +78,23 @@ Status cell `PR #<n>` and Spec cell linked.
 ## Review
 
 (The review stage fills this in.)
+
+### B20 review (PR #29), step 1
+
+omp (DeepSeek V4.1 Flash) on 322d1f2, 2026-12-14 02:19:27–02:28:59 (9 min 32 s), 59,246 input, 74,967 output and
+4,156,672 cache-read tokens, $0.0401. Verdict: approve; no defect, four minor findings and one nit. omp ran the gate
+and the PR's proof (the 8 new tests on B19's `src/lib/search.js`: 0 pass, 8 fail) and a scratch probe of the paths the
+tests didn't cover (all as documented).
+
+| Finding | Outcome |
+|---|---|
+| 1. `search.js:346`: every new shape re-flags all the shapes of that Message-ID (O(k²), k up to folders × `limit`) | Fixed: the second shape flags both, each later one only itself. New test (three shapes, all flagged) fails with the third-shape branch removed |
+| 2. `tools/read.js:105`, `search.js:287`: `duplicates_skipped` "counts the copies left out" (only those of the messages listed are) | Fixed: "left out of the messages listed", as the README says |
+| 3. README, `tools/read.js`: "is listed once" contradicted by the next clause; `search.js:327` says "the first's" shape where any listed copy's is meant | Fixed: "identical copies ... are listed once" in both; the comment says "a listed copy's" |
+| 4. Nit: `PLAN-2.3.md`'s B20 paragraph says "lists each Message-ID once" | Fixed: the paragraph adds Step 0's choice (the differing copy is listed too, every listed copy flagged) |
+| 5. No test of a differing shape with two copies, nor of a flagged copy whose differing copies are past `limit` | Fixed: two tests per layout ("a differing copy in two folders is listed once ...", "a listed copy keeps its flag ..."); both fail on B19's `search.js` and with the collapse limited to the first copy's shape |
+| Note: an entry is placed by its first copy's INTERNALDATE, so a later identical copy doesn't lift it | By design: the spec keeps the first copy and orders the kept entries newest first; not changed |
+| Note: B19's module map says `lib/messageIds.js` imports none; it now imports `format.js` | Not changed: B19's spec records B19's layout; this spec's Step 0 records the move (`format.js` is a leaf, no cycle) |
+
+Gate after the fixes: `npm test` 508 tests, 506 pass, 2 skipped (POSIX-only), 0 fail; `npm audit --omit=dev` 0
+vulnerabilities; `node --check` ok on `src/lib/search.js`, `src/lib/tools/read.js`, `test/read.test.js`.

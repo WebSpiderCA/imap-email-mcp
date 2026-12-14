@@ -100,11 +100,12 @@ export function readTools(config) {
         '(each folder gives its limit newest matches by received date, so older mail moved into a folder later does ' +
         'not crowd out newer mail), ' +
         'folders_searched lists the folders, folders_failed any that could not be searched, folder_limit_reached: ' +
-        'true says there were more folders, and a message in more than one folder (same Message-ID) is listed once, ' +
-        'from the copy that arrived first among those read (each folder gives only its limit newest), so a later ' +
-        'copy reusing the ID never replaces it (duplicates_skipped counts the copies left out; total_matches counts ' +
-        'a match in each folder); a copy that differs in From, Subject or Date is listed as well, and every listed ' +
-        'copy of that Message-ID carries duplicate_message_id: true. With ' +
+        'true says there were more folders, and identical copies of a message in more than one folder (same ' +
+        'Message-ID) are listed once, from the copy that arrived first among those read (each folder gives only its ' +
+        'limit newest), so a later copy reusing the ID never replaces it (duplicates_skipped counts the copies left ' +
+        'out of the messages listed; total_matches counts a match in each folder); a copy that differs in From, ' +
+        'Subject or Date is listed as well, and every listed copy of that Message-ID carries ' +
+        'duplicate_message_id: true. With ' +
         'has_attachment the scan cap is spent folder by folder, INBOX first: folders_not_scanned lists the folders ' +
         'it never reached. Where a folder isn\'t put in date order by SORT (a server without SORT or that refuses it, ' +
         'or a folder of over 500,000 messages), putting its matches in date order counts against the cap too; a ' +

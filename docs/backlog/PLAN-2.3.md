@@ -63,7 +63,8 @@ function's body is byte-for-byte the one it moved from (a script can show it), s
 ### B20: `all_folders` first copy (2.2 audit SE1, deferred)
 
 `search_emails` with `all_folders` lists each Message-ID once, from the copy that arrived first (INTERNALDATE, then
-folder order, then UID), as `get_thread` does since 2.2.0, and flags a differing copy `duplicate_message_id: true`.
+folder order, then UID), as `get_thread` does since 2.2.0, and flags a differing copy `duplicate_message_id: true`
+(Step 0: the differing copy is listed too, and every listed copy of that ID is flagged).
 The merge reads only each folder's `limit` newest, so the spec says what "first" means when the earliest copy isn't
 among them (the default: first among the copies read, documented as such).
 
