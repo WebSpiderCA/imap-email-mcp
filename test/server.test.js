@@ -17,7 +17,12 @@ import { simpleParser } from 'mailparser';
 import { SMTPServer } from 'smtp-server';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createServer, loadConfig, sentCopySkipped, buildRaw, sendMessage, SERVER_ID_NAME_CHARS, TOOL_GROUPS, toolDefinitions, toolSelection, validateConfig, VERSION } from '../server.js';
+import { createServer, toolDefinitions } from '../src/lib/server.js';
+import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from '../src/lib/config.js';
+import { sentCopySkipped, SERVER_ID_NAME_CHARS } from '../src/lib/send.js';
+import { buildRaw } from '../src/lib/compose.js';
+import { sendMessage } from '../src/lib/smtpClient.js';
+import { VERSION } from '../src/lib/constants.js';
 
 const require = createRequire(import.meta.url);
 const hoodiecrow = require('hoodiecrow-imap');
@@ -385,7 +390,7 @@ const SERVER_SETTINGS = [
 const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k))), ...settings });
 /** The variables server.js reads from the environment, from its source. */
 const settingsRead = () =>
-  [...new Set([...readFileSync(fileURLToPath(new URL('../server.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
+  [...new Set([...readFileSync(fileURLToPath(new URL('../src/lib/config.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
 
 function envFor(imapPort, extra = {}) {
   return {
@@ -2465,7 +2470,7 @@ describe('listing and all_folders on awkward accounts', () => {
 
 describe('the attachment rule and previews, directly', () => {
   it('messageParts: message/rfc822 is one leaf; an attachment-marked image is attached; a lone PDF has no body', async () => {
-    const { messageParts } = await import('../server.js');
+    const { messageParts } = await import('../src/lib/messageParts.js');
     const parts = messageParts({
       type: 'multipart/mixed',
       childNodes: [
@@ -2486,7 +2491,7 @@ describe('the attachment rule and previews, directly', () => {
   });
 
   it('previewText: an escape, group, character or tag cut off by the 4 KB fetch is dropped', async () => {
-    const { previewText } = await import('../server.js');
+    const { previewText } = await import('../src/lib/messageParts.js');
     const qp = (s) => previewText(Buffer.from(s, 'latin1'), { type: 'text/plain', encoding: 'quoted-printable', charset: 'utf-8' });
     assert.equal(qp('Caf=C3=A9 =E2=82'), 'Café', 'a UTF-8 character cut off is left out');
     assert.equal(qp('ab=C'), 'ab');
@@ -3313,7 +3318,7 @@ describe('STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)', () => {
   });
 
   it('both default to true; values other than true/false are a startup problem', async () => {
-    const { loadConfig: load, validateConfig } = await import('../server.js');
+    const { loadConfig: load, validateConfig } = await import('../src/lib/config.js');
     const base = { IMAP_HOST: 'h', IMAP_USER: 'u', IMAP_PASSWORD: 'p' };
     const cfg = load(base);
     assert.equal(cfg.imap.requireTls, true);
@@ -3334,7 +3339,7 @@ describe('STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)', () => {
 describe('configuration', () => {
   const base = { IMAP_HOST: 'h', IMAP_USER: 'u', IMAP_PASSWORD: 'p' };
   it('reports invalid numbers instead of silently using defaults', async () => {
-    const { loadConfig: load, validateConfig } = await import('../server.js');
+    const { loadConfig: load, validateConfig } = await import('../src/lib/config.js');
     const problems = validateConfig(load({ ...base, IMAP_PORT: '0', MAX_BODY_CHARS: 'abc', IMAP_SOCKET_TIMEOUT: '-5' }));
     assert.equal(problems.length, 3);
     assert.match(problems.join('\n'), /IMAP_PORT must be a positive whole number \(got "0"\)/);
@@ -3346,7 +3351,8 @@ describe('configuration', () => {
     assert.deepEqual(validateConfig(load({ ...base, MAX_BODY_CHARS: '100' })), []);
   });
   it('the tool schemas and descriptions state the bounds and results the code has', async () => {
-    const { loadConfig: load, toolDefinitions } = await import('../server.js');
+    const { loadConfig: load } = await import('../src/lib/config.js');
+    const { toolDefinitions } = await import('../src/lib/server.js');
     const tools = toolDefinitions(load({ ...base, ALLOW_PERMANENT_DELETE: 'true', ALLOW_SEND: 'true' }));
     const tool = (name) => tools.find((t) => t.name === name);
     for (const name of ['get_email', 'get_draft']) {
@@ -3394,7 +3400,7 @@ describe('configuration', () => {
   });
 
   it('counts MOVE and UIDPLUS as present on an IMAP4rev2-only server (RFC 9051 Appendix E)', async () => {
-    const { hasCap } = await import('../server.js');
+    const { hasCap } = await import('../src/lib/imapClient.js');
     const session = (caps, enabled = []) => ({ capabilities: new Map(caps.map((c) => [c, true])), enabled: new Set(enabled) });
     for (const name of ['MOVE', 'UIDPLUS']) {
       assert.equal(hasCap(session(['IMAP4rev2']), name), true, `${name}: folded into rev2`);
@@ -3408,20 +3414,23 @@ describe('configuration', () => {
   });
 
   it('your own addresses for replies: EMAIL_FROM\'s address, SMTP_USER and IMAP_USER, lower-case', async () => {
-    const { loadConfig: load, ownAddresses } = await import('../server.js');
+    const { loadConfig: load } = await import('../src/lib/config.js');
+    const { ownAddresses } = await import('../src/lib/compose.js');
     const env = { IMAP_HOST: 'h', IMAP_PASSWORD: 'p', IMAP_USER: 'Box@Example.com', SMTP_USER: 'Login@Example.com', EMAIL_FROM: '"Me, Really" <Me@Example.com>' };
     assert.deepEqual([...ownAddresses(load(env))].sort(), ['box@example.com', 'login@example.com', 'me@example.com']);
   });
 
   it('EMAIL_FROM with a second @ after the mailbox names no address (nodemailer 10.6.7, B18)', async () => {
-    const { loadConfig: load, ownAddresses } = await import('../server.js');
+    const { loadConfig: load } = await import('../src/lib/config.js');
+    const { ownAddresses } = await import('../src/lib/compose.js');
     const env = { IMAP_HOST: 'h', IMAP_PASSWORD: 'p', IMAP_USER: 'box@example.com' };
     assert.deepEqual([...ownAddresses(load({ ...env, EMAIL_FROM: 'me@evil.example\u00a0@example.com' }))], ['box@example.com'], 'the mailbox before the second @ is not taken');
     assert.deepEqual([...ownAddresses(load({ ...env, EMAIL_FROM: '"Team @ Acme" <team@example.com>' }))].sort(), ['box@example.com', 'team@example.com'], 'an @ in a quoted display name still leaves the address');
   });
 
   it('create_draft and send_email take reply_all and quote_original as booleans', async () => {
-    const { loadConfig: load, toolDefinitions } = await import('../server.js');
+    const { loadConfig: load } = await import('../src/lib/config.js');
+    const { toolDefinitions } = await import('../src/lib/server.js');
     const tools = toolDefinitions(load({ ...base, ALLOW_SEND: 'true' }));
     for (const name of ['create_draft', 'send_email']) {
       const props = tools.find((t) => t.name === name).inputSchema.properties;
@@ -3432,7 +3441,7 @@ describe('configuration', () => {
   });
 
   it('SIGNATURE_FILE at startup: a missing, unreadable, non-UTF-8 or over-10 KB file is reported', async () => {
-    const { loadConfig: load, validateConfig } = await import('../server.js');
+    const { loadConfig: load, validateConfig } = await import('../src/lib/config.js');
     const dir = mkdtempSync(join(tmpdir(), 'imap-mcp-sigcfg-'));
     try {
       const file = (name, data) => {
@@ -3463,7 +3472,8 @@ describe('configuration', () => {
   });
 
   it('create_draft, update_draft and send_email take signature as a boolean', async () => {
-    const { loadConfig: load, toolDefinitions } = await import('../server.js');
+    const { loadConfig: load } = await import('../src/lib/config.js');
+    const { toolDefinitions } = await import('../src/lib/server.js');
     const tools = toolDefinitions(load({ ...base, ALLOW_SEND: 'true' }));
     for (const name of ['create_draft', 'update_draft', 'send_email']) {
       const prop = tools.find((t) => t.name === name).inputSchema.properties.signature;
@@ -3474,7 +3484,7 @@ describe('configuration', () => {
   });
 
   it('IMAP_CONNECTION_TIMEOUT wins over the old IMAP_AUTH_TIMEOUT name', async () => {
-    const { loadConfig: load } = await import('../server.js');
+    const { loadConfig: load } = await import('../src/lib/config.js');
     assert.equal(load({ ...base, IMAP_AUTH_TIMEOUT: '7000' }).imap.connectionTimeout, 7000);
     assert.equal(load({ ...base, IMAP_AUTH_TIMEOUT: '7000', IMAP_CONNECTION_TIMEOUT: '9000' }).imap.connectionTimeout, 9000);
   });
@@ -3917,7 +3927,7 @@ const B9_STORAGE = {
 
 describe('safeFileName: an attachment filename becomes one safe name', () => {
   it('makes every hostile name a plain file name', async () => {
-    const { safeFileName } = await import('../server.js');
+    const { safeFileName } = await import('../src/lib/attachments.js');
     const once = HOSTILE.map(([name, expected, type], i) => [name, i, type, expected.replace(' (2)', '')]);
     for (const [name, i, type, expected] of once) {
       assert.equal(safeFileName(name, i, type), expected, JSON.stringify(name));
@@ -4105,7 +4115,7 @@ describe('attachment folder: startup and changes after it (B9)', () => {
   });
 
   it('creates outbox/ and received/; a missing, relative, file or linked ATTACHMENT_DIR, or linked subfolder, stops the server', async () => {
-    const { loadConfig: load, validateConfig, prepareAttachments } = await import('../server.js');
+    const { loadConfig: load, validateConfig, prepareAttachments } = await import('../src/lib/config.js');
     const check = (dir, extra = {}) => validateConfig(load({ ...base, ATTACHMENT_DIR: dir, ...extra }));
     const ok = fresh();
     assert.deepEqual(check(ok.dir), []);
@@ -4178,7 +4188,7 @@ describe('attachment folder: startup and changes after it (B9)', () => {
     const r = fresh();
     const imap = hoodiecrow({ storage: B9_STORAGE.gmail(), plugins: LAYOUTS.gmail.plugins });
     await new Promise((resolve) => imap.listen(0, '127.0.0.1', resolve));
-    const { loadConfig: load, validateConfig, prepareAttachments } = await import('../server.js');
+    const { loadConfig: load, validateConfig, prepareAttachments } = await import('../src/lib/config.js');
     const config = load(envFor(imap.address().port, { ATTACHMENT_DIR: r.dir }));
     assert.deepEqual(validateConfig(config), []);
     assert.deepEqual(prepareAttachments(config), []);
@@ -5016,7 +5026,7 @@ describe('attachments: limits of a whole message, swaps and the read (B10)', () 
     const mcp = await connectConfig(s.config);
     try {
       assert.match((await call(mcp, 'send_email', { to: 'r@example.com', subject: 's', body: 'b', attachments: ['ok.txt'] })).error, /Sending is disabled/);
-      const { handlers } = await import('../server.js');
+      const { handlers } = await import('../src/lib/server.js');
       await assert.rejects(handlers.send_email(s.config, { to: 'r@example.com', subject: 's', attachments: ['ok.txt'] }), /Sending is disabled/);
       assert.deepEqual(opened, []);
       assert.ok((await mcp.listTools()).tools.find((t) => t.name === 'create_draft').inputSchema.properties.attachments, 'drafts still take them');
@@ -5114,7 +5124,7 @@ describe('provider compatibility: IMAP ID and Proton Mail Bridge (B11)', () => {
   };
 
   it('a server advertising ID receives exactly the name and the version, before any folder is opened', async () => {
-    const { VERSION } = await import('../server.js');
+    const { VERSION } = await import('../src/lib/constants.js');
     const ids = [];
     // Every command the four tools send that opens or lists anything is refused before ID: LIST (list_folders,
     // and the Drafts lookup), SELECT and EXAMINE (list_emails, list_drafts), APPEND (create_draft).
@@ -5652,7 +5662,7 @@ describe('2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
         ]
       );
       assert.equal(readFileSync(received('attachment-0'), 'utf8'), 'MZ-EXE');
-      const { safeFileName, riskyName } = await import('../server.js');
+      const { safeFileName, riskyName } = await import('../src/lib/attachments.js');
       assert.equal(safeFileName(undefined, 2, 'application/x-msdownload'), 'attachment-2');
       assert.equal(safeFileName(undefined, 2, 'application/x-sh'), 'attachment-2');
       assert.equal(safeFileName(undefined, 2, 'application/pdf'), 'attachment-2.pdf', 'a safe type keeps its extension');
@@ -5676,7 +5686,7 @@ describe('2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
   });
 
   it('macOS: the quarantine attribute through /usr/bin/xattr; a failure is reported, the file still saved', async () => {
-    const { markFromInternet } = await import('../server.js');
+    const { markFromInternet } = await import('../src/lib/attachments.js');
     const calls = [];
     const exec = (fail) => (file, args, options, cb) => {
       calls.push({ file, args, options });
@@ -5736,7 +5746,7 @@ describe('2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
     } finally {
       await files.mcp.close();
     }
-    const { validateConfig } = await import('../server.js');
+    const { validateConfig } = await import('../src/lib/config.js');
     assert.equal(loadConfig(envFor(1)).maxReceivedBytes, 1073741824, 'default 1 GiB');
     assert.deepEqual(validateConfig(loadConfig(envFor(1, { MAX_RECEIVED_BYTES: 'lots' }))), ['MAX_RECEIVED_BYTES must be a positive whole number (got "lots")']);
   });
@@ -5931,7 +5941,7 @@ describe('2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
   });
 
   it('a signature inside ATTACHMENT_DIR (received/, outbox/ or the folder itself) is refused (FS10)', async () => {
-    const { validateConfig } = await import('../server.js');
+    const { validateConfig } = await import('../src/lib/config.js');
     const r = attachmentRoot();
     try {
       mkdirSync(join(r.dir, 'received'));
@@ -6002,7 +6012,7 @@ describe('2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
 
   it('a FIFO as SIGNATURE_FILE is refused without blocking (FS5)', { skip: process.platform === 'win32' && 'POSIX FIFOs only', timeout: 20000 }, async () => {
     const { execFileSync } = await import('node:child_process');
-    const { validateConfig } = await import('../server.js');
+    const { validateConfig } = await import('../src/lib/config.js');
     const fifo = join(dir, 'fifo');
     execFileSync('mkfifo', [fifo]);
     assert.deepEqual(validateConfig(loadConfig(envFor(port, { SIGNATURE_FILE: fifo }))), [`SIGNATURE_FILE "${fifo}" is not a file`]);
@@ -6011,7 +6021,7 @@ describe('2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
 
 describe('2.1.1: HTML links and the attachments cap (CO3, CO4, CO7)', () => {
   it('htmlLinks finds a link after U+0130 (whose lower case is longer) and in <img/src=...>', async () => {
-    const { htmlLinks } = await import('../server.js');
+    const { htmlLinks } = await import('../src/lib/messageParts.js');
     assert.deepEqual(htmlLinks(`${'\u0130'.repeat(20)}<style>a{background:url(cid:a)}</style><img src="cid:b">`), ['cid:a', 'cid:b']);
     assert.deepEqual(htmlLinks('<p>\u0130</p><STYLE>x{}</STYLE><img src="cid:c">'), ['cid:c'], 'any case of </style>');
     assert.deepEqual(htmlLinks('<img/src="cid:x"><a/href=cid:y>z</a>'), ['cid:x', 'cid:y']);

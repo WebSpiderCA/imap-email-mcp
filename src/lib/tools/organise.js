@@ -1,0 +1,274 @@
+/**
+ * IMAP Email MCP Server: the organise group's tools (B16): move_email, mark_email, delete_email.
+ *
+ * @license MIT
+ */
+
+import { InputError } from '../errors.js';
+import { hasCap, requireSpecialFolder, sameFolder, withImap } from '../imapClient.js';
+import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from '../move.js';
+import { MAX_BULK, parseFolder, parseUidTarget } from '../validation.js';
+import { flaggedHint, folderProp, partialHint, quotedKey, uidProp } from './common.js';
+
+const SOURCE_FLAGGED = ['a source_message of', quotedKey(SOURCE_MESSAGES['flagged-deleted']), 'the original'];
+
+/** mark_email's, move_email's and delete_email's list of UIDs, the alternative to uid. */
+const uidsProp = (verb) => ({
+  type: 'array',
+  items: { type: 'integer', minimum: 1 },
+  minItems: 1,
+  maxItems: MAX_BULK,
+  description: `UIDs to ${verb}, each a single number (up to ${MAX_BULK}; duplicates count once); or give uid`,
+});
+
+export function organiseTools(config) {
+  return [
+    {
+      name: 'move_email',
+      description:
+        'Move one email (uid), or many (uids), to another folder (archive, junk, a custom folder).' +
+        flaggedHint('moved', ...SOURCE_FLAGGED) +
+        partialHint('moved is false: the email was copied to the target but is still in the source folder') +
+        ` With uids (up to ${MAX_BULK}), each email is moved on its own and the result reports each UID: moved lists ` +
+        'the moved ones, not_found those not in the source folder (skipped), and source_message and new_uids are ' +
+        'keyed by UID. partial: true there means the UIDs in partial_uids were copied but are still in the source ' +
+        'folder: do not retry those; tell the user. failed gives a reason per UID: "nothing changed" where the server ' +
+        'refused it, or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
+        'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
+        'have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          uid: uidProp('Message UID (a single number from list_emails or search_emails); or give uids'),
+          uids: uidsProp('move'),
+          source_folder: folderProp('Folder the emails are in now (default: INBOX)'),
+          target_folder: folderProp('Destination folder (see list_folders)'),
+        },
+        required: ['target_folder'],
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    {
+      name: 'mark_email',
+      description:
+        'Mark one email (uid), or many (uids), read/unread and/or flagged/unflagged.' +
+        ` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
+        'any, not_updated (the server refused a change for those, or the connection was lost during it; the other ' +
+        'change may have been made; marking them again is safe) and not_attempted (the connection was lost before ' +
+        'those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the ' +
+        'updated UIDs.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          uid: uidProp('Message UID (a single number from list_emails or search_emails); or give uids'),
+          uids: uidsProp('mark'),
+          folder: folderProp(),
+          seen: { type: 'boolean', description: 'true = read, false = unread' },
+          flagged: { type: 'boolean', description: 'true = flagged/starred, false = not' },
+        },
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    {
+      name: 'delete_email',
+      description:
+        (config.allowPermanentDelete
+          ? 'Move one email (uid), or many (uids), to Trash. With permanent=true, remove it for good (cannot be undone): there is no copy in Trash, and ' +
+            'deleted: false means nothing was removed; partial: true says it is flagged \\Deleted for the ' +
+            "user's mail client to purge: do not retry. permanent=true takes one uid only: with uids it is refused."
+          : 'Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.') +
+        ' For one uid:' +
+        flaggedHint('deleted', ...SOURCE_FLAGGED) +
+        partialHint('deleted (one uid) is false: the email is still in its folder (source_message says what happened to the original)') +
+        ` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
+        '(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; ' +
+        'failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in ' +
+        'the Trash folder itself (by any spelling of its name) are refused: a delete with uids never deletes for good.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          uid: uidProp('Message UID (a single number from list_emails or search_emails); or give uids'),
+          uids: uidsProp('move to Trash'),
+          folder: folderProp(),
+          ...(config.allowPermanentDelete
+            ? {
+                permanent: {
+                  type: 'boolean',
+                  description: 'Delete for good instead of moving to Trash (default false); one uid only, not with uids',
+                },
+              }
+            : {}),
+        },
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+  ];
+}
+
+export const organiseHandlers = {
+  async move_email(config, args) {
+    const { uid, uids } = parseUidTarget(args);
+    const source = parseFolder(args.source_folder, 'INBOX', 'source_folder');
+    const target = parseFolder(args.target_folder, undefined, 'target_folder');
+    const same = () => new InputError('source_folder and target_folder are the same');
+    if (source === target) throw same();
+    return withImap(config, async (client) => {
+      // The same mailbox spelled another way (without its namespace prefix, or in another case): refused before anything
+      // is opened, so no copy or expunge runs inside the one folder (R2.2, DG1).
+      if (await sameFolder(client, source, target)) {
+        throw new InputError(
+          'source_folder and target_folder are the same folder on this server (compared as it opens them: its namespace ' +
+            'prefix added, and names that differ only in case taken as one folder unless list_folders shows both)'
+        );
+      }
+      if (uids) return moveMany(client, uids, source, target);
+      await client.mailboxOpen(source);
+      await assertExists(client, uid, source);
+      const moved = await moveOne(client, uid, target);
+      const partial = moved.original === 'not-flagged';
+      return {
+        moved: !partial,
+        ...(partial ? { partial: true } : {}),
+        uid,
+        from: source,
+        to: target,
+        new_uid: moved.newUid,
+        source_message: SOURCE_MESSAGES[moved.original],
+      };
+    });
+  },
+
+  async mark_email(config, args) {
+    const { uid, uids } = parseUidTarget(args);
+    const folder = parseFolder(args.folder, 'INBOX');
+    if (typeof args.seen !== 'boolean' && typeof args.flagged !== 'boolean') {
+      throw new InputError('Give seen and/or flagged');
+    }
+    const add = [];
+    const remove = [];
+    if (args.seen === true) add.push('\\Seen');
+    if (args.seen === false) remove.push('\\Seen');
+    if (args.flagged === true) add.push('\\Flagged');
+    if (args.flagged === false) remove.push('\\Flagged');
+    return withImap(config, async (client) => {
+      await client.mailboxOpen(folder);
+      if (uids) {
+        const { present, notFound } = await partitionExisting(client, uids, folder);
+        const updated = [];
+        const notUpdated = [];
+        let notAttempted = [];
+        // One message at a time, each a single validated UID: a refusal is known per message. Both changes are
+        // tried even when the first is refused, so the other isn't silently skipped. A lost connection (or any
+        // other error: imapflow reports a refused STORE as false, so a throw on a live connection isn't expected)
+        // stops the run with what was done so far: the UID in flight is not_updated, the rest not_attempted.
+        for (const [i, one] of present.entries()) {
+          if (!client.usable) {
+            notAttempted = present.slice(i);
+            break;
+          }
+          let added;
+          let removed;
+          try {
+            added = !add.length || (await client.messageFlagsAdd(String(one), add, { uid: true }));
+            removed = !remove.length || (await client.messageFlagsRemove(String(one), remove, { uid: true }));
+          } catch {
+            notUpdated.push(one);
+            notAttempted = present.slice(i + 1);
+            break;
+          }
+          (added && removed ? updated : notUpdated).push(one);
+        }
+        return {
+          updated,
+          not_found: notFound,
+          ...(notUpdated.length ? { not_updated: notUpdated } : {}),
+          ...(notAttempted.length ? { not_attempted: notAttempted } : {}),
+          folder,
+          flags_added: add,
+          flags_removed: remove,
+        };
+      }
+      await assertExists(client, uid, folder);
+      if (add.length) await client.messageFlagsAdd(String(uid), add, { uid: true });
+      if (remove.length) await client.messageFlagsRemove(String(uid), remove, { uid: true });
+      const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
+      return { uid, folder, flags: msg?.flags ? [...msg.flags] : [] };
+    });
+  },
+
+  async delete_email(config, args) {
+    const { uid, uids } = parseUidTarget(args);
+    const folder = parseFolder(args.folder, 'INBOX');
+    const permanent = args.permanent === true;
+    // D20: bulk is to Trash only, whatever ALLOW_PERMANENT_DELETE says, so this comes before that setting's check
+    if (uids && permanent) {
+      throw new InputError(
+        'uids are never deleted for good: permanent deletion takes one uid at a time (without permanent, uids are moved to Trash)'
+      );
+    }
+    if (uids) {
+      return withImap(config, async (client) => {
+        const trash = await requireSpecialFolder(client, config, 'trash');
+        // A move from Trash to Trash is no deletion, and the only one left would expunge: refused before anything, for
+        // any spelling of the Trash folder (R2.2, DG1, DG3). The error names no other way to delete them (DG6).
+        if (await sameFolder(client, trash, folder)) {
+          throw new InputError(`These emails are already in Trash ("${trash}"); a delete with uids never deletes for good.`);
+        }
+        // B7's loop: one existence check, then moveOne for each UID found, every command naming one validated UID
+        const { from, to, new_uids: newUids, source_message: sourceMessage, ...outcome } = await moveMany(client, uids, folder, trash);
+        return { ...outcome, from, deleted_to: to, new_uids: newUids, source_message: sourceMessage };
+      });
+    }
+    if (permanent && !config.allowPermanentDelete) {
+      throw new InputError('Permanent deletion is disabled (set ALLOW_PERMANENT_DELETE=true to enable it)');
+    }
+    return withImap(config, async (client) => {
+      await client.mailboxOpen(folder);
+      await assertExists(client, uid, folder);
+      if (permanent) {
+        if (!hasCap(client, 'UIDPLUS')) {
+          throw new InputError(
+            'This server lacks UIDPLUS, so permanent deletion would also purge other deleted messages. Refusing; move it to Trash instead.'
+          );
+        }
+        // The UIDPLUS check above means removeOne expunges; its other outcomes are still reported, so a change to
+        // either check can't turn into a "deleted" for a message that is still in the folder.
+        const removed = await removeOne(client, uid);
+        if (removed !== 'removed') {
+          // flagged but not purged is partial, like a copy whose original stayed; refused outright changed nothing
+          return {
+            deleted: false,
+            ...(removed === 'flagged-deleted' ? { partial: true } : {}),
+            permanent: true,
+            uid,
+            folder,
+            source_message:
+              removed === 'flagged-deleted'
+                ? 'flagged \\Deleted but not removed: your mail client will purge it (do not retry)'
+                : 'unchanged: the server refused to flag it as deleted',
+          };
+        }
+        return { deleted: true, permanent: true, uid, folder };
+      }
+      const trash = await requireSpecialFolder(client, config, 'trash');
+      if (await sameFolder(client, trash, folder)) {
+        throw new InputError(
+          `The email is already in Trash ("${trash}").` +
+            (config.allowPermanentDelete ? ' Use permanent=true to remove it for good.' : ' Permanent deletion is disabled.')
+        );
+      }
+      const moved = await moveOne(client, uid, trash);
+      const partial = moved.original === 'not-flagged';
+      return {
+        deleted: !partial,
+        ...(partial ? { partial: true } : {}),
+        permanent: false,
+        uid,
+        folder,
+        moved_to: trash,
+        new_uid: moved.newUid,
+        source_message: SOURCE_MESSAGES[moved.original],
+      };
+    });
+  },
+};

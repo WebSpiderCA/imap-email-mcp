@@ -24,7 +24,7 @@ import {
   readCredential,
   resolvePasswords,
 } from '../src/lib/credentials.js';
-import { loadConfig, validateConfig } from '../server.js';
+import { loadConfig, validateConfig } from '../src/lib/config.js';
 
 /**
  * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
@@ -43,7 +43,7 @@ const SERVER_SETTINGS = [
 const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k))), ...settings });
 /** The variables server.js reads from the environment, from its source. */
 const settingsRead = () =>
-  [...new Set([...readFileSync(fileURLToPath(new URL('../server.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
+  [...new Set([...readFileSync(fileURLToPath(new URL('../src/lib/config.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
 
 const SECRET = 'S3cret-pw "q" $(x)';
 /** A name with every character a shell or script would treat specially, including a line break. */

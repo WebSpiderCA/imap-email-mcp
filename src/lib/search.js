@@ -1,0 +1,356 @@
+/**
+ * IMAP Email MCP Server: listing and search: one folder's newest matches, the all-folder merge by arrival,
+ * has_attachment's scan.
+ *
+ * @license MIT
+ */
+
+// imapflow's UID-set packing, its SEARCH criteria and its SEARCH answer's limits (package export ./lib/*.js), for
+// all_folders' UID SORT and date fetches (B12, CO5)
+import { EXPANDED_RANGE_LIMIT, isValidSequenceValue, packMessageRange } from 'imapflow/lib/tools.js';
+import { searchCompiler } from 'imapflow/lib/search-compiler.js';
+import { formatAddresses, hasFlag, isoDate } from './format.js';
+import { hasCap, searchUids } from './imapClient.js';
+import { fetchPreviews, hasAttachments, messageParts } from './messageParts.js';
+
+/**
+ * One listed message. seen and flagged come from the flags; has_attachments from the attachment rule (messageParts),
+ * when the body structure was fetched; preview only when previews were fetched; folder only for an all-folder search.
+ */
+export function summarize(msg, { folder, preview } = {}) {
+  const e = msg.envelope || {};
+  return {
+    uid: msg.uid,
+    ...(folder !== undefined ? { folder } : {}),
+    date: isoDate(e.date),
+    from: formatAddresses(e.from),
+    to: formatAddresses(e.to),
+    subject: e.subject,
+    flags: msg.flags ? [...msg.flags] : [],
+    seen: hasFlag(msg.flags, '\\Seen'),
+    flagged: hasFlag(msg.flags, '\\Flagged'),
+    ...(msg.bodyStructure ? { has_attachments: hasAttachments(messageParts(msg.bodyStructure)) } : {}),
+    ...(preview !== undefined ? { preview } : {}),
+  };
+}
+
+/** The most messages has_attachment checks in one search_emails call (config.attachmentScanLimit lowers it in tests). */
+export const ATTACHMENT_SCAN_LIMIT = 2000;
+
+/**
+ * has_attachment's budget for one call: config.attachmentScanLimit (set only by tests), else ATTACHMENT_SCAN_LIMIT. It
+ * must be a whole number of at least 0: anything else would leave the budget NaN, and scanAttachments would never end.
+ */
+export function attachmentScanBudget(config) {
+  const n = config.attachmentScanLimit ?? ATTACHMENT_SCAN_LIMIT;
+  if (!Number.isInteger(n) || n < 0) throw new Error('attachmentScanLimit must be a whole number of at least 0');
+  return n;
+}
+
+/** Messages whose structure is fetched in one batch of the has_attachment scan. */
+export const SCAN_BATCH = 100;
+
+/** The most folders an all_folders search searches. */
+export const MAX_SEARCH_FOLDERS = 100;
+
+/** What a listing fetches per message: the summary's fields, the structure for has_attachments, the date for merging. */
+export const LIST_FETCH = { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true };
+
+/**
+ * has_attachment's scan of one folder's matches (`newest`: UIDs, newest first), in that order, in batches of the body
+ * structure, until `limit` have the wanted answer or the call's budget (`scan.remaining`, shared by every folder) is
+ * spent. Returns the matching UIDs in that order; scan counts what it checked and notes when the budget stopped it. A
+ * message whose structure the server didn't give can't be judged either way: it is counted in scan.unknown, never as a
+ * match or a non-match.
+ */
+async function scanAttachments(client, newest, limit, scan) {
+  const found = [];
+  let start = 0;
+  while (start < newest.length && found.length < limit) {
+    if (scan.remaining <= 0) {
+      scan.capped = true;
+      break;
+    }
+    const batch = newest.slice(start, start + Math.min(SCAN_BATCH, scan.remaining));
+    start += batch.length;
+    scan.remaining -= batch.length;
+    const rows = await client.fetchAll(batch.join(','), { uid: true, bodyStructure: true }, { uid: true });
+    // A UID expunged since the SEARCH has no row: it no longer exists, so it is neither scanned nor listed.
+    scan.scanned += rows.length;
+    const byUid = new Map(rows.map((row) => [row.uid, row]));
+    for (const uid of batch) {
+      const row = byUid.get(uid);
+      if (!row) continue;
+      if (!row.bodyStructure) scan.unknown++;
+      else if (hasAttachments(messageParts(row.bodyStructure)) === scan.want) found.push(uid);
+    }
+  }
+  return found.slice(0, limit);
+}
+
+/** How many UIDs one FETCH of INTERNALDATE asks for (as a packed UID set, so the command stays short). */
+const DATE_BATCH = 1000;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The INTERNALDATE (arrival) of each of `uids`, as a map of UID to time; a UID gone since the SEARCH has none. */
+async function arrivalTimes(client, uids) {
+  const times = new Map();
+  for (let i = 0; i < uids.length; i += DATE_BATCH) {
+    const rows = await client.fetchAll(packMessageRange(uids.slice(i, i + DATE_BATCH)), { uid: true, internalDate: true }, { uid: true });
+    for (const row of rows) times.set(row.uid, arrival(row));
+  }
+  return times;
+}
+
+/**
+ * The most dates all_folders fetches for one folder without has_attachment (config.dateFetchLimit lowers it in tests).
+ * A folder whose candidates need more (old mail moved in can make most of a large folder a candidate) is taken newest
+ * by UID instead and listed in folders_by_uid (B12 review).
+ */
+const DATE_FETCH_LIMIT = 10000;
+
+/**
+ * The largest folder all_folders asks for UID SORT (config.sortMessageLimit lowers it in tests). imapflow reads a SORT
+ * answer token by token, at most 1,000,000 tokens a response, and a longer one fails the connection; a larger folder
+ * is put in date order from its dates instead, as on a server without SORT.
+ */
+const SORT_MESSAGE_LIMIT = 500000;
+
+/** `uids` that have a time, newest arrival first (then the higher UID). */
+const newestFirst = (uids, times) => uids.filter((u) => times.has(u)).sort((a, b) => times.get(b) - times.get(a) || b - a);
+
+/**
+ * The folder's matches for `query`, newest arrival first, from UID SORT (REVERSE ARRIVAL) (RFC 5256, B12 CO5), with
+ * the criteria imapflow's SEARCH would send; false when the server refuses it or gives no SORT answer (the caller then
+ * orders by INTERNALDATE). The answer is the server's: as imapflow does for SEARCH, only valid UIDs are kept, each
+ * once, at most EXPANDED_RANGE_LIMIT of them. A lost connection still fails.
+ */
+async function sortByArrival(client, query) {
+  const everything = !Object.keys(query).length || (Object.keys(query).length === 1 && query.all);
+  let criteria = everything ? [{ type: 'ATOM', value: 'ALL' }] : searchCompiler(client, query);
+  // SORT always names a charset, without SEARCH's CHARSET keyword.
+  if (criteria[0]?.type === 'ATOM' && /^CHARSET$/i.test(criteria[0].value)) criteria = criteria.slice(2);
+  const uids = new Set();
+  let answered = false;
+  let response;
+  try {
+    response = await client.exec(
+      'UID SORT',
+      [[{ type: 'ATOM', value: 'REVERSE' }, { type: 'ATOM', value: 'ARRIVAL' }], { type: 'ATOM', value: 'UTF-8' }, ...criteria],
+      {
+        untagged: {
+          SORT: async (untagged) => {
+            answered = true;
+            for (const n of untagged?.numbers || (untagged?.attributes || []).map((a) => Number(a?.value))) {
+              if (uids.size >= EXPANDED_RANGE_LIMIT) break;
+              if (isValidSequenceValue(n)) uids.add(n);
+            }
+          },
+        },
+      }
+    );
+  } catch (err) {
+    if (!client.usable) throw err;
+    return false;
+  }
+  response.next();
+  return answered ? [...uids] : false;
+}
+
+/**
+ * Without SORT: the matches (`uids`, ascending) that can be among the folder's `limit` newest by arrival, newest first
+ * (B12, CO5), as { newest, byUid }. byUid: the dates couldn't all be fetched, so the matches are newest by UID instead,
+ * as in 2.1 (the caller lists the folder in folders_by_uid). With has_attachment (`scan`) the scan goes on past
+ * `limit`, so every match's INTERNALDATE is fetched and counts against the scan budget; a folder whose matches, plus
+ * `limit` structure checks, are more than the budget has left is taken by UID, its newest scanned as far as the budget
+ * goes (D25; R2.2, SE2). One with at most `limit` matches needs no dates: all are scanned, and it is taken by UID only
+ * when they are more than the budget has left. Otherwise only the dates
+ * that can matter are fetched: the `limit` highest UIDs' dates give the oldest of them, D, so the folder's `limit`
+ * newest all arrived on or after D, and a second SEARCH with SINCE two days before D (SINCE ignores the time and zone)
+ * finds every candidate; more than `dateLimit` dates in all: by UID. All fit: every match is a candidate, and with
+ * has_attachment all are scanned, so no date is needed.
+ */
+async function newestByArrival(client, folder, query, uids, limit, scan, dateLimit) {
+  // Newest by UID, built only on the paths that use it.
+  const reversed = (byUid) => ({ newest: [...uids].reverse(), byUid });
+  if (scan) {
+    if (uids.length <= limit) return reversed(uids.length > scan.remaining);
+    // The dates must leave at least `limit` structure checks, or a folder whose matches just fit the budget would be
+    // listed as searched with nothing checked (R2.2, SE2, CO1): it is taken by UID instead and checked as far as the
+    // budget goes.
+    if (uids.length + limit > scan.remaining) return reversed(true);
+    scan.remaining -= uids.length;
+    return { newest: newestFirst(uids, await arrivalTimes(client, uids)), byUid: false };
+  }
+  if (uids.length <= limit) return reversed(false);
+  if (limit > dateLimit) return reversed(true);
+  const times = await arrivalTimes(client, uids.slice(-limit));
+  let candidates = uids;
+  if (times.size === limit) {
+    const since = new Date(Math.min(...times.values()) - 2 * DAY_MS);
+    if (!(query.since >= since)) {
+      const { all, ...criteria } = query;
+      const found = new Set(await searchUids(client, { ...criteria, since }, folder));
+      candidates = uids.filter((u) => found.has(u));
+    }
+  }
+  const missing = candidates.filter((u) => !times.has(u));
+  if (times.size + missing.length > dateLimit) return reversed(true);
+  for (const [uid, t] of await arrivalTimes(client, missing)) times.set(uid, t);
+  return { newest: newestFirst(candidates, times), byUid: false };
+}
+
+/**
+ * The `limit` most recently received messages matching `query` in `folder`, newest first, fetched with LIST_FETCH:
+ * by UID (which follows arrival order, B6) or, with `byDate` (all_folders: older mail moved in has new UIDs, B12
+ * CO5), by arrival date (sortByArrival, else newestByArrival). The folder is opened read-only. With `scan`
+ * (has_attachment), the matches are checked by structure first, in that order. total is the number of matches;
+ * byUid: with `byDate`, the folder's dates couldn't all be fetched (the scan budget, or `dateLimit`), so its matches
+ * were taken newest by UID instead. SORT is asked only of a folder of at most `sortLimit` messages.
+ */
+async function folderMatches(client, folder, query, limit, scan, { byDate = false, dateLimit = DATE_FETCH_LIMIT, sortLimit = SORT_MESSAGE_LIMIT } = {}) {
+  const box = await client.mailboxOpen(folder, { readOnly: true });
+  const sortable = byDate && hasCap(client, 'SORT') && !(box?.exists > sortLimit);
+  const sorted = sortable ? await sortByArrival(client, query) : false;
+  let total;
+  let newest;
+  let byUid = false;
+  if (sorted) {
+    total = sorted.length;
+    newest = sorted;
+  } else {
+    const uids = (await searchUids(client, query, folder)).sort((a, b) => a - b);
+    total = uids.length;
+    if (byDate) ({ newest, byUid } = await newestByArrival(client, folder, query, uids, limit, scan, dateLimit));
+    else newest = [...uids].reverse();
+  }
+  const wanted = scan ? await scanAttachments(client, newest, limit, scan) : newest.slice(0, limit);
+  const msgs = wanted.length ? await client.fetchAll(wanted.join(','), LIST_FETCH, { uid: true }) : [];
+  msgs.sort((a, b) => b.uid - a.uid);
+  return { total, msgs, byUid };
+}
+
+/** has_attachment's part of a result: what was checked, and whether the cap stopped it. */
+const scanResult = (scan) => ({
+  scanned: scan.scanned,
+  ...(scan.capped ? { scan_limit_reached: true } : {}),
+  ...(scan.unknown ? { structure_unavailable: scan.unknown } : {}),
+});
+
+/**
+ * One folder's listing, newest first: total_matches (or, with has_attachment, scanned instead, since only the scanned
+ * messages are known), and each message summarized, with its preview unless previews is false.
+ */
+export async function listMessages(client, folder, query, limit, { previews = true, scan } = {}) {
+  const { total, msgs } = await folderMatches(client, folder, query, limit, scan);
+  const shown = previews && msgs.length ? await fetchPreviews(client, msgs) : null;
+  return {
+    ...(scan ? scanResult(scan) : { total_matches: total }),
+    messages: msgs.map((m) => summarize(m, { preview: shown ? (shown.get(m.uid) ?? '') : undefined })),
+  };
+}
+
+export const arrival = (msg) => {
+  const t = new Date(msg.internalDate ?? msg.envelope?.date ?? 0).getTime();
+  return Number.isNaN(t) ? 0 : t;
+};
+
+/**
+ * The folders an all-folder search covers: every selectable folder except Trash and Junk (by special use, which
+ * imapflow also infers from common names, or IMAP_TRASH_FOLDER), INBOX first, at most MAX_SEARCH_FOLDERS.
+ */
+async function searchableFolders(client, config) {
+  const boxes = (await client.list()).filter(
+    (b) =>
+      !hasFlag(b.flags, '\\Noselect') &&
+      !hasFlag(b.flags, '\\NonExistent') &&
+      b.specialUse !== '\\Trash' &&
+      b.specialUse !== '\\Junk' &&
+      b.path !== config.folders.trash
+  );
+  const isInbox = (b) => String(b.path).toUpperCase() === 'INBOX';
+  const ordered = [...boxes.filter(isInbox), ...boxes.filter((b) => !isInbox(b))].map((b) => b.path);
+  return { folders: ordered.slice(0, MAX_SEARCH_FOLDERS), more: ordered.length > MAX_SEARCH_FOLDERS };
+}
+
+/**
+ * search_emails with all_folders: each folder's newest `limit` matches by arrival date (folderMatches with byDate;
+ * opened read-only), merged newest first by internal date (then folder order, then UID), `limit` of them returned
+ * with their folder. A message that is in more
+ * than one folder (Gmail's labels and All Mail) is shown once, from the first folder in that order, by Message-ID.
+ * A folder that can't be opened or searched is listed in folders_failed, never shown as "no matches"; a lost
+ * connection still fails the call. Previews are fetched only for the messages returned. total_matches adds up each
+ * folder's matches, so a message in several folders counts once in each; duplicates_skipped counts the copies left out
+ * of the list. With has_attachment the scan budget is spent folder by folder in that order (on a server without SORT
+ * each folder's dates count against it too); the folders it never reached are listed in folders_not_scanned, not
+ * folders_searched. A folder whose dates couldn't all be fetched (more matches than the budget has left, D25, or, without
+ * has_attachment, more dates than DATE_FETCH_LIMIT) gives its newest by UID, as in 2.1, and is listed in folders_by_uid
+ * as well as folders_searched.
+ */
+export async function searchAllFolders(client, config, query, limit, { previews = true, scan } = {}) {
+  const { folders, more } = await searchableFolders(client, config);
+  const candidates = [];
+  const searched = [];
+  const failed = [];
+  const notScanned = [];
+  const byUid = [];
+  let total = 0;
+  for (const [order, folder] of folders.entries()) {
+    if (scan && scan.remaining <= 0) {
+      scan.capped = true;
+      notScanned.push(folder);
+      continue;
+    }
+    let found;
+    try {
+      found = await folderMatches(client, folder, query, limit, scan, {
+        byDate: true,
+        dateLimit: config.dateFetchLimit ?? DATE_FETCH_LIMIT,
+        sortLimit: config.sortMessageLimit ?? SORT_MESSAGE_LIMIT,
+      });
+    } catch (err) {
+      if (!client.usable) throw err;
+      failed.push({ folder, error: err?.message || String(err) });
+      continue;
+    }
+    searched.push(folder);
+    if (found.byUid) byUid.push(folder);
+    total += found.total;
+    for (const msg of found.msgs) candidates.push({ folder, order, msg });
+  }
+  candidates.sort((a, b) => arrival(b.msg) - arrival(a.msg) || a.order - b.order || b.msg.uid - a.msg.uid);
+  const seenIds = new Set();
+  const chosen = [];
+  let duplicates = 0;
+  for (const c of candidates) {
+    if (chosen.length >= limit) break;
+    const id = c.msg.envelope?.messageId ? String(c.msg.envelope.messageId).trim() : '';
+    if (id && seenIds.has(id)) {
+      duplicates++;
+      continue;
+    }
+    if (id) seenIds.add(id);
+    chosen.push(c);
+  }
+  const shown = new Map();
+  if (previews) {
+    for (const folder of new Set(chosen.map((c) => c.folder))) {
+      const msgs = chosen.filter((c) => c.folder === folder).map((c) => c.msg);
+      await client.mailboxOpen(folder, { readOnly: true });
+      shown.set(folder, await fetchPreviews(client, msgs));
+    }
+  }
+  return {
+    folders_searched: searched,
+    ...(more ? { folder_limit_reached: true } : {}),
+    ...(failed.length ? { folders_failed: failed } : {}),
+    ...(notScanned.length ? { folders_not_scanned: notScanned } : {}),
+    ...(byUid.length ? { folders_by_uid: byUid } : {}),
+    ...(scan ? scanResult(scan) : { total_matches: total }),
+    ...(duplicates ? { duplicates_skipped: duplicates } : {}),
+    messages: chosen.map((c) =>
+      summarize(c.msg, { folder: c.folder, preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? '') : undefined })
+    ),
+  };
+}

@@ -54,7 +54,6 @@
   },
   "files": [
     "src/",
-    "server.js",
     "scripts/",
     ".env.example",
     "CHANGELOG.md"
