@@ -82,3 +82,17 @@ README `get_thread` row and the tool description (how a conversation is found; O
 sections.
 
 ## Review
+
+### B17 review (PR #23), step 2
+
+omp review of d017333: 2026-12-13 20:56:35 to 21:07:01 (10 min 26 s), 54,033 input, 81,951 output (75,567
+reasoning) and 3,402,496 cache-read tokens, $0.0394. Verdict: no blocking defects; two low findings and four nits.
+
+| Finding | Outcome |
+|---|---|
+| F1 (low): the B15 1,001-reply test passed through the SUBJECT search and the kept cap, so nothing proved the 1,000 read-by-ID bound (step 0's Caps line claimed it) | Fixed: the replies get their own subjects, so the ID search reads them, and the test counts the UIDs fetched for linking headers: 1 + 999, not 1 + 1,001. Fails with the read-by-ID slice removed (the total alone can't tell: the kept cap gives the same 1,000) |
+| F2 (low): a reply citing an ID in another case (`<K-0@…>` for `<k-0@…>`) was found by the ID search (SEARCH HEADER ignores case, RFC 3501) but left waiting, never kept, with no `links_not_followed` | Fixed: a message an ID search finds is kept (it carries a kept ID as the server compares them), whether it is new or already a same-subject candidate. New test "get_thread keeps what an ID search finds, whatever the case of the ID": all three from each message; fails on d017333, and with either new line removed |
+| N1: B15's spec still describes the 5-round limit (`B15-get-thread.md:21`, `:73`) | Fixed: both lines note that B17 removed it |
+| N2: README's Threads feature bullet omits the same-subject source | Fixed |
+| N3: `MAX_THREAD_SEARCHES` untested | Fixed: new test "get_thread runs at most 100 ID searches a folder": a 102-message chain linked by In-Reply-To only, distinct subjects, from its root lists 101 with `links_not_followed`, 200 HEADER searches (INBOX and Sent); fails with the cap lifted |
+| N4: B15's leftover nit N3 (the bounds explained only in the header path's text) | Not changed: B15's recorded leftover, for the 2.2 nits sweep |

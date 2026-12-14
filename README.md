@@ -110,7 +110,7 @@ Add to your config file:
 
 - **Read emails** - List and read emails from any folder, without marking them read
 - **Search** - Search by subject, sender, recipient, body, date and unread status
-- **Threads** - Read a whole conversation in one call (`get_thread`): Gmail's thread ID, or the message's folder, Sent and INBOX linked by Message-ID, In-Reply-To, References and forwards
+- **Threads** - Read a whole conversation in one call (`get_thread`): Gmail's thread ID, or the message's folder, Sent and INBOX: same-subject messages and those found by ID, kept when linked by Message-ID, In-Reply-To, References and forwards
 - **Compose** - Create and update drafts, including threaded replies (reply-all, with the original quoted), signed from a signature file you edit
 - **Organize** - Move emails between folders, mark read/unread and flagged
 - **Delete** - Move one or many to Trash (permanent deletion only when enabled, one message at a time)

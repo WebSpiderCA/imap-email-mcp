@@ -18,7 +18,7 @@ it together from searches. D22: Gmail's thread ID where the server has one, else
 - **Other servers:** start from the message's Message-ID, In-Reply-To and References. Search the message's folder,
   the Sent folder and INBOX (D30: at most three, each once) for messages whose Message-ID is one of the known IDs, or whose In-Reply-To or References contains
   one (`HEADER` searches, OR-ed in groups the server accepts); add the IDs each found message carries (and B14's
-  `X-Forwarded-Message-Id`); repeat until nothing new or 5 rounds. IDs are only ever used inside quoted HEADER search
+  `X-Forwarded-Message-Id`); repeat until nothing new or 5 rounds (B17 removed the round limit: see its spec). IDs are only ever used inside quoted HEADER search
   strings, after `extractMessageIds` (no raw header text reaches a command).
 - At most 50 messages (`MAX_THREAD`), oldest first by date (INTERNALDATE, then UID); with more, the 50 newest and
   `truncated: true`, `total`.
@@ -70,7 +70,7 @@ Decisions within the goal (not changing it):
   are added for the next round. A round per hop, so a chain linked only by In-Reply-To is followed 5 messages either
   way; References usually names the root, which finds a whole conversation in a round or two.
 - **Bounds:** at most 500 IDs followed (the start message's own included: its Message-ID and In-Reply-To first) and
-  1,000 messages read per call, on Gmail's path too (the newest 1,000 of the thread); when a bound or the 5 rounds
+  1,000 messages read per call, on Gmail's path too (the newest 1,000 of the thread); when a bound or the 5 rounds (none since B17)
   leave links unfollowed, the result says `links_not_followed: true` (messages may be missing), never silently.
 - **Started in Sent:** "the message's folder and Sent" was one folder then, so a thread started from a sent message
   didn't show the replies in INBOX. Decided by the owner in the review (D30): INBOX is searched too.

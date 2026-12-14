@@ -2340,9 +2340,10 @@ const subjectSearchText = (normalized) => [...normalized].slice(0, MAX_SUBJECT_S
  * read-only. Candidates: the messages whose normalized subject is the start message's (a SUBJECT search, the newest
  * MAX_SUBJECT_SCAN by UID read, then filtered to exact equality; best effort, as the ID searches find the same
  * messages), and the messages the ID searches find (linkQuery, for every ID a kept message carries, the thread's root
- * included). Kept: the start message, and every candidate whose linking headers share an ID with a message already
- * kept, repeated until nothing joins, so a same-subject message of another conversation never does. The ID searches
- * repeat while kept messages bring new IDs, bounded by MAX_THREAD_IDS, MAX_THREAD_SCAN and MAX_THREAD_SEARCHES.
+ * included). Kept: the start message, every message an ID search finds (it carries a kept ID as the server compares
+ * them, which RFC 3501 makes without case), and every candidate whose linking headers share an ID with a message
+ * already kept, repeated until nothing joins, so a same-subject message of another conversation never does. The ID
+ * searches repeat while kept messages bring new IDs, bounded by MAX_THREAD_IDS, MAX_THREAD_SCAN and MAX_THREAD_SEARCHES.
  * `found` maps each folder to its kept messages (UID to message), the start message already in it; `searched` gets
  * each folder once a search in it has run. A folder that can't be opened or searched by ID goes to `failed` and is
  * left out after. Returns whether links were left unfollowed (a cap was reached).
@@ -2381,15 +2382,20 @@ async function threadByHeaders(client, folders, start, found, failed, searched) 
       }
     }
   };
+  /** Pool a candidate (once), kept at once when it carries a kept ID; its entry. */
   const add = (folder, row, ids = linkedIds(row)) => {
-    if (pool.get(folder).has(row.uid)) return;
+    if (pool.get(folder).has(row.uid)) return pool.get(folder).get(row.uid);
     const entry = { folder, row, ids, kept: false };
     pool.get(folder).set(row.uid, entry);
-    if (ids.some((id) => keptIds.has(id))) return keep(entry);
+    if (ids.some((id) => keptIds.has(id))) {
+      keep(entry);
+      return entry;
+    }
     for (const id of ids) {
       if (!waiting.has(id)) waiting.set(id, []);
       waiting.get(id).push(entry);
     }
+    return entry;
   };
   const startEntry = { folder: folders[0], row: start, ids: first.ids, kept: false };
   pool.get(folders[0]).set(start.uid, startEntry);
@@ -2450,13 +2456,15 @@ async function threadByHeaders(client, folders, start, found, failed, searched) 
           for (const uid of await searchUids(client, linkQuery(pending.slice(i, i + THREAD_ID_GROUP)), folder)) uids.add(uid);
           searched.add(folder);
         }
+        // What an ID search finds is linked, even when its copy of the ID differs in case: kept, not left waiting.
+        for (const uid of uids) if (have.has(uid)) keep(have.get(uid));
         let fresh = [...uids].filter((uid) => !have.has(uid)).sort((a, b) => a - b);
         if (scanned + fresh.length > MAX_THREAD_SCAN) {
           incomplete = true;
           fresh = fresh.slice(0, Math.max(0, MAX_THREAD_SCAN - scanned));
         }
         scanned += fresh.length;
-        for (const row of await fetchThreadRows(client, fresh, new Map())) add(folder, row);
+        for (const row of await fetchThreadRows(client, fresh, new Map())) keep(add(folder, row));
       } catch (err) {
         if (!client.usable) throw err;
         failed.push({ folder, error: err?.message || String(err) });
