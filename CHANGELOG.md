@@ -10,85 +10,79 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
-## Unreleased
+## [Unreleased]
 
-**Breaking:**
+## [2.3.0] - 2026-12-14
+
+Items [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https://github.com/WebSpiderCA/imap-email-mcp/pull/35) (B18 to B26); the release PR is linked here when it is opened.
+
+**Compatibility:** one change is breaking: the entry point moved to `src/index.js`, so an MCP client config that runs
+`index.js` must change (below). Two behaviours of an existing argument changed: a reply (`reply_to_uid`) to a message
+that isn't the latest in its conversation is refused unless `reply_to_latest: false`, and a sent reply flags its
+original `\Answered`. Every other existing tool, argument, result and setting is unchanged, and the new ones are
+optional.
+
+### Breaking
 
 - **The entry point is now `src/index.js`.** An MCP client config that runs `node /path/to/imap-email-mcp/index.js`
   must change to `node /path/to/imap-email-mcp/src/index.js` (see [Quick Start](README.md#quick-start)); `package.json`'s
-  `main` and `bin` point there. The password scripts are in `scripts/` (`scripts/save-password.ps1`,
-  `scripts/save-password.sh`). The code moved into modules under `src/lib/` with no change to the tools, their
-  descriptions, results or errors, or the startup messages; see [Development](README.md#development).
+  `main` and `bin` point there, and the password scripts are in `scripts/`. The code moved into modules under
+  `src/lib/` with no change to the tools, their results or errors; see [Development](README.md#development).
 
-Also:
+### Added
 
-- **Several accounts in one server** (see [Several accounts](README.md#several-accounts)): an accounts file
-  (`IMAP_ACCOUNTS_FILE`, JSON, no passwords in it) or numbered variables (`IMAP_1_NAME`, `IMAP_1_HOST`, …, for 1 to 20),
-  each account with its own host, user, stored password, SMTP server and its own `ALLOW_SEND`,
-  `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR` and `SIGNATURE_FILE`, off unless it sets them. More than one way set
-  stops the server. With several accounts every tool takes `account` (required) and every successful result carries it; a tool
-  is listed when any account allows it and refused for an account that doesn't. The single-account variables work
-  as before, as one account named `default`, with no `account` argument needed and the same results and startup
-  message.
-- **Reading several accounts in one call** (see [Several accounts](README.md#several-accounts)): `list_emails`,
-  `search_emails` (with or without `all_folders`) and `list_folders` take `account: "all"` or a list of names. The
-  accounts are read one after another, each with the call's arguments as it would be alone, and the result is
-  `{ accounts: [...] }` in that order, each entry the account's own result with `account`; an account whose
-  connection, login or folder fails is `{ account, error }` and named in `accounts_failed`, never shown as empty. At
-  most 100 messages are listed in all: the accounts past that are `{ account, not_read: "result limit" }` with
-  `result_limit_reached: true`. Every other tool takes one account. With one account, `"all"` gives the same grouped
-  shape, so a scheduled check works however many accounts are configured.
-- **New mail since the last check** (see [New mail since the last check](README.md#new-mail-since-the-last-check)):
-  with `IMAP_STATE_DIR` set (an absolute path; off when unset), `list_emails` takes `new_only: true`, listing only the
-  messages whose UID is above the one stored for the account and folder, and `mark_checked: true`, moving the stored
-  UID to the highest listed. More new messages than `limit` lists the oldest `limit` with `more_new: true`, so paging
-  with marks never passes one over; a first check or a changed UIDVALIDITY lists the newest and says so. The state is
-  a local `state.json` (owner-only, written atomically; no message content, subjects or addresses); a corrupt one is
-  reported as `state_warning`, treated as empty and kept aside on the next mark. Nothing is stored or changed on the
-  mail server. With several accounts each account keeps its own entry.
-- **Ignoring automated senders** (see [Ignoring automated senders](README.md#ignoring-automated-senders)): a
-  per-account `IGNORE_SENDERS` (at most 50 From substrings, such as `noreply@` or `@news.example.com`) leaves those
-  senders' mail out of `list_emails` and `search_emails`, in the server's search, so `limit` and `total_matches`
-  count only what is shown; the result says how many were hidden (`ignored_hidden`) and `include_ignored: true` shows
-  them. `hide_automated: true` (or the account's `HIDE_AUTOMATED=true`) also leaves out mail with an
-  `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header or `Precedence: bulk`, `list` or `junk`, counted in
-  `automated_hidden`. A bad entry stops the server at startup, naming its position.
-- **Compact lists** (see [Compact lists](README.md#compact-lists)): `format: "compact"` on `list_emails` and
-  `search_emails` gives `columns` and one tab-separated line per message (UID, UTC date, first sender, subject, flag
-  letters, an 80-character preview) instead of `messages`, about 37% of the JSON's size for 20 or 100 messages.
-  Control characters and line separators in a field become spaces, so no field can fake another line or column.
-- **Unanswered mail** (see [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies)):
-  `unanswered: true` on `list_emails` and `search_emails` (with `all_folders`, `new_only` and across accounts) lists
-  only mail without `\Answered`, not a draft and not from your own addresses, in the server's search, so `limit` and
-  the counts see only that mail.
-- **A sent reply flags its original `\Answered`**: `send_email` with `reply_to_uid` sets it on that UID once the reply
-  is sent, and `send_draft` on the one INBOX message with the draft's `In-Reply-To` Message-ID. The result's
-  `answered` says `"set"` or why not; a failure is never an error after the send.
-- **A reply to a message that isn't the latest in its conversation is refused**: `send_email` and `create_draft` with
-  `reply_to_uid` find the conversation as `get_thread` does and refuse a reply when a newer message from someone
-  else is there, naming it; your own later messages don't count, `reply_to_latest: false` replies anyway, and a
-  conversation that can't be read whole goes ahead with `reply_to_latest: "not checked: <why>"`.
-- **Trimmed reading** (see [Reading less](README.md#reading-less)): `get_email` takes `trim: true` (default false, so
-  the result is unchanged without it), which cuts what replies repeat from the plain text: the trailing quote and its
-  "On … wrote:", Outlook's `From:`/`Sent:`/`Subject:` blocks and `-----Original Message-----`, a `-- ` signature or a
-  short sign-off block, and mobile footers ("Sent from my iPhone"). `trimmed` counts what was cut and
-  `text_untrimmed_chars` gives the whole length; `offset` then counts in the trimmed text. Inline replies keep their
-  quotes (`kept_inline_quotes: true`), forwards are never cut, and a text that would be left empty, or one over
-  1,048,576 characters, comes back whole (`trim_skipped`). The HTML is never trimmed, and `get_draft` and `update_draft` never trim.
-- **A conversation's text in one call**: `get_thread` takes `include_text: true`, adding each listed message's text,
-  trimmed unless `trim: false`, within one `MAX_BODY_CHARS` budget filled newest first (`text_omitted: "result
-  limit"` for older messages past it, `text_truncated` for the one cut to fit, `text_budget_reached` on the result); a
-  message over 1 MiB gets `text_omitted: "too large"` and one that can't be read `"failed: <why>"`, and no source is
-  fetched once the budget is spent. On a synthetic
-  10-message Outlook conversation the texts drop from 21,638 characters to 1,636, and one call replaces eleven.
-- **`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first** (among the copies read), as
-  `get_thread` does since 2.2.0, so a later message reusing the ID of one you sent no longer stands in for yours; a
-  copy that differs in From, Subject or Date is listed as well, each listed copy carrying `duplicate_message_id: true`
-  (see [Listing and search](README.md#available-tools)).
-- Dependencies updated within their major versions: imapflow 2.12.4 (three regular expressions with a
-  quadratic worst case replaced by linear scans: a part's Content-Transfer-Encoding, the AUTH=LOGIN prompt and a
-  FETCH response's header-field names), nodemailer 10.6.7 (an address with a second `@` after the mailbox names
-  no recipient), mailparser 3.15.5, and smtp-server 3.21.12 for the tests.
+- **Several accounts in one server:** an accounts file (`IMAP_ACCOUNTS_FILE`, no passwords in it) or numbered
+  variables (`IMAP_1_NAME`, … for 1 to 20), each account with its own servers, stored password and its own
+  `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR` and `SIGNATURE_FILE`. Every tool then takes `account`; the
+  single-account variables work as before, as account `default`. See [Several accounts](README.md#several-accounts).
+- **Reading several accounts in one call:** `list_emails`, `search_emails` and `list_folders` take `account: "all"` or
+  a list of names, giving `{ accounts: [...] }` with a failed account as `{ account, error }` (never empty) and at most
+  100 messages in all. See [Several accounts](README.md#several-accounts).
+- **New mail since the last check:** with `IMAP_STATE_DIR` set, `list_emails` takes `new_only: true` (only UIDs above
+  the one stored for the account and folder; more than `limit` lists the oldest with `more_new: true`) and
+  `mark_checked: true`. The state is a local, owner-only `state.json` with no message content; nothing changes on the
+  mail server. See [New mail since the last check](README.md#new-mail-since-the-last-check).
+- **Ignoring automated senders:** a per-account `IGNORE_SENDERS` (From substrings such as `noreply@`) and
+  `hide_automated: true` (list and bulk headers) leave such mail out of `list_emails` and `search_emails` in the
+  server's search, counted in `ignored_hidden` and `automated_hidden`. See
+  [Ignoring automated senders](README.md#ignoring-automated-senders).
+- **Compact lists:** `format: "compact"` on `list_emails` and `search_emails` gives one tab-separated line per message,
+  about 37% of the JSON's size. See [Compact lists](README.md#compact-lists).
+- **Unanswered mail:** `unanswered: true` on `list_emails` and `search_emails` lists only mail without `\Answered`,
+  not a draft and not from your own addresses. See
+  [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
+- **Trimmed reading:** `get_email` takes `trim: true`, cutting the trailing quote, Outlook header blocks, a signature
+  or short sign-off and mobile footers from the text, counted in `trimmed`; inline quotes and forwards are kept and
+  the HTML is never trimmed. See [Reading less](README.md#reading-less).
+- **A conversation's text in one call:** `get_thread` takes `include_text: true`, each message's text trimmed unless
+  `trim: false`, in one `MAX_BODY_CHARS` budget filled newest first (older ones past it `text_omitted: "result
+  limit"`, whatever their size). A synthetic 10-message Outlook conversation drops from 21,638 characters to 1,636.
+  See [Reading less](README.md#reading-less).
+
+### Changed
+
+- **A reply to a message that isn't the latest in its conversation is refused:** `send_email` and `create_draft`
+  with `reply_to_uid` refuse it when someone else wrote since, naming the newer message; `reply_to_latest: false`
+  replies anyway. See [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
+- **A sent reply flags its original `\Answered`** (`send_email` with `reply_to_uid`, and `send_draft`); the result's
+  `answered` says `"set"` or why not, never an error after the send.
+- **`search_emails` with `all_folders` lists the copy of a Message-ID that arrived first** (among the copies read),
+  as `get_thread` does, so a later message reusing your message's ID no longer stands in for it. See
+  [Listing and search](README.md#available-tools).
+- **A refused login names the account and the server's reason:** `Login failed for account "<name>": <the server's
+  text>` instead of `Command failed`, adding for Gmail that it needs an app password; never the password. See
+  [Troubleshooting](README.md#troubleshooting).
+
+### Fixed
+
+- A reply's In-Reply-To and References, and `get_thread`'s `message_id` and `in_reply_to`, leave out a Message-ID
+  holding a format character (a bidi override or a zero-width character), as they leave out control characters.
+
+### Security
+
+- Dependencies updated within their major versions: imapflow 2.12.4 (three regular expressions with a quadratic
+  worst case replaced by linear scans), nodemailer 10.6.7 (an address with a second `@` after the mailbox names no
+  recipient), mailparser 3.15.5, and smtp-server 3.21.12 for the tests.
 
 ## [2.2.0] - 2026-12-14
 
@@ -128,7 +122,7 @@ of 2.2.
 
 ### Security
 
-- From the 2.2 audit: a forward carries at most 100 attachments, counted from the message's structure before any is fetched (an original with thousands of tiny parts was fetched one part at a time); `forwarded_attachments` marks `risky: true` a type that runs code when opened, as `download_attachment` does; a forwarded `.eml` whose bytes 8-bit can't carry (a NUL, a bare CR, a line over 998 bytes) goes as `application/octet-stream` (base64) under its name; the forwarded block's header lines turn control characters, line and paragraph separators and bidi controls into spaces. See [Available Tools](README.md#available-tools).
+- From the 2.2 audit: a forward carries at most 100 attachments, counted from the message's structure before any is fetched (an original with thousands of tiny parts was fetched one part at a time); `forwarded_attachments` marks `risky: true` a type that runs code when opened, as `download_attachment` does; a forwarded `.eml` whose bytes 8-bit can't carry (a NUL, a bare CR, a line over 998 bytes) goes as `application/octet-stream` (base64) under its name (a bare LF stays 7bit or 8bit: the saved draft and Sent copy keep it, and sending makes it CRLF); the forwarded block's header lines turn control characters, line and paragraph separators and bidi controls into spaces. See [Available Tools](README.md#available-tools).
 - From the 2.2 audit: `get_thread` lists the copy of a Message-ID that arrived first, so a later message reusing an ID (a stranger copying your reply's into your INBOX) no longer replaces your copy in Sent, and copies whose From, Subject or Date differ carry `duplicate_message_id: true`. A found message's References count only its first and newest 50 IDs, and its headers are dropped once read, so a flood of messages with huge References can't fill memory; IDs it can't search and the References it trims set `links_not_followed`; `message_id` and `in_reply_to` are the first ID of each header; on Gmail, All Mail is still searched by ID after its thread-ID search is refused.
 
 ## [2.1.1] - 2026-12-12
@@ -253,6 +247,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Deleting, moving or replacing one message never purges other messages marked deleted (UID EXPUNGE where the server supports it; otherwise the original is only flagged).
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
+[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.0.1...v2.1.0
