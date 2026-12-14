@@ -4,7 +4,7 @@ What changed in each release of this fork, newest first. Each version is tagged 
 Links point into the [README](README.md). Up to 2.1.1 these notes were the README's "What changed" sections; each
 tag up to `v2.1.1` still has them there.
 
-## [2.2.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.2.0) (2026-12-13, PRs [#18](https://github.com/drmadcow/imap-email-mcp/pull/18)–[#23](https://github.com/drmadcow/imap-email-mcp/pull/23), [#24](https://github.com/drmadcow/imap-email-mcp/pull/24) and [#25](https://github.com/drmadcow/imap-email-mcp/pull/25))
+## [2.2.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.2.0) (2026-12-14, PR [#26](https://github.com/drmadcow/imap-email-mcp/pull/26), merging [#18](https://github.com/drmadcow/imap-email-mcp/pull/18)–[#25](https://github.com/drmadcow/imap-email-mcp/pull/25))
 
 Forwarding, whole conversations, bulk delete and a shorter tool list, plus the items 2.1.1 left open and the fixes
 from a security audit and code review of 2.2. One change is breaking; every new argument and setting is optional.
