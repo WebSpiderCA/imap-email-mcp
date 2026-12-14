@@ -231,9 +231,56 @@ describe('reads across accounts (B22)', () => {
     // The first account is always read; with limit 3 the rest are not.
     const big = await call(capped, 'list_emails', { account: ['home', 'side', 'work'], limit: 3 });
     assert.deepEqual(big.accounts.map((a) => a.not_read ?? a.messages.length), [3, 'result limit', 'result limit']);
+    // The first account's list is never cut short, even by a test cap below its limit (default 20 > 5).
+    const whole = await call(capped, 'list_emails', { account: 'all' });
+    assert.deepEqual(whole.accounts.map((a) => a.not_read ?? a.messages.length), [20, 'result limit', 'result limit']);
     // list_folders lists no messages, so the cap never stops it.
     const folders = await call(capped, 'list_folders', { account: 'all' });
     assert.deepEqual([names(folders), folders.result_limit_reached], [['work', 'home', 'side'], undefined]);
+  });
+
+  // Review fix (finding 2): the cap counts search_emails' merged list across folders too.
+  it('the total cap with search_emails all_folders: the messages listed across folders count', async () => {
+    const res = await reached(() => call(capped, 'search_emails', { account: 'all', subject: 'Message', all_folders: true, limit: 2 }));
+    assert.deepEqual(res.out.accounts.map((a) => a.not_read ?? a.messages.length), [2, 2, 'result limit']);
+    assert.equal(res.out.result_limit_reached, true);
+    assert.deepEqual(res.counts, { work: 1, home: 1, side: 0 });
+  });
+
+  // Review fix (minor note 2): a test cap that is not a whole number of at least 1 would never stop (NaN) or stop all.
+  it('an accountResultLimit that is not a whole number of at least 1 is refused before any connection', async () => {
+    for (const bad of [Number.NaN, 'five', 2.5, 0]) {
+      const odd = await connectConfig(configFor([accounts.work, accounts.home], bad));
+      try {
+        const res = await reached(() => call(odd, 'list_emails', { account: 'all' }));
+        assert.equal(res.out.error, 'Error: accountResultLimit must be a whole number of at least 1', String(bad));
+        assert.deepEqual(res.counts, { work: 0, home: 0, side: 0 }, String(bad));
+      } finally {
+        await odd.close();
+      }
+    }
+  });
+
+  // Review fix (finding 2): has_attachment's scan budget is each account's own, as it would be alone (Step 0, point 2).
+  it('search_emails has_attachment: each account has its own scan budget', async () => {
+    for (const name of ['work', 'home']) {
+      await appendRaw(servers[name].port, 'INBOX',
+        `From: x@example.com\r\nSubject: attached in ${name}\r\nMessage-ID: <att-${name}@example.com>\r\n` +
+        'Content-Type: multipart/mixed; boundary="BB"\r\n\r\n--BB\r\nContent-Type: text/plain\r\n\r\nhi\r\n' +
+        '--BB\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename="a.txt"\r\n\r\nfile\r\n--BB--\r\n', []);
+    }
+    const one = await connectConfig({ ...configFor([accounts.work, accounts.home]), attachmentScanLimit: 1 });
+    try {
+      const res = await call(one, 'search_emails', { account: 'all', subject: 'attached in', has_attachment: true });
+      for (const entry of res.accounts) {
+        assert.deepEqual([entry.scanned, entry.scan_limit_reached, entry.messages.map((m) => m.subject)],
+          [1, undefined, [`attached in ${entry.account}`]], JSON.stringify(entry));
+      }
+      const none = await call(one, 'search_emails', { account: 'all', subject: 'attached in', has_attachment: false });
+      for (const entry of none.accounts) assert.deepEqual([entry.scanned, entry.messages], [1, []], JSON.stringify(entry));
+    } finally {
+      await one.close();
+    }
   });
 });
 

@@ -52,6 +52,16 @@ export const MULTI_ACCOUNT_TOOLS = Object.keys(accountReads);
 export const ACCOUNT_RESULT_LIMIT = 100;
 
 /**
+ * The cap for one call across accounts: config.accountResultLimit (set only by tests), else ACCOUNT_RESULT_LIMIT. It
+ * must be a whole number of at least 1: NaN would make `listed + limit > cap` always false and the cap never stop.
+ */
+function accountResultCap(config) {
+  const n = config.accountResultLimit ?? ACCOUNT_RESULT_LIMIT;
+  if (!Number.isInteger(n) || n < 1) throw new Error('accountResultLimit must be a whole number of at least 1');
+  return n;
+}
+
+/**
  * The tool list. With several accounts (B21, D41) a tool is listed when at least one account allows it (toolView),
  * and every tool takes `account`, required: one of the names, or for the MULTI_ACCOUNT_TOOLS also "all" or a list
  * (B22). With one account the list is exactly the single account's (no `account` in it: the argument is still
@@ -90,7 +100,7 @@ function accountProp(accounts, multi, cap) {
     `Sending (ALLOW_SEND): ${which('allowSend')}. Permanent delete (ALLOW_PERMANENT_DELETE): ` +
     `${which('allowPermanentDelete')}. Attachments (ATTACHMENT_DIR): ${which('attachmentDir')}. A call that needs one ` +
     "of these for an account without it is refused, nothing done. Every successful result has account, the account's " +
-    "name (list_folders' list is in folders, any other list in result); an error does not.";
+    "name (list_folders' list is in folders, any other list in result); a call that fails (an error result) does not.";
   if (!multi) {
     return {
       type: 'string',
@@ -211,9 +221,11 @@ function singleAccountOnly(tool, accounts, args) {
 /**
  * One of the MULTI_ACCOUNT_TOOLS across `chosen` (B22, D34 4): its arguments are checked once, before any connection
  * (a problem refuses the call), then each account is read in turn over its own connection, closed before the next
- * opens. An account that fails is `{ account, error }` (the message a call for it alone would give) and is listed in
- * accounts_failed, never shown as empty. An account is read only while the messages already listed plus the call's
- * limit are at most `cap` (the first always is), so the total never passes it and no account's list is cut short; the
+ * opens. An account whose read throws, whatever the error, is `{ account, error }` (the message a call for it alone
+ * would give, as that call reports any error) and is listed in accounts_failed, never shown as empty. An account is
+ * read only while the messages already listed plus the call's limit are at most `cap` (the first always is); the call's
+ * limit is at most MAX_LIMIT, which the cap equals outside tests, so the total never passes it and no account's list is
+ * cut short (a test cap below the limit lets the first account pass it); the
  * rest are `{ account, not_read: "result limit" }`, with result_limit_reached.
  */
 async function readAccounts(tool, chosen, args, { all, several, cap }) {
@@ -279,7 +291,6 @@ export function createServer(config) {
   // Each account's config, made once at startup: a handler is given the chosen account's and nothing else.
   const accounts = accountsOf(config);
   const several = accounts.length > 1;
-  const cap = config.accountResultLimit ?? ACCOUNT_RESULT_LIMIT;
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolDefinitions(config) }));
 
@@ -302,6 +313,7 @@ export function createServer(config) {
       if (across?.error) return fail(across.error);
       if (across) {
         try {
+          const cap = accountResultCap(config);
           return ok(await readAccounts(name, across.accounts, across.args, { all: accounts, several, cap }));
         } catch (err) {
           return fail(err?.message || String(err));

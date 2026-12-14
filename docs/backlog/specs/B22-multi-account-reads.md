@@ -129,4 +129,17 @@ the result shape. Tool descriptions. `CHANGELOG.md` `## Unreleased`. `docs/backl
 
 ## Review
 
-(The review stage fills this in.)
+### B22 review (PR #31), step 1
+
+omp review of cfeec98: 2026-12-14 06:33:00 to 06:43:27 (10 min 27 s), 75,187 input, 79,401 output and 5,534,208
+cache-read tokens, $0.0470. No correctness problem found in a production path; four Low findings and three minor notes.
+
+| Finding | Outcome |
+|---|---|
+| 1. README (`account` argument; tools table note) and the tool description's "an error does not" contradict the grouped result | Fixed: an error *result* carries no `account`; "a call for one account works only on…"; the tools table note names the three tools that also take `"all"` or a list |
+| 2. Per-account `has_attachment` budget and the cap with `all_folders` untested | Fixed: two tests (each account scans with its own budget of 1; the cap counts `all_folders`' merged list). Both pin the current, correct behaviour |
+| 3. "The total never passes the cap" is false when a test cap is below `limit` | Fixed: the comment states the precondition (limit at most MAX_LIMIT, which the cap equals outside tests); the cap test pins that the first account's list (20) is never cut short by a cap of 5 |
+| 4. Every error thrown by an account's read becomes `{ account, error }` | By design: a call for that account alone reports any error as its message (`fail(err.message)`), and step 0 point 5 makes the entry's `error` exactly that message; it is still named in `accounts_failed`. The comment now says so |
+| Minor: `list_folders` is never capped | By design (Step 0: the cap counts messages; folder lists are small) |
+| Minor: `config.accountResultLimit` not validated (NaN disables the cap) | Fixed: `accountResultCap` refuses anything but a whole number of at least 1, before any connection; new test fails on cfeec98 |
+| Minor: schema `maxItems: names.length` vs runtime `MAX_ACCOUNTS` | By design: the config refuses more than 20 accounts, so the two cannot differ |
