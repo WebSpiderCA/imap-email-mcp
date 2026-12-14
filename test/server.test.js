@@ -368,6 +368,25 @@ const refuse = (command, when = () => true) => (server) => {
   });
 };
 
+/**
+ * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
+ * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
+ * DG5), then with the test's own settings. test/server.test.js and test/credentials.test.js keep the same list, and
+ * each checks it against server.js.
+ */
+const SERVER_SETTINGS = [
+  'IMAP_HOST', 'IMAP_PORT', 'IMAP_TLS', 'IMAP_USER', 'IMAP_PASSWORD', 'IMAP_PASSWORD_CREDENTIAL', 'IMAP_TLS_REJECT_UNAUTHORIZED',
+  'IMAP_REQUIRE_TLS', 'IMAP_CONNECTION_TIMEOUT', 'IMAP_AUTH_TIMEOUT', 'IMAP_SOCKET_TIMEOUT', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE',
+  'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_TLS_REJECT_UNAUTHORIZED', 'SMTP_REQUIRE_TLS', 'EMAIL_FROM',
+  'ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'SMTP_SAVE_SENT', 'IMAP_DRAFTS_FOLDER', 'IMAP_SENT_FOLDER', 'IMAP_TRASH_FOLDER',
+  'MAX_BODY_CHARS', 'SIGNATURE_FILE', 'ATTACHMENT_DIR', 'MAX_ATTACHMENT_BYTES', 'MAX_RECEIVED_BYTES', 'IMAP_TOOLS',
+];
+/** process.env without SERVER_SETTINGS, then `settings`: the environment index.js is started with. */
+const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k))), ...settings });
+/** The variables server.js reads from the environment, from its source. */
+const settingsRead = () =>
+  [...new Set([...readFileSync(fileURLToPath(new URL('../server.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
+
 function envFor(imapPort, extra = {}) {
   return {
     IMAP_HOST: '127.0.0.1',
@@ -2546,6 +2565,11 @@ describe('send_draft after the send', () => {
 });
 
 describe('test helpers', () => {
+  it('SERVER_SETTINGS names every variable server.js reads, so index.js never inherits one (R2.2, DG5)', () => {
+    assert.deepEqual([...SERVER_SETTINGS].sort(), settingsRead());
+  });
+
+
   it('showArg cuts strings, numbers and bigints at 80 grapheme clusters and shows -0', () => {
     assert.equal(showArg('a'.repeat(80)), JSON.stringify('a'.repeat(80)));
     assert.equal(showArg('a'.repeat(81)), JSON.stringify(`${'a'.repeat(80)}...`));
@@ -4349,8 +4373,7 @@ describe('attachment folder: startup and changes after it (B9)', () => {
 
   it('index.js says attachments are enabled at startup', async () => {
     const r = fresh();
-    const env = { ...process.env, IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD: 'p', ATTACHMENT_DIR: r.dir };
-    for (const k of ['ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'IMAP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD', 'MAX_ATTACHMENT_BYTES', 'IMAP_TOOLS']) delete env[k];
+    const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD: 'p', ATTACHMENT_DIR: r.dir });
     const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => {
@@ -4369,8 +4392,7 @@ describe('attachment folder: startup and changes after it (B9)', () => {
     const r = fresh();
     // A uniquely named credential that doesn't exist (imap-email-mcp-test-*): nothing stored is read or changed.
     const name = `imap-email-mcp-test-missing-${randomUUID()}`;
-    const env = { ...process.env, IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name, ATTACHMENT_DIR: r.dir };
-    for (const k of ['IMAP_PASSWORD', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'MAX_ATTACHMENT_BYTES', 'IMAP_TOOLS']) delete env[k];
+    const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name, ATTACHMENT_DIR: r.dir });
     const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => (stderr += d));
@@ -7222,7 +7244,7 @@ describe('IMAP_TOOLS: which tools are exposed (B16, D26)', () => {
     try {
       const listed = (await mcp.listTools()).tools.map((t) => t.name);
       assert.deepEqual(listed, ['list_folders', 'list_emails', 'get_email', 'search_emails', 'get_thread']);
-      const moved = await call(mcp, 'move_email', { uid: 1, to_folder: 'Archive' });
+      const moved = await call(mcp, 'move_email', { uid: 1, target_folder: 'Archive' });
       assert.equal(moved.error, 'Error: Unknown tool: move_email');
       assert.equal((await call(mcp, 'create_draft', { to: 'x@example.com', subject: 's', body: 'b' })).error, 'Error: Unknown tool: create_draft');
       // Not named, so unknown even though its own setting is the reason it would be missing anyway.
@@ -7335,10 +7357,7 @@ describe('IMAP_TOOLS: which tools are exposed (B16, D26)', () => {
 
   /** index.js run with `extra`; resolves with its exit code and stderr once it has started (stdin then closed) or stopped. */
   async function startIndex(extra) {
-    const env = { ...process.env, IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD: 'p', ...extra };
-    for (const k of ['ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'ATTACHMENT_DIR', 'IMAP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_PASSWORD', 'SMTP_HOST', 'IMAP_TOOLS', 'MAX_ATTACHMENT_BYTES', 'MAX_BODY_CHARS', 'SIGNATURE_FILE']) {
-      if (!(k in extra)) delete env[k];
-    }
+    const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD: 'p', ...extra });
     const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => {
@@ -7358,6 +7377,17 @@ describe('IMAP_TOOLS: which tools are exposed (B16, D26)', () => {
     const plain = await startIndex({});
     assert.equal(plain.code, 0, plain.stderr);
     assert.doesNotMatch(plain.stderr, /tools: /, 'unset: no count');
+  });
+
+  it('index.js names a switch whose tools IMAP_TOOLS hides apart from the enabled ones (R2.2, DG4)', async () => {
+    const hidden = await startIndex({ IMAP_TOOLS: 'read', ALLOW_SEND: 'true', ALLOW_PERMANENT_DELETE: 'true' });
+    assert.equal(hidden.code, 0, hidden.stderr);
+    assert.match(hidden.stderr, /running on stdio \(enabled but not exposed by IMAP_TOOLS: send, permanent delete\), tools: 5 of 14$/m);
+    const mixed = await startIndex({ IMAP_TOOLS: 'read,send_draft', ALLOW_SEND: 'true', ALLOW_PERMANENT_DELETE: 'true' });
+    assert.equal(mixed.code, 0, mixed.stderr);
+    assert.match(mixed.stderr, /running on stdio \(enabled: send; enabled but not exposed by IMAP_TOOLS: permanent delete\), tools: 6 of 14$/m);
+    const all = await startIndex({ ALLOW_SEND: 'true', ALLOW_PERMANENT_DELETE: 'true' });
+    assert.match(all.stderr, /running on stdio \(enabled: send, permanent delete\)$/m);
   });
 
   it('index.js does not start with a tool named whose setting is off', async () => {

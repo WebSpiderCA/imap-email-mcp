@@ -17,6 +17,9 @@
  *   a downloaded attachment's name is made from its (untrusted) filename and never overwrites a file, and a file is
  *   attached only by its bare name in outbox/, read once from the handle that was checked. Every message is composed
  *   with nodemailer's file and URL access off, so no argument can make it read a path or fetch a URL.
+ * - A forward (forward_uid) is the other way an attachment goes out: it carries the original's own attachments, read
+ *   from the mailbox (no file, no ATTACHMENT_DIR), at most 100. Like every message it leaves the mailbox only through
+ *   send_email or send_draft, so only with ALLOW_SEND; include_attachments: false leaves them out (R2.2, CS4).
  *
  * @license MIT
  */

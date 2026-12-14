@@ -26,6 +26,25 @@ import {
 } from '../credentials.js';
 import { loadConfig, validateConfig } from '../server.js';
 
+/**
+ * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
+ * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
+ * DG5), then with the test's own settings. test/server.test.js and test/credentials.test.js keep the same list, and
+ * each checks it against server.js.
+ */
+const SERVER_SETTINGS = [
+  'IMAP_HOST', 'IMAP_PORT', 'IMAP_TLS', 'IMAP_USER', 'IMAP_PASSWORD', 'IMAP_PASSWORD_CREDENTIAL', 'IMAP_TLS_REJECT_UNAUTHORIZED',
+  'IMAP_REQUIRE_TLS', 'IMAP_CONNECTION_TIMEOUT', 'IMAP_AUTH_TIMEOUT', 'IMAP_SOCKET_TIMEOUT', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE',
+  'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_TLS_REJECT_UNAUTHORIZED', 'SMTP_REQUIRE_TLS', 'EMAIL_FROM',
+  'ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'SMTP_SAVE_SENT', 'IMAP_DRAFTS_FOLDER', 'IMAP_SENT_FOLDER', 'IMAP_TRASH_FOLDER',
+  'MAX_BODY_CHARS', 'SIGNATURE_FILE', 'ATTACHMENT_DIR', 'MAX_ATTACHMENT_BYTES', 'MAX_RECEIVED_BYTES', 'IMAP_TOOLS',
+];
+/** process.env without SERVER_SETTINGS, then `settings`: the environment index.js is started with. */
+const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k))), ...settings });
+/** The variables server.js reads from the environment, from its source. */
+const settingsRead = () =>
+  [...new Set([...readFileSync(fileURLToPath(new URL('../server.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
+
 const SECRET = 'S3cret-pw "q" $(x)';
 /** A name with every character a shell or script would treat specially, including a line break. */
 const AWKWARD = `it's "x"; $(rm -rf ~)\nline2`;
@@ -373,10 +392,13 @@ describe('IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)'
     assert.equal(e.message, 'SMTP_PASSWORD_CREDENTIAL: Could not read the credential "s"');
   });
 
+  it('SERVER_SETTINGS names every variable server.js reads, so index.js never inherits one (R2.2, DG5)', () => {
+    assert.deepEqual([...SERVER_SETTINGS].sort(), settingsRead());
+  });
+
   it('index.js stops at startup with the credential named when it cannot be read', async () => {
     const name = `imap-email-mcp-test-missing-${randomUUID()}`;
-    const env = { ...process.env, IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name };
-    for (const k of ['IMAP_PASSWORD', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'IMAP_TOOLS']) delete env[k];
+    const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name });
     const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => (stderr += d));
@@ -392,8 +414,7 @@ describe('IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)'
  * on stdio (so it exits 0), and resolves { code, stderr }.
  */
 function startIndex(settings) {
-  const env = { ...process.env, ...settings };
-  for (const k of ['IMAP_PASSWORD', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'IMAP_TOOLS']) delete env[k];
+  const env = indexEnv(settings);
   const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (d) => {
