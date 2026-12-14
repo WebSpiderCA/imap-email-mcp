@@ -22,7 +22,7 @@ The review that produced this fork found a delete that could empty a whole folde
 
 ## Quick Start
 
-Clone and install once:
+Requires Node.js 22 or later (`node --version`). Clone and install once:
 
 ```bash
 git clone https://github.com/drmadcow/imap-email-mcp.git
@@ -417,7 +417,7 @@ The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://g
 
 Embedding the server: `loadConfig` only records `IMAP_PASSWORD_CREDENTIAL` / `SMTP_PASSWORD_CREDENTIAL`; call `resolvePasswords(config)` from `credentials.js` between `validateConfig` and `createServer`, as `index.js` does, or the server has no password; then `prepareAttachments(config)`, which creates `ATTACHMENT_DIR`'s `outbox/` and `received/` and returns any problems as `validateConfig` does (`validateConfig` only checks the folder, so a startup that stops on its password creates nothing).
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 20 and 22.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 22, 24 and 26.
 
 ## License
 
