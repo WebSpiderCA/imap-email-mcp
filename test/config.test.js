@@ -21,7 +21,7 @@ import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } fr
 
 /** The variables src/lib/config.js reads from the environment, from its source. */
 const settingsRead = () =>
-  [...new Set([...readFileSync(fileURLToPath(new URL('../src/lib/config.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
+  [...new Set([...readFileSync(fileURLToPath(new URL('../src/lib/config.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, ["']([A-Z_]+)["']|["'](IMAP_(?:AUTH|CONNECTION)_TIMEOUT)["']/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
 
 describe('test helpers', () => {
   it('SERVER_SETTINGS names every variable server.js reads, so index.js never inherits one (R2.2, DG5)', () => {

@@ -47,7 +47,7 @@ const SERVER_SETTINGS = [
 const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k) && !/^IMAP_\d+_/i.test(k))), ...settings });
 /** The variables src/lib/config.js reads from the environment, from its source. */
 const settingsRead = () =>
-  [...new Set([...readFileSync(fileURLToPath(new URL('../src/lib/config.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
+  [...new Set([...readFileSync(fileURLToPath(new URL('../src/lib/config.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, ["']([A-Z_]+)["']|["'](IMAP_(?:AUTH|CONNECTION)_TIMEOUT)["']/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
 
 const SECRET = 'S3cret-pw "q" $(x)';
 /** A name with every character a shell or script would treat specially, including a line break. */
