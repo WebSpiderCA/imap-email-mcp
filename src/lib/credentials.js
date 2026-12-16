@@ -22,14 +22,14 @@
  * @license MIT
  */
 
-import { execFile as nodeExecFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { win32 as winPath } from 'node:path';
+import { execFile as nodeExecFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { win32 as winPath } from "node:path";
 
 /** How long one read may take: 30 s (a keyring may be waiting to be unlocked). */
 export const CREDENTIAL_TIMEOUT_MS = 30000;
 /** The environment variable that carries the credential's name to the Windows script. */
-export const WINDOWS_NAME_VAR = 'IMAP_EMAIL_MCP_CREDENTIAL_NAME';
+export const WINDOWS_NAME_VAR = "IMAP_EMAIL_MCP_CREDENTIAL_NAME";
 /** The Windows script's exit code when no Generic credential has the name. */
 const WINDOWS_NOT_FOUND_EXIT = 2;
 /** The Windows script's exit code when CredReadW fails for another reason (the Windows error is not shown). */
@@ -44,11 +44,16 @@ const MACOS_NOT_FOUND_EXIT = 44;
  * The mark of a credential made for this server: the Windows user name, the macOS account and the Secret Service
  * attribute application. save-password.ps1 and save-password.sh set it.
  */
-export const MARKER = 'imap-email-mcp';
+export const MARKER = "imap-email-mcp";
 /** Where secret-tool is looked for, in order (Debian/Ubuntu/Fedora/Arch, a local build, NixOS); never through PATH. */
-export const SECRET_TOOL_PATHS = ['/usr/bin/secret-tool', '/usr/local/bin/secret-tool', '/run/current-system/sw/bin/secret-tool'];
+export const SECRET_TOOL_PATHS = [
+	"/usr/bin/secret-tool",
+	"/usr/local/bin/secret-tool",
+	"/run/current-system/sw/bin/secret-tool",
+];
 
-const HOW_TO_CREATE = 'Create it with save-password.ps1 (Windows) or save-password.sh (macOS, Linux), or by hand with the mark imap-email-mcp; see the README, "Keeping your password out of the config"';
+const HOW_TO_CREATE =
+	'Create it with save-password.ps1 (Windows) or save-password.sh (macOS, Linux), or by hand with the mark imap-email-mcp; see the README, "Keeping your password out of the config"';
 
 /**
  * The Windows reader. It reads the name from $env:IMAP_EMAIL_MCP_CREDENTIAL_NAME, so no value is ever part of the
@@ -115,13 +120,13 @@ exit 0
 
 /** -EncodedCommand takes the script as base64 of its UTF-16LE text. */
 function encodePowerShell(script) {
-  return Buffer.from(script, 'utf16le').toString('base64');
+	return Buffer.from(script, "utf16le").toString("base64");
 }
 
 /** An environment variable's value, looked up without regard to case (Windows names are case-insensitive). */
 function envGet(env, name) {
-  const key = Object.keys(env || {}).find((k) => k.toUpperCase() === name.toUpperCase());
-  return key === undefined ? undefined : env[key];
+	const key = Object.keys(env || {}).find((k) => k.toUpperCase() === name.toUpperCase());
+	return key === undefined ? undefined : env[key];
 }
 
 /**
@@ -133,9 +138,9 @@ const childEnvDropped = (name) => /PASSWORD$/i.test(name) || name.toUpperCase() 
 
 /** The store each platform reads, as the errors name it. */
 function storeName(platform = process.platform) {
-  if (platform === 'win32') return 'Windows Credential Manager';
-  if (platform === 'darwin') return 'the macOS Keychain';
-  return 'the Secret Service keyring';
+	if (platform === "win32") return "Windows Credential Manager";
+	if (platform === "darwin") return "the macOS Keychain";
+	return "the Secret Service keyring";
 }
 
 /** A drive path such as C:\Windows: never a UNC path (\\server\share) or a root-relative one (\Windows). */
@@ -143,11 +148,11 @@ const DRIVE_PATH = /^[A-Za-z]:\\/;
 
 /** The environment for the child: the caller's, without the variables childEnvDropped names. */
 function childEnvironment(env) {
-  const out = {};
-  for (const [k, v] of Object.entries(env || {})) {
-    if (!childEnvDropped(k)) out[k] = v;
-  }
-  return out;
+	const out = {};
+	for (const [k, v] of Object.entries(env || {})) {
+		if (!childEnvDropped(k)) out[k] = v;
+	}
+	return out;
 }
 
 /**
@@ -157,22 +162,32 @@ function childEnvironment(env) {
  * named, so the run fails as not found.
  */
 export function credentialCommand(name, { platform = process.platform, env = process.env, exists = existsSync } = {}) {
-  const base = { timeout: CREDENTIAL_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024, encoding: 'buffer', env: childEnvironment(env) };
-  if (platform === 'win32') {
-    const root = envGet(env, 'SystemRoot');
-    const systemRoot = typeof root === 'string' && DRIVE_PATH.test(root) ? root : 'C:\\Windows';
-    base.env[WINDOWS_NAME_VAR] = name;
-    return {
-      file: winPath.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShell(WINDOWS_SCRIPT)],
-      options: base,
-    };
-  }
-  if (platform === 'darwin') {
-    return { file: '/usr/bin/security', args: ['find-generic-password', '-s', name, '-a', MARKER, '-g'], options: base };
-  }
-  const file = SECRET_TOOL_PATHS.find((p) => exists(p)) || SECRET_TOOL_PATHS[0];
-  return { file, args: ['lookup', 'service', name, 'application', MARKER], options: base };
+	const base = {
+		timeout: CREDENTIAL_TIMEOUT_MS,
+		windowsHide: true,
+		maxBuffer: 64 * 1024,
+		encoding: "buffer",
+		env: childEnvironment(env),
+	};
+	if (platform === "win32") {
+		const root = envGet(env, "SystemRoot");
+		const systemRoot = typeof root === "string" && DRIVE_PATH.test(root) ? root : "C:\\Windows";
+		base.env[WINDOWS_NAME_VAR] = name;
+		return {
+			file: winPath.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+			args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(WINDOWS_SCRIPT)],
+			options: base,
+		};
+	}
+	if (platform === "darwin") {
+		return {
+			file: "/usr/bin/security",
+			args: ["find-generic-password", "-s", name, "-a", MARKER, "-g"],
+			options: base,
+		};
+	}
+	const file = SECRET_TOOL_PATHS.find((p) => exists(p)) || SECRET_TOOL_PATHS[0];
+	return { file, args: ["lookup", "service", name, "application", MARKER], options: base };
 }
 
 /** The password line /usr/bin/security -g writes to stderr. */
@@ -188,54 +203,56 @@ const MACOS_PASSWORD_LINE = /^password: (.*)$/;
  * or null when the output isn't in that form or the bytes aren't UTF-8. The output is never shown.
  */
 export function parseMacPassword(stderr) {
-  const lines = String(stderr).split(/\r?\n/);
-  const line = lines.filter((l) => MACOS_PASSWORD_LINE.test(l)).at(-1);
-  if (line === undefined) return null;
-  const rest = MACOS_PASSWORD_LINE.exec(line)[1];
-  let bytes;
-  const hex = /^0x((?:[0-9A-F]{2})+)(?: {2}".*")?$/.exec(rest);
-  if (hex) bytes = Buffer.from(hex[1], 'hex');
-  else if (rest === '') return '';
-  else if (/^"[\x20-\x5b\x5d-\x7e]*"$/.test(rest)) return rest.slice(1, -1);
-  else return null;
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    return null;
-  }
+	const lines = String(stderr).split(/\r?\n/);
+	const line = lines.filter((l) => MACOS_PASSWORD_LINE.test(l)).at(-1);
+	if (line === undefined) return null;
+	const rest = MACOS_PASSWORD_LINE.exec(line)[1];
+	let bytes;
+	const hex = /^0x((?:[0-9A-F]{2})+)(?: {2}".*")?$/.exec(rest);
+	if (hex) bytes = Buffer.from(hex[1], "hex");
+	else if (rest === "") return "";
+	else if (/^"[\x20-\x5b\x5d-\x7e]*"$/.test(rest)) return rest.slice(1, -1);
+	else return null;
+	try {
+		return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+	} catch {
+		return null;
+	}
 }
 
 /** Why a read failed, without the command's output (which could hold the password). */
 function failureReason(err, platform) {
-  if (err && err.code === 'ENOENT') {
-    if (platform === 'win32') return 'powershell.exe was not found';
-    if (platform === 'darwin') return '/usr/bin/security was not found';
-    return `secret-tool was not found in ${SECRET_TOOL_PATHS.join(', ')}: install libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch)`;
-  }
-  if (err && (err.killed || err.signal)) return `it took longer than ${CREDENTIAL_TIMEOUT_MS / 1000} s (is the keyring locked?)`;
-  if (err && err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'the stored value is too large';
-  const exit = err && typeof err.code === 'number' ? err.code : null;
-  const foreign = 'an item another program made under this name is never read, so it can never be sent to a mail server as your password';
-  if (platform === 'win32' && exit === WINDOWS_NOT_FOUND_EXIT) return 'no Generic credential has this name';
-  if (platform === 'win32' && exit === WINDOWS_READ_FAILED_EXIT) return 'Credential Manager refused the read (exit 3)';
-  if (platform === 'win32' && exit === WINDOWS_UNMARKED_EXIT) {
-    return `a Generic credential has this name, but its user name is not ${MARKER}, so it was not made for this server and was not read (${foreign})`;
-  }
-  if (platform === 'win32' && exit === WINDOWS_NOT_UTF16_EXIT) {
-    return 'its stored value is not UTF-16 text (an odd number of bytes or a broken character; another program may have stored it as UTF-8), so it was not used';
-  }
-  if (platform === 'darwin' && exit === MACOS_NOT_FOUND_EXIT) {
-    return `no Keychain item has this service name and the account ${MARKER} (${foreign})`;
-  }
-  if (platform !== 'win32' && platform !== 'darwin' && exit === 1) {
-    return `no item has the attributes service=<this name> and application=${MARKER} (${foreign}), or the keyring could not be read (exit 1)`;
-  }
-  return exit !== null ? `the command failed (exit ${exit})` : 'the command failed';
+	if (err && err.code === "ENOENT") {
+		if (platform === "win32") return "powershell.exe was not found";
+		if (platform === "darwin") return "/usr/bin/security was not found";
+		return `secret-tool was not found in ${SECRET_TOOL_PATHS.join(", ")}: install libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch)`;
+	}
+	if (err && (err.killed || err.signal))
+		return `it took longer than ${CREDENTIAL_TIMEOUT_MS / 1000} s (is the keyring locked?)`;
+	if (err && err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "the stored value is too large";
+	const exit = err && typeof err.code === "number" ? err.code : null;
+	const foreign =
+		"an item another program made under this name is never read, so it can never be sent to a mail server as your password";
+	if (platform === "win32" && exit === WINDOWS_NOT_FOUND_EXIT) return "no Generic credential has this name";
+	if (platform === "win32" && exit === WINDOWS_READ_FAILED_EXIT) return "Credential Manager refused the read (exit 3)";
+	if (platform === "win32" && exit === WINDOWS_UNMARKED_EXIT) {
+		return `a Generic credential has this name, but its user name is not ${MARKER}, so it was not made for this server and was not read (${foreign})`;
+	}
+	if (platform === "win32" && exit === WINDOWS_NOT_UTF16_EXIT) {
+		return "its stored value is not UTF-16 text (an odd number of bytes or a broken character; another program may have stored it as UTF-8), so it was not used";
+	}
+	if (platform === "darwin" && exit === MACOS_NOT_FOUND_EXIT) {
+		return `no Keychain item has this service name and the account ${MARKER} (${foreign})`;
+	}
+	if (platform !== "win32" && platform !== "darwin" && exit === 1) {
+		return `no item has the attributes service=<this name> and application=${MARKER} (${foreign}), or the keyring could not be read (exit 1)`;
+	}
+	return exit !== null ? `the command failed (exit ${exit})` : "the command failed";
 }
 
 /** A credential name as the errors show it: quoted, with any line break or quote escaped. */
 function shown(name) {
-  return JSON.stringify(name);
+	return JSON.stringify(name);
 }
 
 /**
@@ -244,24 +261,31 @@ function shown(name) {
  * credential and never holds the value or the command's output.
  */
 export function readCredential(name, { platform = process.platform, env = process.env, execFile = nodeExecFile } = {}) {
-  const { file, args, options } = credentialCommand(name, { platform, env });
-  const store = storeName(platform);
-  return new Promise((resolve, reject) => {
-    const fail = (reason) => reject(new Error(`Could not read the credential ${shown(name)} from ${store}: ${reason}. ${HOW_TO_CREATE}.`));
-    try {
-      execFile(file, args, options, (err, stdout, stderr) => {
-        if (err) return fail(failureReason(err, platform));
-        const asText = (b) => (Buffer.isBuffer(b) ? b.toString('latin1') : String(b ?? ''));
-        // macOS: the password line on stderr, as parseMacPassword reads it; elsewhere stdout is the value, as stored.
-        const text = platform === 'darwin' ? parseMacPassword(asText(stderr)) : Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout ?? '');
-        if (text === null) return fail('the Keychain tool\'s output was not in the form expected, or the value is not UTF-8');
-        if (text === '') return fail('it is empty');
-        resolve(text);
-      });
-    } catch (err) {
-      fail(failureReason(err, platform));
-    }
-  });
+	const { file, args, options } = credentialCommand(name, { platform, env });
+	const store = storeName(platform);
+	return new Promise((resolve, reject) => {
+		const fail = (reason) =>
+			reject(new Error(`Could not read the credential ${shown(name)} from ${store}: ${reason}. ${HOW_TO_CREATE}.`));
+		try {
+			execFile(file, args, options, (err, stdout, stderr) => {
+				if (err) return fail(failureReason(err, platform));
+				const asText = (b) => (Buffer.isBuffer(b) ? b.toString("latin1") : String(b ?? ""));
+				// macOS: the password line on stderr, as parseMacPassword reads it; elsewhere stdout is the value, as stored.
+				const text =
+					platform === "darwin"
+						? parseMacPassword(asText(stderr))
+						: Buffer.isBuffer(stdout)
+							? stdout.toString("utf8")
+							: String(stdout ?? "");
+				if (text === null)
+					return fail("the Keychain tool's output was not in the form expected, or the value is not UTF-8");
+				if (text === "") return fail("it is empty");
+				resolve(text);
+			});
+		} catch (err) {
+			fail(failureReason(err, platform));
+		}
+	});
 }
 
 /**
@@ -272,20 +296,20 @@ export function readCredential(name, { platform = process.platform, env = proces
  * credential.
  */
 export async function resolvePasswords(config, { read = readCredential } = {}) {
-  const cache = new Map();
-  const get = async (variable, name) => {
-    if (!cache.has(name)) {
-      cache.set(
-        name,
-        read(name).catch((err) => {
-          throw new Error(`${variable}: ${err.message}`);
-        })
-      );
-    }
-    return cache.get(name);
-  };
-  if (config.imap.passCredential) config.imap.pass = await get('IMAP_PASSWORD_CREDENTIAL', config.imap.passCredential);
-  if (config.smtp.passCredential) config.smtp.pass = await get('SMTP_PASSWORD_CREDENTIAL', config.smtp.passCredential);
-  else if (!config.smtp.pass && config.smtp.sharesImapPassword) config.smtp.pass = config.imap.pass;
-  return config;
+	const cache = new Map();
+	const get = async (variable, name) => {
+		if (!cache.has(name)) {
+			cache.set(
+				name,
+				read(name).catch((err) => {
+					throw new Error(`${variable}: ${err.message}`);
+				}),
+			);
+		}
+		return cache.get(name);
+	};
+	if (config.imap.passCredential) config.imap.pass = await get("IMAP_PASSWORD_CREDENTIAL", config.imap.passCredential);
+	if (config.smtp.passCredential) config.smtp.pass = await get("SMTP_PASSWORD_CREDENTIAL", config.smtp.passCredential);
+	else if (!config.smtp.pass && config.smtp.sharesImapPassword) config.smtp.pass = config.imap.pass;
+	return config;
 }

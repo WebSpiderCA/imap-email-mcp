@@ -1,0 +1,20 @@
+# Kept in sync with the `ignores` in eslint.config.js: a path added or removed here is added or removed there too.
+node_modules/
+dist/
+coverage/
+.run/
+package-lock.json
+# Plans, specs and review records are records: reformatting their tables would rewrite history.
+docs/backlog/
+# The owner's coding standard, committed verbatim.
+AGENTS.md
+# The README's JSON examples are laid out by hand (compact one-line accounts, two-space indent inside numbered
+# lists); Prettier would rewrite the code blocks' content, which users copy (B27 Step 0).
+README.md
+# Local review files and notes, excluded from git in a maintainer's checkout (.git/info/exclude).
+REVIEW_FINDINGS_PR*.md
+REVIEW_PLAN_PR*.md
+docs/ops/
+tools/pi-reviewer.md
+# B26's trimming corpus: its tests count characters (.gitattributes keeps it LF).
+test/fixtures/

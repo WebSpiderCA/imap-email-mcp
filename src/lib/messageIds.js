@@ -5,12 +5,12 @@
  * @license MIT
  */
 
-import { formatAddresses, isoDate } from './format.js';
+import { formatAddresses, isoDate } from "./format.js";
 
 export function extractMessageIds(value) {
-  if (!value) return [];
-  const s = Array.isArray(value) ? value.join(' ') : String(value);
-  return s.match(/<[^<>\s]+>/g) || [];
+	if (!value) return [];
+	const s = Array.isArray(value) ? value.join(" ") : String(value);
+	return s.match(/<[^<>\s]+>/g) || [];
 }
 
 /**
@@ -29,7 +29,7 @@ export const replyableId = (id) => Buffer.byteLength(id) <= MAX_REPLY_ID_BYTES &
 export const firstId = (value) => extractMessageIds(value).find(replyableId);
 
 /** A fetched message's Message-ID, trimmed, or '' without one. */
-export const messageIdOf = (msg) => (msg.envelope?.messageId ? String(msg.envelope.messageId).trim() : '');
+export const messageIdOf = (msg) => (msg.envelope?.messageId ? String(msg.envelope.messageId).trim() : "");
 
 /**
  * What copies of one Message-ID are compared on: From, Subject and Date as listed. get_thread and an all_folders search
@@ -37,4 +37,8 @@ export const messageIdOf = (msg) => (msg.envelope?.messageId ? String(msg.envelo
  * duplicate_message_id.
  */
 export const copyShape = (msg) =>
-  JSON.stringify([formatAddresses(msg.envelope?.from) ?? '', msg.envelope?.subject ?? '', isoDate(msg.envelope?.date) ?? '']);
+	JSON.stringify([
+		formatAddresses(msg.envelope?.from) ?? "",
+		msg.envelope?.subject ?? "",
+		isoDate(msg.envelope?.date) ?? "",
+	]);
