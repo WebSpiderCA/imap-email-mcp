@@ -31,7 +31,8 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      # npm ci's prepare builds dist/ too; the step of its own shows a build failure by name, on Windows as well.
+      # npm ci's prepare already builds dist/ (a build failure fails that step); this runs the build again as a step of
+      # its own, as B28's spec asks.
       - run: npm run build
       - run: npm test
       - run: npm audit --omit=dev
@@ -74,10 +75,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - name: every file in dist/ parses, and none imports a .ts path
+      # node --check passes any .d.ts, even a broken one, so only the .js files are checked. The grep covers `from`,
+      # `import(` and a side-effect `import "..."`; a comment naming a .ts path fails it too, which is safe and visible.
+      - name: every .js file in dist/ parses, and no file in dist/ imports a .ts path
         run: |
           find dist -name '*.js' -print0 | xargs -0 -n1 node --check
-          if grep -rnE "(from|import\()\s*[\"'][^\"']*\.ts[\"']" dist --include='*.js' --include='*.d.ts'; then exit 1; fi
+          if grep -rnE "(\bfrom|\bimport\s*\(?)\s*[\"'][^\"']*\.ts[\"']" dist --include='*.js' --include='*.d.ts'; then exit 1; fi
       - name: the startup tests against dist/index.js
         env:
           IMAP_MCP_ENTRY: dist/index.js

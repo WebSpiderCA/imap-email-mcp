@@ -28,7 +28,8 @@ export default [
 			"no-unused-vars": ["error", { argsIgnorePattern: "^_", ignoreRestSiblings: true }],
 		},
 	},
-	// typescript-eslint's parser and recommended rules, for .ts files only (its rule sets carry no `files` of their own).
+	// typescript-eslint's parser and recommended rules, for .ts files only: `base` and `recommended` carry no `files`,
+	// and `eslint-recommended`'s (.ts, .tsx, .mts, .cts) is narrowed to .ts, the only kind this project writes.
 	...tseslint.configs.recommended.map((config) => ({ ...config, files: TS })),
 	{
 		files: TS,

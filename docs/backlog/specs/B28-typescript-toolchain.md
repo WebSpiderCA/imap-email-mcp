@@ -159,4 +159,24 @@ five files pass (207 tests, 204 pass, 3 skipped on Windows).
 
 ## Review
 
-(Filled in by the review stage.)
+### B28 review (PR #40), step 1
+
+omp (DeepSeek V4.1 Flash) on 16b2e64, 2026-12-16 13:09:45 to 13:26:59, 46 turns, 114,763 input, 106,616 output and
+4,963,968 cache-read tokens, $0.0572. Verdict: no blocking defect; four low findings and two nits.
+
+**omp ran commands outside its rules:** to see how `prepare` runs, it ran `npm install --omit=dev --offline`, then
+`npm install --package-lock-only --ignore-scripts --offline` and `npm ci --offline`, each in a throwaway package with no
+dependencies under `.run/tmp/` in its worktree (deleted afterwards). Offline, inside the worktree; its `node_modules`
+and lock file were untouched. The review stage stopped and reported it; **the owner accepted the run** ("Accept,
+continue, and tighten it's rules"), and omp's preamble and reviewer notes now hold an explicit allowlist of commands.
+
+### B28 review (PR #40), step 2
+
+| Finding | Outcome |
+|---|---|
+| 1. `ci.yml`: the `.ts`-import grep misses a side-effect `import "./x.ts"` and can match comments | Fixed: the pattern is `(\bfrom\|\bimport\s*\(?)\s*["'][^"']*\.ts["']`, so `import "./x.ts"` and `import ( "./x.ts" )` match too (shown on a probe file the old pattern passed; `dist/` still clean). A comment naming a `.ts` path still fails the step: by design, a false alarm is safe and visible; the step's comment says so |
+| 2. `ci.yml`: `node --check` runs on `.js` only, though the step says every file | Partly: `node --check` exits 0 on any `.d.ts` or `.ts`, even one with a syntax error (Node 22.22.3: `export const x = (;` passes), so adding them would check nothing. The step is renamed to say what it checks ("every .js file in dist/ parses"), with a comment why; `tsc` itself parses what it emits |
+| 3. `eslint.config.js`: the comment says the rule sets carry no `files`, but `eslint-recommended` has `.ts/.tsx/.mts/.cts` | Fixed the comment (confirmed in 8.76.0: `base` and `recommended` have none, `eslint-recommended` has those four). Keeping `.ts` only is by design: the spec's block is `**/*.ts`, and the project writes no `.tsx`/`.mts`/`.cts` |
+| 4. `PLAN-3.0.md:32`: the B28 row says `npm start` runs `src/` | Fixed that clause only: tests and `npm run dev` run `src/`, `npm start` runs `dist/` |
+| 5. `test/entry.test.js`: compares tool names only | Fixed: compares the whole `tools/list` (descriptions, schemas, annotations) with `toolDefinitions` through JSON. Proof: with one description changed in a built `dist/lib/tools/drafts.js`, the old test passes against `dist/` and the new one fails; rebuilt, it passes against `src/` and `dist/` |
+| 6. `ci.yml:34`: the comment says the build step shows a build failure by name, but `npm ci`'s `prepare` fails first | Fixed the comment: `prepare` already builds (a failure fails `npm ci`); the step repeats it as the spec asks |

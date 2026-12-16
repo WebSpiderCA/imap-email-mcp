@@ -25,11 +25,14 @@ describe("the entry point over stdio (B28)", () => {
 		try {
 			await client.connect(transport);
 			assert.equal(client.getServerVersion()?.version, VERSION);
-			const listed = (await client.listTools()).tools.map((t) => t.name).sort();
-			const expected = toolDefinitions(loadConfig(settings))
-				.map((t) => t.name)
-				.sort();
-			assert.ok(listed.includes("send_email"), "ALLOW_SEND reached the server");
+			// The whole definitions (descriptions, input schemas, annotations), not only the names, so a stale or
+			// mis-built dist/ fails here; the round trip through JSON is what the client receives.
+			const listed = (await client.listTools()).tools;
+			const expected = JSON.parse(JSON.stringify(toolDefinitions(loadConfig(settings))));
+			assert.ok(
+				listed.some((t) => t.name === "send_email"),
+				"ALLOW_SEND reached the server",
+			);
 			assert.deepEqual(listed, expected);
 		} finally {
 			await client.close();
