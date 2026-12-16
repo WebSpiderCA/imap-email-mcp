@@ -143,4 +143,33 @@ type stripping: identical (`19108785`, `26214400`, `"25 MiB"`, `{"disableFileAcc
 
 ## Review
 
-(Filled in by the review stage.)
+### B29 review (PR #41), step 1
+
+omp on af9712d, 2026-12-16 14:49:23 to 14:56:33, 24 turns, 84,317 input, 37,248 output and 1,696,512 cache-read
+tokens, $0.0242. Four findings: one major, two minor, one nit.
+
+**omp ran commands outside its allowlist:** `sort` and `uniq` (`git grep -ho "config\.[A-Za-z_][A-Za-z0-9_]*" -- src |
+sort | uniq -c | sort -k2`), `tr`, `sort` and `diff` (AccountSettingName's values against ACCOUNT_SETTINGS' keys, into
+`.run/tmp/union.txt` and `keys.txt`) and `nl -ba` (the old `constants.js` and `constants.ts` with line numbers). All
+read-only text filters inside its worktree. The review stage stopped and reported it; **the owner accepted the run**
+("These commands can be added to the whitelist"). The allowlist now also allows the read-only text filters `sort`,
+`uniq`, `tr`, `cut`, `diff`, `comm`, `nl`, `paste`, `echo`, `printf` (to the screen, `.run/tmp/` or `.run/logs/`), `cd`
+within the checkout, and `xargs` only feeding an allowed command.
+
+### B29 review (PR #41), step 2
+
+Each type finding was proved with a throwaway `tsc` probe (`.run/tmp/b29-review/probe.ts`, not committed) holding the
+real reads of tools/read.js's `hidingHint` and tools/attachments.js's `attachmentTools` on a `ToolConfig`, both of
+toolView's results as `ToolConfig`, and `markOptions` with Node's `execFile` and the test's stand-in typed as
+test/attachments.test.js uses it. Against af9712d's `src/types/index.ts` it fails with five errors (the four fields,
+`__promisify__`); against the fixed file it passes.
+
+| Finding | Outcome |
+|---|---|
+| 1. Major: `ToolConfig = AccountConfig \| ToolView` rejects `ignoreSenders`, `anyIgnoreSenders`, `receivedLimit`, `downloadCallBytes`, which the tool definitions read on it | Fixed: each side of the union names the other side's fields as `?: never` (as `accounts?: never` does), so reading one gives `undefined`; the TSDoc says which definitions read them. Probe fails before, passes after |
+| 2. Minor: `markOptions.execFile` as `typeof execFile` rejects the test's stand-in | Fixed: a `MarkExecFile` type, the call markFromInternet makes (file, args, `{ timeout, windowsHide }`, a callback given an error with an optional `code`, result unread), which Node's `execFile` and the stand-in both satisfy. Probe fails before, passes after |
+| 3. Minor: `BulkMoveResult`'s TSDoc says it is delete_email's result, which renames `to`; `new_uids` said "moved" only | Fixed (TSDoc): it is moveMany's result as it is; delete_email's is `Omit<BulkMoveResult, "to"> & { deleted_to: string }` (for B52 to write). `new_uids` holds moved and partial UIDs (move.js records `newUid` for both), null when none was given |
+| 4. Nit: `AccountConfig`'s "nothing of any other account" beside `otherAttachmentDirs` | Fixed (TSDoc): "no other account's settings or password", and it knows the other accounts' ATTACHMENT_DIRs |
+
+Gate on the fix: `npm test` 762 (758 pass, 4 skipped, 0 fail); `IMAP_MCP_ENTRY=dist/index.js` entry test pass;
+`format:check`, `lint`, `tsc --noEmit`, `build` clean (`dist/types/index.js` still `export {};`); `npm audit --omit=dev` 0.

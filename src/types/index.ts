@@ -12,8 +12,6 @@
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
-import type { execFile } from "node:child_process";
-
 // The fixed value sets that several modules share, as string-literal unions.
 
 /**
@@ -224,11 +222,23 @@ type TestSettings = {
 	/** Runs once a file in received/ is created (attachments.js's writeReceived), with the name created. */
 	receivedHook?: (stage: "created", name: string) => void;
 	/** markFromInternet's platform and execFile (attachments.js), to test another platform's mark. */
-	markOptions?: { platform?: NodeJS.Platform; execFile?: typeof execFile };
+	markOptions?: { platform?: NodeJS.Platform; execFile?: MarkExecFile };
 };
 
 /**
- * One account's config: what a tool handler is given, and nothing of any other account (B21). The single account's
+ * The execFile markFromInternet (attachments.js) calls to set macOS's quarantine attribute, as it calls it: Node's
+ * child_process.execFile, or a test's stand-in that takes the same call. Its result is not read.
+ */
+type MarkExecFile = (
+	file: string,
+	args: string[],
+	options: { timeout: number; windowsHide: boolean },
+	callback: (err: (Error & { code?: string | number | null }) | null) => void,
+) => unknown;
+
+/**
+ * One account's config: what a tool handler is given, and no other account's settings or password (B21); with
+ * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`). The single account's
  * config is the whole config and has none of the fields marked "several accounts". Made by config.js (loadOne, then
  * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.js, signatureFile.js,
  * checkState.js, server.js, index.js).
@@ -337,8 +347,15 @@ export type ToolView = {
 	receivedLimit: string | undefined;
 };
 
-/** What a tool definition is built from: the single account's config (toolView returns it as it is), or a ToolView. */
-export type ToolConfig = AccountConfig | ToolView;
+/**
+ * What a tool definition is built from: the single account's config (toolView returns it as it is), or a ToolView.
+ * The definitions read a few fields that only one of the two has (tools/read.js's hidingHint: `ignoreSenders` or
+ * `anyIgnoreSenders`; tools/attachments.js's attachmentTools: `receivedLimit` and `downloadCallBytes`), so each side
+ * names the other's as never set, and reading one gives undefined.
+ */
+export type ToolConfig =
+	| (AccountConfig & { anyIgnoreSenders?: never; receivedLimit?: never })
+	| (ToolView & { ignoreSenders?: never; downloadCallBytes?: never });
 
 // Tool plumbing: the definitions the tool groups list and the handlers server.js calls.
 
@@ -373,8 +390,8 @@ export type AccountRead = (
 ) => { limit: number; read: (config: AccountConfig) => Promise<unknown> };
 
 /**
- * move_email's and delete_email's result with `uids` (move.js's moveMany; tools/organise.js renames `to` to
- * `deleted_to` for delete_email). Each UID's outcome is its own, so there is no per-UID status: each UID is in one
+ * moveMany's result (move.js): move_email's result with `uids`, as it is. delete_email's with `uids` is the same with
+ * `to` renamed `deleted_to` (tools/organise.js), `Omit<BulkMoveResult, "to"> & { deleted_to: string }`. Each UID's outcome is its own, so there is no per-UID status: each UID is in one
  * list. `moved`: moved. `partial_uids`: copied, but still in the source folder (do not retry). `not_found`: not in the
  * source folder, skipped. `failed`: the reason per UID, "nothing changed" or "its state is unknown". `not_attempted`:
  * left untouched once the connection was lost or the run stopped. The lists hold UIDs in the order given.
@@ -391,7 +408,7 @@ export type BulkMoveResult = {
 	from: string;
 	/** The target folder. */
 	to: string;
-	/** Each moved UID's UID in the target folder (COPYUID); null when the server gave none. */
+	/** Each moved or partial UID's UID in the target folder (COPYUID); null when the server gave none for any. */
 	new_uids: Record<number, number> | null;
 	/** Each moved or partial UID's original, as SOURCE_MESSAGES (move.js) says it. */
 	source_message: Record<number, string>;
