@@ -180,3 +180,15 @@ continue, and tighten it's rules"), and omp's preamble and reviewer notes now ho
 | 4. `PLAN-3.0.md:32`: the B28 row says `npm start` runs `src/` | Fixed that clause only: tests and `npm run dev` run `src/`, `npm start` runs `dist/` |
 | 5. `test/entry.test.js`: compares tool names only | Fixed: compares the whole `tools/list` (descriptions, schemas, annotations) with `toolDefinitions` through JSON. Proof: with one description changed in a built `dist/lib/tools/drafts.js`, the old test passes against `dist/` and the new one fails; rebuilt, it passes against `src/` and `dist/` |
 | 6. `ci.yml:34`: the comment says the build step shows a build failure by name, but `npm ci`'s `prepare` fails first | Fixed the comment: `prepare` already builds (a failure fails `npm ci`); the step repeats it as the spec asks |
+
+### B28 review (PR #40), step 3: fix check 1
+
+omp on 7d72ec5, 2026-12-16 13:33:06 to 13:34:48, 12 turns, 20,365 input, 8,410 output and 275,584 cache-read tokens,
+$0.0053. **Verdict: CONFIRMED.** All six findings fixed, no new finding, no defect, no nit.
+
+**omp ran commands outside the tightened allowlist:** `node -e "import('typescript-eslint')…"` (an inline script that
+printed the recommended configs' `files`), `node --version`, and `node --check` on scratch files
+`.run/tmp/broken.{d.ts,ts,js}` (to confirm finding 2's claim). All read-only, inside its worktree; the scratch files were
+removed. The review stage stopped and reported it; **the owner accepted the run** ("Accept and widen"). The allowlist
+now also allows `node --version`, `node --check` on a `.run/tmp/` scratch file, and the test commands with
+`IMAP_MCP_ENTRY=dist/index.js`; `node -e`/`-p` stay forbidden.
