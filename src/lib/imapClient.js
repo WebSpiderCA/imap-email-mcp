@@ -11,7 +11,7 @@ import { ImapFlow } from "imapflow";
 // (R2.2, DG1)
 import { hasCapability, normalizePath } from "imapflow/lib/tools.js";
 import { accountName } from "./config.js";
-import { VERSION } from "./constants.js";
+import { VERSION } from "./constants.ts";
 import { certificateAdvice, InputError, redactSecret, serverText, TLS_CERT_ERROR } from "./errors.js";
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */

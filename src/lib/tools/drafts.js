@@ -18,7 +18,7 @@ import {
 	textHasSignature,
 	withSignature,
 } from "../compose.js";
-import { NO_CONTENT_ACCESS } from "../constants.js";
+import { NO_CONTENT_ACCESS } from "../constants.ts";
 import { InputError } from "../errors.js";
 import { displayAddresses } from "../format.js";
 import { requireSpecialFolder, withImap } from "../imapClient.js";

@@ -7,7 +7,7 @@
 
 import nodemailer from "nodemailer";
 import { accountName } from "./config.js";
-import { NO_CONTENT_ACCESS } from "./constants.js";
+import { NO_CONTENT_ACCESS } from "./constants.ts";
 import { certificateAdvice, serverText, TLS_CERT_ERROR } from "./errors.js";
 
 /** STARTTLS is required on a plain-text start (SMTP_SECURE=false) unless SMTP_REQUIRE_TLS=false. */

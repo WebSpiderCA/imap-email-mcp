@@ -30,7 +30,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { MAX_ACCOUNTS } from "./accounts.js";
 import { ATTACHMENTS_DISABLED } from "./attachments.js";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.js";
-import { VERSION } from "./constants.js";
+import { VERSION } from "./constants.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.js";
 import { draftHandlers, draftTools } from "./tools/drafts.js";
 import { organiseHandlers, organiseTools } from "./tools/organise.js";
