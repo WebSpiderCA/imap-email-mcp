@@ -8,7 +8,10 @@ node_modules/
 
 # IDE
 .idea/
-.vscode/
+# VS Code: only the shared settings and extension recommendations are tracked.
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
 *.swp
 *.swo
 *~

@@ -12,6 +12,10 @@ cut with.
 
 ## [Unreleased]
 
+### Changed
+
+- Development only: the code is formatted by Prettier and linted by ESLint, both checked in CI; no change to the server's behaviour.
+
 ## [2.3.0] - 2026-12-14
 
 PR [#38](https://github.com/WebSpiderCA/imap-email-mcp/pull/38), merging [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https://github.com/WebSpiderCA/imap-email-mcp/pull/35) (B18 to B26), [#36](https://github.com/WebSpiderCA/imap-email-mcp/pull/36) (leftover nits) and [#37](https://github.com/WebSpiderCA/imap-email-mcp/pull/37) (the 2.3 security audit's fixes); tag [`v2.3.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v2.3.0).
