@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import { codePointCut, formatAddresses, hasFlag } from "./format.js";
+import { codePointCut, formatAddresses, hasFlag } from "./format.ts";
 
 /** The most characters (code points) of a preview a compact line carries. */
 export const COMPACT_PREVIEW_CHARS = 80;

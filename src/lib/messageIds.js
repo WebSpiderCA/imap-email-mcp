@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import { formatAddresses, isoDate } from "./format.js";
+import { formatAddresses, isoDate } from "./format.ts";
 
 export function extractMessageIds(value) {
 	if (!value) return [];
