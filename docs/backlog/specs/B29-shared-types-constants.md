@@ -173,3 +173,13 @@ test/attachments.test.js uses it. Against af9712d's `src/types/index.ts` it fail
 
 Gate on the fix: `npm test` 762 (758 pass, 4 skipped, 0 fail); `IMAP_MCP_ENTRY=dist/index.js` entry test pass;
 `format:check`, `lint`, `tsc --noEmit`, `build` clean (`dist/types/index.js` still `export {};`); `npm audit --omit=dev` 0.
+
+### B29 review (PR #41), fix check 1
+
+omp on 5922a74, 2026-12-16 15:02:29 to 15:07:07, 20 turns, 47,969 input, 26,177 output and 983,040 cache-read tokens,
+$0.0153. **Verdict: CONFIRMED.** All four findings fixed (its own TypeScript-API probe: the `ToolConfig` reads, both
+sides assignable, Node's `execFile` and a test-style stand-in, delete_email's shape), no new finding, no defect, no nit.
+
+**omp ran a command outside the widened allowlist:** `jq .scripts package.json` (printing package.json's scripts),
+read-only, inside its worktree. The review stage stopped and reported it; **the owner accepted the run** ("Accept and
+add jq"). The allowlist now also allows `jq` for reading and printing JSON.
