@@ -69,7 +69,7 @@ tool, argument, result and setting is unchanged, and the new ones are optional.
   the HTML is never trimmed. See [Reading less](README.md#reading-less).
 - **A conversation's text in one call:** `get_thread` takes `include_text: true`, each message's text trimmed unless
   `trim: false`, in one `MAX_BODY_CHARS` budget filled newest first (older ones past it `text_omitted: "result
-  limit"`, whatever their size). A synthetic 10-message Outlook conversation drops from 21,638 characters to 1,636.
+limit"`, whatever their size). A synthetic 10-message Outlook conversation drops from 21,638 characters to 1,636.
   See [Reading less](README.md#reading-less).
 
 ### Changed
@@ -83,12 +83,12 @@ tool, argument, result and setting is unchanged, and the new ones are optional.
   as `get_thread` does, so a later message reusing your message's ID no longer stands in for it. See
   [Listing and search](README.md#available-tools).
 - **A refused login names the account and the server's reason:** `Login failed for account "<name>": <the server's
-  text>` instead of `Command failed`, adding for Gmail that it needs an app password; a password the server echoes
+text>` instead of `Command failed`, adding for Gmail that it needs an app password; a password the server echoes
   (in any letter case) is replaced with `[password]`, in the error and in the connection log. See
   [Troubleshooting](README.md#troubleshooting).
 - **A refused SMTP login says so the same way:** `Login failed for account "<name>" (SMTP): <the server's text>`, on
   one line, at most 300 characters, an echoed password replaced, instead of nodemailer's `Invalid login: <the
-  server's whole reply>` (2.3 audit). See [Troubleshooting](README.md#troubleshooting).
+server's whole reply>` (2.3 audit). See [Troubleshooting](README.md#troubleshooting).
 - **The reply-to-latest refusal says where a reply to the newer message would go** (its Reply-To, else its From,
   without your own addresses, and when that Reply-To differs from its From), labels that message's date, From and Subject as its sender's text (cut at 200 characters),
   and asks the client to confirm with the user, preferably with a draft, before replying to it: anyone who knows the

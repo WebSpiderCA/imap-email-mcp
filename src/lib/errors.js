@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import { codePointCut } from './format.js';
+import { codePointCut } from "./format.js";
 
 export class InputError extends Error {}
 
@@ -15,9 +15,9 @@ const MAX_SERVER_TEXT = 300;
 /** A run of white space, control, format or line/paragraph separator characters (put on one line as one space). */
 const BREAKS = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
 
-const oneLine = (text) => text.replace(BREAKS, ' ').trim();
+const oneLine = (text) => text.replace(BREAKS, " ").trim();
 
-const escapeRegExp = (s) => s.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+const escapeRegExp = (s) => s.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 
 /**
  * The forms of `pass` a server can echo, longest first: as sent; IMAP-quoted, as imapflow's LOGIN sends it (`"` and
@@ -25,30 +25,32 @@ const escapeRegExp = (s) => s.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
  * of `\0<user>\0<pass>` (AUTH PLAIN): the fixed forms the clients themselves put on the wire. None without a password.
  */
 function secretForms({ user, pass } = {}) {
-  if (typeof pass !== 'string' || !pass) return [];
-  const forms = [
-    pass,
-    pass.replace(/["\\]/g, '\\$&'),
-    Buffer.from(pass, 'utf8').toString('base64'),
-    Buffer.from(`\0${typeof user === 'string' ? user : ''}\0${pass}`, 'utf8').toString('base64'),
-  ];
-  return [...new Set(forms)].sort((a, b) => b.length - a.length);
+	if (typeof pass !== "string" || !pass) return [];
+	const forms = [
+		pass,
+		pass.replace(/["\\]/g, "\\$&"),
+		Buffer.from(pass, "utf8").toString("base64"),
+		Buffer.from(`\0${typeof user === "string" ? user : ""}\0${pass}`, "utf8").toString("base64"),
+	];
+	return [...new Set(forms)].sort((a, b) => b.length - a.length);
 }
 
 /** `text` with each of `forms` replaced by `[password]`, in any letter case. */
 const replaceForms = (text, forms) =>
-  forms.reduce((out, form) => out.replace(new RegExp(escapeRegExp(form), 'giu'), '[password]'), text);
+	forms.reduce((out, form) => out.replace(new RegExp(escapeRegExp(form), "giu"), "[password]"), text);
 
 /** The forms' one-line spellings that differ from them (a password with a run of spaces, a tab or a line break). */
-const oneLineForms = (forms) => [...new Set(forms.map(oneLine).filter((f, i) => f && f !== forms[i] && !forms.includes(f)))];
+const oneLineForms = (forms) => [
+	...new Set(forms.map(oneLine).filter((f, i) => f && f !== forms[i] && !forms.includes(f))),
+];
 
 /**
  * `text` (a log line) with every form of the password (secretForms) replaced by `[password]`, in any letter case, as
  * sent and in its one-line spelling. `secret` is `{ user, pass }`.
  */
 export function redactSecret(text, secret) {
-  const forms = secretForms(secret);
-  return replaceForms(String(text), [...forms, ...oneLineForms(forms)]);
+	const forms = secretForms(secret);
+	return replaceForms(String(text), [...forms, ...oneLineForms(forms)]);
 }
 
 /**
@@ -59,12 +61,12 @@ export function redactSecret(text, secret) {
  * marking a cut. A partial echo, or one in an encoding other than those, is not recognised.
  */
 export function serverText(text, secret) {
-  const forms = secretForms(secret);
-  let out = oneLine(replaceForms(String(text), forms));
-  const flat = oneLineForms(forms);
-  if (flat.length) out = replaceForms(out, flat);
-  const cut = codePointCut(out, MAX_SERVER_TEXT);
-  return cut >= 0 ? `${out.slice(0, cut)}...` : out;
+	const forms = secretForms(secret);
+	let out = oneLine(replaceForms(String(text), forms));
+	const flat = oneLineForms(forms);
+	if (flat.length) out = replaceForms(out, flat);
+	const cut = codePointCut(out, MAX_SERVER_TEXT);
+	return cut >= 0 ? `${out.slice(0, cut)}...` : out;
 }
 
 /**
@@ -72,11 +74,11 @@ export function serverText(text, secret) {
  * IMAP_TLS=false or SMTP_SECURE=false the only handshake is the STARTTLS upgrade, before the password is sent.
  */
 export const TLS_CERT_ERROR =
-  /^(CERT_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|INVALID_CA$|HOSTNAME_MISMATCH$|ERR_TLS_CERT_ALTNAME_INVALID$)/;
+	/^(CERT_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|INVALID_CA$|HOSTNAME_MISMATCH$|ERR_TLS_CERT_ALTNAME_INVALID$)/;
 
 /** The advice after a STARTTLS whose certificate failed verification: the setting for a certificate you trust. */
 export const certificateAdvice = (prefix) =>
-  `If the server uses a self-signed certificate you trust (a local bridge, say), set ${prefix}_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate.`;
+	`If the server uses a self-signed certificate you trust (a local bridge, say), set ${prefix}_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate.`;
 
 /** A folder that is no longer the one found at startup (moved, removed, unreadable, or replaced by a link or junction). */
 export class FolderChanged extends Error {}

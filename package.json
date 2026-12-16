@@ -1,80 +1,80 @@
 {
-  "name": "imap-email-mcp",
-  "version": "2.3.0",
-  "description": "MCP server for Claude Code that provides email capabilities through IMAP/SMTP. Read, search, compose, and manage emails from any IMAP provider.",
-  "type": "module",
-  "main": "src/index.js",
-  "bin": {
-    "imap-email-mcp": "src/index.js"
-  },
-  "scripts": {
-    "start": "node src/index.js",
-    "test": "node --test --import ./test/support/nodelay.js \"test/*.test.js\"",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
-    "format": "prettier --write .",
-    "format:check": "prettier --check ."
-  },
-  "keywords": [
-    "mcp",
-    "mcp-server",
-    "model-context-protocol",
-    "claude",
-    "claude-code",
-    "anthropic",
-    "email",
-    "imap",
-    "smtp",
-    "mail",
-    "inbox",
-    "gmail",
-    "outlook",
-    "email-client",
-    "ai-tools",
-    "llm-tools"
-  ],
-  "author": "",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/WebSpiderCA/imap-email-mcp.git"
-  },
-  "bugs": {
-    "url": "https://github.com/WebSpiderCA/imap-email-mcp/issues"
-  },
-  "homepage": "https://github.com/WebSpiderCA/imap-email-mcp#readme",
-  "engines": {
-    "node": ">=22.0.0"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "imapflow": "^2.12.4",
-    "mailparser": "^3.15.5",
-    "nodemailer": "^10.6.7"
-  },
-  "devDependencies": {
-    "@eslint/js": "^9.39.5",
-    "eslint": "^9.39.5",
-    "eslint-config-prettier": "^10.2.0",
-    "eslint-plugin-prettier": "^5.5.7",
-    "globals": "^17.15.0",
-    "hoodiecrow-imap": "^3.3.1",
-    "husky": "^9.1.7",
-    "lint-staged": "^17.7.0",
-    "prettier": "^3.10.3",
-    "smtp-server": "^3.21.12"
-  },
-  "lint-staged": {
-    "*.{ts,js}": [
-      "prettier --write",
-      "eslint --fix"
-    ],
-    "*.{json,md,css,html}": "prettier --write"
-  },
-  "files": [
-    "src/",
-    "scripts/",
-    ".env.example",
-    "CHANGELOG.md"
-  ]
+	"name": "imap-email-mcp",
+	"version": "2.3.0",
+	"description": "MCP server for Claude Code that provides email capabilities through IMAP/SMTP. Read, search, compose, and manage emails from any IMAP provider.",
+	"type": "module",
+	"main": "src/index.js",
+	"bin": {
+		"imap-email-mcp": "src/index.js"
+	},
+	"scripts": {
+		"start": "node src/index.js",
+		"test": "node --test --import ./test/support/nodelay.js \"test/*.test.js\"",
+		"lint": "eslint .",
+		"lint:fix": "eslint . --fix",
+		"format": "prettier --write .",
+		"format:check": "prettier --check ."
+	},
+	"keywords": [
+		"mcp",
+		"mcp-server",
+		"model-context-protocol",
+		"claude",
+		"claude-code",
+		"anthropic",
+		"email",
+		"imap",
+		"smtp",
+		"mail",
+		"inbox",
+		"gmail",
+		"outlook",
+		"email-client",
+		"ai-tools",
+		"llm-tools"
+	],
+	"author": "",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/WebSpiderCA/imap-email-mcp.git"
+	},
+	"bugs": {
+		"url": "https://github.com/WebSpiderCA/imap-email-mcp/issues"
+	},
+	"homepage": "https://github.com/WebSpiderCA/imap-email-mcp#readme",
+	"engines": {
+		"node": ">=22.0.0"
+	},
+	"dependencies": {
+		"@modelcontextprotocol/sdk": "^1.32.2",
+		"imapflow": "^2.12.4",
+		"mailparser": "^3.15.5",
+		"nodemailer": "^10.6.7"
+	},
+	"devDependencies": {
+		"@eslint/js": "^9.39.5",
+		"eslint": "^9.39.5",
+		"eslint-config-prettier": "^10.2.0",
+		"eslint-plugin-prettier": "^5.5.7",
+		"globals": "^17.15.0",
+		"hoodiecrow-imap": "^3.3.1",
+		"husky": "^9.1.7",
+		"lint-staged": "^17.7.0",
+		"prettier": "^3.10.3",
+		"smtp-server": "^3.21.12"
+	},
+	"lint-staged": {
+		"*.{ts,js}": [
+			"prettier --write",
+			"eslint --fix"
+		],
+		"*.{json,md,css,html}": "prettier --write"
+	},
+	"files": [
+		"src/",
+		"scripts/",
+		".env.example",
+		"CHANGELOG.md"
+	]
 }

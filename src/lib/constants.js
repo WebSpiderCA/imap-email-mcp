@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-export const VERSION = '2.3.0';
+export const VERSION = "2.3.0";
 
 /** The largest message send_draft sends: 25 MiB (26,214,400 bytes), about the limit most providers put on one message. */
 export const MAX_SEND_BYTES = 25 * 1024 * 1024;

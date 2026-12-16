@@ -66,17 +66,18 @@ const ADDRESS_WROTE = /<[^<>\s@]+@[^<>\s]+>[ \t]*wrote:[ \t]*$/i;
  * optional parts between (2.3 audit, RS1: SIGN_OFF's `[ \t]*[,!]?[ \t]*` was quadratic on a long run of spaces), and
  * every line is measured before a pattern runs on it.
  */
-const SIGNATURE_DELIMITERS = new Set(['-- ', '--']);
+const SIGNATURE_DELIMITERS = new Set(["-- ", "--"]);
 
-const SIGN_OFF = /^[ \t]*(?:thanks|thank you|regards|best regards|kind regards|best|cheers|sincerely|sent with thanks)[ \t]*(?:[,!][ \t]*)?$/i;
+const SIGN_OFF =
+	/^[ \t]*(?:thanks|thank you|regards|best regards|kind regards|best|cheers|sincerely|sent with thanks)[ \t]*(?:[,!][ \t]*)?$/i;
 
 /** Rule 4: the mobile and client footers, each alone on its line near the end. */
 const FOOTERS = [
-  /^[ \t]*Sent from my [^ \t].*$/i,
-  /^[ \t]*Get Outlook for (?:iOS|Android)[ \t]*(?:<[^<>\s]*>[ \t]*)?$/i,
-  /^[ \t]*Sent from Mail(?:[ \t]*<[^<>\s]*>)? for Windows(?:[ \t]+(?:\d+[ \t]*)?)?$/i,
-  /^[ \t]*Sent from Yahoo Mail(?:[ \t].*)?$/i,
-  /^[ \t]*Sent from Proton Mail(?:[ \t].*)?$/i,
+	/^[ \t]*Sent from my [^ \t].*$/i,
+	/^[ \t]*Get Outlook for (?:iOS|Android)[ \t]*(?:<[^<>\s]*>[ \t]*)?$/i,
+	/^[ \t]*Sent from Mail(?:[ \t]*<[^<>\s]*>)? for Windows(?:[ \t]+(?:\d+[ \t]*)?)?$/i,
+	/^[ \t]*Sent from Yahoo Mail(?:[ \t].*)?$/i,
+	/^[ \t]*Sent from Proton Mail(?:[ \t].*)?$/i,
 ];
 
 const blank = (line) => !/\S/.test(line);
@@ -87,15 +88,15 @@ const footer = (line) => line.length <= MAX_FOOTER_LINE_CHARS && FOOTERS.some((r
 
 /** The text as rows, each `{ raw, line }`: `raw` with its line ending (so the rows join back to the text), `line` without. */
 function rowsOf(text) {
-  const rows = [];
-  for (let i = 0; i < text.length; ) {
-    const nl = text.indexOf('\n', i);
-    const end = nl === -1 ? text.length : nl + 1;
-    const raw = text.slice(i, end);
-    rows.push({ raw, line: raw.replace(/\r?\n$/, '') });
-    i = end;
-  }
-  return rows;
+	const rows = [];
+	for (let i = 0; i < text.length;) {
+		const nl = text.indexOf("\n", i);
+		const end = nl === -1 ? text.length : nl + 1;
+		const raw = text.slice(i, end);
+		rows.push({ raw, line: raw.replace(/\r?\n$/, "") });
+		i = end;
+	}
+	return rows;
 }
 
 const charsOf = (rows) => rows.reduce((n, r) => n + r.raw.length, 0);
@@ -106,17 +107,17 @@ const charsOf = (rows) => rows.reduce((n, r) => n + r.raw.length, 0);
  * Subject: line in its next 5 lines, from the line of underscores above it when there is one. -1 for none.
  */
 function headerBlockStart(rows, limit) {
-  for (let i = 0; i < limit; i++) {
-    const { line } = rows[i];
-    if (ORIGINAL_MESSAGE.test(line)) return i;
-    if (!HEADER_FROM.test(line)) continue;
-    const next = rows.slice(i + 1, i + 1 + HEADER_BLOCK_LINES).map((r) => r.line);
-    if (!next.some((l) => HEADER_SENT.test(l)) || !next.some((l) => HEADER_SUBJECT.test(l))) continue;
-    let j = i - 1;
-    while (j >= 0 && blank(rows[j].line)) j--;
-    return j >= 0 && UNDERSCORES.test(rows[j].line) ? j : i;
-  }
-  return -1;
+	for (let i = 0; i < limit; i++) {
+		const { line } = rows[i];
+		if (ORIGINAL_MESSAGE.test(line)) return i;
+		if (!HEADER_FROM.test(line)) continue;
+		const next = rows.slice(i + 1, i + 1 + HEADER_BLOCK_LINES).map((r) => r.line);
+		if (!next.some((l) => HEADER_SENT.test(l)) || !next.some((l) => HEADER_SUBJECT.test(l))) continue;
+		let j = i - 1;
+		while (j >= 0 && blank(rows[j].line)) j--;
+		return j >= 0 && UNDERSCORES.test(rows[j].line) ? j : i;
+	}
+	return -1;
 }
 
 /**
@@ -124,27 +125,27 @@ function headerBlockStart(rows, limit) {
  * lines that aren't blank, each of at most 40 characters, none of them quoted. -1 for none.
  */
 function signOffStart(rows, k) {
-  let found = -1;
-  let after = 0;
-  for (let i = k - 1; i >= 0 && after <= MAX_SIGN_OFF_LINES; i--) {
-    const { line } = rows[i];
-    if (blank(line)) continue;
-    if (quoted(line)) break;
-    // Measured first: a sign-off is short, so a longer line ends the search before any pattern reads it (RS1).
-    if (line.trim().length > MAX_SIGN_OFF_LINE_CHARS) break;
-    if (SIGN_OFF.test(line)) found = i;
-    after++;
-  }
-  return found;
+	let found = -1;
+	let after = 0;
+	for (let i = k - 1; i >= 0 && after <= MAX_SIGN_OFF_LINES; i--) {
+		const { line } = rows[i];
+		if (blank(line)) continue;
+		if (quoted(line)) break;
+		// Measured first: a sign-off is short, so a longer line ends the search before any pattern reads it (RS1).
+		if (line.trim().length > MAX_SIGN_OFF_LINE_CHARS) break;
+		if (SIGN_OFF.test(line)) found = i;
+		after++;
+	}
+	return found;
 }
 
 /** The last signature delimiter line above row `k` with no quoted line between, or -1. */
 function delimiterAbove(rows, k) {
-  for (let i = k - 1; i >= 0; i--) {
-    if (SIGNATURE_DELIMITERS.has(rows[i].line)) return i;
-    if (quoted(rows[i].line)) return -1;
-  }
-  return -1;
+	for (let i = k - 1; i >= 0; i--) {
+		if (SIGNATURE_DELIMITERS.has(rows[i].line)) return i;
+		if (quoted(rows[i].line)) return -1;
+	}
+	return -1;
 }
 
 /**
@@ -153,35 +154,40 @@ function delimiterAbove(rows, k) {
  * over 1 or 2 lines, or "<name> <<address>> wrote:"). null for none.
  */
 function trailingQuote(rows) {
-  const pastBlanksAndFooters = (k) => {
-    while (k > 0 && (blank(rows[k - 1].line) || footer(rows[k - 1].line))) k--;
-    return k;
-  };
-  let k = pastBlanksAndFooters(rows.length);
-  // A few signatures at most: each pass reads up to the whole text, so the passes are bounded.
-  for (let pass = 0; pass < MAX_TAIL_PASSES; pass++) {
-    const delimiter = delimiterAbove(rows, k);
-    const start = delimiter !== -1 ? delimiter : signOffStart(rows, k);
-    if (start === -1) break;
-    k = pastBlanksAndFooters(start);
-  }
-  const end = k;
-  let start = end;
-  while (start > 0 && (quoted(rows[start - 1].line) || blank(rows[start - 1].line))) start--;
-  while (start < end && blank(rows[start].line)) start++;
-  if (start === end) return null;
-  let j = start - 1;
-  while (j >= 0 && blank(rows[j].line)) j--;
-  const line = j >= 0 ? rows[j].line : '';
-  if (j >= 0 && line.length <= MAX_MARKER_LINE_CHARS && WROTE.test(line)) {
-    if (ON_LINE.test(line) || ADDRESS_WROTE.test(line)) start = j;
-    else if (j > 0 && rows[j - 1].line.length <= MAX_MARKER_LINE_CHARS && ON_LINE.test(rows[j - 1].line) && !WROTE.test(rows[j - 1].line)) {
-      // A wrapped attribution carries its date or address ("On Mon, Dec 14, 2026 at 9:02 AM Alice <" / "alice@…> wrote:");
-      // two lines of the sender's own ("On the plans:" / "Here is what Alice wrote:") don't.
-      if (/[\d@]/.test(rows[j - 1].line + line)) start = j - 1;
-    }
-  }
-  return [start, end];
+	const pastBlanksAndFooters = (k) => {
+		while (k > 0 && (blank(rows[k - 1].line) || footer(rows[k - 1].line))) k--;
+		return k;
+	};
+	let k = pastBlanksAndFooters(rows.length);
+	// A few signatures at most: each pass reads up to the whole text, so the passes are bounded.
+	for (let pass = 0; pass < MAX_TAIL_PASSES; pass++) {
+		const delimiter = delimiterAbove(rows, k);
+		const start = delimiter !== -1 ? delimiter : signOffStart(rows, k);
+		if (start === -1) break;
+		k = pastBlanksAndFooters(start);
+	}
+	const end = k;
+	let start = end;
+	while (start > 0 && (quoted(rows[start - 1].line) || blank(rows[start - 1].line))) start--;
+	while (start < end && blank(rows[start].line)) start++;
+	if (start === end) return null;
+	let j = start - 1;
+	while (j >= 0 && blank(rows[j].line)) j--;
+	const line = j >= 0 ? rows[j].line : "";
+	if (j >= 0 && line.length <= MAX_MARKER_LINE_CHARS && WROTE.test(line)) {
+		if (ON_LINE.test(line) || ADDRESS_WROTE.test(line)) start = j;
+		else if (
+			j > 0 &&
+			rows[j - 1].line.length <= MAX_MARKER_LINE_CHARS &&
+			ON_LINE.test(rows[j - 1].line) &&
+			!WROTE.test(rows[j - 1].line)
+		) {
+			// A wrapped attribution carries its date or address ("On Mon, Dec 14, 2026 at 9:02 AM Alice <" / "alice@…> wrote:");
+			// two lines of the sender's own ("On the plans:" / "Here is what Alice wrote:") don't.
+			if (/[\d@]/.test(rows[j - 1].line + line)) start = j - 1;
+		}
+	}
+	return [start, end];
 }
 
 /**
@@ -200,72 +206,72 @@ function trailingQuote(rows) {
  * whole with trim_skipped: "nothing would be left".
  */
 export function trimText(text, { subject } = {}) {
-  const source = typeof text === 'string' ? text : '';
-  const cut = { quoted: 0, header_block: 0, signature: 0, footer: 0 };
-  const whole = (reason) => ({
-    text: source,
-    cut: { quoted: 0, header_block: 0, signature: 0, footer: 0 },
-    kept_inline_quotes: false,
-    trim_skipped: reason,
-  });
-  if (FORWARD_SUBJECT.test(String(subject ?? ''))) return whole('a forwarded message');
-  if (source.length > MAX_TRIM_CHARS) return whole('too long to trim');
-  let rows = rowsOf(source);
-  const forwardAt = (list) => {
-    const i = list.findIndex((r) => FORWARD_MARKER.test(r.line));
-    return i === -1 ? list.length : i;
-  };
-  const remove = (key, start, end = rows.length) => {
-    cut[key] += charsOf(rows.slice(start, end));
-    rows = [...rows.slice(0, start), ...rows.slice(end)];
-  };
+	const source = typeof text === "string" ? text : "";
+	const cut = { quoted: 0, header_block: 0, signature: 0, footer: 0 };
+	const whole = (reason) => ({
+		text: source,
+		cut: { quoted: 0, header_block: 0, signature: 0, footer: 0 },
+		kept_inline_quotes: false,
+		trim_skipped: reason,
+	});
+	if (FORWARD_SUBJECT.test(String(subject ?? ""))) return whole("a forwarded message");
+	if (source.length > MAX_TRIM_CHARS) return whole("too long to trim");
+	let rows = rowsOf(source);
+	const forwardAt = (list) => {
+		const i = list.findIndex((r) => FORWARD_MARKER.test(r.line));
+		return i === -1 ? list.length : i;
+	};
+	const remove = (key, start, end = rows.length) => {
+		cut[key] += charsOf(rows.slice(start, end));
+		rows = [...rows.slice(0, start), ...rows.slice(end)];
+	};
 
-  // 1. Header blocks, above any forward marker.
-  const block = headerBlockStart(rows, forwardAt(rows));
-  if (block !== -1) remove('header_block', block);
+	// 1. Header blocks, above any forward marker.
+	const block = headerBlockStart(rows, forwardAt(rows));
+	if (block !== -1) remove("header_block", block);
 
-  // Rules 2 to 4 cut at the end, which a forward marker left above makes the forwarded text: none of them applies.
-  if (forwardAt(rows) === rows.length) {
-    // 2. The trailing quote.
-    const quote = trailingQuote(rows);
-    if (quote) remove('quoted', quote[0], quote[1]);
+	// Rules 2 to 4 cut at the end, which a forward marker left above makes the forwarded text: none of them applies.
+	if (forwardAt(rows) === rows.length) {
+		// 2. The trailing quote.
+		const quote = trailingQuote(rows);
+		if (quote) remove("quoted", quote[0], quote[1]);
 
-    // 3. The signature: the last delimiter (to a mailing list's footer, if one follows), then a sign-off.
-    const delimiter = delimiterAbove(rows, rows.length);
-    if (delimiter !== -1) {
-      let stop = rows.length;
-      for (let i = delimiter + 1; i < rows.length; i++) {
-        if (UNDERSCORES.test(rows[i].line)) {
-          stop = i;
-          break;
-        }
-      }
-      remove('signature', delimiter, stop);
-    }
-    const signOff = signOffStart(rows, rows.length);
-    if (signOff !== -1) remove('signature', signOff);
+		// 3. The signature: the last delimiter (to a mailing list's footer, if one follows), then a sign-off.
+		const delimiter = delimiterAbove(rows, rows.length);
+		if (delimiter !== -1) {
+			let stop = rows.length;
+			for (let i = delimiter + 1; i < rows.length; i++) {
+				if (UNDERSCORES.test(rows[i].line)) {
+					stop = i;
+					break;
+				}
+			}
+			remove("signature", delimiter, stop);
+		}
+		const signOff = signOffStart(rows, rows.length);
+		if (signOff !== -1) remove("signature", signOff);
 
-    // 4. Footers, each the last line that isn't blank once the ones below it are gone.
-    const footers = new Set();
-    for (let k = rows.length; k > 0; k--) {
-      if (blank(rows[k - 1].line)) continue;
-      if (!footer(rows[k - 1].line)) break;
-      footers.add(k - 1);
-    }
-    if (footers.size) {
-      cut.footer += charsOf(rows.filter((_, i) => footers.has(i)));
-      rows = rows.filter((_, i) => !footers.has(i));
-    }
-  }
+		// 4. Footers, each the last line that isn't blank once the ones below it are gone.
+		const footers = new Set();
+		for (let k = rows.length; k > 0; k--) {
+			if (blank(rows[k - 1].line)) continue;
+			if (!footer(rows[k - 1].line)) break;
+			footers.add(k - 1);
+		}
+		if (footers.size) {
+			cut.footer += charsOf(rows.filter((_, i) => footers.has(i)));
+			rows = rows.filter((_, i) => !footers.has(i));
+		}
+	}
 
-  // 5. Never cut to nothing.
-  if (!rows.some((r) => !blank(r.line))) return whole('nothing would be left');
-  if (Object.values(cut).some((n) => n > 0)) {
-    let k = rows.length;
-    while (k > 0 && blank(rows[k - 1].line)) k--;
-    rows = rows.slice(0, k);
-  }
-  return { text: rows.map((r) => r.raw).join(''), cut, kept_inline_quotes: rows.some((r) => quoted(r.line)) };
+	// 5. Never cut to nothing.
+	if (!rows.some((r) => !blank(r.line))) return whole("nothing would be left");
+	if (Object.values(cut).some((n) => n > 0)) {
+		let k = rows.length;
+		while (k > 0 && blank(rows[k - 1].line)) k--;
+		rows = rows.slice(0, k);
+	}
+	return { text: rows.map((r) => r.raw).join(""), cut, kept_inline_quotes: rows.some((r) => quoted(r.line)) };
 }
 
 /**
@@ -273,10 +279,10 @@ export function trimText(text, { subject } = {}) {
  * `text_untrimmed_chars`, the whole text's length; `kept_inline_quotes` and `trim_skipped` only when they say something.
  */
 export function trimFields(result, untrimmedChars) {
-  return {
-    trimmed: Object.fromEntries(Object.entries(result.cut).filter(([, n]) => n > 0)),
-    text_untrimmed_chars: untrimmedChars,
-    ...(result.kept_inline_quotes ? { kept_inline_quotes: true } : {}),
-    ...(result.trim_skipped ? { trim_skipped: result.trim_skipped } : {}),
-  };
+	return {
+		trimmed: Object.fromEntries(Object.entries(result.cut).filter(([, n]) => n > 0)),
+		text_untrimmed_chars: untrimmedChars,
+		...(result.kept_inline_quotes ? { kept_inline_quotes: true } : {}),
+		...(result.trim_skipped ? { trim_skipped: result.trim_skipped } : {}),
+	};
 }

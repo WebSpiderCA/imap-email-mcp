@@ -5,17 +5,17 @@
  * @license MIT
  */
 
-import { codePointCut, formatAddresses, hasFlag } from './format.js';
+import { codePointCut, formatAddresses, hasFlag } from "./format.js";
 
 /** The most characters (code points) of a preview a compact line carries. */
 export const COMPACT_PREVIEW_CHARS = 80;
 
 /** The flags a compact line shows, each by its letter, in this order. */
 const FLAG_LETTERS = [
-  ['\\Seen', 'S'],
-  ['\\Flagged', 'F'],
-  ['\\Answered', 'A'],
-  ['\\Draft', 'D'],
+	["\\Seen", "S"],
+	["\\Flagged", "F"],
+	["\\Answered", "A"],
+	["\\Draft", "D"],
 ];
 
 /**
@@ -26,11 +26,11 @@ const FLAG_LETTERS = [
  * wide spaces, or show the columns after it reversed.
  */
 const oneField = (value) =>
-  String(value ?? '')
-    .replace(/\p{Cf}/gu, '')
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Zs}]/gu, ' ')
-    .replace(/ {2,}/g, ' ')
-    .trim();
+	String(value ?? "")
+		.replace(/\p{Cf}/gu, "")
+		.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Zs}]/gu, " ")
+		.replace(/ {2,}/g, " ")
+		.trim();
 
 /** The most of a Date header that isn't a date a compact line keeps, in code points (2.3 audit, ST6). */
 const COMPACT_RAW_DATE_CHARS = 40;
@@ -41,30 +41,31 @@ const COMPACT_RAW_DATE_CHARS = 40;
  * YYYY-MM-DD HH:MM, so a header that merely starts like one is kept as written.
  */
 function compactDate(iso) {
-  if (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(iso)) return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
-  const text = oneField(iso);
-  const end = codePointCut(text, COMPACT_RAW_DATE_CHARS);
-  return end === -1 ? text : `${text.slice(0, end).trimEnd()}…`;
+	if (typeof iso === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(iso))
+		return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
+	const text = oneField(iso);
+	const end = codePointCut(text, COMPACT_RAW_DATE_CHARS);
+	return end === -1 ? text : `${text.slice(0, end).trimEnd()}…`;
 }
 
 /** The first From address as the JSON listing writes it, and +n when there are n more. */
 function firstFrom(list) {
-  if (!list?.length) return '';
-  return `${formatAddresses([list[0]])}${list.length > 1 ? ` +${list.length - 1}` : ''}`;
+	if (!list?.length) return "";
+	return `${formatAddresses([list[0]])}${list.length > 1 ? ` +${list.length - 1}` : ""}`;
 }
 
 /** S, F, A and D for the flags, then @ when the message has attachments (only when the server gave its structure). */
 function flagLetters(msg, summary) {
-  const letters = FLAG_LETTERS.filter(([flag]) => hasFlag(msg.flags, flag)).map(([, letter]) => letter);
-  if (summary.has_attachments === true) letters.push('@');
-  return letters.join(' ');
+	const letters = FLAG_LETTERS.filter(([flag]) => hasFlag(msg.flags, flag)).map(([, letter]) => letter);
+	if (summary.has_attachments === true) letters.push("@");
+	return letters.join(" ");
 }
 
 /** A preview as one field, cut at COMPACT_PREVIEW_CHARS code points with "…" when cut. */
 function shortPreview(preview) {
-  const text = oneField(preview);
-  const end = codePointCut(text, COMPACT_PREVIEW_CHARS);
-  return end === -1 ? text : `${text.slice(0, end).trimEnd()}…`;
+	const text = oneField(preview);
+	const end = codePointCut(text, COMPACT_PREVIEW_CHARS);
+	return end === -1 ? text : `${text.slice(0, end).trimEnd()}…`;
 }
 
 /**
@@ -74,28 +75,28 @@ function shortPreview(preview) {
  * duplicate_message_id: "yes" for those) and preview (unless `previews` is false). Each line is its own string.
  */
 export function compactList(rows, { previews = true, folders = false } = {}) {
-  const dup = rows.some((r) => r.duplicate);
-  const columns = [
-    'uid',
-    ...(folders ? ['folder'] : []),
-    'date',
-    'from',
-    'subject',
-    'flags',
-    ...(dup ? ['dup'] : []),
-    ...(previews ? ['preview'] : []),
-  ];
-  const lines = rows.map(({ msg, summary, folder, preview, duplicate }) =>
-    [
-      String(msg.uid),
-      ...(folders ? [oneField(folder)] : []),
-      compactDate(summary.date),
-      oneField(firstFrom(msg.envelope?.from)),
-      oneField(summary.subject),
-      flagLetters(msg, summary),
-      ...(dup ? [duplicate ? 'yes' : ''] : []),
-      ...(previews ? [shortPreview(preview)] : []),
-    ].join('\t')
-  );
-  return { format: 'compact', columns, lines };
+	const dup = rows.some((r) => r.duplicate);
+	const columns = [
+		"uid",
+		...(folders ? ["folder"] : []),
+		"date",
+		"from",
+		"subject",
+		"flags",
+		...(dup ? ["dup"] : []),
+		...(previews ? ["preview"] : []),
+	];
+	const lines = rows.map(({ msg, summary, folder, preview, duplicate }) =>
+		[
+			String(msg.uid),
+			...(folders ? [oneField(folder)] : []),
+			compactDate(summary.date),
+			oneField(firstFrom(msg.envelope?.from)),
+			oneField(summary.subject),
+			flagLetters(msg, summary),
+			...(dup ? [duplicate ? "yes" : ""] : []),
+			...(previews ? [shortPreview(preview)] : []),
+		].join("\t"),
+	);
+	return { format: "compact", columns, lines };
 }
