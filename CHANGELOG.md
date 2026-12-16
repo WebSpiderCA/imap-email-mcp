@@ -12,8 +12,20 @@ cut with.
 
 ## [Unreleased]
 
+### Breaking
+
+- **The entry point is now `dist/index.js`**, built from `src/` by `npm install` (or `npm run build`). An MCP client
+  config that runs `node /path/to/imap-email-mcp/src/index.js` must change to
+  `node /path/to/imap-email-mcp/dist/index.js` (see [Quick Start](README.md#quick-start)); `package.json`'s `main` and
+  `bin` point there, and the package ships `dist/`, not `src/`.
+- **Node.js 22.18 or later** (`engines` `>=22.18.0`), the first Node 22 release that runs TypeScript without a flag.
+
 ### Changed
 
+- Development only: the TypeScript toolchain. `tsc` type-checks `src/` and builds `dist/` with type declarations;
+  converted `.ts` modules and not-yet-converted `.js` ones build and run together; `npm run dev` and the tests run
+  `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built
+  server. No module is converted yet, and the server's behaviour is unchanged.
 - Development only: the code is formatted by Prettier and linted by ESLint, both checked in CI; no change to the server's behaviour.
 
 ## [2.3.0] - 2026-12-14
