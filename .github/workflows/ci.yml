@@ -31,11 +31,13 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      # npm ci's prepare builds dist/ too; the step of its own shows a build failure by name, on Windows as well.
+      - run: npm run build
       - run: npm test
       - run: npm audit --omit=dev
 
   lint:
-    name: lint (format check and ESLint)
+    name: lint (format check, ESLint, type check and build)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -51,3 +53,34 @@ jobs:
       - run: npm ci
       - run: npm run format:check
       - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+
+  # The shipped dist/ tested, not only the sources: the tests that start the server as a child process start the
+  # built dist/index.js instead (IMAP_MCP_ENTRY, read by test/support/mcp.js).
+  dist:
+    name: built server (dist/index.js)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: every file in dist/ parses, and none imports a .ts path
+        run: |
+          find dist -name '*.js' -print0 | xargs -0 -n1 node --check
+          if grep -rnE "(from|import\()\s*[\"'][^\"']*\.ts[\"']" dist --include='*.js' --include='*.d.ts'; then exit 1; fi
+      - name: the startup tests against dist/index.js
+        env:
+          IMAP_MCP_ENTRY: dist/index.js
+        run: >-
+          node --test --import ./test/support/nodelay.js test/entry.test.js test/credentials.test.js test/config.test.js
+          test/accounts.test.js test/attachments.test.js
