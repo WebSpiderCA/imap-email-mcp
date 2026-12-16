@@ -17,14 +17,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { ACCOUNT_SETTINGS, duplicateKey, othersMayWrite, SERVER_WIDE_SETTINGS } from "../src/lib/accounts.js";
 import { outboxAttachments } from "../src/lib/attachments.js";
 import { loadConfig, prepareAttachments, validateConfig } from "../src/lib/config.js";
 import { resolvePasswords } from "../src/lib/credentials.js";
 import { readSignature } from "../src/lib/signatureFile.js";
 import { toolDefinitions } from "../src/lib/server.js";
-import { call, connectConfig, connectMcp, envFor, indexEnv, SERVER_SETTINGS } from "./support/mcp.js";
+import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS } from "./support/mcp.js";
 import { accountImap, inspect, startImap, startSmtp } from "./support/mocks.js";
 
 /** A temp folder for one test; removed by `done`. */
@@ -1143,7 +1142,7 @@ describe("one account (B21)", () => {
 
 /** index.js started with `settings` (nothing inherited); stdin closed once it runs; resolves { code, stderr }. */
 function startIndex(settings) {
-	const child = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], {
+	const child = spawn(process.execPath, [INDEX_PATH], {
 		env: indexEnv(settings),
 		stdio: ["pipe", "pipe", "pipe"],
 	});

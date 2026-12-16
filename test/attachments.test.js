@@ -27,10 +27,9 @@ import {
 } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/lib/config.js";
 import { createServer } from "../src/lib/server.js";
-import { call, connectMcp, envFor, escapeRegExp, indexEnv, sendEnv } from "./support/mcp.js";
+import { call, connectMcp, envFor, escapeRegExp, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.js";
 import {
 	appendRaw,
 	attachmentRoot,
@@ -847,7 +846,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 	it("index.js says attachments are enabled at startup", async () => {
 		const r = fresh();
 		const env = indexEnv({ IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD: "p", ATTACHMENT_DIR: r.dir });
-		const child = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], {
+		const child = spawn(process.execPath, [INDEX_PATH], {
 			env,
 			stdio: ["pipe", "pipe", "pipe"],
 		});
@@ -874,7 +873,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 			IMAP_PASSWORD_CREDENTIAL: name,
 			ATTACHMENT_DIR: r.dir,
 		});
-		const child = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], {
+		const child = spawn(process.execPath, [INDEX_PATH], {
 			env,
 			stdio: ["pipe", "pipe", "pipe"],
 		});
