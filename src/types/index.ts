@@ -1,0 +1,398 @@
+/**
+ * IMAP Email MCP Server: the types two or more modules share (D37), written from what the JavaScript does today so
+ * each module's conversion (B30–B58) imports them instead of typing them again. Types only: every import here is
+ * `import type`, so nothing of this file is left at runtime but an empty module.
+ *
+ * A type only one module uses stays at the top of that module (`AGENTS.md`). A union written out here whose values
+ * live in a module not yet converted is checked against those values when that module is converted, and derived from
+ * them then.
+ *
+ * @license MIT
+ */
+
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+
+import type { execFile } from "node:child_process";
+
+// The fixed value sets that several modules share, as string-literal unions.
+
+/**
+ * Every tool the server can list, grouped as IMAP_TOOLS's groups are (config.js's TOOL_GROUPS): read, organise,
+ * drafts, send, attachments. Produced by the tool definitions in tools/*.js; read by config.js (TOOL_GROUPS,
+ * TOOL_NEEDS), server.js (the tools that read several accounts, the per-account switches) and index.js (the startup
+ * line's switches).
+ */
+export type ToolName =
+	| "list_folders"
+	| "list_emails"
+	| "get_email"
+	| "search_emails"
+	| "get_thread"
+	| "move_email"
+	| "mark_email"
+	| "delete_email"
+	| "list_drafts"
+	| "get_draft"
+	| "create_draft"
+	| "update_draft"
+	| "send_email"
+	| "send_draft"
+	| "list_attachments"
+	| "download_attachment";
+
+/**
+ * The special folders found by role: the IMAP_DRAFTS_FOLDER, IMAP_SENT_FOLDER and IMAP_TRASH_FOLDER overrides, then
+ * the SPECIAL-USE flag, then the common names (imapClient.js's resolveSpecialFolder). The keys of the config's
+ * `folders` (config.js); asked for by send.js (sent), tools/drafts.js and tools/send.js (drafts) and tools/organise.js
+ * (trash).
+ */
+export type SpecialFolder = "drafts" | "sent" | "trash";
+
+/**
+ * SMTP_SAVE_SENT's values: `auto` saves a copy of a sent message to Sent unless the provider files one itself, `true`
+ * always saves one, `false` never does. validateConfig (config.js) refuses any other value, so the server starts only
+ * with one of these; send.js reads it.
+ */
+export type SaveSent = "auto" | "true" | "false";
+
+/**
+ * list_emails' and search_emails' `format` (B24): `json` (the default), an object per message, or `compact`, one
+ * tab-separated line per message. Parsed by tools/read.js, passed through search.js, and made by compact.js.
+ */
+export type ListingFormat = "json" | "compact";
+
+/**
+ * Where a delete or a move left the original message (move.js's removeOne and moveOne): `removed` (UID EXPUNGE under
+ * UIDPLUS, or MOVE), `flagged-deleted` (only flagged \Deleted, for the user's mail client to purge: no other message is
+ * ever expunged), or `not-flagged` (still there, unchanged: do not retry). move.js's SOURCE_MESSAGES gives each its
+ * sentence; tools/organise.js, tools/drafts.js and tools/send.js read it.
+ */
+export type OriginalState = "removed" | "flagged-deleted" | "not-flagged";
+
+// Accounts (B21): how the environment configures them, read by accounts.js before anything else.
+
+/**
+ * A per-account setting by its single-account name: accounts.js's ACCOUNT_SETTINGS' keys. An account found in an
+ * accounts file or numbered variables carries its settings under these names, so config.js reads every account with
+ * the same code as the single account.
+ */
+export type AccountSettingName =
+	| "IMAP_HOST"
+	| "IMAP_PORT"
+	| "IMAP_TLS"
+	| "IMAP_USER"
+	| "IMAP_PASSWORD"
+	| "IMAP_PASSWORD_CREDENTIAL"
+	| "IMAP_TLS_REJECT_UNAUTHORIZED"
+	| "IMAP_REQUIRE_TLS"
+	| "IMAP_CONNECTION_TIMEOUT"
+	| "IMAP_AUTH_TIMEOUT"
+	| "IMAP_SOCKET_TIMEOUT"
+	| "SMTP_HOST"
+	| "SMTP_PORT"
+	| "SMTP_SECURE"
+	| "SMTP_USER"
+	| "SMTP_PASSWORD"
+	| "SMTP_PASSWORD_CREDENTIAL"
+	| "SMTP_TLS_REJECT_UNAUTHORIZED"
+	| "SMTP_REQUIRE_TLS"
+	| "EMAIL_FROM"
+	| "ALLOW_SEND"
+	| "ALLOW_PERMANENT_DELETE"
+	| "SMTP_SAVE_SENT"
+	| "IMAP_DRAFTS_FOLDER"
+	| "IMAP_SENT_FOLDER"
+	| "IMAP_TRASH_FOLDER"
+	| "SIGNATURE_FILE"
+	| "ATTACHMENT_DIR"
+	| "MAX_RECEIVED_BYTES"
+	| "IGNORE_SENDERS"
+	| "HIDE_AUTOMATED";
+
+/**
+ * One account's settings as text, as the variables would hold them: a numbered variable's value, or an accounts file's
+ * value turned into a string once its type was checked. Made by accounts.js (findAccounts), read by config.js (loadOne)
+ * with the single-account defaults and checks. Only the settings given are present.
+ */
+export type AccountSettings = Partial<Record<AccountSettingName, string>>;
+
+/** An account found by accounts.js (findAccounts) for config.js (loadConfig) to read. */
+export type FoundAccount = {
+	/** The account's name: lower case, a letter or digit first, at most 32 characters (accounts.js's ACCOUNT_NAME). */
+	name: string;
+	/** How a message names the account: `account "work" (IMAP_2_*)`, or `(IMAP_ACCOUNTS_FILE)`. */
+	label: string;
+	/** The numbered variables' prefix (`IMAP_2_`); null for an account from the accounts file. */
+	prefix: string | null;
+	/** Its settings under their single-account names. */
+	env: AccountSettings;
+};
+
+/**
+ * The accounts file's device and file id as it was read (fstat with bigint), so the file is never attached, even
+ * moved into an outbox/ later (attachments.js). Empty when the file was refused before it was opened.
+ */
+export type FileId = {
+	dev?: bigint;
+	ino?: bigint;
+};
+
+/**
+ * findAccounts' result (accounts.js), read by loadConfig (config.js). `single`: only the single-account variables (or
+ * nothing) are set, and config.js reads them as it always has. `conflict`: more than one way is set, which is always an
+ * error, never an order of precedence (D41). `numbered` and `file`: the accounts found, or none and the problems; the
+ * file is all or nothing.
+ */
+export type FindAccountsResult =
+	| { way: "single" }
+	| { way: "conflict"; accounts: FoundAccount[]; problems: string[] }
+	| { way: "numbered"; accounts: FoundAccount[]; problems: string[] }
+	| { way: "file"; file: string; fileId: FileId; accounts: FoundAccount[]; problems: string[] };
+
+// The resolved config (config.js's loadConfig): the single account's, or the server's with several accounts.
+
+/** The IMAP connection's settings (config.js's loadOne), as imapClient.js's withImap opens it. */
+type ImapSettings = {
+	/** IMAP_HOST, trimmed; undefined when unset or blank (validateConfig reports it missing). */
+	host: string | undefined;
+	/** IMAP_PORT: 993 by default. */
+	port: number;
+	/** IMAP_TLS: TLS from the start unless it is `false`. */
+	secure: boolean;
+	/** IMAP_USER, as written. */
+	user: string | undefined;
+	/** IMAP_PASSWORD as written (never trimmed), or the stored credential's once resolvePasswords has read it. */
+	pass: string | undefined;
+	/** IMAP_PASSWORD_CREDENTIAL: a stored credential's name, trimmed; null when unset. */
+	passCredential: string | null;
+	/** IMAP_TLS_REJECT_UNAUTHORIZED: the certificate is checked unless it is `false`. */
+	rejectUnauthorized: boolean;
+	/** IMAP_REQUIRE_TLS: with IMAP_TLS=false, log in only after STARTTLS has upgraded the connection (default true). */
+	requireTls: boolean;
+	/** IMAP_CONNECTION_TIMEOUT (or the 1.x IMAP_AUTH_TIMEOUT), in milliseconds: 15000 by default. */
+	connectionTimeout: number;
+	/** IMAP_SOCKET_TIMEOUT, in milliseconds: 300000 by default. */
+	socketTimeout: number;
+};
+
+/** The SMTP connection's settings (config.js's loadOne), as smtpClient.js opens it. */
+type SmtpSettings = {
+	/** SMTP_HOST, trimmed, else IMAP_HOST. */
+	host: string | undefined;
+	/** SMTP_PORT: 465 by default. */
+	port: number;
+	/** SMTP_SECURE: TLS from the start unless it is `false`. */
+	secure: boolean;
+	/** SMTP_USER, else IMAP_USER. */
+	user: string | undefined;
+	/**
+	 * SMTP_PASSWORD, else the IMAP password only when SMTP is the IMAP host and names no credential of its own (2.1.1,
+	 * CR10); the stored credential's once resolvePasswords has read it.
+	 */
+	pass: string | undefined;
+	/** SMTP_PASSWORD_CREDENTIAL: a stored credential's name, trimmed; null when unset. */
+	passCredential: string | null;
+	/** Whether SMTP_PASSWORD or SMTP_PASSWORD_CREDENTIAL is set. */
+	hasOwnPassword: boolean;
+	/** Whether SMTP_HOST is unset or names IMAP_HOST, the only case where the IMAP password may be sent to it. */
+	sharesImapPassword: boolean;
+	/** SMTP_TLS_REJECT_UNAUTHORIZED: the certificate is checked unless it is `false`. */
+	rejectUnauthorized: boolean;
+	/** SMTP_REQUIRE_TLS: with SMTP_SECURE=false, authenticate and send only after STARTTLS (default true). */
+	requireTls: boolean;
+};
+
+/**
+ * Settings only the tests set on a config, to lower a limit or watch a step; never read from the environment, so the
+ * server never has them. Each is read where it applies: attachments.js and tools/attachments.js, search.js, server.js.
+ */
+type TestSettings = {
+	/** Lowers server.js's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
+	accountResultLimit?: number;
+	/** Lowers search.js's ATTACHMENT_SCAN_LIMIT, the most messages has_attachment checks in one call. */
+	attachmentScanLimit?: number;
+	/** Lowers search.js's DATE_FETCH_LIMIT, the most dates all_folders fetches for one folder. */
+	dateFetchLimit?: number;
+	/** Lowers search.js's SORT_MESSAGE_LIMIT, the largest folder all_folders asks for UID SORT. */
+	sortMessageLimit?: number;
+	/** Lowers attachments.js's MAX_RECEIVED_FILES, the most files received/ may hold. */
+	maxReceivedFiles?: number;
+	/** Lowers tools/attachments.js's MAX_DOWNLOAD_CALL_BYTES, the most bytes one download_attachment call saves. */
+	downloadCallBytes?: number;
+	/** Runs at each step of reading a file from outbox/ (attachments.js's readOutboxFile), with the file's name. */
+	outboxHook?: (stage: "start" | "checked" | "resolving" | "opened", name: string) => void;
+	/** Runs once a file in received/ is created (attachments.js's writeReceived), with the name created. */
+	receivedHook?: (stage: "created", name: string) => void;
+	/** markFromInternet's platform and execFile (attachments.js), to test another platform's mark. */
+	markOptions?: { platform?: NodeJS.Platform; execFile?: typeof execFile };
+};
+
+/**
+ * One account's config: what a tool handler is given, and nothing of any other account (B21). The single account's
+ * config is the whole config and has none of the fields marked "several accounts". Made by config.js (loadOne, then
+ * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.js, signatureFile.js,
+ * checkState.js, server.js, index.js).
+ */
+export type AccountConfig = TestSettings & {
+	/** The settings that were not valid, each a line for validateConfig to report. */
+	invalid: string[];
+	/** The kinds with both a password and a credential name set, which validateConfig reports as ambiguous. */
+	passwordConflicts: ("IMAP" | "SMTP")[];
+	imap: ImapSettings;
+	smtp: SmtpSettings;
+	/** EMAIL_FROM, else SMTP_USER, else IMAP_USER. */
+	from: string | undefined;
+	/** ALLOW_SEND: sending tools exist only when true. */
+	allowSend: boolean;
+	/** ALLOW_PERMANENT_DELETE: delete_email's permanent=true is allowed only when true. */
+	allowPermanentDelete: boolean;
+	/**
+	 * SMTP_SAVE_SENT, trimmed and lower case (`auto` when unset). Any text until validateConfig has passed, which it does
+	 * only for a SaveSent value.
+	 */
+	saveSent: string;
+	/** IMAP_DRAFTS_FOLDER, IMAP_SENT_FOLDER, IMAP_TRASH_FOLDER; null when unset (the folder is then found by role). */
+	folders: Record<SpecialFolder, string | null>;
+	/** MAX_BODY_CHARS: server-wide; 20000 by default. */
+	maxBodyChars: number;
+	/** SIGNATURE_FILE as written, trimmed; null when unset. validateConfig and readSignature require an absolute path. */
+	signatureFile: string | null;
+	/** ATTACHMENT_DIR as written, trimmed; null when unset, and then no tool reads or writes a file. */
+	attachmentDir: string | null;
+	/** MAX_ATTACHMENT_BYTES: server-wide; 25 MiB by default. */
+	maxAttachmentBytes: number;
+	/** MAX_RECEIVED_BYTES: the most received/ may hold, in bytes; 1 GiB by default. */
+	maxReceivedBytes: number;
+	/** IGNORE_SENDERS: the From substrings the listings leave out; null when unset, blank or invalid. */
+	ignoreSenders: string[] | null;
+	/** HIDE_AUTOMATED: hide_automated's default for the listings. */
+	hideAutomated: boolean;
+	/** IMAP_TOOLS: server-wide; the tool names and groups to expose, trimmed; null when unset (every tool allowed). */
+	tools: string[] | null;
+	/** IMAP_STATE_DIR: server-wide; where list_emails' new_only keeps its state, as written; null when unset. */
+	stateDir: string | null;
+	/** Several accounts: the account's name. accountName (config.js) gives `default` without it. */
+	name?: string;
+	/** Several accounts: how a message names the account (FoundAccount's `label`). */
+	label?: string;
+	/** Several accounts: the numbered variables' prefix, or null for an account from the accounts file. */
+	prefix?: string | null;
+	/** Several accounts: every other account's ATTACHMENT_DIR, which this account's SIGNATURE_FILE must stay out of. */
+	otherAttachmentDirs?: string[];
+	/** Several accounts from a file: IMAP_ACCOUNTS_FILE's path, which is never attached (2.3 audit, AC3). */
+	accountsFile?: string;
+	/** Several accounts from a file: the accounts file's device and file id as read. */
+	accountsFileId?: FileId;
+	/** Never set: so `config.accounts` tells the single account's config from a ServerConfig, as the code does today. */
+	accounts?: never;
+};
+
+/**
+ * The config with several accounts (an accounts file or numbered variables): each account's config, and the
+ * server-wide settings once. Made by config.js's loadConfig; read by config.js, server.js and index.js.
+ */
+export type ServerConfig = Pick<TestSettings, "accountResultLimit"> & {
+	/** How the accounts were configured; `conflict` has no accounts and only its problem. */
+	way: Exclude<FindAccountsResult["way"], "single">;
+	/** The accounts' problems found by accounts.js, then the server-wide settings' that were not valid. */
+	invalid: string[];
+	accounts: AccountConfig[];
+	/** IMAP_ACCOUNTS_FILE's path, when the accounts come from it. */
+	accountsFile?: string;
+	/** MAX_BODY_CHARS. */
+	maxBodyChars: number;
+	/** MAX_ATTACHMENT_BYTES. */
+	maxAttachmentBytes: number;
+	/** IMAP_TOOLS, as AccountConfig's `tools`. */
+	tools: string[] | null;
+	/** IMAP_STATE_DIR, as AccountConfig's `stateDir`. */
+	stateDir: string | null;
+};
+
+/** loadConfig's result (config.js): the single account's config, or the server's with several accounts. */
+export type Config = AccountConfig | ServerConfig;
+
+/**
+ * What the tool list is built from with several accounts (config.js's toolView): the switches are "any account's",
+ * and `attachmentDir` and `stateDir` are true, never a path, so it is never a config a handler could use. Read by the
+ * tool definitions in tools/*.js and by server.js.
+ */
+export type ToolView = {
+	tools: string[] | null;
+	maxBodyChars: number;
+	maxAttachmentBytes: number;
+	/** Whether IMAP_STATE_DIR is set. */
+	stateDir: boolean;
+	/** Whether any account allows sending. */
+	allowSend: boolean;
+	/** Whether any account allows permanent delete. */
+	allowPermanentDelete: boolean;
+	/** Whether any account has IGNORE_SENDERS. */
+	anyIgnoreSenders: boolean;
+	/** Whether any account has ATTACHMENT_DIR. */
+	attachmentDir: boolean;
+	/** The accounts' MAX_RECEIVED_BYTES, or the smallest when they differ. */
+	maxReceivedBytes: number;
+	/** download_attachment's description of each account's MAX_RECEIVED_BYTES when they differ; else undefined. */
+	receivedLimit: string | undefined;
+};
+
+/** What a tool definition is built from: the single account's config (toolView returns it as it is), or a ToolView. */
+export type ToolConfig = AccountConfig | ToolView;
+
+// Tool plumbing: the definitions the tool groups list and the handlers server.js calls.
+
+/**
+ * A tool as tools/list gives it: the MCP SDK's Tool, with one of this server's names and always a description. Made
+ * by the tool groups' definitions (tools/*.js), listed by server.js's toolDefinitions.
+ */
+export type ToolDefinition = Tool & { name: ToolName; description: string };
+
+/**
+ * A call's arguments, as server.js passes them to a handler: the client's object without `account`. Untrusted:
+ * every handler checks each value it reads (validation.js).
+ */
+export type ToolArgs = Record<string, unknown>;
+
+/**
+ * A tool's handler (the tool groups' `*Handlers`, called by server.js): given the chosen account's config only, it
+ * resolves to the result server.js prints as JSON (or as it is, when a string), or rejects with the error the call
+ * reports.
+ */
+export type ToolHandler = (config: AccountConfig, args: ToolArgs) => Promise<unknown>;
+
+/**
+ * One of the reads that may cover several accounts in one call (tools/read.js's accountReads, B22), as server.js runs
+ * it: given the call's arguments and the server's config (for IMAP_STATE_DIR), it checks the arguments once, before
+ * any connection, and returns `limit`, the most messages one account's read lists (0 for list_folders), and `read`,
+ * which reads one account as the tool alone would.
+ */
+export type AccountRead = (
+	args: ToolArgs,
+	server: Config,
+) => { limit: number; read: (config: AccountConfig) => Promise<unknown> };
+
+/**
+ * move_email's and delete_email's result with `uids` (move.js's moveMany; tools/organise.js renames `to` to
+ * `deleted_to` for delete_email). Each UID's outcome is its own, so there is no per-UID status: each UID is in one
+ * list. `moved`: moved. `partial_uids`: copied, but still in the source folder (do not retry). `not_found`: not in the
+ * source folder, skipped. `failed`: the reason per UID, "nothing changed" or "its state is unknown". `not_attempted`:
+ * left untouched once the connection was lost or the run stopped. The lists hold UIDs in the order given.
+ */
+export type BulkMoveResult = {
+	moved: number[];
+	/** Present, and true, only when partial_uids is. */
+	partial?: true;
+	partial_uids?: number[];
+	not_found: number[];
+	failed?: Record<number, string>;
+	not_attempted?: number[];
+	/** The source folder. */
+	from: string;
+	/** The target folder. */
+	to: string;
+	/** Each moved UID's UID in the target folder (COPYUID); null when the server gave none. */
+	new_uids: Record<number, number> | null;
+	/** Each moved or partial UID's original, as SOURCE_MESSAGES (move.js) says it. */
+	source_message: Record<number, string>;
+};

@@ -16,7 +16,7 @@ import {
 	replyGiven,
 	replyOptions,
 } from "../compose.js";
-import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.js";
+import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
 import { InputError } from "../errors.js";
 import { codePointCut, hasFlag } from "../format.js";
 import { MAX_READ_MIB } from "../message.js";

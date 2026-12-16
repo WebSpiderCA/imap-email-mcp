@@ -19,7 +19,7 @@ import {
 	toolSelection,
 	validateConfig,
 } from "./lib/config.js";
-import { VERSION } from "./lib/constants.js";
+import { VERSION } from "./lib/constants.ts";
 import { resolvePasswords } from "./lib/credentials.js";
 import { createServer, toolDefinitions } from "./lib/server.js";
 
