@@ -159,3 +159,15 @@ findings.
 | Observation: package-lock.json's root `bin` corrected to `src/index.js` | No change: npm's normalisation, matches package.json |
 | Observation: lint-staged 17 needs Node >=22.22.1 while `engines` says >=22.0.0 | By design: recorded in Step 0 (hook only, lint-staged 16 the fallback) |
 | Observation: .prettierignore entries with no ESLint counterpart | By design: none can hold lintable code; both files' comments say so |
+
+### B27 review (PR #39), fix check 1
+
+omp fix check 1 of 779a384: 2026-12-16 12:51:49 to 12:52:32 (43 s), 11,264 input, 4,348 output and 133,760
+cache-read tokens, $0.0028. Verdict: the step-1 finding is fixed (line 138 now holds the six-character escape
+text); no defect, no failing gate (format:check and lint pass). CONFIRMED.
+
+#### Leftover nits (fix check 1)
+
+- `docs/backlog/specs/B27-formatting.md:158`: the step-1 outcome row's code span after "now reads" holds a literal
+  U+FEFF again (the editor turned the typed escape into the character), so it renders empty; write it as the
+  six-character escape text.
