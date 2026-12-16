@@ -93,8 +93,56 @@ PR body (each must be a removed unused binding or an added comment).
 
 ## Step 0
 
-(Filled in by the build stage: the versions installed, the lint findings and what was done with each, any Markdown
-file kept out of Prettier and why, the AST proof's result.)
+Checked against `backlog-v3.0` at 5cf8f6f on 2026-12-16 (Windows, Node 22.22.3, npm 10.9.8).
+
+**Versions installed** (all `devDependencies`, caret ranges): prettier 3.10.3, eslint 9.39.5, @eslint/js 9.39.5,
+globals 17.15.0, eslint-config-prettier 10.2.0, eslint-plugin-prettier 5.5.7, husky 9.1.7, lint-staged 17.7.0
+(espree 10.4.0 comes with ESLint). `npm audit --omit=dev`: 0. lint-staged 17 needs Node `>=22.22.1`: it runs only in
+the pre-commit hook, so the server's `engines` is untouched, but a contributor on an older Node 22 gets an engine
+warning and should update Node (lint-staged 16, Node `>=20.17`, is the fallback if that matters).
+
+**Design findings within the goal:**
+
+- **Two tests read `src/lib/config.js`'s source** (`settingsRead` in `test/config.test.js` and
+  `test/credentials.test.js`, behind "SERVER_SETTINGS names every variable server.js reads") with a regex that
+  expected single quotes; after Prettier's double quotes they found 20 of the 36 names and failed. A commit before
+  the formatting makes the regex accept either quote (`["']`). `.run/tmp/b27-settings-regex.mjs` shows the new regex
+  finds the same 36 names in the old source and in the formatted one. Test code only; same test names and count.
+- **`.prettierignore`** also lists the files a maintainer's checkout keeps out of git in `.git/info/exclude`
+  (`REVIEW_PLAN_PR*.md`, `docs/ops/`, `tools/pi-reviewer.md`, besides the spec's `REVIEW_FINDINGS_PR*.md`):
+  Prettier reads `.gitignore` but not `.git/info/exclude`, so `npm run format` would otherwise rewrite those local
+  files. `eslint.config.js`'s `ignores` carries the paths that can hold code (`docs/ops/` among them).
+- **`README.md` is kept out of Prettier.** `npm run format` rewrote the content of five JSON code blocks (two-space
+  indent to tabs; the compact one-line `accounts` example inside a numbered list expanded to 14 lines with mixed
+  space-and-tab indent; the one-line `lines` array split). Those are examples users copy, so by the spec's rule the
+  file goes to `.prettierignore` (with a comment). Its other changes would have been table padding, `*x*` to `_x_`
+  and `` ` FALSE ` `` to `` `FALSE` ``.
+- **`CHANGELOG.md` is formatted.** Its three changed lines are continuation lines of list items that Prettier moved
+  to column 0 because the line before ends inside a code span; as lazy continuation lines they render the same.
+  `git diff --word-diff` shows no changed word, and `git diff -w` is empty. No table changed.
+- **lint-staged** is written as `"*.{ts,js}": ["prettier --write", "eslint --fix"]` and
+  `"*.{json,md,css,html}": "prettier --write"`: lint-staged runs different globs concurrently, so the spec's two
+  overlapping globs could race on a `.js` file; an array runs in order, which is the spec's "then".
+- **`.gitattributes`** gains `.husky/pre-commit text eol=lf`: Husky runs the hook with `sh`, which would read a CRLF
+  checkout's `npx lint-staged\r`.
+- `ecmaVersion` is `"latest"` (the spec's "2022 or later").
+
+**Lint findings** (13 errors after the formatting, all fixed in the lint commit; no rule disabled inline):
+
+| Finding | Files | What was done |
+| --- | --- | --- |
+| `no-unused-vars` on a key left out by a rest pattern (`const { _raw, ...rest } = m`, `{ all, ...criteria }` twice, `({ time, ...f }) => f`, `{ IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS, ...rest }`) | `message.js`, `search.js`, `attachments.js`, `test/config.test.js` | Deliberate: `ignoreRestSiblings: true` on `no-unused-vars` in `eslint.config.js`, with a comment. No code change. |
+| `no-unused-vars`: `let m` only assigned in `while ((m = start.exec(css)))` | `src/lib/messageParts.js` (`cssUrls`) | Removed; the loop is `while (start.exec(css))` (same truthiness). |
+| `no-unused-vars`: unused callback parameter `port` | `test/config.test.js` | Renamed `_port` (the spec's `argsIgnorePattern`). |
+| `no-control-regex`: `[\s\u0000-\u001f\u007f-\u009f]` (the preview), `[\\/:*?"<>\|\0-\x1f]` and `[\r\n\u001b]` (test assertions) | `src/lib/messageParts.js`, `test/attachments.test.js`, `test/send.test.js` | Deliberate: the rule is off for those three files in `eslint.config.js`, with a comment saying why. |
+| `no-irregular-whitespace`: a literal U+FEFF in a regex (`/^<BOM>/`) and in a template literal | `src/lib/accounts.js`, `test/accounts.test.js` | Rewritten as the escape `﻿`: the same code unit, so the same regex (checked on five strings) and the same string. |
+
+**AST proof** (`.run/tmp/b27-ast-proof.mjs`, espree `ecmaVersion: "latest"`, `sourceType: "module"`; `loc`, `range`,
+`start`, `end`, Literal `raw` and TemplateElement `value.raw` dropped; comments compared with white space collapsed;
+JSON as parsed values): the formatting commit `87a3fc7`, **49 of 49 identical** (48 `.js` files and `package.json`).
+The lint commit: `test/accounts.test.js` identical; the four differences are `accounts.js`'s regex pattern (the BOM
+escape), `messageParts.js`'s removed `let m` (and the `while` test that assigned it), `config.test.js`'s `port`
+renamed `_port`, and `eslint.config.js` (configuration and its comments).
 
 ## Review
 
