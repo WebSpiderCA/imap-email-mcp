@@ -1,0 +1,159 @@
+# Backlog 3.0: plan
+
+**Focus:** the move to **TypeScript** with every function documented (D29, D35, D37), the clean-up to enterprise
+quality for a portfolio (D29), the rename to **"IMAP Email MCP Server (Enterprise Fork)"** (D44) with the npm name
+**`@webspiderca/imap-email-mcp`** (D48), publishing with provenance (D47), and the user guides (D29). Released as
+**3.0.0**. The safety model is unchanged:
+
+- single validated UIDs, and no folder-wide purge;
+- sending, permanent delete and attachments opt-in per account;
+- email treated as untrusted.
+
+**Base:** branch `backlog-v3.0`, cut from `main` at 2.3.0 (`2c0d0b8`). It holds this plan and `PLAN-3.1.md`
+(its P1–P16 renumbered B75–B90, after 3.0's last item). Each item's spec is added by that item's PR. Items are **stacked** as in 2.2
+and 2.3. 3.0 is built one item at a time, never in parallel (D35).
+
+**Reviewer:** `omp` (D23), one review step at a time, with the nits rule of D1.
+
+**Emails:** one per confirmed PR (D36: "I want 3.0 to be special so every PR same as now"), plus one whenever a run
+stops and needs the owner.
+
+**Close:** does **not** start until the owner starts it (D36).
+
+**Size:** 48 items (B27–B74), then the close. Most are small: 29 of them are the one-module conversions D37 asks for.
+
+## Items
+
+### A. Foundation
+
+| Item | What | Size | Status |
+|---|---|---|---|
+| **B27** | Formatting only (D29): Prettier (tabs, width 120), ESLint 9 flat config, Husky + lint-staged, VS Code settings; the owner's `AGENTS.md` committed; one formatting commit listed in `.git-blame-ignore-revs`; no other change | M | To do |
+| **B28** | Toolchain (D35, D37, D50): TypeScript, `tsconfig` (below), `tsc` builds `dist/` with declarations; tests and `npm start` run `src/` by Node's type stripping; `main`/`bin`/`files` point at `dist/`; scripts `build`, `typecheck`, `lint`, `format`; typescript-eslint; CI adds typecheck, lint, format check, build and a start of the built server; `engines` `>=22.18.0` | M | To do |
+| **B29** | Shared types and constants: `src/types/index.ts` (config, resolved account, tool results, the string-literal unions), `constants.ts` | S | To do |
+
+`tsconfig` (Claude's defaults, D49): `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` (B28's Step 0
+measures the fallout; dropped if it would change behaviour), `erasableSyntaxOnly` and `verbatimModuleSyntax`
+(Node's type stripping needs both: no enums, no parameter properties, which `AGENTS.md` bans anyway), `module` and
+`moduleResolution` `NodeNext`, `allowImportingTsExtensions` with `rewriteRelativeImportExtensions` (imports name
+`.ts`, `dist/` gets `.js`), `allowJs` until B58, `target`/`lib` `ES2022`, `outDir` `dist`, `declaration`.
+
+### B. The conversion, one module per PR (D37)
+
+Each PR converts its module without changing behaviour (`AGENTS.md`: "Convert without changing behaviour; refactor
+afterwards"): `.js` to `.ts`, the JSDoc types moved into signatures, TSDoc on every function (what it does, its
+parameters and result, what it throws, and the safety rule it keeps: D29), explicit return types, no `any`. The tests
+pass unchanged except their import paths. The review gets the module's exported names before and after (as B19's
+`.run/b19` proof did).
+
+Order: dependency order, leaves first, so each module's imports are already typed.
+
+| Item | Module (lines) | Item | Module (lines) |
+|---|---|---|---|
+| **B30** | `format` (46) | **B45** | `smtpClient` (117) |
+| **B31** | `errors` (85) | **B46** | `move` (149) |
+| **B32** | `validation` (143) | **B47** | `compose` (664) |
+| **B33** | `messageIds` (40) | **B48** | `search` (556) |
+| **B34** | `messageParts` (402) | **B49** | `thread` (589) |
+| **B35** | `trim` (282) | **B50** | `send` (191) |
+| **B36** | `compact` (101) | **B51** | `tools/common` (279) |
+| **B37** | `message` (106) | **B52** | `tools/organise` (274) |
+| **B38** | `signatureFile` (90) | **B53** | `tools/attachments` (146) |
+| **B39** | `accounts` (492) | **B54** | `tools/read` (544) |
+| **B40** | `credentials` (291) | **B55** | `tools/drafts` (291) |
+| **B41** | `attachments` (871) | **B56** | `tools/send` (296) |
+| **B42** | `checkState` (322) | **B57** | `server` (377) |
+| **B43** | `config` (453) | **B58** | `index` (89); `allowJs` removed, no `.js` left in `src/` |
+| **B44** | `imapClient` (151) | | |
+
+### C. Refactors on the typed code
+
+| Item | What | Size | Status |
+|---|---|---|---|
+| **B59** | Tool schemas defined once in zod (D35); the existing validators kept on top. `outputSchema` and `structuredContent` for the list and search tools (D46) | L | To do |
+| **B60** | A typed error hierarchy (D29): config, validation, IMAP, SMTP and "unknown whether sent" (D13) errors, with `cause` chains. Tool results unchanged | M | To do |
+| **B61** | Logging (D29): structured stderr, never stdout. An optional owner-only log file. Passwords and email content redacted by one replacer; a debug setting, off by default, may log content, with a startup warning. `process.exit(0)` on pipe close kept as a recorded exception | M | To do |
+| **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | To do |
+
+### D. Quality gates
+
+| Item | What | Size | Status |
+|---|---|---|---|
+| **B63** | Integration tests against real servers in containers: Dovecot (IMAP) and Mailpit (SMTP), in a Linux CI job (Windows runners have no service containers), beside the mocks. A coverage report with a floor at the measured figure rounded down (D35) | L | To do |
+| **B64** | CodeQL. The TLS lint (D47): a test that every ImapFlow and nodemailer transport keeps certificate checking on unless `*_TLS_REJECT_UNAUTHORIZED=false` is set | S | To do |
+| **B65** | TSDoc checked in CI (every exported and internal function documented). TypeDoc reference generated | S–M | To do |
+
+### E. Behaviour changes deferred from the 2.3 audit
+
+| Item | What | Size | Status |
+|---|---|---|---|
+| **B66** | A cross-process lock for `IMAP_STATE_DIR` (ST3): two processes sharing one state folder no longer lose a first mark | M | To do |
+| **B67** | Every configured account's addresses count as "own" for `unanswered` and the reply-to-latest check (RS6). A missing `IMAP_STATE_DIR`'s parents checked the way an existing folder is (review note 3) | S | To do |
+
+### F. Features and the new name
+
+| Item | What | Size | Status |
+|---|---|---|---|
+| **B68** | Markdown bodies rendered to text and HTML (D33; a new dependency, chosen in its Step 0) | S–M | To do |
+| **B69** | The rename (D44) in D28's places. The npm name `@webspiderca/imap-email-mcp` (D48); the `bin` stays `imap-email-mcp`. README install lines and client configs follow | S | To do |
+| **B70** | The Claude Code plugin (D33, D47): `.claude-plugin/plugin.json` with `userConfig` for credential *names* and hosts, never passwords; `.mcp.json` pinning the npm version; a skill with the usage rules; a "Data and credentials" section | M | To do |
+
+### G. Release engineering
+
+| Item | What | Size | Status |
+|---|---|---|---|
+| **B71** | The release workflow (D29, D43, D47): on a tag, build, test, `npm pack`, then publish that exact tarball with `--provenance` through npm trusted publishing (OIDC, no token). An SPDX SBOM. `actions/attest` for the tarball and the SBOM. The GitHub Release body copied from the version's CHANGELOG section. A README "Verify a release" section (`gh attestation verify`). Dry-run only until the close | M | To do |
+
+The owner's part, before the close: create the `webspiderca` npm organization and add this repository's workflow as
+its trusted publisher.
+
+### H. Documentation (D29)
+
+| Item | What | Size | Status |
+|---|---|---|---|
+| **B72** | `SECURITY.md`, `CONTRIBUTING.md`, and `docs/architecture.md`: the architecture and the threat model of the safety model | M | To do |
+| **B73** | `docs/guide/`: getting started per client, providers, recipes with prompts, saving tokens (measured sizes), security (incl. the `Received` header's public IP, D33), several accounts end to end (memory per server copy measured, D33), instructions for the AI | L | To do |
+| **B74** | The tool reference generated from B59's definitions, which CI fails when stale. Troubleshooting and the FAQ moved out of the README and expanded | M | To do |
+
+## Order
+
+B27 first, so no later diff mixes formatting with change. B28 before any `.ts` exists. The conversion (B29–B58)
+before anything else touches the code, leaves first. Refactors (C) only once every module is typed, since
+"refactor afterwards". B59's zod definitions come before B74's generated reference. The real-server tests (B63) come
+before the behaviour changes (E, F), so those are tested against Dovecot too. The rename and npm name (B69) come
+before the release workflow (B71) and the docs (H), which use the new names. The docs are last, written against the
+finished code.
+
+## Gate (every item)
+
+- `npm test`: all pass, none skipped.
+- `npm audit --omit=dev`: 0 vulnerabilities.
+- From B27: `npm run format -- --check` and `npm run lint` show no changes or errors.
+- From B28: `npx tsc --noEmit` passes and `npm run build` succeeds.
+- The PR's CI run is green.
+- A conversion PR: no behaviour change, with the same exported names before and after, and the tests unchanged
+  except their imports.
+- Any other PR: every new behaviour has a test that would fail without the change.
+
+## Close (after B74; the owner starts it, D36)
+
+1. **Nits sweep** `SWEEP-3.0`. Every `Leftover nits` line, the version 3.0.0, and `CHANGELOG.md`'s `[3.0.0]`.
+   Under Breaking: the npm name, the `dist/` entry point, the Node minimum, and the 2.3 upgrade note (AC4, ST8).
+2. **README review and rework** (D29). Checked line by line against the server. It is reordered for a new reader:
+   what it is and why it is safe, then a quick start, then reference. It gains the "What makes it enterprise"
+   section, where every claim is backed by something a reader can check.
+3. **Gmail live validation** on the Workspace test account, once the owner saves its app password. It covers
+   login, special-use folders, B22–B26 on Gmail, and two accounts. Every send needs the owner's OK.
+4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PR, reviewed by omp.
+5. **Release**. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
+   publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
+
+## Decisions
+
+D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they still apply where they say so.
+
+| # | Date | Decision |
+|---|---|---|
+| D48 | 2026-12-16 | The owner: 3.0 starts now ("Lets start on the next version", D42's go-ahead). The npm package is **`@webspiderca/imap-email-mcp`**, replacing D35's `@drmadcow/imap-email-mcp`, which was never published. The GitHub account is WebSpiderCA. |
+| D49 | 2026-12-16 | Claude's defaults for what D29, D35 and D37 left to this plan (the owner may change any before its item is built). Items continue 2.3's numbering, from B27. `module`/`moduleResolution` are `NodeNext`, not D29's `Bundler`, since D35 builds with `tsc`, not esbuild. Imports name `.ts` and `tsc` rewrites them, so `AGENTS.md`'s extension-less imports don't apply without a bundler (D29 foresaw this). The plan is reviewed by the owner before `backlog-v3.0` is cut. |
+| D50 | 2026-12-16 | The owner took Claude's defaults for the plan's four open questions ("Use defaults and start"). (1) Every module keeps its own conversion PR, as D37 says, however small. (2) Stateful modules become classes (`AGENTS.md` step 2) in refactor items after B58, not inside the conversion PRs, so each conversion stays a no-behaviour-change diff. (3) The tests move to TypeScript in B62, after B58; until then the unchanged JavaScript tests are each conversion's proof. (4) `engines` becomes `>=22.18.0` in B28, the first Node 22 release with type stripping on by default. |
