@@ -135,7 +135,7 @@ warning and should update Node (lint-staged 16, Node `>=20.17`, is the fallback 
 | `no-unused-vars`: `let m` only assigned in `while ((m = start.exec(css)))` | `src/lib/messageParts.js` (`cssUrls`) | Removed; the loop is `while (start.exec(css))` (same truthiness). |
 | `no-unused-vars`: unused callback parameter `port` | `test/config.test.js` | Renamed `_port` (the spec's `argsIgnorePattern`). |
 | `no-control-regex`: `[\s\u0000-\u001f\u007f-\u009f]` (the preview), `[\\/:*?"<>\|\0-\x1f]` and `[\r\n\u001b]` (test assertions) | `src/lib/messageParts.js`, `test/attachments.test.js`, `test/send.test.js` | Deliberate: the rule is off for those three files in `eslint.config.js`, with a comment saying why. |
-| `no-irregular-whitespace`: a literal U+FEFF in a regex (`/^<BOM>/`) and in a template literal | `src/lib/accounts.js`, `test/accounts.test.js` | Rewritten as the escape `﻿`: the same code unit, so the same regex (checked on five strings) and the same string. |
+| `no-irregular-whitespace`: a literal U+FEFF in a regex (`/^<BOM>/`) and in a template literal | `src/lib/accounts.js`, `test/accounts.test.js` | Rewritten as the escape `\uFEFF`: the same code unit, so the same regex (checked on five strings) and the same string. |
 
 **AST proof** (`.run/tmp/b27-ast-proof.mjs`, espree `ecmaVersion: "latest"`, `sourceType: "module"`; `loc`, `range`,
 `start`, `end`, Literal `raw` and TemplateElement `value.raw` dropped; comments compared with white space collapsed;
@@ -146,4 +146,16 @@ renamed `_port`, and `eslint.config.js` (configuration and its comments).
 
 ## Review
 
-(Filled in by the review stage.)
+### B27 review (PR #39), step 1
+
+omp review of cdf9477: 2026-12-16 12:45:42 to 12:49:36 (4 min), 45,296 input, 21,895 output and 890,624 cache-read
+tokens, $0.0135. omp reran the gate (format:check, lint, audit, 761 tests: 757 pass, 4 skipped) and its own espree
+AST comparison of the 48 `.js` files in 87a3fc7 (all identical). One finding, three observations it raised as not
+findings.
+
+| Finding | Outcome |
+|---|---|
+| Low: Step 0's `no-irregular-whitespace` row says the BOM was "rewritten as the escape" but the code span held a literal U+FEFF, so it renders empty | Fixed: the code span now reads `﻿` (the PR body's same sentence fixed too). `test/ignore.test.js:627`'s literal U+FEFF is deliberate test data in a string, from the base, and stays |
+| Observation: package-lock.json's root `bin` corrected to `src/index.js` | No change: npm's normalisation, matches package.json |
+| Observation: lint-staged 17 needs Node >=22.22.1 while `engines` says >=22.0.0 | By design: recorded in Step 0 (hook only, lint-staged 16 the fallback) |
+| Observation: .prettierignore entries with no ESLint counterpart | By design: none can hold lintable code; both files' comments say so |
