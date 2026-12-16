@@ -306,8 +306,7 @@ const decodeCssEscapes = (value) =>
 function cssUrls(css) {
 	const out = [];
 	const start = /url\(\s*/gi;
-	let m;
-	while ((m = start.exec(css))) {
+	while (start.exec(css)) {
 		let i = start.lastIndex;
 		const quote = css[i] === '"' || css[i] === "'" ? css[i] : null;
 		let raw = "";

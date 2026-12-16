@@ -703,7 +703,7 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 		await withServers(
 			["ID", recordIds(ids), requireId("SELECT", "EXAMINE", "LIST", "APPEND")],
 			{},
-			async (mcp, port) => {
+			async (mcp, _port) => {
 				const res = await call(mcp, "list_folders");
 				assert.ok(!res.error, res.error);
 				const listed = await call(mcp, "list_emails", { folder: "INBOX" });

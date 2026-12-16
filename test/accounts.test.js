@@ -321,7 +321,7 @@ describe("several accounts: the accounts file (B21)", () => {
 			},
 		);
 		// A BOM is allowed, as in SIGNATURE_FILE.
-		assert.deepEqual(fileProblems(`﻿${JSON.stringify({ accounts: { work: fileAccount } })}`), []);
+		assert.deepEqual(fileProblems(`\uFEFF${JSON.stringify({ accounts: { work: fileAccount } })}`), []);
 	});
 
 	it("a password, an unknown or server-wide key, or a wrong type is refused naming the account and key", () => {

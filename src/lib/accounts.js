@@ -363,7 +363,7 @@ function readAccountsFile(path) {
 	try {
 		const data = readSmallFile(path, where, fileId);
 		try {
-			text = new TextDecoder("utf-8", { fatal: true }).decode(data).replace(/^﻿/, "");
+			text = new TextDecoder("utf-8", { fatal: true }).decode(data).replace(/^\uFEFF/, "");
 		} catch {
 			return fail(`${where} is not UTF-8 text`);
 		}
