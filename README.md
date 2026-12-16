@@ -22,7 +22,7 @@ The review that produced this fork found a delete that could empty a whole folde
 
 ## Quick Start
 
-Requires Node.js 22 or later (`node --version`). Clone and install once:
+Requires Node.js 22.18 or later (`node --version`). Clone and install once; `npm install` also builds the server into `dist/`:
 
 ```bash
 git clone https://github.com/WebSpiderCA/imap-email-mcp.git
@@ -30,7 +30,7 @@ cd imap-email-mcp
 npm install
 ```
 
-The examples below run `node /path/to/imap-email-mcp/src/index.js`; use the full path of your clone.
+The examples below run `node /path/to/imap-email-mcp/dist/index.js`; use the full path of your clone. After a `git pull`, run `npm install` (or `npm run build`) again to rebuild `dist/`.
 
 ### Claude Code (CLI)
 
@@ -50,7 +50,7 @@ claude mcp add imap-email -s user \
   -e IMAP_USER=you@example.com \
   -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp \
   -e IMAP_HOST=imap.example.com \
-  -- node /path/to/imap-email-mcp/src/index.js
+  -- node /path/to/imap-email-mcp/dist/index.js
 ```
 
 > **Warning:** `-e IMAP_PASSWORD='your-app-password'` instead also works, but the password then sits in your shell's history and in plain text in Claude Code's config. If you use it, wrap a password with special shell characters (`%`, `^`, `*`, `$`, `!`, etc.) in single quotes, and clear the line from your history afterwards.
@@ -75,7 +75,7 @@ claude mcp remove imap-email -s user
 Add new MCP server:
 - **Name:** `imap-email`
 - **Type:** `command`
-- **Command:** `node /path/to/imap-email-mcp/src/index.js`
+- **Command:** `node /path/to/imap-email-mcp/dist/index.js`
 
 Then set environment variables in Cursor's MCP settings:
 ```
@@ -95,7 +95,7 @@ Add to your config file:
   "mcpServers": {
     "imap-email": {
       "command": "node",
-      "args": ["/path/to/imap-email-mcp/src/index.js"],
+      "args": ["/path/to/imap-email-mcp/dist/index.js"],
       "env": {
         "IMAP_USER": "your-email@example.com",
         "IMAP_PASSWORD": "your-app-password",
@@ -811,6 +811,8 @@ npm install
 npm test
 ```
 
+The server is moving to TypeScript one module at a time (3.0): `src/` holds the sources (TypeScript and the JavaScript not yet converted, built and run together), and `tsc` builds them into `dist/` with type declarations. `npm run build` lints and rebuilds `dist/` (a lint error fails the build); `npm run typecheck` type-checks `src/` without building; `npm run dev` runs the server from `src/` directly (Node 22.18 and later strip the types themselves, so no build is needed), and `npm start` runs the built `dist/index.js`. `npm test` runs against `src/`; the tests that start the server as a child process start the file `IMAP_MCP_ENTRY` names instead when it is set, which is how CI tests the built `dist/index.js`.
+
 The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched. `npm test` also loads `test/support/nodelay.js` (`--import`), which turns off Nagle's algorithm on the tests' own sockets; without it (`node --test test/read.test.js` directly, say) the tests still pass but run about ten times slower on Linux, and the check that the preload works is skipped.
 
 `test/credentials.test.js` covers the credential-store reader (`src/lib/credentials.js`) with a stand-in for `execFile` on every OS, and `save-password.sh`'s Linux path under bash with stand-ins for `uname` and `secret-tool` (on Windows, Git for Windows' bash); on Windows it also writes uniquely named test credentials to Credential Manager (directly and through `save-password.ps1`), reads them back with the server's reader, starts `src/index.js` with one, and deletes them.
@@ -819,7 +821,7 @@ Embedding the server (`loadConfig`, `validateConfig` and `prepareAttachments` ar
 
 The code is in `src/`: `src/index.js` is the stdio entry and the only place the pieces are put together (configuration, its checks, the stored passwords, the attachment folders, the server). `src/lib/` holds the modules, one responsibility each: `config.js` (the environment, `IMAP_TOOLS`, the startup checks), `credentials.js`, `validation.js` (tool arguments), `imapClient.js` and `smtpClient.js` (the connections; no tool rules), `search.js`, `thread.js`, `message.js`, `messageParts.js`, `move.js`, `compose.js`, `send.js`, `attachments.js` and a few small shared ones, and `tools/` the tools by group (`read.js`, `drafts.js`, `organise.js`, `attachments.js`, `send.js`, and `common.js` for what they share); `server.js` assembles the tool list and handlers and makes the MCP server. A module imports only from modules below it (tools from the feature modules, those from the clients), never in a cycle, and exports only what another module or a test uses. The rules every change keeps: arguments are validated before anything is sent to a server; every loop over the server's data is bounded; a lost connection in a bulk operation reports the rest as `not_attempted`. `scripts/` holds the password scripts. The tests are split the same way (`test/read.test.js`, `test/drafts.test.js`, ..., `test/config.test.js`, `test/credentials.test.js`, and `test/tools.test.js` for every tool end to end), with the mock servers and the MCP client helpers in `test/support/`.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 22, 24 and 26.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the build, the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 22, 24 and 26; the format check, ESLint, the type check and the build; and the startup tests against the built `dist/index.js`.
 
 ## License
 

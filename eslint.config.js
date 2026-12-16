@@ -2,6 +2,9 @@ import js from "@eslint/js";
 import eslintConfigPrettier from "eslint-config-prettier";
 import prettierPlugin from "eslint-plugin-prettier";
 import globals from "globals";
+import tseslint from "typescript-eslint";
+
+const TS = ["**/*.ts"];
 
 export default [
 	// Kept in sync with .prettierignore: a path added or removed here is added or removed there too. Only the paths
@@ -10,7 +13,8 @@ export default [
 		ignores: ["node_modules/", "dist/", "coverage/", ".run/", "docs/backlog/", "docs/ops/", "test/fixtures/"],
 	},
 	{
-		files: ["**/*.js"],
+		// The same core rules for a module before and after its conversion; the TypeScript blocks below adjust them.
+		files: ["**/*.js", ...TS],
 		languageOptions: {
 			ecmaVersion: "latest",
 			sourceType: "module",
@@ -22,6 +26,22 @@ export default [
 			"prettier/prettier": "error",
 			// ignoreRestSiblings: `const { _raw, ...rest } = m` is how the code leaves a key out of a copy.
 			"no-unused-vars": ["error", { argsIgnorePattern: "^_", ignoreRestSiblings: true }],
+		},
+	},
+	// typescript-eslint's parser and recommended rules, for .ts files only: `base` and `recommended` carry no `files`,
+	// and `eslint-recommended`'s (.ts, .tsx, .mts, .cts) is narrowed to .ts, the only kind this project writes.
+	...tseslint.configs.recommended.map((config) => ({ ...config, files: TS })),
+	{
+		files: TS,
+		languageOptions: {
+			// Type information from tsconfig.json, for the rules that need it.
+			parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+		},
+		rules: {
+			"no-unused-vars": "off",
+			"@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", ignoreRestSiblings: true }],
+			"@typescript-eslint/no-explicit-any": "warn",
+			"@typescript-eslint/ban-ts-comment": ["error", { "ts-ignore": "allow-with-description" }],
 		},
 	},
 	{

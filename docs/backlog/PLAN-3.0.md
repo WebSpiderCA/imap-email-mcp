@@ -29,7 +29,7 @@ stops and needs the owner.
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B27** | Formatting only (D29): Prettier (tabs, width 120), ESLint 9 flat config, Husky + lint-staged, VS Code settings; the owner's `AGENTS.md` committed; one formatting commit listed in `.git-blame-ignore-revs`; no other change | M | PR #39 |
-| **B28** | Toolchain (D35, D37, D50): TypeScript, `tsconfig` (below), `tsc` builds `dist/` with declarations; tests and `npm start` run `src/` by Node's type stripping; `main`/`bin`/`files` point at `dist/`; scripts `build`, `typecheck`, `lint`, `format`; typescript-eslint; CI adds typecheck, lint, format check, build and a start of the built server; `engines` `>=22.18.0` | M | To do |
+| **B28** | Toolchain (D35, D37, D50): TypeScript, `tsconfig` (below), `tsc` builds `dist/` with declarations; tests and `npm run dev` run `src/` by Node's type stripping, `npm start` runs `dist/`; `main`/`bin`/`files` point at `dist/`; scripts `build`, `typecheck`, `lint`, `format`; typescript-eslint; CI adds typecheck, lint, format check, build and a start of the built server; `engines` `>=22.18.0` | M | PR #40 |
 | **B29** | Shared types and constants: `src/types/index.ts` (config, resolved account, tool results, the string-literal unions), `constants.ts` | S | To do |
 
 `tsconfig` (Claude's defaults, D49): `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` (B28's Step 0

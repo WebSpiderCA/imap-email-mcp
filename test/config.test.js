@@ -16,7 +16,7 @@ import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from "../src/l
 import { VERSION } from "../src/lib/constants.js";
 import { sentCopySkipped, SERVER_ID_NAME_CHARS } from "../src/lib/send.js";
 import { toolDefinitions } from "../src/lib/server.js";
-import { call, connectMcp, envFor, indexEnv, SERVER_SETTINGS, showArg } from "./support/mcp.js";
+import { call, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS, showArg } from "./support/mcp.js";
 import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.js";
 
 /** The variables src/lib/config.js reads from the environment, from its source. */
@@ -1038,7 +1038,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 	/** index.js run with `extra`; resolves with its exit code and stderr once it has started (stdin then closed) or stopped. */
 	async function startIndex(extra) {
 		const env = indexEnv({ IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD: "p", ...extra });
-		const child = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], {
+		const child = spawn(process.execPath, [INDEX_PATH], {
 			env,
 			stdio: ["pipe", "pipe", "pipe"],
 		});

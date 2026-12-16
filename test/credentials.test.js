@@ -25,6 +25,7 @@ import {
 	resolvePasswords,
 } from "../src/lib/credentials.js";
 import { loadConfig, validateConfig } from "../src/lib/config.js";
+import { INDEX_PATH } from "./support/mcp.js";
 
 /**
  * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
@@ -617,7 +618,7 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 	it("index.js stops at startup with the credential named when it cannot be read", async () => {
 		const name = `imap-email-mcp-test-missing-${randomUUID()}`;
 		const env = indexEnv({ IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD_CREDENTIAL: name });
-		const child = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], {
+		const child = spawn(process.execPath, [INDEX_PATH], {
 			env,
 			stdio: ["pipe", "pipe", "pipe"],
 		});
@@ -636,7 +637,7 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
  */
 function startIndex(settings) {
 	const env = indexEnv(settings);
-	const child = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], {
+	const child = spawn(process.execPath, [INDEX_PATH], {
 		env,
 		stdio: ["pipe", "pipe", "pipe"],
 	});
