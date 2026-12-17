@@ -30,7 +30,7 @@ import {
 	stateDirProblem,
 } from "../src/lib/checkState.js";
 import { loadConfig, validateConfig } from "../src/lib/config.js";
-import { InputError } from "../src/lib/errors.js";
+import { InputError } from "../src/lib/errors.ts";
 import { call, connectConfig, connectMcp, envFor } from "./support/mcp.js";
 import { accountImap, appendRaw, startImap, unsolicitedFetch } from "./support/mocks.js";
 

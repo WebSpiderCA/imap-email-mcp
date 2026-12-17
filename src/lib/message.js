@@ -6,7 +6,7 @@
  */
 
 import { simpleParser } from "mailparser";
-import { InputError } from "./errors.js";
+import { InputError } from "./errors.ts";
 import { isoDate } from "./format.ts";
 import { attachmentList } from "./messageParts.js";
 import { trimFields, trimText } from "./trim.js";

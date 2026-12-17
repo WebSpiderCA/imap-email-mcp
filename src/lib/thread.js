@@ -7,7 +7,7 @@
 
 import { simpleParser } from "mailparser";
 import { fromOwner, ownAddresses } from "./compose.js";
-import { InputError } from "./errors.js";
+import { InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.js";
 import { messageText } from "./message.js";
