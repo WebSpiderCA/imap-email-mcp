@@ -11,7 +11,7 @@
  */
 
 import { accountProblem, accountsFileProblems, crossAccountProblems, findAccounts } from "./accounts.ts";
-import { attachmentFolders, checkAttachmentDir } from "./attachments.js";
+import { attachmentFolders, checkAttachmentDir } from "./attachments.ts";
 import { stateDirProblem } from "./checkState.js";
 import { readSignature } from "./signatureFile.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";

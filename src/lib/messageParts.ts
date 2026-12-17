@@ -86,7 +86,7 @@ type ListedAttachment = {
 	signature?: true;
 };
 
-/** What shownInHtml reads of a kept attachment (attachments.js's keptAttachments): its Content-ID, when it has one. */
+/** What shownInHtml reads of a kept attachment (attachments.ts's keptAttachments): its Content-ID, when it has one. */
 type CidAttachment = { cid?: string | undefined };
 
 /** `Number.isSafeInteger` as a type guard, so a size that passes reads as a number: the same call, the same result. */

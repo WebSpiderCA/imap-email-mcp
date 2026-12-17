@@ -4,7 +4,7 @@
  * @license MIT
  */
 
-import { attachedList, keptAttachments, outboxAttachments } from "../attachments.js";
+import { attachedList, keptAttachments, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
 	buildRaw,

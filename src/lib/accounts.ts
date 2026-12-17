@@ -540,7 +540,7 @@ export const OWNER_ONLY_ADVICE =
  * @param path IMAP_ACCOUNTS_FILE, trimmed.
  * @return `file`: `file` is the path, for the check against every ATTACHMENT_DIR (accountsFileProblems), and `fileId`
  *   the file's device and file id as read (empty when it was refused before that), so it is never attached, even moved
- *   into an outbox/ later (attachments.js); every account when there is no problem, else none and the problems.
+ *   into an outbox/ later (attachments.ts); every account when there is no problem, else none and the problems.
  *   Throws nothing: every failure is a problem.
  */
 function readAccountsFile(path: string): FileResult {

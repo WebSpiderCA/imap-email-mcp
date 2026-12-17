@@ -18,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { ACCOUNT_SETTINGS, duplicateKey, othersMayWrite, SERVER_WIDE_SETTINGS } from "../src/lib/accounts.ts";
-import { outboxAttachments } from "../src/lib/attachments.js";
+import { outboxAttachments } from "../src/lib/attachments.ts";
 import { loadConfig, prepareAttachments, validateConfig } from "../src/lib/config.js";
 import { resolvePasswords } from "../src/lib/credentials.ts";
 import { readSignature } from "../src/lib/signatureFile.ts";
