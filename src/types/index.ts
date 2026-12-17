@@ -30,14 +30,14 @@ export type ToolName = (typeof TOOL_GROUPS)[keyof typeof TOOL_GROUPS][number];
  * The special folders found by role: the IMAP_DRAFTS_FOLDER, IMAP_SENT_FOLDER and IMAP_TRASH_FOLDER overrides, then
  * the SPECIAL-USE flag, then the common names (imapClient.ts's resolveSpecialFolder). Derived in imapClient.ts from its
  * role table's keys (SPECIAL), so a role added there is one here. The keys of the config's `folders` (config.ts);
- * asked for by send.js and thread.ts (sent), tools/drafts.js and tools/send.js (drafts) and tools/organise.js (trash).
+ * asked for by send.ts and thread.ts (sent), tools/drafts.js and tools/send.js (drafts) and tools/organise.js (trash).
  */
 export type { SpecialFolder };
 
 /**
  * SMTP_SAVE_SENT's values: `auto` saves a copy of a sent message to Sent unless the provider files one itself, `true`
  * always saves one, `false` never does. Derived in config.ts from its SAVE_SENT_VALUES (validateConfig's list), so a
- * value added there is one here; send.js reads it.
+ * value added there is one here; send.ts reads it.
  */
 export type { SaveSent } from "../lib/config.ts";
 
