@@ -9,7 +9,7 @@ import { simpleParser } from "mailparser";
 import { InputError } from "./errors.ts";
 import { isoDate } from "./format.ts";
 import { attachmentList } from "./messageParts.ts";
-import { trimFields, trimText } from "./trim.js";
+import { trimFields, trimText } from "./trim.ts";
 
 /** A window of `text` from `offset`, at most `max` characters. */
 function textWindow(text, offset, max) {
