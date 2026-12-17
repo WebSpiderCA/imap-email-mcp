@@ -200,7 +200,34 @@ against `dist/index.js`: 207, 204 pass, 3 skipped.
 
 ## Review
 
-(Filled in by the review stage.)
+### B51 review (PR #63), step 1
+
+omp (DeepSeek V4.1 Flash) on 7d7c1f5, 2026-12-17 11:46:05 to 11:49:00; 49,944 input, 11,674 output (7,860
+reasoning) and 1,020,800 cache-read tokens; $0.0113; 20 turns, 33 tool calls, every command within its allowlist (one
+flagged call, a false positive: `target:` in a grep pattern; read-only git and text tools, the checks,
+`node scripts/fix-dts-imports.js`, logs under `.run/logs/`, removed at the end; no probe script, no connection other
+than the test suite's own local servers). **Verdict: APPROVED** (no blocking finding, no nit). It found `67afa25` a
+pure rename (100% similarity) and the conversion's logic, order of operations, messages, schema key order and the two
+non-enumerable properties unchanged, with no assertion, `any` or `satisfies`; quotedKey's `?? ""` never applies;
+every export, type and constant has TSDoc; no importer left naming `common.js` (README:822 deferred by the spec); the
+built `common.d.ts` has no `Cannot find name 'description'` error. Its checks: `tsc --noEmit`, `lint`,
+`format:check`, `build` (fix-dts-imports: 60 paths in 22 of 31 files; a rerun rewrites 0; no built file imports a
+`.ts` path) and `npm test` (766: 762 pass, 4 skipped), all clean; it did not run `npm audit --omit=dev` (no dependency
+changed; the build stage's run reported 0). The review stage checked too: draftFromArgs, latestCheck,
+replyResult, forwardedResult and requireDraftFlag are the base's code token for token once the types are removed
+(parseUid/parseFolder before replyContext, the budget `MAX_SEND_BYTES - outbox`, `enumerable: false` on both
+properties, blockLine then a MAX_REFUSAL_QUOTE (200) code-point cut and JSON quoting, at most 5 addresses, "Nothing
+was saved or sent.", `hasFlag(flags, "\\Draft")`); the build's tsc probe covers each export as the five tool groups
+use it (the tool lists' spreads, attachmentsProp with update_draft's extra, create_draft's
+`attachFiles(draftFromArgs(...))`, send_email's union of draftFromArgs and mailFromArgs, the replyTarget and
+replyToLatest reads, both requireDraftFlag calls, organise.js's SOURCE_FLAGGED spread).
+
+| Finding | Outcome |
+| --- | --- |
+| 1. DraftMail's replyToLatest and replyTarget are optional though draftFromArgs sets both for a reply (note, not a finding) | By design: a non-reply mailFromArgs result must fit DraftMail (send_email assigns either); B52-B56 narrow before use |
+| 2. `npm audit --omit=dev` not run (note) | No change: no dependency changed; the build stage's run reported 0 vulnerabilities |
+
+No step 2 code change or fix check was needed.
 
 
 **From B32 (PR #44):** the declarations tsc generates for `common.js` have two errors today (`Cannot find name 'description'` in `dist/lib/tools/common.d.ts`, lines 125 and 130 at B32). Once this module is TypeScript they must be gone: show a consumer probe (as B32's, NodeNext, `skipLibCheck` false) importing `dist/lib/tools/common.js` with no errors.
