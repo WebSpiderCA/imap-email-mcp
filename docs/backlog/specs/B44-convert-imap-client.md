@@ -186,5 +186,14 @@ ran no probe, and connected to nothing but the suite's own mock servers).
 
 TSDoc only: no runtime change, so no new test (Step 0's compare stands; the gate reruns).
 
+### B44 review (PR #56), fix check 1
+
+omp on c629292, 2026-12-17 03:08:01 to 03:08:43 (42 s); 8 turns, 7,289 input, 2,493 output (914 reasoning) and
+135,552 cache-read tokens; $0.0018; every command within its allowlist (read-only git and text tools, tsc and
+format:check; it wrote only `.run/logs/` and its review file, ran no probe). It checked the new sentence against the
+code (a SPECIAL-USE match's `""` returned, an empty name match's path null, requireSpecialFolder refusing `""`) and
+read imapflow's `close()` to confirm finding 3's rebuttal. **Verdict: CONFIRMED**: finding 2 fixed, finding 3 wrong
+as recorded, finding 1 recorded for after B58; no new finding, no defect and no failing gate.
+
 
 **From B43 (PR #55):** `src/types/index.ts`'s `SpecialFolder` union was written out by hand from this module's role table; derive it from the real values here (as B39 and B43 did for theirs) and show a value added to the source changes the type.
