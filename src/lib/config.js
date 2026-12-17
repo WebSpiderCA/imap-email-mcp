@@ -14,7 +14,7 @@ import { accountProblem, accountsFileProblems, crossAccountProblems, findAccount
 import { attachmentFolders, checkAttachmentDir } from "./attachments.js";
 import { stateDirProblem } from "./checkState.js";
 import { readSignature } from "./signatureFile.js";
-import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.js";
+import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
 
 /** MAX_ATTACHMENT_BYTES' default: 25 MiB (26,214,400 bytes), as MAX_SEND_BYTES. */
 const DEFAULT_ATTACHMENT_BYTES = 25 * 1024 * 1024;

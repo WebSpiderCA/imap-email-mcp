@@ -52,7 +52,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 |---|---|---|---|
 | **B30** | `format` (46): PR #42 | **B45** | `smtpClient` (117) |
 | **B31** | `errors` (85): PR #43 | **B46** | `move` (149) |
-| **B32** | `validation` (143) | **B47** | `compose` (664) |
+| **B32** | `validation` (143): PR #44 | **B47** | `compose` (664) |
 | **B33** | `messageIds` (40) | **B48** | `search` (556) |
 | **B34** | `messageParts` (402) | **B49** | `thread` (589) |
 | **B35** | `trim` (282) | **B50** | `send` (191) |
@@ -157,3 +157,4 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D48 | 2026-12-16 | The owner: 3.0 starts now ("Lets start on the next version", D42's go-ahead). The npm package is **`@webspiderca/imap-email-mcp`**, replacing D35's `@drmadcow/imap-email-mcp`, which was never published. The GitHub account is WebSpiderCA. |
 | D49 | 2026-12-16 | Claude's defaults for what D29, D35 and D37 left to this plan (the owner may change any before its item is built). Items continue 2.3's numbering, from B27. `module`/`moduleResolution` are `NodeNext`, not D29's `Bundler`, since D35 builds with `tsc`, not esbuild. Imports name `.ts` and `tsc` rewrites them, so `AGENTS.md`'s extension-less imports don't apply without a bundler (D29 foresaw this). The plan is reviewed by the owner before `backlog-v3.0` is cut. |
 | D50 | 2026-12-16 | The owner took Claude's defaults for the plan's four open questions ("Use defaults and start"). (1) Every module keeps its own conversion PR, as D37 says, however small. (2) Stateful modules become classes (`AGENTS.md` step 2) in refactor items after B58, not inside the conversion PRs, so each conversion stays a no-behaviour-change diff. (3) The tests move to TypeScript in B62, after B58; until then the unchanged JavaScript tests are each conversion's proof. (4) `engines` becomes `>=22.18.0` in B28, the first Node 22 release with type stripping on by default. |
+| D51 | 2026-12-16 | Claude's default (the owner may change it): `tsc` rewrites `.ts` import paths in emitted `.js` but not in `.d.ts` (found in B32: a type-only import of `../types/index.ts`, and a declaration re-export copying an importer's path). The build runs `scripts/fix-dts-imports.js` after `tsc` to rewrite them to `.js`, so the published declarations don't rely on a consumer's TypeScript resolving `.ts`; CI's check for `.ts` paths in `dist/` keeps scanning `.d.ts`. |

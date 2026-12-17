@@ -21,7 +21,7 @@ import {
 import { FolderChanged, InputError } from "../errors.ts";
 import { withImap } from "../imapClient.js";
 import { messageParts, notAttachment } from "../messageParts.js";
-import { parseFolder, parseUid, parseWholeNumber } from "../validation.js";
+import { parseFolder, parseUid, parseWholeNumber } from "../validation.ts";
 import { folderProp, uidProp, UNTRUSTED } from "./common.js";
 
 export function attachmentTools(config) {

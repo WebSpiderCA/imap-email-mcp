@@ -25,7 +25,7 @@ import { execFile as nodeExecFile } from "node:child_process";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "./constants.ts";
 import { EncodingMismatch, FolderChanged, InputError } from "./errors.ts";
 import { CHARSET, decodedSize, PART_NUMBER } from "./messageParts.js";
-import { optionalString } from "./validation.js";
+import { optionalString } from "./validation.ts";
 
 /** The most files received/ may hold; download_attachment refuses to add more (config.maxReceivedFiles lowers it in tests). */
 export const MAX_RECEIVED_FILES = 10000;
