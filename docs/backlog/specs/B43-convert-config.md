@@ -200,7 +200,26 @@ othersMayWrite are unchanged and called the same way; CI's Linux jobs run their 
 
 ## Review
 
-(Filled in by the review stage.)
+### B43 review (PR #55), step 1
+
+omp (B43-review-1) reviewed bd330d9: 2026-12-17 02:09:32 to 02:26:41 (17 min); 50 turns, 78,578 input, 71,510
+output and 4,404,352 cache-read tokens (66,701 reasoning), $0.0417. Verdict: no blocking findings, three minor TSDoc
+notes. It compared the base's config.js with config.ts, and in its worktree ran tsc, lint, format:check and build
+(clean; no dist file names a `.ts` path), the full `npm test` (766 tests, 762 pass, 4 skipped), config.test.js alone
+and `npm audit --omit=dev` (0), plus two probes under `.run/tmp/` (a symbol through String(); loadConfig with
+IMAP_TOOLS `" , "`, ALLOW_SEND a symbol and SMTP_SAVE_SENT `false`). Every call on its allowlist (read-only git and
+text tools and the checks; writes only under `.run/tmp/`, `.run/logs/`, `dist/` and its review file; no tmpdir or
+mkdtemp in its probes). It left the four Step 0 notes to the owner, as recorded.
+
+### B43 review (PR #55), step 2
+
+| Finding | Outcome |
+| --- | --- |
+| 1 (minor) envBool's TSDoc gives a symbol as a value that throws TypeError; `String(Symbol("x"))` succeeds, so a symbol gives false | Correct. Fixed: the example is an object with no prototype (String() throws), and a symbol "is made text, so false" |
+| 2 (minor) toolSelection's TSDoc says `tools` empty is falsy and gives null; an empty array is truthy (IMAP_TOOLS `" , "` gives `[]` and the no-tool problem) | Correct. Fixed: null only when `tools` is null (IMAP_TOOLS unset or blank); a list left empty is not null and gives the no-tool problem |
+| 3 (minor) loadConfig's and loadOne's TSDoc say any non-text SMTP_SAVE_SENT throws; `(value \|\| "auto")` turns a falsy one (false, 0) into auto | Correct. Fixed in both: a truthy value other than text throws; a falsy one gives auto |
+
+TSDoc only: no runtime change, so no new test (Step 0's compare stands; the gate reruns).
 
 
 **From B29 (PR #41):** `src/types/index.ts` holds unions written out by hand from this module's values (see B29's Step 0). Derive each one from the real values here instead (for example `(typeof X)[number]` or `keyof typeof X`), make `types/index.ts` re-export or use the derived type, and show that a value added to the source would change the type.

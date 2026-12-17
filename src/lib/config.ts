@@ -60,7 +60,7 @@ const DEFAULT_RECEIVED_BYTES = 1024 * 1024 * 1024;
  * @param value The variable's value.
  * @param fallback The result when the value is unset, null or blank.
  * @return True for 1, true, yes or on; the fallback when unset, null or blank; else false. Throws TypeError when the
- *   value can't be made text (a symbol; outside its type).
+ *   value can't be made text (outside its type: an object with no prototype; a symbol is made text, so false).
  */
 function envBool(value: string | undefined, fallback: boolean): boolean {
 	if (value === undefined || value === null || String(value).trim() === "") return fallback;
@@ -206,8 +206,8 @@ const DEFAULT_ACCOUNT = "default";
  *   a ServerConfig: `way`, `invalid` (findAccounts' problems, then the server-wide settings'), `accounts` (each one's
  *   config with the server-wide settings, its name, label and prefix, the other accounts' ATTACHMENT_DIRs and, from a
  *   file, the file's path and id), the file's path (from a file) and the server-wide settings. Throws TypeError when
- *   `env` is null, or (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is set to something other
- *   than text.
+ *   `env` is null, or (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is a truthy value other
+ *   than text (a falsy one, such as false or 0, gives auto).
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 	// IMAP_ACCOUNTS_FILE: the accounts file's absolute path (accounts.ts reads it).
@@ -316,7 +316,8 @@ export function toolView(config: Config): ToolConfig {
  * @return The account's config: `invalid`, `passwordConflicts`, `imap`, `smtp`, `from`, the switches, `saveSent` (any
  *   text until validateConfig has passed), `folders`, the limits, the paths as written (null when unset or blank),
  *   `ignoreSenders`, `hideAutomated`, `tools` and `stateDir`. Throws TypeError when `env` is null or undefined, or
- *   (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is set to something other than text.
+ *   (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is a truthy value other than text (a falsy
+ *   one, such as false or 0, gives auto).
  */
 function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 	const invalid: string[] = [];
@@ -484,11 +485,12 @@ function toolAllowed(config: ToolConfig, name: ToolName): boolean {
  * Entries match in any case; an unknown one is quoted as written (JSON), never matched in part.
  *
  * @param server The config (loadConfig's): with several accounts, a tool is allowed when any account allows it.
- * @return Null when `tools` is unset (null, or empty: falsy); else `names`, `requested`, `problems` (the unknown
- *   entries first, in one line with every group and tool; then each tool named alone whose setting is off; or, only
- *   when there is no other problem and no tool is left, one line saying so with the notes) and `notes` (each group
- *   whose every tool's setting is off, once, in the order named). Throws TypeError when `server` is null or undefined,
- *   or (outside its type) an entry isn't text.
+ * @return Null when `tools` is null (IMAP_TOOLS unset or blank; a list left empty, such as " , ", is not null and
+ *   gives the no-tool problem); else `names`, `requested`, `problems` (the unknown entries first, in one line with
+ *   every group and tool; then each tool named alone whose setting is off; or, only when there is no other problem and
+ *   no tool is left, one line saying so with the notes) and `notes` (each group whose every tool's setting is off,
+ *   once, in the order named). Throws TypeError when `server` is null or undefined, or (outside its type) an entry
+ *   isn't text.
  */
 export function toolSelection(server: Config): ToolSelection | null {
 	if (!server.tools) return null;
