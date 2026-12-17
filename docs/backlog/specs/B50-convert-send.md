@@ -214,7 +214,35 @@ startup tests against `dist/index.js`: 207, 204 pass, 3 skipped.
 
 ## Review
 
-(Filled in by the review stage.)
+### B50 review (PR #62), step 1
+
+omp (DeepSeek V4.1 Flash) on 4332cb6, 2026-12-17 11:08:09 to 11:16:41; 57,167 input, 37,363 output (30,328
+reasoning) and 4,297,344 cache-read tokens; $0.0292; 61 turns, 70 tool calls, every command within its allowlist (one
+flagged call, a false positive: the review file's own write; read-only git and text tools, reads of
+`node_modules/mailparser` and `node_modules/imapflow`, the checks, logs under `.run/logs/` and a `git show` copy to
+`.run/tmp/`, removed at the end; no probe script, no connection other than the test suite's own local servers).
+**Verdict: APPROVED** (no defect, no minor, no nit). It found `e5d57ff` a pure rename and the built `dist/lib/send.js`
+equal to the base `send.js` apart from the import extensions and the two defaults (splitHeaders' `?? ""`, fieldName's
+`?.[1]?.`), each never applying because group 1 of `/\r?\n(\r?\n)/` and of `/^([^:\r\n]*):/` takes part in every
+match; the six assertions erased, both `as number[]` throwing the same TypeError on searchUids' `undefined` inside the
+same `try`; imapflow's APPEND giving `false` only when not authenticated or for an empty path; no importer left naming
+`send.js`. Its checks: `tsc --noEmit`, `lint`, `format:check`, `build` (fix-dts-imports: 55 paths in 22 of 31 files;
+no built file imports a `.ts` path), `node --check` on the two changed `.js` files, `npm test` (766: 762 pass, 4
+skipped) and `entry.test.js` against `dist/index.js`, all clean; it did not run `npm audit --omit=dev` (no
+dependency changed; the build stage's run reported 0). The review stage checked too: both STOREs are one
+`messageFlagsAdd(String(uid), ["\\Answered"], { uid: true })` on a UID through parseUid, as before;
+MAX_ANSWERED_MATCHES (500) and ANSWERED_BATCH (100) keep their values; the In-Reply-To ID still passes THREAD_ID
+before the SEARCH; APPEND still goes only to `requireSpecialFolder(client, config, "sent")`; restamp still drops
+every field named `bcc` unless keepBcc; envelopeRecipients' walk and `concat` are unchanged; send.ts has no EXPUNGE,
+MOVE, COPY or delete call.
+
+| Finding | Outcome |
+| --- | --- |
+| 1. README still names `send.js` (note, not a finding) | By design: the spec's Docs leave README unchanged; recorded for after B58 |
+| 2. markAnsweredById's summary keeps "Never throws" while its `@return` names the TypeError rejections of a hand-made `parsed` (note, not a finding) | By design: the old doc's sentence is kept (no-change conversion) and holds for mailparser's values, the only ones send_draft passes; the rejections are documented beside it |
+| 3. "its `headers` is set but not a Map" is broad: a non-Map object with a `has` method would not throw (note, wording only) | No change: the parameter's type is mailparser's `Map`; a duck-typed stand-in is outside the type, and the sentence is right for every ordinary non-Map value |
+
+No step 2 code change or fix check was needed.
 
 
 **From B44 (PR #56):** `searchUids` (imapClient.ts) now returns `Promise<number[] | undefined>`: imapflow gives `undefined` when no folder is open, which no caller hits today. Narrow it where this module calls it in a way that keeps today's behaviour exactly (what the JavaScript did with `undefined`), shown in the comparison; don't change searchUids.
