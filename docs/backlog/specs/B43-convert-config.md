@@ -221,5 +221,14 @@ mkdtemp in its probes). It left the four Step 0 notes to the owner, as recorded.
 
 TSDoc only: no runtime change, so no new test (Step 0's compare stands; the gate reruns).
 
+### B43 review (PR #55), fix check 1
+
+omp on 672f7a4, 2026-12-17 02:29:28 to 02:30:45 (77 s); 9 turns, 18,113 input, 4,837 output (2,812 reasoning) and
+219,648 cache-read tokens; $0.0038; every command within its allowlist (read-only git and text tools, tsc, lint and
+format:check, one probe under `.run/tmp/` that it deleted; it wrote only there, `.run/logs/` and its review file).
+Its probe confirmed each new sentence: a symbol gives false and an object with no prototype throws; IMAP_TOOLS
+`" , "` gives `[]` and the no-tool problem; SMTP_SAVE_SENT `false` gives auto and `true` throws. **Verdict:
+CONFIRMED**: findings 1 to 3 fixed; no new finding, no defect and no failing gate.
+
 
 **From B29 (PR #41):** `src/types/index.ts` holds unions written out by hand from this module's values (see B29's Step 0). Derive each one from the real values here instead (for example `(typeof X)[number]` or `keyof typeof X`), make `types/index.ts` re-export or use the derived type, and show that a value added to the source would change the type.
