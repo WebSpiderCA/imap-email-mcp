@@ -213,3 +213,10 @@ the owner, not defects.
 | N2 (nit) a blank line splits the `../types/index.ts` import from the `./accounts.ts`/`./errors.ts` imports, where AGENTS.md has one local group (as compact.ts and validation.ts) | Fixed: the types import moved to the top of the one local group |
 
 Comments and import order only: no runtime change, so no new test (Step 0's compare stands; the gate reruns).
+
+### B42 review (PR #54), fix check 1
+
+omp on 00c2ff6, 2026-12-17 01:40:04 to 01:40:42 (38 s); 6 turns, 12,780 input, 2,146 output (907 reasoning) and
+113,152 cache-read tokens; $0.0022; every command within its allowlist (read-only git and text tools, tsc, lint and
+format:check; it wrote only its review file). **Verdict: CONFIRMED**: N1 and N2 fixed; no new finding, no defect and
+no failing gate.
