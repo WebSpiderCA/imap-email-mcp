@@ -27,10 +27,9 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
+import type { AccountConfig } from "../types/index.ts";
 import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.ts";
 import { InputError } from "./errors.ts";
-
-import type { AccountConfig } from "../types/index.ts";
 
 /**
  * stateDirProblem's options, passed on to othersMayWrite (accounts.ts) as they are: for the tests, its `platform`,
@@ -360,7 +359,7 @@ function serialize(accounts: StateAccounts): string {
  * @param dir IMAP_STATE_DIR.
  * @param now The time in the name.
  * Throws what the claim's open or close throws (other than EEXIST) and what the rename throws (the empty claim is then
- * removed); RangeError when `now` is an invalid Date.
+ * removed if it can be; a failure to remove it is ignored); RangeError when `now` is an invalid Date.
  */
 function keepCorrupt(dir: string, now: Date): void {
 	const base = join(dir, `${STATE_FILE}.corrupt-${now.toISOString().replace(/:/g, "-")}`);
@@ -392,8 +391,9 @@ function keepCorrupt(dir: string, now: Date): void {
  *
  * @param dir IMAP_STATE_DIR (it exists).
  * @param text The file's text.
- * Throws what the open, a write, the fsync, the close or the rename throws; the temporary file is then closed and
- * removed. Bounded: each pass of the write loop writes at least one byte or writeSync throws.
+ * Throws what the open, a write, the fsync, the close or the rename throws; the temporary file is then closed if still
+ * open (a failing close throws its own error instead, and the file is left) and removed if it can be (a failure to
+ * remove it is ignored). Bounded: each pass of the write loop writes at least one byte or writeSync throws.
  */
 function writeAtomically(dir: string, text: string): void {
 	const tmp = join(dir, `${STATE_FILE}.${process.pid}-${randomBytes(6).toString("hex")}.tmp`);

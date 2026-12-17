@@ -192,4 +192,24 @@ through its options, as above and as the test's own stand-ins do on every platfo
 
 ## Review
 
-(Filled in by the review stage.)
+### B42 review (PR #54), step 1
+
+omp (B42-review-1) reviewed de7805f: 2026-12-17 01:27:17 to 01:32:16 (5 min); 23 turns, 148,948 input, 20,313
+output and 1,095,680 cache-read tokens (15,516 reasoning), $0.0238. Verdict: no blocking findings, two minor notes. It
+compared the base's checkState.js with checkState.ts line by line and found only the narrowings Step 0 records
+(getErrorField, the extra `typeof` in isLastUid, `"problem" in parsed`). Its gate in its worktree: tsc, lint,
+format:check and build clean; no dist file names a `.ts` path; `node --check dist/lib/checkState.js` clean;
+newsince.test.js alone: 28 tests, 27 pass, 1 skipped (it did not rerun the full `npm test`). Every call on its
+allowlist (read-only git and text tools and the checks; writes only under `.run/logs/`, `dist/` and its review file;
+no probe, no tmpdir or IMAP_STATE_DIR path outside the worktree). It named the two pre-existing cases Step 0 records
+(the cross-process lost mark, planned as B66; keepCorrupt's unbounded claim loop, a refactor after B58) as left for
+the owner, not defects.
+
+### B42 review (PR #54), step 2
+
+| Finding | Outcome |
+| --- | --- |
+| N1 (nit) writeAtomically's TSDoc says the temporary file "is then closed and removed", keepCorrupt's that the empty claim "is then removed"; both removals are best-effort, and a failing close in writeAtomically's catch throws before the removal | Fixed: keepCorrupt's claim is "removed if it can be; a failure to remove it is ignored"; writeAtomically's file is "closed if still open (a failing close throws its own error instead, and the file is left) and removed if it can be (a failure to remove it is ignored)" |
+| N2 (nit) a blank line splits the `../types/index.ts` import from the `./accounts.ts`/`./errors.ts` imports, where AGENTS.md has one local group (as compact.ts and validation.ts) | Fixed: the types import moved to the top of the one local group |
+
+Comments and import order only: no runtime change, so no new test (Step 0's compare stands; the gate reruns).
