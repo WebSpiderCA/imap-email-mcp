@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import { codePointCut } from "./format.js";
+import { codePointCut } from "./format.ts";
 
 export class InputError extends Error {}
 
