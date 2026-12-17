@@ -165,7 +165,25 @@ UID, 315; `found?.includes`, 57; partitionExisting searching a `min:max` range, 
 
 ## Review
 
-(Filled in by the review stage.)
+### B46 review (PR #58), step 1
+
+omp (DeepSeek V4.1 Flash) on f7fdb03, 2026-12-17 04:07:50 to 04:13:20; 57,169 input, 17,237 output and 1,259,648
+cache-read tokens; $0.0144; 22 turns, every command within its allowlist (one flagged call, the review file's own
+write; no probe script, no connection other than the test suite's own local servers). **Verdict: APPROVED** (no
+defect, no minor, no nit). It found `b8d0523` a pure rename, the only runtime difference `const failure = err;` in
+`moveMany`'s catch (reading `failure.unchanged` and `failure.message` where it read `err.*`), every importer naming
+`move.ts`, `OriginalState = keyof typeof SOURCE_MESSAGES` re-exported by `types/index.ts` (the type-only cycle erased
+at runtime) and the TSDoc keeping the UIDPLUS/EXPUNGE and RFC facts. Its checks: `tsc --noEmit`, `format:check`,
+`lint`, `build` (fix-dts-imports: 34 paths in 19 of 31 files; no built file imports a `.ts` path), `node --check` on
+the three changed `.js` files and `dist/lib/move.js`, `test/organise.test.js` filtered to move/delete (50 pass) and
+`npm test` (766: 762 pass, 4 skipped), all clean.
+
+| Finding | Outcome |
+| --- | --- |
+| 1. `assertExists` still reaches `.includes` on `searchUids`' `undefined` (no folder open), throwing TypeError as before (observation, already in Step 0) | By design (behaviour preserved); recorded for after B58 with searchUids (D37); no change |
+| 2. A foreign error marked `unchanged` with a non-text `message` is stored as is (observation, already in Step 0) | Recorded for after B58 (D37); no change |
+
+No step 2 code change or fix check was needed.
 
 
 **From B29 (PR #41):** `src/types/index.ts` holds unions written out by hand from this module's values (see B29's Step 0). Derive each one from the real values here instead (for example `(typeof X)[number]` or `keyof typeof X`), make `types/index.ts` re-export or use the derived type, and show that a value added to the source would change the type.
