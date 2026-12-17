@@ -15,7 +15,7 @@ import { codePointCut, dateValue, formatAddresses } from "./format.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.ts";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.ts";
-import { readSignature } from "./signatureFile.js";
+import { readSignature } from "./signatureFile.ts";
 import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from "./validation.ts";
 
 /**
