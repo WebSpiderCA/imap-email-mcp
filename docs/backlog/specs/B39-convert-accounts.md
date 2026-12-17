@@ -189,7 +189,17 @@ Windows.
 
 ## Review
 
-(Filled in by the review stage.)
+### B39 review (PR #51), step 1
+
+omp (DeepSeek V4.1 Flash) on 1da5273, 2026-12-16 23:47:20 to 23:51:39; 48,381 input, 16,185 output and 991,360
+cache-read tokens; $0.0124; 19 turns, every command within its allowlist (no flagged call). **Verdict: APPROVED**
+(no findings: no defect, no minor, no nit). It found the rename commit a pure rename and every runtime difference in
+the conversion one that Step 0 records; `AccountSettingName` derived via a type-only import matches the 31 names
+written out before, and `dist/types/index.js` stays `export {};`. Its checks: `tsc --noEmit`, `lint`,
+`format:check`, `build` (fix-dts-imports: 11 paths in 8 of 31 files; no built file imports a `.ts` path) and
+`test/accounts.test.js` (49 tests: 48 pass, 1 skipped), all clean. Its notes (not findings): `duplicateKey`'s
+unterminated-string loop (D50, recorded for after B58) and the `numberedAccounts` Defensive skips (reachable only
+through a stateful Proxy `env`). No step 2 or fix check was needed.
 
 
 **From B29 (PR #41):** `src/types/index.ts` holds unions written out by hand from this module's values (see B29's Step 0). Derive each one from the real values here instead (for example `(typeof X)[number]` or `keyof typeof X`), make `types/index.ts` re-export or use the derived type, and show that a value added to the source would change the type.
