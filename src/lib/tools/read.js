@@ -41,7 +41,7 @@ import {
 	parseUid,
 	parseWindow,
 	searchText,
-} from "../validation.js";
+} from "../validation.ts";
 import { MAX_TRIM_CHARS } from "../trim.js";
 import { folderProp, limitProp, LISTED, previewsProp, uidProp, UNTRUSTED, windowProps } from "./common.js";
 

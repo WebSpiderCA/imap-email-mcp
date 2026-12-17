@@ -1,0 +1,130 @@
+# B32: Convert `validation` to TypeScript (D37)
+
+## Goal
+
+Convert `src/lib/validation.js` (143 lines) to `src/lib/validation.ts` **without changing behaviour** (`AGENTS.md`: "Convert
+without changing behaviour; refactor afterwards"; D37, D50). One module, one PR: branch `b32-convert-validation` off `b31-convert-errors`,
+against `b31-convert-errors`. Follow the pattern B29 set for `constants.ts` (read `docs/backlog/specs/B29-shared-types-constants.md`
+and the converted modules already in `src/` before starting).
+
+It imports today: `./errors`. Every one of those is already converted (dependency order, leaves first), so its
+types are available.
+
+## What to build
+
+1. `git mv src/lib/validation.js src/lib/validation.ts` in a commit of its own (so history follows the file), then the conversion
+   in the next commit.
+2. **Types, from what the code does today:** every function and method gets explicit parameter and return types
+   (`void` and `Promise<void>` included); shared shapes come from `src/types/index.ts` (add a type there only if another
+   module will need it, and say which); module-private types stay at the top of the file. `type` only, no `interface`
+   or `enum`; string-literal unions for fixed value sets; discriminated unions for results with variants; `unknown`
+   narrowed explicitly for external data (imapflow, mailparser, nodemailer results, JSON, the environment); `null` for
+   "searched, not found" and `undefined` for "not set", exactly as the code returns them today. **No `any`**: a
+   library type that forces one gets a narrowing helper or a local type, and any remaining `no-explicit-any` warning
+   has a comment saying why.
+3. **TSDoc on every function, constant group and exported type (D29):** what it does, each parameter, the result
+   (what `null`/`false` mean), what it throws, and the safety rule it keeps (single validated UIDs, bounded loops,
+   validate before side effects, email content untrusted, no secrets in results or logs) where it keeps one. Keep
+   every fact the existing JSDoc states; move `{types}` out of the comments into the signatures. Tags as `AGENTS.md`
+   writes them: `@param name What it is for` (no hyphen) and `@return` (not `@returns`).
+4. **Importers:** every `./validation.js` / `../validation.js` import in `src/` and `test/` becomes `.ts` (B28's form).
+   List them with `git grep` before and after; the "after" list of `.js` imports of this module must be empty (B28:
+   a missed one passes `tsc` and fails at runtime).
+5. **Not allowed in a conversion PR:** renaming an export, changing a message, reordering logic, turning functions into
+   classes (D50: that is the refactor after B58), new dependencies, or fixing a bug found on the way. A bug found:
+   record it in Step 0 and in the PR body as a finding for its own item, and leave the code as it is.
+
+## Proof of no behaviour change (in the PR body)
+
+- The exported names before and after (identical), from a `.run/tmp/` script that imports the old file
+  (`git show b31-convert-errors:src/lib/validation.js`) and the new one through Node's type stripping.
+- `npm test`: the same count as on `b31-convert-errors`, all pass, the same four skipped; no test changed except its import
+  paths (`git diff --stat test/` and a diff showing only import lines).
+- `npx tsc --noEmit` clean with this module typed; `npm run build` writes `dist/lib/validation.js` and `.d.ts`; no `dist/` file
+  imports a `.ts` path; `node dist/index.js` starts; the CI `dist` job green.
+
+## Docs
+
+None unless an export's documented behaviour is clarified by its TSDoc (README unchanged). No CHANGELOG line. The
+plan's B32 Status cell.
+
+## Step 0
+
+Checked against `b31-convert-errors` at be7cbde on 2026-12-16 (Windows, Node 22.22.3). The spec matches the code: 143
+lines, one local import (`./errors.ts`, already converted), 18 exports: six constants (`MAX_LIMIT`, `DEFAULT_LIMIT`,
+`MAX_BULK`, `MIN_CHARS`, `MAX_CHARS_CEILING`, `MAX_SEARCH_TEXT`) and twelve functions (`parseUid`, `parseUidTarget`,
+`parseFolder`, `parseLimit`, `parseWholeNumber`, `parseWindow`, `parseDate`, `oneLine`, `optionalString`, `textArg`,
+`optionalBool`, `searchText`); `MAX_OFFSET` is module-private.
+
+**Import form:** `git grep -n "validation\.js" -- src test` listed 11 importers before (`attachments`, `compose`,
+`config`, `send`; `tools/attachments`, `tools/common`, `tools/drafts`, `tools/organise`, `tools/read`, `tools/send`
+through `../validation.js`; `test/multiread.test.js` through `../src/lib/validation.js`) and none after; each now names
+`validation.ts`. `dist/lib/validation.js` imports `./errors.js`. One comment named the file: `ToolArgs`' TSDoc in
+`src/types/index.ts` ("checks each value it reads (validation.js)") now says `validation.ts`. README's module list
+still says `validation.js`, as it still says `errors.js` and `format.js` after B30 and B31 (README unchanged).
+
+**Every argument the model gives is `unknown`.** The parsers' `value` parameters are `unknown`, and the `args` the
+others read are `ToolArgs` (`Record<string, unknown>`, from `src/types/index.ts`), so each runtime check the code
+makes stays the only thing that narrows. `parseFolder`'s `fallback` is an optional `string` (the callers pass
+`"INBOX"` or `undefined`); `parseWindow`'s `config` is `Pick<AccountConfig, "maxBodyChars">`, the one field it reads.
+`optionalString` returns `unknown` (a presence probe: the value as given); `textArg`, `searchText` and `oneLine` return
+`string | undefined`, `optionalBool` `boolean | undefined`, `parseDate` `Date | undefined` (undefined: not given).
+
+**No type added to `src/types/index.ts`.** Two module-private types at the top of `validation.ts`:
+- `UidTarget`, `{ uid: number; uids?: undefined } | { uid?: undefined; uids: number[] }`: parseUidTarget's result,
+  written so `tools/organise.js`'s `const { uid, uids } = parseUidTarget(args); if (uids) …` can destructure both and
+  has `uid` as a `number` once `uids` is ruled out (a plain `{ uid } | { uids }` can't be destructured). Only organise
+  uses it, through inference, so no other module needs to name it.
+- `BodyWindow`, `{ maxChars: number; offset: number; htmlOffset: number }`: parseWindow's result (tools/read.js and
+  tools/drafts.js destructure it).
+
+**Narrowing without changing a result** (each is a type-checker aid; the comparison below shows no result changed):
+- `isInteger` and `isSafeInteger`, module-private type guards that make the same `Number.isInteger` /
+  `Number.isSafeInteger` call as before, so a value that passed reads as a `number` for the range checks in `parseUid`
+  and `parseWholeNumber`.
+- `parseUidTarget`'s list callback is `(v: unknown, i: number)`: `Array.isArray` narrows `args.uids` to `any[]`, and
+  the explicit `unknown` keeps an entry untyped until parseUid has checked it.
+- `parseDate`: `+m[1]` became `Number(m[1])` (the same ToNumber conversion; `+` refuses a capture group typed
+  `string | undefined` under `noUncheckedIndexedAccess`), and the check became `!m || !d || …`: `d` is null exactly
+  when `m` is, so `!m` only tells the type checker so. Both carry a comment saying why.
+- `4294967295` stays a literal in `parseUid` (its TSDoc says it is 2^32 - 1, the largest UID IMAP has); naming it is
+  `AGENTS.md`'s step 5, a refactor.
+
+**Types, checked against the callers:** a throwaway probe (`.run/tmp/b32/probe.ts`, not committed) uses each export
+as its callers do today, with the types they hold: organise's destructure-and-narrow of parseUidTarget; `parseUid` on
+`args.uid`, `target.uid` (unknown) and `exact[0]` (`string | undefined`); `parseFolder` with `"INBOX"` and with
+`undefined`; parseWindow on an `AccountConfig`; `oneLine` on imapflow's `MessageAddressObject` name and on textArg's
+result; `textArg(…) ?? ""`; `optionalBool(…) !== false`; searchText into a `Record<string, string>`; config.js's range
+check with `MIN_CHARS`/`MAX_CHARS_CEILING`. `tsc` passes, and eleven `@ts-expect-error` lines prove the types refuse
+what the code can't take or doesn't give: `uid` used before `uids` is ruled out, a UID read as a string,
+`parseUidTarget("1,2")`, a numeric fallback folder, parseWindow without `maxBodyChars`, parseDate and parseWholeNumber
+missing an argument, optionalBool's, textArg's and searchText's results used as if always set, and
+`optionalString(…).length` unnarrowed. (A copy with one `@ts-expect-error` removed fails `tsc`, so the probe is
+checked.)
+
+**No library type needed narrowing, no `any`, no `no-explicit-any` warning.**
+
+**Found and left as it is (not reachable today):** `parseUidTarget({ uids: [, 1] })` returns `{ uids: [undefined,
+1] }`: `Array.prototype.map` skips a hole, so a sparse array's missing entry never passes parseUid. Tool arguments
+arrive as JSON, and `JSON.parse` never makes a sparse array (`[null, 1]` is refused: `uids[0] must be a single
+positive integer UID (got null)`), so no client can send one. Left for its own item if the owner wants the guard (D50:
+no fix in a conversion). Also as today: `parseUid(10n)` throws a `TypeError` (`JSON.stringify` can't write a BigInt)
+and `parseLimit(Symbol())` a `TypeError` (`Number()` refuses a Symbol); JSON has neither.
+
+**No behaviour change:** the exported names, from a `.run/tmp/b32` script importing `git show
+b31-convert-errors:src/lib/validation.js` (its `./errors.ts` import pointed at `src/lib/errors.ts`) and
+`validation.ts` through Node's type stripping, are the 18 above before and after, each function with the same `name`
+and `length`. The same script compares **2,798 results, all identical** (the value returned, or the error's class,
+whether it is an `InputError`, and its message): every parser on 91 hostile values (ranges `1:*`, `1,2`, `1:5`; `*`;
+negatives; `-0`; `NaN`; `±Infinity`; 2^32 - 1 and 2^32; 2^53; `1e21`; 20-digit and fullwidth-digit strings; white
+space and line breaks; booleans; arrays; `{}`; objects with `toString`, `valueOf` or `toJSON`; a BigInt; a Symbol; a
+function; boxed numbers and strings; dates valid, impossible and malformed; folder names with CR, LF or NUL; search
+text at and past 1,000 characters and code points), each as a value and inside an args object (`uid`, `uids`, `[v]`,
+`[1, v, 1]`, `uid` with `uids`; `max_chars`, `offset`, `html_offset`; `to`, `subject`), and 23 argument objects
+(absent, inherited and null keys; both or neither of uid and uids; 200 and 201 UIDs; duplicates; a sparse array; an
+array-like; `hasOwnProperty` shadowed; an own `__proto__`). A copy with one message and the UID bound changed shows 100
+differences, so the script sees a change. The built `dist/lib/validation.js` gives the same 2,798 results.
+
+## Review
+
+(Filled in by the review stage.)

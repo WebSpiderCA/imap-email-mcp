@@ -367,7 +367,7 @@ export type ToolDefinition = Tool & { name: ToolName; description: string };
 
 /**
  * A call's arguments, as server.js passes them to a handler: the client's object without `account`. Untrusted:
- * every handler checks each value it reads (validation.js).
+ * every handler checks each value it reads (validation.ts).
  */
 export type ToolArgs = Record<string, unknown>;
 

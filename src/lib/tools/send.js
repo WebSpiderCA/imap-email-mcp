@@ -31,7 +31,7 @@ import {
 	splitHeaders,
 } from "../send.js";
 import { sendMessage } from "../smtpClient.js";
-import { optionalString, parseUid } from "../validation.js";
+import { optionalString, parseUid } from "../validation.ts";
 import {
 	attachmentsProp,
 	composeProps,

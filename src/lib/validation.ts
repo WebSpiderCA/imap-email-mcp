@@ -5,16 +5,45 @@
  * @license MIT
  */
 
+import type { AccountConfig, ToolArgs } from "../types/index.ts";
 import { InputError } from "./errors.ts";
 
+/**
+ * parseUidTarget's result: exactly one of `uid` (one message) and `uids` (a list), the other never set, so a caller
+ * can destructure both and tell them apart by which is set (tools/organise.js).
+ */
+type UidTarget = { uid: number; uids?: undefined } | { uid?: undefined; uids: number[] };
+
+/** parseWindow's result: the window of the body get_email and get_draft read. */
+type BodyWindow = { maxChars: number; offset: number; htmlOffset: number };
+
+/** `Number.isInteger` as a type guard, so a value that passes reads as a number: the same call, the same result. */
+const isInteger = (value: unknown): value is number => Number.isInteger(value);
+
+/** `Number.isSafeInteger` as a type guard, so a value that passes reads as a number: the same call, the same result. */
+const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
+
+// The listings' limit (list_emails, search_emails, list_drafts): parseLimit's cap and default, which the tool
+// definitions (tools/common.js) state.
+
+/** The most messages one listing returns: a larger limit is cut to it. */
 export const MAX_LIMIT = 100;
 
+/** The listings' limit when none is given. */
 export const DEFAULT_LIMIT = 20;
 
-/** A UID must be one positive integer. Rejects ranges and wildcards such as "1:*" or "1,2". */
-export function parseUid(value, field = "uid") {
+/**
+ * A UID must be one positive integer: a number, or a string of digits (surrounding white space ignored). Rejects
+ * ranges and wildcards such as "1:*" or "1,2", so only a single validated UID reaches STORE, MOVE, COPY or EXPUNGE.
+ *
+ * @param value The argument as the client gave it (untrusted: any type).
+ * @param field The argument's name, as the error names it.
+ * @return The UID, an integer from 1 to 4294967295 (2^32 - 1, the largest UID IMAP has). Throws InputError for
+ *   anything else, quoting the value as `JSON.stringify` writes it.
+ */
+export function parseUid(value: unknown, field: string = "uid"): number {
 	const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
-	if (!Number.isInteger(n) || n < 1 || n > 4294967295) {
+	if (!isInteger(n) || n < 1 || n > 4294967295) {
 		throw new InputError(`${field} must be a single positive integer UID (got ${JSON.stringify(value)})`);
 	}
 	return n;
@@ -27,10 +56,14 @@ export const MAX_BULK = 200;
  * mark_email's, move_email's and delete_email's target: exactly one of uid (returned as { uid }) and uids (returned
  * as { uids }). uids is a list of 1 to MAX_BULK entries, counted as given; each entry passes parseUid on its own (the
  * error names its position), and duplicates are dropped, keeping the order of first appearance. A uid or uids of null
- * counts as not given.
+ * counts as not given. Every UID is checked before anything reaches the server.
+ *
+ * @param args The call's arguments (untrusted); `uid` and `uids` are read.
+ * @return `{ uid }` or `{ uids }`, the other not set. Throws InputError when both or neither are given, when uids
+ *   isn't a list or has fewer than 1 or more than MAX_BULK entries, or when a UID fails parseUid.
  */
-export function parseUidTarget(args) {
-	const given = (key) => args[key] !== undefined && args[key] !== null;
+export function parseUidTarget(args: ToolArgs): UidTarget {
+	const given = (key: string): boolean => args[key] !== undefined && args[key] !== null;
 	if (given("uid") && given("uids")) throw new InputError("Give uid or uids, not both");
 	if (given("uid")) return { uid: parseUid(args.uid) };
 	if (!given("uids")) throw new InputError("Give uid (one message) or uids (a list of up to " + MAX_BULK + ")");
@@ -38,10 +71,19 @@ export function parseUidTarget(args) {
 	if (args.uids.length < 1 || args.uids.length > MAX_BULK) {
 		throw new InputError(`uids must have 1 to ${MAX_BULK} entries (got ${args.uids.length})`);
 	}
-	return { uids: [...new Set(args.uids.map((v, i) => parseUid(v, `uids[${i}]`)))] };
+	return { uids: [...new Set(args.uids.map((v: unknown, i: number) => parseUid(v, `uids[${i}]`)))] };
 }
 
-export function parseFolder(value, fallback, field = "folder") {
+/**
+ * A folder name: any text without a line break or NUL; absent, null or "" gives the fallback.
+ *
+ * @param value The argument as the client gave it (untrusted: any type).
+ * @param fallback The folder when none is given ("INBOX" for most tools); undefined makes the folder required.
+ * @param field The argument's name, as the error names it.
+ * @return The folder name as given, or the fallback. Throws InputError when it is required and not given, or when it
+ *   isn't text or holds a CR, LF or NUL.
+ */
+export function parseFolder(value: unknown, fallback?: string, field: string = "folder"): string {
 	if (value === undefined || value === null || value === "") {
 		if (fallback === undefined) throw new InputError(`${field} is required`);
 		return fallback;
@@ -52,30 +94,66 @@ export function parseFolder(value, fallback, field = "folder") {
 	return value;
 }
 
-export function parseLimit(value) {
+/**
+ * A listing's limit: any value `Number()` reads as a finite number of at least 1, rounded down and capped at
+ * MAX_LIMIT, so a listing never fetches more than that.
+ *
+ * @param value The argument as the client gave it (untrusted: any type).
+ * @return DEFAULT_LIMIT when absent or null; otherwise a whole number from 1 to MAX_LIMIT. Throws InputError when it
+ *   isn't a finite number of at least 1.
+ */
+export function parseLimit(value: unknown): number {
 	if (value === undefined || value === null) return DEFAULT_LIMIT;
 	const n = Number(value);
 	if (!Number.isFinite(n) || n < 1) throw new InputError("limit must be a positive number");
 	return Math.min(Math.floor(n), MAX_LIMIT);
 }
 
+// max_chars' range (get_email, get_draft), which config.js checks MAX_BODY_CHARS against and the tool definitions
+// (tools/common.js) state; and the largest offset.
+
+/** The fewest characters max_chars takes. */
 export const MIN_CHARS = 100;
 
+/** The most characters max_chars takes. */
 export const MAX_CHARS_CEILING = 100000;
 
+/** The largest offset and html_offset: a billion characters. */
 const MAX_OFFSET = 1000000000;
 
-export function parseWholeNumber(value, field, min, max = Number.MAX_SAFE_INTEGER) {
+/**
+ * A whole number in a range: a safe integer, or a string of digits (surrounding white space ignored).
+ *
+ * @param value The argument as the client gave it (untrusted: any type).
+ * @param field The argument's name, as the error names it.
+ * @param min The smallest value allowed.
+ * @param max The largest value allowed; Number.MAX_SAFE_INTEGER when not given.
+ * @return The number. Throws InputError when it isn't a safe integer from min to max.
+ */
+export function parseWholeNumber(
+	value: unknown,
+	field: string,
+	min: number,
+	max: number = Number.MAX_SAFE_INTEGER,
+): number {
 	const n = typeof value === "string" && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
-	if (!Number.isSafeInteger(n) || n < min || n > max) {
+	if (!isSafeInteger(n) || n < min || n > max) {
 		throw new InputError(`${field} must be a whole number from ${min} to ${max}`);
 	}
 	return n;
 }
 
-/** max_chars, offset and html_offset for get_email/get_draft: validated; max_chars from 100 to 100,000. */
-export function parseWindow(config, args) {
-	const given = (key) => args[key] !== undefined && args[key] !== null;
+/**
+ * max_chars, offset and html_offset for get_email/get_draft: validated; max_chars from 100 to 100,000. Each counts as
+ * not given when absent or null.
+ *
+ * @param config The account's config; only `maxBodyChars` (MAX_BODY_CHARS, max_chars' default) is read.
+ * @param args The call's arguments (untrusted); `max_chars`, `offset` and `html_offset` are read.
+ * @return max_chars (MIN_CHARS to MAX_CHARS_CEILING; config.maxBodyChars when not given), offset and html_offset (0
+ *   to MAX_OFFSET; 0 when not given). Throws InputError (parseWholeNumber) for a value out of its range.
+ */
+export function parseWindow(config: Pick<AccountConfig, "maxBodyChars">, args: ToolArgs): BodyWindow {
+	const given = (key: string): boolean => args[key] !== undefined && args[key] !== null;
 	const maxChars = given("max_chars")
 		? parseWholeNumber(args.max_chars, "max_chars", MIN_CHARS, MAX_CHARS_CEILING)
 		: config.maxBodyChars;
@@ -84,16 +162,34 @@ export function parseWindow(config, args) {
 	return { maxChars, offset, htmlOffset };
 }
 
-export function parseDate(value, field) {
+/**
+ * A calendar date in YYYY-MM-DD form (surrounding white space ignored), as midnight UTC; a day the month doesn't have
+ * (2024-02-30) is refused.
+ *
+ * @param value The argument as the client gave it (untrusted: any type, read as `String()` writes it).
+ * @param field The argument's name, as the error names it.
+ * @return The date at 00:00 UTC, or undefined when absent, null or "". Throws InputError for anything else.
+ */
+export function parseDate(value: unknown, field: string): Date | undefined {
 	if (value === undefined || value === null || value === "") return undefined;
 	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value).trim());
-	const d = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-	if (!d || d.getUTCMonth() !== +m[2] - 1) throw new InputError(`${field} must be a date in YYYY-MM-DD format`);
+	// Number() is the conversion unary + makes (ToNumber), and takes a group the type checker can't prove was captured
+	// (all three always are when the pattern matches).
+	const d = m && new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+	// `!m` only tells the type checker what `!d` already means (d is null exactly when m is): no result changes.
+	if (!m || !d || d.getUTCMonth() !== Number(m[2]) - 1) {
+		throw new InputError(`${field} must be a date in YYYY-MM-DD format`);
+	}
 	return d;
 }
 
-/** Header-bound strings: collapse any line break so nothing can start a new header. */
-export function oneLine(value) {
+/**
+ * Header-bound strings: collapse any line break so nothing can start a new header.
+ *
+ * @param value The text (any value, as `String()` writes it).
+ * @return The text with each run of CR and LF as one space; undefined when absent or null.
+ */
+export function oneLine(value: unknown): string | undefined {
 	if (value === undefined || value === null) return undefined;
 	return String(value).replace(/[\r\n]+/g, " ");
 }
@@ -101,24 +197,40 @@ export function oneLine(value) {
 /**
  * A presence probe, despite the name: the argument as given (any type), or undefined when absent or null. Callers
  * check the type themselves (textArg, optionalBool, searchText, the attachments list).
+ *
+ * @param args The call's arguments (untrusted); only an own property counts.
+ * @param key The argument's name.
+ * @return The value as given (unchecked), or undefined when it isn't an own property or is null.
  */
-export function optionalString(args, key) {
+export function optionalString(args: ToolArgs, key: string): unknown {
 	return Object.prototype.hasOwnProperty.call(args, key) && args[key] !== null ? args[key] : undefined;
 }
 
 /**
  * A text argument, or undefined when absent. Anything but a string is refused: nodemailer treats an object such as
  * { path: "..." } or { href: "..." } as "read this file or URL", so a non-string must never reach a message.
+ *
+ * @param args The call's arguments (untrusted).
+ * @param key The argument's name, as the error names it.
+ * @return The text as given, or undefined when absent or null. Throws InputError for any other type, naming its kind
+ *   (an array, an object, a number, ...).
  */
-export function textArg(args, key) {
+export function textArg(args: ToolArgs, key: string): string | undefined {
 	const v = optionalString(args, key);
 	if (v === undefined || typeof v === "string") return v;
 	const kind = Array.isArray(v) ? "an array" : typeof v === "object" ? "an object" : `a ${typeof v}`;
 	throw new InputError(`${key} must be text, not ${kind}: give it as plain text (a string)`);
 }
 
-/** An optional boolean argument: true, false, or undefined when not given; anything else is an error. */
-export function optionalBool(args, key) {
+/**
+ * An optional boolean argument: true, false, or undefined when not given; anything else is an error.
+ *
+ * @param args The call's arguments (untrusted).
+ * @param key The argument's name, as the error names it.
+ * @return true or false as given, or undefined when absent or null. Throws InputError for any other value (the
+ *   strings "true" and "false" included).
+ */
+export function optionalBool(args: ToolArgs, key: string): boolean | undefined {
 	const v = optionalString(args, key);
 	if (v !== undefined && typeof v !== "boolean") throw new InputError(`${key} must be true or false`);
 	return v;
@@ -131,8 +243,13 @@ export const MAX_SEARCH_TEXT = 1000;
  * A search_emails text criterion: one line of text, at most MAX_SEARCH_TEXT characters (Unicode code points, as the
  * schema's maxLength counts them); blank means not given. imapflow sends it as an IMAP string, never spliced into the
  * command.
+ *
+ * @param args The call's arguments (untrusted).
+ * @param key The criterion's name (subject, from, to, body, text), as the error names it.
+ * @return The text as given (not trimmed), or undefined when absent, null or only white space. Throws InputError
+ *   when it isn't text (textArg), holds a CR, LF or NUL, or has more than MAX_SEARCH_TEXT code points.
  */
-export function searchText(args, key) {
+export function searchText(args: ToolArgs, key: string): string | undefined {
 	const v = textArg(args, key);
 	if (v === undefined) return undefined;
 	if (/[\r\n\0]/.test(v)) throw new InputError(`${key} must be one line of text`);

@@ -16,7 +16,7 @@ import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.js";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.js";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.js";
 import { readSignature } from "./signatureFile.js";
-import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from "./validation.js";
+import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from "./validation.ts";
 
 /**
  * A message's raw size checked against MAX_SEND_BYTES when it carries files from outbox/ (base64 makes them about a
