@@ -7,6 +7,43 @@
  * @license MIT
  */
 
+/** What a rule cuts, as trimText counts it: the keys of its `cut`, and of trimFields' `trimmed`. */
+type CutKind = "quoted" | "header_block" | "signature" | "footer";
+
+/** The characters each rule cut (UTF-16 code units, as get_email's windows count). */
+type TrimCut = Record<CutKind, number>;
+
+/** Why a text came back whole (trimText's `trim_skipped`, as get_email and get_thread give it back). */
+type TrimSkipReason = "a forwarded message" | "too long to trim" | "nothing would be left";
+
+/**
+ * trimText's result: the text trimmed (no `trim_skipped`), or the text whole, nothing counted, with the reason it was
+ * not trimmed.
+ */
+type TrimResult =
+	| { text: string; cut: TrimCut; kept_inline_quotes: boolean; trim_skipped?: never }
+	| { text: string; cut: Record<CutKind, 0>; kept_inline_quotes: false; trim_skipped: TrimSkipReason };
+
+/** What trimText reads of its options: the message's subject, any value (read with `String()`). */
+type TrimOptions = { subject?: unknown };
+
+/**
+ * trimFields' result, as get_email and get_thread's include_text give it: the non-zero counts, the whole text's
+ * length, and `kept_inline_quotes` and `trim_skipped` only when they say something.
+ */
+type TrimFields = {
+	trimmed: Partial<TrimCut>;
+	text_untrimmed_chars: number;
+	kept_inline_quotes?: true;
+	trim_skipped?: TrimSkipReason;
+};
+
+/** One line of the text: `raw` with its line ending (so the rows join back to the text), `line` without. */
+type Row = { raw: string; line: string };
+
+/** Rule 2's trailing quote, in rows (0-based): `start`, the first row cut, to `end`, the first row after the cut. */
+type QuoteSpan = [start: number, end: number];
+
 /** The most lines after a sign-off that a signature may hold (rule 3), and the most characters of each. */
 const MAX_SIGN_OFF_LINES = 4;
 
@@ -80,15 +117,29 @@ const FOOTERS = [
 	/^[ \t]*Sent from Proton Mail(?:[ \t].*)?$/i,
 ];
 
-const blank = (line) => !/\S/.test(line);
+/** Whether `line` is blank: nothing but white space, or nothing. */
+const blank = (line: string): boolean => !/\S/.test(line);
 
-const quoted = (line) => QUOTED.test(line);
+/** Whether `line` is quoted: a `>` after any leading spaces and tabs. */
+const quoted = (line: string): boolean => QUOTED.test(line);
 
-const footer = (line) => line.length <= MAX_FOOTER_LINE_CHARS && FOOTERS.some((re) => re.test(line));
+/** Whether `line` is a footer: one of FOOTERS, at most 80 characters (measured before any pattern runs). */
+const footer = (line: string): boolean => line.length <= MAX_FOOTER_LINE_CHARS && FOOTERS.some((re) => re.test(line));
 
-/** The text as rows, each `{ raw, line }`: `raw` with its line ending (so the rows join back to the text), `line` without. */
-function rowsOf(text) {
-	const rows = [];
+/**
+ * Row `i`'s line. Defensive: every caller's loop keeps `i` within `0 <= i < rows.length`, so the row is there; one
+ * past the end would throw TypeError reading `line`, as the JavaScript's `rows[i].line` did.
+ */
+const lineAt = (rows: readonly Row[], i: number): string => (rows[i] as Row).line;
+
+/**
+ * Split a text into rows, one per line.
+ * @param text The text, with LF or CR LF line endings (a lone CR ends no line).
+ * @return The rows in order, each `{ raw, line }`: `raw` with its line ending (so the rows join back to the text),
+ *   `line` without; none for an empty text.
+ */
+function rowsOf(text: string): Row[] {
+	const rows: Row[] = [];
 	for (let i = 0; i < text.length;) {
 		const nl = text.indexOf("\n", i);
 		const end = nl === -1 ? text.length : nl + 1;
@@ -99,36 +150,46 @@ function rowsOf(text) {
 	return rows;
 }
 
-const charsOf = (rows) => rows.reduce((n, r) => n + r.raw.length, 0);
+/** The characters (UTF-16 code units) the rows hold, line endings included. */
+const charsOf = (rows: readonly Row[]): number => rows.reduce((n, r) => n + r.raw.length, 0);
 
 /**
- * Rule 1: where the first header block starts, above `limit` (the first forward marker, whose own From:/Date:/Subject:
- * lines are the forwarded message's): a -----Original Message----- line, or a From: line with a Sent: (or Date:) and a
- * Subject: line in its next 5 lines, from the line of underscores above it when there is one. -1 for none.
+ * Find rule 1's header block: where the first one starts, above `limit` (the first forward marker, whose own
+ * From:/Date:/Subject: lines are the forwarded message's): a -----Original Message----- line, or a From: line with a
+ * Sent: (or Date:) and a Subject: line in its next 5 lines (HEADER_BLOCK_LINES), from the line of underscores above it
+ * when there is one. Bounded: each row is read once, with at most 5 after it.
+ * @param rows The text's rows.
+ * @param limit The first row not searched (0-based; at most rows.length).
+ * @return The block's first row (0-based), or -1 for none.
  */
-function headerBlockStart(rows, limit) {
+function headerBlockStart(rows: readonly Row[], limit: number): number {
 	for (let i = 0; i < limit; i++) {
-		const { line } = rows[i];
+		const line = lineAt(rows, i);
 		if (ORIGINAL_MESSAGE.test(line)) return i;
 		if (!HEADER_FROM.test(line)) continue;
 		const next = rows.slice(i + 1, i + 1 + HEADER_BLOCK_LINES).map((r) => r.line);
 		if (!next.some((l) => HEADER_SENT.test(l)) || !next.some((l) => HEADER_SUBJECT.test(l))) continue;
 		let j = i - 1;
-		while (j >= 0 && blank(rows[j].line)) j--;
-		return j >= 0 && UNDERSCORES.test(rows[j].line) ? j : i;
+		while (j >= 0 && blank(lineAt(rows, j))) j--;
+		return j >= 0 && UNDERSCORES.test(lineAt(rows, j)) ? j : i;
 	}
 	return -1;
 }
 
 /**
- * Rule 3's sign-off, above row `k`: the first line of a sign-off (Thanks, Regards, …) followed, up to `k`, by at most 4
- * lines that aren't blank, each of at most 40 characters, none of them quoted. -1 for none.
+ * Find rule 3's sign-off above row `k`: the first line of a sign-off (Thanks, Regards, …) followed, up to `k`, by at
+ * most 4 lines (MAX_SIGN_OFF_LINES) that aren't blank, each of at most 40 characters (MAX_SIGN_OFF_LINE_CHARS), none of
+ * them quoted. Bounded: the search ends after 5 lines that aren't blank, and each line is measured before SIGN_OFF
+ * reads it (RS1).
+ * @param rows The text's rows.
+ * @param k The first row below the search (0-based; at most rows.length).
+ * @return The sign-off's row (0-based), or -1 for none.
  */
-function signOffStart(rows, k) {
+function signOffStart(rows: readonly Row[], k: number): number {
 	let found = -1;
 	let after = 0;
 	for (let i = k - 1; i >= 0 && after <= MAX_SIGN_OFF_LINES; i--) {
-		const { line } = rows[i];
+		const line = lineAt(rows, i);
 		if (blank(line)) continue;
 		if (quoted(line)) break;
 		// Measured first: a sign-off is short, so a longer line ends the search before any pattern reads it (RS1).
@@ -139,23 +200,31 @@ function signOffStart(rows, k) {
 	return found;
 }
 
-/** The last signature delimiter line above row `k` with no quoted line between, or -1. */
-function delimiterAbove(rows, k) {
+/**
+ * Find the last signature delimiter line ("-- " or "--", alone on its line) above row `k` with no quoted line between.
+ * @param rows The text's rows.
+ * @param k The first row below the search (0-based; at most rows.length).
+ * @return The delimiter's row (0-based), or -1 for none (or when a quoted line comes first).
+ */
+function delimiterAbove(rows: readonly Row[], k: number): number {
 	for (let i = k - 1; i >= 0; i--) {
-		if (SIGNATURE_DELIMITERS.has(rows[i].line)) return i;
-		if (quoted(rows[i].line)) return -1;
+		if (SIGNATURE_DELIMITERS.has(lineAt(rows, i))) return i;
+		if (quoted(lineAt(rows, i))) return -1;
 	}
 	return -1;
 }
 
 /**
- * Rule 2: the trailing quote, as `[start, end)`: the last run of quoted lines (blank lines inside it included) that
- * reaches the end, past blank lines, footers and a signature below it, with the attribution above it ("On … wrote:",
- * over 1 or 2 lines, or "<name> <<address>> wrote:"). null for none.
+ * Find rule 2's trailing quote: the last run of quoted lines (blank lines inside it included) that reaches the end,
+ * past blank lines, footers and a signature below it, with the attribution above it ("On … wrote:", over 1 or 2 lines,
+ * or "<name> <<address>> wrote:"). Bounded: at most 4 signatures (MAX_TAIL_PASSES) are looked past, and an attribution
+ * line over 400 characters (MAX_MARKER_LINE_CHARS) is measured out before a pattern reads it.
+ * @param rows The text's rows.
+ * @return The quote as `[start, end)` rows (0-based), its attribution included; null for none.
  */
-function trailingQuote(rows) {
-	const pastBlanksAndFooters = (k) => {
-		while (k > 0 && (blank(rows[k - 1].line) || footer(rows[k - 1].line))) k--;
+function trailingQuote(rows: readonly Row[]): QuoteSpan | null {
+	const pastBlanksAndFooters = (k: number): number => {
+		while (k > 0 && (blank(lineAt(rows, k - 1)) || footer(lineAt(rows, k - 1)))) k--;
 		return k;
 	};
 	let k = pastBlanksAndFooters(rows.length);
@@ -168,32 +237,31 @@ function trailingQuote(rows) {
 	}
 	const end = k;
 	let start = end;
-	while (start > 0 && (quoted(rows[start - 1].line) || blank(rows[start - 1].line))) start--;
-	while (start < end && blank(rows[start].line)) start++;
+	while (start > 0 && (quoted(lineAt(rows, start - 1)) || blank(lineAt(rows, start - 1)))) start--;
+	while (start < end && blank(lineAt(rows, start))) start++;
 	if (start === end) return null;
 	let j = start - 1;
-	while (j >= 0 && blank(rows[j].line)) j--;
-	const line = j >= 0 ? rows[j].line : "";
+	while (j >= 0 && blank(lineAt(rows, j))) j--;
+	const line = j >= 0 ? lineAt(rows, j) : "";
 	if (j >= 0 && line.length <= MAX_MARKER_LINE_CHARS && WROTE.test(line)) {
 		if (ON_LINE.test(line) || ADDRESS_WROTE.test(line)) start = j;
 		else if (
 			j > 0 &&
-			rows[j - 1].line.length <= MAX_MARKER_LINE_CHARS &&
-			ON_LINE.test(rows[j - 1].line) &&
-			!WROTE.test(rows[j - 1].line)
+			lineAt(rows, j - 1).length <= MAX_MARKER_LINE_CHARS &&
+			ON_LINE.test(lineAt(rows, j - 1)) &&
+			!WROTE.test(lineAt(rows, j - 1))
 		) {
 			// A wrapped attribution carries its date or address ("On Mon, Dec 14, 2026 at 9:02 AM Alice <" / "alice@…> wrote:");
 			// two lines of the sender's own ("On the plans:" / "Here is what Alice wrote:") don't.
-			if (/[\d@]/.test(rows[j - 1].line + line)) start = j - 1;
+			if (/[\d@]/.test(lineAt(rows, j - 1) + line)) start = j - 1;
 		}
 	}
 	return [start, end];
 }
 
 /**
- * `text` (a message's plain text) trimmed: `{ text, cut: { quoted, header_block, signature, footer },
- * kept_inline_quotes }`, the counts in characters (UTF-16 code units, as get_email's windows count). The rules, in
- * order:
+ * Trim a message's plain text, with what was cut counted in characters (UTF-16 code units, as get_email's windows
+ * count). The rules, in order:
  * 1. a header block (headerBlockStart) cuts from it to the end (header_block);
  * 2. the trailing quote and its attribution (trailingQuote) are cut (quoted); quoted lines with the sender's own text
  *    below them stay, and kept_inline_quotes says so;
@@ -203,12 +271,19 @@ function trailingQuote(rows) {
  * Text from a forward marker on is never cut, except by rule 1 above it (a reply quoting a forward), and a message whose
  * `subject` says it is a forward (Fwd:, Fw:) is not trimmed (trim_skipped), nor is a text over MAX_TRIM_CHARS ("too long
  * to trim"). Trailing blank lines go after a cut, uncounted. When nothing but blanks would be left, the text comes back
- * whole with trim_skipped: "nothing would be left".
+ * whole with trim_skipped: "nothing would be left". The text is the sender's, untrusted: the rules only cut from it,
+ * every loop is bounded by its rows, and no pattern is quadratic (RS1).
+ * @param text The message's plain text; a value that isn't a string is read as "".
+ * @param options The message's `subject`, which tells a forward: any value, read with `String()`; none when not given.
+ * @return `{ text, cut: { quoted, header_block, signature, footer }, kept_inline_quotes }`, the text trimmed; or, when
+ *   it was not trimmed, the text whole (`""` for a value that isn't a string), every count 0, `kept_inline_quotes`
+ *   false and `trim_skipped` the reason. Throws TypeError when `options` is null, or when `String()` can't convert the
+ *   subject (an object with no prototype, say); a subject whose own `toString` throws throws its error.
  */
-export function trimText(text, { subject } = {}) {
+export function trimText(text: unknown, { subject }: TrimOptions = {}): TrimResult {
 	const source = typeof text === "string" ? text : "";
-	const cut = { quoted: 0, header_block: 0, signature: 0, footer: 0 };
-	const whole = (reason) => ({
+	const cut: TrimCut = { quoted: 0, header_block: 0, signature: 0, footer: 0 };
+	const whole = (reason: TrimSkipReason): TrimResult => ({
 		text: source,
 		cut: { quoted: 0, header_block: 0, signature: 0, footer: 0 },
 		kept_inline_quotes: false,
@@ -217,11 +292,11 @@ export function trimText(text, { subject } = {}) {
 	if (FORWARD_SUBJECT.test(String(subject ?? ""))) return whole("a forwarded message");
 	if (source.length > MAX_TRIM_CHARS) return whole("too long to trim");
 	let rows = rowsOf(source);
-	const forwardAt = (list) => {
+	const forwardAt = (list: readonly Row[]): number => {
 		const i = list.findIndex((r) => FORWARD_MARKER.test(r.line));
 		return i === -1 ? list.length : i;
 	};
-	const remove = (key, start, end = rows.length) => {
+	const remove = (key: CutKind, start: number, end: number = rows.length): void => {
 		cut[key] += charsOf(rows.slice(start, end));
 		rows = [...rows.slice(0, start), ...rows.slice(end)];
 	};
@@ -241,7 +316,7 @@ export function trimText(text, { subject } = {}) {
 		if (delimiter !== -1) {
 			let stop = rows.length;
 			for (let i = delimiter + 1; i < rows.length; i++) {
-				if (UNDERSCORES.test(rows[i].line)) {
+				if (UNDERSCORES.test(lineAt(rows, i))) {
 					stop = i;
 					break;
 				}
@@ -252,10 +327,10 @@ export function trimText(text, { subject } = {}) {
 		if (signOff !== -1) remove("signature", signOff);
 
 		// 4. Footers, each the last line that isn't blank once the ones below it are gone.
-		const footers = new Set();
+		const footers = new Set<number>();
 		for (let k = rows.length; k > 0; k--) {
-			if (blank(rows[k - 1].line)) continue;
-			if (!footer(rows[k - 1].line)) break;
+			if (blank(lineAt(rows, k - 1))) continue;
+			if (!footer(lineAt(rows, k - 1))) break;
 			footers.add(k - 1);
 		}
 		if (footers.size) {
@@ -268,17 +343,21 @@ export function trimText(text, { subject } = {}) {
 	if (!rows.some((r) => !blank(r.line))) return whole("nothing would be left");
 	if (Object.values(cut).some((n) => n > 0)) {
 		let k = rows.length;
-		while (k > 0 && blank(rows[k - 1].line)) k--;
+		while (k > 0 && blank(lineAt(rows, k - 1))) k--;
 		rows = rows.slice(0, k);
 	}
 	return { text: rows.map((r) => r.raw).join(""), cut, kept_inline_quotes: rows.some((r) => quoted(r.line)) };
 }
 
 /**
- * A trimmed text's result fields, as get_email and get_thread's include_text give them: `trimmed`, the non-zero counts;
- * `text_untrimmed_chars`, the whole text's length; `kept_inline_quotes` and `trim_skipped` only when they say something.
+ * Give a trimmed text's result fields, as get_email and get_thread's include_text give them.
+ * @param result trimText's result for the text.
+ * @param untrimmedChars The whole text's length, in characters (UTF-16 code units).
+ * @return `trimmed`, the non-zero counts (`{}` when nothing was cut); `text_untrimmed_chars`, the whole text's length;
+ *   `kept_inline_quotes` and `trim_skipped` only when they say something (true; a reason). Throws nothing for a
+ *   trimText result.
  */
-export function trimFields(result, untrimmedChars) {
+export function trimFields(result: TrimResult, untrimmedChars: number): TrimFields {
 	return {
 		trimmed: Object.fromEntries(Object.entries(result.cut).filter(([, n]) => n > 0)),
 		text_untrimmed_chars: untrimmedChars,

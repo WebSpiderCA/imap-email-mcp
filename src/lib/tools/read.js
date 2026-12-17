@@ -42,7 +42,7 @@ import {
 	parseWindow,
 	searchText,
 } from "../validation.ts";
-import { MAX_TRIM_CHARS } from "../trim.js";
+import { MAX_TRIM_CHARS } from "../trim.ts";
 import { folderProp, limitProp, LISTED, previewsProp, uidProp, UNTRUSTED, windowProps } from "./common.js";
 
 /** list_emails' description with IMAP_STATE_DIR set (B23). */
