@@ -130,7 +130,7 @@ type ImapSettings = {
 	socketTimeout: number;
 };
 
-/** The SMTP connection's settings (config.ts's loadOne), as smtpClient.js opens it. */
+/** The SMTP connection's settings (config.ts's loadOne), as smtpClient.ts opens it. */
 type SmtpSettings = {
 	/** SMTP_HOST, trimmed, else IMAP_HOST. */
 	host: string | undefined;
