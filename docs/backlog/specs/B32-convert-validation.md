@@ -125,6 +125,37 @@ text at and past 1,000 characters and code points), each as a value and inside a
 array-like; `hasOwnProperty` shadowed; an own `__proto__`). A copy with one message and the UID bound changed shows 100
 differences, so the script sees a change. The built `dist/lib/validation.js` gives the same 2,798 results.
 
+**D51: the build rewrites `.ts` paths in dist's declarations.** The PR's first CI run (55018fe) failed the `dist`
+job's check for `.ts` paths in `dist/`, which scans `.d.ts` too: `tsc` (6.0.3) rewrites relative `.ts` import paths in
+the `.js` it emits (`rewriteRelativeImportExtensions`) but not in `.d.ts`. Two declarations kept one:
+`dist/lib/validation.d.ts` (`import type { AccountConfig, ToolArgs } from "../types/index.ts"`: validation.ts is the
+first converted module to import the shared types) and `dist/lib/tools/common.d.ts` (`import { MAX_LIMIT } from
+"../validation.ts"`: tsc declares common.js's `limitProp` as a namespace with `export { MAX_LIMIT as maximum }` and
+copies common.js's own import path; annotating `MAX_LIMIT: number` doesn't change that). The base's declarations have
+none (`b31-convert-errors` built in `.run/tmp/b32/base`: 0 matches). The run's coordinator chose (D51, the owner may
+change it) a build step rather than a looser check or a `.js` convention for type imports: `build` is now `npm run
+lint && npm run clean && tsc && node scripts/fix-dts-imports.js`. The script (ESM, Node built-ins only) walks `dist/`
+(bounded: `MAX_ENTRIES` 5000, an error past it; symbolic links not followed) and in every `*.d.ts` rewrites a relative
+(`./`, `../`) path ending in `.ts`, not `.d.ts`, to `.js` after `from`, `import(` or a side-effect `import`; it prints
+one summary line on stderr (stdout stays clean: `npm pack --json` runs the build and its stdout is JSON) and exits 1
+on any error. It is `scripts/fix-dts-imports.js`, not `.mjs` as first proposed: the package is `"type": "module"`, so a
+`.js` file is ESM, and ESLint's rules apply only to `**/*.js` and `**/*.ts` (an `.mjs` file would be linted with no
+rules). `test/dtsimports.test.js` (3 tests, new) checks the rewrite (seven forms rewritten; `.d.ts`, bare, `.mts`,
+`.js` paths and a string that is no import left alone), the walk (nested `.d.ts` rewritten, a `.js` file and an
+unchanged `.d.ts` untouched, the summary on stderr and nothing on stdout), the entry limit and a missing directory's
+exit 1; without the script it fails (its import does not resolve). Results: the build prints `fix-dts-imports: 2 .ts
+paths rewritten in 2 of 31 .d.ts files`; CI's check passes on `dist/` (`validation.d.ts` imports
+`../types/index.js`, `tools/common.d.ts` `../validation.js`). A throwaway consumer (`.run/tmp/b32/consumer`,
+`module`/`moduleResolution` NodeNext, no `allowImportingTsExtensions`, `skipLibCheck` false) importing
+`dist/lib/validation.js` and `dist/types/index.js` type-checks clean, with two `@ts-expect-error` lines (parseWindow
+without `maxBodyChars`, which needs `AccountConfig` resolved; `MAX_LIMIT` as a string) used; one that also imports
+`dist/lib/tools/common.js` resolves `limitProp.maximum` to `number` and reports only the two `Cannot find name
+'description'` errors at `common.d.ts` lines 125 and 130, which the base's declarations have too (tsc's declaration
+for common.js's JSON-schema objects, not an import path). `npm pack --dry-run` lists 132 files: `dist/` (124), the
+three `scripts/` (the two password scripts and this one), `.env.example`, `CHANGELOG.md`, `LICENSE`, `README.md`,
+`package.json`; no `src/` or `test/`; no packed `.d.ts` holds a `.ts` path. A git install's `prepare` (`husky && npm
+run build`) has the repository's `scripts/`, so it runs the same build.
+
 ## Review
 
 (Filled in by the review stage.)
