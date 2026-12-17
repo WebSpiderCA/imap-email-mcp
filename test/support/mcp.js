@@ -72,7 +72,7 @@ export function showArg(v) {
 
 /**
  * A description quotes a flagged result as `<field> of "<key>"`, where the key is the value up to its parenthetical
- * advice, " (…)" (src/lib/tools/common.js's quotedKey). Pins that the tool's description quotes exactly one key for the field, and
+ * advice, " (…)" (src/lib/tools/common.ts's quotedKey). Pins that the tool's description quotes exactly one key for the field, and
  * that the key is the start of the value. Only for the 'flagged-deleted' entry of SOURCE_MESSAGES/OLD_DRAFT_MESSAGES:
  * the 'removed' and 'not-flagged' values are quoted by no description, and delete_email's permanent branch messages
  * are in no map.

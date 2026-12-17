@@ -8,7 +8,7 @@ import { InputError } from "../errors.ts";
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
 import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from "../move.ts";
 import { MAX_BULK, parseFolder, parseUidTarget } from "../validation.ts";
-import { flaggedHint, folderProp, partialHint, quotedKey, uidProp } from "./common.js";
+import { flaggedHint, folderProp, partialHint, quotedKey, uidProp } from "./common.ts";
 
 const SOURCE_FLAGGED = ["a source_message of", quotedKey(SOURCE_MESSAGES["flagged-deleted"]), "the original"];
 
