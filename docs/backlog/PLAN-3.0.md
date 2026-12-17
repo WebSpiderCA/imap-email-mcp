@@ -56,7 +56,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B33** | `messageIds` (40): PR #45 | **B48** | `search` (556) |
 | **B34** | `messageParts` (402): PR #46 | **B49** | `thread` (589) |
 | **B35** | `trim` (282): PR #47 | **B50** | `send` (191) |
-| **B36** | `compact` (101) | **B51** | `tools/common` (279) |
+| **B36** | `compact` (101): PR #48 | **B51** | `tools/common` (279) |
 | **B37** | `message` (106) | **B52** | `tools/organise` (274) |
 | **B38** | `signatureFile` (90) | **B53** | `tools/attachments` (146) |
 | **B39** | `accounts` (492) | **B54** | `tools/read` (544) |

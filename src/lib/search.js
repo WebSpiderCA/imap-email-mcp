@@ -9,7 +9,7 @@
 // (B12, CO5)
 import { EXPANDED_RANGE_LIMIT, isValidSequenceValue } from "imapflow/lib/tools.js";
 import { searchCompiler } from "imapflow/lib/search-compiler.js";
-import { compactList } from "./compact.js";
+import { compactList } from "./compact.ts";
 import { ownSearchAddresses } from "./compose.js";
 import { formatAddresses, hasFlag, isoDate } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.js";
