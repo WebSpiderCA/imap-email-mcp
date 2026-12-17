@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
-import { sentCopySkipped, SERVER_ID_NAME_CHARS } from "../src/lib/send.js";
+import { sentCopySkipped, SERVER_ID_NAME_CHARS } from "../src/lib/send.ts";
 import { toolDefinitions } from "../src/lib/server.js";
 import { call, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS, showArg } from "./support/mcp.js";
 import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.js";
