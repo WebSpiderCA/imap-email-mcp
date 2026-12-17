@@ -5,7 +5,7 @@
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { replyableId } from "../src/lib/messageIds.js";
+import { replyableId } from "../src/lib/messageIds.ts";
 import { call, connectMcp, envFor, sendEnv } from "./support/mcp.js";
 import { hoodiecrow, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse, startSmtp } from "./support/mocks.js";
 
