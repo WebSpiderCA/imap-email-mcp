@@ -7,7 +7,7 @@
 
 import { InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
-import { hasCap, searchUids } from "./imapClient.js";
+import { hasCap, searchUids } from "./imapClient.ts";
 
 /**
  * Remove one message by UID without touching any other message.

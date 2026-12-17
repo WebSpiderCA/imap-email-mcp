@@ -7,7 +7,7 @@
 import { markChecked, readState, serverId } from "../checkState.ts";
 import { accountName } from "../config.ts";
 import { InputError } from "../errors.ts";
-import { withImap } from "../imapClient.js";
+import { withImap } from "../imapClient.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
 import {
