@@ -104,4 +104,11 @@ empty, no password, a non-string user, quotes, spacing, regular-expression chara
 
 ## Review
 
-(Filled in by the review stage.)
+### B31 review (PR #43), step 1
+
+omp on 603b903, 2026-12-16 17:17:43 to 17:19:30, 11 turns, 32,377 input, 8,073 output and 387,200 cache-read tokens,
+$0.0067. **Verdict: APPROVED** (no findings: no defect, no nit). It compared the old `errors.js` with `errors.ts`
+function by function (only types, `Secret`/`ClientPrefix` and comments differ), checked the types against the callers
+and the class TSDoc against `git grep`, and found no importer left on `errors.js`. `tsc --noEmit`, `format:check` and
+`lint` pass in its worktree, and `test/newsince.test.js` passes (27 pass, 1 POSIX-only skip). Every command it ran was
+on the allowlist. No step 2 or fix check was needed.
