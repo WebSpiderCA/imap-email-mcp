@@ -21,7 +21,7 @@ import { ACCOUNT_SETTINGS, duplicateKey, othersMayWrite, SERVER_WIDE_SETTINGS } 
 import { outboxAttachments } from "../src/lib/attachments.js";
 import { loadConfig, prepareAttachments, validateConfig } from "../src/lib/config.js";
 import { resolvePasswords } from "../src/lib/credentials.js";
-import { readSignature } from "../src/lib/signatureFile.js";
+import { readSignature } from "../src/lib/signatureFile.ts";
 import { toolDefinitions } from "../src/lib/server.js";
 import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS } from "./support/mcp.js";
 import { accountImap, inspect, startImap, startSmtp } from "./support/mocks.js";
