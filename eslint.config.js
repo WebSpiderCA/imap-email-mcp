@@ -47,7 +47,7 @@ export default [
 	{
 		// These match control characters on purpose: the preview turns them into spaces, and the tests check that a
 		// saved file name and an error message hold none.
-		files: ["src/lib/messageParts.js", "test/attachments.test.js", "test/send.test.js"],
+		files: ["src/lib/messageParts.ts", "test/attachments.test.js", "test/send.test.js"],
 		rules: { "no-control-regex": "off" },
 	},
 	// Last, so it turns off every rule that Prettier's formatting would contradict.
