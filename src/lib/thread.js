@@ -6,7 +6,7 @@
  */
 
 import { simpleParser } from "mailparser";
-import { fromOwner, ownAddresses } from "./compose.js";
+import { fromOwner, ownAddresses } from "./compose.ts";
 import { InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
@@ -623,7 +623,7 @@ export async function newerInThread(client, config, folder, uid) {
 	const addresses = (list) => (list || []).filter((a) => a?.address).map((a) => String(a.address));
 	const fromAddresses = addresses(env.from);
 	const replyTo = addresses(env.replyTo);
-	// Where a reply to it would go (compose.js's rule: its Reply-To, else its From, less the owner's own addresses and
+	// Where a reply to it would go (compose.ts's rule: its Reply-To, else its From, less the owner's own addresses and
 	// repeats, as replyRecipients takes them; 2.3 review), and whether that Reply-To isn't its From (as sets).
 	const taken = new Set(own);
 	const to = (replyTo.length ? replyTo : fromAddresses).filter(

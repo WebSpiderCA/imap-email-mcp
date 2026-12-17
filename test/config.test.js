@@ -491,7 +491,7 @@ describe("configuration", () => {
 
 	it("your own addresses for replies: EMAIL_FROM's address, SMTP_USER and IMAP_USER, lower-case", async () => {
 		const { loadConfig: load } = await import("../src/lib/config.ts");
-		const { ownAddresses } = await import("../src/lib/compose.js");
+		const { ownAddresses } = await import("../src/lib/compose.ts");
 		const env = {
 			IMAP_HOST: "h",
 			IMAP_PASSWORD: "p",
@@ -504,7 +504,7 @@ describe("configuration", () => {
 
 	it("EMAIL_FROM with a second @ after the mailbox names no address (nodemailer 10.6.7, B18)", async () => {
 		const { loadConfig: load } = await import("../src/lib/config.ts");
-		const { ownAddresses } = await import("../src/lib/compose.js");
+		const { ownAddresses } = await import("../src/lib/compose.ts");
 		const env = { IMAP_HOST: "h", IMAP_PASSWORD: "p", IMAP_USER: "box@example.com" };
 		assert.deepEqual(
 			[...ownAddresses(load({ ...env, EMAIL_FROM: "me@evil.example\u00a0@example.com" }))],

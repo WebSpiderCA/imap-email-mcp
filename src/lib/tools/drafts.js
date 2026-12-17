@@ -17,7 +17,7 @@ import {
 	storedSignatureBlocks,
 	textHasSignature,
 	withSignature,
-} from "../compose.js";
+} from "../compose.ts";
 import { NO_CONTENT_ACCESS } from "../constants.ts";
 import { InputError } from "../errors.ts";
 import { displayAddresses } from "../format.ts";
