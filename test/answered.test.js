@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, validateConfig } from "../src/lib/config.js";
+import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { call, connectConfig, connectMcp, envFor, sendEnv } from "./support/mcp.js";
 import {
 	accountImap,

@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "../src/lib/config.js";
+import { loadConfig } from "../src/lib/config.ts";
 import { call, connectMcp, envFor, sendEnv } from "./support/mcp.js";
 import {
 	appendRaw,
@@ -932,7 +932,7 @@ describe("2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
 	});
 
 	it("a signature inside ATTACHMENT_DIR (received/, outbox/ or the folder itself) is refused (FS10)", async () => {
-		const { validateConfig } = await import("../src/lib/config.js");
+		const { validateConfig } = await import("../src/lib/config.ts");
 		const r = attachmentRoot();
 		try {
 			mkdirSync(join(r.dir, "received"));
@@ -1025,7 +1025,7 @@ describe("2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
 		{ skip: process.platform === "win32" && "POSIX FIFOs only", timeout: 20000 },
 		async () => {
 			const { execFileSync } = await import("node:child_process");
-			const { validateConfig } = await import("../src/lib/config.js");
+			const { validateConfig } = await import("../src/lib/config.ts");
 			const fifo = join(dir, "fifo");
 			execFileSync("mkfifo", [fifo]);
 			assert.deepEqual(validateConfig(loadConfig(envFor(port, { SIGNATURE_FILE: fifo }))), [

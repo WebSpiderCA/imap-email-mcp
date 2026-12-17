@@ -1,9 +1,9 @@
 /**
  * IMAP Email MCP Server: which accounts the environment configures (B21, D34, D41), read before anything else. One way
  * at a time: an accounts file (IMAP_ACCOUNTS_FILE), numbered variables (IMAP_<n>_NAME, IMAP_<n>_HOST, ...) or the
- * single-account variables, which make one account named `default` and are left to config.js as they always were.
+ * single-account variables, which make one account named `default` and are left to config.ts as they always were.
  * Each account found here comes back as its settings under their single-account names (an environment of its own),
- * so config.js reads every account with the same code, defaults and checks as the single account. Nothing here reads
+ * so config.ts reads every account with the same code, defaults and checks as the single account. Nothing here reads
  * a password: the file may not hold one, and stored credentials are read only after every account has been checked.
  *
  * @license MIT
@@ -77,7 +77,7 @@ type AccountWithDir = AttachmentAccount & { attachmentDir: string };
 
 /**
  * The per-account settings by their single-account names, and each one's type in an accounts file. A "password" is
- * allowed as a variable (IMAP_1_PASSWORD) but never in the file. Every setting config.js reads is here or in
+ * allowed as a variable (IMAP_1_PASSWORD) but never in the file. Every setting config.ts reads is here or in
  * SERVER_WIDE_SETTINGS (a test checks it). AccountSettingName (src/types/index.ts) is its keys and SettingType its
  * values, both derived from it, so a setting added here is in both.
  */
@@ -230,9 +230,9 @@ function serverWideHint(setting: string): string {
  * The accounts the environment configures. More than one way set is `conflict`, never an order of precedence (D41).
  * Nothing here reads a password from a stored credential.
  *
- * @param env The environment (config.js's loadConfig gives process.env, or a test's).
- * @param file IMAP_ACCOUNTS_FILE (config.js reads it from `env`); unset or blank when there is none.
- * @return `{ way: 'single' }` when only the single-account variables (or nothing) are set, which config.js reads as
+ * @param env The environment (config.ts's loadConfig gives process.env, or a test's).
+ * @param file IMAP_ACCOUNTS_FILE (config.ts reads it from `env`); unset or blank when there is none.
+ * @return `{ way: 'single' }` when only the single-account variables (or nothing) are set, which config.ts reads as
  *   today; otherwise `{ way, accounts, problems }`, each account `{ name, label, prefix, env }`: `env` its settings
  *   under their single-account names, `label` how a message names it, `prefix` its variables' prefix (numbered only).
  *   `conflict` has no accounts and one problem; `numbered` the accounts without a problem, and the problems; `file`
@@ -532,7 +532,7 @@ export const OWNER_ONLY_ADVICE =
 /**
  * IMAP_ACCOUNTS_FILE: an absolute path to UTF-8 JSON, `{ "accounts": { "<name>": { "<setting>": value } } }`, the
  * settings by their single-account names, each of its type (string, number, boolean), no passwords. Every account's
- * settings are checked and turned into the strings the variables would hold, so config.js applies the same defaults
+ * settings are checked and turned into the strings the variables would hold, so config.ts applies the same defaults
  * and checks. On Linux and macOS the file, and every folder above it, must be writable only by its owner, this user or
  * root (othersMayWrite): it decides which host each stored password is sent to. A problem stops here: the file is all
  * or nothing.
@@ -617,8 +617,8 @@ function readAccountsFile(path: string): FileResult {
 			} else if (kindOf(value) !== type) {
 				problem = `${key} must be a ${type} (got ${kindOf(value)})`;
 			} else if (type === "number" && !Number.isSafeInteger(value)) {
-				// JSON reads 1e21 as a number; as text ("1e+21") it would pass config.js's positive-whole-number check. Only a
-				// value too large is told the limit; a negative or fractional one (-1e21, -1.5) is told what config.js says.
+				// JSON reads 1e21 as a number; as text ("1e+21") it would pass config.ts's positive-whole-number check. Only a
+				// value too large is told the limit; a negative or fractional one (-1e21, -1.5) is told what config.ts says.
 				// The typeof is for the compiler: the value's kind is the setting's, a number.
 				const limit =
 					typeof value === "number" && value > Number.MAX_SAFE_INTEGER ? ` of at most ${Number.MAX_SAFE_INTEGER}` : "";
@@ -652,7 +652,7 @@ const SETTING_NAMES = new RegExp(
  * A problem with one account, as startup prints it: its label first, and in the numbered way each setting named by
  * that account's variable (IMAP_HOST -> IMAP_2_HOST). The single account's problems are unchanged.
  *
- * @param account The account's config (config.js's validateConfig and prepareAttachments, index.js's password step):
+ * @param account The account's config (config.ts's validateConfig and prepareAttachments, index.js's password step):
  *   its `label` and, in the numbered way, its `prefix`.
  * @param message The problem, naming settings by their single-account names.
  * @return The message as it is when the account has no label (the single account); else the label, ": ", and the

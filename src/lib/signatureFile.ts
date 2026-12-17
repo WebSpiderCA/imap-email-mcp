@@ -10,7 +10,7 @@ import { isAbsolute, sep as pathSep } from "node:path";
 import type { AccountConfig } from "../types/index.ts";
 
 /**
- * What readSignature reads of an account's config (AccountConfig, made by config.js): SIGNATURE_FILE as written, the
+ * What readSignature reads of an account's config (AccountConfig, made by config.ts): SIGNATURE_FILE as written, the
  * account's ATTACHMENT_DIR and, with several accounts, every other account's ATTACHMENT_DIR.
  */
 type SignatureConfig = Pick<AccountConfig, "signatureFile" | "attachmentDir" | "otherAttachmentDirs">;

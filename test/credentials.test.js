@@ -24,14 +24,14 @@ import {
 	readCredential,
 	resolvePasswords,
 } from "../src/lib/credentials.ts";
-import { loadConfig, validateConfig } from "../src/lib/config.js";
+import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { INDEX_PATH } from "./support/mcp.js";
 
 /**
  * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
  * DG5), then with the test's own settings. test/support/mcp.js (for the other test files) and this file keep the same
- * list, and test/config.test.js and this file each check it against src/lib/config.js.
+ * list, and test/config.test.js and this file each check it against src/lib/config.ts.
  */
 const SERVER_SETTINGS = [
 	"IMAP_HOST",
@@ -81,12 +81,12 @@ const indexEnv = (settings) => ({
 	),
 	...settings,
 });
-/** The variables src/lib/config.js reads from the environment, from its source. */
+/** The variables src/lib/config.ts reads from the environment, from its source. */
 const settingsRead = () =>
 	[
 		...new Set(
 			[
-				...readFileSync(fileURLToPath(new URL("../src/lib/config.js", import.meta.url)), "utf8").matchAll(
+				...readFileSync(fileURLToPath(new URL("../src/lib/config.ts", import.meta.url)), "utf8").matchAll(
 					/env\.([A-Z_]+)\b|env, ["']([A-Z_]+)["']|["'](IMAP_(?:AUTH|CONNECTION)_TIMEOUT)["']/g,
 				),
 			].map((m) => m[1] ?? m[2] ?? m[3]),

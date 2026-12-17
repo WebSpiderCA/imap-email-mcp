@@ -10,7 +10,7 @@ import { ImapFlow } from "imapflow";
 // and its path normalization, so a folder argument is compared with Trash as the server will be asked for it
 // (R2.2, DG1)
 import { hasCapability, normalizePath } from "imapflow/lib/tools.js";
-import { accountName } from "./config.js";
+import { accountName } from "./config.ts";
 import { VERSION } from "./constants.ts";
 import { certificateAdvice, InputError, redactSecret, serverText, TLS_CERT_ERROR } from "./errors.ts";
 

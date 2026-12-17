@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { ACCOUNT_SETTINGS, duplicateKey, othersMayWrite, SERVER_WIDE_SETTINGS } from "../src/lib/accounts.ts";
 import { outboxAttachments } from "../src/lib/attachments.ts";
-import { loadConfig, prepareAttachments, validateConfig } from "../src/lib/config.js";
+import { loadConfig, prepareAttachments, validateConfig } from "../src/lib/config.ts";
 import { resolvePasswords } from "../src/lib/credentials.ts";
 import { readSignature } from "../src/lib/signatureFile.ts";
 import { toolDefinitions } from "../src/lib/server.js";
@@ -376,7 +376,7 @@ describe("several accounts: the accounts file (B21)", () => {
 				'account "work" (IMAP_ACCOUNTS_FILE): IMAP_PORT must be a positive whole number of at most 9007199254740991 (got "1e+21")',
 			],
 		);
-		// A negative or fractional one is not told a limit it is under (B21 N2): what config.js says of "-1" or "1.5".
+		// A negative or fractional one is not told a limit it is under (B21 N2): what config.ts says of "-1" or "1.5".
 		for (const value of [1.5, -1.5, -1e21]) {
 			assert.deepEqual(fileProblems({ accounts: { work: { ...fileAccount, SMTP_PORT: value } } }), [
 				`account "work" (IMAP_ACCOUNTS_FILE): SMTP_PORT must be a positive whole number (got ${JSON.stringify(String(value))})`,

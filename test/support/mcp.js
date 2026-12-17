@@ -5,7 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "../../src/lib/config.js";
+import { loadConfig } from "../../src/lib/config.ts";
 import { createServer } from "../../src/lib/server.js";
 
 /**
@@ -102,7 +102,7 @@ export async function assertQuotesValue(mcp, tool, field, value) {
  * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
  * DG5), then with the test's own settings. This module (for the other test files) and test/credentials.test.js keep
- * the same list, and test/config.test.js and test/credentials.test.js each check it against src/lib/config.js.
+ * the same list, and test/config.test.js and test/credentials.test.js each check it against src/lib/config.ts.
  */
 export const SERVER_SETTINGS = [
 	"IMAP_HOST",
