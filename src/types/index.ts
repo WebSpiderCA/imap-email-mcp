@@ -48,12 +48,13 @@ export type { SaveSent } from "../lib/config.ts";
 export type ListingFormat = "json" | "compact";
 
 /**
- * Where a delete or a move left the original message (move.js's removeOne and moveOne): `removed` (UID EXPUNGE under
+ * Where a delete or a move left the original message (move.ts's removeOne and moveOne): `removed` (UID EXPUNGE under
  * UIDPLUS, or MOVE), `flagged-deleted` (only flagged \Deleted, for the user's mail client to purge: no other message is
- * ever expunged), or `not-flagged` (still there, unchanged: do not retry). move.js's SOURCE_MESSAGES gives each its
- * sentence; tools/organise.js, tools/drafts.js and tools/send.js read it.
+ * ever expunged), or `not-flagged` (still there, unchanged: do not retry). Derived in move.ts from its SOURCE_MESSAGES'
+ * keys (each state's sentence), so a state added there is one here; tools/organise.js, tools/drafts.js and
+ * tools/send.js read it.
  */
-export type OriginalState = "removed" | "flagged-deleted" | "not-flagged";
+export type { OriginalState } from "../lib/move.ts";
 
 // Accounts (B21): how the environment configures them, read by accounts.ts before anything else.
 
@@ -347,7 +348,7 @@ export type AccountRead = (
 ) => { limit: number; read: (config: AccountConfig) => Promise<unknown> };
 
 /**
- * moveMany's result (move.js): move_email's result with `uids`, as it is. delete_email's with `uids` is the same with
+ * moveMany's result (move.ts): move_email's result with `uids`, as it is. delete_email's with `uids` is the same with
  * `to` renamed `deleted_to` (tools/organise.js), `Omit<BulkMoveResult, "to"> & { deleted_to: string }`. Each UID's outcome is its own, so there is no per-UID status: each UID is in one
  * list. `moved`: moved. `partial_uids`: copied, but still in the source folder (do not retry). `not_found`: not in the
  * source folder, skipped. `failed`: the reason per UID, "nothing changed" or "its state is unknown". `not_attempted`:
@@ -367,6 +368,6 @@ export type BulkMoveResult = {
 	to: string;
 	/** Each moved or partial UID's UID in the target folder (COPYUID); null when the server gave none for any. */
 	new_uids: Record<number, number> | null;
-	/** Each moved or partial UID's original, as SOURCE_MESSAGES (move.js) says it. */
+	/** Each moved or partial UID's original, as SOURCE_MESSAGES (move.ts) says it. */
 	source_message: Record<number, string>;
 };
