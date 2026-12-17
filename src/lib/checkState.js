@@ -25,7 +25,7 @@ import {
 	writeSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.js";
+import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.ts";
 import { InputError } from "./errors.ts";
 
 /** The setting, as every message about the state names it (never the path). */
