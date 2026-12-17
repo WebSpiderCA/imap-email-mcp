@@ -24,7 +24,7 @@ import { displayAddresses } from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.js";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.js";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
-import { shownInHtml } from "../messageParts.js";
+import { shownInHtml } from "../messageParts.ts";
 import { removeOne } from "../move.js";
 import { listMessages } from "../search.js";
 import { oneLine, optionalBool, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";

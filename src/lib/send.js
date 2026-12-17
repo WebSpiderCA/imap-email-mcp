@@ -10,7 +10,7 @@ import { InputError } from "./errors.ts";
 import { dateValue } from "./format.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.js";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
-import { fetchByUid } from "./messageParts.js";
+import { fetchByUid } from "./messageParts.ts";
 import { THREAD_ID } from "./thread.js";
 import { parseUid } from "./validation.ts";
 

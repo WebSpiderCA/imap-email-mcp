@@ -20,7 +20,7 @@ import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB } from "../constan
 import { InputError } from "../errors.ts";
 import { codePointCut, hasFlag } from "../format.ts";
 import { MAX_READ_MIB } from "../message.js";
-import { PREVIEW_CHARS } from "../messageParts.js";
+import { PREVIEW_CHARS } from "../messageParts.ts";
 import { newerInThread } from "../thread.js";
 import { DEFAULT_LIMIT, MAX_CHARS_CEILING, MAX_LIMIT, MIN_CHARS, parseFolder, parseUid } from "../validation.ts";
 

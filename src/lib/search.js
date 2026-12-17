@@ -14,7 +14,7 @@ import { ownSearchAddresses } from "./compose.js";
 import { formatAddresses, hasFlag, isoDate } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.js";
 import { copyShape, messageIdOf } from "./messageIds.ts";
-import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.js";
+import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";
 
 /**
  * One listed message. seen and flagged come from the flags; has_attachments from the attachment rule (messageParts),
