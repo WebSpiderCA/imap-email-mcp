@@ -98,8 +98,9 @@ change):
 - `isSafeInteger` and `isFiniteNumber`, module-private type guards making the same `Number.isSafeInteger` /
   `Number.isFinite` call, so a size that passed reads as a number (the body leaf's size; decodedSize).
 - `!` only right after a `has()`/`set()` that guarantees the value (fetchByUid's and fetchPreviews' maps, AGENTS.md).
-- Three `as string` assertions with a comment: a capture group the pattern always fills (HTML_ATTRIBUTE's name;
-  `hex` when `dec`/`ch` isn't set) and `html[j]` under `j < html.length`; one `as AttributeEntity` where the pattern
+- Four `as string` assertions with a comment: a capture group the pattern always fills (HTML_ATTRIBUTE's name;
+  `hex` when `dec` (decodeEntities) or `ch` (decodeCssEscapes) isn't set) and `html[j]` under `j < html.length`;
+  one `as AttributeEntity` where the pattern
   matched one of the five names. `NAMED_ENTITIES` is `Record<string, string>`; decodeCharset's decoder is
   `InstanceType<typeof TextDecoder>` (Node's global; the project has no DOM types).
 
@@ -151,4 +152,12 @@ differences, so the script sees a change. The built `dist/lib/messageParts.js` g
 
 ## Review
 
-(Filled in by the review stage.)
+### B34 review (PR #46), step 1
+
+omp (DeepSeek V4.1 Flash) on 2d80dad, 2026-12-16 20:44:22 to 20:48:53; 76,672 input, 23,523 output and 1,858,176
+cache-read tokens; $0.0199. Verdict: no blocking findings.
+
+| Finding | Outcome |
+|---|---|
+| Minor: `messageParts`' TSDoc names the TypeError but not the RangeError a hand-made structure nested past the stack throws, though Step 0 says TSDoc records it | Fixed: the `@return` note names the RangeError (about 200,000 levels); attachmentList's "Throws as messageParts does" covers it |
+| Nit: Step 0 says three `as string` assertions and the PR body four `as` assertions; the code has four `as string` (`m[1]`, `html[j]`, `hex` in decodeEntities and in decodeCssEscapes) and one `as AttributeEntity` | Fixed: Step 0 and the PR body give the right count |

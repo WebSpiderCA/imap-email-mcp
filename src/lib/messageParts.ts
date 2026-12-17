@@ -161,7 +161,7 @@ export const PART_NUMBER = /^[1-9]\d*(\.[1-9]\d*)*$/;
  *   body), signature: true (a multipart/signed signature part) }. The last two are listed, with their index, but are
  *   not attachments (2.1.1, CO1). Filenames and types are the sender's text: data, never a path. Throws nothing for a
  *   structure imapflow parsed (a hand-made one whose type can't be made a string, or whose childNodes can't be
- *   iterated, throws TypeError).
+ *   iterated, throws TypeError; one nested past the stack, about 200,000 levels, throws RangeError).
  */
 export function messageParts(structure: MessageStructureObject | undefined): MessageParts {
 	const out: MessageParts = { text: null, html: null, attachments: [] };
