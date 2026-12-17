@@ -97,4 +97,24 @@ of flags, surrogate pairs at the cut): every `JSON.stringify` result identical.
 
 ## Review
 
-(Filled in by the review stage.)
+### B30 review (PR #42), step 1
+
+omp on 595b833, 2026-12-16 16:56:08 to 16:58:49, 14 turns, 37,515 input, 10,786 output and 437,632 cache-read tokens,
+$0.0081. No blocking findings; one minor. Its gate in the worktree passed (762 tests: 758 pass, 4 skipped), and a
+throwaway probe found the old `format.js` and `format.ts` give identical results on edge inputs.
+
+**omp ran a command outside its allowlist:** three allowed checks started as background jobs and joined by the shell
+builtin `wait` (`mkdir -p .run/logs .run/tmp && (timeout 180 npm run format:check > .run/logs/format.log 2>&1; echo
+"format:$?") & (timeout 180 npx tsc --noEmit > .run/logs/tsc.log 2>&1; echo "tsc:$?") & (timeout 180 npm audit
+--omit=dev > .run/logs/audit.log 2>&1; echo "audit:$?") & wait`), inside its worktree. The review stage stopped and
+reported it; **the owner accepted the run** ("Accept and ban them"). The reviewer notes now forbid background jobs by
+name (`&`, `wait`, `nohup`, `disown`, `jobs`, `bg`/`fg`).
+
+### B30 review (PR #42), step 2
+
+| Finding | Outcome |
+|---|---|
+| 1. Minor: TSDoc tags are `@returns` and `@param x - …`, where AGENTS.md writes `@return` and `@param name What it is for`; format.ts sets the pattern for the remaining conversions | Fixed: every tag in `src/lib/format.ts` (9 `@param`, 7 `@return`) now follows AGENTS.md; comment text unchanged. Docs only, so no test |
+
+Gate on the fix: `npm test` 762 (758 pass, 4 skipped, 0 fail); `IMAP_MCP_ENTRY=dist/index.js` entry test pass;
+`format:check`, `lint`, `tsc --noEmit`, `build` clean (no `dist` file imports a `.ts` path); `npm audit --omit=dev` 0.

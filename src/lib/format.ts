@@ -16,8 +16,8 @@ type Address = { name?: string | undefined; address?: string | undefined };
  * a quoted-string (quotes and backslashes escaped), so a name such as "Boss <boss@co>, Eve" reads as one name, never as
  * another recipient, also when the list is given back as to or cc (2.1.1, CS3).
  *
- * @param name - The display name (untrusted); line breaks become spaces.
- * @returns The name as is, or as a quoted-string.
+ * @param name The display name (untrusted); line breaks become spaces.
+ * @return The name as is, or as a quoted-string.
  */
 const displayName = (name: string): string => {
 	const s = String(name).replace(/[\r\n]+/g, " ");
@@ -28,8 +28,8 @@ const displayName = (name: string): string => {
  * An address list as one line: `Name <address>` for an address with a display name (written by displayName, so it
  * reads as one name), the bare address otherwise, joined with ", ".
  *
- * @param list - The addresses, as imapflow's envelope or compose.js gives them.
- * @returns The list as text, or `undefined` when there is no list or it is empty.
+ * @param list The addresses, as imapflow's envelope or compose.js gives them.
+ * @return The list as text, or `undefined` when there is no list or it is empty.
  */
 export function formatAddresses(list: readonly Address[] | null | undefined): string | undefined {
 	if (!list || !list.length) return undefined;
@@ -39,8 +39,8 @@ export function formatAddresses(list: readonly Address[] | null | undefined): st
 /**
  * ISO date, or the raw header text when it isn't a parsable date (imapflow keeps those as strings).
  *
- * @param value - A header date: a Date (imapflow's envelope, mailparser), header text, or nothing.
- * @returns The date as `toISOString()` writes it; the text as given when it doesn't parse; `undefined` when there is
+ * @param value A header date: a Date (imapflow's envelope, mailparser), header text, or nothing.
+ * @return The date as `toISOString()` writes it; the text as given when it doesn't parse; `undefined` when there is
  *   no value, it is "", or it is a Date that isn't valid.
  */
 export function isoDate(value: Date | string | null | undefined): string | undefined {
@@ -53,9 +53,9 @@ export function isoDate(value: Date | string | null | undefined): string | undef
 /**
  * Recipients for display: a string as given, or structured addresses formatted.
  *
- * @param value - The recipients as a draft holds them: the text given, or structured addresses (a reply's). A mutable
+ * @param value The recipients as a draft holds them: the text given, or structured addresses (a reply's). A mutable
  *   array type, since `Array.isArray` doesn't narrow a `readonly` one out of the union.
- * @returns The text as given, or the addresses as formatAddresses writes them; `undefined` when none are set.
+ * @return The text as given, or the addresses as formatAddresses writes them; `undefined` when none are set.
  */
 export function displayAddresses(value: string | Address[] | undefined): string | undefined {
 	return Array.isArray(value) ? formatAddresses(value) : value;
@@ -64,9 +64,9 @@ export function displayAddresses(value: string | Address[] | undefined): string 
 /**
  * Whether a flag list (imapflow's Set, or an array) has `flag`; IMAP flags are case-insensitive.
  *
- * @param flags - The flags, or nothing (no flags).
- * @param flag - The flag to look for, e.g. `\Seen`.
- * @returns `true` when the list has the flag in any case, `false` otherwise.
+ * @param flags The flags, or nothing (no flags).
+ * @param flag The flag to look for, e.g. `\Seen`.
+ * @return `true` when the list has the flag in any case, `false` otherwise.
  */
 export const hasFlag = (flags: Iterable<string> | null | undefined, flag: string): boolean =>
 	[...(flags || [])].some((f) => String(f).toLowerCase() === flag.toLowerCase());
@@ -74,8 +74,8 @@ export const hasFlag = (flags: Iterable<string> | null | undefined, flag: string
 /**
  * A Date header value as nodemailer writes one.
  *
- * @param date - The date to write.
- * @returns `toUTCString()` with "GMT" written as "+0000".
+ * @param date The date to write.
+ * @return `toUTCString()` with "GMT" written as "+0000".
  */
 export const dateValue = (date: Date): string => date.toUTCString().replace(/GMT/, "+0000");
 
@@ -83,9 +83,9 @@ export const dateValue = (date: Date): string => date.toUTCString().replace(/GMT
  * Where the first `max` code points of `text` end (a surrogate pair is one, never split), or -1 if it has no more.
  * The loop is bounded by `max` and by the text's length.
  *
- * @param text - The text to cut.
- * @param max - How many code points to keep.
- * @returns The UTF-16 index (0-based) at which to cut, or -1 when the text has `max` code points or fewer.
+ * @param text The text to cut.
+ * @param max How many code points to keep.
+ * @return The UTF-16 index (0-based) at which to cut, or -1 when the text has `max` code points or fewer.
  */
 export function codePointCut(text: string, max: number): number {
 	let i = 0;
