@@ -220,7 +220,33 @@ tests, 762 pass, 4 skipped, as on the base; the startup tests against `dist/inde
 
 ## Review
 
-(Filled in by the review stage.)
+### B49 review (PR #61), step 1
+
+omp (DeepSeek V4.1 Flash) on fd6892c, 2026-12-17 10:32:58 to 10:38:34; 178,075 input, 23,047 output (18,002
+reasoning) and 1,552,384 cache-read tokens; $0.0288; 23 turns, 42 tool calls, every command within its allowlist (two
+flagged calls, both false positives: a `sed -n '/## Review/,$p'` read and the review file's own write; read-only git
+and text tools, the checks, logs under `.run/logs/` and `git show`/`git diff` copies to `.run/tmp/`, removed at the
+end; no probe script, no connection other than the test suite's own local servers). **Verdict: APPROVED** (no defect,
+no minor, no nit). It found `f4f61e2` a pure rename and, apart from types and comments, only the three narrowings
+(findThread's `res && allMail`, batchTexts' `?? 0` and `row.size !== undefined &&`), each equal for every value; the
+24 assertions erased, the three `as number[]` sites throwing the same TypeError on searchUids' `undefined` inside the
+same `try`; `ThreadOptions` and `NewerCheck` matching read.js's and common.js's calls; no importer left naming
+`thread.js`. Its checks: `tsc --noEmit`, `lint`, `format:check`, `build` (fix-dts-imports: 53 paths in 21 of 31
+files; no built file imports a `.ts` path), `node --check` on the four changed `.js` files, `npm audit --omit=dev`,
+`npm test` and the suite against `dist/index.js` (766: 762 pass, 4 skipped each), all clean. The review stage checked
+too: every bound (MAX_LINK_IDS, THREAD_ID_GROUP, MAX_THREAD_IDS, MAX_THREAD_SCAN, MAX_THREAD_SEARCHES,
+MAX_SUBJECT_SCAN, MAX_SUBJECT_SEARCH, MAX_THREAD, MAX_THREAD_TEXT_BYTES, TEXT_BATCH) keeps its value; folders still
+open with `readOnly: true` (6 sites, as before); X-GM-THRID is still searched only under `hasCap(client,
+"X-GM-EXT-1")`; THREAD_ID and GMAIL_THREAD_ID still filter every ID before a SEARCH.
+
+| Finding | Outcome |
+| --- | --- |
+| 1. `NewerMessage.folder` is `string \| undefined` though always set at runtime (note, not a finding) | By design: the type follows summarize's optional field, as the comment says; narrowing it is beyond a no-change conversion |
+| 2. 12 of the 15 `!` are not literally right after `has()`/`set()` (note, not a finding) | By design: each is guaranteed by construction and commented; a check would only change what an impossible path does (B48's review accepted the same) |
+| 3. batchTexts' `@return`: "a parse that fails gives its messages" reads as if a parse failure covered the folder (note, wording only) | No change: "its messages" are each failure's own (a parse's is its one message), and omp found the sentence and the code correct |
+| 4. README still names `thread.js` (note, not a finding) | By design: the spec's Docs leave README unchanged; recorded for after B58 |
+
+No step 2 code change or fix check was needed.
 
 
 **From B44 (PR #56):** `searchUids` (imapClient.ts) now returns `Promise<number[] | undefined>`: imapflow gives `undefined` when no folder is open, which no caller hits today. Narrow it where this module calls it in a way that keeps today's behaviour exactly (what the JavaScript did with `undefined`), shown in the comparison; don't change searchUids.
