@@ -239,5 +239,13 @@ comments); buildRaw still builds only with MailComposer; recipients and the quot
 
 Both are comment-only changes (no code line differs), so the comparison and the tests need no rerun beyond the gate.
 
+### B47 review (PR #59), fix check 1
+
+omp on dc80e98, 2026-12-17 08:34:47 to 08:35:53 (66 s); 12 turns, 24,789 input, 3,924 output (1,472 reasoning) and
+374,272 cache-read tokens; $0.0047; every command within its allowlist (read-only git and text tools, format:check,
+lint and tsc; it wrote only its review file, ran no probe and opened no connection). It checked both TSDoc changes
+against the code and PART_NUMBER's pattern and found dc80e98 changes only those two comments and the spec. **Verdict:
+CONFIRMED**: both findings fixed; no new finding, no defect and no failing gate.
+
 
 **From B34 (PR #46):** imapflow's and mailparser's own types (now used by `messageParts.ts`) allow `body.encoding`, `body.size` and an attachment's `a.size` to be undefined; where this module reads them, narrow explicitly in a way that keeps today's behaviour for a missing value, and show it in the comparison.
