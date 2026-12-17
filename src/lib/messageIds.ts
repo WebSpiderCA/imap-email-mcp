@@ -55,7 +55,8 @@ export const replyableId = (id: string): boolean =>
  * The first message ID in a header's text that a reply can name (replyableId: at most 900 bytes).
  *
  * @param value The header's text, a list of texts, or nothing, as extractMessageIds takes it.
- * @return The ID with its angle brackets, or `undefined` when the text lists none that replyableId passes.
+ * @return The ID with its angle brackets, or `undefined` when the text lists none that replyableId passes. A value
+ *   that `String` can't convert throws TypeError, as in extractMessageIds.
  */
 export const firstId = (value: unknown): string | undefined => extractMessageIds(value).find(replyableId);
 

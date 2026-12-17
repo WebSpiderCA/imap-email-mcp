@@ -114,4 +114,13 @@ results.
 
 ## Review
 
-(Filled in by the review stage.)
+### B33 review (PR #45), step 1
+
+omp review of 243efec: 2026-12-16 20:14:51 to 20:16:47 (about 2 minutes), 14 turns, 33,415 input, 6,349 output and
+381,184 cache-read tokens, $0.0063; no flagged tool calls. No blocking or correctness finding; one documentation nit.
+
+### B33 review (PR #45), step 2
+
+| Finding | Outcome |
+|---|---|
+| `firstId`'s TSDoc doesn't say it throws TypeError for a value `String` can't convert, though it passes its value to `extractMessageIds` (the spec asks TSDoc to say what it throws) | Fixed: its `@return` now says so, as in `extractMessageIds`. Comment only, so no new test; `compare.mjs` still gives 262 identical results from `src` and `dist` |
