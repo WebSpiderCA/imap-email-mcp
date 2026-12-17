@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildRaw } from "../src/lib/compose.js";
+import { buildRaw } from "../src/lib/compose.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
 import { call, connectMcp, envFor } from "./support/mcp.js";
