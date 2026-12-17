@@ -5,14 +5,24 @@
  * @license MIT
  */
 
+import type { IdInfoObject, SearchObject } from "imapflow";
 import { ImapFlow } from "imapflow";
 // imapflow's own check (package export ./lib/*.js), so our gates agree with the library's choice of MOVE/UID EXPUNGE;
 // and its path normalization, so a folder argument is compared with Trash as the server will be asked for it
 // (R2.2, DG1)
 import { hasCapability, normalizePath } from "imapflow/lib/tools.js";
+
+import type { AccountConfig } from "../types/index.ts";
 import { accountName } from "./config.ts";
 import { VERSION } from "./constants.ts";
 import { certificateAdvice, InputError, redactSecret, serverText, TLS_CERT_ERROR } from "./errors.ts";
+
+/**
+ * A failed connect as imapTlsError and loginError read it. imapflow rejects with an Error carrying the ImapFlowError
+ * fields it sets (`tlsFailed`, `authenticationFailed`, `code`, `responseText`), but a caught value is unknown, so each
+ * field is read as unknown and checked where its type matters; null and undefined have no fields.
+ */
+type ErrorFields = Record<string, unknown> | null | undefined;
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = "Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.";
@@ -21,14 +31,26 @@ const IMAP_TLS_ADVICE = "Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=f
  * With IMAP_TLS=false and IMAP_REQUIRE_TLS (the default), imapflow logs in only after STARTTLS (doSTARTTLS: true) and
  * otherwise fails with tlsFailed set, before LOGIN. That failure is reported naming the setting; the library's reason
  * carries no credential.
+ *
+ * @param client The client whose connect failed, for the capabilities the server greeted with.
+ * @param err What connect rejected with.
+ * @return `err` as it is when its `tlsFailed` is falsy (null and undefined included); else a new Error saying the
+ *   password was not sent: that the server did not offer STARTTLS, with IMAP_TLS_ADVICE; or that STARTTLS failed, with
+ *   `err.message` and certificateAdvice when `err.code` is one of Node's certificate codes (TLS_CERT_ERROR), else
+ *   IMAP_TLS_ADVICE. Throws TypeError when `err` has `tlsFailed`, the server offered STARTTLS, and `err.message` can't
+ *   be made text (a symbol, an object with no prototype) or `err.code` is an object with no prototype; imapflow's
+ *   errors never are.
  */
-function imapTlsError(client, err) {
-	if (!err?.tlsFailed) return err;
+function imapTlsError(client: Pick<ImapFlow, "capabilities">, err: unknown): unknown {
+	const failure = err as ErrorFields;
+	if (!failure?.tlsFailed) return err;
 	if (!client.capabilities?.has("STARTTLS")) {
 		return new Error(`The IMAP server did not offer STARTTLS, so the password was not sent. ${IMAP_TLS_ADVICE}`);
 	}
-	const advice = TLS_CERT_ERROR.test(String(err.code ?? "")) ? certificateAdvice("IMAP") : IMAP_TLS_ADVICE;
-	return new Error(`STARTTLS with the IMAP server failed (${err.message}), so the password was not sent. ${advice}`);
+	const advice = TLS_CERT_ERROR.test(String(failure.code ?? "")) ? certificateAdvice("IMAP") : IMAP_TLS_ADVICE;
+	return new Error(
+		`STARTTLS with the IMAP server failed (${failure.message}), so the password was not sent. ${advice}`,
+	);
 }
 
 /** Gmail's advice after a refused login (a Gmail host, or a server listing X-GM-EXT-1). */
@@ -40,12 +62,27 @@ const GMAIL_LOGIN_ADVICE = "Gmail needs an app password (2-step verification on)
  * the server's response text when the message is that bare one (else the message, as imapflow's own "No password
  * configured"), as serverText gives it: an echoed password replaced (as sent, IMAP-quoted or base64 as AUTHENTICATE
  * sends it, in any letter case, also with its spacing put on one line), on one line, at most 300 code points. Any
- * other error is returned as it is. `capabilities` is the server's (before login, as it greeted).
+ * other error is returned as it is. `capabilities` is the server's (before login, as it greeted). Keeps the rule that
+ * no password reaches a result.
+ *
+ * @param config The account's config: its IMAP host, user and password, and its name.
+ * @param capabilities The server's capabilities as it greeted (X-GM-EXT-1 marks Gmail).
+ * @param err What connect rejected with, or imapTlsError's result.
+ * @return `err` as it is when its `authenticationFailed` is falsy (null and undefined included); else a new Error
+ *   naming the account, with the text: `err.message` when it is text other than "" and "Command failed", else
+ *   `err.responseText` when truthy, else "the server refused the login". GMAIL_LOGIN_ADVICE follows (after a full stop
+ *   unless the text ends in `.`, `!` or `?`) for a Gmail host (imap.gmail.com or imap.googlemail.com, trimmed, in any
+ *   case) or a server listing X-GM-EXT-1. Throws TypeError when `err` has `authenticationFailed` and `config` is null
+ *   or undefined, or the text used is `err.responseText` and that is an object with no prototype (imapflow's is text).
  */
-export function loginError(config, capabilities, err) {
-	if (!err?.authenticationFailed) return err;
-	const given = typeof err.message === "string" && err.message && err.message !== "Command failed" ? err.message : "";
-	const text = serverText(given || err.responseText || "the server refused the login", {
+export function loginError<E>(config: AccountConfig, capabilities: ImapFlow["capabilities"], err: E): E | Error {
+	const failure = err as ErrorFields;
+	if (!failure?.authenticationFailed) return err;
+	const given =
+		typeof failure.message === "string" && failure.message && failure.message !== "Command failed"
+			? failure.message
+			: "";
+	const text = serverText(given || failure.responseText || "the server refused the login", {
 		user: config.imap?.user,
 		pass: config.imap?.pass,
 	});
@@ -58,7 +95,21 @@ export function loginError(config, capabilities, err) {
 	return new Error(`Login failed for account "${accountName(config)}": ${text}${advice}`);
 }
 
-export async function withImap(config, fn) {
+/**
+ * Connect to the account's IMAP server, run `fn` with the client, and log out whatever `fn` does. TLS from the start
+ * with IMAP_TLS; else, with IMAP_REQUIRE_TLS, the login only after STARTTLS (imapTlsError reports a refusal), and
+ * without it imapflow's opportunistic STARTTLS. The certificate is checked unless IMAP_TLS_REJECT_UNAUTHORIZED is
+ * false. The client identifies itself (IMAP ID) by name and version only. A refused login is reported by loginError,
+ * and a connection's 'error' event is logged to stderr with the password replaced (redactSecret): no password reaches
+ * a result or a log.
+ *
+ * @param config The account's config: its IMAP settings and name.
+ * @param fn What to do on the connection, given the connected client.
+ * @return A promise that resolves to what `fn` resolves to, once the client has logged out (or closed, when LOGOUT
+ *   fails). It rejects with `fn`'s error after the same logout; or, when connect fails (nothing to log out), with
+ *   imapTlsError's or loginError's error (or the TypeError either throws), else imapflow's as it is.
+ */
+export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
 	const requireStartTls = !config.imap.secure && config.imap.requireTls;
 	const client = new ImapFlow({
 		host: config.imap.host,
@@ -66,7 +117,8 @@ export async function withImap(config, fn) {
 		secure: config.imap.secure,
 		// Unset is imapflow's opportunistic STARTTLS (IMAP_REQUIRE_TLS=false); true together with secure is an error.
 		...(requireStartTls ? { doSTARTTLS: true } : {}),
-		auth: { user: config.imap.user, pass: config.imap.pass },
+		// imapflow types the user as required; validateConfig refuses an account without IMAP_USER at startup.
+		auth: { user: config.imap.user as string, pass: config.imap.pass },
 		tls: { rejectUnauthorized: config.imap.rejectUnauthorized },
 		connectionTimeout: config.imap.connectionTimeout,
 		socketTimeout: config.imap.socketTimeout,
@@ -74,8 +126,13 @@ export async function withImap(config, fn) {
 		// Sent as IMAP ID (RFC 2971) when the server advertises it (imapflow does this itself, after STARTTLS): some
 		// servers (163.com and other NetEase hosts) refuse SELECT from a client that hasn't identified itself. Only the
 		// name and version: imapflow's own vendor and support-url are cleared (an empty value isn't sent), and nothing
-		// about the OS, user or host is added.
-		clientInfo: { name: "imap-email-mcp", version: VERSION, vendor: null, "support-url": null },
+		// about the OS, user or host is added. imapflow's type has false for a cleared field, not the null given here.
+		clientInfo: {
+			name: "imap-email-mcp",
+			version: VERSION,
+			vendor: null,
+			"support-url": null,
+		} as unknown as IdInfoObject,
 	});
 	// An 'error' event with no listener would crash the process. The awaited command reports the
 	// failure to the caller; the event is logged to stderr for the operator, an echoed password replaced as in
@@ -97,14 +154,39 @@ export async function withImap(config, fn) {
 	}
 }
 
+/**
+ * The special folders' roles: each one's SPECIAL-USE flag (RFC 6154) and the common names it is found by on a server
+ * without the flag, in lower case. Its keys are SpecialFolder's values.
+ */
 const SPECIAL = {
 	drafts: { use: "\\Drafts", names: ["drafts", "draft", "draft messages"] },
 	sent: { use: "\\Sent", names: ["sent", "sent items", "sent messages", "sent mail"] },
 	trash: { use: "\\Trash", names: ["trash", "deleted items", "deleted messages", "bin", "deleted"] },
 };
 
-/** Find the Drafts/Sent/Trash folder: env override, then SPECIAL-USE, then common names. */
-export async function resolveSpecialFolder(client, config, kind) {
+/**
+ * A special folder's role: drafts, sent or trash. SPECIAL's keys, derived from it, so a role added there is one here
+ * (and the config's `folders`, keyed by it, must then have it). `src/types/index.ts` re-exports it.
+ */
+export type SpecialFolder = keyof typeof SPECIAL;
+
+/**
+ * Find the Drafts/Sent/Trash folder: env override, then SPECIAL-USE, then common names.
+ *
+ * @param client The connected client; LIST is sent only when no override is set.
+ * @param config The account's config, for its folder overrides.
+ * @param kind The role.
+ * @return The override when it is set (truthy); else the path of the first selectable folder listed (no \Noselect)
+ *   with the role's SPECIAL-USE flag; else of the selectable folder whose name is one of the role's common names in
+ *   any case, the one with the fewest path parts first (a top-level folder, then one directly under INBOX), in the
+ *   listed order among equals; null when no name matches (or the first match's path is empty). Rejects with LIST's
+ *   error.
+ */
+export async function resolveSpecialFolder(
+	client: Pick<ImapFlow, "list">,
+	config: Pick<AccountConfig, "folders">,
+	kind: SpecialFolder,
+): Promise<string | null> {
 	if (config.folders[kind]) return config.folders[kind];
 	const boxes = (await client.list()).filter((b) => !b.flags?.has("\\Noselect"));
 	const byUse = boxes.find((b) => b.specialUse === SPECIAL[kind].use);
@@ -115,7 +197,20 @@ export async function resolveSpecialFolder(client, config, kind) {
 	return byName[0]?.path || null;
 }
 
-export async function requireSpecialFolder(client, config, kind) {
+/**
+ * Find the special folder as resolveSpecialFolder does, for a tool that can't go on without it.
+ *
+ * @param client The connected client.
+ * @param config The account's config, for its folder overrides.
+ * @param kind The role.
+ * @return The folder's path (never empty). Rejects with InputError naming the role and its IMAP_<ROLE>_FOLDER setting
+ *   when none is found, and as resolveSpecialFolder rejects.
+ */
+export async function requireSpecialFolder(
+	client: Pick<ImapFlow, "list">,
+	config: Pick<AccountConfig, "folders">,
+	kind: SpecialFolder,
+): Promise<string> {
 	const path = await resolveSpecialFolder(client, config, kind);
 	if (!path) {
 		throw new InputError(
@@ -132,8 +227,14 @@ export async function requireSpecialFolder(client, config, kind) {
  * a cPanel Dovecot, and INBOX in any case). Names that differ only in case are the same mailbox unless the server lists
  * both (a case-sensitive server with two such folders): a server that ignores case (Exchange, Gmail's labels) opens
  * either for the other. A LIST is sent only for that last question.
+ *
+ * @param client The connected client, for its namespace and LIST.
+ * @param a One folder name.
+ * @param b The other.
+ * @return True when both normalize to the same path, or to paths that differ only in case and the server doesn't
+ *   list both; false otherwise. Rejects with LIST's error.
  */
-export async function sameFolder(client, a, b) {
+export async function sameFolder(client: ImapFlow, a: string, b: string): Promise<boolean> {
 	const x = normalizePath(client, a);
 	const y = normalizePath(client, b);
 	if (x === y) return true;
@@ -145,14 +246,31 @@ export async function sameFolder(client, a, b) {
 /**
  * A capability, counting the extensions RFC 9051 Appendix E folds into IMAP4rev2 (MOVE and UIDPLUS among them):
  * a rev2-only server needn't list them. This is the check imapflow's own messageMove and messageDelete use.
+ *
+ * @param client The connected client.
+ * @param name The capability, in upper case as imapflow keeps them.
+ * @return True when the server lists it, or it is one RFC 9051 folds in and IMAP4rev2 is enabled; false otherwise,
+ *   and for a client without a capabilities map.
  */
-export function hasCap(client, name) {
+export function hasCap(client: ImapFlow, name: string): boolean {
 	if (!client.capabilities) return false;
 	return hasCapability(client, name);
 }
 
-/** UID SEARCH that treats a server refusal as an error, never as "no matches". */
-export async function searchUids(client, query, folder) {
+/**
+ * UID SEARCH that treats a server refusal as an error, never as "no matches".
+ *
+ * @param client The connected client, with `folder` open.
+ * @param query The search, as imapflow takes it.
+ * @param folder The open folder's name, for the error.
+ * @return The UIDs found (empty for no matches); undefined, imapflow's result passed on, when no folder is open.
+ *   Rejects with an Error naming the folder when the server refuses the search, and with imapflow's error otherwise.
+ */
+export async function searchUids(
+	client: Pick<ImapFlow, "search">,
+	query: SearchObject,
+	folder: string,
+): Promise<number[] | undefined> {
 	const uids = await client.search(query, { uid: true });
 	if (uids === false) throw new Error(`The server refused to search "${folder}"`);
 	return uids;

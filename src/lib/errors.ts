@@ -8,7 +8,7 @@
 import { codePointCut } from "./format.ts";
 
 /**
- * A login's user name and password, as imapClient.js and smtpClient.js pass them (from `config.imap` or
+ * A login's user name and password, as imapClient.ts and smtpClient.js pass them (from `config.imap` or
  * `config.smtp`): either may be unset. The password is a secret: it is only ever matched and replaced, never written.
  */
 type Secret = { user?: string | undefined; pass?: string | undefined };
@@ -67,7 +67,7 @@ const oneLineForms = (forms: readonly string[]): string[] => [
  * `text` (a log line) with every form of the password (secretForms) replaced by `[password]`, in any letter case, as
  * sent and in its one-line spelling. `secret` is `{ user, pass }`. Keeps the rule that no password reaches a log.
  *
- * @param text What to log: any value (imapClient.js passes an error's message, or the error itself), as `String()`
+ * @param text What to log: any value (imapClient.ts passes an error's message, or the error itself), as `String()`
  *   writes it.
  * @param secret The login's user and password; without a password nothing is replaced.
  * @return The text with every form of the password replaced.

@@ -473,7 +473,7 @@ describe("configuration", () => {
 	});
 
 	it("counts MOVE and UIDPLUS as present on an IMAP4rev2-only server (RFC 9051 Appendix E)", async () => {
-		const { hasCap } = await import("../src/lib/imapClient.js");
+		const { hasCap } = await import("../src/lib/imapClient.ts");
 		const session = (caps, enabled = []) => ({
 			capabilities: new Map(caps.map((c) => [c, true])),
 			enabled: new Set(enabled),

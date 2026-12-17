@@ -9,7 +9,7 @@ import { simpleParser } from "mailparser";
 import { fromOwner, ownAddresses } from "./compose.js";
 import { InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
-import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.js";
+import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
 import { messageText } from "./message.ts";
 import { copyShape, extractMessageIds, firstId, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews } from "./messageParts.ts";

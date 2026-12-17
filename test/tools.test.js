@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loginError, withImap } from "../src/lib/imapClient.js";
+import { loginError, withImap } from "../src/lib/imapClient.ts";
 import { assertQuotesValue, call, connectMcp, envFor } from "./support/mcp.js";
 import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.js";
 

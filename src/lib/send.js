@@ -8,7 +8,7 @@
 import addressparser from "nodemailer/lib/addressparser";
 import { InputError } from "./errors.ts";
 import { dateValue } from "./format.ts";
-import { requireSpecialFolder, searchUids } from "./imapClient.js";
+import { requireSpecialFolder, searchUids } from "./imapClient.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
 import { THREAD_ID } from "./thread.js";
