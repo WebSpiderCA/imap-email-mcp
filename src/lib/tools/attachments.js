@@ -17,7 +17,7 @@ import {
 	MAX_RECEIVED_FILES,
 	MAX_SAVES,
 	saveAttachment,
-} from "../attachments.js";
+} from "../attachments.ts";
 import { FolderChanged, InputError } from "../errors.ts";
 import { withImap } from "../imapClient.js";
 import { messageParts, notAttachment } from "../messageParts.ts";

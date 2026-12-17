@@ -170,7 +170,7 @@ const B9_STORAGE = {
 
 describe("safeFileName: an attachment filename becomes one safe name", () => {
 	it("makes every hostile name a plain file name", async () => {
-		const { safeFileName } = await import("../src/lib/attachments.js");
+		const { safeFileName } = await import("../src/lib/attachments.ts");
 		const once = HOSTILE.map(([name, expected, type], i) => [name, i, type, expected.replace(" (2)", "")]);
 		for (const [name, i, type, expected] of once) {
 			assert.equal(safeFileName(name, i, type), expected, JSON.stringify(name));
@@ -2076,7 +2076,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 				],
 			);
 			assert.equal(readFileSync(received("attachment-0"), "utf8"), "MZ-EXE");
-			const { safeFileName, riskyName } = await import("../src/lib/attachments.js");
+			const { safeFileName, riskyName } = await import("../src/lib/attachments.ts");
 			assert.equal(safeFileName(undefined, 2, "application/x-msdownload"), "attachment-2");
 			assert.equal(safeFileName(undefined, 2, "application/x-sh"), "attachment-2");
 			assert.equal(
@@ -2114,7 +2114,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 	});
 
 	it("macOS: the quarantine attribute through /usr/bin/xattr; a failure is reported, the file still saved", async () => {
-		const { markFromInternet } = await import("../src/lib/attachments.js");
+		const { markFromInternet } = await import("../src/lib/attachments.ts");
 		const calls = [];
 		const exec = (fail) => (file, args, options, cb) => {
 			calls.push({ file, args, options });

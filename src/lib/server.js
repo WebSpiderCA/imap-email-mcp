@@ -28,7 +28,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { MAX_ACCOUNTS } from "./accounts.ts";
-import { ATTACHMENTS_DISABLED } from "./attachments.js";
+import { ATTACHMENTS_DISABLED } from "./attachments.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.js";
 import { VERSION } from "./constants.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.js";

@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import { MAX_ATTACHMENTS, MAX_OUTBOX_NAME } from "../attachments.js";
+import { MAX_ATTACHMENTS, MAX_OUTBOX_NAME } from "../attachments.ts";
 import {
 	blockLine,
 	forwardContext,
