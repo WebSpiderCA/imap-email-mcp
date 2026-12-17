@@ -4,7 +4,7 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MAX_TRIM_CHARS, trimText } from "../src/lib/trim.ts";
-import { MAX_THREAD_TEXT_BYTES } from "../src/lib/thread.js";
+import { MAX_THREAD_TEXT_BYTES } from "../src/lib/thread.ts";
 import { call, connectMcp, envFor } from "./support/mcp.js";
 import { hoodiecrow, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse } from "./support/mocks.js";
 import { outlookThreadMessages, outlookThreadOwn, outlookThreadTexts } from "./fixtures/trim/outlook-thread.js";
