@@ -177,10 +177,10 @@ export type SpecialFolder = keyof typeof SPECIAL;
  * @param config The account's config, for its folder overrides.
  * @param kind The role.
  * @return The override when it is set (truthy); else the path of the first selectable folder listed (no \Noselect)
- *   with the role's SPECIAL-USE flag; else of the selectable folder whose name is one of the role's common names in
- *   any case, the one with the fewest path parts first (a top-level folder, then one directly under INBOX), in the
- *   listed order among equals; null when no name matches (or the first match's path is empty). Rejects with LIST's
- *   error.
+ *   with the role's SPECIAL-USE flag, as listed (an empty path too: requireSpecialFolder refuses it); else of the
+ *   selectable folder whose name is one of the role's common names in any case, the one with the fewest path parts
+ *   first (a top-level folder, then one directly under INBOX), in the listed order among equals; null when no name
+ *   matches (or the first name match's path is empty). Rejects with LIST's error.
  */
 export async function resolveSpecialFolder(
 	client: Pick<ImapFlow, "list">,

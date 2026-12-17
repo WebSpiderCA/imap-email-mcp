@@ -166,7 +166,25 @@ the Gmail host not trimmed at its end, 714; `bin` dropped from Trash's names, 6;
 
 ## Review
 
-(Filled in by the review stage.)
+### B44 review (PR #56), step 1
+
+omp (B44-review-1) reviewed d030e61: 2026-12-17 02:59:55 to 03:05:37 (6 min); 24 turns, 53,752 input, 21,330
+output and 1,291,520 cache-read tokens (17,058 reasoning), $0.0153. Verdict: no blocking findings; one observation
+and two TSDoc nits. It compared the base's imapClient.js with imapClient.ts line by line, checked the rename commit
+and every importer, and in its worktree ran tsc, lint and format:check (clean), `node --check` on each changed `.js`,
+the loginError and MOVE/UIDPLUS tests alone (10 pass) and the full `npm test` (766 tests, 762 pass, 4 skipped). Every
+call on its allowlist (read-only git and text tools and the checks; it wrote only `.run/logs/` and its review file,
+ran no probe, and connected to nothing but the suite's own mock servers).
+
+### B44 review (PR #56), step 2
+
+| Finding | Outcome |
+| --- | --- |
+| 1 (observation) searchUids passes imapflow's `undefined` on (`Promise<number[] \| undefined>`) | Known (Step 0, PR body). Recorded for after B58 (D37): the callers narrow it when converted; tightening searchUids comes after B58 |
+| 2 (nit) resolveSpecialFolder's `@return` gives null for an empty path, but a SPECIAL-USE match with an empty path is returned as `""` | Correct. Fixed: the SPECIAL-USE path is returned as listed, an empty one too (requireSpecialFolder refuses it); null is for an empty path on the first name match |
+| 3 (nit) withImap's `@return`: if LOGOUT rejects and the fallback `close()` throws, close's error replaces `fn`'s | Wrong in practice: imapflow's `close()` (dist/esm/imap-flow.js 2525) only marks the close and runs closeConnection, whose body is wrapped in try/catch, so it doesn't throw. The TSDoc stands |
+
+TSDoc only: no runtime change, so no new test (Step 0's compare stands; the gate reruns).
 
 
 **From B43 (PR #55):** `src/types/index.ts`'s `SpecialFolder` union was written out by hand from this module's role table; derive it from the real values here (as B39 and B43 did for theirs) and show a value added to the source changes the type.
