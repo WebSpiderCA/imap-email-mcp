@@ -22,7 +22,7 @@ import { NO_CONTENT_ACCESS } from "../constants.ts";
 import { InputError } from "../errors.ts";
 import { displayAddresses } from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.js";
-import { MAX_READ_MIB, publicMessage, readMessage } from "../message.js";
+import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
 import { removeOne } from "../move.js";
