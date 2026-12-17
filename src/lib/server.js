@@ -33,7 +33,7 @@ import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { VERSION } from "./constants.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.js";
 import { draftHandlers, draftTools } from "./tools/drafts.js";
-import { organiseHandlers, organiseTools } from "./tools/organise.js";
+import { organiseHandlers, organiseTools } from "./tools/organise.ts";
 import { accountReads, readHandlers, readTools } from "./tools/read.js";
 import { SEND_DISABLED, sendHandlers, sendTools } from "./tools/send.js";
 

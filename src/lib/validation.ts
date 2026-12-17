@@ -10,7 +10,7 @@ import { InputError } from "./errors.ts";
 
 /**
  * parseUidTarget's result: exactly one of `uid` (one message) and `uids` (a list), the other never set, so a caller
- * can destructure both and tell them apart by which is set (tools/organise.js).
+ * can destructure both and tell them apart by which is set (tools/organise.ts).
  */
 type UidTarget = { uid: number; uids?: undefined } | { uid?: undefined; uids: number[] };
 
