@@ -159,3 +159,14 @@ test passes. Verdict: the conversion is faithful; one minor TSDoc finding.
 | --- | --- |
 | 1. readMessage's TSDoc says TypeError "when `options` isn't an object"; destructuring throws only for null and undefined (a number, string or boolean destructures to undefined fields) (nit) | Fixed: "when `options` is null or undefined (a number, string or boolean is destructured, not refused)"; the async function rejects, as the note says. The same phrase in Step 0 above corrected. The PR body's "non-object options" is the build stage's text; corrected in the Review fixes comment |
 | 1 (also). messageText's note omits that an undefined `parsed` throws too (`options` undefined takes the `= {}` default) (nit) | Fixed: "when `parsed` is null or undefined or `options` is null"; Step 0 likewise |
+
+Fixes in 85fe295 (TSDoc and this spec only, so no new test); the gate rerun clean (`npm test` 766, 762 pass, 4
+skipped; dist entry test; tsc, build, lint, format:check; audit 0).
+
+### B37 review (PR #49), fix check 1
+
+omp on 85fe295, 2026-12-16 21:58:01–21:59:21 (1 min 20 s); 10 turns, 18,693 input, 7,184 output (4,872 reasoning)
+and 284,672 cache-read tokens; $0.0048; every command within its allowlist, no flagged call. **Verdict: CONFIRMED**:
+both notes fixed (its probe: readMessage rejects with TypeError for null and undefined options and resolves for 5,
+"x", true, a Symbol and 1n; messageText throws for a null or undefined message and null options), no new finding;
+tsc, lint and format:check clean. PR CI on 85fe295 green (run 49979777458). No leftover nits.
