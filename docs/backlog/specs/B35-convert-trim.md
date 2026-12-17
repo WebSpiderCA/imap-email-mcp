@@ -127,4 +127,10 @@ one less) shows 51 differences and a different `MAX_TRIM_CHARS`, so the script s
 
 ## Review
 
-(Filled in by the review stage.)
+### B35 review (PR #47), step 1
+
+omp (DeepSeek V4.1 Flash) on cb7532d, 2026-12-16 21:08:50 to 21:11:04; 35,377 input, 9,483 output and 736,256
+cache-read tokens; $0.0084; 19 turns, no flagged tool calls, every command within its allowlist. **Verdict:
+APPROVED** (no findings: no defect, no minor, no nit). Its checks: `tsc --noEmit`, `lint`, `format:check`, `node
+--check` on the three changed `.js` files, `npm test` (766 tests: 762 pass, 4 skipped), `test/trim.test.js` (55
+pass) and `build` (no built file imports a `.ts` path), all clean. No step 2 or fix check was needed.
