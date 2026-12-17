@@ -363,7 +363,7 @@ const isPlainObject = (v: unknown): v is JsonObject => kindOf(v) === "object";
  * so a second entry for an account (or a second IMAP_HOST in one) would otherwise win without a word. Keys are
  * compared as decoded (`"\u0061"` is `"a"`), in objects at any depth; strings and arrays hold none.
  *
- * @param text A JSON text JSON.parse has accepted (readAccountsFile's, and checkState.js's state file). Other text is
+ * @param text A JSON text JSON.parse has accepted (readAccountsFile's, and checkState.ts's state file). Other text is
  *   not supported: an unterminated string never ends the scan, and a key that isn't a valid JSON string throws
  *   JSON.parse's SyntaxError.
  * @return The first key seen a second time in the same object; null when no object repeats a key.
@@ -465,7 +465,7 @@ function readSmallFile(path: string, where: string, id: FileId = {}): Buffer {
  * the folders that hold each of its steps count too (2.3 review): whoever may write one could replace the link, or a
  * folder on the way, with their own. Each real path is checked once, and each walk ends at the root.
  *
- * @param path The path as given (IMAP_ACCOUNTS_FILE, or IMAP_STATE_DIR for checkState.js).
+ * @param path The path as given (IMAP_ACCOUNTS_FILE, or IMAP_STATE_DIR for checkState.ts).
  * @param options For the tests: `platform` (process.platform), `uid` (this user's: process.getuid()), `realpath`
  *   (realpathSync.native) and `stat` (statSync).
  * @return `{ problem, at }`, `at` being the folder above it at fault (null for the path itself): "is owned by another
