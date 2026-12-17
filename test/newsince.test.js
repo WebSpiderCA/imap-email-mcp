@@ -28,7 +28,7 @@ import {
 	serverId,
 	STATE_FILE,
 	stateDirProblem,
-} from "../src/lib/checkState.js";
+} from "../src/lib/checkState.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.js";
 import { InputError } from "../src/lib/errors.ts";
 import { call, connectConfig, connectMcp, envFor } from "./support/mcp.js";
