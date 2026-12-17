@@ -26,6 +26,67 @@ import { execFile as nodeExecFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { win32 as winPath } from "node:path";
 
+import type { AccountConfig } from "../types/index.ts";
+
+/**
+ * The options every read's command runs with (credentialCommand): CREDENTIAL_TIMEOUT_MS, no console window, at most
+ * 64 KiB of output, the output as bytes, and the child's environment (no password variable; on Windows the name).
+ */
+type CredentialExecOptions = {
+	timeout: number;
+	windowsHide: boolean;
+	maxBuffer: number;
+	encoding: "buffer";
+	env: NodeJS.ProcessEnv;
+};
+
+/** A fixed command that reads one credential (credentialCommand): the program, its arguments and execFile's options. */
+type CredentialCommand = { file: string; args: string[]; options: CredentialExecOptions };
+
+/**
+ * credentialCommand's options: the platform and the environment (process.platform and process.env by default), and
+ * `exists` (for tests; existsSync by default), which says whether a secret-tool candidate is there.
+ */
+type CredentialCommandOptions = {
+	platform?: NodeJS.Platform;
+	env?: NodeJS.ProcessEnv;
+	exists?: (path: string) => boolean;
+};
+
+/**
+ * The execFile readCredential calls, with Node's signature (file, args, options, callback(err, stdout, stderr)):
+ * child_process.execFile, or a test's stand-in. Each value the callback gets is checked before it is read (a stand-in
+ * may give text, bytes or nothing), and its result is not read.
+ */
+type CredentialExecFile = (
+	file: string,
+	args: string[],
+	options: CredentialExecOptions,
+	callback: (err: unknown, stdout: unknown, stderr: unknown) => void,
+) => unknown;
+
+/** readCredential's options: the platform and the environment, as credentialCommand's, and the execFile it calls. */
+type ReadCredentialOptions = {
+	platform?: NodeJS.Platform;
+	env?: NodeJS.ProcessEnv;
+	execFile?: CredentialExecFile;
+};
+
+/** A reader of one stored credential by name, as resolvePasswords calls it: readCredential, or a test's stand-in. */
+type ReadPassword = (name: string) => Promise<string>;
+
+/** resolvePasswords' options: `read` (for tests; readCredential by default) reads one credential. */
+type ResolvePasswordsOptions = { read?: ReadPassword };
+
+/** What resolvePasswords reads and fills in of an account's config (AccountConfig, made by config.js's loadConfig). */
+type PasswordConfig = {
+	imap: Pick<AccountConfig["imap"], "pass" | "passCredential">;
+	smtp: Pick<AccountConfig["smtp"], "pass" | "passCredential" | "sharesImapPassword">;
+};
+
+/** The fields failureReason reads of a failed run's error: Node's `code` (an exit code or a name), `killed`, `signal`. */
+type ErrorField = "code" | "killed" | "signal";
+
 /** How long one read may take: 30 s (a keyring may be waiting to be unlocked). */
 export const CREDENTIAL_TIMEOUT_MS = 30000;
 /** The environment variable that carries the credential's name to the Windows script. */
@@ -45,13 +106,17 @@ const MACOS_NOT_FOUND_EXIT = 44;
  * attribute application. save-password.ps1 and save-password.sh set it.
  */
 export const MARKER = "imap-email-mcp";
-/** Where secret-tool is looked for, in order (Debian/Ubuntu/Fedora/Arch, a local build, NixOS); never through PATH. */
-export const SECRET_TOOL_PATHS = [
+/**
+ * Where secret-tool is looked for, in order (Debian/Ubuntu/Fedora/Arch, a local build, NixOS); never through PATH.
+ * Never empty: the first is named when none is there.
+ */
+export const SECRET_TOOL_PATHS: readonly [string, ...string[]] = [
 	"/usr/bin/secret-tool",
 	"/usr/local/bin/secret-tool",
 	"/run/current-system/sw/bin/secret-tool",
 ];
 
+/** How every read error says to create the credential. */
 const HOW_TO_CREATE =
 	'Create it with save-password.ps1 (Windows) or save-password.sh (macOS, Linux), or by hand with the mark imap-email-mcp; see the README, "Keeping your password out of the config"';
 
@@ -118,13 +183,25 @@ $out.Flush()
 exit 0
 `;
 
-/** -EncodedCommand takes the script as base64 of its UTF-16LE text. */
-function encodePowerShell(script) {
+/**
+ * Encode a script for -EncodedCommand, which takes it as base64 of its UTF-16LE text.
+ *
+ * @param script The script text.
+ * @return The base64 text.
+ */
+function encodePowerShell(script: string): string {
 	return Buffer.from(script, "utf16le").toString("base64");
 }
 
-/** An environment variable's value, looked up without regard to case (Windows names are case-insensitive). */
-function envGet(env, name) {
+/**
+ * Look up an environment variable's value without regard to case (Windows names are case-insensitive).
+ *
+ * @param env The environment (null or undefined, from a JavaScript caller, is taken as no variables).
+ * @param name The variable's name.
+ * @return The value of the first variable, in the environment's own order, whose name is `name` in any case;
+ *   undefined when there is none.
+ */
+function envGet(env: NodeJS.ProcessEnv, name: string): string | undefined {
 	const key = Object.keys(env || {}).find((k) => k.toUpperCase() === name.toUpperCase());
 	return key === undefined ? undefined : env[key];
 }
@@ -133,11 +210,19 @@ function envGet(env, name) {
  * Variables the child never gets: every one whose name ends in PASSWORD, in any case (IMAP_PASSWORD, SMTP_PASSWORD,
  * the numbered accounts' IMAP_<n>_PASSWORD and IMAP_<n>_SMTP_PASSWORD, and any other: by pattern, so a new one can't be
  * missed; 2.3 audit, AC5), and any stale copy of the name variable.
+ *
+ * @param name A variable's name.
+ * @return True when the child must not get the variable; false when it may.
  */
-const childEnvDropped = (name) => /PASSWORD$/i.test(name) || name.toUpperCase() === WINDOWS_NAME_VAR;
+const childEnvDropped = (name: string): boolean => /PASSWORD$/i.test(name) || name.toUpperCase() === WINDOWS_NAME_VAR;
 
-/** The store each platform reads, as the errors name it. */
-function storeName(platform = process.platform) {
+/**
+ * Name the store each platform reads, as the errors name it.
+ *
+ * @param platform The platform (process.platform by default): win32, darwin, or any other for the Secret Service.
+ * @return The store's name.
+ */
+function storeName(platform: NodeJS.Platform = process.platform): string {
 	if (platform === "win32") return "Windows Credential Manager";
 	if (platform === "darwin") return "the macOS Keychain";
 	return "the Secret Service keyring";
@@ -146,9 +231,14 @@ function storeName(platform = process.platform) {
 /** A drive path such as C:\Windows: never a UNC path (\\server\share) or a root-relative one (\Windows). */
 const DRIVE_PATH = /^[A-Za-z]:\\/;
 
-/** The environment for the child: the caller's, without the variables childEnvDropped names. */
-function childEnvironment(env) {
-	const out = {};
+/**
+ * Build the environment for the child: the caller's, without the variables childEnvDropped names.
+ *
+ * @param env The caller's environment (null or undefined, from a JavaScript caller, is taken as no variables).
+ * @return A new object with every other variable, in the same order; the caller's is not changed.
+ */
+function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const out: NodeJS.ProcessEnv = {};
 	for (const [k, v] of Object.entries(env || {})) {
 		if (!childEnvDropped(k)) out[k] = v;
 	}
@@ -160,9 +250,20 @@ function childEnvironment(env) {
  * no shell, and the child never gets a password variable. On Windows the name is only in options.env; elsewhere it is
  * one array argument. `exists` (for tests) says whether a secret-tool candidate is there; with none, the first is
  * named, so the run fails as not found.
+ *
+ * @param name The credential's name, as IMAP_PASSWORD_CREDENTIAL or SMTP_PASSWORD_CREDENTIAL gives it.
+ * @param options `platform` and `env` (process.platform and process.env by default), and `exists` (existsSync by
+ *   default). On Windows powershell.exe is under the environment's SystemRoot (in any case) when that is a drive
+ *   path, else under C:\Windows. Any platform but win32 and darwin reads the Secret Service.
+ * @return The program (an absolute path), its arguments and execFile's options (CREDENTIAL_TIMEOUT_MS, windowsHide,
+ *   a 64 KiB maxBuffer, the output as bytes, the child's environment). Runs nothing. Throws TypeError when `options`
+ *   is null, or when `exists` isn't a function (any platform but win32 and darwin).
  */
-export function credentialCommand(name, { platform = process.platform, env = process.env, exists = existsSync } = {}) {
-	const base = {
+export function credentialCommand(
+	name: string,
+	{ platform = process.platform, env = process.env, exists = existsSync }: CredentialCommandOptions = {},
+): CredentialCommand {
+	const base: CredentialExecOptions = {
 		timeout: CREDENTIAL_TIMEOUT_MS,
 		windowsHide: true,
 		maxBuffer: 64 * 1024,
@@ -201,36 +302,66 @@ const MACOS_PASSWORD_LINE = /^password: (.*)$/;
  * two spaces and a quoted, escaped copy, ignored here). Unlike -w (which prints any such password as bare lower-case
  * hex, so a password that is itself hex can't be told apart), this is unambiguous. Returns the bytes as UTF-8 text,
  * or null when the output isn't in that form or the bytes aren't UTF-8. The output is never shown.
+ *
+ * @param stderr The command's stderr as text (readCredential reads its bytes as Latin-1); of several password lines,
+ *   the last is read.
+ * @return The password ("" for an empty value), or null when no line is in that form or the bytes aren't UTF-8.
+ *   Throws nothing.
  */
-export function parseMacPassword(stderr) {
+export function parseMacPassword(stderr: string): string | null {
 	const lines = String(stderr).split(/\r?\n/);
 	const line = lines.filter((l) => MACOS_PASSWORD_LINE.test(l)).at(-1);
 	if (line === undefined) return null;
-	const rest = MACOS_PASSWORD_LINE.exec(line)[1];
-	let bytes;
+	const rest = MACOS_PASSWORD_LINE.exec(line)?.[1];
+	// Defensive: the line matched MACOS_PASSWORD_LINE (no g flag, so test leaves no state), and its group always takes part.
+	if (rest === undefined) return null;
+	let bytes: Buffer;
+	// The digits group always takes part when the pattern matches, so `digits` is set exactly when `hex` is.
 	const hex = /^0x((?:[0-9A-F]{2})+)(?: {2}".*")?$/.exec(rest);
-	if (hex) bytes = Buffer.from(hex[1], "hex");
+	const digits = hex?.[1];
+	if (digits !== undefined) bytes = Buffer.from(digits, "hex");
 	else if (rest === "") return "";
 	else if (/^"[\x20-\x5b\x5d-\x7e]*"$/.test(rest)) return rest.slice(1, -1);
 	else return null;
 	try {
 		return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 	} catch {
+		// Not UTF-8: the fatal decoder's TypeError, which carries nothing of the value, is not passed on.
 		return null;
 	}
 }
 
-/** Why a read failed, without the command's output (which could hold the password). */
-function failureReason(err, platform) {
-	if (err && err.code === "ENOENT") {
+/**
+ * A field of a failed run's error, read as `err.code`, `err.killed` and `err.signal` read it once `err` was truthy:
+ * execFile's errors carry them (an exit code or a Node error name; killed and the signal after the timeout).
+ *
+ * @param err The error execFile gave, or the value it threw.
+ * @param field The field to read.
+ * @return The field (own or inherited), or undefined when the value is falsy or a primitive.
+ */
+const errorField = (err: unknown, field: ErrorField): unknown =>
+	(typeof err === "object" && err !== null) || typeof err === "function" ? Reflect.get(err, field) : undefined;
+
+/**
+ * Why a read failed, without the command's output (which could hold the password).
+ *
+ * @param err The error execFile gave (or threw): its `code` (ENOENT, ERR_CHILD_PROCESS_STDIO_MAXBUFFER, or the exit
+ *   code), `killed` and `signal` are read; nothing else, so neither its message nor its output reaches the reason.
+ * @param platform The platform the command ran on, which says what an exit code means.
+ * @return The reason, for readCredential's error: a missing tool, a timeout, too large a value, what the platform's
+ *   exit code means, or "the command failed" (with the exit code when it is a number). Throws nothing.
+ */
+function failureReason(err: unknown, platform: NodeJS.Platform): string {
+	if (errorField(err, "code") === "ENOENT") {
 		if (platform === "win32") return "powershell.exe was not found";
 		if (platform === "darwin") return "/usr/bin/security was not found";
 		return `secret-tool was not found in ${SECRET_TOOL_PATHS.join(", ")}: install libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch)`;
 	}
-	if (err && (err.killed || err.signal))
+	if (errorField(err, "killed") || errorField(err, "signal"))
 		return `it took longer than ${CREDENTIAL_TIMEOUT_MS / 1000} s (is the keyring locked?)`;
-	if (err && err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "the stored value is too large";
-	const exit = err && typeof err.code === "number" ? err.code : null;
+	if (errorField(err, "code") === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "the stored value is too large";
+	const code = errorField(err, "code");
+	const exit = typeof code === "number" ? code : null;
 	const foreign =
 		"an item another program made under this name is never read, so it can never be sent to a mail server as your password";
 	if (platform === "win32" && exit === WINDOWS_NOT_FOUND_EXIT) return "no Generic credential has this name";
@@ -250,8 +381,13 @@ function failureReason(err, platform) {
 	return exit !== null ? `the command failed (exit ${exit})` : "the command failed";
 }
 
-/** A credential name as the errors show it: quoted, with any line break or quote escaped. */
-function shown(name) {
+/**
+ * Show a credential name as the errors show it: quoted, with any line break or quote escaped.
+ *
+ * @param name The credential's name.
+ * @return The name as a JSON string.
+ */
+function shown(name: string): string {
 	return JSON.stringify(name);
 }
 
@@ -259,17 +395,30 @@ function shown(name) {
  * The password stored under `name`, read with the platform's fixed command. `execFile` is injectable for tests
  * (Node's signature: file, args, options, callback(err, stdout, stderr)). Rejects with an Error that names the
  * credential and never holds the value or the command's output.
+ *
+ * @param name The credential's name.
+ * @param options `platform` and `env` (process.platform and process.env by default), as credentialCommand takes
+ *   them, and `execFile` (child_process.execFile by default).
+ * @return A promise that resolves to the password as stored: on Windows and the Secret Service the command's stdout as
+ *   UTF-8, a trailing newline kept (neither adds one); on macOS what parseMacPassword reads from stderr. It rejects
+ *   with an Error (`Could not read the credential "<name>" from <store>: <reason>. <how to create it>.`, no `cause`)
+ *   when the command fails, times out, isn't found or gives too much output, when execFile throws, when macOS's
+ *   output isn't in the form expected or isn't UTF-8, and when the value is empty. Throws TypeError (before any
+ *   promise) when `options` is null.
  */
-export function readCredential(name, { platform = process.platform, env = process.env, execFile = nodeExecFile } = {}) {
+export function readCredential(
+	name: string,
+	{ platform = process.platform, env = process.env, execFile = nodeExecFile }: ReadCredentialOptions = {},
+): Promise<string> {
 	const { file, args, options } = credentialCommand(name, { platform, env });
 	const store = storeName(platform);
-	return new Promise((resolve, reject) => {
-		const fail = (reason) =>
+	return new Promise<string>((resolve, reject) => {
+		const fail = (reason: string): void =>
 			reject(new Error(`Could not read the credential ${shown(name)} from ${store}: ${reason}. ${HOW_TO_CREATE}.`));
 		try {
 			execFile(file, args, options, (err, stdout, stderr) => {
 				if (err) return fail(failureReason(err, platform));
-				const asText = (b) => (Buffer.isBuffer(b) ? b.toString("latin1") : String(b ?? ""));
+				const asText = (b: unknown): string => (Buffer.isBuffer(b) ? b.toString("latin1") : String(b ?? ""));
 				// macOS: the password line on stderr, as parseMacPassword reads it; elsewhere stdout is the value, as stored.
 				const text =
 					platform === "darwin"
@@ -294,19 +443,30 @@ export function readCredential(name, { platform = process.platform, env = proces
  * IMAP_PASSWORD, only when it is the IMAP host (smtp.sharesImapPassword, from loadConfig: SMTP_HOST unset or the same
  * as IMAP_HOST; 2.1.1, CR10), so the IMAP password never goes to another host. Call after validateConfig reports no problems. Errors start with the variable that named the
  * credential.
+ *
+ * @param config One account's config (AccountConfig), changed in place: its `imap.pass` and `smtp.pass` are set.
+ * @param options `read` (readCredential by default) reads one credential by name; a name both IMAP and SMTP give is
+ *   read once. It rejects with an Error, as readCredential does.
+ * @return A promise that resolves to the same config once its passwords are in. It rejects with an Error
+ *   (`IMAP_PASSWORD_CREDENTIAL: <read's message>` or `SMTP_PASSWORD_CREDENTIAL: …`) when a read fails, and with
+ *   TypeError when `config` (or its `imap` or `smtp`) is null or undefined or `options` is null.
  */
-export async function resolvePasswords(config, { read = readCredential } = {}) {
-	const cache = new Map();
-	const get = async (variable, name) => {
+export async function resolvePasswords<T extends PasswordConfig>(
+	config: T,
+	{ read = readCredential }: ResolvePasswordsOptions = {},
+): Promise<T> {
+	const cache = new Map<string, Promise<string>>();
+	const get = async (variable: string, name: string): Promise<string> => {
 		if (!cache.has(name)) {
 			cache.set(
 				name,
-				read(name).catch((err) => {
+				// read rejects with an Error (its contract above); the reason is read as it always was.
+				read(name).catch((err: Error) => {
 					throw new Error(`${variable}: ${err.message}`);
 				}),
 			);
 		}
-		return cache.get(name);
+		return cache.get(name)!;
 	};
 	if (config.imap.passCredential) config.imap.pass = await get("IMAP_PASSWORD_CREDENTIAL", config.imap.passCredential);
 	if (config.smtp.passCredential) config.smtp.pass = await get("SMTP_PASSWORD_CREDENTIAL", config.smtp.passCredential);

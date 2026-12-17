@@ -23,7 +23,7 @@ import {
 	parseMacPassword,
 	readCredential,
 	resolvePasswords,
-} from "../src/lib/credentials.js";
+} from "../src/lib/credentials.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.js";
 import { INDEX_PATH } from "./support/mcp.js";
 
