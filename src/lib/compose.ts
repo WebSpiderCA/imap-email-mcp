@@ -201,13 +201,12 @@ type ComposedMail = {
  * files from outbox/ it isn't checked: update_draft's kept parts (also with attachments: [], keeping an image the HTML
  * shows) are the stored draft's own, so the new draft is never bigger than the stored one plus the new text. A
  * forward that carries the original's attachments (`forwarded`: how many) is checked too, and then the error names
- * include_attachments: false (B14, D21).
+ * include_attachments: false (B14, D21). Throws InputError ("Nothing was saved or sent") when there are files or
+ * forwarded attachments and the message is over MAX_SEND_BYTES.
  *
  * @param raw The message as buildRaw built it.
  * @param files The files from outbox/ it carries (outboxAttachments'; undefined or [] for none).
  * @param forwarded How many of the original's attachments a forward carries (0 or undefined for none).
- * @return Nothing. Throws InputError ("Nothing was saved or sent") when there are files or forwarded attachments and
- *   the message is over MAX_SEND_BYTES.
  */
 export function checkMessageSize(raw: Buffer, files: OutboxFiles, forwarded: number = 0): void {
 	if ((files?.length || forwarded) && raw.length > MAX_SEND_BYTES) {
@@ -291,8 +290,9 @@ async function partText(bytes: Buffer, body: BodyPart): Promise<string> {
  * @param structure The original's body structure, or undefined when the server gave none.
  * @return A promise of the text and whether it was cut (by the extra byte, or by the size the structure or the server
  *   gives; a missing size is never over). The text is "" when the message has no body text part or the server gave
- *   no bytes for it, and undefined when, without a structure, it gave no source. Rejects with imapflow's error when
- *   the FETCH fails.
+ *   no bytes for it, and undefined when the whole source was read (no structure, or a body text part whose part
+ *   number PART_NUMBER refuses, such as `TEXT` or `1.0`) and the server gave no source. Rejects with imapflow's error
+ *   when the FETCH fails.
  */
 async function quotedText(
 	client: Pick<ImapFlow, "fetchOne">,

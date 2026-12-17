@@ -216,7 +216,28 @@ owner's addresses, 1,232 / 28. `npm test`: 766 tests, 762 pass, 4 skipped, as on
 
 ## Review
 
-(Filled in by the review stage.)
+### B47 review (PR #59), step 1
+
+omp (DeepSeek V4.1 Flash) on 627666c, 2026-12-17 08:25:45 to 08:31:54; 95,115 input, 26,721 output and 3,614,848
+cache-read tokens; $0.0278; 45 turns, every command within its allowlist (one flagged call, the review file's own
+write; one probe script, `.run/tmp/codediff.mjs`, importing only typescript and prettier and writing only under
+`.run/tmp/`; no connection other than the test suite's own local servers). **Verdict: APPROVED** (no defect; two
+documentation nits). Its own code-only diff (both files through `ts.transpileModule` without comments, then Prettier)
+shows only quotedText's five narrowings, envelopeAddresses' `Boolean(a.address)` and the layout of replyContext's
+query, each giving today's result for a `false`, `null` or `undefined` row and a missing or `null` size; the four
+assertions erased; every importer naming `compose.ts`; `ComposedMail` fitting nodemailer 10.6.7's options. Its checks:
+`format:check`, `lint`, `tsc --noEmit`, `build` (fix-dts-imports: 37 paths in 20 of 31 files; no built file imports
+a `.ts` path), `node --check dist/lib/compose.js`, `npm test` (766: 762 pass, 4 skipped) and `test/entry.test.js`
+against `dist/index.js`, all clean. The review stage checked too: blockLine's class reads
+`؜‎‏‪-‮⁦-⁩` as escapes (the only non-ASCII characters in the file are `§` in
+comments); buildRaw still builds only with MailComposer; recipients and the quoted original are unchanged.
+
+| Finding | Outcome |
+| --- | --- |
+| 1. checkMessageSize (`void`) has `@return Nothing. Throws InputError …`; AGENTS.md: leave out `@return` for plain `void` (nit) | Fixed: the throw sentence moved into the description, `@return` removed |
+| 2. quotedText's `@return` says the text is undefined only "without a structure"; it is also undefined when the body text part's number fails PART_NUMBER (`TEXT`, `1.0`) and the source FETCH gives no source (nit) | Fixed: the `@return` names both ways the whole source is read |
+
+Both are comment-only changes (no code line differs), so the comparison and the tests need no rerun beyond the gate.
 
 
 **From B34 (PR #46):** imapflow's and mailparser's own types (now used by `messageParts.ts`) allow `body.encoding`, `body.size` and an attachment's `a.size` to be undefined; where this module reads them, narrow explicitly in a way that keeps today's behaviour for a missing value, and show it in the comparison.
