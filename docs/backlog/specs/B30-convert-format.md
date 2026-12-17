@@ -118,3 +118,10 @@ name (`&`, `wait`, `nohup`, `disown`, `jobs`, `bg`/`fg`).
 
 Gate on the fix: `npm test` 762 (758 pass, 4 skipped, 0 fail); `IMAP_MCP_ENTRY=dist/index.js` entry test pass;
 `format:check`, `lint`, `tsc --noEmit`, `build` clean (no `dist` file imports a `.ts` path); `npm audit --omit=dev` 0.
+
+### B30 review (PR #42), fix check 1
+
+omp on 5a5900a, 2026-12-16 17:05:53 to 17:06:19, 6 turns, 7,781 input, 1,549 output and 95,232 cache-read tokens,
+$0.0015. **Verdict: CONFIRMED.** The TSDoc finding is fixed (no `@returns` or `@param x - ` left in `format.ts`); no
+new finding, no defect, no nit. `format:check`, `lint` and `tsc --noEmit` pass in its worktree. Every command it ran
+was on the allowlist.
