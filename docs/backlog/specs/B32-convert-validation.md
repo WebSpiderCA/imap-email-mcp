@@ -153,8 +153,11 @@ without `maxBodyChars`, which needs `AccountConfig` resolved; `MAX_LIMIT` as a s
 'description'` errors at `common.d.ts` lines 125 and 130, which the base's declarations have too (tsc's declaration
 for common.js's JSON-schema objects, not an import path). `npm pack --dry-run` lists 132 files: `dist/` (124), the
 three `scripts/` (the two password scripts and this one), `.env.example`, `CHANGELOG.md`, `LICENSE`, `README.md`,
-`package.json`; no `src/` or `test/`; no packed `.d.ts` holds a `.ts` path. A git install's `prepare` (`husky && npm
-run build`) has the repository's `scripts/`, so it runs the same build.
+`package.json`; no `src/` or `test/`; no packed `.d.ts` holds a `.ts` path. A git install runs `prepare` (`husky && npm
+run build`) in the clone, which has `scripts/`: `npm install "git+file:///…/imap-email-mcp#b32-convert-validation"` in
+a throwaway project (`.run/tmp/b32/gitinstall`) built the package; its `dist/` holds no `.ts` path in any `.js` or
+`.d.ts` (`validation.d.ts` imports `../types/index.js`, `tools/common.d.ts` `../validation.js`), and its
+`dist/index.js` starts (it stops at the missing IMAP settings, as it should).
 
 ## Review
 
