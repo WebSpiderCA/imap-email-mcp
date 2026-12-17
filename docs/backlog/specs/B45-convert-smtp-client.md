@@ -164,4 +164,21 @@ SMTP_SECURE=true too, 862.
 
 ## Review
 
-(Filled in by the review stage.)
+### B45 review (PR #57), step 1
+
+omp (DeepSeek V4.1 Flash) on dfacc57, 2026-12-17 03:37:47 to 03:47:57; 59,519 input, 36,081 output and 1,538,688
+cache-read tokens; $0.0210; 24 turns, every command within its allowlist (no flagged call; no probe script, no
+connection other than the test suite's own local servers). **Verdict: APPROVED** (no defect, no minor, no nit). It
+found `9eb21fb` a pure rename, the only runtime difference `const failure = err;` in the two catch blocks (the same
+fields read in the same order, `throw err` unchanged, so D13's handover at `pipe` and the ESTREAM and `responseCode`
+checks are as before), every importer naming `smtpClient.ts`, exactly two `err as ErrorFields` assertions and the
+TSDoc claims matching the code. Its checks: `tsc --noEmit`, `format:check`, `lint`, `build` (fix-dts-imports: 30
+paths in 17 of 31 files; no built file imports a `.ts` path), `test/send.test.js` (14 pass), `npm test` (766: 762
+pass, 4 skipped) and `npm audit --omit=dev` (0), all clean.
+
+| Finding | Outcome |
+| --- | --- |
+| 1. `SMTPSentMessageInfo`'s `[key: string]: any` index signature lets a caller read an undeclared field as `any` (observation, already in Step 0) | Recorded for after B58 (D37); no change |
+| 2. A non-certificate STARTTLS failure (220, then not TLS) passes nodemailer's ESOCKET/CONN text without the "neither the password nor the message was sent" wording (observation, already in Step 0) | Recorded for after B58 (D37); no change |
+
+No step 2 code change or fix check was needed.
