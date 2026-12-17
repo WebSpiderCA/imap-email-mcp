@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { loadConfig } from "../src/lib/config.js";
+import { loadConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
 import { toolDefinitions } from "../src/lib/server.js";
 import { INDEX_PATH, indexEnv } from "./support/mcp.js";

@@ -234,7 +234,7 @@ function requireRealFolder(path: string, label: string): void {
  * `subfolders`, an outbox/ or received/ already there is checked as prepareAttachmentDir checks it (B12, CO12), so
  * startup reports it before the passwords are read.
  *
- * @param dir ATTACHMENT_DIR as configured (config.js: validateConfig, at startup).
+ * @param dir ATTACHMENT_DIR as configured (config.ts: validateConfig, at startup).
  * @param options `subfolders`: also check an outbox/ or received/ already there; false by default.
  * @return Its label for messages: `ATTACHMENT_DIR "<dir>"`. Throws Error starting with that label when the path isn't
  *   absolute or isn't a real folder (requireRealFolder), and, with `subfolders`, when a subfolder there isn't a real

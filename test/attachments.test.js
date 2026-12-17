@@ -27,7 +27,7 @@ import {
 } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
-import { loadConfig } from "../src/lib/config.js";
+import { loadConfig } from "../src/lib/config.ts";
 import { createServer } from "../src/lib/server.js";
 import { call, connectMcp, envFor, escapeRegExp, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.js";
 import {
@@ -460,7 +460,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 	});
 
 	it("creates outbox/ and received/; a missing, relative, file or linked ATTACHMENT_DIR, or linked subfolder, stops the server", async () => {
-		const { loadConfig: load, validateConfig, prepareAttachments } = await import("../src/lib/config.js");
+		const { loadConfig: load, validateConfig, prepareAttachments } = await import("../src/lib/config.ts");
 		const check = (dir, extra = {}) => validateConfig(load({ ...base, ATTACHMENT_DIR: dir, ...extra }));
 		const ok = fresh();
 		assert.deepEqual(check(ok.dir), []);
@@ -558,7 +558,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 		const r = fresh();
 		const imap = hoodiecrow({ storage: B9_STORAGE.gmail(), plugins: LAYOUTS.gmail.plugins });
 		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
-		const { loadConfig: load, validateConfig, prepareAttachments } = await import("../src/lib/config.js");
+		const { loadConfig: load, validateConfig, prepareAttachments } = await import("../src/lib/config.ts");
 		const config = load(envFor(imap.address().port, { ATTACHMENT_DIR: r.dir }));
 		assert.deepEqual(validateConfig(config), []);
 		assert.deepEqual(prepareAttachments(config), []);
@@ -2202,7 +2202,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		} finally {
 			await files.mcp.close();
 		}
-		const { validateConfig } = await import("../src/lib/config.js");
+		const { validateConfig } = await import("../src/lib/config.ts");
 		assert.equal(loadConfig(envFor(1)).maxReceivedBytes, 1073741824, "default 1 GiB");
 		assert.deepEqual(validateConfig(loadConfig(envFor(1, { MAX_RECEIVED_BYTES: "lots" }))), [
 			'MAX_RECEIVED_BYTES must be a positive whole number (got "lots")',

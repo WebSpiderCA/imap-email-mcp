@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactList } from "../src/lib/compact.ts";
-import { loadConfig, MAX_IGNORE_SENDERS, validateConfig } from "../src/lib/config.js";
+import { loadConfig, MAX_IGNORE_SENDERS, validateConfig } from "../src/lib/config.ts";
 import { call, connectConfig, connectMcp, envFor } from "./support/mcp.js";
 import { accountImap, appendRaw, encodedWord, hoodiecrow, mime, refuse, startImap } from "./support/mocks.js";
 

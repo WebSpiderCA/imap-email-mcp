@@ -37,7 +37,7 @@ import { InputError } from "./errors.ts";
  */
 type StateDirOptions = Parameters<typeof othersMayWrite>[1];
 
-/** What serverId reads of an account's config (AccountConfig, made by config.js): the IMAP host, port and user. */
+/** What serverId reads of an account's config (AccountConfig, made by config.ts): the IMAP host, port and user. */
 type ServerIdConfig = { imap: Pick<AccountConfig["imap"], "host" | "port" | "user"> };
 
 /** One folder's entry: its UIDVALIDITY (up to 20 digits), the highest UID marked checked, and when (an ISO date). */

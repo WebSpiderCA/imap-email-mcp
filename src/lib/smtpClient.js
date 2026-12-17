@@ -6,7 +6,7 @@
  */
 
 import nodemailer from "nodemailer";
-import { accountName } from "./config.js";
+import { accountName } from "./config.ts";
 import { NO_CONTENT_ACCESS } from "./constants.ts";
 import { certificateAdvice, serverText, TLS_CERT_ERROR } from "./errors.ts";
 

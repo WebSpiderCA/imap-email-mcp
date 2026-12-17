@@ -78,7 +78,7 @@ type ReadPassword = (name: string) => Promise<string>;
 /** resolvePasswords' options: `read` (for tests; readCredential by default) reads one credential. */
 type ResolvePasswordsOptions = { read?: ReadPassword };
 
-/** What resolvePasswords reads and fills in of an account's config (AccountConfig, made by config.js's loadConfig). */
+/** What resolvePasswords reads and fills in of an account's config (AccountConfig, made by config.ts's loadConfig). */
 type PasswordConfig = {
 	imap: Pick<AccountConfig["imap"], "pass" | "passCredential">;
 	smtp: Pick<AccountConfig["smtp"], "pass" | "passCredential" | "sharesImapPassword">;

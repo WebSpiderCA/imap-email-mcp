@@ -13,47 +13,32 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import type { ACCOUNT_SETTINGS } from "../lib/accounts.ts";
+import type { TOOL_GROUPS } from "../lib/config.ts";
 
 // The fixed value sets that several modules share, as string-literal unions.
 
 /**
- * Every tool the server can list, grouped as IMAP_TOOLS's groups are (config.js's TOOL_GROUPS): read, organise,
- * drafts, send, attachments. Produced by the tool definitions in tools/*.js; read by config.js (TOOL_GROUPS,
- * TOOL_NEEDS), server.js (the tools that read several accounts, the per-account switches) and index.js (the startup
- * line's switches).
+ * Every tool the server can list, grouped as IMAP_TOOLS's groups are (config.ts's TOOL_GROUPS): read, organise,
+ * drafts, send, attachments. Derived from TOOL_GROUPS' values, so a tool added there is one here. Produced by the tool
+ * definitions in tools/*.js; read by config.ts (TOOL_GROUPS, TOOL_NEEDS), server.js (the tools that read several
+ * accounts, the per-account switches) and index.js (the startup line's switches).
  */
-export type ToolName =
-	| "list_folders"
-	| "list_emails"
-	| "get_email"
-	| "search_emails"
-	| "get_thread"
-	| "move_email"
-	| "mark_email"
-	| "delete_email"
-	| "list_drafts"
-	| "get_draft"
-	| "create_draft"
-	| "update_draft"
-	| "send_email"
-	| "send_draft"
-	| "list_attachments"
-	| "download_attachment";
+export type ToolName = (typeof TOOL_GROUPS)[keyof typeof TOOL_GROUPS][number];
 
 /**
  * The special folders found by role: the IMAP_DRAFTS_FOLDER, IMAP_SENT_FOLDER and IMAP_TRASH_FOLDER overrides, then
  * the SPECIAL-USE flag, then the common names (imapClient.js's resolveSpecialFolder). The keys of the config's
- * `folders` (config.js); asked for by send.js (sent), tools/drafts.js and tools/send.js (drafts) and tools/organise.js
+ * `folders` (config.ts); asked for by send.js (sent), tools/drafts.js and tools/send.js (drafts) and tools/organise.js
  * (trash).
  */
 export type SpecialFolder = "drafts" | "sent" | "trash";
 
 /**
  * SMTP_SAVE_SENT's values: `auto` saves a copy of a sent message to Sent unless the provider files one itself, `true`
- * always saves one, `false` never does. validateConfig (config.js) refuses any other value, so the server starts only
- * with one of these; send.js reads it.
+ * always saves one, `false` never does. Derived in config.ts from its SAVE_SENT_VALUES (validateConfig's list), so a
+ * value added there is one here; send.js reads it.
  */
-export type SaveSent = "auto" | "true" | "false";
+export type { SaveSent } from "../lib/config.ts";
 
 /**
  * list_emails' and search_emails' `format` (B24): `json` (the default), an object per message, or `compact`, one
@@ -74,18 +59,18 @@ export type OriginalState = "removed" | "flagged-deleted" | "not-flagged";
 /**
  * A per-account setting by its single-account name: accounts.ts's ACCOUNT_SETTINGS' keys, derived from it, so a
  * setting added there is one here. An account found in an accounts file or numbered variables carries its settings
- * under these names, so config.js reads every account with the same code as the single account.
+ * under these names, so config.ts reads every account with the same code as the single account.
  */
 export type AccountSettingName = keyof typeof ACCOUNT_SETTINGS;
 
 /**
  * One account's settings as text, as the variables would hold them: a numbered variable's value, or an accounts file's
- * value turned into a string once its type was checked. Made by accounts.ts (findAccounts), read by config.js (loadOne)
+ * value turned into a string once its type was checked. Made by accounts.ts (findAccounts), read by config.ts (loadOne)
  * with the single-account defaults and checks. Only the settings given are present.
  */
 export type AccountSettings = Partial<Record<AccountSettingName, string>>;
 
-/** An account found by accounts.ts (findAccounts) for config.js (loadConfig) to read. */
+/** An account found by accounts.ts (findAccounts) for config.ts (loadConfig) to read. */
 export type FoundAccount = {
 	/** The account's name: lower case, a letter or digit first, at most 32 characters (accounts.ts's ACCOUNT_NAME). */
 	name: string;
@@ -107,8 +92,8 @@ export type FileId = {
 };
 
 /**
- * findAccounts' result (accounts.ts), read by loadConfig (config.js). `single`: only the single-account variables (or
- * nothing) are set, and config.js reads them as it always has. `conflict`: more than one way is set, which is always an
+ * findAccounts' result (accounts.ts), read by loadConfig (config.ts). `single`: only the single-account variables (or
+ * nothing) are set, and config.ts reads them as it always has. `conflict`: more than one way is set, which is always an
  * error, never an order of precedence (D41). `numbered` and `file`: the accounts found, or none and the problems; the
  * file is all or nothing.
  */
@@ -118,9 +103,9 @@ export type FindAccountsResult =
 	| { way: "numbered"; accounts: FoundAccount[]; problems: string[] }
 	| { way: "file"; file: string; fileId: FileId; accounts: FoundAccount[]; problems: string[] };
 
-// The resolved config (config.js's loadConfig): the single account's, or the server's with several accounts.
+// The resolved config (config.ts's loadConfig): the single account's, or the server's with several accounts.
 
-/** The IMAP connection's settings (config.js's loadOne), as imapClient.js's withImap opens it. */
+/** The IMAP connection's settings (config.ts's loadOne), as imapClient.js's withImap opens it. */
 type ImapSettings = {
 	/** IMAP_HOST, trimmed; undefined when unset or blank (validateConfig reports it missing). */
 	host: string | undefined;
@@ -144,7 +129,7 @@ type ImapSettings = {
 	socketTimeout: number;
 };
 
-/** The SMTP connection's settings (config.js's loadOne), as smtpClient.js opens it. */
+/** The SMTP connection's settings (config.ts's loadOne), as smtpClient.js opens it. */
 type SmtpSettings = {
 	/** SMTP_HOST, trimmed, else IMAP_HOST. */
 	host: string | undefined;
@@ -210,7 +195,7 @@ type MarkExecFile = (
 /**
  * One account's config: what a tool handler is given, and no other account's settings or password (B21); with
  * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`). The single account's
- * config is the whole config and has none of the fields marked "several accounts". Made by config.js (loadOne, then
+ * config is the whole config and has none of the fields marked "several accounts". Made by config.ts (loadOne, then
  * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.ts, signatureFile.ts,
  * checkState.ts, server.js, index.js).
  */
@@ -252,7 +237,7 @@ export type AccountConfig = TestSettings & {
 	tools: string[] | null;
 	/** IMAP_STATE_DIR: server-wide; where list_emails' new_only keeps its state, as written; null when unset. */
 	stateDir: string | null;
-	/** Several accounts: the account's name. accountName (config.js) gives `default` without it. */
+	/** Several accounts: the account's name. accountName (config.ts) gives `default` without it. */
 	name?: string;
 	/** Several accounts: how a message names the account (FoundAccount's `label`). */
 	label?: string;
@@ -270,7 +255,7 @@ export type AccountConfig = TestSettings & {
 
 /**
  * The config with several accounts (an accounts file or numbered variables): each account's config, and the
- * server-wide settings once. Made by config.js's loadConfig; read by config.js, server.js and index.js.
+ * server-wide settings once. Made by config.ts's loadConfig; read by config.ts, server.js and index.js.
  */
 export type ServerConfig = Pick<TestSettings, "accountResultLimit"> & {
 	/** How the accounts were configured; `conflict` has no accounts and only its problem. */
@@ -290,11 +275,11 @@ export type ServerConfig = Pick<TestSettings, "accountResultLimit"> & {
 	stateDir: string | null;
 };
 
-/** loadConfig's result (config.js): the single account's config, or the server's with several accounts. */
+/** loadConfig's result (config.ts): the single account's config, or the server's with several accounts. */
 export type Config = AccountConfig | ServerConfig;
 
 /**
- * What the tool list is built from with several accounts (config.js's toolView): the switches are "any account's",
+ * What the tool list is built from with several accounts (config.ts's toolView): the switches are "any account's",
  * and `attachmentDir` and `stateDir` are true, never a path, so it is never a config a handler could use. Read by the
  * tool definitions in tools/*.js and by server.js.
  */
