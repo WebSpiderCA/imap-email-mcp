@@ -239,3 +239,17 @@ message; an empty Zone.Identifier stream after a failed mark write) as recorded,
 | F3 (note) `String(getField(err, "message"))` turns a test hook's non-string `message` into its string form | By design, recorded in Step 0 (the thrown-value narrowing; unreachable through the module's real paths); Step 0 now names the non-string `message` case too |
 
 Comments and the spec only: no runtime change, so no new test (Step 0's compare stands; the gate reruns).
+
+### B41 review (PR #53), fix check 1
+
+omp on 1befdb2, 2026-12-17 01:02:52 to 01:04:48 (2 min); 15 turns, 23,056 input, 7,577 output (4,734 reasoning) and
+430,848 cache-read tokens; $0.0058; every command within its allowlist (read-only git and text tools, tsc, lint,
+format:check and attachments.test.js; writes only under `.run/logs/` and its review file). **Verdict: CONFIRMED**:
+F1 and F2 fixed, F3 recorded as by design; no defect and no failing gate; two new documentation nits, recorded below.
+
+#### Leftover nits (fix check 1)
+- `src/lib/attachments.ts:171` (N1): MAX_NAME_BYTES's TSDoc says a saved name is at most 200 bytes, but writeReceived
+  may append " (2)" to " (1000)" after the cap (up to 207 bytes, 157 code points; still within ext4's 255); the
+  base's MAX_NAME_CHARS line at :168 says the same.
+- `src/lib/attachments.ts:507` and `:513` (N2): "only a null `options` rejects" is not strict: on win32 a `closeSync`
+  that throws in the `finally` also rejects (pre-existing code; the `@return` sentence says the same).
