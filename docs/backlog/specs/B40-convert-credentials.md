@@ -83,7 +83,7 @@ refuses. The array is the same at runtime (not frozen).
 
 **Narrowing, and every runtime change** (a code-only diff, `.run/tmp/b40/codediff.mjs`: both files through
 `ts.transpileModule` with comments removed, then Prettier; nothing else differs):
-- failureReason: a module-private `errorField(err, "code" | "killed" | "signal")` replaces `err && err.code` (and
+- failureReason: a module-private `getErrorField(err, "code" | "killed" | "signal")` replaces `err && err.code` (and
   `.killed`, `.signal`): `Reflect.get` on an object or function (own, inherited and getter fields alike), undefined for
   a falsy value and a primitive, as the old gave unless a primitive's prototype were patched. The exit code is read
   once into `code` and narrowed by `typeof` (the old read `err.code` twice there, for `typeof` and for the value). That
@@ -168,4 +168,24 @@ and CI's ubuntu jobs run save-password.sh's Linux path with stand-ins.
 
 ## Review
 
-(Filled in by the review stage.)
+### B40 review (PR #52), step 1
+
+omp (B40-review-1) reviewed 075d932: 2026-12-17 00:12:23 to 00:16:17, 50,316 input, 14,471 output and 891,776
+cache-read tokens (10,198 reasoning), $0.0118. Verdict APPROVED with one naming nit. Its gate in its worktree: tsc,
+lint, format:check and build clean; credentials and accounts tests alone, then `npm test`: 766 tests, 762 pass, 4
+skipped; audit 0; node --check clean. Every call on its allowlist (read-only git and text tools, the checks, scratch
+only under `.run/`; no probe script; no credential store touched outside `npm test`). It named the two pre-existing
+edge cases (Linux non-UTF-8 values; any killed/signal error reported as the 30 s timeout) as recorded, not defects:
+pre-existing, recorded for after B58 (D37).
+
+### B40 review (PR #52), step 2
+
+| Finding | Outcome |
+| --- | --- |
+| 1 (nit) the new helper `errorField` is not verb-first (AGENTS.md: functions verb-first, `get…` derives a value) | Fixed: `getErrorField`, its TSDoc summary imperative ("Read a field of …"); Step 0 above names it |
+
+A rename only: no runtime change, so no new test (the compare in Step 0 stands; the gate reruns).
+
+#### Leftover nits (step 2)
+- `src/lib/accounts.ts:414` (B39): the same helper, `errorField`, is not verb-first either; outside this PR, for the
+  nits sweep.

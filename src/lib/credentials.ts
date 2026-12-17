@@ -332,14 +332,14 @@ export function parseMacPassword(stderr: string): string | null {
 }
 
 /**
- * A field of a failed run's error, read as `err.code`, `err.killed` and `err.signal` read it once `err` was truthy:
+ * Read a field of a failed run's error as `err.code`, `err.killed` and `err.signal` read it once `err` was truthy:
  * execFile's errors carry them (an exit code or a Node error name; killed and the signal after the timeout).
  *
  * @param err The error execFile gave, or the value it threw.
  * @param field The field to read.
  * @return The field (own or inherited), or undefined when the value is falsy or a primitive.
  */
-const errorField = (err: unknown, field: ErrorField): unknown =>
+const getErrorField = (err: unknown, field: ErrorField): unknown =>
 	(typeof err === "object" && err !== null) || typeof err === "function" ? Reflect.get(err, field) : undefined;
 
 /**
@@ -352,15 +352,15 @@ const errorField = (err: unknown, field: ErrorField): unknown =>
  *   exit code means, or "the command failed" (with the exit code when it is a number). Throws nothing.
  */
 function failureReason(err: unknown, platform: NodeJS.Platform): string {
-	if (errorField(err, "code") === "ENOENT") {
+	if (getErrorField(err, "code") === "ENOENT") {
 		if (platform === "win32") return "powershell.exe was not found";
 		if (platform === "darwin") return "/usr/bin/security was not found";
 		return `secret-tool was not found in ${SECRET_TOOL_PATHS.join(", ")}: install libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch)`;
 	}
-	if (errorField(err, "killed") || errorField(err, "signal"))
+	if (getErrorField(err, "killed") || getErrorField(err, "signal"))
 		return `it took longer than ${CREDENTIAL_TIMEOUT_MS / 1000} s (is the keyring locked?)`;
-	if (errorField(err, "code") === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "the stored value is too large";
-	const code = errorField(err, "code");
+	if (getErrorField(err, "code") === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "the stored value is too large";
+	const code = getErrorField(err, "code");
 	const exit = typeof code === "number" ? code : null;
 	const foreign =
 		"an item another program made under this name is never read, so it can never be sent to a mail server as your password";
