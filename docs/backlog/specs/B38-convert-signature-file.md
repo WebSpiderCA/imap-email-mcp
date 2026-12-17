@@ -155,3 +155,10 @@ notes now forbid a probe creating anything outside `.run/tmp/`.
 | 2 (nit) readSignature's TSDoc gives EISDIR as an example code; a directory opens and is rejected as "not a file", so EISDIR doesn't come from this path | Fixed: ENOTDIR in its place, in readSignature's and errorCode's TSDoc (errorCode's listed EISDIR too); Step 0 above names the examples |
 
 Comments only: no runtime change, so no new test (the compare in Step 0 stands).
+
+### B38 review (PR #50), fix check 1
+
+omp on 88d912f, 2026-12-16 23:19:26–23:19:49 (23 s); 6 turns, 9,669 input, 1,645 output (656 reasoning) and 100,096
+cache-read tokens; $0.0017; every command within its allowlist (read-only git, cat, sed and its review file), no
+flagged call. **Verdict: CONFIRMED**: both nits fixed and accurate against the code, no new finding (a comments-only
+commit, so it reran no checks). PR CI on 88d912f green (run 49990929784). No leftover nits.
