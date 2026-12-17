@@ -211,7 +211,7 @@ type MarkExecFile = (
  * One account's config: what a tool handler is given, and no other account's settings or password (B21); with
  * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`). The single account's
  * config is the whole config and has none of the fields marked "several accounts". Made by config.js (loadOne, then
- * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.js, signatureFile.ts,
+ * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.ts, signatureFile.ts,
  * checkState.js, server.js, index.js).
  */
 export type AccountConfig = TestSettings & {
