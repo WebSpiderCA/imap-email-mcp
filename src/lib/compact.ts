@@ -14,7 +14,7 @@ import { codePointCut, formatAddresses, hasFlag } from "./format.ts";
 type CompactMessage = Pick<FetchMessageObject, "uid" | "flags" | "envelope">;
 
 /**
- * What a compact line reads of the JSON listing's object for a message (search.js's summarize): the date as isoDate
+ * What a compact line reads of the JSON listing's object for a message (search.ts's summarize): the date as isoDate
  * gives it (ISO, or the Date header's own text), the envelope's subject, and has_attachments, present only when the
  * server gave the body structure.
  */
@@ -25,7 +25,7 @@ type CompactSummary = {
 };
 
 /**
- * One listed message, as search.js's present gives it: imapflow's message, its summary, its folder (an all-folder
+ * One listed message, as search.ts's present gives it: imapflow's message, its summary, its folder (an all-folder
  * search), its preview (undefined without previews) and whether another listed message shares its Message-ID.
  */
 type CompactRow = {
@@ -152,7 +152,7 @@ function shortPreview(preview: string | undefined): string {
  * @param options `previews` (default true) and `folders` (default false).
  * @return `format` "compact", `columns` (their names) and `lines`, one per row in the order given (none for no rows).
  *   Throws TypeError when `options` is null or a row has no `msg` or `summary`, and as oneField does for a folder,
- *   subject or name `String()` can't convert; search.js gives none of these.
+ *   subject or name `String()` can't convert; search.ts gives none of these.
  */
 export function compactList(
 	rows: readonly CompactRow[],

@@ -13,7 +13,7 @@ import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
 import { messageText } from "./message.ts";
 import { copyShape, extractMessageIds, firstId, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews } from "./messageParts.ts";
-import { arrival, LIST_FETCH, SCAN_BATCH, summarize } from "./search.js";
+import { arrival, LIST_FETCH, SCAN_BATCH, summarize } from "./search.ts";
 
 /** The most messages get_thread returns. */
 export const MAX_THREAD = 50;
