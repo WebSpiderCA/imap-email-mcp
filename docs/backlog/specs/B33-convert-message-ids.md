@@ -124,3 +124,11 @@ omp review of 243efec: 2026-12-16 20:14:51 to 20:16:47 (about 2 minutes), 14 tur
 | Finding | Outcome |
 |---|---|
 | `firstId`'s TSDoc doesn't say it throws TypeError for a value `String` can't convert, though it passes its value to `extractMessageIds` (the spec asks TSDoc to say what it throws) | Fixed: its `@return` now says so, as in `extractMessageIds`. Comment only, so no new test; `compare.mjs` still gives 262 identical results from `src` and `dist` |
+
+### B33 review (PR #45), fix check 1
+
+omp on 0f2872f, 2026-12-16 20:19:15 to 20:19:40, 7 turns, 5,776 input, 2,213 output and 111,104 cache-read tokens,
+$0.0015; no flagged tool calls, every command within its allowlist. **Verdict: CONFIRMED.** The finding is fixed; no
+new finding, no defect, no nit (its `tsc --noEmit` and `format:check` clean). Gate on 0f2872f in the main checkout:
+766 tests (762 pass, 4 skipped), `tsc --noEmit`, `lint`, `format:check`, `build` clean, `npm audit --omit=dev` 0. CI on
+0f2872f green (pull_request 49966546774).
