@@ -203,4 +203,33 @@ used, and a copy without one fails.
 
 ## Review
 
-(Filled in by the review stage.)
+### B52 review (PR #64), step 1
+
+omp (DeepSeek V4.1 Flash) on ba17f48, 2026-12-17 12:32:38 to 12:40:06; 88,611 input, 36,605 output (32,796
+reasoning) and 1,642,112 cache-read tokens; $0.0243; 28 turns, 41 tool calls (35 bash, 6 read), every command within
+its allowlist (no flagged call; read-only git and text tools, the checks, logs under `.run/logs/`; no probe script, no
+connection other than the test suite's own local servers). **Verdict: APPROVED** (no blocking or non-blocking
+finding). It found `4ebddeb` a pure rename (100% similarity) and the only runtime change `msg?.flags` → `msg &&
+msg.flags`, the same result for every value fetchOne can give (`false`, `null`, `undefined`, an object with or without
+`flags`); the types match the runtime shapes (OrganiseConfig, the per-handler unions, DeleteManyResult as
+BulkMoveResult with `to` renamed `deleted_to`), with no assertion, `any`, new shared type, test change or dependency;
+no importer still names `organise.js` (README deferred by the spec). Its checks: `tsc --noEmit`, `lint`,
+`format:check`, `build` (fix-dts-imports: 69 paths in 22 of 31 files; no built file imports a `.ts` path), `node
+--check src/lib/server.js`, `test/organise.test.js` (52 pass) and `npm test` (766: 762 pass, 4 skipped), all clean; it
+did not run `npm audit --omit=dev` (no dependency changed; the review stage's run reports 0 vulnerabilities).
+
+The review stage checked too: with the types removed, organise.ts is the base's organise.js token for token but the
+one read-back line, and `&&` binds before `?:`, so the ternary picks `[]` for every falsy fetchOne result and
+`msg.flags` for every object, as before. So the order of the checks is unchanged: parseUidTarget first in every
+handler (one validated UID or up to MAX_BULK), each STORE/MOVE/COPY/EXPUNGE naming one UID; sameFolder before any
+mailboxOpen; bulk delete's `permanent` refusal before ALLOW_PERMANENT_DELETE is read; the bulk Trash refusal before
+anything is opened, naming no other way to delete; permanent deletion needing the setting and UIDPLUS, for one uid,
+with removeOne's outcomes; bulk mark_email counting a refused STORE as not_updated; the tool list's code unchanged.
+
+| Finding | Outcome |
+| --- | --- |
+| None (omp found no defect, minor or nit) | No change |
+| `npm audit --omit=dev` not run by omp (note) | No change: no dependency changed; 0 vulnerabilities in the review stage's run |
+
+No step 2 code change or fix check was needed. Known gaps left as the build recorded them, for after B58: the
+single-uid mark_email ignores a refused STORE (only the flags read back show it), and README:822 names organise.js.
