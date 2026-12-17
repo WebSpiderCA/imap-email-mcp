@@ -55,7 +55,7 @@ export type SaveSent = "auto" | "true" | "false";
 
 /**
  * list_emails' and search_emails' `format` (B24): `json` (the default), an object per message, or `compact`, one
- * tab-separated line per message. Parsed by tools/read.js, passed through search.js, and made by compact.js.
+ * tab-separated line per message. Parsed by tools/read.js, passed through search.js, and made by compact.ts.
  */
 export type ListingFormat = "json" | "compact";
 
