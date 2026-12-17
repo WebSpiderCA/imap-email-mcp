@@ -49,7 +49,7 @@ type ExecClient = {
  */
 type ErrorFields = Record<string, unknown> | null | undefined;
 
-/** A message as summarize reads it: imapflow's fetched row (LIST_FETCH's fields; thread.js's rows carry more). */
+/** A message as summarize reads it: imapflow's fetched row (LIST_FETCH's fields; thread.ts's rows carry more). */
 type ListedMessage = Pick<FetchMessageObject, "uid" | "envelope" | "flags" | "bodyStructure">;
 
 /** summarize's options: the folder (an all-folder search) and the preview, each given only when it applies. */

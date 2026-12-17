@@ -30,7 +30,7 @@ import {
 	MAX_THREAD_SEARCHES,
 	MAX_THREAD_TEXT_BYTES,
 	readThread,
-} from "../thread.js";
+} from "../thread.ts";
 import {
 	MAX_SEARCH_TEXT,
 	optionalBool,
