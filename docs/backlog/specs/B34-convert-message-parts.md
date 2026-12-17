@@ -155,9 +155,20 @@ differences, so the script sees a change. The built `dist/lib/messageParts.js` g
 ### B34 review (PR #46), step 1
 
 omp (DeepSeek V4.1 Flash) on 2d80dad, 2026-12-16 20:44:22 to 20:48:53; 76,672 input, 23,523 output and 1,858,176
-cache-read tokens; $0.0199. Verdict: no blocking findings.
+cache-read tokens; $0.0199; 28 turns, no flagged tool calls, every command within its allowlist. Verdict: no blocking
+findings; one minor documentation finding and one nit.
+
+### B34 review (PR #46), step 2
 
 | Finding | Outcome |
 |---|---|
 | Minor: `messageParts`' TSDoc names the TypeError but not the RangeError a hand-made structure nested past the stack throws, though Step 0 says TSDoc records it | Fixed: the `@return` note names the RangeError (about 200,000 levels); attachmentList's "Throws as messageParts does" covers it |
 | Nit: Step 0 says three `as string` assertions and the PR body four `as` assertions; the code has four `as string` (`m[1]`, `html[j]`, `hex` in decodeEntities and in decodeCssEscapes) and one `as AttributeEntity` | Fixed: Step 0 and the PR body give the right count |
+
+### B34 review (PR #46), fix check 1
+
+omp on 013e515, 2026-12-16 20:51:18 to 20:52:25, 11 turns, 12,951 input, 5,871 output and 233,216 cache-read tokens,
+$0.0037; no flagged tool calls, every command within its allowlist. **Verdict: CONFIRMED.** Both findings are fixed;
+no new finding, no defect, no nit (its `format:check`, `lint` and `tsc --noEmit` clean). Gate on 013e515 in the main
+checkout: 766 tests (762 pass, 4 skipped), `tsc --noEmit`, `lint`, `format:check`, `build` clean, `npm audit
+--omit=dev` 0. CI on 013e515 green (pull_request 49970935163, push 49970933131).
