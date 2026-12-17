@@ -9,7 +9,7 @@ import type { FetchMessageObject } from "imapflow";
 import { formatAddresses, isoDate } from "./format.ts";
 
 /**
- * A fetched message as messageIdOf and copyShape read it: only imapflow's envelope (search.js, send.js and thread.js
+ * A fetched message as messageIdOf and copyShape read it: only imapflow's envelope (search.ts, send.js and thread.js
  * pass their fetched rows). Its text is untrusted: an ID is only compared, never interpreted.
  */
 type Fetched = Pick<FetchMessageObject, "envelope">;

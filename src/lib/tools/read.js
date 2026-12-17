@@ -20,7 +20,7 @@ import {
 	SCAN_BATCH,
 	searchAllFolders,
 	unansweredQuery,
-} from "../search.js";
+} from "../search.ts";
 import {
 	MAX_LINK_IDS,
 	MAX_SUBJECT_SCAN,

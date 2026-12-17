@@ -43,7 +43,7 @@ export type { SaveSent } from "../lib/config.ts";
 
 /**
  * list_emails' and search_emails' `format` (B24): `json` (the default), an object per message, or `compact`, one
- * tab-separated line per message. Parsed by tools/read.js, passed through search.js, and made by compact.ts.
+ * tab-separated line per message. Parsed by tools/read.js, passed through search.ts, and made by compact.ts.
  */
 export type ListingFormat = "json" | "compact";
 
@@ -160,16 +160,16 @@ type SmtpSettings = {
 
 /**
  * Settings only the tests set on a config, to lower a limit or watch a step; never read from the environment, so the
- * server never has them. Each is read where it applies: attachments.ts and tools/attachments.js, search.js, server.js.
+ * server never has them. Each is read where it applies: attachments.ts and tools/attachments.js, search.ts, server.js.
  */
 type TestSettings = {
 	/** Lowers server.js's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
 	accountResultLimit?: number;
-	/** Lowers search.js's ATTACHMENT_SCAN_LIMIT, the most messages has_attachment checks in one call. */
+	/** Lowers search.ts's ATTACHMENT_SCAN_LIMIT, the most messages has_attachment checks in one call. */
 	attachmentScanLimit?: number;
-	/** Lowers search.js's DATE_FETCH_LIMIT, the most dates all_folders fetches for one folder. */
+	/** Lowers search.ts's DATE_FETCH_LIMIT, the most dates all_folders fetches for one folder. */
 	dateFetchLimit?: number;
-	/** Lowers search.js's SORT_MESSAGE_LIMIT, the largest folder all_folders asks for UID SORT. */
+	/** Lowers search.ts's SORT_MESSAGE_LIMIT, the largest folder all_folders asks for UID SORT. */
 	sortMessageLimit?: number;
 	/** Lowers attachments.ts's MAX_RECEIVED_FILES, the most files received/ may hold. */
 	maxReceivedFiles?: number;
