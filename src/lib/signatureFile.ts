@@ -29,7 +29,7 @@ const READ_SIGNATURE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
 
 /**
  * The `code` of a value thrown while the file is opened, checked and read: Node's file system errors carry one
- * (ENOENT, EACCES, EISDIR), this module's own errors none. Nothing else is thrown there.
+ * (ENOENT, EACCES, ENOTDIR), this module's own errors none. Nothing else is thrown there.
  *
  * @param err The thrown value.
  * @return Its `code` (own or inherited), or undefined when it has none or isn't an object.
@@ -53,10 +53,11 @@ const errorCode = (err: unknown): unknown =>
  *   (composeSignature, for a tool result).
  * @return The signature text, or null when SIGNATURE_FILE is unset (null or "") or the file holds nothing once the BOM
  *   and the trailing line breaks are dropped. Throws Error naming SIGNATURE_FILE (and the path, with showPath) when
- *   the path isn't absolute, the file does not exist, can't be read (the system error's code in brackets: EISDIR,
+ *   the path isn't absolute, the file does not exist, can't be read (the system error's code in brackets: ENOTDIR,
  *   EACCES), isn't a file (a directory or FIFO that opened), is over 10 KB, is inside ATTACHMENT_DIR or another
  *   account's attachment folder (their real paths compared), or isn't UTF-8 text. Throws TypeError when `config` is
- *   null or undefined or `options` is null, and Node's TypeError when `signatureFile` is set but isn't a string.
+ *   null or undefined or `options` is null, and Node's TypeError when `signatureFile` is truthy but isn't a string
+ *   (a falsy one, such as 0 or false, is taken as unset: null).
  */
 export function readSignature(config: SignatureConfig, { showPath = false }: ReadSignatureOptions = {}): string | null {
 	const file = config.signatureFile;

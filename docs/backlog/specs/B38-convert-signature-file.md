@@ -85,8 +85,10 @@ FIFO never blocks, showPath (FS6), an ATTACHMENT_DIR that can't be resolved hold
 added: each parameter, the result, and what throws. readSignature throws Error naming SIGNATURE_FILE for a relative
 path and a missing, unreadable (the code in brackets), non-file, over-10 KB, in-folder or non-UTF-8 file; TypeError
 for a null or undefined `config` or a null `options` (a number or a string destructures); Node's TypeError for a
-`signatureFile` that is set but isn't a string. signatureInAttachmentDir throws the file system's error when the
-file's own real path can't be resolved (readSignature then reports "does not exist" or "can't be read").
+`signatureFile` that is truthy but isn't a string (a falsy one, 0 or false, is unset: null). The system error codes
+named as examples are ENOENT, EACCES and ENOTDIR (not EISDIR: a directory opens, and is "not a file").
+signatureInAttachmentDir throws the file system's error when the file's own real path can't be resolved (readSignature
+then reports "does not exist" or "can't be read").
 
 **Types, checked against the callers:** a throwaway probe (`.run/tmp/b38/probe.ts`, not committed) calls readSignature
 as composeSignature, validateConfig and accounts.test.js do, on the three fields alone, and on a `Config` narrowed to
@@ -133,4 +135,23 @@ here).
 
 ## Review
 
-(Filled in by the review stage.)
+### B38 review (PR #50), step 1
+
+omp (B38-review-1) reviewed 64c1a97: 2026-12-16 22:16:45 to 22:21:01, 30,805 input, 20,479 output and 571,008
+cache-read tokens (16,234 reasoning), $0.0107. Verdict APPROVED with two TSDoc nits. Its gate in its worktree: tsc,
+lint, format:check and build clean; 766 tests, 762 pass, 4 skipped; audit 0; node --check clean.
+
+**Off-list write, accepted by the owner:** omp's probe (`.run/tmp/b38probe.mjs`, deleted by omp) made its scratch
+folder with `mkdtempSync(join(tmpdir(), "b38probe-"))`, so it created a folder and one file in the OS temp folder,
+outside the worktree and outside the allowlist (scratch files only under `.run/tmp/` and `.run/logs/`), then removed
+them; nothing was left. Every other call was on the allowlist. The owner accepted the run ("Accept"); omp's reviewer
+notes now forbid a probe creating anything outside `.run/tmp/`.
+
+### B38 review (PR #50), step 2
+
+| Finding | Outcome |
+| --- | --- |
+| 1 (nit) readSignature's TSDoc says Node's TypeError when `signatureFile` "is set but isn't a string"; a falsy non-string (0, false) returns null at `if (!file)` | Fixed: "truthy but isn't a string (a falsy one, such as 0 or false, is taken as unset: null)"; Step 0 above says the same |
+| 2 (nit) readSignature's TSDoc gives EISDIR as an example code; a directory opens and is rejected as "not a file", so EISDIR doesn't come from this path | Fixed: ENOTDIR in its place, in readSignature's and errorCode's TSDoc (errorCode's listed EISDIR too); Step 0 above names the examples |
+
+Comments only: no runtime change, so no new test (the compare in Step 0 stands).
