@@ -165,7 +165,7 @@ export const MAX_READ_MIB = `${MAX_READ_BYTES / (1024 * 1024)} MiB`;
  * @param parsed The message as mailparser parsed it: its text and subject are read.
  * @param options `trim` (default false): trim the text.
  * @return The text (trimmed with `trim`) and, with `trim`, trimFields' fields for it (`{}` without). Throws TypeError
- *   when `parsed` or `options` is null.
+ *   when `parsed` is null or undefined or `options` is null.
  */
 export function messageText(parsed: TextSource, { trim = false }: MessageTextOptions = {}): MessageText {
 	const text = parsed.text || "";
@@ -189,7 +189,7 @@ export function messageText(parsed: TextSource, { trim = false }: MessageTextOpt
  *   message or no source for it. It rejects with InputError when the message is over MAX_READ_BYTES (by the server's
  *   size or by the bytes fetched); with imapflow's error when the folder can't be opened (it doesn't exist, the
  *   connection is lost) or the FETCH fails; with mailparser's error for a source it can't parse; and with TypeError
- *   when `options` isn't an object.
+ *   when `options` is null or undefined (a number, string or boolean is destructured, not refused).
  */
 export async function readMessage(
 	client: ReadClient,

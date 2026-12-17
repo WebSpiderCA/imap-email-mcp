@@ -95,8 +95,8 @@ addWindow set `text` and that `_raw` was set; building it any other way would re
 kept, the bounds (at most MAX_READ_BYTES + 1 bytes fetched, the window rules), the safety rules (read-only open and
 BODY.PEEK: nothing marked read; one UID as parseUid validated it; the message is untrusted data, given back in
 windows), and what each throws: readMessage rejects with InputError over MAX_READ_BYTES, imapflow's error when the
-folder can't be opened or the FETCH fails, mailparser's for a source it can't parse, TypeError when the options aren't
-an object; messageText throws TypeError for a null message or options; publicMessage TypeError for null or undefined;
+folder can't be opened or the FETCH fails, mailparser's for a source it can't parse, TypeError when the options are null
+or undefined; messageText throws TypeError for a null or undefined message or null options; publicMessage TypeError for null or undefined;
 the helpers nothing.
 
 **Types, checked against the callers:** a throwaway probe (`.run/tmp/b37/probe.ts`, not committed) calls readMessage
@@ -148,4 +148,14 @@ with `>`, an array's first `text`) 460. The built `dist/lib/message.js` gives th
 
 ## Review
 
-(Filled in by the review stage.)
+### B37 review (PR #49), step 1
+
+omp (DeepSeek V4.1 Flash) on cdefdf9, 2026-12-16 21:50:20–21:56:06 (5 min 46 s); 36 turns, 53,825 input, 31,368
+output (26,139 reasoning) and 2,312,448 cache-read tokens; $0.0213. Every command it ran was on its allowlist. Its
+gate in its worktree: tsc, lint, format:check, build, audit clean; `npm test` 766, 762 pass, 4 skipped; the dist entry
+test passes. Verdict: the conversion is faithful; one minor TSDoc finding.
+
+| Finding | Outcome |
+| --- | --- |
+| 1. readMessage's TSDoc says TypeError "when `options` isn't an object"; destructuring throws only for null and undefined (a number, string or boolean destructures to undefined fields) (nit) | Fixed: "when `options` is null or undefined (a number, string or boolean is destructured, not refused)"; the async function rejects, as the note says. The same phrase in Step 0 above corrected. The PR body's "non-object options" is the build stage's text; corrected in the Review fixes comment |
+| 1 (also). messageText's note omits that an undefined `parsed` throws too (`options` undefined takes the `= {}` default) (nit) | Fixed: "when `parsed` is null or undefined or `options` is null"; Step 0 likewise |
