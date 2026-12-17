@@ -134,14 +134,17 @@ first converted module to import the shared types) and `dist/lib/tools/common.d.
 copies common.js's own import path; annotating `MAX_LIMIT: number` doesn't change that). The base's declarations have
 none (`b31-convert-errors` built in `.run/tmp/b32/base`: 0 matches). The run's coordinator chose (D51, the owner may
 change it) a build step rather than a looser check or a `.js` convention for type imports: `build` is now `npm run
-lint && npm run clean && tsc && node scripts/fix-dts-imports.js`. The script (ESM, Node built-ins only) walks `dist/`
-(bounded: `MAX_ENTRIES` 5000, an error past it; symbolic links not followed) and in every `*.d.ts` rewrites a relative
-(`./`, `../`) path ending in `.ts`, not `.d.ts`, to `.js` after `from`, `import(` or a side-effect `import`; it prints
+lint && npm run clean && tsc && node scripts/fix-dts-imports.js`. The script (ESM; Node built-ins and the `typescript`
+devDependency the build's `tsc` already needs, since review step 2) walks `dist/` (bounded: `MAX_ENTRIES` 5000, an
+error past it; symbolic links not followed) and parses every `*.d.ts` with TypeScript, rewriting each module path
+(`import`/`export … from`, a side-effect `import`, `import("…")`, `import x = require("…")`, `declare module "…"`) that is
+relative (`./`, `../`) and ends in `.ts`, not `.d.ts`, to `.js`; comments and string types are left alone; it prints
 one summary line on stderr (stdout stays clean: `npm pack --json` runs the build and its stdout is JSON) and exits 1
 on any error. It is `scripts/fix-dts-imports.js`, not `.mjs` as first proposed: the package is `"type": "module"`, so a
 `.js` file is ESM, and ESLint's rules apply only to `**/*.js` and `**/*.ts` (an `.mjs` file would be linted with no
-rules). `test/dtsimports.test.js` (3 tests, new) checks the rewrite (seven forms rewritten; `.d.ts`, bare, `.mts`,
-`.js` paths and a string that is no import left alone), the walk (nested `.d.ts` rewritten, a `.js` file and an
+rules). `test/dtsimports.test.js` (4 tests, new; the second added in review step 2) checks the rewrite (ten forms
+rewritten; `.d.ts`, bare, `.mts`, `.js` paths, strings that are no import, string types and comments left alone; an
+escaped path an error), the walk (nested `.d.ts` rewritten, a `.js` file and an
 unchanged `.d.ts` untouched, the summary on stderr and nothing on stdout), the entry limit and a missing directory's
 exit 1; without the script it fails (its import does not resolve). Results: the build prints `fix-dts-imports: 2 .ts
 paths rewritten in 2 of 31 .d.ts files`; CI's check passes on `dist/` (`validation.d.ts` imports
@@ -161,4 +164,31 @@ a throwaway project (`.run/tmp/b32/gitinstall`) built the package; its `dist/` h
 
 ## Review
 
-(Filled in by the review stage.)
+### B32 review (PR #44), step 1
+
+omp on a87d599, 2026-12-16 17:45:33 to 17:59:18, 42 turns, 75,037 input, 70,817 output and 3,700,352 cache-read
+tokens, $0.0391. **Verdict: approved with minor findings**: one minor, three nits, and one pre-existing note. Its gate
+in the worktree passed (765 tests: 761 pass, 4 skipped; `tsc --noEmit`, `lint`, `format:check`, `build` clean), and
+throwaway probes under `.run/tmp/` exercised the script's rewrite and `parseDate`.
+
+**omp ran commands outside its allowlist** (all inside its worktree): it ran the tracked build step directly
+(`timeout 120 node scripts/fix-dts-imports.js`, and in one call by `./`, absolute and lower-case absolute paths,
+rewriting `.d.ts` files in its own `dist/` in place), and used the shell builtins `exit` (`…; status=$?; tail -40
+.run/logs/build.log; exit $status`, also for `format:check` and `npm test`) and `true` (`git grep … || true`). The
+review stage stopped and reported it; **the owner accepted the run** ("Accept and allow"). The reviewer notes now allow
+`timeout 120 node scripts/fix-dts-imports.js` and the builtins `exit`/`true`, and forbid the save-password scripts and
+any other `scripts/` file by name.
+
+### B32 review (PR #44), step 2
+
+| Finding | Outcome |
+|---|---|
+| 1. Minor: `fix-dts-imports` matches raw text, so it rewrites `.ts` paths in comments and string literals (changing a declared string type), and misses `import"./x.ts"` (no space) | Fixed: `rewriteSpecifiers` parses the declaration with TypeScript (`ts.createSourceFile`) and rewrites only module-path literals (`import`/`export … from`, side-effect `import`, `import("…")`, `import x = require("…")`, `declare module "…"`); a path written with an escape is an error rather than a silent skip. New test in `test/dtsimports.test.js` (no-space import, `require`, `declare module` rewritten; JSDoc and line comments and two string types left alone; the escape error); it fails against the old script (`.run/tmp/b32/proof.test.mjs`: count 4, expected 3). The build's result is unchanged (2 paths in 2 of 31 files), and the old script finds nothing left to rewrite in the new `dist/` |
+| 2. Nit: the regex's capture-group comment names the groups in the wrong order | Fixed by finding 1: the regex and its comment are gone |
+| 3. Nit: `parseUid`'s and `parseLimit`'s TSDoc say InputError for anything else, but a BigInt or a Symbol throws TypeError (Step 0 records this) | Fixed: both now say InputError for a JSON value and name the TypeError case. Docs only, so no test |
+| 4. Nit: `MAX_ENTRIES` and `fixDeclarations` are exported but used by no other module (AGENTS.md: export only what other modules use) | Fixed: both are module-private; `rewriteSpecifiers` and `listDeclarations` stay exported for the test |
+| Pre-existing: `parseDate` maps years 0000–0099 to 1900–1999 (`Date.UTC`), the same in the base's `validation.js` | Pre-existing, recorded for after B58 (D37: a conversion changes no behaviour); in the run's found-bugs list |
+
+Gate on the fix: `npm test` 766 (762 pass, 4 skipped, 0 fail); `IMAP_MCP_ENTRY=dist/index.js` entry test pass;
+`format:check`, `lint`, `tsc --noEmit`, `build` clean (no `dist` file imports a `.ts` path); `npm audit --omit=dev` 0;
+`node --check` on the changed `.js` files.

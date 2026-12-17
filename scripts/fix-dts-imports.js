@@ -11,29 +11,59 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
 
 /** The most directory entries the walk reads: `dist/` holds a few hundred; reaching this means a wrong directory. */
-export const MAX_ENTRIES = 5000;
+const MAX_ENTRIES = 5000;
+
+/** A relative module path ending in `.ts` but not `.d.ts` (`./x.ts`, `../types/index.ts`). */
+const RELATIVE_TS = /^\.{1,2}\/.*(?<!\.d)\.ts$/s;
 
 /**
- * A relative module path ending in `.ts` (not `.d.ts`), after `from`, `import(` or a side-effect `import`: group 1 is
- * what comes before the path (keyword, white space and quote), group 2 the path without `.ts`, group 3 the quote.
+ * The string literal naming a module in a node, if the node has one: `import … from`, `export … from`, a side-effect
+ * `import`, `import("…")` (type or call), `import x = require("…")` and `declare module "…"`.
+ *
+ * @param node A node of the parsed declaration file.
+ * @return The module path's literal, or undefined when the node names no module.
  */
-const TS_SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])(\.{1,2}\/[^"'\r\n]*?)(?<!\.d)\.ts\2/g;
+function moduleSpecifier(node) {
+	let literal;
+	if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) literal = node.moduleSpecifier;
+	else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) literal = node.argument.literal;
+	else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+		literal = node.arguments[0];
+	else if (ts.isExternalModuleReference(node)) literal = node.expression;
+	else if (ts.isModuleDeclaration(node)) literal = node.name;
+	return literal && ts.isStringLiteral(literal) ? literal : undefined;
+}
 
 /**
- * Rewrite each relative `.ts` module path in declaration text to `.js`.
+ * Rewrite each relative `.ts` module path in declaration text to `.js`. The text is parsed with TypeScript, so only
+ * module paths change: a path in a comment or in a string type is left as it is.
  *
  * @param text The text of a `.d.ts` file.
  * @return The text with each such path ending in `.js`, and how many were rewritten (0: the text is unchanged).
+ *   Throws when such a path is written with an escape sequence (the rewrite edits the path as written).
  */
 export function rewriteSpecifiers(text) {
-	let count = 0;
-	const out = text.replace(TS_SPECIFIER, (_match, before, quote, path) => {
-		count++;
-		return `${before}${quote}${path}.js${quote}`;
-	});
-	return { text: out, count };
+	const source = ts.createSourceFile("input.d.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+	const edits = [];
+	const visit = (node) => {
+		const literal = moduleSpecifier(node);
+		if (literal && RELATIVE_TS.test(literal.text)) {
+			const start = literal.getStart(source) + 1;
+			const end = literal.end - 1;
+			if (text.slice(start, end) !== literal.text) {
+				throw new Error(`module path written with an escape: ${text.slice(start - 1, end + 1)}`);
+			}
+			edits.push({ start: end - ".ts".length, end });
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
+	let out = text;
+	for (const { start, end } of edits.reverse()) out = `${out.slice(0, start)}.js${out.slice(end)}`;
+	return { text: out, count: edits.length };
 }
 
 /**
@@ -66,7 +96,7 @@ export function listDeclarations(dir, max = MAX_ENTRIES) {
  * @param dir The directory (the build's `dist/`).
  * @return How many `.d.ts` files were read, how many changed, and how many paths were rewritten.
  */
-export function fixDeclarations(dir) {
+function fixDeclarations(dir) {
 	const files = listDeclarations(dir);
 	let changed = 0;
 	let rewritten = 0;

@@ -51,6 +51,33 @@ describe("fix-dts-imports", () => {
 		});
 	});
 
+	it("rewrites module paths only: not in comments or string types; no-space import, require and declare module too", () => {
+		const input = [
+			'import"./side.ts";',
+			'import r = require("./r.ts");',
+			'declare module "./m.ts" {}',
+			'/** Example: import { x } from "./x.ts"; */',
+			'// export * from "./y.ts";',
+			"export declare const s = \"from './s.ts'\";",
+			"export type T = \"import('./t.ts')\";",
+		].join("\n");
+		const { text, count } = rewriteSpecifiers(input);
+		assert.equal(count, 3);
+		assert.equal(
+			text,
+			[
+				'import"./side.js";',
+				'import r = require("./r.js");',
+				'declare module "./m.js" {}',
+				'/** Example: import { x } from "./x.ts"; */',
+				'// export * from "./y.ts";',
+				"export declare const s = \"from './s.ts'\";",
+				"export type T = \"import('./t.ts')\";",
+			].join("\n"),
+		);
+		assert.throws(() => rewriteSpecifiers('import { e } from "./e\\u002ets";'), /module path written with an escape/);
+	});
+
 	it("rewrites every .d.ts under the directory, leaves other files alone, and prints a summary on stderr", () => {
 		const dir = mkdtempSync(join(tmpdir(), "dts-"));
 		try {

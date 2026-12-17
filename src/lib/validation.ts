@@ -38,8 +38,8 @@ export const DEFAULT_LIMIT = 20;
  *
  * @param value The argument as the client gave it (untrusted: any type).
  * @param field The argument's name, as the error names it.
- * @return The UID, an integer from 1 to 4294967295 (2^32 - 1, the largest UID IMAP has). Throws InputError for
- *   anything else, quoting the value as `JSON.stringify` writes it.
+ * @return The UID, an integer from 1 to 4294967295 (2^32 - 1, the largest UID IMAP has). Throws InputError for any
+ *   other JSON value, quoting it as `JSON.stringify` writes it (a BigInt, which JSON can't carry, throws TypeError).
  */
 export function parseUid(value: unknown, field: string = "uid"): number {
 	const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
@@ -99,8 +99,8 @@ export function parseFolder(value: unknown, fallback?: string, field: string = "
  * MAX_LIMIT, so a listing never fetches more than that.
  *
  * @param value The argument as the client gave it (untrusted: any type).
- * @return DEFAULT_LIMIT when absent or null; otherwise a whole number from 1 to MAX_LIMIT. Throws InputError when it
- *   isn't a finite number of at least 1.
+ * @return DEFAULT_LIMIT when absent or null; otherwise a whole number from 1 to MAX_LIMIT. Throws InputError when a
+ *   JSON value isn't a finite number of at least 1 (a Symbol, which JSON can't carry, throws TypeError).
  */
 export function parseLimit(value: unknown): number {
 	if (value === undefined || value === null) return DEFAULT_LIMIT;
