@@ -168,6 +168,7 @@ export const MAX_LISTED_FILES = 500;
 /** A saved file's name: at most 150 characters (code points), and 200 bytes as UTF-8 so ext4's 255 always fit it. */
 export const MAX_NAME_CHARS = 150;
 
+/** A saved file's name: at most 200 bytes as UTF-8 (with MAX_NAME_CHARS), so ext4's 255-byte limit always fits it. */
 const MAX_NAME_BYTES = 200;
 
 /** The most names download_attachment tries for one file: the name, then " (2)" to " (1000)". */
@@ -504,8 +505,8 @@ const ZONE_IDENTIFIER = "[ZoneTransfer]\r\nZoneId=3\r\n";
  * Marks a file download_attachment saved as come from the internet (2.1.1, FS1): on Windows the Zone.Identifier
  * stream (ZoneId=3), on macOS the com.apple.quarantine attribute, set by the fixed /usr/bin/xattr through execFile (no
  * shell; Node can't set an extended attribute itself). Elsewhere there is no such mark. Resolves true when marked,
- * false when the platform has none, or the reason it failed (a FAT/exFAT drive has no streams, say); never throws.
- * `platform` and `execFile` are injectable for tests.
+ * false when the platform has none, or the reason it failed (a FAT/exFAT drive has no streams, say); a failed mark
+ * never throws (only a null `options` rejects: see the return). `platform` and `execFile` are injectable for tests.
  *
  * @param path The saved file's path (in received/; never chosen by email content).
  * @param options `platform` (default process.platform) and `execFile` (default Node's), for tests.

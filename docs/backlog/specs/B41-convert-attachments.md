@@ -111,7 +111,8 @@ or `saved_as` with `size`, `risky?: true`, `mark_failed?`), `OutboxFileConfig`, 
 - saveAttachment's `failed: err.message` (twice) is `failed: String(getField(err, "message"))`: the same for anything
   with a string message, which is everything that can be caught there (writeReceived's, safeFileName's and Node's
   Errors); only a test receivedHook throwing a non-Error (a string, an object without `message`) gave `failed:
-  undefined` before and gives `failed: "undefined"` now. checkFolder's `reason` is `unknown` and goes to folderChanged
+  undefined` before and gives `failed: "undefined"` now, and one whose `message` isn't a string (`{ message: 5 }`) gave
+  that value and gives its string form ("5"). checkFolder's `reason` is `unknown` and goes to folderChanged
   as `` `${reason}` `` (the same text the old template made inside folderChanged).
 - **From B34:** `a.size` (`number | undefined`) is read through a module-private `isFiniteNumber` guard
   (messageParts.ts's, the same `Number.isFinite` call) in clearlyOver and leastSize, and clearlyOver is a type predicate
@@ -215,7 +216,26 @@ off Windows) on the converted module with real `O_NOFOLLOW`; its quarantine test
 
 ## Review
 
-(Filled in by the review stage.)
-
-
 **From B34 (PR #46):** imapflow's and mailparser's own types (now used by `messageParts.ts`) allow `body.encoding`, `body.size` and an attachment's `a.size` to be undefined; where this module reads them, narrow explicitly in a way that keeps today's behaviour for a missing value, and show it in the comparison.
+
+### B41 review (PR #53), step 1
+
+omp (B41-review-1) reviewed 8d53928: 2026-12-17 00:53:52 to 01:00:52 (7 min); 37 turns, 99,295 input, 28,408 output
+and 2,794,112 cache-read tokens (22,433 reasoning), $0.0263. Verdict: no blocking findings, three minor notes. It
+compared the old and new modules with comments and types stripped (typescript.transpileModule, a probe under
+`.run/tmp/`) and found only the narrowings Step 0 records. Its gate in its worktree: tsc, lint, format:check and build
+clean; attachments.test.js alone (source and dist: 78 tests, 77 pass, 1 skipped), then `npm test`: 766 tests, 762 pass,
+4 skipped; audit 0; node --check clean. Every call on its allowlist (read-only git and text tools, the checks, one
+probe; writes only under `.run/tmp/`, `.run/logs/`, `dist/` and its review file; no `xattr`, tmpdir or ATTACHMENT_DIR
+path outside the worktree). It named the two pre-existing cases (checkFolder failing open on a value with no code or
+message; an empty Zone.Identifier stream after a failed mark write) as recorded, not defects: for after B58 (D37).
+
+### B41 review (PR #53), step 2
+
+| Finding | Outcome |
+| --- | --- |
+| F1 (nit) markFromInternet's TSDoc summary says "never throws" while its `@return` says it rejects with a TypeError for a null `options` | Fixed: the summary says a failed mark never throws and only a null `options` rejects (the base's sentence, now qualified) |
+| F2 (nit) `MAX_NAME_BYTES` is the only constant with no TSDoc | Fixed: a one-line TSDoc (200 bytes as UTF-8, with MAX_NAME_CHARS, so ext4's 255 fits) |
+| F3 (note) `String(getField(err, "message"))` turns a test hook's non-string `message` into its string form | By design, recorded in Step 0 (the thrown-value narrowing; unreachable through the module's real paths); Step 0 now names the non-string `message` case too |
+
+Comments and the spec only: no runtime change, so no new test (Step 0's compare stands; the gate reruns).
