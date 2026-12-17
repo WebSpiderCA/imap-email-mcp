@@ -206,7 +206,30 @@ show in the scripted run only. `npm test`: 766 tests, 762 pass, 4 skipped, as on
 
 ## Review
 
-(Filled in by the review stage.)
+### B48 review (PR #60), step 1
+
+omp (DeepSeek V4.1 Flash) on fc19275, 2026-12-17 09:10:37 to 09:16:01; 160,657 input, 22,313 output (15,960
+reasoning) and 3,244,544 cache-read tokens; $0.0318; 50 turns, every command within its allowlist (one flagged call,
+the review file's own write; read-only git and text tools, the checks, logs under `.run/logs/` and one `git show` copy
+of the base's file to `.run/tmp/`, removed at the end; no probe script, no connection other than the test suite's own
+local servers). **Verdict: APPROVED** (no defect, no minor, no nit). It found `9ad1553` a pure rename and, apart from
+comments and types, only the SORT CHARSET strip (`String(first.value)` converting every `SearchAttribute` value as
+`RegExp.test` did; a list has no `type` in both), newestByArrival's `query.since !== undefined &&` (`undefined >=
+since` was false) and LIST_FETCH's layout; the 13 assertions erased, the five `as number[]` sites throwing the same
+TypeError on searchUids' `undefined`; `ExecClient` matching imapflow 2.12.4's internal `exec`; every importer naming
+`search.ts`. Its checks: `tsc --noEmit`, `format:check`, `lint`, `npm audit --omit=dev`, `build` (fix-dts-imports:
+49 paths in 20 of 31 files; no built file imports a `.ts` path), `node --check` on the three changed `.js` files,
+`npm test` and the suite against `dist/index.js` (766: 762 pass, 4 skipped each), all clean. The review stage checked
+too: every bound (ATTACHMENT_SCAN_LIMIT, SCAN_BATCH, DATE_BATCH, DATE_FETCH_LIMIT, SORT_MESSAGE_LIMIT,
+MAX_SEARCH_FOLDERS, MAX_UID, EXPANDED_RANGE_LIMIT) keeps its value and its uses; folders still open with
+`readOnly: true` and UID SORT only under `hasCap`; the `<stored+1>:*` range is still sent only in a SEARCH.
+
+| Finding | Outcome |
+| --- | --- |
+| 1. README still names `search.js` (note, not a finding) | By design: the spec's Docs leave README unchanged; no change |
+| 2. `hidden[key]!`, `same.copies!`, `c.copies!` (and newestFirst's `times.get()!`) are not literally right after `has()`/`set()` as AGENTS.md phrases it; each is guaranteed by the code and commented (note, not a finding) | By design: a check would only change what an impossible path does; no change |
+
+No step 2 code change or fix check was needed.
 
 
 **From B44 (PR #56):** `searchUids` (imapClient.ts) now returns `Promise<number[] | undefined>`: imapflow gives `undefined` when no folder is open, which no caller hits today. Narrow it where this module calls it in a way that keeps today's behaviour exactly (what the JavaScript did with `undefined`), shown in the comparison; don't change searchUids.
