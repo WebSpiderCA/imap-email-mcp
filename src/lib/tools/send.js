@@ -45,7 +45,7 @@ import {
 	requireDraftFlag,
 	signatureProp,
 	uidProp,
-} from "./common.js";
+} from "./common.ts";
 
 /** send_draft's draft when the sent draft is still in Drafts, unflagged: never retry, it would go out again. */
 const draftNotRemoved = (why) =>
