@@ -4,7 +4,7 @@
  * @license MIT
  */
 
-import { InputError } from "../errors.js";
+import { InputError } from "../errors.ts";
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.js";
 import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from "../move.js";
 import { MAX_BULK, parseFolder, parseUidTarget } from "../validation.js";

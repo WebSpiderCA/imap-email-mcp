@@ -6,7 +6,7 @@
 
 import { markChecked, readState, serverId } from "../checkState.js";
 import { accountName } from "../config.js";
-import { InputError } from "../errors.js";
+import { InputError } from "../errors.ts";
 import { withImap } from "../imapClient.js";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.js";
 import { COMPACT_PREVIEW_CHARS } from "../compact.js";

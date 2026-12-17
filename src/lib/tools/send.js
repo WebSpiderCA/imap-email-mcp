@@ -16,7 +16,7 @@ import {
 	replyOptions,
 } from "../compose.js";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
-import { InputError } from "../errors.js";
+import { InputError } from "../errors.ts";
 import { hasFlag } from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.js";
 import { assertExists, removeOne } from "../move.js";

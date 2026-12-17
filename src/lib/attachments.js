@@ -23,7 +23,7 @@ import {
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { execFile as nodeExecFile } from "node:child_process";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "./constants.ts";
-import { EncodingMismatch, FolderChanged, InputError } from "./errors.js";
+import { EncodingMismatch, FolderChanged, InputError } from "./errors.ts";
 import { CHARSET, decodedSize, PART_NUMBER } from "./messageParts.js";
 import { optionalString } from "./validation.js";
 

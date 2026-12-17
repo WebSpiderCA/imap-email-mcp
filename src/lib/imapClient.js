@@ -12,7 +12,7 @@ import { ImapFlow } from "imapflow";
 import { hasCapability, normalizePath } from "imapflow/lib/tools.js";
 import { accountName } from "./config.js";
 import { VERSION } from "./constants.ts";
-import { certificateAdvice, InputError, redactSecret, serverText, TLS_CERT_ERROR } from "./errors.js";
+import { certificateAdvice, InputError, redactSecret, serverText, TLS_CERT_ERROR } from "./errors.ts";
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = "Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.";

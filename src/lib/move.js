@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import { InputError } from "./errors.js";
+import { InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.js";
 
