@@ -135,7 +135,13 @@ mutant (`.run/tmp/b36/mutant.ts`: a 79-point preview, a 41-point date, no `\p{Zs
 
 ## Review
 
-(Filled in by the review stage.)
+### B36 review (PR #48), step 1
 
+omp (DeepSeek V4.1 Flash) on 5724d14, 2026-12-16 21:27:31 to 21:29:43; 35,206 input, 10,512 output and 940,416
+cache-read tokens; $0.0093; 24 turns, every command within its allowlist (one flagged call: a `git grep` for
+`Defensive:` that analyze.py read as an `e:/` path, a false positive). **Verdict: APPROVED** (no findings: no defect,
+no minor, no nit). It found the `firstFrom` guard the only code difference, as this spec asks. Its checks: `tsc
+--noEmit`, `lint`, `format:check`, `build` (no built file imports a `.ts` path), `npm test` (766 tests: 762 pass, 4
+skipped) and `node --check` on the three changed `.js` files, all clean. No step 2 or fix check was needed.
 
 **From B30 (PR #42):** `compact.js` calls `formatAddresses([list[0]])`; under `noUncheckedIndexedAccess` `list[0]` may be `undefined`, so narrow it explicitly (a guard that keeps today's behaviour for an empty list, shown by a test or probe), not with `!`.
