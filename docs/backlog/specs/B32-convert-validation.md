@@ -192,3 +192,17 @@ any other `scripts/` file by name.
 Gate on the fix: `npm test` 766 (762 pass, 4 skipped, 0 fail); `IMAP_MCP_ENTRY=dist/index.js` entry test pass;
 `format:check`, `lint`, `tsc --noEmit`, `build` clean (no `dist` file imports a `.ts` path); `npm audit --omit=dev` 0;
 `node --check` on the changed `.js` files.
+
+### B32 review (PR #44), fix check 1
+
+omp on 2ec4d85, 2026-12-16 18:21:20 to 18:23:51, 13 turns, 21,403 input, 10,226 output and 393,344 cache-read tokens,
+$0.0063. **Verdict: CONFIRMED.** All four findings are fixed and `parseDate` stays recorded as pre-existing; no new
+finding, no defect, no nit (it notes that a template-literal ``import(`./x.ts`)`` isn't matched, a form tsc doesn't emit
+in declarations). Its gate in the worktree passed (766 tests: 762 pass, 4 skipped; `tsc --noEmit`, `lint`,
+`format:check`, `build` clean). CI on 2ec4d85 green (push 49949753213, pull_request 49949761757).
+
+**omp ran commands outside its allowlist** (inside its worktree): `git check-ignore -v REVIEW_FINDINGS_PR44.md` (a
+read-only git command not then listed) and `rmdir .run/tmp` (scratch cleanup allowed only `rm`). The review stage
+stopped and reported it; **the owner accepted the run** ("Accept, widen broadly"). The allowlist now covers every
+read-only git command, read-only file inspection (`stat`, `file`, `cmp`, `sha256sum`, `realpath`, `basename`,
+`dirname`, `du`), `test`/`[`/`false`, and `rmdir` under `.run/tmp` and `.run/logs`.
