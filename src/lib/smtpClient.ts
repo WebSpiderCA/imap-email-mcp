@@ -5,17 +5,43 @@
  * @license MIT
  */
 
+import type { SendMailOptions, SMTPSentMessageInfo, SMTPTransportOptions, Transporter } from "nodemailer";
 import nodemailer from "nodemailer";
+
+import type { AccountConfig } from "../types/index.ts";
 import { accountName } from "./config.ts";
 import { NO_CONTENT_ACCESS } from "./constants.ts";
 import { certificateAdvice, serverText, TLS_CERT_ERROR } from "./errors.ts";
 
-/** STARTTLS is required on a plain-text start (SMTP_SECURE=false) unless SMTP_REQUIRE_TLS=false. */
-function smtpRequiresStartTls(config) {
+/**
+ * A failed send as smtpSend and sendMessage read it. nodemailer rejects with an Error carrying the fields it sets
+ * (`code`, `command`, `response`, `responseCode`, `originalCode`), but a caught value is unknown, so each field is read
+ * as unknown and checked where its type matters; null and undefined have no fields.
+ */
+type ErrorFields = Record<string, unknown> | null | undefined;
+
+/** The transporter smtpTransport makes: nodemailer's SMTP transport, whose sendMail resolves to SMTPSentMessageInfo. */
+type SmtpTransporter = Transporter<SMTPSentMessageInfo, SMTPTransportOptions>;
+
+/**
+ * STARTTLS is required on a plain-text start (SMTP_SECURE=false) unless SMTP_REQUIRE_TLS=false.
+ *
+ * @param config The account's config, for its SMTP settings.
+ * @return True when SMTP_SECURE is false and SMTP_REQUIRE_TLS is true; false otherwise.
+ */
+function smtpRequiresStartTls(config: AccountConfig): boolean {
 	return !config.smtp.secure && config.smtp.requireTls;
 }
 
-function smtpTransport(config) {
+/**
+ * Make the account's SMTP transport: TLS from the start with SMTP_SECURE; else STARTTLS required when
+ * smtpRequiresStartTls says so, and nodemailer's opportunistic STARTTLS otherwise. The certificate is checked unless
+ * SMTP_TLS_REJECT_UNAUTHORIZED is false; file and URL access are off (NO_CONTENT_ACCESS).
+ *
+ * @param config The account's config: its SMTP host, port, TLS settings, user and password.
+ * @return The transporter.
+ */
+function smtpTransport(config: AccountConfig): SmtpTransporter {
 	return nodemailer.createTransport({
 		host: config.smtp.host,
 		port: config.smtp.port,
@@ -38,21 +64,44 @@ const SMTP_TLS_ADVICE =
  * upgrading, before AUTH and DATA), or the handshake's certificate error, which nodemailer passes on as ESOCKET with
  * the certificate code in originalCode. The server's reply and the library's reason carry no credential. Any other
  * error is passed on as it is.
+ *
+ * @param config The account's config, for whether STARTTLS is required.
+ * @param transporter The account's transport (smtpTransport).
+ * @param mail The message, as sendMail takes it.
+ * @return A promise that resolves to sendMail's result. When STARTTLS is required and sendMail rejects with ETLS, or
+ *   with ESOCKET on CONN whose `originalCode` is one of Node's certificate codes (TLS_CERT_ERROR), it rejects with a
+ *   new Error saying neither the password nor the message was sent: that the server did not offer STARTTLS, with
+ *   SMTP_TLS_ADVICE (ETLS on STARTTLS with the server's reply, a non-empty text); else that STARTTLS failed, with the
+ *   error's `message` and certificateAdvice for a certificate code, else SMTP_TLS_ADVICE. Otherwise it rejects with
+ *   sendMail's error as it is. Rejects with TypeError when sendMail's error has `code` ESOCKET, `command` CONN and an
+ *   `originalCode` that can't be made text (an object with no prototype), STARTTLS required or not; or, for the
+ *   "STARTTLS failed" error, when its `message` can't be made text (a symbol, an object with no prototype).
+ *   nodemailer's errors never are.
  */
-async function smtpSend(config, transporter, mail) {
+async function smtpSend(
+	config: AccountConfig,
+	transporter: SmtpTransporter,
+	mail: SendMailOptions,
+): Promise<SMTPSentMessageInfo> {
 	try {
 		return await transporter.sendMail(mail);
 	} catch (err) {
+		const failure = err as ErrorFields;
 		// nodemailer reports a socket error during the upgrade as ESOCKET on the connection (command CONN).
 		const certificate =
-			err?.code === "ESOCKET" && err.command === "CONN" && TLS_CERT_ERROR.test(String(err.originalCode ?? ""));
-		if (!smtpRequiresStartTls(config) || (err?.code !== "ETLS" && !certificate)) throw err;
+			failure?.code === "ESOCKET" &&
+			failure.command === "CONN" &&
+			TLS_CERT_ERROR.test(String(failure.originalCode ?? ""));
+		if (!smtpRequiresStartTls(config) || (failure?.code !== "ETLS" && !certificate)) throw err;
 		const refused =
-			err.code === "ETLS" && err.command === "STARTTLS" && typeof err.response === "string" && err.response !== "";
+			failure.code === "ETLS" &&
+			failure.command === "STARTTLS" &&
+			typeof failure.response === "string" &&
+			failure.response !== "";
 		throw new Error(
 			refused
 				? `The SMTP server did not offer STARTTLS, so neither the password nor the message was sent. ${SMTP_TLS_ADVICE}`
-				: `STARTTLS with the SMTP server failed (${err.message}), so neither the password nor the message was sent. ${certificate ? certificateAdvice("SMTP") : SMTP_TLS_ADVICE}`,
+				: `STARTTLS with the SMTP server failed (${failure.message}), so neither the password nor the message was sent. ${certificate ? certificateAdvice("SMTP") : SMTP_TLS_ADVICE}`,
 		);
 	}
 }
@@ -60,8 +109,13 @@ async function smtpSend(config, transporter, mail) {
 /**
  * The error for an SMTP failure after the message data was handed over (D13): the server may have the message, so
  * a retry may send it twice. `reason` is the library's message (it carries no credential).
+ *
+ * @param reason The failure's message, as a template literal writes it.
+ * @return The message: the connection failed after the message was handed over (with `reason`), so it is unknown
+ *   whether it was sent; check the Sent folder or with a recipient before retrying. Throws TypeError when `reason`
+ *   can't be made text (a symbol, an object with no prototype).
  */
-const sendUnknown = (reason) =>
+const sendUnknown = (reason: unknown): string =>
 	`The SMTP connection failed after the message was handed over (${reason}), so it is unknown whether it was sent. ` +
 	"Check the Sent folder (if your provider files sent mail itself) or with a recipient before retrying: a retry may send it twice.";
 
@@ -70,8 +124,13 @@ const sendUnknown = (reason) =>
  * pipes it only after the server's 354 to DATA) and the server never answered it (a timeout or a dropped connection:
  * no reply code). A reply refusing the message, a failure before DATA, or our own message stream failing (ESTREAM:
  * the data never ended) means it was not sent.
+ *
+ * @param err What the send rejected with.
+ * @param handedOver Whether nodemailer started writing the message data.
+ * @return True when `handedOver` is true, the error's `responseCode` is not a number and its `code` is not ESTREAM
+ *   (an error of null or undefined too); false otherwise.
  */
-const outcomeUnknown = (err, handedOver) =>
+const outcomeUnknown = (err: ErrorFields, handedOver: boolean): boolean =>
 	handedOver && typeof err?.responseCode !== "number" && err?.code !== "ESTREAM";
 
 /**
@@ -79,9 +138,15 @@ const outcomeUnknown = (err, handedOver) =>
  * (SMTP): <the server's text>`, the text as the IMAP login error gives it (serverText: an echoed password replaced, on
  * one line, at most 300 code points; 2.3 audit, AC2): the server's reply when nodemailer has it, else nodemailer's
  * message (its own "Missing credentials for ..."). nodemailer's message alone ("Invalid login: <the whole reply>") was
- * passed on unbounded, with any password the server echoed.
+ * passed on unbounded, with any password the server echoed. Keeps the rule that no password reaches a result.
+ *
+ * @param config The account's config: its SMTP user and password, and its name.
+ * @param err nodemailer's EAUTH error.
+ * @return A new Error naming the account, with the text: `err.response` when it is text other than "", else
+ *   `err.message` when truthy, else "the server refused the login". Throws TypeError when the text used is
+ *   `err.message` and that can't be made text (an object with no prototype; a symbol is made text).
  */
-function smtpLoginError(config, err) {
+function smtpLoginError(config: AccountConfig, err: Record<string, unknown>): Error {
 	const reply = typeof err.response === "string" && err.response ? err.response : "";
 	const text = serverText(reply || err.message || "the server refused the login", {
 		user: config.smtp?.user,
@@ -93,9 +158,20 @@ function smtpLoginError(config, err) {
 /**
  * Send `mail` over SMTP (smtpTransport, smtpSend) with file and URL access off, on the transport and on the message.
  * A failure after the message data was handed over is reported as "unknown whether it was sent" (D13), never as a
- * plain error that invites a retry.
+ * plain error that invites a retry. The transport is closed whatever happens.
+ *
+ * @param config The account's config: its SMTP settings and name.
+ * @param mail The message, as sendMail takes it (MailComposer's fields, or `raw` with an `envelope`); NO_CONTENT_ACCESS
+ *   is spread over it, so a part given as a path or URL is refused, never read or fetched.
+ * @return A promise that resolves to the server's acceptance (sendMail's result: its `messageId` among them). It
+ *   rejects, when nodemailer had started writing the message data and the error has no numeric `responseCode` and
+ *   isn't ESTREAM, with a new Error (sendUnknown's message, with the error's `message`, or the error as text when
+ *   that is null or undefined) whose `outcomeUnknown` is true; else, for EAUTH, with smtpLoginError's error; else
+ *   with smtpSend's error (the STARTTLS errors, or nodemailer's as it is: a refused part's ESTREAM, its
+ *   `originalCode` EFILEACCESS or EURLACCESS, among them). It rejects with TypeError when smtpSend, sendUnknown or
+ *   smtpLoginError throws one.
  */
-export async function sendMessage(config, mail) {
+export async function sendMessage(config: AccountConfig, mail: SendMailOptions): Promise<SMTPSentMessageInfo> {
 	const transporter = smtpTransport(config);
 	// Set when nodemailer starts writing the message: it pipes the message stream only once the server took DATA.
 	let handedOver = false;
@@ -115,9 +191,10 @@ export async function sendMessage(config, mail) {
 	try {
 		return await smtpSend(config, transporter, { ...mail, ...NO_CONTENT_ACCESS });
 	} catch (err) {
-		if (outcomeUnknown(err, handedOver))
-			throw Object.assign(new Error(sendUnknown(err?.message ?? String(err))), { outcomeUnknown: true });
-		if (err?.code === "EAUTH") throw smtpLoginError(config, err);
+		const failure = err as ErrorFields;
+		if (outcomeUnknown(failure, handedOver))
+			throw Object.assign(new Error(sendUnknown(failure?.message ?? String(failure))), { outcomeUnknown: true });
+		if (failure?.code === "EAUTH") throw smtpLoginError(config, failure);
 		throw err;
 	} finally {
 		transporter.close();

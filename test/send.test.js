@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildRaw } from "../src/lib/compose.js";
 import { loadConfig } from "../src/lib/config.ts";
-import { sendMessage } from "../src/lib/smtpClient.js";
+import { sendMessage } from "../src/lib/smtpClient.ts";
 import { call, connectMcp, envFor } from "./support/mcp.js";
 import { inspect, LAYOUTS, refuse, startImap, startSmtp } from "./support/mocks.js";
 

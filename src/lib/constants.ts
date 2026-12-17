@@ -34,7 +34,7 @@ export const MAX_ENCODED_FILE_BYTES = Math.floor(((MAX_SEND_BYTES - 64 * 1024) *
  * nodemailer never reads a local file or fetches a URL for any message this server builds or sends: a message part
  * given as { path } or { href } (a body argument that isn't text, say) is an error, never a file read or a URL
  * fetched. Attachments are always bytes already read. It is spread into MailComposer's options (compose.js,
- * tools/drafts.js), the SMTP transport's and each sendMail's (smtpClient.js). `as const` keeps both switches the
+ * tools/drafts.js), the SMTP transport's and each sendMail's (smtpClient.ts). `as const` keeps both switches the
  * literal `true`, which each of those nodemailer option types (`boolean | undefined`) takes, and makes the object
  * read-only to the type checker, so no module can turn a switch off through it.
  */
