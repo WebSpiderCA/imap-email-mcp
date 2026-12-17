@@ -189,3 +189,11 @@ A rename only: no runtime change, so no new test (the compare in Step 0 stands; 
 #### Leftover nits (step 2)
 - `src/lib/accounts.ts:414` (B39): the same helper, `errorField`, is not verb-first either; outside this PR, for the
   nits sweep.
+
+### B40 review (PR #52), fix check 1
+
+omp on 7486955, 2026-12-17 00:18:24 to 00:19:08 (44 s); 9 turns, 8,292 input, 2,713 output (1,197 reasoning) and
+162,048 cache-read tokens; $0.0021; every command within its allowlist (read-only git, cat and grep, tsc, lint and
+format:check; edits only to its review file). **Verdict: CONFIRMED**: the nit fixed (`getErrorField` at every call,
+TSDoc summary imperative, no stale name in credentials.ts), no new finding; tsc, lint and format:check clean. PR CI on
+7486955 green (run 49999481443). No leftover nits from the fix check.
