@@ -1,0 +1,42 @@
+// The server's entry point started as an MCP client starts it: a child process on stdio. INDEX_PATH is src/index.js,
+// or the file IMAP_MCP_ENTRY names, so CI runs this file against the built dist/index.js as well (B28).
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { loadConfig } from "../src/lib/config.js";
+import { VERSION } from "../src/lib/constants.js";
+import { toolDefinitions } from "../src/lib/server.js";
+import { INDEX_PATH, indexEnv } from "./support/mcp.js";
+
+describe("the entry point over stdio (B28)", () => {
+	it("starts, says it is running, and lists the tools the sources define for the same settings", async () => {
+		// Nothing listens on this host: listing tools opens no IMAP connection.
+		const settings = { IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD: "p", ALLOW_SEND: "true" };
+		const transport = new StdioClientTransport({
+			command: process.execPath,
+			args: [INDEX_PATH],
+			env: indexEnv(settings),
+			stderr: "pipe",
+		});
+		let stderr = "";
+		transport.stderr.on("data", (d) => (stderr += d));
+		const client = new Client({ name: "test", version: "1.0.0" });
+		try {
+			await client.connect(transport);
+			assert.equal(client.getServerVersion()?.version, VERSION);
+			// The whole definitions (descriptions, input schemas, annotations), not only the names, so a stale or
+			// mis-built dist/ fails here; the round trip through JSON is what the client receives.
+			const listed = (await client.listTools()).tools;
+			const expected = JSON.parse(JSON.stringify(toolDefinitions(loadConfig(settings))));
+			assert.ok(
+				listed.some((t) => t.name === "send_email"),
+				"ALLOW_SEND reached the server",
+			);
+			assert.deepEqual(listed, expected);
+		} finally {
+			await client.close();
+		}
+		assert.match(stderr, new RegExp(`^IMAP Email MCP Server ${VERSION.replace(/\./g, "\\.")} running on stdio`, "m"));
+	});
+});

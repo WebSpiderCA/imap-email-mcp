@@ -3,8 +3,18 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../src/lib/config.js";
 import { createServer } from "../../src/lib/server.js";
+
+/**
+ * The entry point the startup tests start: src/index.js, or the file IMAP_MCP_ENTRY names (relative to the working
+ * directory), so CI runs the same tests against the built dist/index.js (B28).
+ */
+export const INDEX_PATH = process.env.IMAP_MCP_ENTRY
+	? resolve(process.env.IMAP_MCP_ENTRY)
+	: fileURLToPath(new URL("../../src/index.js", import.meta.url));
 
 export const connectMcp = (env) => connectConfig(loadConfig(env));
 
