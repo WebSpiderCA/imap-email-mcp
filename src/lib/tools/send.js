@@ -30,7 +30,7 @@ import {
 	sentCopySkipped,
 	splitHeaders,
 } from "../send.js";
-import { sendMessage } from "../smtpClient.js";
+import { sendMessage } from "../smtpClient.ts";
 import { optionalString, parseUid } from "../validation.ts";
 import {
 	attachmentsProp,

@@ -8,7 +8,7 @@
 import { codePointCut } from "./format.ts";
 
 /**
- * A login's user name and password, as imapClient.ts and smtpClient.js pass them (from `config.imap` or
+ * A login's user name and password, as imapClient.ts and smtpClient.ts pass them (from `config.imap` or
  * `config.smtp`): either may be unset. The password is a secret: it is only ever matched and replaced, never written.
  */
 type Secret = { user?: string | undefined; pass?: string | undefined };
