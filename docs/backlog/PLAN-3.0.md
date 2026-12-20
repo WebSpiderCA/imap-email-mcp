@@ -64,7 +64,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B41** | `attachments` (871): PR #53 | **B56** | `tools/send` (296) |
 | **B42** | `checkState` (322): PR #54 | **B57** | `server` (377) |
 | **B43** | `config` (453): PR #55 | **B58** | `index` (89); `allowJs` removed, no `.js` left in `src/` |
-| **B44** | `imapClient` (151) | | |
+| **B44** | `imapClient` (151): PR #56 | | |
 
 ### C. Refactors on the typed code
 

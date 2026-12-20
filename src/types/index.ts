@@ -14,6 +14,7 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import type { ACCOUNT_SETTINGS } from "../lib/accounts.ts";
 import type { TOOL_GROUPS } from "../lib/config.ts";
+import type { SpecialFolder } from "../lib/imapClient.ts";
 
 // The fixed value sets that several modules share, as string-literal unions.
 
@@ -27,11 +28,11 @@ export type ToolName = (typeof TOOL_GROUPS)[keyof typeof TOOL_GROUPS][number];
 
 /**
  * The special folders found by role: the IMAP_DRAFTS_FOLDER, IMAP_SENT_FOLDER and IMAP_TRASH_FOLDER overrides, then
- * the SPECIAL-USE flag, then the common names (imapClient.js's resolveSpecialFolder). The keys of the config's
- * `folders` (config.ts); asked for by send.js (sent), tools/drafts.js and tools/send.js (drafts) and tools/organise.js
- * (trash).
+ * the SPECIAL-USE flag, then the common names (imapClient.ts's resolveSpecialFolder). Derived in imapClient.ts from its
+ * role table's keys (SPECIAL), so a role added there is one here. The keys of the config's `folders` (config.ts);
+ * asked for by send.js and thread.js (sent), tools/drafts.js and tools/send.js (drafts) and tools/organise.js (trash).
  */
-export type SpecialFolder = "drafts" | "sent" | "trash";
+export type { SpecialFolder };
 
 /**
  * SMTP_SAVE_SENT's values: `auto` saves a copy of a sent message to Sent unless the provider files one itself, `true`
@@ -105,7 +106,7 @@ export type FindAccountsResult =
 
 // The resolved config (config.ts's loadConfig): the single account's, or the server's with several accounts.
 
-/** The IMAP connection's settings (config.ts's loadOne), as imapClient.js's withImap opens it. */
+/** The IMAP connection's settings (config.ts's loadOne), as imapClient.ts's withImap opens it. */
 type ImapSettings = {
 	/** IMAP_HOST, trimmed; undefined when unset or blank (validateConfig reports it missing). */
 	host: string | undefined;

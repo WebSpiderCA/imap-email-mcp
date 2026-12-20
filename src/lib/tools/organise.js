@@ -5,7 +5,7 @@
  */
 
 import { InputError } from "../errors.ts";
-import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.js";
+import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
 import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from "../move.js";
 import { MAX_BULK, parseFolder, parseUidTarget } from "../validation.ts";
 import { flaggedHint, folderProp, partialHint, quotedKey, uidProp } from "./common.js";

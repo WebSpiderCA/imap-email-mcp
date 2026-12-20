@@ -19,7 +19,7 @@ import {
 	saveAttachment,
 } from "../attachments.ts";
 import { FolderChanged, InputError } from "../errors.ts";
-import { withImap } from "../imapClient.js";
+import { withImap } from "../imapClient.ts";
 import { messageParts, notAttachment } from "../messageParts.ts";
 import { parseFolder, parseUid, parseWholeNumber } from "../validation.ts";
 import { folderProp, uidProp, UNTRUSTED } from "./common.js";
