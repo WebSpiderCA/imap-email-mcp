@@ -12,6 +12,8 @@
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
+import type { ACCOUNT_SETTINGS } from "../lib/accounts.ts";
+
 // The fixed value sets that several modules share, as string-literal unions.
 
 /**
@@ -67,56 +69,25 @@ export type ListingFormat = "json" | "compact";
  */
 export type OriginalState = "removed" | "flagged-deleted" | "not-flagged";
 
-// Accounts (B21): how the environment configures them, read by accounts.js before anything else.
+// Accounts (B21): how the environment configures them, read by accounts.ts before anything else.
 
 /**
- * A per-account setting by its single-account name: accounts.js's ACCOUNT_SETTINGS' keys. An account found in an
- * accounts file or numbered variables carries its settings under these names, so config.js reads every account with
- * the same code as the single account.
+ * A per-account setting by its single-account name: accounts.ts's ACCOUNT_SETTINGS' keys, derived from it, so a
+ * setting added there is one here. An account found in an accounts file or numbered variables carries its settings
+ * under these names, so config.js reads every account with the same code as the single account.
  */
-export type AccountSettingName =
-	| "IMAP_HOST"
-	| "IMAP_PORT"
-	| "IMAP_TLS"
-	| "IMAP_USER"
-	| "IMAP_PASSWORD"
-	| "IMAP_PASSWORD_CREDENTIAL"
-	| "IMAP_TLS_REJECT_UNAUTHORIZED"
-	| "IMAP_REQUIRE_TLS"
-	| "IMAP_CONNECTION_TIMEOUT"
-	| "IMAP_AUTH_TIMEOUT"
-	| "IMAP_SOCKET_TIMEOUT"
-	| "SMTP_HOST"
-	| "SMTP_PORT"
-	| "SMTP_SECURE"
-	| "SMTP_USER"
-	| "SMTP_PASSWORD"
-	| "SMTP_PASSWORD_CREDENTIAL"
-	| "SMTP_TLS_REJECT_UNAUTHORIZED"
-	| "SMTP_REQUIRE_TLS"
-	| "EMAIL_FROM"
-	| "ALLOW_SEND"
-	| "ALLOW_PERMANENT_DELETE"
-	| "SMTP_SAVE_SENT"
-	| "IMAP_DRAFTS_FOLDER"
-	| "IMAP_SENT_FOLDER"
-	| "IMAP_TRASH_FOLDER"
-	| "SIGNATURE_FILE"
-	| "ATTACHMENT_DIR"
-	| "MAX_RECEIVED_BYTES"
-	| "IGNORE_SENDERS"
-	| "HIDE_AUTOMATED";
+export type AccountSettingName = keyof typeof ACCOUNT_SETTINGS;
 
 /**
  * One account's settings as text, as the variables would hold them: a numbered variable's value, or an accounts file's
- * value turned into a string once its type was checked. Made by accounts.js (findAccounts), read by config.js (loadOne)
+ * value turned into a string once its type was checked. Made by accounts.ts (findAccounts), read by config.js (loadOne)
  * with the single-account defaults and checks. Only the settings given are present.
  */
 export type AccountSettings = Partial<Record<AccountSettingName, string>>;
 
-/** An account found by accounts.js (findAccounts) for config.js (loadConfig) to read. */
+/** An account found by accounts.ts (findAccounts) for config.js (loadConfig) to read. */
 export type FoundAccount = {
-	/** The account's name: lower case, a letter or digit first, at most 32 characters (accounts.js's ACCOUNT_NAME). */
+	/** The account's name: lower case, a letter or digit first, at most 32 characters (accounts.ts's ACCOUNT_NAME). */
 	name: string;
 	/** How a message names the account: `account "work" (IMAP_2_*)`, or `(IMAP_ACCOUNTS_FILE)`. */
 	label: string;
@@ -136,7 +107,7 @@ export type FileId = {
 };
 
 /**
- * findAccounts' result (accounts.js), read by loadConfig (config.js). `single`: only the single-account variables (or
+ * findAccounts' result (accounts.ts), read by loadConfig (config.js). `single`: only the single-account variables (or
  * nothing) are set, and config.js reads them as it always has. `conflict`: more than one way is set, which is always an
  * error, never an order of precedence (D41). `numbered` and `file`: the accounts found, or none and the problems; the
  * file is all or nothing.
@@ -304,7 +275,7 @@ export type AccountConfig = TestSettings & {
 export type ServerConfig = Pick<TestSettings, "accountResultLimit"> & {
 	/** How the accounts were configured; `conflict` has no accounts and only its problem. */
 	way: Exclude<FindAccountsResult["way"], "single">;
-	/** The accounts' problems found by accounts.js, then the server-wide settings' that were not valid. */
+	/** The accounts' problems found by accounts.ts, then the server-wide settings' that were not valid. */
 	invalid: string[];
 	accounts: AccountConfig[];
 	/** IMAP_ACCOUNTS_FILE's path, when the accounts come from it. */

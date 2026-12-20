@@ -10,7 +10,7 @@
  */
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { accountProblem } from "./lib/accounts.js";
+import { accountProblem } from "./lib/accounts.ts";
 import {
 	accountName,
 	accountsOf,

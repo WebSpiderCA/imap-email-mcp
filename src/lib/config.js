@@ -3,14 +3,14 @@
  * startup checks (validateConfig) and the attachment folders made at startup (prepareAttachments).
  *
  * Several accounts (B21): with only the single-account variables, the config is today's, one account named `default`.
- * With an accounts file or numbered variables (accounts.js finds them), it is `{ accounts: [...], ...server-wide }`:
+ * With an accounts file or numbered variables (accounts.ts finds them), it is `{ accounts: [...], ...server-wide }`:
  * each account a config of today's shape (its own settings and the server-wide ones), which is all a handler is
  * given, so no handler can read another account's settings or password.
  *
  * @license MIT
  */
 
-import { accountProblem, accountsFileProblems, crossAccountProblems, findAccounts } from "./accounts.js";
+import { accountProblem, accountsFileProblems, crossAccountProblems, findAccounts } from "./accounts.ts";
 import { attachmentFolders, checkAttachmentDir } from "./attachments.js";
 import { stateDirProblem } from "./checkState.js";
 import { readSignature } from "./signatureFile.ts";
@@ -115,7 +115,7 @@ const DEFAULT_ACCOUNT = "default";
  * inherited from another account or from the single-account variables (set together, they are an error).
  */
 export function loadConfig(env = process.env) {
-	// IMAP_ACCOUNTS_FILE: the accounts file's absolute path (accounts.js reads it).
+	// IMAP_ACCOUNTS_FILE: the accounts file's absolute path (accounts.ts reads it).
 	const found = findAccounts(env, env.IMAP_ACCOUNTS_FILE);
 	if (found.way === "single") return loadOne(env);
 	// The server-wide settings, read from the environment once (loadOne reads only those, as it is given only those).
@@ -150,7 +150,7 @@ export function loadConfig(env = process.env) {
 	};
 }
 
-/** The server-wide settings' variables (accounts.js's SERVER_WIDE_SETTINGS but the file's own path). */
+/** The server-wide settings' variables (accounts.ts's SERVER_WIDE_SETTINGS but the file's own path). */
 const SERVER_WIDE = ["MAX_BODY_CHARS", "MAX_ATTACHMENT_BYTES", "IMAP_TOOLS", "IMAP_STATE_DIR"];
 
 /** The config's accounts: each one's config (the single account's config is itself). */
