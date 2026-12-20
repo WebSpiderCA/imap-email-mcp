@@ -6,7 +6,7 @@
 
 /**
  * One address of a list, as the callers hold it: imapflow's envelope addresses (`MessageAddressObject`, both fields
- * optional) and compose.js's structured recipients (`{ name, address }`, name "" when the envelope gave none). The
+ * optional) and compose.ts's structured recipients (`{ name, address }`, name "" when the envelope gave none). The
  * name is untrusted text from the message and is only ever shown, never parsed as an address.
  */
 type Address = { name?: string | undefined; address?: string | undefined };
@@ -28,7 +28,7 @@ const displayName = (name: string): string => {
  * An address list as one line: `Name <address>` for an address with a display name (written by displayName, so it
  * reads as one name), the bare address otherwise, joined with ", ".
  *
- * @param list The addresses, as imapflow's envelope or compose.js gives them.
+ * @param list The addresses, as imapflow's envelope or compose.ts gives them.
  * @return The list as text, or `undefined` when there is no list or it is empty.
  */
 export function formatAddresses(list: readonly Address[] | null | undefined): string | undefined {

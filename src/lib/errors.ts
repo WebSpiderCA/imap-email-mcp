@@ -123,7 +123,7 @@ export class FolderChanged extends Error {}
 
 /**
  * EncodingMismatch: the server's part header gave another transfer encoding than its structure: what was decoded
- * can't be trusted. attachments.ts throws it; attachments.ts and compose.js check it with `instanceof`. Its `name` is
+ * can't be trusted. attachments.ts throws it; attachments.ts and compose.ts check it with `instanceof`. Its `name` is
  * Error's, "Error".
  */
 export class EncodingMismatch extends Error {}
