@@ -12,7 +12,7 @@ import { requireSpecialFolder, searchUids } from "./imapClient.js";
 import { extractMessageIds, messageIdOf } from "./messageIds.js";
 import { fetchByUid } from "./messageParts.js";
 import { THREAD_ID } from "./thread.js";
-import { parseUid } from "./validation.js";
+import { parseUid } from "./validation.ts";
 
 /**
  * B25: set \Answered on the original a sent reply answered (send_email's reply_to_uid): `target` is replyContext's

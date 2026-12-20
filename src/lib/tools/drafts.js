@@ -27,7 +27,7 @@ import { extractMessageIds, firstId, replyableId } from "../messageIds.js";
 import { shownInHtml } from "../messageParts.js";
 import { removeOne } from "../move.js";
 import { listMessages } from "../search.js";
-import { oneLine, optionalBool, parseLimit, parseUid, parseWindow, textArg } from "../validation.js";
+import { oneLine, optionalBool, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
 	attachmentsProp,
 	composeProps,
