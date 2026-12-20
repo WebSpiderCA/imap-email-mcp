@@ -195,7 +195,7 @@ function loadOne(env) {
 	// A password is used as written, but one that is blank (only white space) is unset, as a blank credential name is.
 	const imapPass = envPassword(env, "IMAP_PASSWORD");
 	const smtpPass = envPassword(env, "SMTP_PASSWORD");
-	// A stored credential's name, read by index.js at startup (credentials.js) when the password itself isn't set.
+	// A stored credential's name, read by index.js at startup (credentials.ts) when the password itself isn't set.
 	const imapCredential = envName(env, "IMAP_PASSWORD_CREDENTIAL");
 	const smtpCredential = envName(env, "SMTP_PASSWORD_CREDENTIAL");
 	// Both hosts are trimmed, and a blank one is unset, as the other settings' blanks are (a blank IMAP_HOST is then

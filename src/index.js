@@ -20,7 +20,7 @@ import {
 	validateConfig,
 } from "./lib/config.js";
 import { VERSION } from "./lib/constants.ts";
-import { resolvePasswords } from "./lib/credentials.js";
+import { resolvePasswords } from "./lib/credentials.ts";
 import { createServer, toolDefinitions } from "./lib/server.js";
 
 async function main() {
