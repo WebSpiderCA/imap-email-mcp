@@ -25,7 +25,7 @@ import { requireSpecialFolder, withImap } from "../imapClient.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
-import { removeOne } from "../move.js";
+import { removeOne } from "../move.ts";
 import { listMessages } from "../search.js";
 import { oneLine, optionalBool, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
