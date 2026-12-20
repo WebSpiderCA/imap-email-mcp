@@ -29,7 +29,7 @@ import {
 	restamp,
 	sentCopySkipped,
 	splitHeaders,
-} from "../send.js";
+} from "../send.ts";
 import { sendMessage } from "../smtpClient.ts";
 import { optionalString, parseUid } from "../validation.ts";
 import {

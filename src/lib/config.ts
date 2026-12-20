@@ -653,7 +653,7 @@ const SAVE_SENT_VALUES = ["auto", "true", "false"] as const;
 
 /**
  * SMTP_SAVE_SENT's values (SAVE_SENT_VALUES). validateConfig refuses any other value, so the server starts only with
- * one of these; send.js reads it. Shared through src/types/index.ts, which re-exports it.
+ * one of these; send.ts reads it. Shared through src/types/index.ts, which re-exports it.
  */
 export type SaveSent = (typeof SAVE_SENT_VALUES)[number];
 
