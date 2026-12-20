@@ -1199,7 +1199,7 @@ describe("listing and all_folders on awkward accounts", () => {
 
 describe("the attachment rule and previews, directly", () => {
 	it("messageParts: message/rfc822 is one leaf; an attachment-marked image is attached; a lone PDF has no body", async () => {
-		const { messageParts } = await import("../src/lib/messageParts.js");
+		const { messageParts } = await import("../src/lib/messageParts.ts");
 		const parts = messageParts({
 			type: "multipart/mixed",
 			childNodes: [
@@ -1240,7 +1240,7 @@ describe("the attachment rule and previews, directly", () => {
 	});
 
 	it("previewText: an escape, group, character or tag cut off by the 4 KB fetch is dropped", async () => {
-		const { previewText } = await import("../src/lib/messageParts.js");
+		const { previewText } = await import("../src/lib/messageParts.ts");
 		const qp = (s) =>
 			previewText(Buffer.from(s, "latin1"), { type: "text/plain", encoding: "quoted-printable", charset: "utf-8" });
 		assert.equal(qp("Caf=C3=A9 =E2=82"), "Café", "a UTF-8 character cut off is left out");

@@ -12,7 +12,7 @@ import { hasFlag } from "./format.ts";
 import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.js";
 import { messageText } from "./message.js";
 import { copyShape, extractMessageIds, firstId, messageIdOf } from "./messageIds.ts";
-import { fetchByUid, fetchPreviews } from "./messageParts.js";
+import { fetchByUid, fetchPreviews } from "./messageParts.ts";
 import { arrival, LIST_FETCH, SCAN_BATCH, summarize } from "./search.js";
 
 /** The most messages get_thread returns. */

@@ -2407,7 +2407,7 @@ describe("2.1.1: the attachment folder: outbox swaps, listing and paths (FS4, FS
 
 describe("2.1.1: HTML links and the attachments cap (CO3, CO4, CO7)", () => {
 	it("htmlLinks finds a link after U+0130 (whose lower case is longer) and in <img/src=...>", async () => {
-		const { htmlLinks } = await import("../src/lib/messageParts.js");
+		const { htmlLinks } = await import("../src/lib/messageParts.ts");
 		assert.deepEqual(htmlLinks(`${"\u0130".repeat(20)}<style>a{background:url(cid:a)}</style><img src="cid:b">`), [
 			"cid:a",
 			"cid:b",

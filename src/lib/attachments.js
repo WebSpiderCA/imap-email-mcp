@@ -24,7 +24,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { execFile as nodeExecFile } from "node:child_process";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "./constants.ts";
 import { EncodingMismatch, FolderChanged, InputError } from "./errors.ts";
-import { CHARSET, decodedSize, PART_NUMBER } from "./messageParts.js";
+import { CHARSET, decodedSize, PART_NUMBER } from "./messageParts.ts";
 import { optionalString } from "./validation.ts";
 
 /** The most files received/ may hold; download_attachment refuses to add more (config.maxReceivedFiles lowers it in tests). */
