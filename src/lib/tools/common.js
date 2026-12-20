@@ -21,7 +21,7 @@ import { InputError } from "../errors.ts";
 import { codePointCut, hasFlag } from "../format.ts";
 import { MAX_READ_MIB } from "../message.ts";
 import { PREVIEW_CHARS } from "../messageParts.ts";
-import { newerInThread } from "../thread.js";
+import { newerInThread } from "../thread.ts";
 import { DEFAULT_LIMIT, MAX_CHARS_CEILING, MAX_LIMIT, MIN_CHARS, parseFolder, parseUid } from "../validation.ts";
 
 /** The part of a result message a description quotes: the text before its parenthetical advice, " (…)". */

@@ -11,7 +11,7 @@ import { dateValue } from "./format.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
-import { THREAD_ID } from "./thread.js";
+import { THREAD_ID } from "./thread.ts";
 import { parseUid } from "./validation.ts";
 
 /**
