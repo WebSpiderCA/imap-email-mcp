@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import { InputError } from "./errors.js";
+import { InputError } from "./errors.ts";
 
 export const MAX_LIMIT = 100;
 

@@ -19,7 +19,7 @@ import {
 	withSignature,
 } from "../compose.js";
 import { NO_CONTENT_ACCESS } from "../constants.ts";
-import { InputError } from "../errors.js";
+import { InputError } from "../errors.ts";
 import { displayAddresses } from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.js";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.js";
