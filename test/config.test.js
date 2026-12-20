@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from "../src/lib/config.js";
-import { VERSION } from "../src/lib/constants.js";
+import { VERSION } from "../src/lib/constants.ts";
 import { sentCopySkipped, SERVER_ID_NAME_CHARS } from "../src/lib/send.js";
 import { toolDefinitions } from "../src/lib/server.js";
 import { call, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS, showArg } from "./support/mcp.js";
@@ -696,7 +696,7 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 		};
 
 	it("a server advertising ID receives exactly the name and the version, before any folder is opened", async () => {
-		const { VERSION } = await import("../src/lib/constants.js");
+		const { VERSION } = await import("../src/lib/constants.ts");
 		const ids = [];
 		// Every command the four tools send that opens or lists anything is refused before ID: LIST (list_folders,
 		// and the Drafts lookup), SELECT and EXAMINE (list_emails, list_drafts), APPEND (create_draft).
