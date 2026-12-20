@@ -2,3 +2,5 @@
 *.sh text eol=lf
 # B26's trimming corpus: its tests count characters, so a checkout's CRLF must not change them.
 test/fixtures/trim/*.txt text eol=lf
+# Husky runs its hooks with sh, which fails on CRLF.
+.husky/pre-commit text eol=lf

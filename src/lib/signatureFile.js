@@ -4,8 +4,8 @@
  * @license MIT
  */
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { isAbsolute, sep as pathSep } from 'node:path';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { isAbsolute, sep as pathSep } from "node:path";
 
 /** The largest SIGNATURE_FILE: 10 KB (10,240 bytes). */
 const MAX_SIGNATURE_BYTES = 10 * 1024;
@@ -24,50 +24,56 @@ const READ_SIGNATURE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
  * error names only SIGNATURE_FILE (FS6).
  */
 export function readSignature(config, { showPath = false } = {}) {
-  const file = config.signatureFile;
-  if (!file) return null;
-  const name = showPath ? `SIGNATURE_FILE "${file}"` : 'SIGNATURE_FILE';
-  if (!isAbsolute(file)) throw new Error(`${name} must be an absolute path`);
-  const tooBig = (bytes) => new Error(`${name} is ${bytes} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
-  let data;
-  let fd;
-  try {
-    fd = openSync(file, READ_SIGNATURE);
-    const st = fstatSync(fd);
-    if (!st.isFile()) throw new Error(`${name} is not a file`);
-    if (st.size > MAX_SIGNATURE_BYTES) throw tooBig(st.size);
-    const buf = Buffer.alloc(MAX_SIGNATURE_BYTES + 1);
-    let length = 0;
-    while (length < buf.length) {
-      const n = readSync(fd, buf, length, buf.length - length, length);
-      if (n === 0) break;
-      length += n;
-    }
-    // It may have grown between the fstat and the read: one byte more than the cap is enough to know.
-    if (length > MAX_SIGNATURE_BYTES) throw new Error(`${name} is over ${MAX_SIGNATURE_BYTES} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
-    data = buf.subarray(0, length);
-    if (config.attachmentDir && signatureInAttachmentDir(file, config.attachmentDir)) {
-      throw new Error(`${name} is inside ATTACHMENT_DIR; keep the signature outside the attachment folder`);
-    }
-    // With several accounts, no other account's ATTACHMENT_DIR either (B21): the server-wide list of every one's.
-    if ((config.otherAttachmentDirs || []).some((dir) => signatureInAttachmentDir(file, dir))) {
-      throw new Error(`${name} is inside another account's attachment folder; keep the signature outside every attachment folder`);
-    }
-  } catch (err) {
-    if (err.code === 'ENOENT') throw new Error(`${name} does not exist`);
-    if (err.code) throw new Error(`${name} can't be read (${err.code})`);
-    throw err;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-  let text;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(data);
-  } catch {
-    throw new Error(`${name} is not UTF-8 text`);
-  }
-  text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
-  return text || null;
+	const file = config.signatureFile;
+	if (!file) return null;
+	const name = showPath ? `SIGNATURE_FILE "${file}"` : "SIGNATURE_FILE";
+	if (!isAbsolute(file)) throw new Error(`${name} must be an absolute path`);
+	const tooBig = (bytes) => new Error(`${name} is ${bytes} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
+	let data;
+	let fd;
+	try {
+		fd = openSync(file, READ_SIGNATURE);
+		const st = fstatSync(fd);
+		if (!st.isFile()) throw new Error(`${name} is not a file`);
+		if (st.size > MAX_SIGNATURE_BYTES) throw tooBig(st.size);
+		const buf = Buffer.alloc(MAX_SIGNATURE_BYTES + 1);
+		let length = 0;
+		while (length < buf.length) {
+			const n = readSync(fd, buf, length, buf.length - length, length);
+			if (n === 0) break;
+			length += n;
+		}
+		// It may have grown between the fstat and the read: one byte more than the cap is enough to know.
+		if (length > MAX_SIGNATURE_BYTES)
+			throw new Error(`${name} is over ${MAX_SIGNATURE_BYTES} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
+		data = buf.subarray(0, length);
+		if (config.attachmentDir && signatureInAttachmentDir(file, config.attachmentDir)) {
+			throw new Error(`${name} is inside ATTACHMENT_DIR; keep the signature outside the attachment folder`);
+		}
+		// With several accounts, no other account's ATTACHMENT_DIR either (B21): the server-wide list of every one's.
+		if ((config.otherAttachmentDirs || []).some((dir) => signatureInAttachmentDir(file, dir))) {
+			throw new Error(
+				`${name} is inside another account's attachment folder; keep the signature outside every attachment folder`,
+			);
+		}
+	} catch (err) {
+		if (err.code === "ENOENT") throw new Error(`${name} does not exist`);
+		if (err.code) throw new Error(`${name} can't be read (${err.code})`);
+		throw err;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+	let text;
+	try {
+		text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+	} catch {
+		throw new Error(`${name} is not UTF-8 text`);
+	}
+	text = text
+		.replace(/^\uFEFF/, "")
+		.replace(/\r\n?/g, "\n")
+		.replace(/\n+$/, "");
+	return text || null;
 }
 
 /**
@@ -76,15 +82,15 @@ export function readSignature(config, { showPath = false } = {}) {
  * nothing.
  */
 function signatureInAttachmentDir(file, dir) {
-  let root;
-  try {
-    root = realpathSync.native(dir);
-  } catch {
-    return false;
-  }
-  // Windows paths are case-insensitive; realpath gives each its real case, but they are compared without case there.
-  const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-  const r = fold(root);
-  const p = fold(realpathSync.native(file));
-  return p === r || p.startsWith(r.endsWith(pathSep) ? r : r + pathSep);
+	let root;
+	try {
+		root = realpathSync.native(dir);
+	} catch {
+		return false;
+	}
+	// Windows paths are case-insensitive; realpath gives each its real case, but they are compared without case there.
+	const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+	const r = fold(root);
+	const p = fold(realpathSync.native(file));
+	return p === r || p.startsWith(r.endsWith(pathSep) ? r : r + pathSep);
 }
