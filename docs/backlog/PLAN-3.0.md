@@ -53,7 +53,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B30** | `format` (46): PR #42 | **B45** | `smtpClient` (117): PR #57 |
 | **B31** | `errors` (85): PR #43 | **B46** | `move` (149): PR #58 |
 | **B32** | `validation` (143): PR #44 | **B47** | `compose` (664): PR #59 |
-| **B33** | `messageIds` (40): PR #45 | **B48** | `search` (556) |
+| **B33** | `messageIds` (40): PR #45 | **B48** | `search` (556): PR #60 |
 | **B34** | `messageParts` (402): PR #46 | **B49** | `thread` (589) |
 | **B35** | `trim` (282): PR #47 | **B50** | `send` (191) |
 | **B36** | `compact` (101): PR #48 | **B51** | `tools/common` (279) |
