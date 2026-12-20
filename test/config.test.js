@@ -12,19 +12,19 @@ import { connect as connectNet, createServer as createNetServer } from "node:net
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from "../src/lib/config.js";
+import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
 import { sentCopySkipped, SERVER_ID_NAME_CHARS } from "../src/lib/send.js";
 import { toolDefinitions } from "../src/lib/server.js";
 import { call, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS, showArg } from "./support/mcp.js";
 import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.js";
 
-/** The variables src/lib/config.js reads from the environment, from its source. */
+/** The variables src/lib/config.ts reads from the environment, from its source. */
 const settingsRead = () =>
 	[
 		...new Set(
 			[
-				...readFileSync(fileURLToPath(new URL("../src/lib/config.js", import.meta.url)), "utf8").matchAll(
+				...readFileSync(fileURLToPath(new URL("../src/lib/config.ts", import.meta.url)), "utf8").matchAll(
 					/env\.([A-Z_]+)\b|env, ["']([A-Z_]+)["']|["'](IMAP_(?:AUTH|CONNECTION)_TIMEOUT)["']/g,
 				),
 			].map((m) => m[1] ?? m[2] ?? m[3]),
@@ -348,7 +348,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	});
 
 	it("both default to true; values other than true/false are a startup problem", async () => {
-		const { loadConfig: load, validateConfig } = await import("../src/lib/config.js");
+		const { loadConfig: load, validateConfig } = await import("../src/lib/config.ts");
 		const base = { IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p" };
 		const cfg = load(base);
 		assert.equal(cfg.imap.requireTls, true);
@@ -369,7 +369,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 describe("configuration", () => {
 	const base = { IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p" };
 	it("reports invalid numbers instead of silently using defaults", async () => {
-		const { loadConfig: load, validateConfig } = await import("../src/lib/config.js");
+		const { loadConfig: load, validateConfig } = await import("../src/lib/config.ts");
 		const problems = validateConfig(
 			load({ ...base, IMAP_PORT: "0", MAX_BODY_CHARS: "abc", IMAP_SOCKET_TIMEOUT: "-5" }),
 		);
@@ -389,7 +389,7 @@ describe("configuration", () => {
 		assert.deepEqual(validateConfig(load({ ...base, MAX_BODY_CHARS: "100" })), []);
 	});
 	it("the tool schemas and descriptions state the bounds and results the code has", async () => {
-		const { loadConfig: load } = await import("../src/lib/config.js");
+		const { loadConfig: load } = await import("../src/lib/config.ts");
 		const { toolDefinitions } = await import("../src/lib/server.js");
 		const tools = toolDefinitions(load({ ...base, ALLOW_PERMANENT_DELETE: "true", ALLOW_SEND: "true" }));
 		const tool = (name) => tools.find((t) => t.name === name);
@@ -490,7 +490,7 @@ describe("configuration", () => {
 	});
 
 	it("your own addresses for replies: EMAIL_FROM's address, SMTP_USER and IMAP_USER, lower-case", async () => {
-		const { loadConfig: load } = await import("../src/lib/config.js");
+		const { loadConfig: load } = await import("../src/lib/config.ts");
 		const { ownAddresses } = await import("../src/lib/compose.js");
 		const env = {
 			IMAP_HOST: "h",
@@ -503,7 +503,7 @@ describe("configuration", () => {
 	});
 
 	it("EMAIL_FROM with a second @ after the mailbox names no address (nodemailer 10.6.7, B18)", async () => {
-		const { loadConfig: load } = await import("../src/lib/config.js");
+		const { loadConfig: load } = await import("../src/lib/config.ts");
 		const { ownAddresses } = await import("../src/lib/compose.js");
 		const env = { IMAP_HOST: "h", IMAP_PASSWORD: "p", IMAP_USER: "box@example.com" };
 		assert.deepEqual(
@@ -519,7 +519,7 @@ describe("configuration", () => {
 	});
 
 	it("create_draft and send_email take reply_all and quote_original as booleans", async () => {
-		const { loadConfig: load } = await import("../src/lib/config.js");
+		const { loadConfig: load } = await import("../src/lib/config.ts");
 		const { toolDefinitions } = await import("../src/lib/server.js");
 		const tools = toolDefinitions(load({ ...base, ALLOW_SEND: "true" }));
 		for (const name of ["create_draft", "send_email"]) {
@@ -531,7 +531,7 @@ describe("configuration", () => {
 	});
 
 	it("SIGNATURE_FILE at startup: a missing, unreadable, non-UTF-8 or over-10 KB file is reported", async () => {
-		const { loadConfig: load, validateConfig } = await import("../src/lib/config.js");
+		const { loadConfig: load, validateConfig } = await import("../src/lib/config.ts");
 		const dir = mkdtempSync(join(tmpdir(), "imap-mcp-sigcfg-"));
 		try {
 			const file = (name, data) => {
@@ -575,7 +575,7 @@ describe("configuration", () => {
 	});
 
 	it("create_draft, update_draft and send_email take signature as a boolean", async () => {
-		const { loadConfig: load } = await import("../src/lib/config.js");
+		const { loadConfig: load } = await import("../src/lib/config.ts");
 		const { toolDefinitions } = await import("../src/lib/server.js");
 		const tools = toolDefinitions(load({ ...base, ALLOW_SEND: "true" }));
 		for (const name of ["create_draft", "update_draft", "send_email"]) {
@@ -591,7 +591,7 @@ describe("configuration", () => {
 	});
 
 	it("IMAP_CONNECTION_TIMEOUT wins over the old IMAP_AUTH_TIMEOUT name", async () => {
-		const { loadConfig: load } = await import("../src/lib/config.js");
+		const { loadConfig: load } = await import("../src/lib/config.ts");
 		assert.equal(load({ ...base, IMAP_AUTH_TIMEOUT: "7000" }).imap.connectionTimeout, 7000);
 		assert.equal(
 			load({ ...base, IMAP_AUTH_TIMEOUT: "7000", IMAP_CONNECTION_TIMEOUT: "9000" }).imap.connectionTimeout,

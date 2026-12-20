@@ -18,7 +18,7 @@ import {
 	prepareAttachments,
 	toolSelection,
 	validateConfig,
-} from "./lib/config.js";
+} from "./lib/config.ts";
 import { VERSION } from "./lib/constants.ts";
 import { resolvePasswords } from "./lib/credentials.ts";
 import { createServer, toolDefinitions } from "./lib/server.js";

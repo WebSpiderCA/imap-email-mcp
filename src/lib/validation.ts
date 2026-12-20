@@ -109,7 +109,7 @@ export function parseLimit(value: unknown): number {
 	return Math.min(Math.floor(n), MAX_LIMIT);
 }
 
-// max_chars' range (get_email, get_draft), which config.js checks MAX_BODY_CHARS against and the tool definitions
+// max_chars' range (get_email, get_draft), which config.ts checks MAX_BODY_CHARS against and the tool definitions
 // (tools/common.js) state; and the largest offset.
 
 /** The fewest characters max_chars takes. */

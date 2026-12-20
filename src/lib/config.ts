@@ -10,11 +10,39 @@
  * @license MIT
  */
 
+import type { AccountConfig, Config, ToolConfig, ToolName } from "../types/index.ts";
 import { accountProblem, accountsFileProblems, crossAccountProblems, findAccounts } from "./accounts.ts";
 import { attachmentFolders, checkAttachmentDir } from "./attachments.ts";
 import { stateDirProblem } from "./checkState.ts";
 import { readSignature } from "./signatureFile.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
+
+/** A kind of password that can be set twice (as a password and as a credential name): IMAP's or SMTP's. */
+type PasswordKind = AccountConfig["passwordConflicts"][number];
+
+/** An IMAP_TOOLS group's name: TOOL_GROUPS' keys, derived from it, so a group added there is one here. */
+type ToolGroup = keyof typeof TOOL_GROUPS;
+
+/**
+ * A setting that turns tools on: the config key (read on a ToolConfig, so any account's switch with several accounts)
+ * and the setting as the startup error names it.
+ */
+type ToolSetting = { key: "allowSend" | "attachmentDir"; label: string };
+
+/**
+ * IMAP_TOOLS resolved (toolSelection): `names` the tools exposed; `requested` every tool it names (groups expanded),
+ * typed as text since a call's name (any string) is looked up in it; `problems` the startup errors; `notes` the groups
+ * that add no tool.
+ */
+type ToolSelection = {
+	names: ReadonlySet<ToolName>;
+	requested: ReadonlySet<string>;
+	problems: string[];
+	notes: string[];
+};
+
+/** configProblems' options: `account` the per-account checks, `server` the server-wide ones; both true by default. */
+type ProblemsOptions = { account?: boolean; server?: boolean };
 
 /** MAX_ATTACHMENT_BYTES' default: 25 MiB (26,214,400 bytes), as MAX_SEND_BYTES. */
 const DEFAULT_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -25,13 +53,32 @@ const MAX_ATTACHMENT_CEILING = 100 * 1024 * 1024;
 /** MAX_RECEIVED_BYTES' default: 1 GiB in received/ altogether. */
 const DEFAULT_RECEIVED_BYTES = 1024 * 1024 * 1024;
 
-function envBool(value, fallback) {
+/**
+ * A switch from the environment (ALLOW_SEND, ALLOW_PERMANENT_DELETE): 1, true, yes or on (any case, trimmed) is true,
+ * anything else false; a value that is neither is not reported.
+ *
+ * @param value The variable's value.
+ * @param fallback The result when the value is unset, null or blank.
+ * @return True for 1, true, yes or on; the fallback when unset, null or blank; else false. Throws TypeError when the
+ *   value can't be made text (outside its type: an object with no prototype; a symbol is made text, so false).
+ */
+function envBool(value: string | undefined, fallback: boolean): boolean {
 	if (value === undefined || value === null || String(value).trim() === "") return fallback;
 	return /^(1|true|yes|on)$/i.test(String(value).trim());
 }
 
-/** true or false (any case) from the environment, blank for the default; anything else is reported by validateConfig. */
-function envTrueFalse(env, name, fallback, invalid) {
+/**
+ * true or false (any case) from the environment, blank for the default; anything else is reported by validateConfig.
+ *
+ * @param env The environment (or one account's settings).
+ * @param name The variable.
+ * @param fallback The result when the variable is unset, null or blank, or neither true nor false.
+ * @param invalid The settings that were not valid: a line naming the variable and its value as written is added when
+ *   it is neither true nor false.
+ * @return True or false as written; else the fallback. Throws TypeError when the value can't be made text (outside its
+ *   type).
+ */
+function envTrueFalse(env: NodeJS.ProcessEnv, name: string, fallback: boolean, invalid: string[]): boolean {
 	const raw = env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
 	const v = String(raw).trim().toLowerCase();
@@ -40,8 +87,17 @@ function envTrueFalse(env, name, fallback, invalid) {
 	return fallback;
 }
 
-/** A positive whole number from the environment; anything else is reported by validateConfig. */
-function envInt(env, name, fallback, invalid) {
+/**
+ * A positive whole number from the environment; anything else is reported by validateConfig.
+ *
+ * @param env The environment (or one account's settings).
+ * @param name The variable.
+ * @param fallback The result when the variable is unset, null or blank, or not a positive whole number.
+ * @param invalid The settings that were not valid: a line naming the variable and its value as written is added when
+ *   it is not a positive whole number (Number's reading of the trimmed text: 1e3 and 0x10 pass; 1.5, 0 and -1 don't).
+ * @return The number; else the fallback. Throws TypeError when the value can't be made text (outside its type).
+ */
+function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number, invalid: string[]): number {
 	const raw = env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
 	const n = Number(String(raw).trim());
@@ -52,15 +108,29 @@ function envInt(env, name, fallback, invalid) {
 	return n;
 }
 
-/** A password from the environment, as written (never trimmed); blank (empty or only white space) is unset. */
-function envPassword(env, name) {
+/**
+ * A password from the environment, as written (never trimmed); blank (empty or only white space) is unset.
+ *
+ * @param env The environment (or one account's settings).
+ * @param name The variable.
+ * @return The password as written; undefined when unset, null or blank. Throws TypeError when the value can't be made
+ *   text (outside its type).
+ */
+function envPassword(env: NodeJS.ProcessEnv, name: string): string | undefined {
 	const raw = env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === "") return undefined;
 	return raw;
 }
 
-/** A credential name from the environment (trimmed); blank is unset. */
-function envName(env, name) {
+/**
+ * A credential name (or a host) from the environment (trimmed); blank is unset.
+ *
+ * @param env The environment (or one account's settings).
+ * @param name The variable.
+ * @return The value, trimmed; null when unset, null or blank. Throws TypeError when the value can't be made text
+ *   (outside its type).
+ */
+function envName(env: NodeJS.ProcessEnv, name: string): string | null {
 	const raw = env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === "") return null;
 	return String(raw).trim();
@@ -72,8 +142,15 @@ export const MAX_IGNORE_SENDERS = 50;
 /** The longest IGNORE_SENDERS entry, in characters (an address is at most 254). */
 const MAX_IGNORE_ENTRY = 254;
 
-/** What is wrong with one IGNORE_SENDERS entry (trimmed), or null. Never its text: the message names its position. */
-function ignoreEntryProblem(entry) {
+/**
+ * What is wrong with one IGNORE_SENDERS entry (trimmed), or null. Never its text: the message names its position.
+ *
+ * @param entry The entry, trimmed.
+ * @return The problem, to follow "IGNORE_SENDERS entry <n>": empty, over MAX_IGNORE_ENTRY characters (code points), a
+ *   control character or line break, a space, a quote, or a leading backslash, the first that applies; null when the
+ *   entry is fine.
+ */
+function ignoreEntryProblem(entry: string): string | null {
 	if (!entry) return "is empty (two commas together, or one at the start or end)";
 	if ([...entry].length > MAX_IGNORE_ENTRY) return `is over ${MAX_IGNORE_ENTRY} characters`;
 	if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(entry)) return "holds a control character or a line break";
@@ -89,8 +166,14 @@ function ignoreEntryProblem(entry) {
  * IGNORE_SENDERS (B24, D33): the From substrings the account's listings leave out, comma-separated, each trimmed; null
  * when unset or blank. A bad entry or more than MAX_IGNORE_SENDERS is reported by validateConfig, naming the entry by
  * its position, never its text; the list is then null.
+ *
+ * @param env The environment (or one account's settings).
+ * @param invalid The settings that were not valid: a line is added for too many entries, or one for each bad entry
+ *   (numbered from 1).
+ * @return The entries, trimmed, in order; null when unset, null or blank, when there are too many, or when any entry is
+ *   bad. Throws TypeError when the value can't be made text (outside its type).
  */
-function envIgnoreSenders(env, invalid) {
+function envIgnoreSenders(env: NodeJS.ProcessEnv, invalid: string[]): string[] | null {
 	const raw = env.IGNORE_SENDERS;
 	if (raw === undefined || raw === null || String(raw).trim() === "") return null;
 	const entries = String(raw)
@@ -100,7 +183,9 @@ function envIgnoreSenders(env, invalid) {
 		invalid.push(`IGNORE_SENDERS has ${entries.length} entries; the most is ${MAX_IGNORE_SENDERS}`);
 		return null;
 	}
-	const problems = entries.map((entry, i) => [i + 1, ignoreEntryProblem(entry)]).filter(([, problem]) => problem);
+	const problems = entries
+		.map((entry, i): [number, string | null] => [i + 1, ignoreEntryProblem(entry)])
+		.filter(([, problem]) => problem);
 	for (const [n, problem] of problems) invalid.push(`IGNORE_SENDERS entry ${n} ${problem}`);
 	return problems.length ? null : entries;
 }
@@ -112,9 +197,19 @@ const DEFAULT_ACCOUNT = "default";
  * The config: the single account's, as it always was, or with an accounts file or numbered variables `{ way,
  * accounts, invalid, ...server-wide }`. Each account is read by loadOne from its own settings (under their
  * single-account names, so every default and check is the same), then given the server-wide settings; nothing is
- * inherited from another account or from the single-account variables (set together, they are an error).
+ * inherited from another account or from the single-account variables (set together, they are an error). Only each
+ * value's form is checked here (validateConfig reports `invalid` and the rest), and no password is read from a stored
+ * credential (index.js's resolvePasswords does that after validateConfig).
+ *
+ * @param env The environment: process.env by default, or a test's.
+ * @return The single account's AccountConfig; or, with an accounts file, numbered variables or more than one way set,
+ *   a ServerConfig: `way`, `invalid` (findAccounts' problems, then the server-wide settings'), `accounts` (each one's
+ *   config with the server-wide settings, its name, label and prefix, the other accounts' ATTACHMENT_DIRs and, from a
+ *   file, the file's path and id), the file's path (from a file) and the server-wide settings. Throws TypeError when
+ *   `env` is null, or (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is a truthy value other
+ *   than text (a falsy one, such as false or 0, gives auto).
  */
-export function loadConfig(env = process.env) {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 	// IMAP_ACCOUNTS_FILE: the accounts file's absolute path (accounts.ts reads it).
 	const found = findAccounts(env, env.IMAP_ACCOUNTS_FILE);
 	if (found.way === "single") return loadOne(env);
@@ -126,7 +221,7 @@ export function loadConfig(env = process.env) {
 		tools: server.tools,
 		stateDir: server.stateDir,
 	};
-	const accounts = found.accounts.map(({ name, label, prefix, env: settings }) => ({
+	const accounts = found.accounts.map(({ name, label, prefix, env: settings }): AccountConfig => ({
 		...loadOne(settings),
 		...shared,
 		name,
@@ -136,16 +231,19 @@ export function loadConfig(env = process.env) {
 	// Each account's SIGNATURE_FILE is checked against every other account's ATTACHMENT_DIR at every compose, as against
 	// its own (readSignature): a list of paths, nothing else of the other accounts.
 	for (const account of accounts) {
-		account.otherAttachmentDirs = accounts.filter((a) => a !== account && a.attachmentDir).map((a) => a.attachmentDir);
+		account.otherAttachmentDirs = accounts
+			.filter((a): a is AccountConfig & { attachmentDir: string } => a !== account && !!a.attachmentDir)
+			.map((a) => a.attachmentDir);
 		// The accounts file is never attached (2.3 audit, AC3): readOutboxFile refuses the file it names, and the file read
-		// at startup (its device and file id), wherever it is now.
-		if (found.file) Object.assign(account, { accountsFile: found.file, accountsFileId: found.fileId });
+		// at startup (its device and file id), wherever it is now. Only the file way has `file` (`in` narrows to it).
+		if ("file" in found && found.file)
+			Object.assign(account, { accountsFile: found.file, accountsFileId: found.fileId });
 	}
 	return {
 		way: found.way,
 		invalid: [...found.problems, ...server.invalid],
 		accounts,
-		...(found.file ? { accountsFile: found.file } : {}),
+		...("file" in found && found.file ? { accountsFile: found.file } : {}),
 		...shared,
 	};
 }
@@ -153,18 +251,37 @@ export function loadConfig(env = process.env) {
 /** The server-wide settings' variables (accounts.ts's SERVER_WIDE_SETTINGS but the file's own path). */
 const SERVER_WIDE = ["MAX_BODY_CHARS", "MAX_ATTACHMENT_BYTES", "IMAP_TOOLS", "IMAP_STATE_DIR"];
 
-/** The config's accounts: each one's config (the single account's config is itself). */
-export const accountsOf = (config) => config.accounts ?? [config];
+/**
+ * The config's accounts: each one's config (the single account's config is itself).
+ *
+ * @param config The config (loadConfig's).
+ * @return A ServerConfig's `accounts`, as they are (the same array); else a new array holding the single account's
+ *   config. Throws TypeError when `config` is null or undefined.
+ */
+export const accountsOf = (config: Config): AccountConfig[] => config.accounts ?? [config];
 
-/** An account's name: the single account is `default`. */
-export const accountName = (account) => account.name ?? DEFAULT_ACCOUNT;
+/**
+ * An account's name: the single account is `default`.
+ *
+ * @param account The account's config.
+ * @return Its `name`; `default` when that is null or undefined (the single account). Throws TypeError when `account`
+ *   is null or undefined.
+ */
+export const accountName = (account: Pick<AccountConfig, "name">): string => account.name ?? DEFAULT_ACCOUNT;
 
 /**
  * What the tool list is built from (B21, D41): with several accounts, a tool is listed when at least one account
  * allows it, so the switches are "any account's". Only the switches and the server-wide settings; `attachmentDir` is
  * true, not a path, so this is never a config a handler could use. The single account's config is itself.
+ *
+ * @param config The config (loadConfig's).
+ * @return The single account's config, as it is (the same object); with several accounts a new ToolView: the
+ *   server-wide settings, IMAP_STATE_DIR as whether it is set, ALLOW_SEND, ALLOW_PERMANENT_DELETE, IGNORE_SENDERS
+ *   (non-empty) and ATTACHMENT_DIR as whether any account has them, the MAX_RECEIVED_BYTES of the accounts with
+ *   ATTACHMENT_DIR (the smallest when they differ; Infinity when none has it) and, only when they differ,
+ *   `receivedLimit` naming each one's. Throws TypeError when `config` is null or undefined.
  */
-export function toolView(config) {
+export function toolView(config: Config): ToolConfig {
 	if (!config.accounts) return config;
 	const { accounts } = config;
 	const withDir = accounts.filter((a) => a.attachmentDir);
@@ -178,9 +295,10 @@ export function toolView(config) {
 		allowSend: accounts.some((a) => a.allowSend),
 		allowPermanentDelete: accounts.some((a) => a.allowPermanentDelete),
 		// list_emails' and search_emails' ignore-list sentence (2.3 review): true when any account has IGNORE_SENDERS, not the list.
-		anyIgnoreSenders: accounts.some((a) => a.ignoreSenders?.length > 0),
+		anyIgnoreSenders: accounts.some((a) => (a.ignoreSenders?.length ?? 0) > 0),
 		attachmentDir: withDir.length > 0,
-		maxReceivedBytes: limits.length === 1 ? limits[0] : Math.min(...limits),
+		// With one limit, limits[0] is that limit: an account's maxReceivedBytes, a number.
+		maxReceivedBytes: limits.length === 1 ? (limits[0] as number) : Math.min(...limits),
 		// download_attachment's description, when the accounts' MAX_RECEIVED_BYTES differ.
 		receivedLimit:
 			limits.length > 1
@@ -189,8 +307,20 @@ export function toolView(config) {
 	};
 }
 
-function loadOne(env) {
-	const invalid = [];
+/**
+ * One account's config from its settings under their single-account names, with every default and check of the
+ * single account. A value that isn't valid is listed in `invalid` (and its default used) for validateConfig to
+ * report; nothing is read from disk or a credential store.
+ *
+ * @param env The environment, one account's settings, or only the server-wide settings (loadConfig's three uses).
+ * @return The account's config: `invalid`, `passwordConflicts`, `imap`, `smtp`, `from`, the switches, `saveSent` (any
+ *   text until validateConfig has passed), `folders`, the limits, the paths as written (null when unset or blank),
+ *   `ignoreSenders`, `hideAutomated`, `tools` and `stateDir`. Throws TypeError when `env` is null or undefined, or
+ *   (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is a truthy value other than text (a falsy
+ *   one, such as false or 0, gives auto).
+ */
+function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
+	const invalid: string[] = [];
 	const imapUser = env.IMAP_USER;
 	// A password is used as written, but one that is blank (only white space) is unset, as a blank credential name is.
 	const imapPass = envPassword(env, "IMAP_PASSWORD");
@@ -214,7 +344,7 @@ function loadOne(env) {
 		passwordConflicts: [
 			Boolean(imapPass) && imapCredential && "IMAP",
 			Boolean(smtpPass) && smtpCredential && "SMTP",
-		].filter(Boolean),
+		].filter((kind): kind is PasswordKind => Boolean(kind)),
 		imap: {
 			host: imapHost,
 			port: envInt(env, "IMAP_PORT", 993, invalid),
@@ -290,7 +420,8 @@ function loadOne(env) {
 
 /**
  * IMAP_TOOLS's groups (B16, D26). A group adds the tools it names that the other settings allow; every tool is in
- * exactly one group.
+ * exactly one group. ToolName (src/types/index.ts) and ToolGroup are derived from it, so a tool or group added here is
+ * one there.
  */
 export const TOOL_GROUPS = {
 	read: ["list_folders", "list_emails", "get_email", "search_emails", "get_thread"],
@@ -298,27 +429,52 @@ export const TOOL_GROUPS = {
 	drafts: ["list_drafts", "get_draft", "create_draft", "update_draft"],
 	send: ["send_email", "send_draft"],
 	attachments: ["list_attachments", "download_attachment"],
-};
+} as const;
 
 /** The settings a tool may need: the config key that turns it on, and the setting as the startup error names it. */
-const SETTING_SEND = { key: "allowSend", label: "ALLOW_SEND=true" };
+const SETTING_SEND: ToolSetting = { key: "allowSend", label: "ALLOW_SEND=true" };
 
-const SETTING_ATTACHMENTS = { key: "attachmentDir", label: "ATTACHMENT_DIR" };
+/** The attachment tools' setting: ATTACHMENT_DIR (the account's path, or true in a ToolView). */
+const SETTING_ATTACHMENTS: ToolSetting = { key: "attachmentDir", label: "ATTACHMENT_DIR" };
 
 /**
  * The tools that exist only with a setting on, and which setting. A new gated tool must be added here too (the test
  * "IMAP_TOOLS agrees with the other settings on which tools exist" fails otherwise).
  */
-const TOOL_NEEDS = {
+const TOOL_NEEDS: Partial<Record<ToolName, ToolSetting>> = {
 	send_email: SETTING_SEND,
 	send_draft: SETTING_SEND,
 	list_attachments: SETTING_ATTACHMENTS,
 	download_attachment: SETTING_ATTACHMENTS,
 };
 
-/** Whether the settings other than IMAP_TOOLS allow the tool (ALLOW_SEND, ATTACHMENT_DIR). */
-function toolAllowed(config, name) {
-	return !Object.hasOwn(TOOL_NEEDS, name) || Boolean(config[TOOL_NEEDS[name].key]);
+/**
+ * Whether an IMAP_TOOLS entry (lower case) is one of TOOL_GROUPS' groups: its own keys only, so `constructor` or
+ * `__proto__` is not a group.
+ *
+ * @param key The entry, in lower case.
+ * @return True when TOOL_GROUPS has the key as its own; false otherwise.
+ */
+const isToolGroup = (key: string): key is ToolGroup => Object.hasOwn(TOOL_GROUPS, key);
+
+/**
+ * Whether an IMAP_TOOLS entry (lower case) is one of the tools.
+ *
+ * @param all Every tool, from TOOL_GROUPS (toolSelection makes the list once per call).
+ * @param key The entry, in lower case.
+ * @return True when the list holds it; false otherwise.
+ */
+const isListedTool = (all: readonly string[], key: string): key is ToolName => all.includes(key);
+
+/**
+ * Whether the settings other than IMAP_TOOLS allow the tool (ALLOW_SEND, ATTACHMENT_DIR).
+ *
+ * @param config The single account's config, or the ToolView of several (any account's switch).
+ * @param name The tool.
+ * @return True for a tool TOOL_NEEDS doesn't list, or whose setting is set (truthy); false otherwise.
+ */
+function toolAllowed(config: ToolConfig, name: ToolName): boolean {
+	return !Object.hasOwn(TOOL_NEEDS, name) || Boolean(config[TOOL_NEEDS[name]!.key]);
 }
 
 /**
@@ -326,26 +482,37 @@ function toolAllowed(config, name) {
  * `names` are the tools exposed, those it names that the other settings allow; `requested` every tool it names (groups
  * expanded), so a call to one it doesn't name is refused as unknown; `problems` the startup errors (an unknown name,
  * a tool named one by one whose setting is off, a list that leaves no tool); `notes` the groups that add no tool.
+ * Entries match in any case; an unknown one is quoted as written (JSON), never matched in part.
+ *
+ * @param server The config (loadConfig's): with several accounts, a tool is allowed when any account allows it.
+ * @return Null when `tools` is null (IMAP_TOOLS unset or blank; a list left empty, such as " , ", is not null and
+ *   gives the no-tool problem); else `names`, `requested`, `problems` (the unknown entries first, in one line with
+ *   every group and tool; then each tool named alone whose setting is off; or, only when there is no other problem and
+ *   no tool is left, one line saying so with the notes) and `notes` (each group whose every tool's setting is off,
+ *   once, in the order named). Throws TypeError when `server` is null or undefined, or (outside its type) an entry
+ *   isn't text.
  */
-export function toolSelection(server) {
+export function toolSelection(server: Config): ToolSelection | null {
 	if (!server.tools) return null;
 	// With several accounts, a tool is allowed when any account allows it (B21, D41).
 	const config = toolView(server);
-	const all = Object.values(TOOL_GROUPS).flat();
-	const requested = new Set();
-	const unknown = [];
-	const problems = [];
-	const notes = new Set();
-	for (const entry of config.tools) {
+	const all: ToolName[] = Object.values(TOOL_GROUPS).flat();
+	const requested = new Set<ToolName>();
+	const unknown: string[] = [];
+	const problems: string[] = [];
+	const notes = new Set<string>();
+	// toolView keeps `tools` as it is, so this is the list just checked; `?? []` only tells the compiler so.
+	for (const entry of config.tools ?? []) {
 		const key = entry.toLowerCase();
-		if (Object.hasOwn(TOOL_GROUPS, key)) {
+		if (isToolGroup(key)) {
 			for (const name of TOOL_GROUPS[key]) requested.add(name);
 			if (TOOL_GROUPS[key].every((name) => !toolAllowed(config, name))) {
-				notes.add(`${key} adds no tool without ${TOOL_NEEDS[TOOL_GROUPS[key][0]].label}`);
+				// toolAllowed is false only for a tool TOOL_NEEDS lists, so its setting is always found here.
+				notes.add(`${key} adds no tool without ${TOOL_NEEDS[TOOL_GROUPS[key][0]]?.label}`);
 			}
-		} else if (all.includes(key)) {
+		} else if (isListedTool(all, key)) {
 			requested.add(key);
-			if (!toolAllowed(config, key)) problems.push(`IMAP_TOOLS: ${key} needs ${TOOL_NEEDS[key].label}`);
+			if (!toolAllowed(config, key)) problems.push(`IMAP_TOOLS: ${key} needs ${TOOL_NEEDS[key]?.label}`);
 		} else {
 			unknown.push(JSON.stringify(entry));
 		}
@@ -368,8 +535,17 @@ export function toolSelection(server) {
 /**
  * The startup problems, each a line for the operator; none means the server may start. With several accounts: every
  * account's (each named), the checks between them, then the server-wide ones; nothing has been read or made yet.
+ * Nothing is created here: SIGNATURE_FILE is read, and ATTACHMENT_DIR (with its outbox/ and received/ where they
+ * exist) and IMAP_STATE_DIR are checked; prepareAttachments and the first mark_checked make the folders.
+ *
+ * @param config The config (loadConfig's).
+ * @return The problems, in order; empty when the server may start. With several accounts: `invalid` (findAccounts'
+ *   problems and the server-wide settings'), each account's (accountProblem names it), the checks between the
+ *   accounts' ATTACHMENT_DIRs, IMAP_ACCOUNTS_FILE inside one, then the server-wide checks. A failing SIGNATURE_FILE or
+ *   ATTACHMENT_DIR check is its error's message. Throws TypeError when `config`, an account or its `imap` or `smtp` is
+ *   null or undefined, or (outside its type) a field isn't of its type (Node's, for an IMAP_STATE_DIR that isn't text).
  */
-export function validateConfig(config) {
+export function validateConfig(config: Config): string[] {
 	if (!config.accounts) return configProblems(config);
 	const problems = [...config.invalid];
 	for (const account of config.accounts) {
@@ -384,12 +560,21 @@ export function validateConfig(config) {
 /**
  * One config's problems, in the order they have always been listed: `account` the per-account checks, `server` the
  * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, IMAP_STATE_DIR). The single account's config has
- * both.
+ * both. validateConfig gives a ServerConfig only with `account` false, so the per-account checks that read an
+ * account's settings also check `!config.accounts`, which is true for every account's config.
+ *
+ * @param config An account's config, or a ServerConfig for its server-wide checks.
+ * @param options `account` and `server`: which checks run; both by default.
+ * @return The problems: the missing IMAP_HOST, IMAP_USER and password; a password set twice; a credential name starting
+ *   with "-" or holding NUL; `invalid`; IMAP_TOOLS' problems; MAX_BODY_CHARS outside MIN_CHARS to MAX_CHARS_CEILING;
+ *   SMTP_SAVE_SENT not auto, true or false; sending to another SMTP host without its own password; SIGNATURE_FILE's
+ *   error; MAX_ATTACHMENT_BYTES over 100 MiB; IMAP_STATE_DIR's problem; ATTACHMENT_DIR's error. Throws as
+ *   validateConfig does, and TypeError when `options` is null.
  */
-function configProblems(config, { account = true, server = true } = {}) {
-	const problems = [];
-	if (account) {
-		const missing = [];
+function configProblems(config: Config, { account = true, server = true }: ProblemsOptions = {}): string[] {
+	const problems: string[] = [];
+	if (account && !config.accounts) {
+		const missing: string[] = [];
 		if (!config.imap.host) missing.push("IMAP_HOST");
 		if (!config.imap.user) missing.push("IMAP_USER");
 		if (!config.imap.pass && !config.imap.passCredential) missing.push("IMAP_PASSWORD (or IMAP_PASSWORD_CREDENTIAL)");
@@ -416,8 +601,8 @@ function configProblems(config, { account = true, server = true } = {}) {
 			problems.push(`MAX_BODY_CHARS must be from ${MIN_CHARS} to ${MAX_CHARS_CEILING} (got ${config.maxBodyChars})`);
 		}
 	}
-	if (account) {
-		if (!["auto", "true", "false"].includes(config.saveSent)) {
+	if (account && !config.accounts) {
+		if (!isSaveSent(config.saveSent)) {
 			problems.push(`SMTP_SAVE_SENT must be auto, true or false (got "${config.saveSent}")`);
 		}
 		if (config.allowSend && !config.smtp.sharesImapPassword && !config.smtp.hasOwnPassword) {
@@ -432,7 +617,8 @@ function configProblems(config, { account = true, server = true } = {}) {
 			try {
 				readSignature(config, { showPath: true });
 			} catch (err) {
-				problems.push(err.message);
+				// readSignature throws only Errors (its own and Node's).
+				problems.push(err instanceof Error ? err.message : String(err));
 			}
 		}
 	}
@@ -446,16 +632,41 @@ function configProblems(config, { account = true, server = true } = {}) {
 		const problem = stateDirProblem(config.stateDir);
 		if (problem) problems.push(problem);
 	}
-	if (account && config.attachmentDir) {
+	if (account && !config.accounts && config.attachmentDir) {
 		// Only checked (ATTACHMENT_DIR, and outbox/ and received/ where they exist): nothing is created in it here, since
 		// the passwords are read after this and may still stop the server (B12, CO12). prepareAttachments creates them.
 		try {
 			checkAttachmentDir(config.attachmentDir, { subfolders: true });
 		} catch (err) {
-			problems.push(err.message);
+			// checkAttachmentDir throws only Errors (its own and Node's).
+			problems.push(err instanceof Error ? err.message : String(err));
 		}
 	}
 	return problems;
+}
+
+/**
+ * SMTP_SAVE_SENT's values: `auto` saves a copy of a sent message to Sent unless the provider files one itself, `true`
+ * always saves one, `false` never does. SaveSent is derived from it, so a value added here is one there.
+ */
+const SAVE_SENT_VALUES = ["auto", "true", "false"] as const;
+
+/**
+ * SMTP_SAVE_SENT's values (SAVE_SENT_VALUES). validateConfig refuses any other value, so the server starts only with
+ * one of these; send.js reads it. Shared through src/types/index.ts, which re-exports it.
+ */
+export type SaveSent = (typeof SAVE_SENT_VALUES)[number];
+
+/**
+ * Whether SMTP_SAVE_SENT (trimmed, lower case) is one of its values.
+ *
+ * @param value The config's `saveSent`.
+ * @return True for auto, true or false (as written: the case is lowered by loadOne); false otherwise.
+ */
+function isSaveSent(value: string): value is SaveSent {
+	// Read as a list of strings, so any text can be looked up: the same includes on the same values.
+	const values: readonly string[] = SAVE_SENT_VALUES;
+	return values.includes(value);
 }
 
 /**
@@ -463,8 +674,13 @@ function configProblems(config, { account = true, server = true } = {}) {
  * outbox/ and received/ created if missing, and the real paths the tools use found, once. Returns the problems (a
  * folder that can't be created or isn't a real folder inside ATTACHMENT_DIR), like validateConfig. Without
  * ATTACHMENT_DIR, nothing. A server made without it (the tests) finds them on the first tool call that needs them.
+ *
+ * @param config The config (loadConfig's), after validateConfig and resolvePasswords.
+ * @return The problems: attachmentFolders' error message for each account whose folders failed (named by
+ *   accountProblem with several accounts); empty when every account's folders are ready or none has ATTACHMENT_DIR.
+ *   Throws TypeError when `config` or an account is null or undefined.
  */
-export function prepareAttachments(config) {
+export function prepareAttachments(config: Config): string[] {
 	if (config.accounts)
 		return config.accounts.flatMap((account) => prepareAttachments(account).map((p) => accountProblem(account, p)));
 	if (!config.attachmentDir) return [];
@@ -472,6 +688,7 @@ export function prepareAttachments(config) {
 		attachmentFolders(config);
 		return [];
 	} catch (err) {
-		return [err.message];
+		// attachmentFolders throws only Errors (its own and Node's).
+		return [err instanceof Error ? err.message : String(err)];
 	}
 }
