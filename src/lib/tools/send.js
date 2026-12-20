@@ -5,7 +5,7 @@
  */
 
 import { simpleParser } from "mailparser";
-import { attachedList, outboxAttachments } from "../attachments.js";
+import { attachedList, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
 	buildRaw,

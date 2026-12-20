@@ -5,7 +5,11 @@
  * @license MIT
  */
 
+import type { ImapFlow } from "imapflow";
+import type { ParsedMail } from "mailparser";
 import { detectExtension, detectMimeType } from "nodemailer/lib/mime-funcs/mime-types";
+
+import type { BigIntStats, Stats } from "node:fs";
 import {
 	closeSync,
 	constants as fsConstants,
@@ -22,10 +26,128 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { execFile as nodeExecFile } from "node:child_process";
+
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "./constants.ts";
 import { EncodingMismatch, FolderChanged, InputError } from "./errors.ts";
 import { CHARSET, decodedSize, PART_NUMBER } from "./messageParts.ts";
+import type { messageParts } from "./messageParts.ts";
 import { optionalString } from "./validation.ts";
+import type { AccountConfig, FileId, ToolArgs } from "../types/index.ts";
+
+/** One of ATTACHMENT_DIR's two folders, from ATTACHMENT_SUBFOLDERS: `outbox` or `received`. */
+type AttachmentSubfolder = (typeof ATTACHMENT_SUBFOLDERS)[number];
+
+/**
+ * ATTACHMENT_DIR's folders as prepareAttachmentDir found them (at startup): `rootPath`, `outboxPath` and
+ * `receivedPath` as configured (ATTACHMENT_DIR, and it joined with each subfolder's name), and `root`, `outbox` and
+ * `received` their real paths, which checkFolder compares against before every use.
+ */
+type AttachmentFolders = { rootPath: string; root: string } & Record<
+	AttachmentSubfolder | `${AttachmentSubfolder}Path`,
+	string
+>;
+
+/** What attachmentFolders reads of an account's config: ATTACHMENT_DIR. Its folders are kept per config object. */
+type FolderConfig = Pick<AccountConfig, "attachmentDir">;
+
+/** checkAttachmentDir's options: `subfolders` (default false) checks an outbox/ or received/ already there too. */
+type CheckAttachmentDirOptions = { subfolders?: boolean };
+
+/** folderChanged's options: `root` (default false) when the reason is ATTACHMENT_DIR itself, not the subfolder. */
+type FolderChangedOptions = { root?: boolean };
+
+/** markFromInternet's options (AccountConfig's `markOptions`, set only by tests): the platform and the execFile. */
+type MarkOptions = NonNullable<AccountConfig["markOptions"]>;
+
+/** An entry of messageParts' attachments: a part of a message's structure, its values the sender's text. */
+type PartAttachment = ReturnType<typeof messageParts>["attachments"][number];
+
+/** What fetchAttachment reads of a part: its part number and its transfer encoding as the structure gives it. */
+type FetchPart = Pick<PartAttachment, "part" | "encoding">;
+
+/** What the size checks (clearlyOver, leastSize) read of a part: its transfer encoding and its size as stored. */
+type SizedPart = Pick<PartAttachment, "encoding" | "size">;
+
+/** What saveAttachment reads of a part: its index, filename and type, and what fetchAttachment and the size checks read. */
+type SavePart = Pick<PartAttachment, "index" | "filename" | "content_type"> & FetchPart & SizedPart;
+
+/** The client fetchAttachment downloads with: imapflow's, of which only download is used. */
+type DownloadClient = Pick<ImapFlow, "download">;
+
+/** The transfer encoding a part's bytes need decoding from (decodingOf). */
+type TransferDecoding = "base64" | "quoted-printable" | "none";
+
+/** fetchAttachment's result: the attachment's bytes, transfer encoding decoded, in the chunks they came in, and how many. */
+type FetchedAttachment = { chunks: Buffer[]; length: number };
+
+/** One file as list_attachments lists it: its name, its size in bytes and when it was modified (ISO 8601). */
+type ListedFile = { name: string; size: number; modified: string };
+
+/** listFolderFiles' result: how many files there are, how many outbox/ names were left out, and the files listed. */
+type FolderListing = { total: number; skipped: number; files: ListedFile[] };
+
+/** What received/ holds: its regular files' count and bytes. */
+type ReceivedUsage = { files: number; bytes: number };
+
+/**
+ * One download_attachment call's running totals, which saveAttachment updates: the bytes saved so far (`saved`), the
+ * most one call saves (`max`), and what received/ holds (`usage`: listed at the call's first attachment, then counted
+ * forward).
+ */
+type SaveCall = { saved: number; max: number; usage?: ReceivedUsage };
+
+/** What saveAttachment reads of an account's config: the size limits, and the settings only tests set. */
+type SaveConfig = Pick<
+	AccountConfig,
+	"maxAttachmentBytes" | "maxReceivedFiles" | "maxReceivedBytes" | "receivedHook" | "markOptions"
+>;
+
+/** What every one of download_attachment's results starts with: the attachment's index and, when it has one, filename. */
+type SaveEntry = { index: number; filename?: string };
+
+/**
+ * saveAttachment's result for one attachment: `failed` or `refused` with the reason, or `saved_as` ("received/<name>")
+ * and `size` in bytes, with `risky` (present, and true, only for a name that runs code when opened) and `mark_failed`
+ * (present only when the Mark-of-the-Web or quarantine mark could not be set).
+ */
+type SaveResult = SaveEntry &
+	({ failed: string } | { refused: string } | { saved_as: string; size: number; risky?: true; mark_failed?: string });
+
+/** What readOutboxFile reads of an account's config: the outbox test hook and the accounts file's path and id. */
+type OutboxFileConfig = Pick<AccountConfig, "outboxHook" | "accountsFile" | "accountsFileId">;
+
+/** What outboxAttachments reads of an account's config: ATTACHMENT_DIR, MAX_ATTACHMENT_BYTES and readOutboxFile's. */
+type OutboxConfig = FolderConfig & Pick<AccountConfig, "maxAttachmentBytes"> & OutboxFileConfig;
+
+/** One file read from outbox/: the name asked for, the file's real name, its bytes and their count. */
+type OutboxFile = { name: string; filename: string; content: Buffer; size: number };
+
+/** An attached file as MailComposer takes it: the bytes read (never a path), its real name, its type, base64. */
+type FileAttachment = {
+	filename: string;
+	content: Buffer;
+	contentType: string;
+	contentDisposition: "attachment";
+	contentTransferEncoding: "base64";
+};
+
+/** outboxAttachments' entry for one file: the name asked for, its size in bytes, and the attachment for MailComposer. */
+type AttachedFile = { name: string; size: number; attachment: FileAttachment };
+
+/** attachedList's entry: the name asked for, the real name when it differs (`attached_as`), and the size in bytes. */
+type AttachedEntry = { name: string; attached_as?: string; size: number };
+
+/**
+ * A stored draft's attachment as keptAttachments gives it to MailComposer: the stored bytes, the filename (false for
+ * none), the type, inline or attachment, and the Content-ID when it is kept.
+ */
+type KeptAttachment = {
+	filename: string | false;
+	content: Buffer;
+	contentType: string;
+	contentDisposition: "inline" | "attachment";
+	cid?: string;
+};
 
 /** The most files received/ may hold; download_attachment refuses to add more (config.maxReceivedFiles lowers it in tests). */
 export const MAX_RECEIVED_FILES = 10000;
@@ -37,7 +159,8 @@ export const MAX_DOWNLOAD_CALL_BYTES = 256 * 1024 * 1024;
 // and received/ (where download_attachment saves). No tool takes a path or a file name: a saved file's name is
 // made from the attachment's filename, which is the sender's text, by safeFileName.
 
-export const ATTACHMENT_SUBFOLDERS = ["outbox", "received"];
+/** ATTACHMENT_DIR's two folders, made at startup when missing: outbox/ (files to attach) and received/ (saves). */
+export const ATTACHMENT_SUBFOLDERS = ["outbox", "received"] as const;
 
 /** The most files list_attachments lists per folder. */
 export const MAX_LISTED_FILES = 500;
@@ -45,6 +168,7 @@ export const MAX_LISTED_FILES = 500;
 /** A saved file's name: at most 150 characters (code points), and 200 bytes as UTF-8 so ext4's 255 always fit it. */
 export const MAX_NAME_CHARS = 150;
 
+/** A saved file's name: at most 200 bytes as UTF-8 (with MAX_NAME_CHARS), so ext4's 255-byte limit always fits it. */
 const MAX_NAME_BYTES = 200;
 
 /** The most names download_attachment tries for one file: the name, then " (2)" to " (1000)". */
@@ -62,20 +186,44 @@ export const MAX_PART_INDEX = 100000;
 /** Create only: fail if the name exists (a file, folder or link), never follow a link at the name. */
 const CREATE_NEW = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW || 0);
 
+/** The error every attachment tool and argument gives when the account has no ATTACHMENT_DIR. */
 export const ATTACHMENTS_DISABLED =
 	"Attachments are disabled on this server (set ATTACHMENT_DIR to the folder for them).";
 
 /** The folders each config resolved, so the real paths are found once (at startup, by prepareAttachments). */
-const preparedFolders = new WeakMap();
+const preparedFolders = new WeakMap<FolderConfig, AttachmentFolders>();
 
-/** `path` is a real folder: not a link or junction (lstat), not a file. */
-function requireRealFolder(path, label) {
-	let st;
+/**
+ * Read a field of a value whose type isn't known, as `value.field` reads it once `value` is an object: a caught
+ * error's `code` or `message` (Node's file system errors carry both, this module's own errors only a message), or a
+ * parsed header's `value`, `params` and `charset` (keptAttachments).
+ *
+ * @param value The value: a caught error, or a header as mailparser parsed it.
+ * @param field The field to read.
+ * @return The field (own or inherited, a getter's result), or undefined when the value is null, undefined or a
+ *   primitive.
+ */
+const getField = (value: unknown, field: string): unknown =>
+	(typeof value === "object" && value !== null) || typeof value === "function" ? Reflect.get(value, field) : undefined;
+
+/** `Number.isFinite` as a type guard, so a size that passes reads as a number: the same call, the same result. */
+const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
+
+/**
+ * `path` is a real folder: not a link or junction (lstat), not a file.
+ *
+ * @param path The folder's path.
+ * @param label How an error names it ("ATTACHMENT_DIR", `ATTACHMENT_DIR "<dir>": outbox`, "received", ...).
+ * Throws Error starting with `label` when nothing is there ("does not exist"), it can't be read (the system error's
+ * code, else its message, in brackets), it is a symbolic link or junction, or it is not a folder.
+ */
+function requireRealFolder(path: string, label: string): void {
+	let st: Stats;
 	try {
 		st = lstatSync(path);
 	} catch (err) {
-		if (err.code === "ENOENT") throw new Error(`${label} does not exist`);
-		throw new Error(`${label} can't be read (${err.code || err.message})`);
+		if (getField(err, "code") === "ENOENT") throw new Error(`${label} does not exist`);
+		throw new Error(`${label} can't be read (${getField(err, "code") || getField(err, "message")})`);
 	}
 	if (st.isSymbolicLink()) throw new Error(`${label} is a symbolic link or junction; it must be a real folder`);
 	if (!st.isDirectory()) throw new Error(`${label} is not a folder`);
@@ -85,8 +233,15 @@ function requireRealFolder(path, label) {
  * ATTACHMENT_DIR is an absolute path to a real folder (nothing is created); returns its label for messages. With
  * `subfolders`, an outbox/ or received/ already there is checked as prepareAttachmentDir checks it (B12, CO12), so
  * startup reports it before the passwords are read.
+ *
+ * @param dir ATTACHMENT_DIR as configured (config.js: validateConfig, at startup).
+ * @param options `subfolders`: also check an outbox/ or received/ already there; false by default.
+ * @return Its label for messages: `ATTACHMENT_DIR "<dir>"`. Throws Error starting with that label when the path isn't
+ *   absolute or isn't a real folder (requireRealFolder), and, with `subfolders`, when a subfolder there isn't a real
+ *   folder whose real path is directly inside ATTACHMENT_DIR's (checkSubfolder); a file system error from finding a
+ *   real path is thrown as it is. Throws TypeError when `options` is null.
  */
-export function checkAttachmentDir(dir, { subfolders = false } = {}) {
+export function checkAttachmentDir(dir: string, { subfolders = false }: CheckAttachmentDirOptions = {}): string {
 	const label = `ATTACHMENT_DIR "${dir}"`;
 	if (!isAbsolute(dir)) throw new Error(`${label} must be an absolute path`);
 	requireRealFolder(dir, label);
@@ -97,18 +252,33 @@ export function checkAttachmentDir(dir, { subfolders = false } = {}) {
 	return label;
 }
 
-/** Nothing is at `path`, not even a dangling link (any other lstat failure is left to requireRealFolder to report). */
-function missing(path) {
+/**
+ * Nothing is at `path`, not even a dangling link (any other lstat failure is left to requireRealFolder to report).
+ *
+ * @param path The path to look at.
+ * @return True only when lstat fails with ENOENT; false when anything is there or lstat fails otherwise.
+ */
+function missing(path: string): boolean {
 	try {
 		lstatSync(path);
 		return false;
 	} catch (err) {
-		return err.code === "ENOENT";
+		return getField(err, "code") === "ENOENT";
 	}
 }
 
-/** `sub` of `dir` is a real folder whose real path is directly inside `root` (ATTACHMENT_DIR's); returns that path. */
-function checkSubfolder(dir, root, sub, label) {
+/**
+ * `sub` of `dir` is a real folder whose real path is directly inside `root` (ATTACHMENT_DIR's); returns that path.
+ *
+ * @param dir ATTACHMENT_DIR as configured.
+ * @param root ATTACHMENT_DIR's real path.
+ * @param sub The subfolder: outbox or received.
+ * @param label ATTACHMENT_DIR's label for messages (checkAttachmentDir's).
+ * @return The subfolder's real path. Throws Error starting with `<label>: <sub>` when it isn't a real folder
+ *   (requireRealFolder) or doesn't resolve to a folder directly inside ATTACHMENT_DIR; a file system error from
+ *   finding its real path is thrown as it is.
+ */
+function checkSubfolder(dir: string, root: string, sub: AttachmentSubfolder, label: string): string {
 	const path = join(dir, sub);
 	const subLabel = `${label}: ${sub}`;
 	requireRealFolder(path, subLabel);
@@ -121,26 +291,40 @@ function checkSubfolder(dir, root, sub, label) {
  * ATTACHMENT_DIR checked and its outbox/ and received/ created if missing: each must be a real folder (lstat: not a
  * link or junction), and the subfolders' real paths must be directly inside ATTACHMENT_DIR's. ATTACHMENT_DIR itself is
  * never created, so a typo doesn't make a new tree. Returns the paths as configured and as resolved.
+ *
+ * @param dir ATTACHMENT_DIR as configured.
+ * @return Its folders, as configured and as resolved. Throws Error as checkAttachmentDir and checkSubfolder do, and
+ *   `<label>: <sub> can't be created (<code or message>)` when a subfolder can't be made (any failure but EEXIST).
  */
-function prepareAttachmentDir(dir) {
+function prepareAttachmentDir(dir: string): AttachmentFolders {
 	const label = checkAttachmentDir(dir);
-	const folders = { rootPath: dir, root: realpathSync.native(dir) };
+	// Each subfolder's two fields are set by the loop below before the object is returned (or the loop throws).
+	const folders = { rootPath: dir, root: realpathSync.native(dir) } as AttachmentFolders;
 	for (const sub of ATTACHMENT_SUBFOLDERS) {
 		const path = join(dir, sub);
 		try {
 			// Owner-only where the platform has modes (2.1.1, FS8).
 			mkdirSync(path, { mode: 0o700 });
 		} catch (err) {
-			if (err.code !== "EEXIST") throw new Error(`${label}: ${sub} can't be created (${err.code || err.message})`);
+			if (getField(err, "code") !== "EEXIST")
+				throw new Error(`${label}: ${sub} can't be created (${getField(err, "code") || getField(err, "message")})`);
 		}
-		folders[`${sub}Path`] = path;
+		const pathKey: `${AttachmentSubfolder}Path` = `${sub}Path`;
+		folders[pathKey] = path;
 		folders[sub] = checkSubfolder(dir, folders.root, sub, label);
 	}
 	return folders;
 }
 
-/** The attachment folders for this config, resolved on first use (prepareAttachments, at startup); an error when unset. */
-export function attachmentFolders(config) {
+/**
+ * The attachment folders for this config, resolved on first use (prepareAttachments, at startup); an error when unset.
+ *
+ * @param config The account's config: its ATTACHMENT_DIR. The folders are kept per config object, so they are found
+ *   once.
+ * @return The folders, as configured and as resolved at the first call. Throws InputError (ATTACHMENTS_DISABLED)
+ *   when ATTACHMENT_DIR is unset, and prepareAttachmentDir's Errors at the first call.
+ */
+export function attachmentFolders(config: FolderConfig): AttachmentFolders {
 	if (!config.attachmentDir) throw new InputError(ATTACHMENTS_DISABLED);
 	let folders = preparedFolders.get(config);
 	if (!folders) {
@@ -152,8 +336,17 @@ export function attachmentFolders(config) {
 
 /**
  * The error for a changed folder. `root`: the reason is ATTACHMENT_DIR itself, so the advice names it, not `sub`/.
+ *
+ * @param sub The subfolder the call was using: outbox or received.
+ * @param reason Why it is no longer the folder found at startup.
+ * @param options `root`: the reason is ATTACHMENT_DIR itself; false by default.
+ * @return The message, with the advice to put the real folder back or fix ATTACHMENT_DIR and restart.
  */
-const folderChanged = (sub, reason, { root = false } = {}) =>
+const folderChanged = (
+	sub: AttachmentSubfolder,
+	reason: string,
+	{ root = false }: FolderChangedOptions = {},
+): string =>
 	root
 		? `ATTACHMENT_DIR is no longer the folder the server started with (${reason}), so nothing more was done with its ` +
 			`${sub}/. Put the real folder back at ATTACHMENT_DIR's path (the server takes it again there), or fix ` +
@@ -162,9 +355,17 @@ const folderChanged = (sub, reason, { root = false } = {}) =>
 			`done with it. Put the real folder back at ATTACHMENT_DIR's ${sub}/ (the server takes it again at the same path), ` +
 			"or fix ATTACHMENT_DIR and restart the server.";
 
-/** `sub` (outbox or received) is still a real folder at the real path found at startup, and so is ATTACHMENT_DIR. */
-export function checkFolder(folders, sub) {
-	let reason;
+/**
+ * `sub` (outbox or received) is still a real folder at the real path found at startup, and so is ATTACHMENT_DIR.
+ *
+ * @param folders The folders found at startup (attachmentFolders).
+ * @param sub The subfolder to check.
+ * Throws FolderChanged (folderChanged's message) when ATTACHMENT_DIR or `sub` is no longer a real folder at its
+ * configured path, or its real path is not the one found at startup.
+ */
+export function checkFolder(folders: AttachmentFolders, sub: AttachmentSubfolder): void {
+	// unknown: a caught error's message is used as it is, as before (only requireRealFolder's Errors and Node's reach it).
+	let reason: unknown;
 	let root = true;
 	try {
 		requireRealFolder(folders.rootPath, "ATTACHMENT_DIR");
@@ -172,16 +373,19 @@ export function checkFolder(folders, sub) {
 			reason = "ATTACHMENT_DIR's real path is not the one found at startup";
 		else {
 			root = false;
-			requireRealFolder(folders[`${sub}Path`], sub);
-			if (realpathSync.native(folders[`${sub}Path`]) !== folders[sub])
+			const pathKey: `${AttachmentSubfolder}Path` = `${sub}Path`;
+			requireRealFolder(folders[pathKey], sub);
+			if (realpathSync.native(folders[pathKey]) !== folders[sub])
 				reason = `${sub}'s real path is not the one found at startup`;
 		}
 	} catch (err) {
 		// requireRealFolder's own errors name only a label; a file-system error's message names the path, so only its
 		// code is shown (2.1.1, FS6).
-		reason = err.code ? `its real path can't be found (${err.code})` : err.message;
+		reason = getField(err, "code")
+			? `its real path can't be found (${getField(err, "code")})`
+			: getField(err, "message");
 	}
-	if (reason) throw new FolderChanged(folderChanged(sub, reason, { root }));
+	if (reason) throw new FolderChanged(folderChanged(sub, `${reason}`, { root }));
 }
 
 /** A Windows reserved device name, with or without an extension (COM¹ and the like are COM1 after NFKC). */
@@ -193,24 +397,36 @@ const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}<>:"|?*]/gu;
 /** A name's extension, kept when a name is cut or numbered: a final dot and 1 to 20 characters that aren't dots or spaces. */
 const EXTENSION = /\.[^.\s]{1,20}$/u;
 
-/** [stem, extension] ("x.pdf" → ["x", ".pdf"]; a name that is only an extension has none). */
-function splitExtension(name) {
+/**
+ * [stem, extension] ("x.pdf" → ["x", ".pdf"]; a name that is only an extension has none).
+ *
+ * @param name The file name.
+ * @return The stem and the extension (EXTENSION, with its dot); the whole name and "" when it has none.
+ */
+function splitExtension(name: string): [string, string] {
 	const m = EXTENSION.exec(name);
 	return m && m.index > 0 ? [name.slice(0, m.index), m[0]] : [name, ""];
 }
 
 /** Leading dots and spaces, and trailing dots and spaces (which Windows drops), removed. */
-const trimName = (name) => name.replace(/^[.\s]+/u, "").replace(/[.\s]+$/u, "");
+const trimName = (name: string): string => name.replace(/^[.\s]+/u, "").replace(/[.\s]+$/u, "");
 
-const nameFits = (name) => Buffer.byteLength(name) <= MAX_NAME_BYTES && [...name].length <= MAX_NAME_CHARS;
+/** Whether a name fits a saved file's caps: MAX_NAME_BYTES bytes as UTF-8 and MAX_NAME_CHARS code points. */
+const nameFits = (name: string): boolean =>
+	Buffer.byteLength(name) <= MAX_NAME_BYTES && [...name].length <= MAX_NAME_CHARS;
 
+/** Splits a name into grapheme clusters (fitName cuts between them). */
 const GRAPHEMES = new Intl.Segmenter("en", { granularity: "grapheme" });
 
 /**
  * A name cut to MAX_NAME_CHARS characters and MAX_NAME_BYTES bytes, keeping its extension; cut between grapheme
  * clusters, so no character loses its accent, joiner or skin-tone modifier.
+ *
+ * @param name The name (already without unsafe characters, and trimmed).
+ * @return The name as it is when it fits; else its stem cut and the extension kept (the whole name cut when the
+ *   extension alone doesn't fit), trimmed again. Bounded: one pass over the stem's grapheme clusters.
  */
-function fitName(name) {
+function fitName(name: string): string {
 	if (nameFits(name)) return name;
 	let [stem, ext] = splitExtension(name);
 	if (!nameFits(ext)) [stem, ext] = [name, ""];
@@ -229,8 +445,16 @@ function fitName(name) {
  * spaces stripped, cut to 150 characters (and 200 bytes) keeping the extension, a Windows reserved name (CON, NUL,
  * COM1, ...) prefixed with "_". Nothing left: attachment-<index>, with an extension from the content type when known.
  * The result is one plain file name: no separator, never "." or "..".
+ *
+ * @param filename The attachment's filename as the sender gave it (email content: data, never a path); undefined
+ *   when it has none.
+ * @param index The attachment's index (0-based, messageParts'), for the name made when nothing is left.
+ * @param contentType The part's content type, for the extension of that name; never an executable type's
+ *   (RISKY_EXTENSIONS), and `bin` only for application/octet-stream.
+ * @return One plain file name. Throws Error ("unsafe file name") if the result were to hold a separator or NUL or be
+ *   "." or ".." (unreachable: a Defensive check).
  */
-export function safeFileName(filename, index, contentType) {
+export function safeFileName(filename: string | undefined, index?: number, contentType?: string): string {
 	let name = typeof filename === "string" ? filename.normalize("NFKC") : "";
 	name = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1);
 	name = fitName(trimName(name.replace(UNSAFE_CHARS, "")));
@@ -262,10 +486,16 @@ const RISKY_EXTENSIONS = new Set(
 	).split(" "),
 );
 
-/** Whether a saved name's last extension runs code when opened (RISKY_EXTENSIONS); "x.pdf.exe" is an .exe. */
-export function riskyName(name) {
-	const m = /\.([^.]+)$/.exec(String(name));
-	return Boolean(m) && RISKY_EXTENSIONS.has(m[1].toLowerCase());
+/**
+ * Whether a saved name's last extension runs code when opened (RISKY_EXTENSIONS); "x.pdf.exe" is an .exe.
+ *
+ * @param name The saved file's name.
+ * @return True when the text after its last dot is in RISKY_EXTENSIONS (without case); false otherwise, and for a
+ *   name with no dot or ending in one.
+ */
+export function riskyName(name: string): boolean {
+	const ext = /\.([^.]+)$/.exec(String(name))?.[1];
+	return ext !== undefined && RISKY_EXTENSIONS.has(ext.toLowerCase());
 }
 
 /** The Windows Mark-of-the-Web: Internet zone (3), so SmartScreen, Protected View and the macro block apply. */
@@ -275,18 +505,27 @@ const ZONE_IDENTIFIER = "[ZoneTransfer]\r\nZoneId=3\r\n";
  * Marks a file download_attachment saved as come from the internet (2.1.1, FS1): on Windows the Zone.Identifier
  * stream (ZoneId=3), on macOS the com.apple.quarantine attribute, set by the fixed /usr/bin/xattr through execFile (no
  * shell; Node can't set an extended attribute itself). Elsewhere there is no such mark. Resolves true when marked,
- * false when the platform has none, or the reason it failed (a FAT/exFAT drive has no streams, say); never throws.
- * `platform` and `execFile` are injectable for tests.
+ * false when the platform has none, or the reason it failed (a FAT/exFAT drive has no streams, say); a failed mark
+ * never throws (only a null `options` rejects: see the return). `platform` and `execFile` are injectable for tests.
+ *
+ * @param path The saved file's path (in received/; never chosen by email content).
+ * @param options `platform` (default process.platform) and `execFile` (default Node's), for tests.
+ * @return A promise of true when marked, false when the platform has no such mark, or the reason it failed (with the
+ *   error's code, or the exit code). It rejects with a TypeError only when `options` is null; an execFile that throws
+ *   or calls back with an error gives the reason.
  */
-export async function markFromInternet(path, { platform = process.platform, execFile = nodeExecFile } = {}) {
+export async function markFromInternet(
+	path: string,
+	{ platform = process.platform, execFile = nodeExecFile }: MarkOptions = {},
+): Promise<boolean | string> {
 	if (platform === "win32") {
-		let fd;
+		let fd: number | undefined;
 		try {
 			fd = openSync(`${path}:Zone.Identifier`, "w", 0o600);
 			writeAll(fd, [Buffer.from(ZONE_IDENTIFIER, "latin1")]);
 			return true;
 		} catch (err) {
-			return `the Zone.Identifier mark could not be written (${err.code || "error"})`;
+			return `the Zone.Identifier mark could not be written (${getField(err, "code") || "error"})`;
 		} finally {
 			if (fd !== undefined) closeSync(fd);
 		}
@@ -308,15 +547,20 @@ export async function markFromInternet(path, { platform = process.platform, exec
 						),
 				);
 			} catch (err) {
-				resolve(`the quarantine attribute could not be set (${err.code || "error"})`);
+				resolve(`the quarantine attribute could not be set (${getField(err, "code") || "error"})`);
 			}
 		});
 	}
 	return false;
 }
 
-/** Every byte of each chunk written to `fd`, in order. */
-function writeAll(fd, chunks) {
+/**
+ * Every byte of each chunk written to `fd`, in order.
+ *
+ * @param fd The open file.
+ * @param chunks The bytes to write. Bounded: each pass writes at least one byte or writeSync throws.
+ */
+function writeAll(fd: number, chunks: readonly Buffer[]): void {
 	for (const data of chunks) {
 		for (let done = 0; done < data.length;) done += writeSync(fd, data, done, data.length - done);
 	}
@@ -331,16 +575,21 @@ function writeAll(fd, chunks) {
  * The check and the unlink are two steps by path (Node can't remove a file by its handle), so a file put at the name
  * between them would be removed instead: that needs a local process racing the server inside received/, which the
  * owner's own account controls (2.1.1, FS7: documented, not closed).
+ *
+ * @param fd The handle of the file this call created.
+ * @param target The path it was created at.
+ * @param shown How the sentence names it ("received/<name>").
+ * @return '' when removed or gone; otherwise " <shown> was left: <why>." (with a leading space). Never throws.
  */
-function removeCreated(fd, target, shown) {
-	let mine;
-	let there;
+function removeCreated(fd: number, target: string, shown: string): string {
+	let mine: BigIntStats;
+	let there: BigIntStats;
 	try {
 		mine = fstatSync(fd, { bigint: true });
 		there = lstatSync(target, { bigint: true });
 	} catch (err) {
-		if (err.code === "ENOENT") return "";
-		return ` ${shown} was left: it could not be checked (${err.code || err.message}); remove it yourself if it is incomplete.`;
+		if (getField(err, "code") === "ENOENT") return "";
+		return ` ${shown} was left: it could not be checked (${getField(err, "code") || getField(err, "message")}); remove it yourself if it is incomplete.`;
 	}
 	if (mine.ino === 0n) {
 		return ` ${shown} was left: this file system gives no file ids, so the server can't prove it is the file it created; remove it yourself if it is incomplete.`;
@@ -352,8 +601,8 @@ function removeCreated(fd, target, shown) {
 		unlinkSync(target);
 		return "";
 	} catch (err) {
-		if (err.code === "ENOENT") return "";
-		return ` ${shown} was left: it could not be removed (${err.code || err.message}); remove it yourself if it is incomplete.`;
+		if (getField(err, "code") === "ENOENT") return "";
+		return ` ${shown} was left: it could not be removed (${getField(err, "code") || getField(err, "message")}); remove it yourself if it is incomplete.`;
 	}
 }
 
@@ -367,35 +616,51 @@ function removeCreated(fd, target, shown) {
  * check failed, or the write did) is removed again if it is still the file created (removeCreated); a file it can't
  * remove is left and named in the error. Returns the name written, or null when every name was taken. Throws
  * FolderChanged when the folder changed. `hook` (tests only) runs after the create ('created', candidate).
+ *
+ * @param folders The folders found at startup.
+ * @param name The name to save under (safeFileName's: one plain file name).
+ * @param chunks The bytes to write.
+ * @param hook config.receivedHook (tests only); undefined otherwise.
+ * @return The name written, or null when all MAX_NAME_TRIES names were taken. Bounded: at most MAX_NAME_TRIES tries.
+ *   Throws FolderChanged as checkFolder does, or when the created file resolved to another folder or is not the file
+ *   at its real path; Error "could not create|check|write received/<name> (<code or message>)" when that step failed
+ *   (with the file left named, when it is); Error "unsafe file name" if the name held a separator (unreachable).
  */
-function writeReceived(folders, name, chunks, hook) {
+function writeReceived(
+	folders: AttachmentFolders,
+	name: string,
+	chunks: readonly Buffer[],
+	hook: AccountConfig["receivedHook"],
+): string | null {
 	const [stem, ext] = splitExtension(name);
 	for (let n = 1; n <= MAX_NAME_TRIES; n++) {
 		const candidate = n === 1 ? name : `${stem} (${n})${ext}`;
 		checkFolder(folders, "received");
 		const target = join(folders.received, candidate);
 		if (dirname(target) !== folders.received) throw new Error("unsafe file name"); // unreachable: no separator
-		let fd;
+		let fd: number;
 		try {
 			fd = openSync(target, CREATE_NEW, 0o600);
 		} catch (err) {
-			let taken = err.code === "EEXIST";
+			let taken = getField(err, "code") === "EEXIST";
 			try {
 				taken ||= Boolean(lstatSync(target));
 			} catch {
 				// not there: a real failure
 			}
 			if (taken) continue;
-			throw new Error(`could not create received/${candidate} (${err.code || err.message})`);
+			throw new Error(`could not create received/${candidate} (${getField(err, "code") || getField(err, "message")})`);
 		}
 		hook?.("created", candidate);
-		let real;
+		let real: string;
 		try {
 			real = realpathSync.native(target);
 		} catch (err) {
 			const left = removeCreated(fd, target, `received/${candidate}`);
 			closeSync(fd);
-			throw new Error(`could not check received/${candidate} (${err.code || err.message})${left ? `.${left}` : ""}`);
+			throw new Error(
+				`could not check received/${candidate} (${getField(err, "code") || getField(err, "message")})${left ? `.${left}` : ""}`,
+			);
 		}
 		if (dirname(real) !== folders.received) {
 			// Nothing is written. The empty file, wherever the path led, is removed only if it is still the one created.
@@ -425,7 +690,9 @@ function writeReceived(folders, name, chunks, hook) {
 			// No partial file is left behind, unless the server can't prove it is the one it created (D16): then it is named.
 			const left = removeCreated(fd, target, `received/${candidate}`);
 			closeSync(fd);
-			throw new Error(`could not write received/${candidate} (${err.code || err.message})${left ? `.${left}` : ""}`);
+			throw new Error(
+				`could not write received/${candidate} (${getField(err, "code") || getField(err, "message")})${left ? `.${left}` : ""}`,
+			);
 		}
 		closeSync(fd);
 		return candidate;
@@ -437,13 +704,23 @@ function writeReceived(folders, name, chunks, hook) {
  * Whether the structure's size already shows an attachment is over `max` decoded bytes: base64 decodes to 3/4 of its
  * size (taken as at least 90% of that, for line breaks), quoted-printable to at least a third, anything else to its
  * size. A part that isn't clearly over is downloaded and measured.
+ *
+ * @param a The part: its transfer encoding and its size as stored.
+ * @param max The most decoded bytes allowed.
+ * @return True only when the size is a finite number (so `a.size` then reads as a number) and the least it decodes
+ *   to is over `max`; false otherwise, and when the structure gave no size.
  */
-const clearlyOver = (a, max) =>
-	Number.isFinite(a.size) &&
+const clearlyOver = (a: SizedPart, max: number): a is SizedPart & { size: number } =>
+	isFiniteNumber(a.size) &&
 	(a.encoding === "base64" ? a.size * 0.75 * 0.9 : a.encoding === "quoted-printable" ? a.size / 3 : a.size) > max;
 
-/** The transfer encoding a part's bytes need decoding from: base64, quoted-printable, or none (7bit, 8bit, binary). */
-const decodingOf = (encoding) => {
+/**
+ * The transfer encoding a part's bytes need decoding from: base64, quoted-printable, or none (7bit, 8bit, binary).
+ *
+ * @param encoding The transfer encoding as a header or the structure names it; undefined when it names none.
+ * @return base64 or quoted-printable (trimmed, without case), else none.
+ */
+const decodingOf = (encoding: string | undefined): TransferDecoding => {
 	const e = typeof encoding === "string" ? encoding.trim().toLowerCase() : "";
 	return e === "base64" || e === "quoted-printable" ? e : "none";
 };
@@ -455,8 +732,21 @@ const decodingOf = (encoding) => {
  * (BODY[n.MIME]); when that header gives another encoding than the structure (a server that answers it empty would
  * otherwise get the still-encoded bytes saved), nothing is read and EncodingMismatch is thrown. Null when the server
  * returned nothing for the part.
+ *
+ * @param client The connection, with the message's folder open (read-only).
+ * @param uid The message's UID (already a single validated UID).
+ * @param a The part: its part number (PART_NUMBER, checked by the caller) and its transfer encoding.
+ * @param max The most decoded bytes wanted: max + 1 are downloaded at most.
+ * @return A promise of the bytes and their count, or null when the server returned no content. It rejects with
+ *   EncodingMismatch (the stream destroyed, nothing read) when the header's and the structure's encodings differ, and
+ *   with imapflow's error when the download fails.
  */
-export async function fetchAttachment(client, uid, a, max) {
+export async function fetchAttachment(
+	client: DownloadClient,
+	uid: number,
+	a: FetchPart,
+	max: number,
+): Promise<FetchedAttachment | null> {
 	const res = await client.download(String(uid), a.part, {
 		uid: true,
 		maxBytes: max + 1,
@@ -471,11 +761,14 @@ export async function fetchAttachment(client, uid, a, max) {
 				`gives ${decodingOf(a.encoding)}, so its bytes could not be decoded safely`,
 		);
 	}
-	const chunks = [];
+	const chunks: Buffer[] = [];
 	let length = 0;
+	// Bounded: imapflow ends the stream at maxBytes.
 	for await (const chunk of res.content) {
-		chunks.push(chunk);
-		length += chunk.length;
+		// Readable's iterator is typed any; imapflow's content stream, with no encoding set, gives Buffers.
+		const bytes: Buffer = chunk;
+		chunks.push(bytes);
+		length += bytes.length;
 	}
 	return { chunks, length };
 }
@@ -483,13 +776,17 @@ export async function fetchAttachment(client, uid, a, max) {
 /**
  * The names in outbox/ or received/ (its real path, after checkFolder). A read error is reported by its code only, never
  * with the path its message carries (2.1.1, FS6).
+ *
+ * @param folders The folders found at startup.
+ * @param sub The subfolder to list.
+ * @return Every name in it (readdir's order). Throws FolderChanged as checkFolder does, or when it can't be read.
  */
-function folderNames(folders, sub) {
+function folderNames(folders: AttachmentFolders, sub: AttachmentSubfolder): string[] {
 	checkFolder(folders, sub);
 	try {
 		return readdirSync(folders[sub]);
 	} catch (err) {
-		throw new FolderChanged(folderChanged(sub, `it can't be read (${err.code || "error"})`));
+		throw new FolderChanged(folderChanged(sub, `it can't be read (${getField(err, "code") || "error"})`));
 	}
 }
 
@@ -497,12 +794,17 @@ function folderNames(folders, sub) {
  * list_attachments' list for outbox/ or received/: the regular files directly in it (lstat: links, junctions, folders
  * and anything else skipped), newest first, at most MAX_LISTED_FILES. In outbox/ a name that can never be attached
  * (outboxNameProblem: a hidden file, a device name, ...) is left out and counted in skipped (2.1.1, FS9).
+ *
+ * @param folders The folders found at startup.
+ * @param sub The subfolder to list.
+ * @return `total` (the regular files counted), `skipped` (outbox/ names left out) and `files` (name, size, modified;
+ *   newest first, then by name). Throws FolderChanged as folderNames does.
  */
-export function listFolderFiles(folders, sub) {
-	const files = [];
+export function listFolderFiles(folders: AttachmentFolders, sub: AttachmentSubfolder): FolderListing {
+	const files: (ListedFile & { time: number })[] = [];
 	let skipped = 0;
 	for (const name of folderNames(folders, sub)) {
-		let st;
+		let st: Stats;
 		try {
 			st = lstatSync(join(folders[sub], name));
 		} catch {
@@ -519,8 +821,13 @@ export function listFolderFiles(folders, sub) {
 	return { total: files.length, skipped, files: files.slice(0, MAX_LISTED_FILES).map(({ time, ...f }) => f) };
 }
 
-/** What received/ holds now: its regular files' count and bytes (FS2's quota). */
-function receivedUsage(folders) {
+/**
+ * What received/ holds now: its regular files' count and bytes (FS2's quota).
+ *
+ * @param folders The folders found at startup.
+ * @return The count and bytes of the regular files directly in received/. Throws FolderChanged as folderNames does.
+ */
+function receivedUsage(folders: AttachmentFolders): ReceivedUsage {
 	let files = 0;
 	let bytes = 0;
 	for (const name of folderNames(folders, "received")) {
@@ -537,9 +844,14 @@ function receivedUsage(folders) {
 	return { files, bytes };
 }
 
-/** The least a part decodes to, from its structure size (clearlyOver's rule): what a quota check may count before it is fetched. */
-export const leastSize = (a) =>
-	Number.isFinite(a.size)
+/**
+ * The least a part decodes to, from its structure size (clearlyOver's rule): what a quota check may count before it is fetched.
+ *
+ * @param a The part: its transfer encoding and its size as stored.
+ * @return The least decoded bytes (rounded down); 0 when the size isn't a finite number.
+ */
+export const leastSize = (a: SizedPart): number =>
+	isFiniteNumber(a.size)
 		? Math.floor(
 				a.encoding === "base64" ? a.size * 0.75 * 0.9 : a.encoding === "quoted-printable" ? a.size / 3 : a.size,
 			)
@@ -552,12 +864,29 @@ export const leastSize = (a) =>
  * received/ past MAX_RECEIVED_BYTES or MAX_RECEIVED_FILES, or this call past its byte cap. A saved file is marked as
  * from the internet (markFromInternet; mark_failed gives the reason when that failed) and, when its
  * extension runs code (riskyName), has risky: true (FS1).
+ *
+ * @param client The connection, with the message's folder open read-only (BODY.PEEK: nothing is marked read).
+ * @param config The account's config: MAX_ATTACHMENT_BYTES, MAX_RECEIVED_BYTES, and the test-only settings.
+ * @param folders The folders found at startup.
+ * @param uid The message's UID (already a single validated UID).
+ * @param a The attachment (messageParts'); its filename and type are the sender's text, used only for the safe name.
+ * @param call This call's running totals, updated with the file saved.
+ * @return A promise of the result: `saved_as` and `size` (with `risky` and `mark_failed` when they apply), or
+ *   `refused` (a limit) or `failed` with the reason. It rejects with FolderChanged when ATTACHMENT_DIR or received/
+ *   changed, so the caller stops the rest.
  */
-export async function saveAttachment(client, config, folders, uid, a, call) {
+export async function saveAttachment(
+	client: DownloadClient,
+	config: SaveConfig,
+	folders: AttachmentFolders,
+	uid: number,
+	a: SavePart,
+	call: SaveCall,
+): Promise<SaveResult> {
 	const max = config.maxAttachmentBytes;
-	const entry = { index: a.index, ...(a.filename !== undefined ? { filename: a.filename } : {}) };
+	const entry: SaveEntry = { index: a.index, ...(a.filename !== undefined ? { filename: a.filename } : {}) };
 	const limit = `the most is ${max} bytes (MAX_ATTACHMENT_BYTES)`;
-	const quota = (bytes, usage) => {
+	const quota = (bytes: number, usage: ReceivedUsage): string | null => {
 		const maxFiles = config.maxReceivedFiles ?? MAX_RECEIVED_FILES;
 		if (usage.files >= maxFiles)
 			return `received/ holds ${usage.files} files; the most is ${maxFiles}: remove some first`;
@@ -568,14 +897,14 @@ export async function saveAttachment(client, config, folders, uid, a, call) {
 			return `this call saved ${call.saved} bytes already; one call saves at most ${call.max} bytes: save it in another call (with index)`;
 		return null;
 	};
-	let refusal;
+	let refusal: string | null;
 	try {
 		// received/ is listed once per call (call.usage), then counted forward with this call's own saves.
 		call.usage ??= receivedUsage(folders);
 		refusal = quota(leastSize(a), call.usage);
 	} catch (err) {
 		if (err instanceof FolderChanged) throw err;
-		return { ...entry, failed: err.message };
+		return { ...entry, failed: String(getField(err, "message")) };
 	}
 	if (refusal) return { ...entry, refused: refusal };
 	if (clearlyOver(a, max)) {
@@ -583,21 +912,23 @@ export async function saveAttachment(client, config, folders, uid, a, call) {
 		return { ...entry, refused: `it is ${size} bytes; ${limit}` };
 	}
 	if (!PART_NUMBER.test(a.part)) return { ...entry, failed: `its part number (${a.part}) can't be fetched` };
-	let data;
+	let data: FetchedAttachment | null;
 	try {
 		data = await fetchAttachment(client, uid, a, max);
 	} catch (err) {
 		if (err instanceof EncodingMismatch) {
 			// Its bytes can't be decoded here, but a base64 part's structure size measures it: over the limit is a refusal.
-			if (decodingOf(a.encoding) === "base64" && decodedSize(a) > max)
-				return { ...entry, refused: `it is about ${decodedSize(a)} bytes; ${limit}` };
+			// decodedSize is undefined when the structure gave no size: then nothing measures it, so it is not refused.
+			const decoded = decodingOf(a.encoding) === "base64" ? decodedSize(a) : undefined;
+			if (decoded !== undefined && decoded > max)
+				return { ...entry, refused: `it is about ${decoded} bytes; ${limit}` };
 			return { ...entry, failed: `not saved: ${err.message}` };
 		}
-		return { ...entry, failed: `could not be downloaded (${err.message})` };
+		return { ...entry, failed: `could not be downloaded (${getField(err, "message")})` };
 	}
 	if (!data) return { ...entry, failed: "the server returned no content for it" };
 	if (data.length > max) return { ...entry, refused: `it is over ${max} bytes; ${limit}` };
-	let saved;
+	let saved: string | null;
 	try {
 		// Checked again with the real size, just before the write.
 		refusal = quota(data.length, call.usage);
@@ -606,7 +937,7 @@ export async function saveAttachment(client, config, folders, uid, a, call) {
 		if (!saved) return { ...entry, failed: `${MAX_NAME_TRIES} files with this name already exist in received/` };
 	} catch (err) {
 		if (err instanceof FolderChanged) throw err;
-		return { ...entry, failed: err.message };
+		return { ...entry, failed: String(getField(err, "message")) };
 	}
 	call.saved += data.length;
 	call.usage.files++;
@@ -647,7 +978,7 @@ export const MIME_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]
 const ATTACHABLE_TYPE = /^(application|audio|font|image|model|text|video)\//;
 
 /** A name as an error shows it: JSON-quoted (so a control character is visible), cut at 80 characters. */
-const showName = (name) => {
+const showName = (name: string): string => {
 	const chars = [...name];
 	return JSON.stringify(chars.length > 80 ? `${chars.slice(0, 80).join("")}...` : name);
 };
@@ -657,8 +988,11 @@ const showName = (name) => {
  * characters without /, \, :, NUL, control characters or lone surrogates, and without <>"|?* (not file name characters
  * on Windows); not "." or "..", no leading dot, no trailing dot or space (Windows drops those, so the name would open
  * another file), not a Windows device name (CON, NUL, COM1, ... with any extension, also after NFKC).
+ *
+ * @param name A name from the attachments argument (untrusted, any type) or from outbox/ itself.
+ * @return The problem, as a clause for the error; null when it is a plain file name (and so a string).
  */
-function outboxNameProblem(name) {
+function outboxNameProblem(name: unknown): string | null {
 	if (typeof name !== "string" || name === "") return "it must be a non-empty file name";
 	// A code point is one or two UTF-16 units, so only a string between the cap and twice it needs counting.
 	if (name.length > 2 * MAX_OUTBOX_NAME || [...name].length > MAX_OUTBOX_NAME)
@@ -677,22 +1011,31 @@ function outboxNameProblem(name) {
 /**
  * The attachments argument: undefined when not given (absent or null); otherwise a list of 0 to 10 distinct names,
  * each a plain file name (outboxNameProblem). An error without ATTACHMENT_DIR, so no file is ever looked for.
+ *
+ * @param config The account's config: its ATTACHMENT_DIR.
+ * @param args The call's arguments (untrusted).
+ * @return The names, in the order given; undefined when `attachments` is absent or null. Throws InputError, before
+ *   any file is looked for, without ATTACHMENT_DIR, for a value that isn't a list, more than MAX_ATTACHMENTS names,
+ *   a name that isn't a plain file name (naming its index and the problem) or a name given twice.
  */
-function parseAttachments(config, args) {
+function parseAttachments(config: FolderConfig, args: ToolArgs): string[] | undefined {
 	const value = optionalString(args, "attachments");
 	if (value === undefined) return undefined;
 	if (!config.attachmentDir) throw new InputError(ATTACHMENTS_DISABLED);
 	if (!Array.isArray(value))
 		throw new InputError("attachments must be a list of file names in outbox/ (from list_attachments)");
-	if (value.length > MAX_ATTACHMENTS) {
+	// Array.isArray types the list any[]: each entry is read as unknown until outboxNameProblem has passed it.
+	const list: unknown[] = value;
+	if (list.length > MAX_ATTACHMENTS) {
 		throw new InputError(
-			`attachments takes at most ${MAX_ATTACHMENTS} files (got ${value.length}); nothing was saved or sent`,
+			`attachments takes at most ${MAX_ATTACHMENTS} files (got ${list.length}); nothing was saved or sent`,
 		);
 	}
-	const seen = new Set();
-	for (const [i, name] of value.entries()) {
+	const seen = new Set<string>();
+	for (const [i, name] of list.entries()) {
 		const problem = outboxNameProblem(name);
-		if (problem) {
+		// Defensive: outboxNameProblem gives a problem for anything but a string, so the typeof adds no case; it types name.
+		if (problem !== null || typeof name !== "string") {
 			const shown =
 				typeof name === "string"
 					? showName(name)
@@ -704,7 +1047,8 @@ function parseAttachments(config, args) {
 		if (seen.has(name)) throw new InputError(`attachments names ${showName(name)} twice; nothing was saved or sent`);
 		seen.add(name);
 	}
-	return value;
+	// Every name, in the order given: a Set keeps the order names were added, and a name given twice was refused.
+	return [...seen];
 }
 
 /**
@@ -712,8 +1056,13 @@ function parseAttachments(config, args) {
  * with one byte of room to see the file grow; null when the handle didn't give exactly `size` bytes: a file whose size
  * changes (it grew or was cut after the check) is never attached half-written. A rewrite that keeps the same length
  * during the read is not detected.
+ *
+ * @param fd The handle that was checked.
+ * @param size Its fstat size in bytes.
+ * @return The bytes, or null when the handle gave fewer or more than `size`. Bounded: each pass reads at least one
+ *   byte into the size + 1 byte buffer, or ends the loop.
  */
-function readHandle(fd, size) {
+function readHandle(fd: number, size: number): Buffer | null {
 	const buf = Buffer.allocUnsafe(size + 1);
 	let length = 0;
 	while (length < buf.length) {
@@ -730,9 +1079,14 @@ function readHandle(fd, size) {
  * file id of the file read at startup, or of the file at that path now. Startup refuses the path inside any
  * ATTACHMENT_DIR; this catches the file moved or renamed into outbox/ later (a hard link is refused anyway). A copy is
  * another file, and only the user can put one there.
+ *
+ * @param config The account's config: the accounts file's path and its id as read at startup (several accounts from
+ *   a file only).
+ * @param fst The handle's fstat, with bigint ids.
+ * @return True when the device and file id match either; false otherwise, and when the path can't be read now.
  */
-function isAccountsFile(config, fst) {
-	const same = (id) => id?.ino !== undefined && id.dev === fst.dev && id.ino === fst.ino;
+function isAccountsFile(config: Pick<AccountConfig, "accountsFile" | "accountsFileId">, fst: BigIntStats): boolean {
+	const same = (id: FileId | undefined): boolean => id?.ino !== undefined && id.dev === fst.dev && id.ino === fst.ino;
 	if (same(config.accountsFileId)) return true;
 	if (!config.accountsFile) return false;
 	try {
@@ -755,33 +1109,50 @@ function isAccountsFile(config, fst) {
  * junction before the lstat and back before the realpath can't attach a file from elsewhere. `config.outboxHook`, a
  * test hook, runs after the folder check ('start'), after the lstat ('checked'), before the realpath ('resolving') and
  * before the read ('opened'). Every error names outbox/<name>.
+ *
+ * @param config The account's config: the outbox test hook and the accounts file (never attached).
+ * @param folders The folders found at startup.
+ * @param name The name asked for (parseAttachments has checked it is a plain file name).
+ * @param max The most bytes this file may have.
+ * @param why The clause an error gives for a file over `max` (which limit it is).
+ * @param ids The files already read in this call (device:file id -> the name that read it); this file is added.
+ * @return The file. Throws FolderChanged as checkFolder does, and InputError naming outbox/<name> ("...; nothing was
+ *   saved or sent") for each refusal above, or naming both names when one file is named twice.
  */
-function readOutboxFile(config, folders, name, max, why, ids) {
+function readOutboxFile(
+	config: OutboxFileConfig,
+	folders: AttachmentFolders,
+	name: string,
+	max: number,
+	why: string,
+	ids: Map<string, string>,
+): OutboxFile {
 	checkFolder(folders, "outbox");
 	config.outboxHook?.("start", name);
 	const path = join(folders.outbox, name);
 	if (dirname(path) !== folders.outbox) throw new InputError("unsafe file name"); // unreachable: no separator
 	const label = `outbox/${name}`;
-	const refuse = (reason) => new InputError(`${label} ${reason}; nothing was saved or sent`);
+	const refuse = (reason: string): InputError => new InputError(`${label} ${reason}; nothing was saved or sent`);
 	const linked = "is a symbolic link or junction: only a real file in outbox/ can be attached";
-	let st;
+	let st: BigIntStats;
 	try {
 		st = lstatSync(path, { bigint: true });
 	} catch (err) {
-		if (err.code === "ENOENT" || err.code === "ENOTDIR") throw refuse("does not exist (see list_attachments)");
-		throw refuse(`can't be read (${err.code || err.message})`);
+		if (getField(err, "code") === "ENOENT" || getField(err, "code") === "ENOTDIR")
+			throw refuse("does not exist (see list_attachments)");
+		throw refuse(`can't be read (${getField(err, "code") || getField(err, "message")})`);
 	}
 	if (st.isSymbolicLink()) throw refuse(linked);
 	if (st.isDirectory()) throw refuse("is a folder: only a file directly in outbox/ can be attached");
 	if (!st.isFile()) throw refuse("is not a regular file");
 	config.outboxHook?.("checked", name);
-	let fd;
+	let fd: number;
 	try {
 		fd = openSync(path, READ_OUTBOX);
 	} catch (err) {
-		if (err.code === "ELOOP") throw refuse(linked);
-		if (err.code === "ENOENT") throw refuse("does not exist (see list_attachments)");
-		throw refuse(`can't be opened (${err.code || err.message})`);
+		if (getField(err, "code") === "ELOOP") throw refuse(linked);
+		if (getField(err, "code") === "ENOENT") throw refuse("does not exist (see list_attachments)");
+		throw refuse(`can't be opened (${getField(err, "code") || getField(err, "message")})`);
 	}
 	try {
 		const fst = fstatSync(fd, { bigint: true });
@@ -791,13 +1162,13 @@ function readOutboxFile(config, folders, name, max, why, ids) {
 		if (fst.nlink !== 1n) throw refuse(`has ${fst.nlink} hard links: only a file with no other link can be attached`);
 		if (isAccountsFile(config, fst)) throw refuse("is the accounts file (IMAP_ACCOUNTS_FILE), which is never attached");
 		config.outboxHook?.("resolving", name);
-		let real;
-		let again;
+		let real: string;
+		let again: BigIntStats;
 		try {
 			real = realpathSync.native(path);
 			again = lstatSync(real, { bigint: true });
 		} catch (err) {
-			throw refuse(`can't be checked (${err.code || err.message})`);
+			throw refuse(`can't be checked (${getField(err, "code") || getField(err, "message")})`);
 		}
 		if (dirname(real) !== folders.outbox) throw refuse("resolves to a file outside outbox/");
 		if (!again.isFile() || again.dev !== fst.dev || again.ino !== fst.ino)
@@ -808,7 +1179,7 @@ function readOutboxFile(config, folders, name, max, why, ids) {
 		const id = `${fst.dev}:${fst.ino}`;
 		if (ids.has(id)) {
 			throw new InputError(
-				`attachments names one file twice (${showName(ids.get(id))} and ${showName(name)}); nothing was saved or sent`,
+				`attachments names one file twice (${showName(ids.get(id)!)} and ${showName(name)}); nothing was saved or sent`,
 			);
 		}
 		if (fst.size > BigInt(max)) throw refuse(`is ${fst.size} bytes; ${why}`);
@@ -822,8 +1193,14 @@ function readOutboxFile(config, folders, name, max, why, ids) {
 	}
 }
 
-/** An attached file's type, from its name's extension; one a file part can't carry is application/octet-stream. */
-function attachmentType(name) {
+/**
+ * An attached file's type, from its name's extension; one a file part can't carry is application/octet-stream.
+ *
+ * @param name The file's real name.
+ * @return The type (lower case) when it is a bare type/subtype of an attachable top-level type; else
+ *   application/octet-stream.
+ */
+function attachmentType(name: string): string {
 	const type = String(detectMimeType(name) || "").toLowerCase();
 	return MIME_TYPE.test(type) && ATTACHABLE_TYPE.test(type) ? type : "application/octet-stream";
 }
@@ -834,11 +1211,15 @@ function attachmentType(name) {
  * (its own case, never a short 8.3 name; MailComposer encodes it, RFC 2231), the type comes from its extension, base64.
  * Each file is at most MAX_ATTACHMENT_BYTES and all of them together at most MAX_SEND_BYTES, so no more than that is
  * ever held. Two names for one file (say, differing only in case) are an error before the second is read.
+ *
+ * @param config The account's config: ATTACHMENT_DIR, MAX_ATTACHMENT_BYTES and readOutboxFile's settings.
+ * @param names The names (parseAttachments'). Bounded: at most MAX_ATTACHMENTS.
+ * @return One entry per name, in order. Throws as attachmentFolders and readOutboxFile do.
  */
-function readAttachments(config, names) {
+function readAttachments(config: OutboxConfig, names: readonly string[]): AttachedFile[] {
 	const folders = attachmentFolders(config);
-	const files = [];
-	const ids = new Map();
+	const files: OutboxFile[] = [];
+	const ids = new Map<string, string>();
 	let total = 0;
 	for (const name of names) {
 		const left = MAX_SEND_BYTES - total;
@@ -866,8 +1247,15 @@ function readAttachments(config, names) {
 	}));
 }
 
-/** The attachments argument checked and its files read, before anything is saved or sent; undefined when not given. */
-export function outboxAttachments(config, args) {
+/**
+ * The attachments argument checked and its files read, before anything is saved or sent; undefined when not given.
+ *
+ * @param config The account's config: ATTACHMENT_DIR, MAX_ATTACHMENT_BYTES and the outbox settings.
+ * @param args The call's arguments (untrusted): `attachments` is read.
+ * @return The files read (readAttachments), or undefined when `attachments` is absent or null. Throws InputError or
+ *   FolderChanged as parseAttachments and readAttachments do, before anything is saved or sent.
+ */
+export function outboxAttachments(config: OutboxConfig, args: ToolArgs): AttachedFile[] | undefined {
 	const names = parseAttachments(config, args);
 	return names === undefined ? undefined : readAttachments(config, names);
 }
@@ -875,8 +1263,11 @@ export function outboxAttachments(config, args) {
 /**
  * A result's list of the files attached: the name asked for and size in bytes, plus attached_as, the file's real name
  * the message carries, when that differs (a case variant or a short 8.3 name).
+ *
+ * @param files outboxAttachments' files.
+ * @return One entry per file, in order.
  */
-export const attachedList = (files) =>
+export const attachedList = (files: readonly AttachedFile[]): AttachedEntry[] =>
 	files.map((f) => ({
 		name: f.name,
 		...(f.attachment.filename !== f.name ? { attached_as: f.attachment.filename } : {}),
@@ -889,12 +1280,15 @@ export const attachedList = (files) =>
  * application/octet-stream), with its charset, and one that isn't a bare type/subtype becomes application/octet-stream;
  * a Content-ID is kept only as printable characters without <>, so an embedded image stays embedded. MailComposer
  * encodes them.
+ *
+ * @param parsed The stored draft as mailparser parsed it (email content: its names and types are data).
+ * @return One entry per attachment, in order (none when it has none).
  */
-export function keptAttachments(parsed) {
+export function keptAttachments(parsed: Pick<ParsedMail, "attachments">): KeptAttachment[] {
 	return (parsed.attachments || []).map((a) => {
 		const declared = a.headers?.get?.("content-type");
-		const type = String(declared?.value || a.contentType || "").toLowerCase();
-		const charset = declared?.params?.charset;
+		const type = String(getField(declared, "value") || a.contentType || "").toLowerCase();
+		const charset = getField(getField(declared, "params"), "charset");
 		const filename = typeof a.filename === "string" ? a.filename.replace(/[\p{Cc}]/gu, "") : "";
 		const cid = typeof a.cid === "string" && /^[\x21-\x3b\x3d\x3f-\x7e]+$/.test(a.cid) ? a.cid : undefined;
 		return {
