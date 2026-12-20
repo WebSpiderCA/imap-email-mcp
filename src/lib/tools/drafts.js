@@ -23,7 +23,7 @@ import { InputError } from "../errors.ts";
 import { displayAddresses } from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.js";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.js";
-import { extractMessageIds, firstId, replyableId } from "../messageIds.js";
+import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.js";
 import { removeOne } from "../move.js";
 import { listMessages } from "../search.js";

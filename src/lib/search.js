@@ -13,7 +13,7 @@ import { compactList } from "./compact.js";
 import { ownSearchAddresses } from "./compose.js";
 import { formatAddresses, hasFlag, isoDate } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.js";
-import { copyShape, messageIdOf } from "./messageIds.js";
+import { copyShape, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.js";
 
 /**

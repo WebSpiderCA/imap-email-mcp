@@ -11,7 +11,7 @@ import { InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.js";
 import { messageText } from "./message.js";
-import { copyShape, extractMessageIds, firstId, messageIdOf } from "./messageIds.js";
+import { copyShape, extractMessageIds, firstId, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews } from "./messageParts.js";
 import { arrival, LIST_FETCH, SCAN_BATCH, summarize } from "./search.js";
 
