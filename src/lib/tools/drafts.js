@@ -47,7 +47,7 @@ import {
 	uidProp,
 	UNTRUSTED,
 	windowProps,
-} from "./common.js";
+} from "./common.ts";
 
 /**
  * update_draft's old_draft for each state removeOne returns, 'not-opened' when Drafts couldn't be opened read-write

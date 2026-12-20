@@ -43,7 +43,7 @@ import {
 	searchText,
 } from "../validation.ts";
 import { MAX_TRIM_CHARS } from "../trim.ts";
-import { folderProp, limitProp, LISTED, previewsProp, uidProp, UNTRUSTED, windowProps } from "./common.js";
+import { folderProp, limitProp, LISTED, previewsProp, uidProp, UNTRUSTED, windowProps } from "./common.ts";
 
 /** list_emails' description with IMAP_STATE_DIR set (B23). */
 const NEW_ONLY_HINT =

@@ -24,7 +24,7 @@ const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 
 // The listings' limit (list_emails, search_emails, list_drafts): parseLimit's cap and default, which the tool
-// definitions (tools/common.js) state.
+// definitions (tools/common.ts) state.
 
 /** The most messages one listing returns: a larger limit is cut to it. */
 export const MAX_LIMIT = 100;
@@ -110,7 +110,7 @@ export function parseLimit(value: unknown): number {
 }
 
 // max_chars' range (get_email, get_draft), which config.ts checks MAX_BODY_CHARS against and the tool definitions
-// (tools/common.js) state; and the largest offset.
+// (tools/common.ts) state; and the largest offset.
 
 /** The fewest characters max_chars takes. */
 export const MIN_CHARS = 100;
