@@ -1,0 +1,272 @@
+/**
+ * IMAP Email MCP Server: reading one message whole (get_email, get_draft, update_draft): its source parsed and its text
+ * in windows.
+ *
+ * @license MIT
+ */
+
+import type { FetchQueryObject, ImapFlow } from "imapflow";
+import { simpleParser } from "mailparser";
+import type { AddressObject, ParsedMail } from "mailparser";
+
+import { InputError } from "./errors.ts";
+import { isoDate } from "./format.ts";
+import { attachmentList } from "./messageParts.ts";
+import { trimFields, trimText } from "./trim.ts";
+
+/** The client readMessage reads with: imapflow's, of which only mailboxOpen and fetchOne are used. */
+type ReadClient = Pick<ImapFlow, "mailboxOpen" | "fetchOne">;
+
+/** trimFields' result, as get_email's and get_thread's trimmed text give it back (trim.ts). */
+type TrimFields = ReturnType<typeof trimFields>;
+
+/** messageText's fields when the text isn't trimmed: none. */
+type NoTrimFields = { [K in keyof TrimFields]?: never };
+
+/** What messageText reads of a parsed message: mailparser's plain text, and its subject (which tells a forward). */
+type TextSource = Pick<ParsedMail, "text" | "subject">;
+
+/** messageText's options: `trim` (B26, default false) trims the text. */
+type MessageTextOptions = { trim?: boolean | undefined };
+
+/** messageText's result: the text as read (or trimmed), and the trimmed text's fields (none when not trimmed). */
+type MessageText = { text: string; fields: TrimFields | NoTrimFields };
+
+/**
+ * A window of a text (textWindow): the characters from the offset, whether more follow, the whole text's length and
+ * the offset the next window starts at (undefined when nothing follows). Only the Defensive branch, for a value that
+ * isn't a string, leaves out the length and the next offset.
+ */
+type TextWindow = { value: string; truncated: boolean; total?: number; nextOffset?: number | undefined };
+
+/** The two texts readMessage gives in windows: the plain text, always, and the HTML, with `includeHtml`. */
+type WindowKey = "text" | "html";
+
+/**
+ * The fields a window adds after its text (addWindow), under the text's key: the offset it starts at and the whole
+ * text's length (each in characters, UTF-16 code units), whether it was cut and where the next one starts, and whether
+ * the offset was at or past the end.
+ */
+type WindowFields<K extends WindowKey> = {
+	[P in `${K}_offset` | `${K}_total_chars` | `${K}_next_offset`]?: number | undefined;
+} & { [P in `${K}_truncated` | `${K}_past_end`]?: true };
+
+/**
+ * readMessage's options: `maxChars`, the most characters of each window; `includeHtml`, the HTML too (in its own
+ * window); `offset` and `htmlOffset` (default 0), where each window starts; `structure` (default true), the attachment
+ * list; `keepCidLinks` (default false), the HTML's cid: links kept; `trim` (default false), the text trimmed.
+ */
+type ReadOptions = {
+	maxChars: number;
+	includeHtml: boolean;
+	offset?: number | undefined;
+	htmlOffset?: number | undefined;
+	structure?: boolean | undefined;
+	keepCidLinks?: boolean | undefined;
+	trim?: boolean | undefined;
+};
+
+/**
+ * A message's headers as readMessage gives them, first, in this order: its UID and folder, the Message-ID, the
+ * addresses as mailparser writes them as text, the subject, the date (isoDate's), the flags and In-Reply-To. Every
+ * value but the UID, the folder and the flags is the sender's text, undefined when the message has none.
+ */
+type MessageHead = {
+	uid: number;
+	folder: string;
+	message_id: string | undefined;
+	from: string | undefined;
+	reply_to: string | undefined;
+	to: string | undefined;
+	cc: string | undefined;
+	bcc: string | undefined;
+	subject: string | undefined;
+	date: string | undefined;
+	flags: string[];
+	in_reply_to: string | undefined;
+};
+
+/**
+ * What readMessage gives after the headers, in this order: the text's window, the trimmed text's fields, the HTML's
+ * window (or `has_html` when it isn't asked for), the attachment list (with `structure`) and `_raw`, mailparser's whole
+ * result, for update_draft's own use (publicMessage strips it before a result is returned).
+ */
+type MessageBody = { text: string } & WindowFields<"text"> &
+	Partial<TrimFields> & { html?: string } & WindowFields<"html"> & {
+		has_html?: true;
+		attachments?: ReturnType<typeof attachmentList>;
+		_raw: ParsedMail;
+	};
+
+/** A message read whole (readMessage's result). */
+type ReadMessage = MessageHead & MessageBody;
+
+/** A message read whole as a tool returns it: without `_raw` (publicMessage's result). */
+type PublicMessage = Omit<ReadMessage, "_raw">;
+
+/**
+ * Give a window of `text` from `offset`, at most `max` characters.
+ * @param text The text: the message's plain text or HTML.
+ * @param offset Where the window starts, in characters (UTF-16 code units, 0-based).
+ * @param max The most characters the window holds (Infinity for all of them).
+ * @return The window, whether more follows (`truncated`), the whole text's length and the next window's offset
+ *   (undefined when nothing follows). Throws nothing for its typed inputs.
+ */
+function textWindow(text: string, offset: number, max: number): TextWindow {
+	// Defensive: readMessage passes only strings (messageText's text, a truthy HTML).
+	if (typeof text !== "string") return { value: text, truncated: false };
+	const value = text.slice(offset, offset + max);
+	const end = offset + value.length;
+	return { value, truncated: end < text.length, total: text.length, nextOffset: end < text.length ? end : undefined };
+}
+
+/**
+ * Add a text's window to a result, under the text's key: the window itself, then the offset (when not 0), the whole
+ * length (when cut or offset), `_truncated` and `_next_offset` (when cut), and `_past_end` (an offset at or past the
+ * end). Throws nothing.
+ * @param out The result read so far, which gets the fields.
+ * @param key The text's key: `text` or `html`.
+ * @param w The text's window (textWindow).
+ * @param offset Where the window starts, in characters (0-based), as asked.
+ */
+function addWindow(out: Partial<MessageBody>, key: WindowKey, w: TextWindow, offset: number): void {
+	out[key] = w.value;
+	if (offset > 0) out[`${key}_offset`] = offset;
+	if (w.truncated || offset > 0) out[`${key}_total_chars`] = w.total;
+	if (w.truncated) {
+		out[`${key}_truncated`] = true;
+		out[`${key}_next_offset`] = w.nextOffset;
+	}
+	// An offset at or past the end returns nothing: say so, so it doesn't read as an empty email. (The length test is
+	// for tsc: only the Defensive window has none, and `offset >= undefined` was always false.)
+	if (offset > 0 && w.total !== undefined && offset >= w.total) out[`${key}_past_end`] = true;
+}
+
+/**
+ * Give an address header as text, as mailparser writes it. mailparser gives an array, one object per header, for a
+ * message with more than one To, Cc or Bcc header; an array has no `text`, so such a message's field is undefined, as
+ * it was in the JavaScript (B37's finding, left as it is).
+ * @param value The header as mailparser parsed it: none, one header's addresses, or an array of them.
+ * @return The addresses as text; undefined for none and for an array. Throws nothing.
+ */
+const addressText = (value: AddressObject | AddressObject[] | undefined): string | undefined =>
+	Array.isArray(value) ? undefined : value?.text;
+
+/** The largest message get_email, get_draft and update_draft read: its whole source is held and parsed in memory. */
+export const MAX_READ_BYTES = 50 * 1024 * 1024;
+
+/** MAX_READ_BYTES as the descriptions and errors write it. */
+export const MAX_READ_MIB = `${MAX_READ_BYTES / (1024 * 1024)} MiB`;
+
+/**
+ * Give a parsed message's plain text as get_email reads it (mailparser's text, '' for none), and with `trim` (B26)
+ * trimmed (trimText; the subject tells a forward) with its trimFields. The HTML is never trimmed. The text is the
+ * sender's, untrusted: it is only cut, never acted on.
+ * @param parsed The message as mailparser parsed it: its text and subject are read.
+ * @param options `trim` (default false): trim the text.
+ * @return The text (trimmed with `trim`) and, with `trim`, trimFields' fields for it (`{}` without). Throws TypeError
+ *   when `parsed` is null or undefined or `options` is null.
+ */
+export function messageText(parsed: TextSource, { trim = false }: MessageTextOptions = {}): MessageText {
+	const text = parsed.text || "";
+	if (!trim) return { text, fields: {} };
+	const result = trimText(text, { subject: parsed.subject });
+	return { text: result.text, fields: trimFields(result, text.length) };
+}
+
+/**
+ * Read one message whole. With `trim` (get_email's, B26) the text is trimmed and `offset` and the text window count in
+ * the trimmed text; get_draft and update_draft never pass it. The folder is opened read-only and the source fetched
+ * with BODY.PEEK, so nothing is marked read; at most MAX_READ_BYTES + 1 bytes of it are fetched, so a larger message is
+ * refused without being held whole. The message is the sender's, untrusted: it is parsed as data and given back in
+ * windows, never acted on.
+ * @param client The IMAP client, connected.
+ * @param folder The folder the message is in.
+ * @param uid The message's UID: one UID, as parseUid validated it.
+ * @param options The windows' size and offsets, and what is read (ReadOptions).
+ * @return A promise that resolves to the message (its headers, the text's window, the HTML's or `has_html`, the
+ *   attachments with `structure`, and `_raw`, for publicMessage to strip), or to null when the server gives no such
+ *   message or no source for it. It rejects with InputError when the message is over MAX_READ_BYTES (by the server's
+ *   size or by the bytes fetched); with imapflow's error when the folder can't be opened (it doesn't exist, the
+ *   connection is lost) or the FETCH fails; with mailparser's error for a source it can't parse; and with TypeError
+ *   when `options` is null or undefined (a number, string or boolean is destructured, not refused).
+ */
+export async function readMessage(
+	client: ReadClient,
+	folder: string,
+	uid: number,
+	{
+		maxChars,
+		includeHtml,
+		offset = 0,
+		htmlOffset = 0,
+		structure = true,
+		keepCidLinks = false,
+		trim = false,
+	}: ReadOptions,
+): Promise<ReadMessage | null> {
+	await client.mailboxOpen(folder, { readOnly: true });
+	// The body structure is for the attachment list; a caller that doesn't show it (update_draft) passes structure: false.
+	// At most MAX_READ_BYTES + 1 bytes of the source are fetched, in the same FETCH as its size, so a huge message is
+	// refused without being held whole.
+	const query: FetchQueryObject = {
+		uid: true,
+		size: true,
+		source: { maxLength: MAX_READ_BYTES + 1 },
+		flags: true,
+		...(structure ? { bodyStructure: true } : {}),
+	};
+	const msg = await client.fetchOne(String(uid), query, { uid: true });
+	if (!msg || !msg.source) return null;
+	// imapflow leaves the size out when the server gives none: undefined is never over the limit.
+	if ((msg.size !== undefined && msg.size > MAX_READ_BYTES) || msg.source.length > MAX_READ_BYTES) {
+		// Without the server's size (RFC822.SIZE) only the bytes fetched are known: more than the limit.
+		const size =
+			typeof msg.size === "number" && msg.size > MAX_READ_BYTES ? `${msg.size} bytes` : `over ${MAX_READ_BYTES} bytes`;
+		throw new InputError(
+			`UID ${uid} in "${folder}" is ${size}; the most read whole is ${MAX_READ_BYTES} bytes (${MAX_READ_MIB}). ` +
+				"Its attachments can still be saved one at a time with download_attachment.",
+		);
+	}
+	// update_draft keeps the HTML's cid: links (keepCidLinks), so a kept embedded image stays embedded, not a data: URL.
+	const parsed = await simpleParser(msg.source, { keepCidLinks });
+	const out: MessageHead & Partial<MessageBody> = {
+		uid: msg.uid,
+		folder,
+		message_id: parsed.messageId,
+		from: parsed.from?.text,
+		reply_to: parsed.replyTo?.text,
+		to: addressText(parsed.to),
+		cc: addressText(parsed.cc),
+		bcc: addressText(parsed.bcc),
+		subject: parsed.subject,
+		date: isoDate(parsed.date),
+		flags: msg.flags ? [...msg.flags] : [],
+		in_reply_to: parsed.inReplyTo,
+	};
+	const { text, fields } = messageText(parsed, { trim });
+	addWindow(out, "text", textWindow(text, offset, maxChars), offset);
+	Object.assign(out, fields);
+	if (includeHtml && parsed.html) {
+		addWindow(out, "html", textWindow(parsed.html, htmlOffset, maxChars), htmlOffset);
+	} else if (parsed.html) {
+		out.has_html = true;
+	}
+	// The attachment rule (messageParts), so listing's has_attachments and this list agree; embedded images are marked.
+	// With structure: false (update_draft) no list is built: no structure was asked for, which is not the server
+	// giving none (attachmentList's fallback).
+	if (structure) out.attachments = attachmentList(msg.bodyStructure, parsed.attachments);
+	out._raw = parsed; // internal use only; stripped before returning to the client
+	// addWindow set `text`, and `_raw` is set just above; tsc doesn't follow either through the mutations.
+	return out as ReadMessage;
+}
+
+/**
+ * Give a message read whole as a tool returns it: without `_raw`, mailparser's result, which is for internal use only.
+ * @param m The message, as readMessage gave it.
+ * @return Every field but `_raw`, in the same order. Throws TypeError when `m` is null or undefined.
+ */
+export function publicMessage(m: ReadMessage): PublicMessage {
+	const { _raw, ...rest } = m;
+	return rest;
+}
