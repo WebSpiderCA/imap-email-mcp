@@ -4,7 +4,7 @@
  * @license MIT
  */
 
-import { markChecked, readState, serverId } from "../checkState.js";
+import { markChecked, readState, serverId } from "../checkState.ts";
 import { accountName } from "../config.js";
 import { InputError } from "../errors.ts";
 import { withImap } from "../imapClient.js";

@@ -212,7 +212,7 @@ type MarkExecFile = (
  * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`). The single account's
  * config is the whole config and has none of the fields marked "several accounts". Made by config.js (loadOne, then
  * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.ts, signatureFile.ts,
- * checkState.js, server.js, index.js).
+ * checkState.ts, server.js, index.js).
  */
 export type AccountConfig = TestSettings & {
 	/** The settings that were not valid, each a line for validateConfig to report. */
