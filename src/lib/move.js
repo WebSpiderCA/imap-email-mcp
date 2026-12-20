@@ -6,7 +6,7 @@
  */
 
 import { InputError } from "./errors.js";
-import { hasFlag } from "./format.js";
+import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.js";
 
 /**

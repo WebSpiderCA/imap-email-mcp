@@ -11,7 +11,7 @@ import addressparser from "nodemailer/lib/addressparser";
 import { fetchAttachment, leastSize, MAX_SAVES, MIME_TYPE, riskyName, safeFileName } from "./attachments.js";
 import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from "./constants.ts";
 import { EncodingMismatch, InputError } from "./errors.js";
-import { codePointCut, dateValue, formatAddresses } from "./format.js";
+import { codePointCut, dateValue, formatAddresses } from "./format.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.js";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.js";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.js";

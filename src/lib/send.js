@@ -7,7 +7,7 @@
 
 import addressparser from "nodemailer/lib/addressparser";
 import { InputError } from "./errors.js";
-import { dateValue } from "./format.js";
+import { dateValue } from "./format.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.js";
 import { extractMessageIds, messageIdOf } from "./messageIds.js";
 import { fetchByUid } from "./messageParts.js";

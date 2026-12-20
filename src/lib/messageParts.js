@@ -7,7 +7,7 @@
 
 // imapflow's UID-set packing and its merge of one message's FETCH rows (package export ./lib/*.js), for fetchByUid
 import { mergeFetchRows, packMessageRange } from "imapflow/lib/tools.js";
-import { codePointCut } from "./format.js";
+import { codePointCut } from "./format.ts";
 
 /**
  * A UID FETCH of `uids` (with `query`; the UIDs sent as a packed set) in the open folder: a row for each UID asked for
