@@ -4,7 +4,10 @@
  * @license MIT
  */
 
+import type { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
+
+import type { AccountConfig, OriginalState, ToolArgs, ToolConfig, ToolDefinition } from "../../types/index.ts";
 import { attachedList, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
@@ -47,12 +50,84 @@ import {
 	uidProp,
 } from "./common.ts";
 
-/** send_draft's draft when the sent draft is still in Drafts, unflagged: never retry, it would go out again. */
-const draftNotRemoved = (why) =>
+/** What sendTools reads of the tool list's config: ATTACHMENT_DIR (whether send_email has an attachments parameter at all) and MAX_ATTACHMENT_BYTES (the cap its text names). */
+type SendToolsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes">;
+
+/**
+ * The message send_email builds, sends and files a copy of: draftFromArgs' (a reply's or a forward's own, read through
+ * the client), which is also what mailFromArgs gives a new message. `replyTarget` (the original to flag \\Answered
+ * once sent), `replyToDiffers` and `forwardedAttachments` are set as properties that are not enumerable, so they never
+ * reach nodemailer.
+ */
+type SentMail = Awaited<ReturnType<typeof draftFromArgs>>;
+
+/**
+ * A caught value as this module reads its fields (`message`, `outcomeUnknown`): what a tool's handler caught is unknown,
+ * so the cast names only the shape the code reads. Reading `.message` (not `?.message`) is what keeps the old code's
+ * result for every value: a value with no `message` gives the text "undefined", and a null or undefined one throws the
+ * TypeError the property access itself gave, which no optional chain does.
+ */
+type ErrorFields = Record<string, unknown>;
+
+/** What a send's result says became of the Sent copy: no copy asked for (sentCopySkipped's reason, null when one is), the Sent folder appendSent filed it in, or why filing it failed. */
+type SentCopyResult = ReturnType<typeof sentCopySkipped> | Awaited<ReturnType<typeof appendSent>> | `failed: ${string}`;
+
+/** What send_email says it did on the original a reply it sent answers: markAnswered's status, set or why not. */
+type EmailAnswered = Awaited<ReturnType<typeof markAnswered>>;
+
+/** What send_draft says it did on the original a draft it sent answers: markAnsweredById's status. Absent (undefined) when the draft is not a reply. */
+type DraftAnswered = NonNullable<Awaited<ReturnType<typeof markAnsweredById>>>;
+
+/**
+ * send_email's result: the send (the Message-ID and the recipients the SMTP server accepted and rejected), what became
+ * of the Sent copy and of a reply's \\Answered (never an error), and only what applies: a reply's reply_to_latest
+ * (replyResult), a forward's forwarded_attachments (forwardedResult), reply_to_differs, and the files attached from
+ * outbox/.
+ */
+type SendEmailResult = {
+	sent: true;
+	message_id: string;
+	accepted: string[];
+	rejected: string[];
+	sent_copy: SentCopyResult;
+	answered?: EmailAnswered;
+} & ReturnType<typeof replyResult> &
+	ReturnType<typeof forwardedResult> & {
+		reply_to_differs?: NonNullable<SentMail["replyToDiffers"]>;
+		attachments?: ReturnType<typeof attachedList>;
+	};
+
+/**
+ * send_draft's result: the send, what became of its Sent copy and of the draft in Drafts (never an error), what became
+ * of the original a reply draft answers, and partial: true only when the draft may still be in Drafts.
+ */
+type SendDraftResult = {
+	sent: true;
+	partial?: true;
+	message_id: string | null;
+	accepted: string[];
+	rejected: string[];
+	sent_copy: SentCopyResult;
+	draft: string;
+	answered?: DraftAnswered;
+};
+
+/**
+ * send_draft's draft when the sent draft is still in Drafts, unflagged: never retry, it would go out again.
+ *
+ * @param why What left the draft in Drafts, as the sentence names it. A caught value's `message` is passed as it is,
+ *   so one with no `message` reads as the text "undefined" here.
+ * @return The sentence: not removed, with `why`, and the advice not to retry.
+ */
+const draftNotRemoved = (why: unknown): string =>
 	`not removed: ${why} (do not retry: it was sent; delete the draft in your mail client)`;
 
-/** send_draft's draft for each state removeOne returns. */
-const SENT_DRAFT_MESSAGES = {
+/**
+ * send_draft's draft for each state removeOne returns (its keys are move.ts's OriginalState, so a state removeOne can
+ * return with no sentence here is a compile error). The tool description quotes the "flagged-deleted" entry through
+ * quotedKey, so that entry must keep its text.
+ */
+const SENT_DRAFT_MESSAGES: Record<OriginalState, string> = {
 	removed: "removed",
 	"flagged-deleted": "flagged \\Deleted, not removed (your mail client will purge it)",
 	"not-flagged": draftNotRemoved("the server refused to flag it as deleted"),
@@ -68,14 +143,14 @@ const SENT_DRAFT_MESSAGES = {
  * new text, never a stored draft, and another process (a second server on the same account) isn't seen; the \Deleted
  * check covers a draft it sent.
  */
-const draftsInFlight = new Set();
+const draftsInFlight = new Set<string>();
 
 /**
  * The drafts (same key as draftsInFlight) whose send ended with D13's "unknown whether it was sent" in this process:
  * send_draft refuses them from then on, so a retry can't send one twice (2.1.1, CS5). It lasts until the server
  * restarts; the draft stays in Drafts for the user to check and send from a mail client.
  */
-const draftsOutcomeUnknown = new Set();
+const draftsOutcomeUnknown = new Set<string>();
 
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =
@@ -90,7 +165,16 @@ export const SEND_DISABLED = {
 		"Sending is disabled on this server (set ALLOW_SEND=true to enable it). Send the draft from your mail client instead.",
 };
 
-export function sendTools(config) {
+/**
+ * The send group's tool definitions, in this order: send_email, send_draft. server.js adds them to the tool list only
+ * when ALLOW_SEND is true, and IMAP_TOOLS may still leave them out. send_email's attachments parameter exists only
+ * with ATTACHMENT_DIR (attachmentsProp); send_draft's description quotes SENT_DRAFT_MESSAGES' "flagged-deleted" entry
+ * through quotedKey and names MAX_SEND_MIB, so both must keep their text for the description to stay true.
+ *
+ * @param config The tool list's config: ATTACHMENT_DIR and MAX_ATTACHMENT_BYTES.
+ * @return A new list each call, of the two definitions.
+ */
+export function sendTools(config: SendToolsConfig): ToolDefinition[] {
 	return [
 		{
 			name: "send_email",
@@ -138,17 +222,60 @@ export function sendTools(config) {
 	];
 }
 
+/**
+ * The send group's handlers, by tool name (server.js calls one with the chosen account's config and the call's
+ * arguments). Both read only ALLOW_SEND and SMTP_HOST before any argument is read. Every UID reaches parseUid, so no
+ * range or `*` reaches a FETCH, SEARCH, STORE or APPEND; the only messages flagged or removed are the one draft and a
+ * reply's one original, and no other message is ever expunged. A draft's bytes are sent as stored (only its Date is
+ * re-stamped and its Bcc left out), and what is read out of an email or a draft is its recipients, its Message-ID and
+ * its In-Reply-To: untrusted text is never a path or a folder, and a reply's recipients are the original's Reply-To or
+ * From as parsed address objects, never its display text. No password reaches a result. Nothing is sent before every
+ * argument that decides the send has been checked: send_email checks the forward's switches and reads the files from
+ * outbox/ before connecting, but the message's own fields (mailFromArgs) only after a reply's or a forward's original
+ * has been read; send_draft refuses `attachments` and checks `uid` before it connects.
+ */
 export const sendHandlers = {
-	async send_email(config, args) {
+	/**
+	 * send_email: send a new message, a reply (reply_to_uid) or a forward (forward_uid) over SMTP now, and file it in
+	 * Sent unless SMTP_SAVE_SENT or the provider says not to. ALLOW_SEND and SMTP_HOST are read first, before any
+	 * argument; a forward's switches and its UID or folder (forwardOptions) and the files named from outbox/
+	 * (outboxAttachments) are read before connecting. After connecting, only for a reply or a forward, the original is
+	 * read (draftFromArgs, which refuses a reply whose UID or folder is not valid, B25's newer-message check and a
+	 * forward over MAX_READ_BYTES); only then are the message's own fields read (mailFromArgs), so a message that is
+	 * not addressed or named is refused after the original has been read. A message carrying files or a forward's
+	 * attachments is refused over MAX_SEND_BYTES (checkMessageSize) before anything is sent. Once sendMessage resolves
+	 * nothing below throws: the Sent copy and a reply's \\Answered are reported beside sent: true, since an error there
+	 * would invite a retry and send the mail again.
+	 *
+	 * @param config The account's config: ALLOW_SEND, its SMTP and IMAP settings, EMAIL_FROM, the signature's,
+	 *   SMTP_SAVE_SENT and the Sent folder's override.
+	 * @param args The call's arguments (untrusted): the message's own fields, the reply's or forward's switches
+	 *   (forwardOptions, replyOptions and draftFromArgs) and attachments (outboxAttachments). Only what the send reads
+	 *   is looked at: `signature`, `quote_original` and `reply_to_latest` are read as switches, and a name, an address
+	 *   or a body that is not text is refused as mailFromArgs reads it.
+	 * @return A promise of SendEmailResult: the Message-ID and the recipients the SMTP server accepted and rejected,
+	 *   sent_copy (why no copy is asked for, the Sent folder it was filed in, or why filing it failed), answered for a
+	 *   reply (markAnswered's status on its original), reply_to_latest for a reply, forwarded_attachments for a forward
+	 *   that carried them, reply_to_differs when a reply went to a Reply-To that is not the original's From, and the
+	 *   files attached from outbox/. Rejects, before any argument is read, with InputError as ALLOW_SEND is off or
+	 *   SMTP_HOST is unset; then, before connecting, as forwardOptions refuses a forward's switches, UID or folder, or
+	 *   a `to` that is missing or not text, and as outboxAttachments refuses a file that is not there or cannot be read;
+	 *   then, after connecting, as draftFromArgs refuses a reply's UID or folder, reads an original that is over
+	 *   MAX_READ_BYTES or whose attachments cannot be read, or finds a newer message from someone else (B25), and as
+	 *   mailFromArgs refuses the message's own fields; then as buildRaw fails, checkMessageSize refuses an oversized
+	 *   message, or the connection or the send fails. Once the send is over, a failed copy or flag is in the result and
+	 *   not a rejection.
+	 */
+	async send_email(config: AccountConfig, args: ToolArgs): Promise<SendEmailResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_email);
 		if (!config.smtp.host) throw new InputError("SMTP_HOST is not configured");
 		const forward = forwardOptions(args);
 		// Read once, only now that sending is allowed: the message sent and its Sent copy are built from these bytes.
 		const files = outboxAttachments(config, args);
 
-		let mail;
+		let mail: SentMail;
 		if (forward || replyGiven(args)) {
-			mail = await withImap(config, (client) => draftFromArgs(client, config, args, forward, files));
+			mail = await withImap(config, (client: ImapFlow) => draftFromArgs(client, config, args, forward, files));
 		} else {
 			mail = mailFromArgs(config, args, undefined, replyOptions(args));
 		}
@@ -161,12 +288,12 @@ export const sendHandlers = {
 		// Sent. Nothing below throws: the Sent copy and a reply's \Answered (B25) are reported next to sent: true. No IMAP
 		// connection yet: the copy is decided on the settings alone, then again on the connection that would write it; the
 		// flag goes on the original over the same connection.
-		let sentCopy = sentCopySkipped(config);
-		let answered;
+		let sentCopy: SentCopyResult = sentCopySkipped(config);
+		let answered: EmailAnswered | undefined;
 		const target = mail.replyTarget;
 		if (!sentCopy || target) {
 			try {
-				await withImap(config, async (client) => {
+				await withImap(config, async (client: ImapFlow): Promise<void> => {
 					if (!sentCopy) {
 						try {
 							sentCopy =
@@ -178,14 +305,17 @@ export const sendHandlers = {
 									mail.date,
 								));
 						} catch (err) {
-							sentCopy = `failed: ${err.message}`;
+							// A thrown value is unknown: the cast only names the field read, and `.message` on a null or
+							// undefined one throws the TypeError the old code's plain access gave.
+							sentCopy = `failed: ${(err as ErrorFields).message}`;
 						}
 					}
 					if (target) answered = await markAnswered(client, target);
 				});
 			} catch (err) {
-				sentCopy ??= `failed: ${err.message}`;
-				if (target) answered ??= `failed: ${err.message}`;
+				// `??=` keeps what the callback had already set before it threw (ErrorFields' `as` is as above).
+				sentCopy ??= `failed: ${(err as ErrorFields).message}`;
+				if (target) answered ??= `failed: ${(err as ErrorFields).message}`;
 			}
 		}
 
@@ -203,7 +333,35 @@ export const sendHandlers = {
 		};
 	},
 
-	async send_draft(config, args) {
+	/**
+	 * send_draft: send a saved draft over SMTP exactly as saved, then remove it from Drafts. ALLOW_SEND, SMTP_HOST,
+	 * `attachments` (refused: the draft's own are sent, no file is read) and `uid` (parseUid) are read before any
+	 * connection, so the call is refused before the mailbox is reached. The draft is claimed in draftsInFlight before
+	 * its first await, so a second send_draft for the same draft is refused before it reads anything, and the claim is
+	 * always released in `finally`. A draft whose earlier send ended "unknown whether it was sent" is refused from then
+	 * on (draftsOutcomeUnknown, D13): it is never removed, so a retry can't send it twice. It must be flagged \\Draft
+	 * (requireDraftFlag) and not \\Deleted, be within MAX_SEND_BYTES (the server's size, then the bytes read), and have
+	 * recipients, each refused before anything is sent. Only the Date changes, to the send time (restamp), and Bcc is
+	 * left out of the message sent but kept in the Sent copy. Nothing below the send throws: a failed Sent copy, a
+	 * failed \\Answered flag or a draft left in Drafts is reported beside sent: true, and partial: true comes from
+	 * those states, never from the wording of the messages, so nothing reads as "try again".
+	 *
+	 * @param config The account's config: ALLOW_SEND, its SMTP and IMAP settings, EMAIL_FROM, SMTP_SAVE_SENT and the
+	 *   Sent folder's override.
+	 * @param args The call's arguments (untrusted): `attachments` is refused if given at all (a draft sends its own),
+	 *   and `uid` is read through parseUid; nothing else in the arguments is looked at.
+	 * @return A promise of SendDraftResult: the send (the Message-ID the draft carries, or null when it names none,
+	 *   and the recipients the SMTP server accepted and rejected), sent_copy, draft (what became of it: SENT_DRAFT_MESSAGES'
+	 *   states, or why it was left), answered for a draft that is a reply (markAnsweredById's status, absent when it
+	 *   is not one), and partial: true when the draft may still be in Drafts. Rejects, before any connection, with
+	 *   InputError as ALLOW_SEND is off, SMTP_HOST is unset, `attachments` is given, `uid` is not a UID or EMAIL_FROM
+	 *   has no address (envelopeSender), or the same draft is already being sent or was sent with an unknown outcome;
+	 *   then as the connection fails, requireSpecialFolder finds no Drafts folder, the draft is not there, is flagged
+	 *   \\Deleted, is not a draft, or is over MAX_SEND_BYTES, as simpleParser cannot read its headers, or as it has no
+	 *   recipients; then, only for the send itself, as sendMessage fails (a failure after the message data was handed
+	 *   over, D13, adds the draft to draftsOutcomeUnknown before it is rethrown). Nothing after the send rejects.
+	 */
+	async send_draft(config: AccountConfig, args: ToolArgs): Promise<SendDraftResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_draft);
 		if (!config.smtp.host) throw new InputError("SMTP_HOST is not configured");
 		if (optionalString(args, "attachments") !== undefined) {
@@ -227,7 +385,7 @@ export const sendHandlers = {
 		}
 		draftsInFlight.add(inFlight);
 		try {
-			return await withImap(config, async (client) => {
+			return await withImap(config, async (client: ImapFlow): Promise<SendDraftResult> => {
 				const folder = await requireSpecialFolder(client, config, "drafts");
 				// Read-only for the fetch: nothing about the draft changes unless the send succeeds.
 				const box = await client.mailboxOpen(folder, { readOnly: true });
@@ -238,18 +396,21 @@ export const sendHandlers = {
 					throw new InputError(`Draft UID ${uid} is flagged \\Deleted (already sent, or deleted); not sending it`);
 				}
 				requireDraftFlag(meta.flags, uid);
-				const tooBig = (bytes) =>
+				const tooBig = (bytes: number): InputError =>
 					new InputError(
 						`Draft UID ${uid} is ${bytes} bytes; send_draft sends at most ${MAX_SEND_BYTES} bytes (${MAX_SEND_MIB})`,
 					);
-				if (meta.size > MAX_SEND_BYTES) throw tooBig(meta.size);
+				// The size may be left out: the same false a plain `undefined > MAX_SEND_BYTES` gave.
+				if (meta.size !== undefined && meta.size > MAX_SEND_BYTES) throw tooBig(meta.size);
 				// One byte more than is sent, so a source longer than the size the server gave is refused without being held whole.
 				const msg = await client.fetchOne(
 					String(uid),
 					{ uid: true, source: { maxLength: MAX_SEND_BYTES + 1 } },
 					{ uid: true },
 				);
-				if (!msg?.source) throw new InputError(`No draft with UID ${uid} in "${folder}"`);
+				// fetchOne gives false for no message, and false has no `source`: `&&` rather than `?.` reads the same
+				// for every value fetchOne can give.
+				if (!(msg && msg.source)) throw new InputError(`No draft with UID ${uid} in "${folder}"`);
 				if (msg.source.length > MAX_SEND_BYTES) throw tooBig(msg.source.length);
 
 				// Recipients from the parsed headers (address objects, never display text); the body isn't needed.
@@ -258,31 +419,32 @@ export const sendHandlers = {
 				if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
 
 				const date = new Date();
-				let info;
+				let info: Awaited<ReturnType<typeof sendMessage>>;
 				try {
 					info = await sendMessage(config, {
 						raw: restamp(msg.source, date, { keepBcc: false }),
 						envelope: { from, to },
 					});
 				} catch (err) {
-					// D13's "unknown whether it was sent": never sent again from this process (2.1.1, CS5).
-					if (err?.outcomeUnknown) draftsOutcomeUnknown.add(inFlight);
+					// D13's "unknown whether it was sent": never sent again from this process (2.1.1, CS5). `outcomeUnknown`
+					// is our own field on smtpClient's own Error; any other thrown value reads undefined, as `err?.` did.
+					if ((err as ErrorFields)?.outcomeUnknown) draftsOutcomeUnknown.add(inFlight);
 					throw err;
 				}
 
 				// Sent. Nothing below throws: a failure is reported next to sent: true, so it never reads as "try again".
 				// partial comes from these states, never from the wording of the messages.
 				let copyFailed = false;
-				let sentCopy = sentCopySkipped(config, client);
+				let sentCopy: SentCopyResult = sentCopySkipped(config, client);
 				if (!sentCopy) {
 					try {
 						sentCopy = await appendSent(client, config, restamp(msg.source, date, { keepBcc: true }), date);
 					} catch (err) {
 						copyFailed = true;
-						sentCopy = `failed: ${err.message}`;
+						sentCopy = `failed: ${(err as ErrorFields).message}`;
 					}
 				}
-				let draft;
+				let draft: string;
 				let draftLeft = true; // still in Drafts, unflagged, unless removeOne says otherwise
 				try {
 					const reopened = await client.mailboxOpen(folder);
@@ -295,7 +457,7 @@ export const sendHandlers = {
 						draft = draftNotRemoved(`the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message`);
 					}
 				} catch (err) {
-					draft = draftNotRemoved(err.message);
+					draft = draftNotRemoved((err as ErrorFields).message);
 				}
 				// A reply (In-Reply-To): \Answered on its original in INBOX (B25). Never an error, and never partial: the draft
 				// is sent either way, and a retry would not set it.

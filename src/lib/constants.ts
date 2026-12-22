@@ -14,7 +14,7 @@ export const VERSION = "2.3.0";
 
 // The size of a message that may be sent, and the share of it that files may take. A message over a limit is refused
 // whole before anything is sent or saved, never cut short: send_draft checks the draft's size before sending
-// (tools/send.js), and a message carrying files from outbox/ or a forward's attachments is checked as it is built
+// (tools/send.ts), and a message carrying files from outbox/ or a forward's attachments is checked as it is built
 // (attachments.ts, compose.ts).
 
 /** The largest message send_draft sends: 25 MiB (26,214,400 bytes), about the limit most providers put on one message. */
