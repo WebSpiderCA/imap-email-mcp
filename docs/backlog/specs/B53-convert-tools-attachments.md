@@ -170,6 +170,28 @@ pass, 3 skipped.
 
 ## Review
 
-(Filled in by the review stage.)
+### B53 review (PR #65), step 1
+
+omp (DeepSeek V4.1 Flash) on 540facb, 2026-12-22 12:56:08 to 13:06:41; 85,937 input, 54,862 output (46,803 reasoning)
+and 3,868,160 cache-read tokens; $0.0359; 44 turns, 74 tool calls (56 bash, 17 read, 1 write), every command within its
+allowlist (three type probes under `.run/tmp/`, compiled with `noEmit`, deleted afterwards; no connection other than the
+test suite's own local servers). No defect; three documentation nits. It found the conversion faithful: only types,
+TSDoc, imports and the two recorded runtime edits differ. Its checks: `tsc --noEmit`, `lint`, `format:check`, `build`,
+`node --check src/lib/server.js`, `npm test` on `src/` and on `dist/index.js` (766: 762 pass, 4 skipped, each) and
+`npm audit --omit=dev` (0), all clean.
+
+The review stage checked too: with types and comments removed, attachments.ts is the base's attachments.js but for the
+two recorded edits. parseWholeNumber returns a safe integer or throws, so `index !== undefined` is `given` for every
+value, and the typed key is the same string. So the order (attachmentFolders, uid, folder, index, checkFolder, withImap),
+the read-only open, the one validated UID, MAX_SAVES, the shared byte total and the FolderChanged handling are the base's.
+
+| Finding | Outcome |
+| --- | --- |
+| 1. AttachmentsListing's TSDoc calls `<folder>_not_attachable` "the names left out"; it is a count (nit) | Fixed: "how many files were left out" |
+| 2. SaveResult's TSDoc says `failed` gives "why it was not attempted"; it is also given for the save FolderChanged stopped at (nit) | Fixed: it names FolderChanged's message and the MAX_SAVES notice |
+| 3. download_attachment's TSDoc gives FolderChanged only for a folder "no longer the folder found at startup", without list_attachments' "or can't be read" (nit) | Fixed: "or can't be read" added |
+
+All three are comment-only changes: the code-only output is byte-identical to 540facb's, so the comparison needs no rerun
+beyond the gate (`npm test`: 766, 762 pass, 4 skipped).
 
 **From B34 (PR #46):** imapflow's and mailparser's own types (now used by `messageParts.ts`) allow `body.encoding`, `body.size` and an attachment's `a.size` to be undefined; where this module reads them, narrow explicitly in a way that keeps today's behaviour for a missing value, and show it in the comparison.

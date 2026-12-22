@@ -45,9 +45,9 @@ type ListedFiles = ReturnType<typeof listFolderFiles>["files"];
 
 /**
  * list_attachments' result. For each folder: its files, at most MAX_LISTED_FILES; `<folder>_total` and
- * `<folder>_truncated` (true) only when it has more; and `<folder>_not_attachable`, the names left out because they can
- * never be attached, only when there are any (listFolderFiles counts them in outbox/ only, so received/ never has it).
- * The outbox keys come first, each folder's in that order.
+ * `<folder>_truncated` (true) only when it has more; and `<folder>_not_attachable`, how many files were left out because
+ * they can never be attached, only when there are any (listFolderFiles counts them in outbox/ only, so received/ never
+ * has it). The outbox keys come first, each folder's in that order.
  */
 type AttachmentsListing = Record<AttachmentSubfolder, ListedFiles> & {
 	[Key in `${AttachmentSubfolder}_total` | `${AttachmentSubfolder}_not_attachable`]?: number;
@@ -59,7 +59,10 @@ type PartAttachment = ReturnType<typeof messageParts>["attachments"][number];
 /** One download_attachment call's running totals, shared by all its saves (saveAttachment's `call`). */
 type SaveCall = Parameters<typeof saveAttachment>[5];
 
-/** download_attachment's result for one attachment: saveAttachment's, or `failed` with why it was not attempted. */
+/**
+ * download_attachment's result for one attachment: saveAttachment's, or `failed` with FolderChanged's message (the save
+ * it stopped at and every later one) or the MAX_SAVES notice (not attempted).
+ */
 type SaveResult = Awaited<ReturnType<typeof saveAttachment>>;
 
 /**
@@ -173,10 +176,11 @@ export const attachmentHandlers = {
 	 *   past MAX_SAVES. Rejects, in this order: with InputError when ATTACHMENT_DIR is unset (or attachmentFolders'
 	 *   Error, as list_attachments); with InputError when uid isn't one positive integer, folder isn't a folder name
 	 *   without line breaks, or index isn't a whole number from 0 to MAX_PART_INDEX; with FolderChanged when
-	 *   ATTACHMENT_DIR or received/ is no longer the folder found at startup; all before connecting. Then as withImap's
-	 *   connect, mailboxOpen and the fetch reject; with InputError when the message isn't there, when the server gave no
-	 *   structure for it, when it has no attachment of that index, or, without index, when it has none to save. An error
-	 *   other than FolderChanged from a save rejects too, and the results so far are lost (the files saved stay).
+	 *   ATTACHMENT_DIR or received/ is no longer the folder found at startup, or can't be read; all before connecting.
+	 *   Then as withImap's connect, mailboxOpen and the fetch reject; with InputError when the message isn't there, when
+	 *   the server gave no structure for it, when it has no attachment of that index, or, without index, when it has none
+	 *   to save. An error other than FolderChanged from a save rejects too, and the results so far are lost (the files
+	 *   saved stay).
 	 */
 	async download_attachment(config: AccountConfig, args: ToolArgs): Promise<SaveResult[]> {
 		const folders = attachmentFolders(config);
