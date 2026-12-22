@@ -194,4 +194,12 @@ the read-only open, the one validated UID, MAX_SAVES, the shared byte total and 
 All three are comment-only changes: the code-only output is byte-identical to 540facb's, so the comparison needs no rerun
 beyond the gate (`npm test`: 766, 762 pass, 4 skipped).
 
+### B53 review (PR #65), fix check 1
+
+omp on b8fe8cc, 2026-12-22 13:08:51 to 13:09:24 (33 s); 8 turns, 12,915 input, 3,322 output (1,203 reasoning) and
+169,472 cache-read tokens; $0.0027; every command within its allowlist (read-only git, format:check and tsc; it wrote
+only its review file, ran no probe and opened no connection). It checked the three TSDoc changes against the handler,
+listFolderFiles' count and checkFolder, and found b8fe8cc changes only comments and the spec. **Verdict: CONFIRMED**:
+all three findings fixed; no new finding, no defect and no failing gate.
+
 **From B34 (PR #46):** imapflow's and mailparser's own types (now used by `messageParts.ts`) allow `body.encoding`, `body.size` and an attachment's `a.size` to be undefined; where this module reads them, narrow explicitly in a way that keeps today's behaviour for a missing value, and show it in the comparison.
