@@ -112,17 +112,10 @@ type RecipientField = string | EmailAddress[] | undefined;
 /** update_draft's recipient headers it can replace: the draft's own, kept as mailparser parsed them. */
 type DraftRecipientHeader = "to" | "cc" | "bcc";
 
-/**
- * The selected folder's UIDVALIDITY as imapflow reports it, or undefined when it reports none. ImapFlow types
- * `client.mailbox` as `MailboxObject | false` (false once no folder is open), so only an object has a uidValidity;
- * the falsy values left in its place by a closed or lost connection (false, null, undefined) give undefined, and so
- * does an open folder whose server reported no UIDVALIDITY, since it has no such property. `mailbox ?` rather than
- * the old `?.` so a null mailbox reads undefined instead of throwing on `null.uidValidity`.
- *
- * @param mailbox The client's current mailbox (imapflow's `client.mailbox`).
- * @return The folder's UIDVALIDITY, or undefined when no folder is open, the connection was lost, or the server gave
- *   none.
- */
+/** The selected folder's UIDVALIDITY, or undefined when none is reported: false (no folder open), null or undefined
+ * left in `client.mailbox` in its place by a closed or lost connection, or an open folder whose server gave none.
+ * `?.` reads undefined for each of these, so it never threw on a null mailbox; it is not used because it does not
+ * type-check on imapflow's `MailboxObject | false`. */
 const uidValidityOf = (mailbox: MailboxObject | false): bigint | undefined =>
 	mailbox ? mailbox.uidValidity : undefined;
 
