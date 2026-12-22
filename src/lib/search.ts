@@ -110,7 +110,7 @@ type HiddenCounts = Partial<Record<HiddenCount, number>>;
 type HidingOptions = { includeIgnored?: boolean | undefined; hideAutomated?: boolean | undefined };
 
 /**
- * has_attachment's state for one call (made by tools/read.js, shared by every folder of the call): `want` is the
+ * has_attachment's state for one call (made by tools/read.ts, shared by every folder of the call): `want` is the
  * answer looked for, `remaining` the structure checks (and, without SORT, dates) the budget has left, `scanned` the
  * messages checked, `capped` whether the budget stopped the scan, `unknown` the messages whose structure the server
  * didn't give.
@@ -160,7 +160,7 @@ type AfterOptions = {
 	format?: ListingFormat | undefined;
 };
 
-/** listMessagesAfter's result, for tools/read.js's listNew (see listMessagesAfter). */
+/** listMessagesAfter's result, for tools/read.ts's listNew (see listMessagesAfter). */
 type AfterListing = {
 	box: MailboxObject;
 	stored: number | null;
