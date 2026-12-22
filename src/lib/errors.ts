@@ -116,7 +116,7 @@ export const certificateAdvice = (prefix: ClientPrefix): string =>
 
 /**
  * FolderChanged: a folder that is no longer the one found at startup (moved, removed, unreadable, or replaced by a
- * link or junction). attachments.ts throws it; attachments.ts and tools/attachments.js check it with `instanceof`.
+ * link or junction). attachments.ts throws it; attachments.ts and tools/attachments.ts check it with `instanceof`.
  * Its `name` is Error's, "Error".
  */
 export class FolderChanged extends Error {}

@@ -5,6 +5,9 @@
  * @license MIT
  */
 
+import type { ImapFlow } from "imapflow";
+
+import type { AccountConfig, ToolArgs, ToolConfig, ToolDefinition } from "../../types/index.ts";
 import {
 	ATTACHMENT_SUBFOLDERS,
 	attachmentFolders,
@@ -24,7 +27,51 @@ import { messageParts, notAttachment } from "../messageParts.ts";
 import { parseFolder, parseUid, parseWholeNumber } from "../validation.ts";
 import { folderProp, uidProp, UNTRUSTED } from "./common.ts";
 
-export function attachmentTools(config) {
+/**
+ * What attachmentTools reads of the config, for download_attachment's description: MAX_ATTACHMENT_BYTES and
+ * MAX_RECEIVED_BYTES, and two fields only one kind of config has (ToolConfig), undefined on the other: `receivedLimit`
+ * (several accounts whose MAX_RECEIVED_BYTES differ) and `downloadCallBytes` (one account's, set only by tests).
+ */
+type AttachmentToolsConfig = Pick<
+	ToolConfig,
+	"maxAttachmentBytes" | "maxReceivedBytes" | "receivedLimit" | "downloadCallBytes"
+>;
+
+/** One of ATTACHMENT_DIR's two folders, from ATTACHMENT_SUBFOLDERS: `outbox` or `received`. */
+type AttachmentSubfolder = (typeof ATTACHMENT_SUBFOLDERS)[number];
+
+/** The files listFolderFiles lists for one folder: name, size in bytes and modified, newest first. */
+type ListedFiles = ReturnType<typeof listFolderFiles>["files"];
+
+/**
+ * list_attachments' result. For each folder: its files, at most MAX_LISTED_FILES; `<folder>_total` and
+ * `<folder>_truncated` (true) only when it has more; and `<folder>_not_attachable`, the names left out because they can
+ * never be attached, only when there are any (listFolderFiles counts them in outbox/ only, so received/ never has it).
+ * The outbox keys come first, each folder's in that order.
+ */
+type AttachmentsListing = Record<AttachmentSubfolder, ListedFiles> & {
+	[Key in `${AttachmentSubfolder}_total` | `${AttachmentSubfolder}_not_attachable`]?: number;
+} & { [Key in `${AttachmentSubfolder}_truncated`]?: true };
+
+/** An entry of messageParts' attachments: a part of the message's structure, its values the sender's text. */
+type PartAttachment = ReturnType<typeof messageParts>["attachments"][number];
+
+/** One download_attachment call's running totals, shared by all its saves (saveAttachment's `call`). */
+type SaveCall = Parameters<typeof saveAttachment>[5];
+
+/** download_attachment's result for one attachment: saveAttachment's, or `failed` with why it was not attempted. */
+type SaveResult = Awaited<ReturnType<typeof saveAttachment>>;
+
+/**
+ * The attachments group's tool definitions, in this order: list_attachments, download_attachment. server.js lists them
+ * only when ATTACHMENT_DIR is set (with several accounts, when any account has it). download_attachment's description
+ * states the limits this config gives.
+ *
+ * @param config The tool list's config: the size limits. `receivedLimit`, when set, is given in place of
+ *   `maxReceivedBytes`, and `downloadCallBytes` in place of MAX_DOWNLOAD_CALL_BYTES.
+ * @return A new list each call, of the two definitions.
+ */
+export function attachmentTools(config: AttachmentToolsConfig): ToolDefinition[] {
 	return [
 		{
 			name: "list_attachments",
@@ -78,27 +125,67 @@ export function attachmentTools(config) {
 	];
 }
 
+/**
+ * The attachments group's handlers, by tool name (server.js calls each with the chosen account's config and the call's
+ * arguments). Neither works without ATTACHMENT_DIR, and no path or file name can be chosen by the caller: files are
+ * listed only from ATTACHMENT_DIR's outbox/ and received/, and saved only in received/, under a name made safe from the
+ * attachment's filename (saveAttachment). Email content is untrusted: a filename is data, never a path.
+ */
 export const attachmentHandlers = {
-	async list_attachments(config) {
+	/**
+	 * list_attachments: the files in outbox/ and received/, newest first. No mail server is contacted.
+	 *
+	 * @param config The account's config: its ATTACHMENT_DIR.
+	 * @return A promise of AttachmentsListing. Rejects with InputError when ATTACHMENT_DIR is unset; at the config's
+	 *   first use of its folders, with attachmentFolders' Error when they can't be prepared (at startup in the server);
+	 *   and with FolderChanged when ATTACHMENT_DIR, outbox/ or received/ is no longer the folder found then, or can't be
+	 *   read (nothing is listed then, not even the other folder).
+	 */
+	async list_attachments(config: AccountConfig): Promise<AttachmentsListing> {
 		const folders = attachmentFolders(config);
-		const out = {};
+		// The loop below sets both folders' lists before the object is returned (or it throws).
+		const out = {} as AttachmentsListing;
 		for (const sub of ATTACHMENT_SUBFOLDERS) {
 			const { total, skipped, files } = listFolderFiles(folders, sub);
 			out[sub] = files;
 			if (total > files.length) Object.assign(out, { [`${sub}_total`]: total, [`${sub}_truncated`]: true });
-			if (skipped) out[`${sub}_not_attachable`] = skipped;
+			if (skipped) {
+				const skippedKey: `${AttachmentSubfolder}_not_attachable` = `${sub}_not_attachable`;
+				out[skippedKey] = skipped;
+			}
 		}
 		return out;
 	},
 
-	async download_attachment(config, args) {
+	/**
+	 * download_attachment: save one attachment (index) or every attachment of a message (not an embedded image, a body
+	 * text part or a signature: notAttachment) into received/. The arguments are validated and received/ is checked
+	 * before a connection is opened; the folder is opened read-only and each part is fetched with BODY.PEEK, so nothing
+	 * is marked read; the UID is one validated UID, never a range or `*`. At most MAX_SAVES attachments are tried per
+	 * call, one at a time, and their saves share one byte total (`call`). When ATTACHMENT_DIR or received/ changes
+	 * part-way (FolderChanged), the remaining ones are not tried, and what was saved before is still reported.
+	 *
+	 * @param config The account's config: ATTACHMENT_DIR, the limits and the IMAP settings.
+	 * @param args The call's arguments (untrusted): uid, folder (default INBOX), index (get_email's, 0-based, embedded
+	 *   images included; undefined or null for every attachment).
+	 * @return A promise of one entry per attachment chosen, in index order: saveAttachment's result; `failed` with
+	 *   FolderChanged's message for the one it stopped at and every later one; `failed` "not attempted: ..." for each
+	 *   past MAX_SAVES. Rejects, in this order: with InputError when ATTACHMENT_DIR is unset (or attachmentFolders'
+	 *   Error, as list_attachments); with InputError when uid isn't one positive integer, folder isn't a folder name
+	 *   without line breaks, or index isn't a whole number from 0 to MAX_PART_INDEX; with FolderChanged when
+	 *   ATTACHMENT_DIR or received/ is no longer the folder found at startup; all before connecting. Then as withImap's
+	 *   connect, mailboxOpen and the fetch reject; with InputError when the message isn't there, when the server gave no
+	 *   structure for it, when it has no attachment of that index, or, without index, when it has none to save. An error
+	 *   other than FolderChanged from a save rejects too, and the results so far are lost (the files saved stay).
+	 */
+	async download_attachment(config: AccountConfig, args: ToolArgs): Promise<SaveResult[]> {
 		const folders = attachmentFolders(config);
 		const uid = parseUid(args.uid);
 		const folder = parseFolder(args.folder, "INBOX");
 		const given = args.index !== undefined && args.index !== null;
 		const index = given ? parseWholeNumber(args.index, "index", 0, MAX_PART_INDEX) : undefined;
 		checkFolder(folders, "received");
-		return withImap(config, async (client) => {
+		return withImap(config, async (client: ImapFlow): Promise<SaveResult[]> => {
 			// Read-only (EXAMINE), and every part is fetched with BODY.PEEK: nothing is marked read.
 			await client.mailboxOpen(folder, { readOnly: true });
 			const msg = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
@@ -110,8 +197,8 @@ export const attachmentHandlers = {
 			}
 			// B6's rule and indexes, so index means what get_email listed.
 			const all = messageParts(msg.bodyStructure).attachments;
-			let chosen;
-			if (given) {
+			let chosen: PartAttachment[];
+			if (index !== undefined) {
 				if (!all[index]) {
 					throw new InputError(
 						`UID ${uid} has no attachment ${index}: ` +
@@ -128,9 +215,9 @@ export const attachmentHandlers = {
 					);
 				}
 			}
-			const call = { saved: 0, max: config.downloadCallBytes ?? MAX_DOWNLOAD_CALL_BYTES };
-			const results = [];
-			let stopped;
+			const call: SaveCall = { saved: 0, max: config.downloadCallBytes ?? MAX_DOWNLOAD_CALL_BYTES };
+			const results: SaveResult[] = [];
+			let stopped: string | undefined;
 			for (const a of chosen) {
 				const entry = { index: a.index, ...(a.filename !== undefined ? { filename: a.filename } : {}) };
 				if (stopped) results.push({ ...entry, failed: stopped });
