@@ -166,3 +166,19 @@ omp on 4e964bc: no defect, four low findings.
 | 3. `uidValidityOf`'s TSDoc lacks `@param` / `@return` | Fixed: both tags added in the other helpers' multi-line form; the comment's own facts kept. |
 | 4. Module-private types are not grouped at the top of the file | Fixed: all 11 types moved into one block after the imports, in the order they are used; the constants and the two helpers were moved below them unchanged. |
 | Found by this step (item 5): `UpdatedDraftMail`'s comment calls `text` and `html` "optional fields", and `create_draft`'s inline comment says `outboxAttachments` runs "before anything else" | Fixed: only `headers` and `attachments` are optional (`text` is always given, `html` is undefined when the draft has none), and the inline comment now says the files are read before connecting, which `forwardOptions` is not. |
+
+### B55 review (PR #68), fix check 1
+
+omp on b770058: confirmed, no defect; the running code is identical to 4e964bc's.
+
+#### Leftover nits (fix check 1)
+
+All in `src/lib/tools/drafts.ts`, comments only:
+
+- `UpdatedDraftMail` (74–80): says only `headers` and `attachments` are set after the message is made, but the signature block
+  also replaces `text` and `html`.
+- `create_draft`'s `@return` (356–358): "leaves nothing saved" is certain only when the server refuses the APPEND; on a lost
+  connection the draft may have been saved.
+- `list_drafts` (298–303): `previews: null` counts as not given; it is not refused.
+- `update_draft`'s `@return` (407–411): leaves out that `body`, `html` and a `signature` that isn't a boolean are also refused before
+  connecting.
