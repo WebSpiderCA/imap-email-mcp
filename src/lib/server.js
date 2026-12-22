@@ -32,7 +32,7 @@ import { ATTACHMENTS_DISABLED } from "./attachments.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { VERSION } from "./constants.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.ts";
-import { draftHandlers, draftTools } from "./tools/drafts.js";
+import { draftHandlers, draftTools } from "./tools/drafts.ts";
 import { organiseHandlers, organiseTools } from "./tools/organise.ts";
 import { accountReads, readHandlers, readTools } from "./tools/read.ts";
 import { SEND_DISABLED, sendHandlers, sendTools } from "./tools/send.js";

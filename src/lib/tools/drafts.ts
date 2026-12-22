@@ -4,6 +4,11 @@
  * @license MIT
  */
 
+import type { ImapFlow, MailboxObject } from "imapflow";
+import type { AddressObject, EmailAddress, ParsedMail } from "mailparser";
+import type { MailComposerAttachment, MailComposerOptions } from "nodemailer/lib/mail-composer";
+
+import type { AccountConfig, OriginalState, ToolArgs, ToolConfig, ToolDefinition } from "../../types/index.ts";
 import { attachedList, keptAttachments, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
@@ -49,12 +54,24 @@ import {
 	windowProps,
 } from "./common.ts";
 
+/** What draftTools reads of the config: MAX_BODY_CHARS (get_draft's max_chars default) and ATTACHMENT_DIR with MAX_ATTACHMENT_BYTES (create_draft's and update_draft's attachments parameter). */
+type DraftToolsConfig = Pick<ToolConfig, "maxBodyChars" | "attachmentDir" | "maxAttachmentBytes">;
+
+/**
+ * Every state update_draft can report as old_draft: removeOne's states (types/index.ts's OriginalState, move.ts's
+ * SOURCE_MESSAGES' keys), plus 'not-opened' when Drafts could not be opened read-write after the new version was
+ * saved, and 'unknown' when removeOne failed part-way. OLD_DRAFT_MESSAGES is a Record of these, so a state added to
+ * removeOne without a sentence here is a compile error.
+ */
+type OldDraftState = OriginalState | "not-opened" | "unknown";
+
 /**
  * update_draft's old_draft for each state removeOne returns, 'not-opened' when Drafts couldn't be opened read-write
- * after the new version was saved, and 'unknown' when removeOne failed part-way (a lost connection, or a throw). Its description quotes the 'flagged-deleted' entry through quotedKey
- * when the tool list is built, so this map must keep that entry.
+ * after the new version was saved, and 'unknown' when removeOne failed part-way (a lost connection, or a throw). Its
+ * description quotes the 'flagged-deleted' entry through quotedKey when the tool list is built, so this map must keep
+ * that entry.
  */
-const OLD_DRAFT_MESSAGES = {
+const OLD_DRAFT_MESSAGES: Record<OldDraftState, string> = {
 	removed: "removed",
 	"flagged-deleted": "flagged \\Deleted, not removed (your mail client will purge it)",
 	"not-flagged":
@@ -65,24 +82,129 @@ const OLD_DRAFT_MESSAGES = {
 		"may still be in Drafts: the new version was saved, but removing the old one failed part-way (the connection was lost, or the server failed) (do not retry: check Drafts and delete the old draft in your mail client)",
 };
 
+/** An address header that is not there: the empty list keptAddresses walks, so it keeps nothing. */
+const NO_ADDRESS_OBJECTS: AddressObject[] = [];
+
 /**
  * A stored draft's addresses (mailparser's address object, or a list of them for a repeated header) as address
  * objects: every header's addresses, a group's members included (2.1.1, CO11), so update_draft keeps every recipient.
  * Undefined when there is none.
+ *
+ * @param value The stored header: mailparser's AddressObject, a list of them, or nothing.
+ * @return The addresses as name/address objects, in header order with a group's members in place of the group, or
+ *   undefined when the header holds none.
  */
-function keptAddresses(value) {
-	const out = [];
-	const walk = (list) => {
+function keptAddresses(value: AddressObject | AddressObject[] | null | undefined): EmailAddress[] | undefined {
+	const out: EmailAddress[] = [];
+	const walk = (list: EmailAddress[] | null | undefined): void => {
 		for (const a of list || []) {
 			if (a.group) walk(a.group);
 			else if (a.address) out.push({ name: a.name || "", address: a.address });
 		}
 	};
-	for (const obj of [].concat(value || [])) walk(obj?.value);
+	for (const obj of NO_ADDRESS_OBJECTS.concat(value || [])) walk(obj?.value);
 	return out.length ? out : undefined;
 }
 
-export function draftTools(config) {
+/** A recipient field update_draft keeps or replaces: the caller's own text, mailparser's parsed addresses, or nothing. */
+type RecipientField = string | EmailAddress[] | undefined;
+
+/** update_draft's recipient headers it can replace: the draft's own, kept as mailparser parsed them. */
+type DraftRecipientHeader = "to" | "cc" | "bcc";
+
+/**
+ * The selected folder's UIDVALIDITY as imapflow reports it, or undefined when it reports none. ImapFlow types
+ * `client.mailbox` as `MailboxObject | false` (false once no folder is open), so only an object has one; `?.` gave
+ * undefined for the same values.
+ *
+ * @param mailbox The client's current mailbox (imapflow's `client.mailbox`).
+ * @return The folder's UIDVALIDITY, or undefined when no folder is open or the server gave none.
+ */
+const uidValidityOf = (mailbox: MailboxObject | false): bigint | undefined =>
+	typeof mailbox === "object" ? mailbox.uidValidity : undefined;
+
+/**
+ * update_draft's message: the draft's kept or replaced headers, bodies and threading, as MailComposer builds it
+ * (buildRaw) and as compose.ts reads the bodies for the signature checks. `headers`, `attachments` and both bodies are
+ * set after the message is made, so they are optional fields; the addresses stay mailparser's own objects so a kept
+ * recipient's name is never quoted again (keptAddresses).
+ */
+type UpdatedDraftMail = {
+	from: string | undefined;
+	to: RecipientField;
+	cc: RecipientField;
+	bcc: RecipientField;
+	replyTo: EmailAddress[] | undefined;
+	subject: string | undefined;
+	text: string | undefined;
+	html: string | undefined;
+	inReplyTo: string | undefined;
+	references: string | undefined;
+	date: Date;
+	disableFileAccess: boolean;
+	disableUrlAccess: boolean;
+	attachments?: MailComposerAttachment[];
+	headers?: MailComposerOptions["headers"];
+};
+
+/** update_draft's kept_attachments entry: a kept stored attachment's name (none when it had none) and its bytes. */
+type KeptDraftAttachment = { filename: string | undefined; size: number };
+
+/** list_drafts' result: the Drafts folder and its listing (search.ts's listMessages). */
+type ListedDrafts = { folder: string } & Awaited<ReturnType<typeof listMessages>>;
+
+/** get_draft's result: the draft as readMessage gives it, without mailparser's own object (publicMessage). */
+type DraftMessage = ReturnType<typeof publicMessage>;
+
+/** create_draft's reply_to_differs: the original's From (null when none) and the Reply-To the reply went to. */
+type ReplyToDiffers = NonNullable<Awaited<ReturnType<typeof draftFromArgs>>["replyToDiffers"]>;
+
+/**
+ * create_draft's result: the draft saved (created, the folder, its new UID as null when the server gave none), what it
+ * was addressed and named, plus only what applies: a reply's reply_to_latest (replyResult), a forward's
+ * forwarded_attachments (forwardedResult), reply_to_differs when a reply went to a Reply-To that differs from the
+ * original's From, and the files attached from outbox/.
+ */
+type CreatedDraft = {
+	created: true;
+	folder: string;
+	uid: number | null;
+	subject: string;
+	to: string | undefined;
+	cc: string | undefined;
+} & ReturnType<typeof replyResult> &
+	ReturnType<typeof forwardedResult> & {
+		reply_to_differs?: ReplyToDiffers;
+		attachments?: ReturnType<typeof attachedList>;
+	};
+
+/**
+ * update_draft's result: updated stays true whatever happened to the old draft (the new version is saved), partial:
+ * true when the old one may still be in Drafts, the folder, both UIDs (new_uid null when the server gave none), what
+ * became of the old one (old_draft, OLD_DRAFT_MESSAGES'), and only with files given the files attached and the stored
+ * attachments kept.
+ */
+type UpdatedDraft = {
+	updated: true;
+	partial?: true;
+	folder: string;
+	new_uid: number | null;
+	old_uid: number;
+	old_draft: string;
+	attachments?: ReturnType<typeof attachedList>;
+	kept_attachments?: KeptDraftAttachment[];
+};
+
+/**
+ * The drafts group's tool definitions, in this order: list_drafts, get_draft, create_draft, update_draft. get_draft
+ * and update_draft refuse a draft over MAX_READ_MIB; create_draft's and update_draft's attachments parameter exists
+ * only with ATTACHMENT_DIR (attachmentsProp), and get_draft's window parameters take MAX_BODY_CHARS as max_chars'
+ * default (windowProps).
+ *
+ * @param config The tool list's config: MAX_BODY_CHARS, ATTACHMENT_DIR and MAX_ATTACHMENT_BYTES.
+ * @return A new list each call, of the four definitions.
+ */
+export function draftTools(config: DraftToolsConfig): ToolDefinition[] {
 	return [
 		{
 			name: "list_drafts",
@@ -152,32 +274,80 @@ export function draftTools(config) {
 	];
 }
 
+/**
+ * The drafts group's handlers, by tool name (server.js calls each with the chosen account's config and the call's
+ * arguments). Every UID comes from parseUid, so every FETCH, APPEND and removeOne names one validated UID, never a
+ * range or `*`; every argument is checked before anything is read or saved, and the Drafts folder is opened read-only
+ * for a read and only then read-write to remove an old draft. What a draft holds is the sender's text: untrusted data.
+ */
 export const draftHandlers = {
-	async list_drafts(config, args) {
+	/**
+	 * list_drafts: the Drafts folder's newest drafts (listMessages), most recently saved first.
+	 *
+	 * @param config The account's config: its IMAP settings and the Drafts folder's override.
+	 * @param args The call's arguments (untrusted): limit (parseLimit) and previews (only a boolean counts, true
+	 *   default). Neither is checked before connecting for anything else.
+	 * @return A promise of the folder and its listing. Rejects as withImap's connect, requireSpecialFolder (no Drafts
+	 *   folder found), listMessages and folderMatches reject.
+	 */
+	async list_drafts(config: AccountConfig, args: ToolArgs): Promise<ListedDrafts> {
 		const limit = parseLimit(args.limit);
 		const previews = optionalBool(args, "previews") !== false;
-		return withImap(config, async (client) => {
+		return withImap(config, async (client: ImapFlow): Promise<ListedDrafts> => {
 			const folder = await requireSpecialFolder(client, config, "drafts");
 			return { folder, ...(await listMessages(client, folder, { all: true }, limit, { previews })) };
 		});
 	},
 
-	async get_draft(config, args) {
+	/**
+	 * get_draft: one draft by UID, read whole and given in windows (readMessage), its HTML included. The UID is one
+	 * validated UID, never a range. The draft is not marked read: reading opens Drafts read-only.
+	 *
+	 * @param config The account's config: its IMAP settings and MAX_BODY_CHARS (parseWindow's max_chars default).
+	 * @param args The call's arguments (untrusted): uid (parseUid), max_chars, offset and html_offset (parseWindow).
+	 * @return A promise of the message (publicMessage). Rejects, before connecting, with InputError as parseUid throws
+	 *   for a bad uid, then as parseWindow refuses a bad max_chars, offset or html_offset; then as withImap,
+	 *   requireSpecialFolder and readMessage reject (a draft over MAX_READ_BYTES is an InputError, mailparser's error
+	 *   for an unparsable source is passed on); and with InputError when the folder has no such draft.
+	 */
+	async get_draft(config: AccountConfig, args: ToolArgs): Promise<DraftMessage> {
 		const uid = parseUid(args.uid);
 		const { maxChars, offset, htmlOffset } = parseWindow(config, args);
-		return withImap(config, async (client) => {
+		return withImap(config, async (client: ImapFlow): Promise<DraftMessage> => {
 			const folder = await requireSpecialFolder(client, config, "drafts");
-			const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: true });
+			const msg = await readMessage(client, folder, uid, {
+				maxChars,
+				offset,
+				htmlOffset,
+				includeHtml: true,
+			});
 			if (!msg) throw new InputError(`No draft with UID ${uid} in "${folder}"`);
 			return publicMessage(msg);
 		});
 	},
 
-	async create_draft(config, args) {
+	/**
+	 * create_draft: save a new message, a reply (reply_to_uid) or a forward (forward_uid) in the Drafts folder, flagged
+	 * \Draft and \Seen. The files from outbox/ are read before connecting (outboxAttachments), a reply's or forward's
+	 * original is read through draftFromArgs (its own checks first), and the whole message is refused over
+	 * MAX_SEND_BYTES when it carries files or a forward's attachments (checkMessageSize) before anything is saved.
+	 *
+	 * @param config The account's config: its IMAP settings, the Drafts folder's override, EMAIL_FROM and the
+	 *   signature's settings (draftFromArgs).
+	 * @param args The call's arguments (untrusted): the message's own fields, the reply's or forward's switches
+	 *   (draftFromArgs) and attachments (outboxAttachments).
+	 * @return A promise of CreatedDraft: the saved draft, with new-style `uid` null when the server gave no APPENDUID.
+	 *   Rejects, before connecting, as outboxAttachments reads the files (an unknown or unreadable name), as
+	 *   forwardOptions and draftFromArgs check the reply's and forward's switches and refuse an original over
+	 *   MAX_READ_BYTES, and as checkMessageSize refuses an oversized message; then as withImap, requireSpecialFolder,
+	 *   buildRaw (mailparser's or MailComposer's error) and the APPEND reject; and with Error when the server refuses
+	 *   the APPEND, so nothing was saved.
+	 */
+	async create_draft(config: AccountConfig, args: ToolArgs): Promise<CreatedDraft> {
 		const forward = forwardOptions(args);
 		// Read once, before anything else: the draft is built from these bytes.
 		const files = outboxAttachments(config, args);
-		return withImap(config, async (client) => {
+		return withImap(config, async (client: ImapFlow): Promise<CreatedDraft> => {
 			const mail = attachFiles(await draftFromArgs(client, config, args, forward, files), files);
 			const folder = await requireSpecialFolder(client, config, "drafts");
 			const raw = await buildRaw(mail, { keepBcc: true });
@@ -199,7 +369,31 @@ export const draftHandlers = {
 		});
 	},
 
-	async update_draft(config, args) {
+	/**
+	 * update_draft: replace one draft. The arguments and the files from outbox/ are read before any connection, then
+	 * the draft is read whole (readMessage) and must be flagged \Draft (requireDraftFlag, 2.1.1 CS1) before anything is
+	 * changed. Fields left out keep the stored values, recipients included, kept as mailparser parsed them
+	 * (keptAddresses) so a name is never quoted again; only a new body or html is given the signature, and a body that
+	 * already holds one is left alone. The new version is APPENDed while Drafts is still open read-only, so the server
+	 * gets the flags as they are (2.2 sweep, 2.1.1's X1); only then is Drafts opened read-write to remove the old one,
+	 * and only when the folder's UIDVALIDITY is unchanged (CS7). A refused APPEND throws and leaves the old draft;
+	 * everything after a successful APPEND is a partial result, never an error, so a retry never adds a third copy.
+	 *
+	 * @param config The account's config: its IMAP settings, the Drafts folder's override, EMAIL_FROM and the
+	 *   signature's settings (composeSignature).
+	 * @param args The call's arguments (untrusted): uid (parseUid), the fields to replace, signature
+	 *   (signatureOption, only with a new body or html) and attachments (outboxAttachments: given files replace the
+	 *   draft's, [] removes them, left out keeps them as stored).
+	 * @return A promise of UpdatedDraft: `updated` is always true, because a refused APPEND is the only failure that
+	 *   leaves nothing saved; `partial` is there when the old draft may still be in Drafts and old_draft says what
+	 *   became of it (OLD_DRAFT_MESSAGES'). Rejects, before connecting, as parseUid or outboxAttachments or
+	 *   composeSignature throws; then as withImap, requireSpecialFolder or readMessage rejects (a draft over
+	 *   MAX_READ_BYTES is an InputError); with InputError when the folder has no such draft or when the draft is not
+	 *   flagged \Draft; then as buildRaw or checkMessageSize refuses the new message; and with Error when the server
+	 *   refuses the APPEND, when the old draft is still there. Removing the old one never adds an error: a failed
+	 *   open, a changed UIDVALIDITY, a refusal and a lost connection are all reported in the result.
+	 */
+	async update_draft(config: AccountConfig, args: ToolArgs): Promise<UpdatedDraft> {
 		const uid = parseUid(args.uid);
 		const newBody = textArg(args, "body") !== undefined;
 		const newHtml = textArg(args, "html") !== undefined;
@@ -207,7 +401,7 @@ export const draftHandlers = {
 		const files = outboxAttachments(config, args);
 		// Only a new body or html gets the signature; a kept body is kept as stored.
 		const signature = signatureOption(args) && (newBody || newHtml) ? composeSignature(config) : null;
-		return withImap(config, async (client) => {
+		return withImap(config, async (client: ImapFlow): Promise<UpdatedDraft> => {
 			const folder = await requireSpecialFolder(client, config, "drafts");
 			const old = await readMessage(client, folder, uid, {
 				maxChars: Infinity,
@@ -219,12 +413,12 @@ export const draftHandlers = {
 			// Only a draft (2.1.1, CS1): a message moved into Drafts keeps its own flags, so it can't be re-addressed here.
 			requireDraftFlag(old.flags, uid);
 			// UIDs are only unique within one UIDVALIDITY: checked again before the old one is removed (CS7).
-			const validity = client.mailbox?.uidValidity;
-			const p = old._raw;
-			const pick = (key, current) => textArg(args, key) ?? current;
+			const validity = uidValidityOf(client.mailbox);
+			const p: ParsedMail = old._raw;
+			const pick = (key: string, current: string | undefined): string | undefined => textArg(args, key) ?? current;
 			// Kept recipients pass through as parsed address objects, so names are not re-quoted (keptAddresses).
-			const addr = (key) => oneLine(textArg(args, key)) ?? keptAddresses(p[key]);
-			const mail = {
+			const addr = (key: DraftRecipientHeader): RecipientField => oneLine(textArg(args, key)) ?? keptAddresses(p[key]);
+			const mail: UpdatedDraftMail = {
 				from: config.from,
 				to: addr("to"),
 				cc: addr("cc"),
@@ -271,8 +465,8 @@ export const draftHandlers = {
 			} catch {
 				writable = false;
 			}
-			const changed = writable && String(client.mailbox?.uidValidity) !== String(validity);
-			let removed = !writable ? "not-opened" : changed ? "not-flagged" : null;
+			const changed = writable && String(uidValidityOf(client.mailbox)) !== String(validity);
+			let removed: OldDraftState | null = !writable ? "not-opened" : changed ? "not-flagged" : null;
 			if (!removed) {
 				// A connection lost (or any failure) while removing the old one is partial too, as a failed open is: the new
 				// version is saved, and an error would invite a retry and a third copy (2.2 sweep leftover). imapflow reports a
