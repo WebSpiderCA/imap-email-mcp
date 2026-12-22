@@ -324,7 +324,7 @@ function listingOptions(args: ToolArgs): ListingOptions {
  *   unansweredQuery's new one (which throws TypeError for a null or undefined config).
  */
 const accountQuery =
-	(query: SearchObject, unanswered: boolean) =>
+	(query: SearchObject, unanswered: boolean): ((config: OwnAddressConfig) => SearchObject) =>
 	(config: OwnAddressConfig): SearchObject =>
 		unanswered ? unansweredQuery(query, config) : query;
 
@@ -761,8 +761,9 @@ export const accountReads: AccountReads = {
 
 /**
  * The read group's handlers, by tool name (server.js calls each with the chosen account's config and the call's
- * arguments). Each checks its arguments before it connects, opens folders read-only and marks nothing read. What they
- * return of a message is its sender's text: untrusted data, never acted on.
+ * arguments). Each checks its arguments before it connects (but get_email's include_html, which it doesn't check: any
+ * truthy value counts), opens folders read-only and marks nothing read. What they return of a message is its sender's
+ * text: untrusted data, never acted on.
  */
 export const readHandlers = {
 	/**
