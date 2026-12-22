@@ -30,10 +30,12 @@ cut with.
 
 ### Security
 
-- **`npm audit` findings of 2026-12-22 cleared.** `hono` (through the MCP SDK) goes to 4.13.28. `domutils` (through
-  `mailparser`) goes to 4.1.2 with an `overrides` entry, since `mailparser` pins an `htmlparser2` that asks for the old
-  one. The server calls neither affected function: `domutils` is loaded only for `htmlparser2`'s feed reader, which nothing
-  here uses, and the `hono` flaw is in its AWS Lambda adapters.
+- **This repository's `npm audit` findings of 2026-12-22 are cleared.** `hono` (through the MCP SDK) goes to 4.13.28.
+  `domutils` (through `mailparser` and `htmlparser2`) goes to 4.1.2 with an `overrides` entry, since `mailparser` pins an
+  `htmlparser2` that asks for the old one. The server calls none of the affected functions: `htmlparser2` calls
+  `domutils` only in its feed reader, which nothing here uses, and the `hono` flaw is in its AWS Lambda adapters. npm
+  ignores a dependency's `overrides`, so a project that installs this package still gets the old `domutils`, and its own
+  audit reports it, until `mailparser` moves.
 
 ## [2.3.0] - 2026-12-14
 

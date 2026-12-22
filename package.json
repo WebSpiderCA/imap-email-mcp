@@ -88,6 +88,8 @@
 		"CHANGELOG.md"
 	],
 	"overrides": {
-		"domutils": "^4.1.2"
+		"htmlparser2": {
+			"domutils": "^4.1.2"
+		}
 	}
 }
