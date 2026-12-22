@@ -114,14 +114,17 @@ type DraftRecipientHeader = "to" | "cc" | "bcc";
 
 /**
  * The selected folder's UIDVALIDITY as imapflow reports it, or undefined when it reports none. ImapFlow types
- * `client.mailbox` as `MailboxObject | false` (false once no folder is open), so only an object has one; `?.` gave
- * undefined for the same values.
+ * `client.mailbox` as `MailboxObject | false` (false once no folder is open), so only an object has a uidValidity;
+ * the falsy values left in its place by a closed or lost connection (false, null, undefined) give undefined, and so
+ * does an open folder whose server reported no UIDVALIDITY, since it has no such property. `mailbox ?` rather than
+ * the old `?.` so a null mailbox reads undefined instead of throwing on `null.uidValidity`.
  *
  * @param mailbox The client's current mailbox (imapflow's `client.mailbox`).
- * @return The folder's UIDVALIDITY, or undefined when no folder is open or the server gave none.
+ * @return The folder's UIDVALIDITY, or undefined when no folder is open, the connection was lost, or the server gave
+ *   none.
  */
 const uidValidityOf = (mailbox: MailboxObject | false): bigint | undefined =>
-	typeof mailbox === "object" ? mailbox.uidValidity : undefined;
+	mailbox ? mailbox.uidValidity : undefined;
 
 /**
  * update_draft's message: the draft's kept or replaced headers, bodies and threading, as MailComposer builds it
@@ -181,8 +184,9 @@ type CreatedDraft = {
 /**
  * update_draft's result: updated stays true whatever happened to the old draft (the new version is saved), partial:
  * true when the old one may still be in Drafts, the folder, both UIDs (new_uid null when the server gave none), what
- * became of the old one (old_draft, OLD_DRAFT_MESSAGES'), and only with files given the files attached and the stored
- * attachments kept.
+ * became of the old one (old_draft, OLD_DRAFT_MESSAGES'), attachments only with files given, and kept_attachments
+ * whenever a stored attachment stayed (with files given, only the ones the new HTML still shows; with no files given,
+ * all of them).
  */
 type UpdatedDraft = {
 	updated: true;
