@@ -155,4 +155,14 @@ order and a group member dropped out of a kept recipient.
 
 ## Review
 
-(Filled in by the review stage.)
+### B55 review (PR #68), step 1
+
+omp on 4e964bc: no defect, four low findings.
+
+| Finding | Outcome |
+| ------- | ------- |
+| 1. `create_draft`'s `@return` puts `draftFromArgs` and `checkMessageSize` before connecting | Fixed: it now follows the handler — before connecting `forwardOptions`, then `outboxAttachments`; after connecting `draftFromArgs` (its switches, the original it reads, then `mailFromArgs`' fields), `requireSpecialFolder`, `buildRaw`, `checkMessageSize`, the APPEND. |
+| 2. The "every argument is checked before anything is read" claim is stronger than the code | Fixed: `draftHandlers`' and `update_draft`'s comments now say nothing is saved or changed before every check, and name what is checked after connecting and reading (update_draft's `subject`, `to`, `cc`, `bcc`; the message's fields for a reply or a forward); `update_draft`'s `@return` names that refusal too. `list_drafts`' unclear `@param` was rewritten, and its `@return` had omitted the pre-connect refusals. |
+| 3. `uidValidityOf`'s TSDoc lacks `@param` / `@return` | Fixed: both tags added in the other helpers' multi-line form; the comment's own facts kept. |
+| 4. Module-private types are not grouped at the top of the file | Fixed: all 11 types moved into one block after the imports, in the order they are used; the constants and the two helpers were moved below them unchanged. |
+| Found by this step (item 5): `UpdatedDraftMail`'s comment calls `text` and `html` "optional fields", and `create_draft`'s inline comment says `outboxAttachments` runs "before anything else" | Fixed: only `headers` and `attachments` are optional (`text` is always given, `html` is undefined when the draft has none), and the inline comment now says the files are read before connecting, which `forwardOptions` is not. |
