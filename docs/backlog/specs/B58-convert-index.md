@@ -103,7 +103,17 @@ and 822 name `.js` files in `src/`; CHANGELOG's Unreleased says no module is con
 
 ## Review
 
-(Filled in by the review stage.)
+### B58 review (PR #71), step 1
+
+omp (DeepSeek V4.1 Flash) on cb3677f, 2026-12-23, 09:10 to 09:13: no defect, three minor observations. 35,089 tokens in,
+10,442 out, 471,552 from the cache, $0.0079. The last row is the review stage's own.
+
+| Finding | Outcome |
+|---|---|
+| README lines 814 to 822 and CHANGELOG's Unreleased still speak of JavaScript in `src/` | Left, as Step 0 records: for the README and CHANGELOG work at the 3.0 close |
+| `test/credentials.test.js:2`, a line this PR changed, still names `credentials.js` | Fixed: `credentials.ts` |
+| `(err as Error).message` is not `AGENTS.md`'s `instanceof` form | By design (Step 0): it reads `message` as before for anything thrown |
+| `test/attachments.test.js:754`'s comment names `src/lib/attachments.js`, which no longer exists | Fixed: `attachments.ts`. No other comment in `src/` or `test/` names a converted module's `.js`; test titles keep theirs |
 
 
 **Last conversion (B58):** also remove `allowJs` from `tsconfig.json` (no `.js` is left in `src/`), rename the `dev` script to `node src/index.ts`, and check `git ls-files 'src/**/*.js'` is empty.

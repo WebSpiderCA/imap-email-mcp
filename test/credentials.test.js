@@ -1,5 +1,5 @@
 /**
- * B8: the mail password from the OS credential store (credentials.js, loadConfig/validateConfig, index.ts).
+ * B8: the mail password from the OS credential store (credentials.ts, loadConfig/validateConfig, index.ts).
  * The reader is driven through an injected execFile on every OS; one real round-trip through Windows Credential
  * Manager runs only on Windows (it writes a uniquely named test credential and deletes it in a finally).
  * save-password.sh's Linux path runs under bash with stand-ins for uname and secret-tool (a JSON file as the keyring).
