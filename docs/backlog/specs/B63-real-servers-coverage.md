@@ -116,3 +116,11 @@ is the version its comment names. The fault run's log holds no password, masked 
 | Nit: SMTP with a certificate for another name wasn't tested | Fixed |
 | Nit: the guard's tests had no other SMTP host in a numbered account or an accounts file | Fixed: both |
 | Nit: the job never removes the servers | Fixed: a last step runs `down`, which also shows that it works |
+
+Fix check 1 of 8e41b1a: no defect, nothing new; one nit left over. CI ran 63 tests against the servers, all passing. omp took 4
+minutes and $0.02. **Confirmed.**
+
+#### Leftover nits (fix check 1)
+
+- `test/integration/servers.sh:23` and `servers.js:21`: on Windows, Node ignores TMPDIR and takes TEMP before TMP, so the
+  two defaults differ when TMPDIR is set there or TEMP and TMP differ. `servers.js` could use the script's own chain.
