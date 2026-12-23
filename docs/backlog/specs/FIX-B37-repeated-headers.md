@@ -77,4 +77,18 @@ aside, no result differs by a byte.
 
 ## Review
 
-(Filled in by the review stage.)
+### FIX-B37 review (PR #72), step 1
+
+omp (DeepSeek V4.1 Flash) on f7ac36b, 2026-12-23, 09:12 to 09:16: **approved**, no findings: no defect and no nit. 45,382
+tokens in, 19,515 out, 1,773,568 from the cache, $0.0154. It also read whitespace-only, comment-only, comma-only,
+group-only, invalid and folded repeated headers: an empty one always has the text `""`, so the filter is enough.
+
+The review stage's own read of the diff found nothing to fix either. What it checked:
+- 20,000 random messages, each with none to three To, Cc and Bcc headers (groups, nested groups, empty headers, encoded,
+  escaped, unclosed and address-like names): in the 29,851 repeated fields each of the 92,127 addresses `send_draft` would
+  send to is in the text shown; every other field, and the rest of every message, is the base's to the byte.
+- The base's file and the ten wrong versions fail the tests again.
+- Every read of recipients in `src/`: the listings, threads, replies and forwards use imapflow's envelope; `update_draft`
+  and `send_draft` use the address objects of every header. The joined text is parsed nowhere.
+
+No code changed, so there is no step 2 or 3. B58's review fixes (two test comments and its spec) were merged in after it.
