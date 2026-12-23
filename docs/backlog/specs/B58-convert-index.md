@@ -115,6 +115,11 @@ omp (DeepSeek V4.1 Flash) on cb3677f, 2026-12-23, 09:10 to 09:13: no defect, thr
 | `(err as Error).message` is not `AGENTS.md`'s `instanceof` form | By design (Step 0): it reads `message` as before for anything thrown |
 | `test/attachments.test.js:754`'s comment names `src/lib/attachments.js`, which no longer exists | Fixed: `attachments.ts`. No other comment in `src/` or `test/` names a converted module's `.js`; test titles keep theirs |
 
+### B58 review (PR #71), step 3: fix check 1
+
+omp on 4c8f99f, 2026-12-23, 09:14 to 09:15: **confirmed**, no defect, no nit. 11,315 tokens in, 3,807 out, 135,552 from
+the cache, $0.0026.
+
 
 **Last conversion (B58):** also remove `allowJs` from `tsconfig.json` (no `.js` is left in `src/`), rename the `dev` script to `node src/index.ts`, and check `git ls-files 'src/**/*.js'` is empty.
 
