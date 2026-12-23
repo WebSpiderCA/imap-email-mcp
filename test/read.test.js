@@ -1572,6 +1572,50 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 	});
 });
 
+describe("arguments and folder flags read exactly (FIX-LOWS)", () => {
+	let server;
+	let mcp;
+	before(async () => {
+		server = hoodiecrow({
+			storage: {
+				INBOX: { messages: [{ raw: "Subject: h\r\nContent-Type: text/html\r\n\r\n<p>Hi</p>" }] },
+				"": {
+					separator: "/",
+					folders: {
+						// Trash by name, so only the flag keeps it from being found.
+						Trash: { flags: ["\\noselect"], folders: { Bin: {} } },
+						Upper: { flags: ["\\NOSELECT"], folders: { Leaf: {} } },
+					},
+				},
+			},
+			plugins: [],
+		});
+		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		mcp = await connectMcp(envFor(server.address().port));
+	});
+	after(async () => {
+		await mcp?.close();
+		await new Promise((resolve) => server.close(resolve));
+	});
+
+	it("a year before 1900 is refused, in since_date and before_date: 0050 is not read as 1950", async () => {
+		for (const key of ["since_date", "before_date"])
+			for (const tool of ["list_emails", "search_emails"])
+				for (const date of ["0000-01-01", "0050-01-01", "0099-12-31", "1899-12-31"])
+					assert.equal(
+						(await call(mcp, tool, { [key]: date })).error,
+						`Error: ${key} must be a date from 1900-01-01 on`,
+						`${tool} ${date}`,
+					);
+		const res = await call(mcp, "list_emails", { since_date: "1900-01-01" });
+		assert.equal(res.messages.length, 1, JSON.stringify(res));
+		assert.equal(
+			(await call(mcp, "list_emails", { since_date: "0050-02-30" })).error,
+			"Error: since_date must be a date in YYYY-MM-DD format",
+		);
+	});
+});
+
 describe("a server that refuses SEARCH", () => {
 	it('reports an error instead of "no messages" or "not found"', async () => {
 		const refuseSearch = (server) => {

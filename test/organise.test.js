@@ -5,6 +5,7 @@
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { parseUidTarget } from "../src/lib/validation.ts";
 import { assertQuotesValue, call, connectMcp, envFor } from "./support/mcp.js";
 import {
 	hoodiecrow,
@@ -783,6 +784,17 @@ describe("servers that refuse part of a move", () => {
 			permanent,
 		);
 	});
+});
+
+it("parseUidTarget refuses a list with a hole: every place in it is checked, not only those set", () => {
+	const sparse = [3];
+	sparse[2] = 5;
+	assert.throws(() => parseUidTarget({ uids: sparse }), /^Error: uids\[1\] must be a single positive integer UID/);
+	assert.throws(
+		() => parseUidTarget({ uids: new Array(2) }),
+		/^Error: uids\[0\] must be a single positive integer UID/,
+	);
+	assert.deepEqual(parseUidTarget({ uids: [3, "5", 3] }), { uids: [3, 5] });
 });
 
 describe("bulk mark and move on servers that refuse or drop part of it (B7)", () => {
