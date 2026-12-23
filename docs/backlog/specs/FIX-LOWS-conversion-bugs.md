@@ -123,3 +123,15 @@ omp reviewed d18daa4 on 2026-12-23 (15 minutes, 99 commands, $0.09); the finding
 | 8: the docs don't say a blank setting counts as not set | Fixed in README, CHANGELOG and .env.example |
 | 9: the 50,000-entry cap comes after the whole folder is read | Fixed: read one entry at a time |
 | own: a comment in `send.test.js` was left above the wrong `describe` | Fixed |
+
+### FIX-LOWS review (PR #75), step 3: fix check 1, confirmed
+
+omp checked 6f74e42 at 7cec4d0 (which merges #73's final head) on 2026-12-23: every finding fixed, no defect, two nits
+(14 minutes, 62 commands, $0.05).
+
+#### Leftover nits (fix check 1)
+
+- `README.md` (the line under the settings table, and the "positive whole number" troubleshooting entry), `CHANGELOG.md`
+  (Breaking) and `.env.example`: the numbers' upper limit, 9007199254740991, isn't mentioned.
+- `src/lib/signatureFile.ts`, `hasLinkTo`: its three errors never show SIGNATURE_FILE's path, also at startup, where the
+  others do.
