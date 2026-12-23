@@ -141,15 +141,28 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 	const { drafts } = LAYOUTS.gmail;
 	const SENT_BEFORE =
 		/^Error: Draft UID \d+ was already sent by this server at \d{4}-\d\d-\d\dT[\d:.]+Z \(the same message, byte for byte\); it is not sent again\. The copy left in Drafts can be deleted\.$/;
+	const IN_FLIGHT = /^Error: Draft UID \d+ is already being sent by another send_draft call; not sending it again$/;
 	const refuseDeleted = refuse("UID STORE", (data) => /\\Deleted/i.test(data));
 	const rawDraft = (subject) => `From: me@example.com\r\nTo: a@example.com\r\nSubject: ${subject}\r\n\r\nx\r\n`;
 
-	/** `fn({ mcp, smtp, imap, port, uidOf })` with a mock IMAP server (`plugins` added) and a capturing SMTP server. */
-	async function withServers({ layout = "gmail", plugins = [], smtpOptions, onMessage }, fn) {
+	/** A UIDVALIDITY change after which the first two drafts have each other's UID. */
+	function swapFirstTwo(imap) {
+		const box = imap.getMailbox(drafts);
+		box.uidvalidity += 1000;
+		const [one, two] = box.messages;
+		[one.uid, two.uid] = [two.uid, one.uid];
+		box.messages.reverse();
+	}
+
+	/**
+	 * `fn({ mcp, smtp, imap, port, uidOf })` with a mock IMAP server (`plugins` added) and a capturing SMTP server; `env`
+	 * overrides the server's settings.
+	 */
+	async function withServers({ layout = "gmail", plugins = [], smtpOptions, onMessage, env }, fn) {
 		const imap = await startImap(layout, plugins);
 		const port = imap.address().port;
 		const smtp = await startSmtp({ ...smtpOptions, onMessage: () => onMessage?.(imap) });
-		const mcp = await connectMcp(envFor(port, sendEnv(smtp)));
+		const mcp = await connectMcp(envFor(port, { ...sendEnv(smtp), ...env }));
 		const uidOf = async (subject) =>
 			(await call(mcp, "list_drafts", { limit: 100 })).messages.find((m) => m.subject === subject)?.uid;
 		try {
@@ -158,6 +171,17 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			await mcp.close();
 			await new Promise((resolve) => smtp.server.close(resolve));
 			await new Promise((resolve) => imap.close(resolve));
+		}
+	}
+
+	/** `fn()` with ImapFlow's `method` replaced by `make(original)`; restored whatever happens. */
+	async function patched(method, make, fn) {
+		const original = ImapFlow.prototype[method];
+		const patch = mock.method(ImapFlow.prototype, method, make(original));
+		try {
+			return await fn();
+		} finally {
+			patch.mock.restore();
 		}
 	}
 
@@ -188,11 +212,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		const onMessage = (imap) => {
 			if (swapped) return;
 			swapped = true;
-			const box = imap.getMailbox(drafts);
-			box.uidvalidity += 1000;
-			const [one, two] = box.messages;
-			[one.uid, two.uid] = [two.uid, one.uid];
-			box.messages.reverse();
+			swapFirstTwo(imap);
 		};
 		await withServers({ onMessage }, async ({ mcp, smtp, uidOf }) => {
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "first", body: "x" });
@@ -210,6 +230,72 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 				["first", "second"],
 			);
 		});
+	});
+
+	it("refuses the draft under its new UID while it is still being sent under the old one", async () => {
+		const during = [];
+		let mcpClient;
+		let isFirst = true;
+		// The server has the message and has not accepted it yet.
+		const onMessage = async (imap) => {
+			if (!isFirst) return;
+			isFirst = false;
+			const box = imap.getMailbox(drafts);
+			box.uidvalidity += 1000;
+			box.messages[0].uid = 50;
+			// Twice: a refused call must not release the claim of the one that is sending.
+			for (let i = 0; i < 2; i++) during.push(await call(mcpClient, "send_draft", { uid: 50 }));
+		};
+		await withServers({ onMessage }, async ({ mcp, smtp, uidOf }) => {
+			mcpClient = mcp;
+			await call(mcp, "create_draft", { to: "a@example.com", subject: "renumbered", body: "x" });
+			const res = await call(mcp, "send_draft", { uid: await uidOf("renumbered") });
+			assert.equal(res.sent, true, res.error);
+			assert.equal(during.length, 2);
+			for (const again of during) assert.match(again.error ?? JSON.stringify(again), IN_FLIGHT);
+			assert.match((await call(mcp, "send_draft", { uid: 50 })).error, SENT_BEFORE, "and once it was sent");
+			assert.equal(smtp.received.length, 1);
+		});
+	});
+
+	// By UID and before reading: a call that had read the draft could otherwise send it once the first has removed it.
+	it("refuses a second call for a UID that is being sent before it connects", async () => {
+		let during;
+		let again;
+		await withServers({ onMessage: async () => (during ??= await again()) }, async ({ mcp, smtp, uidOf }) => {
+			await call(mcp, "create_draft", { to: "a@example.com", subject: "same uid", body: "x" });
+			const uid = await uidOf("same uid");
+			const connect = () => () => Promise.reject(new Error("connected"));
+			again = () => patched("connect", connect, () => call(mcp, "send_draft", { uid }));
+			assert.equal((await call(mcp, "send_draft", { uid })).sent, true);
+			assert.match(during.error, IN_FLIGHT);
+			assert.equal(smtp.received.length, 1);
+		});
+	});
+
+	it("after an unknown outcome and a UIDVALIDITY change, refuses the draft under its new UID and tries another under the old one", async () => {
+		const smtp = await startFailingSmtp("drop-after-data");
+		try {
+			await withServers({ env: { SMTP_PORT: String(smtp.port) } }, async ({ mcp, imap, uidOf }) => {
+				await call(mcp, "create_draft", { to: "a@example.com", subject: "first", body: "x" });
+				await call(mcp, "create_draft", { to: "b@example.com", subject: "second", body: "x" });
+				const old = await uidOf("first");
+				assert.match((await call(mcp, "send_draft", { uid: old })).error, /unknown whether it was sent/);
+				assert.equal(smtp.state.messages, 1);
+				swapFirstTwo(imap);
+				const renumbered = await uidOf("first");
+				assert.notEqual(renumbered, old);
+				assert.match(
+					(await call(mcp, "send_draft", { uid: renumbered })).error,
+					new RegExp(`^Error: Draft UID ${renumbered} was sent earlier by this server .* it is not sent again\\.`),
+				);
+				assert.equal(smtp.state.messages, 1, "not sent twice");
+				assert.match((await call(mcp, "send_draft", { uid: old })).error, /unknown whether it was sent/, "tried");
+				assert.equal(smtp.state.messages, 2);
+			});
+		} finally {
+			await new Promise((resolve) => smtp.server.close(resolve));
+		}
 	});
 
 	it("sends the draft once it has been edited with update_draft", async () => {
@@ -238,8 +324,9 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		});
 	});
 
-	it("sends byte-identical drafts of two accounts, each once", async () => {
-		await withServers({ plugins: [refuseDeleted] }, async (work) => {
+	it("sends byte-identical drafts of two accounts, each once, the second while the first is being sent", async () => {
+		let whileSending;
+		await withServers({ plugins: [refuseDeleted], onMessage: () => whileSending?.() }, async (work) => {
 			await withServers({ plugins: [refuseDeleted] }, async (home) => {
 				const accounts = [work, home].map(({ port, smtp }, i) =>
 					Object.entries({ NAME: `a${i + 1}`, ...envFor(port, sendEnv(smtp)) }).map(([key, value]) => [
@@ -252,9 +339,12 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 					for (const { port } of [work, home]) await appendRaw(port, drafts, rawDraft("same"));
 					const uid = await work.uidOf("same");
 					assert.equal(await home.uidOf("same"), uid);
+					let other;
+					whileSending = async () => (other = await call(mcp, "send_draft", { account: "a2", uid }));
+					const res = await call(mcp, "send_draft", { account: "a1", uid });
+					assert.equal(res.sent, true, res.error);
+					assert.equal(other.sent, true, other.error);
 					for (const account of ["a1", "a2"]) {
-						const res = await call(mcp, "send_draft", { account, uid });
-						assert.equal(res.sent, true, res.error);
 						assert.match((await call(mcp, "send_draft", { account, uid })).error, SENT_BEFORE);
 					}
 					assert.deepEqual([work.smtp.received.length, home.smtp.received.length], [1, 1]);
@@ -280,44 +370,30 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		});
 	}
 
-	it("of two identical drafts sent at the same time, still refuses the one left in Drafts", async () => {
-		const uids = [];
-		const refuseFirst = refuse("UID STORE", (data) => new RegExp(`STORE ${uids[0]} .*Deleted`, "i").test(data));
-		// Each message is accepted only once both have arrived (or after 5 s, so a refused twin fails the test, not hangs it).
-		let arrived = 0;
-		let release;
-		const both = new Promise((resolve) => (release = resolve));
-		const timer = setTimeout(release, 5000);
-		const onMessage = () => {
-			if (++arrived === 2) release();
-			return both;
-		};
-		await withServers({ plugins: [refuseFirst], onMessage }, async ({ mcp, smtp, port }) => {
+	it("of two identical drafts sent at the same time, sends one; the other can be sent once that one is gone", async () => {
+		await withServers({}, async ({ mcp, smtp, port }) => {
 			for (let i = 0; i < 2; i++) await appendRaw(port, drafts, rawDraft("twins"));
-			uids.push(...(await inspect(port, drafts)).map((m) => m.uid));
-			const sent = await Promise.all(uids.map((uid) => call(mcp, "send_draft", { uid })));
-			assert.deepEqual(
-				sent.map((r) => r.draft?.slice(0, 7)),
-				["not rem", "removed"],
-				JSON.stringify(sent),
+			const uids = (await inspect(port, drafts)).map((m) => m.uid);
+			let during;
+			const res = await patched(
+				"append",
+				(original) =>
+					async function (...args) {
+						during ??= await call(mcp, "send_draft", { uid: uids[1] });
+						return original.apply(this, args);
+					},
+				() => call(mcp, "send_draft", { uid: uids[0] }),
 			);
-			assert.match((await call(mcp, "send_draft", { uid: uids[0] })).error, SENT_BEFORE);
+			assert.equal(res.draft, "removed", res.error);
+			assert.match(during.error ?? JSON.stringify(during), IN_FLIGHT);
+			assert.equal(smtp.received.length, 1);
+			const second = await call(mcp, "send_draft", { uid: uids[1] });
+			assert.equal(second.sent, true, second.error);
 			assert.equal(smtp.received.length, 2);
 		});
-		clearTimeout(timer);
 	});
 
 	describe("once the server has accepted the message, no call fails", () => {
-		/** `fn()` with ImapFlow's `method` replaced by `make(original)`; restored whatever happens. */
-		async function patched(method, make, fn) {
-			const original = ImapFlow.prototype[method];
-			const patch = mock.method(ImapFlow.prototype, method, make(original));
-			try {
-				return await fn();
-			} finally {
-				patch.mock.restore();
-			}
-		}
 		/** A method that rejects with `value` when `when` holds for its arguments, else does what it did. */
 		const rejecting =
 			(value, when = () => true) =>
@@ -362,31 +438,6 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 				}
 			});
 		}
-
-		it("send_draft has recorded the draft before it saves the Sent copy", async () => {
-			const onMessage = (imap) => {
-				const box = imap.getMailbox(drafts);
-				box.uidvalidity += 1000;
-				box.messages[0].uid = 50;
-			};
-			await withServers({ onMessage }, async ({ mcp, smtp, uidOf }) => {
-				await call(mcp, "create_draft", { to: "a@example.com", subject: "at once", body: "x" });
-				const uid = await uidOf("at once");
-				let during;
-				const res = await patched(
-					"append",
-					(original) =>
-						async function (...args) {
-							during ??= await call(mcp, "send_draft", { uid: 50 });
-							return original.apply(this, args);
-						},
-					() => call(mcp, "send_draft", { uid }),
-				);
-				assert.equal(res.sent, true, res.error);
-				assert.match(during.error ?? JSON.stringify(during), SENT_BEFORE);
-				assert.equal(smtp.received.length, 1);
-			});
-		});
 
 		it("send_draft reports a value that can't be made text, from a reply's \\Answered too", async () => {
 			await withServers({}, async ({ mcp, smtp, uidOf }) => {

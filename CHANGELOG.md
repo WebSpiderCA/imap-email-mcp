@@ -37,7 +37,8 @@ cut with.
   in Drafts when the server refuses to flag it, or Drafts can't be reopened or its UIDVALIDITY changed. A second
   `send_draft` then sent it again: only the first result's "do not retry" stood in the way. The server now remembers such
   a draft by its content and refuses it, saying when it was sent, until the server restarts; an edited draft can be
-  sent. In 2.3.0 too.
+  sent. A draft still being sent, or whose send ended "unknown whether it was sent", is now refused by its content too,
+  so also when a UIDVALIDITY change gave it another UID. In 2.3.0 too.
 - **After the SMTP server has accepted a message, `send_email` and `send_draft` always return `sent: true`.** A few
   failures after the send (an error without any value, an IMAP connection that couldn't be closed) could make the call
   fail although the mail had gone out. They are now in the result; `disconnect: "failed: <why>"` is new, and is there only

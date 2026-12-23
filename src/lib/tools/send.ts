@@ -152,58 +152,42 @@ const SENT_DRAFT_MESSAGES: Record<OriginalState, string> = {
 };
 
 /**
- * The drafts a send_draft call in this process is sending now, so a concurrent call can't send one twice. The key is
- * the mailbox (IMAP host, port and user) and the UID, not the folder: the Drafts folder is found only after the
- * claim, so the claim can't name it. With several accounts (B21) the key is the mailbox, not the account's name, so
- * two accounts configured for one mailbox share it and can't send one draft twice. Two such accounts with different
- * IMAP_DRAFTS_FOLDER settings can each have a draft with the same UID: while one is being sent the other is refused
- * as in flight (a false refusal, never a double send). It covers send_draft against send_draft only: send_email sends
- * new text, never a stored draft, and another process (a second server on the same account) isn't seen; the \Deleted
- * check covers a draft it sent.
+ * The drafts a send_draft call in this process is sending now, so a concurrent call can't send one twice. Each is
+ * claimed twice, both times by the mailbox (IMAP host, port and user): with the UID, before anything is read, and with
+ * the content (contentKey), right before the send, so a draft that got another UID meanwhile (a UIDVALIDITY change) is
+ * refused too (FIX-B56). The first key can't name the folder: Drafts is found only after the claim. With several
+ * accounts (B21) the key is the mailbox, not the account's name, so two accounts configured for one mailbox share it and
+ * can't send one draft twice. A false refusal is possible, never a double send: two such accounts with different
+ * IMAP_DRAFTS_FOLDER settings can each have a draft with the same UID, and two drafts can be byte-identical. It covers
+ * send_draft against send_draft only: send_email sends new text, never a stored draft, and another process (a second
+ * server on the same account) isn't seen; the \Deleted check covers a draft it sent.
  */
 const draftsInFlight = new Set<string>();
 
 /**
- * The drafts (same key as draftsInFlight) whose send ended with D13's "unknown whether it was sent" in this process:
- * send_draft refuses them from then on, so a retry can't send one twice (2.1.1, CS5). It lasts until the server
- * restarts; the draft stays in Drafts for the user to check and send from a mail client.
+ * The drafts (by contentKey) whose send ended with D13's "unknown whether it was sent" in this process: send_draft
+ * refuses them from then on, under any UID, so a retry can't send one twice (2.1.1, CS5; FIX-B56). It lasts until the
+ * server restarts; the draft stays in Drafts for the user to check and send from a mail client.
  */
 const draftsOutcomeUnknown = new Set<string>();
 
-/** A sent draft's record: the Date it was last sent with, and how many sent copies may still be in Drafts, unflagged. */
-type SentDraft = { at: Date; left: number };
-
 /**
- * The drafts this process sent that may still be in Drafts, unflagged, so a later send_draft call can't send one twice
- * (FIX-B56). The key is the mailbox (IMAP host, port and user) and the SHA-256 of the draft's source as read, not its
- * UID: after a UIDVALIDITY change the draft has another UID, and its old one may name another draft. An edited draft has
- * other bytes, so it can be sent. A byte-identical copy of a draft recorded here is refused too. It is only in memory:
- * a restarted server doesn't remember, and would send the draft again.
+ * The drafts (by contentKey) this process sent that may still be in Drafts, unflagged, each with the Date it was sent
+ * with, so a later send_draft call can't send one twice (FIX-B56). A byte-identical copy of one is refused too. It is
+ * only in memory: a restarted server doesn't remember, and would send the draft again.
  */
-const draftsSent = new Map<string, SentDraft>();
+const draftsSent = new Map<string, Date>();
 
 /**
- * Record a draft as sent (draftsSent). Called as soon as the SMTP server has accepted it.
+ * A draft's key by what it holds: after a UIDVALIDITY change it has another UID, and its old one may name another draft.
+ * An edited draft has other bytes, so another key.
  *
- * @param key The draft's key in draftsSent.
- * @param at The Date it was sent with.
+ * @param mailbox The mailbox: IMAP host, port and user.
+ * @param source The draft's source as read.
+ * @return The mailbox and the source's SHA-256.
  */
-function rememberSent(key: string, at: Date): void {
-	draftsSent.set(key, { at, left: (draftsSent.get(key)?.left ?? 0) + 1 });
-}
-
-/**
- * Take back one rememberSent, once that draft is known to be gone from Drafts or flagged \Deleted. Counted, so when two
- * identical drafts were sent at the same time, removing one doesn't forget the other.
- *
- * @param key The draft's key in draftsSent.
- */
-function forgetSent(key: string): void {
-	const sent = draftsSent.get(key);
-	if (!sent) return; // Defensive: every call follows its own rememberSent.
-	if (sent.left > 1) draftsSent.set(key, { ...sent, left: sent.left - 1 });
-	else draftsSent.delete(key);
-}
+const contentKey = (mailbox: string, source: Buffer): string =>
+	`${mailbox}:${createHash("sha256").update(source).digest("hex")}`;
 
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =
@@ -380,12 +364,13 @@ export const sendHandlers = {
 	 * when it is a reply, flag its original \Answered. Only its Date changes, to the send time; its Bcc is left out of what
 	 * is sent and kept in the Sent copy (restamp).
 	 *
-	 * Against a second send: the draft is claimed in draftsInFlight before the first await (released in `finally`), so a
-	 * call made meanwhile is refused before it reads anything; one whose send ended "unknown whether it was sent" (D13)
-	 * stays in draftsOutcomeUnknown and is refused from then on (2.1.1, CS5); one flagged \Deleted (sent before, or
-	 * deleted) is refused. A draft is recorded in draftsSent as soon as the SMTP server has accepted it, before anything
-	 * else can fail, and taken out only once it is known to be gone or flagged \Deleted: until then it is refused under any
-	 * UID (FIX-B56). After the send the draft is removed only when the folder's UIDVALIDITY hasn't changed.
+	 * Against a second send: the draft is claimed in draftsInFlight by its UID before the first await, so a call made
+	 * meanwhile is refused before it reads anything, and by its content right before the send, so it is refused under
+	 * another UID too (both released in `finally`); one whose send ended "unknown whether it was sent" (D13) stays in
+	 * draftsOutcomeUnknown and is refused from then on (2.1.1, CS5); one flagged \Deleted (sent before, or deleted) is
+	 * refused. A draft is recorded in draftsSent as soon as the SMTP server has accepted it, before anything else can fail,
+	 * and taken out only once it is known to be gone or flagged \Deleted: until then it is refused under any UID
+	 * (FIX-B56). After the send the draft is removed only when the folder's UIDVALIDITY hasn't changed.
 	 * `partial` comes from what happened, never from the wording of the messages.
 	 *
 	 * @param config The account's config: ALLOW_SEND, SMTP_SAVE_SENT, its SMTP and IMAP settings, EMAIL_FROM, and the
@@ -393,10 +378,11 @@ export const sendHandlers = {
 	 * @param args The call's arguments (untrusted): uid (parseUid); attachments is refused (a draft sends its own).
 	 * @return A promise of SendDraftResult. Rejects, nothing sent: before connecting, with InputError when sending is off,
 	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST), attachments is given, uid isn't valid, EMAIL_FROM has no address,
-	 *   or the draft is being sent or was sent with an unknown outcome; then as withImap, requireSpecialFolder (no Drafts
-	 *   folder), assertExists and imapflow's open and FETCH reject, and with InputError for a draft that isn't there, is
-	 *   flagged \Deleted, isn't flagged \Draft, is over MAX_SEND_BYTES (by the server's size, then by the bytes read), has no
-	 *   recipients or is in draftsSent. Rejects as sendMessage does when the send fails; never once the server accepted it.
+	 *   or a draft with that UID is being sent; then as withImap, requireSpecialFolder (no Drafts folder), assertExists and
+	 *   imapflow's open and FETCH reject, and with InputError for a draft that isn't there, is flagged \Deleted, isn't
+	 *   flagged \Draft, is over MAX_SEND_BYTES (by the server's size, then by the bytes read), has no recipients, is being
+	 *   sent under another UID, or is in draftsOutcomeUnknown or draftsSent. Rejects as sendMessage does when the send
+	 *   fails; never once the server accepted it.
 	 */
 	async send_draft(config: AccountConfig, args: ToolArgs): Promise<SendDraftResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_draft);
@@ -411,17 +397,14 @@ export const sendHandlers = {
 		// Claimed before the first await, so a second call for the same draft is refused before it reads anything.
 		const mailbox = `${config.imap.host}:${config.imap.port}:${config.imap.user}`;
 		const inFlight = `${mailbox}:${uid}`;
-		if (draftsInFlight.has(inFlight)) {
+		const refuseInFlight = (key: string): void => {
+			if (!draftsInFlight.has(key)) return;
 			throw new InputError(`Draft UID ${uid} is already being sent by another send_draft call; not sending it again`);
-		}
-		if (draftsOutcomeUnknown.has(inFlight)) {
-			throw new InputError(
-				`Draft UID ${uid} was sent earlier by this server and the SMTP connection failed after the server had it, so it is ` +
-					"unknown whether it went out; it is not sent again. Check the Sent folder or with a recipient: if it was not " +
-					"sent, send it from your mail client.",
-			);
-		}
+		};
+		refuseInFlight(inFlight);
 		draftsInFlight.add(inFlight);
+		// The content claim, once it is this call's: only then may `finally` release it.
+		let claimed: string | undefined;
 		// Set once the draft is sent and everything after it is done: withImap may still reject, closing the connection.
 		const done: { result?: SendDraftResult } = {};
 		try {
@@ -456,14 +439,25 @@ export const sendHandlers = {
 				const to = envelopeRecipients(parsed);
 				if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
 
-				const sentKey = `${mailbox}:${createHash("sha256").update(msg.source).digest("hex")}`;
-				const earlier = draftsSent.get(sentKey);
-				if (earlier) {
+				// The same draft under another UID. No await from these checks to the claim, so no other call gets in between.
+				const content = contentKey(mailbox, msg.source);
+				refuseInFlight(content);
+				if (draftsOutcomeUnknown.has(content)) {
 					throw new InputError(
-						`Draft UID ${uid} was already sent by this server at ${earlier.at.toISOString()} (the same message, byte for ` +
+						`Draft UID ${uid} was sent earlier by this server and the SMTP connection failed after the server had it, so it is ` +
+							"unknown whether it went out; it is not sent again. Check the Sent folder or with a recipient: if it was not " +
+							"sent, send it from your mail client.",
+					);
+				}
+				const sentAt = draftsSent.get(content);
+				if (sentAt) {
+					throw new InputError(
+						`Draft UID ${uid} was already sent by this server at ${sentAt.toISOString()} (the same message, byte for ` +
 							"byte); it is not sent again. The copy left in Drafts can be deleted.",
 					);
 				}
+				draftsInFlight.add(content);
+				claimed = content;
 
 				const date = new Date();
 				let info: Awaited<ReturnType<typeof sendMessage>>;
@@ -474,12 +468,12 @@ export const sendHandlers = {
 					});
 				} catch (err) {
 					// D13's "unknown whether it was sent": never sent again from this process (2.1.1, CS5).
-					if ((err as ErrorFields)?.outcomeUnknown) draftsOutcomeUnknown.add(inFlight);
+					if ((err as ErrorFields)?.outcomeUnknown) draftsOutcomeUnknown.add(content);
 					throw err;
 				}
 
 				// Sent. Recorded first, before anything that can fail: from here on a second call must not send it.
-				rememberSent(sentKey, date);
+				draftsSent.set(content, date);
 				// Nothing below throws: a failure is reported next to sent: true, so it never reads as "try again".
 				// partial comes from these states, never from the wording of the messages.
 				let copyFailed = false;
@@ -501,7 +495,7 @@ export const sendHandlers = {
 						const state = await removeOne(client, uid);
 						draftLeft = state === "not-flagged";
 						// Gone, or refused as \Deleted from now on. In every other case it stays recorded.
-						if (!draftLeft) forgetSent(sentKey);
+						if (!draftLeft) draftsSent.delete(content);
 						draft = SENT_DRAFT_MESSAGES[state];
 					} else {
 						draft = draftNotRemoved(`the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message`);
@@ -536,6 +530,7 @@ export const sendHandlers = {
 			return { ...done.result, disconnect: `failed: ${failureText(err)}` };
 		} finally {
 			draftsInFlight.delete(inFlight);
+			if (claimed !== undefined) draftsInFlight.delete(claimed);
 		}
 	},
 };
