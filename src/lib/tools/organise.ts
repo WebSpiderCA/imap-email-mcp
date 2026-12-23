@@ -230,7 +230,7 @@ export function organiseTools(config: OrganiseConfig): ToolDefinition[] {
 }
 
 /**
- * The organise group's handlers, by tool name (server.js calls each with the chosen account's config and the call's
+ * The organise group's handlers, by tool name (server.ts calls each with the chosen account's config and the call's
  * arguments). Every UID comes from parseUidTarget (one validated UID, or a list of up to MAX_BULK, duplicates dropped),
  * every argument is checked before anything is sent to the server, and every STORE, MOVE, COPY and EXPUNGE names one
  * validated UID, never a range or `*`; no EXPUNGE purges another message (UID EXPUNGE under UIDPLUS, else only the

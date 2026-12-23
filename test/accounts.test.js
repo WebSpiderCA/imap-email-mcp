@@ -22,7 +22,7 @@ import { outboxAttachments } from "../src/lib/attachments.ts";
 import { loadConfig, prepareAttachments, validateConfig } from "../src/lib/config.ts";
 import { resolvePasswords } from "../src/lib/credentials.ts";
 import { readSignature } from "../src/lib/signatureFile.ts";
-import { toolDefinitions } from "../src/lib/server.js";
+import { toolDefinitions } from "../src/lib/server.ts";
 import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS } from "./support/mcp.js";
 import { accountImap, inspect, startImap, startSmtp } from "./support/mocks.js";
 

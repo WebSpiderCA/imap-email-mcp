@@ -28,7 +28,7 @@ import {
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
-import { createServer } from "../src/lib/server.js";
+import { createServer } from "../src/lib/server.ts";
 import { call, connectMcp, envFor, escapeRegExp, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.js";
 import {
 	appendRaw,
@@ -1827,7 +1827,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 					.error,
 				/Sending is disabled/,
 			);
-			const { handlers } = await import("../src/lib/server.js");
+			const { handlers } = await import("../src/lib/server.ts");
 			await assert.rejects(
 				handlers.send_email(s.config, { to: "r@example.com", subject: "s", attachments: ["ok.txt"] }),
 				/Sending is disabled/,

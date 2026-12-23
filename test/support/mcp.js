@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../src/lib/config.ts";
-import { createServer } from "../../src/lib/server.js";
+import { createServer } from "../../src/lib/server.ts";
 
 /**
  * The entry point the startup tests start: src/index.js, or the file IMAP_MCP_ENTRY names (relative to the working

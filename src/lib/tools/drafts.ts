@@ -277,7 +277,7 @@ export function draftTools(config: DraftToolsConfig): ToolDefinition[] {
 }
 
 /**
- * The drafts group's handlers, by tool name (server.js calls each with the chosen account's config and the call's
+ * The drafts group's handlers, by tool name (server.ts calls each with the chosen account's config and the call's
  * arguments). A UID argument is one validated UID (parseUid), never a range or `*`, and only that message is ever
  * flagged or removed. Reading opens Drafts read-only and marks nothing read. Nothing is saved or changed until every
  * argument has been checked, though some are checked only after connecting (create_draft, update_draft). What a draft

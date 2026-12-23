@@ -8,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig } from "../src/lib/config.ts";
-import { createServer } from "../src/lib/server.js";
+import { createServer } from "../src/lib/server.ts";
 import { call, connectMcp, envFor } from "./support/mcp.js";
 import { hoodiecrow, inspect, LAYOUTS, mime, recordCommands, refuse, startImap } from "./support/mocks.js";
 
