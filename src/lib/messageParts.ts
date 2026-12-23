@@ -344,19 +344,24 @@ function decodeCharset(bytes: Buffer, charset: string | undefined): string {
 }
 
 /** The named character references a preview decodes (htmlText's entityText); any other name is left as written. */
-const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
+	["amp", "&"],
+	["lt", "<"],
+	["gt", ">"],
+	["quot", '"'],
+	["apos", "'"],
+	["nbsp", " "],
+]);
 
 /**
- * A character reference's text; an unknown name is left as written, an invalid code point dropped. As today,
- * `&constructor;` (in any case) is not left as written: it reads the object's inherited constructor, which the preview
- * shows as "function Object() { [native code] }" (a bug recorded in B34's Step 0, left as it is).
+ * A character reference's text; an unknown name is left as written, an invalid code point dropped.
  *
  * @param match The reference as written (`&name;`, `&#n;`, `&#xh;`).
  * @param name What is between `&` and `;`.
  * @return The character, the reference as written for an unknown name, or "" for an invalid code point.
  */
 function entityText(match: string, name: string): string {
-	if (name[0] !== "#") return NAMED_ENTITIES[name.toLowerCase()] ?? match;
+	if (name[0] !== "#") return NAMED_ENTITIES.get(name.toLowerCase()) ?? match;
 	const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
 	return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : "";
 }

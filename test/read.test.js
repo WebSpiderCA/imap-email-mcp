@@ -1239,6 +1239,14 @@ describe("the attachment rule and previews, directly", () => {
 		assert.equal(lone.attachments[0].part, "1");
 	});
 
+	it("previewText: a reference named like an Object.prototype property is left as written", async () => {
+		const { previewText } = await import("../src/lib/messageParts.ts");
+		const html = (s) => previewText(Buffer.from(s), { type: "text/html", charset: "utf-8" });
+		for (const name of ["constructor", "Constructor", "toString", "valueOf", "hasOwnProperty"])
+			assert.equal(html(`<p>a &${name}; b</p>`), `a &${name}; b`);
+		assert.equal(html("&amp;&LT;&gt;&quot;&apos;&nbsp;&#65;&#x42;&bogus;"), "&<>\"' AB&bogus;");
+	});
+
 	it("previewText: an escape, group, character or tag cut off by the 4 KB fetch is dropped", async () => {
 		const { previewText } = await import("../src/lib/messageParts.ts");
 		const qp = (s) =>
