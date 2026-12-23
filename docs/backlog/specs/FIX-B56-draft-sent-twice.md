@@ -145,4 +145,11 @@ content key is what is left. It is a second key in the same set and map, so both
 - A draft flagged \Deleted after its send and unflagged by the user can be sent again: no tool here takes the flag off. A
   test now pins it.
 
-Tests: 5 new, 4 of which fail on 5344d2b and one pins what stays. 47 wrong or older versions of the files, 11 of them new, each fail at least one test. `npm test`: 794, 790 pass, 0 fail, 4 skipped. The comparison of Step 0, run again on `src/` and `dist/`: the same counts, no unexplained difference.
+Tests: 5 new, 4 of which fail on 5344d2b and one pins what stays. 43 wrong versions of the fix (32 as before, 11 new) each
+fail at least one test, and so do the older versions of the files. `npm test`: 794, 790 pass, 0 fail, 4 skipped. The
+comparison of Step 0, run again on `src/` and `dist/`: the same counts, no unexplained difference.
+
+### FIX-B56 review (PR #74), step 3
+
+omp's fix check 1 on 134bd23, 2026-12-23, 15:31 to 15:34: **confirmed**, both of its findings fixed, no new defect and no nit.
+35,088 tokens in, 17,089 out, 711,936 from the cache, $0.0106.
