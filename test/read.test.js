@@ -8,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig } from "../src/lib/config.ts";
-import { searchUids } from "../src/lib/imapClient.ts";
+import { resolveSpecialFolder, searchUids } from "../src/lib/imapClient.ts";
 import { createServer } from "../src/lib/server.ts";
 import { call, connectMcp, envFor } from "./support/mcp.js";
 import { appendRaw, hoodiecrow, inspect, LAYOUTS, mime, recordCommands, refuse, startImap } from "./support/mocks.js";
@@ -1622,6 +1622,25 @@ describe("arguments and folder flags read exactly (FIX-LOWS)", () => {
 			(await call(mcp, "list_emails", { since_date: "0050-02-30" })).error,
 			"Error: since_date must be a date in YYYY-MM-DD format",
 		);
+	});
+
+	it('include_html must be true or false: the text "false" is refused, not read as true', async () => {
+		for (const value of ["false", "true", 0, 1])
+			assert.equal(
+				(await call(mcp, "get_email", { uid: 1, include_html: value })).error,
+				"Error: include_html must be true or false",
+			);
+		assert.match((await call(mcp, "get_email", { uid: 1, include_html: true })).html, /<p>Hi<\/p>/);
+		for (const args of [{}, { include_html: false }, { include_html: null }])
+			assert.equal((await call(mcp, "get_email", { uid: 1, ...args })).html, undefined);
+	});
+
+	it("\\Noselect counts in any letter case: not selectable in list_folders, never the Trash folder", async () => {
+		const selectable = Object.fromEntries((await call(mcp, "list_folders")).map((f) => [f.path, f.selectable]));
+		assert.deepEqual(selectable, { INBOX: true, Trash: false, "Trash/Bin": true, Upper: false, "Upper/Leaf": true });
+		const box = (path, ...flags) => ({ path, name: path.split("/").at(-1), delimiter: "/", flags: new Set(flags) });
+		const list = async () => [box("Trash", "\\noselect"), box("Trash/Bin")];
+		assert.equal(await resolveSpecialFolder({ list }, { folders: {} }, "trash"), "Trash/Bin");
 	});
 
 	it("searchUids: no folder open (imapflow's undefined) is the error a refused SEARCH is, never a list", async () => {
