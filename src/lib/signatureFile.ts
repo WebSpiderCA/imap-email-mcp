@@ -4,14 +4,14 @@
  * @license MIT
  */
 
-import type { BigIntStats } from "node:fs";
+import type { BigIntStats, Dir } from "node:fs";
 import {
 	closeSync,
 	constants as fsConstants,
 	fstatSync,
 	lstatSync,
+	opendirSync,
 	openSync,
-	readdirSync,
 	readSync,
 	realpathSync,
 } from "node:fs";
@@ -104,9 +104,8 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 		if (attachmentDir || otherDirs.length) {
 			// The file judged is the one that was read: a path re-pointed since then is refused, not judged by where it leads now.
 			const opened = fstatSync(fd, { bigint: true });
-			const real = realpathSync.native(file);
-			if (!isSameFile(lstatSync(real, { bigint: true }), opened))
-				throw new Error(`${name} was replaced while it was read; try again`);
+			const real = realPathOf(file, opened);
+			if (real === null) throw new Error(`${name} was replaced while it was read; try again`);
 			if (attachmentDir && signatureInAttachmentDir(real, opened, attachmentDir)) {
 				throw new Error(`${name} is inside ATTACHMENT_DIR; keep the signature outside the attachment folder`);
 			}
@@ -138,8 +137,30 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 	return text || null;
 }
 
-/** Whether two bigint stats are of one file: the same device and file id. */
+/**
+ * Whether two bigint stats are of one file: the same device and file id. A file system without file ids (0: FAT/exFAT,
+ * some shares) gives true for any two of its files.
+ */
 const isSameFile = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev && a.ino === b.ino;
+
+/**
+ * SIGNATURE_FILE's real path, when it still leads to the file that was read. On a file system without file ids that
+ * can't be told (isSameFile), so there the path is judged by where it leads now.
+ *
+ * @param file SIGNATURE_FILE's path (absolute: readSignature has checked it).
+ * @param opened The stats of the file that was read, from its handle.
+ * @return The real path; null when it leads to another file or to none. Throws the file system's error when the path
+ *   can't be followed for another reason (EACCES, say).
+ */
+function realPathOf(file: string, opened: BigIntStats): string | null {
+	try {
+		const real = realpathSync.native(file);
+		return isSameFile(lstatSync(real, { bigint: true }), opened) ? real : null;
+	} catch (err) {
+		if (errorCode(err) === "ENOENT") return null;
+		throw err;
+	}
+}
 
 /**
  * Whether the signature file is in ATTACHMENT_DIR (any depth: outbox/, received/ or another folder there): its real
@@ -173,25 +194,44 @@ function signatureInAttachmentDir(real: string, opened: BigIntStats, dir: string
  *
  * @param root The folder's real path.
  * @param target The file's stats.
- * @return True when an entry is the same file; false when none is. Throws the file system's error when a folder can't
- *   be read, and Error past MAX_LINK_ENTRIES entries: a file that can't be ruled out is never the signature.
+ * @return True when an entry is the same file; false when none is. Throws Error when a folder or an entry can't be read
+ *   (with the system error's code), past MAX_LINK_ENTRIES entries, and when the target's file system gives no file ids
+ *   to compare: a file that can't be ruled out is never the signature.
  */
 function hasLinkTo(root: string, target: BigIntStats): boolean {
+	if (target.ino === 0n)
+		throw new Error(
+			"SIGNATURE_FILE has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy",
+		);
 	const folders = [root];
 	let entries = 0;
 	for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
-		for (const entry of readdirSync(folder, { withFileTypes: true })) {
-			if (++entries > MAX_LINK_ENTRIES)
-				throw new Error(
-					"SIGNATURE_FILE has another hard link, and an attachment folder holds too many files to rule it out there: use a copy",
-				);
-			const path = join(folder, entry.name);
-			if (entry.isDirectory()) folders.push(path);
-			// undefined: the entry was removed meanwhile.
-			else if (entry.isFile()) {
-				const st = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-				if (st && isSameFile(st, target)) return true;
+		let dir: Dir | undefined;
+		try {
+			dir = opendirSync(folder);
+			for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
+				if (++entries > MAX_LINK_ENTRIES)
+					throw new Error(
+						"SIGNATURE_FILE has another hard link, and an attachment folder holds too many files to rule it out there: use a copy",
+					);
+				const path = join(folder, entry.name);
+				if (entry.isDirectory()) folders.push(path);
+				// undefined: the entry was removed meanwhile.
+				else if (entry.isFile()) {
+					const st = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+					if (st && isSameFile(st, target)) return true;
+				}
 			}
+		} catch (err) {
+			// Its own text: readSignature would give the code as SIGNATURE_FILE's ("does not exist").
+			const code = errorCode(err);
+			if (code)
+				throw new Error(
+					`SIGNATURE_FILE has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
+				);
+			throw err;
+		} finally {
+			dir?.closeSync();
 		}
 	}
 	return false;

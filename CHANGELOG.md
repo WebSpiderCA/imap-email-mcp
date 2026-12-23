@@ -24,8 +24,8 @@ cut with.
   `SMTP_TLS_REJECT_UNAUTHORIZED` take `true`, or exactly `false`: `False`, `no` or `0` used to leave them on without a
   word. `ALLOW_SEND` and `ALLOW_PERMANENT_DELETE` take `true`, `yes`, `on` or `1`, or `false`, `no`, `off` or `0`: anything
   else used to count as off. Ports, timeouts and the other numbers are digits only: `0x10` and `1e3` used to be read as 16
-  and 1000. No value changes its meaning; the server either reads it as before or doesn't start. A blank
-  `IMAP_CONNECTION_TIMEOUT` no longer hides a set `IMAP_AUTH_TIMEOUT`. See
+  and 1000. No value changes its meaning; the server either reads it as before or doesn't start. A blank setting still
+  counts as not set; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no longer hides a set `IMAP_AUTH_TIMEOUT`. See
   [Optional Environment Variables](README.md#optional-environment-variables).
 
 ### Changed
@@ -55,8 +55,10 @@ cut with.
 - **`send_draft` never sends the same draft twice when it couldn't be removed from Drafts.** After a send, the draft stays
   in Drafts when the server refuses to flag it, or Drafts can't be reopened or its UIDVALIDITY changed. A second
   `send_draft` then sent it again: only the first result's "do not retry" stood in the way. The server now remembers such
-  a draft by its content and refuses it, saying when it was sent, until the server restarts; an edited draft can be
-  sent. In 2.3.0 too.
+  a draft by its content and its UID and refuses it, saying when it was sent, until the server restarts; an edited draft
+  can be sent. A draft still being sent, or whose send ended "unknown whether it was sent", is now refused by its content
+  too, so also when a UIDVALIDITY change gave it another UID. Two accounts whose `IMAP_HOST` or `IMAP_USER` differ only in
+  letter case count as one mailbox in all of this. In 2.3.0 too.
 - **After the SMTP server has accepted a message, `send_email` and `send_draft` always return `sent: true`.** A few
   failures after the send (an error without any value, an IMAP connection that couldn't be closed) could make the call
   fail although the mail had gone out. They are now in the result; `disconnect: "failed: <why>"` is new, and is there only

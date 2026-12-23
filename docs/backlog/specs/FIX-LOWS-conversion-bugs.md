@@ -47,7 +47,8 @@ One or more per row, each run against the old code once to show it fails.
 
 - **Settings read loosely** (`IMAP_TLS=False` stays on, `ALLOW_SEND=yes` counts as off, numbers accept `0x10`). Default:
   an unrecognised value stops the server at startup with a message naming the setting and the values it takes. This can
-  stop a server that starts today, so it goes under `### Breaking`. The owner may prefer a warning only.
+  stop a server that starts today, so it goes under `### Breaking`. **Decided by the owner, 2026-12-23: the server stops
+  (D53).**
 
 ## Step 0
 
@@ -71,20 +72,24 @@ Every row of the table is in the code as described, but for the two notes under 
 - `download_attachment`: the later attachments are still tried. The entry says the file may have been saved, because the
   one known way to get there (a test setting) throws after the write.
 - `smtpClient`: nodemailer reports a TLS error during the handshake and one after it alike, and after it the password may
-  have been sent. Only its log tells them apart, so the transport is given a `logger` that looks for the one entry
-  "Connection upgraded with STARTTLS" and keeps nothing. If a later nodemailer changes that text, a test fails. A
-  connection reset or timed out during the handshake keeps its own error, as before.
+  have been sent. Only its log tells them apart. As built, a `logger` looked for the entry "Connection upgraded with
+  STARTTLS"; the review turned that round (a missing entry read as "nothing was sent"): the logger now looks at the
+  commands nodemailer logs before it sends them (`transactionLog`; it hides the credentials), and "neither the password
+  nor the message was sent" is said only while the last one is `STARTTLS`. No such entry: nodemailer's own error. A reset
+  or a timeout during the handshake is reported the same way.
 
-**Settings** (the open question). Built as the spec's default, in its own commit, so it can become a warning; the owner may
-still choose that.
+**Settings** (the open question). Built as the spec's default. The owner's answer, 2026-12-23: an unrecognised value stops
+the server at startup, as built, not a warning (D53).
 
 - `ALLOW_SEND=yes` counted as on, not off as the spec says; it still does, with `true`, `on` and `1`.
 - `False` for `IMAP_TLS`, `SMTP_SECURE` and `*_TLS_REJECT_UNAUTHORIZED` is reported, not taken as `false`: it left the
   protection on until now, and an upgrade must not turn it off silently. `IMAP_REQUIRE_TLS` and `HIDE_AUTOMATED` take any
   case already and are unchanged.
 - A blank `IMAP_CONNECTION_TIMEOUT` no longer hides `IMAP_AUTH_TIMEOUT` (B43's third point).
-- B64's check lets the certificate settings be named only in `accounts.ts` and where `config.ts` reads them, so the new
-  check takes its names from `ACCOUNT_SETTINGS`. It only reads them, and `test/tls.test.js` passes unedited.
+- B64's check let the certificate settings be named only in `accounts.ts` and where `config.ts` reads them. As built, the
+  new check took its names from `ACCOUNT_SETTINGS` by a pattern, which B64's check couldn't see. Since the review it
+  names them plainly in `TLS_SETTINGS`, and `test/tls.test.js` pins that list and its one use, and refuses any assignment
+  to `env[...]` in `config.ts`.
 
 **Rows added after the spec**
 
@@ -95,9 +100,26 @@ still choose that.
   kept; for the nits sweep to decide.
 - B57's cut emoji (nits sweep), `keepCorrupt` (B66) and B64's certificate wording (B60) are other items'.
 
-**Tests.** 25 new tests. Against the base's `src/` 24 fail; the other one ("a TLS failure after the upgrade") guards against
+**Tests.** 25 new tests in the build (the review's are in its section). Against the base's `src/` 24 fail; the other one ("a TLS failure after the upgrade") guards against
 saying too much and fails when the upgrade check is removed. No existing assertion was edited.
 
 ## Review
 
-(Filled in by the review stage.)
+### FIX-LOWS review (PR #75), step 1
+
+omp reviewed d18daa4 on 2026-12-23 (15 minutes, 99 commands, $0.09); the findings marked "own" are the reviewing agent's.
+
+| Finding | Outcome |
+| --- | --- |
+| own, defect: if a later nodemailer (`^10.6.7`) changes or drops the log text "Connection upgraded with STARTTLS", a TLS failure after AUTH says the password was not sent | Fixed: said only while the last command nodemailer logged is `STARTTLS`; without that entry its own error is passed on. Tests with the log silent, reworded and relabelled |
+| own: a reset or timeout during the handshake kept its own error, though the CHANGELOG says "whatever the reason" | Fixed by the same change; a test with a reset |
+| own: the certificate settings' names were taken by a pattern B64's check can't see | Named plainly in `TLS_SETTINGS`; `test/tls.test.js` pins the list and its one use, and refuses an assignment to `env[...]` in `config.ts` |
+| 1 (and own), defect: a number of 309 digits or more is read as Infinity and accepted | Fixed: `Number.isSafeInteger`, as the accounts file has it |
+| 2 (and own): an attachment folder that can't be searched is reported as SIGNATURE_FILE's error; a file removed during the read is "does not exist" | Fixed: its own text; "was replaced while it was read" |
+| 3: without file ids (inode 0) every file compares the same | Fixed for hard links: refused, naming the reason. A re-pointed path can't be told there: the real path alone decides, as `attachments.ts` does; documented |
+| 4, 5: stale comments in `search.ts` and `accounts.ts` | Fixed |
+| 6: `unexpected error ()` for an empty message | Fixed: "no error text" |
+| 7: `formatAddress` can return undefined | Fixed: "" (the listing is the same) |
+| 8: the docs don't say a blank setting counts as not set | Fixed in README, CHANGELOG and .env.example |
+| 9: the 50,000-entry cap comes after the whole folder is read | Fixed: read one entry at a time |
+| own: a comment in `send.test.js` was left above the wrong `describe` | Fixed |

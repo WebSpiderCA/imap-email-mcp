@@ -4,11 +4,12 @@
 //   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
 import { ImapFlow } from "imapflow";
-import { describe, it, before, after } from "node:test";
+import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect as connectNet, createServer as createNetServer } from "node:net";
+import nodemailer from "nodemailer";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -333,7 +334,8 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		});
 	});
 
-	it("SMTP: a STARTTLS answered with something other than TLS says neither the password nor the message was sent", async () => {
+	/** Sends through a server that answers STARTTLS's 220 and then does `onHello` to the client's TLS hello. */
+	async function sendToBrokenTls(onHello, check) {
 		const imap = await startImap("plain");
 		const commands = [];
 		const server = createNetServer((socket) => {
@@ -341,7 +343,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			socket.on("error", () => {});
 			socket.write("220 test ESMTP\r\n");
 			socket.on("data", (chunk) => {
-				if (isUpgrading) return socket.write("500 what was that?\r\n");
+				if (isUpgrading) return onHello(socket);
 				const command = String(chunk).trim();
 				commands.push(command);
 				isUpgrading = command === "STARTTLS";
@@ -351,20 +353,39 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const mcp = await connectMcp(smtpEnv(imap.address().port, server.address().port));
 		try {
-			const res = await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" });
-			assert.match(
-				res.error,
-				/^Error: STARTTLS with the SMTP server failed \(.*wrong version number.*\S\), so neither the password nor the message was sent\. Use SMTP_SECURE=true \(port 465\), or set SMTP_REQUIRE_TLS=false only for a trusted local server\.$/,
-			);
+			check(await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" }));
 			assert.deepEqual([commands.length, /^EHLO /.test(commands[0]), commands[1]], [2, true, "STARTTLS"]);
 		} finally {
 			await mcp.close();
 			await new Promise((resolve) => server.close(resolve));
 			await new Promise((resolve) => imap.close(resolve));
 		}
+	}
+
+	it("SMTP: a STARTTLS answered with something other than TLS says neither the password nor the message was sent", async () => {
+		await sendToBrokenTls(
+			(socket) => socket.write("500 what was that?\r\n"),
+			(res) =>
+				assert.match(
+					res.error,
+					/^Error: STARTTLS with the SMTP server failed \(.*wrong version number.*\S\), so neither the password nor the message was sent\. Use SMTP_SECURE=true \(port 465\), or set SMTP_REQUIRE_TLS=false only for a trusted local server\.$/,
+				),
+		);
 	});
 
-	it("SMTP: a TLS failure after the upgrade, once the password was sent, never says it was not", async () => {
+	it("SMTP: a connection reset during the STARTTLS handshake says so too", async () => {
+		await sendToBrokenTls(
+			(socket) => socket.resetAndDestroy(),
+			(res) =>
+				assert.match(
+					res.error,
+					/^Error: STARTTLS with the SMTP server failed \(.+\), so neither the password nor the message was sent\. Use SMTP_SECURE=true/,
+				),
+		);
+	});
+
+	/** Sends through a server whose TLS breaks once it has the password; `res` is send_email's result. */
+	async function breakAfterAuth(check) {
 		const imap = await startImap("plain");
 		const smtp = await startSmtp({ starttls: true });
 		smtp.server.on("error", () => {}); // the client's TLS alert, which would otherwise end the test process
@@ -383,14 +404,42 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		try {
 			const res = await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" });
 			assert.equal(smtp.auths.length, 1, "the password was sent");
-			assert.match(res.error, /SSL routines/, "a TLS failure, as before the upgrade");
-			assert.doesNotMatch(res.error, /STARTTLS|password/);
 			assert.equal(smtp.received.length, 0);
+			check(res);
 		} finally {
 			await mcp.close();
 			await new Promise((resolve) => proxy.close(resolve));
 			await new Promise((resolve) => smtp.server.close(resolve));
 			await new Promise((resolve) => imap.close(resolve));
+		}
+	}
+
+	it("SMTP: a TLS failure after the upgrade, once the password was sent, never says it was not", async () => {
+		await breakAfterAuth((res) => {
+			assert.match(res.error, /SSL routines/, "a TLS failure, as before the upgrade");
+			assert.doesNotMatch(res.error, /STARTTLS|password/);
+		});
+	});
+
+	it("SMTP: nor does it when nodemailer's log says nothing, or something else (another version of it)", async () => {
+		const create = nodemailer.createTransport;
+		const nothing = () => {};
+		for (const relog of [
+			() => nothing,
+			(debug) => (entry, message) => debug(entry, `> ${message}`),
+			(debug) => (entry, message) => debug({ ...entry, tnx: "smtp" }, message),
+		]) {
+			mock.method(nodemailer, "createTransport", (options) =>
+				create({ ...options, logger: { debug: relog(options.logger.debug ?? options.logger.info) } }),
+			);
+			try {
+				await breakAfterAuth((res) => {
+					assert.match(res.error, /SSL routines/);
+					assert.doesNotMatch(res.error, /STARTTLS|password/);
+				});
+			} finally {
+				mock.restoreAll();
+			}
 		}
 	});
 
@@ -752,8 +801,8 @@ describe("configuration", () => {
 		}
 	});
 
-	it("a number is digits only: 0x10, 1e3, 1.0 and +5 stop the server", () => {
-		for (const value of ["0x10", "1e3", "1.0", "+5", "0b1", "1 000"])
+	it("a number is digits only: 0x10, 1e3, 1.0 and +5 stop the server, as does one too large to be exact", () => {
+		for (const value of ["0x10", "1e3", "1.0", "+5", "0b1", "1 000", "9".repeat(16), "9".repeat(400)])
 			assert.deepEqual(validateConfig(loadConfig({ ...base, IMAP_PORT: value })), [
 				`IMAP_PORT must be a positive whole number (got "${value}")`,
 			]);
