@@ -2178,6 +2178,36 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		assert.equal(readFileSync(stream, "latin1"), "[ZoneTransfer]\r\nZoneId=3\r\n");
 	});
 
+	it("a save that throws fails only its own entry: the files saved before and after it are listed", async () => {
+		// markOptions (a test hook) is read after a file is written: null makes that attachment's save throw.
+		let reads = 0;
+		const { mcp, received } = await client({}, (config) =>
+			Object.defineProperty(config, "markOptions", {
+				get: () => (++reads === 2 ? null : { platform: "linux" }),
+			}),
+		);
+		try {
+			const res = await call(mcp, "download_attachment", { uid: 2 });
+			assert.ok(!res.error, res.error);
+			assert.deepEqual(
+				[res[0], res[2]],
+				[
+					{ index: 0, filename: "q1.bin", saved_as: "received/q1.bin", size: 10 },
+					{ index: 2, filename: "q3.bin", saved_as: "received/q3.bin", size: 10 },
+				],
+			);
+			const { failed, ...rest } = res[1];
+			assert.deepEqual(rest, { index: 1, filename: "q2.bin" });
+			assert.match(
+				failed,
+				/^unexpected error \(.*null.*\): the file may have been saved, so look in received\/ before trying again$/,
+			);
+			assert.equal(readFileSync(received("q2.bin"), "utf8"), "abcdefghij", "as the entry says, it may be there");
+		} finally {
+			await mcp.close();
+		}
+	});
+
 	it("checkFolder refuses when its check fails in a way it can't name", async () => {
 		const { checkFolder } = await import("../src/lib/attachments.ts");
 		for (const thrown of [undefined, null, {}, new Error("")]) {

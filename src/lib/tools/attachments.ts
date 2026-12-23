@@ -61,7 +61,7 @@ type SaveCall = Parameters<typeof saveAttachment>[5];
 
 /**
  * download_attachment's result for one attachment: saveAttachment's, or `failed` with FolderChanged's message (the save
- * it stopped at and every later one) or the MAX_SAVES notice (not attempted).
+ * it stopped at and every later one), with another error its save threw, or with the MAX_SAVES notice (not attempted).
  */
 type SaveResult = Awaited<ReturnType<typeof saveAttachment>>;
 
@@ -129,6 +129,20 @@ export function attachmentTools(config: AttachmentToolsConfig): ToolDefinition[]
 }
 
 /**
+ * The reason for an attachment whose save threw something other than FolderChanged. saveAttachment gives every failure
+ * it expects as a result, so this one may come after the file was written.
+ *
+ * @param err What the save threw.
+ * @return The text for `failed`: the error's code, else its message (never both: a file system error's message names
+ *   the absolute path).
+ */
+function unexpectedFailure(err: unknown): string {
+	const code = err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : undefined;
+	const reason = code ?? (err instanceof Error ? err.message : "no error text");
+	return `unexpected error (${reason}): the file may have been saved, so look in received/ before trying again`;
+}
+
+/**
  * The attachments group's handlers, by tool name (server.ts calls each with the chosen account's config and the call's
  * arguments). Neither works without ATTACHMENT_DIR, and no path or file name can be chosen by the caller: files are
  * listed only from ATTACHMENT_DIR's outbox/ and received/, and saved only in received/, under a name made safe from the
@@ -166,21 +180,21 @@ export const attachmentHandlers = {
 	 * before a connection is opened; the folder is opened read-only and each part is fetched with BODY.PEEK, so nothing
 	 * is marked read; the UID is one validated UID, never a range or `*`. At most MAX_SAVES attachments are tried per
 	 * call, one at a time, and their saves share one byte total (`call`). When ATTACHMENT_DIR or received/ changes
-	 * part-way (FolderChanged), the remaining ones are not tried, and what was saved before is still reported.
+	 * part-way (FolderChanged), the remaining ones are not tried, and what was saved before is still reported. After any
+	 * other error from a save they are still tried.
 	 *
 	 * @param config The account's config: ATTACHMENT_DIR, the limits and the IMAP settings.
 	 * @param args The call's arguments (untrusted): uid, folder (default INBOX), index (get_email's, 0-based, embedded
 	 *   images included; undefined or null for every attachment).
 	 * @return A promise of one entry per attachment chosen, in index order: saveAttachment's result; `failed` with
-	 *   FolderChanged's message for the one it stopped at and every later one; `failed` "not attempted: ..." for each
-	 *   past MAX_SAVES. Rejects, in this order: with InputError when ATTACHMENT_DIR is unset (or attachmentFolders'
-	 *   Error, as list_attachments); with InputError when uid isn't one positive integer, folder isn't a folder name
-	 *   without line breaks, or index isn't a whole number from 0 to MAX_PART_INDEX; with FolderChanged when
-	 *   ATTACHMENT_DIR or received/ is no longer the folder found at startup, or can't be read; all before connecting.
-	 *   Then as withImap's connect, mailboxOpen and the fetch reject; with InputError when the message isn't there, when
-	 *   the server gave no structure for it, when it has no attachment of that index, or, without index, when it has none
-	 *   to save. An error other than FolderChanged from a save rejects too, and the results so far are lost (the files
-	 *   saved stay).
+	 *   FolderChanged's message for the one it stopped at and every later one; `failed` with unexpectedFailure's text for
+	 *   one whose save threw another error; `failed` "not attempted: ..." for each past MAX_SAVES. Rejects, in this
+	 *   order: with InputError when ATTACHMENT_DIR is unset (or attachmentFolders' Error, as list_attachments); with
+	 *   InputError when uid isn't one positive integer, folder isn't a folder name without line breaks, or index isn't a
+	 *   whole number from 0 to MAX_PART_INDEX; with FolderChanged when ATTACHMENT_DIR or received/ is no longer the
+	 *   folder found at startup, or can't be read; all before connecting. Then as withImap's connect, mailboxOpen and the
+	 *   fetch reject; with InputError when the message isn't there, when the server gave no structure for it, when it has
+	 *   no attachment of that index, or, without index, when it has none to save.
 	 */
 	async download_attachment(config: AccountConfig, args: ToolArgs): Promise<SaveResult[]> {
 		const folders = attachmentFolders(config);
@@ -234,9 +248,8 @@ export const attachmentHandlers = {
 					try {
 						results.push(await saveAttachment(client, config, folders, uid, a, call));
 					} catch (err) {
-						if (!(err instanceof FolderChanged)) throw err;
-						stopped = err.message;
-						results.push({ ...entry, failed: stopped });
+						if (err instanceof FolderChanged) stopped = err.message;
+						results.push({ ...entry, failed: stopped ?? unexpectedFailure(err) });
 					}
 				}
 			}
