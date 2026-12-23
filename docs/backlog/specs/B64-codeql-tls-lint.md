@@ -65,9 +65,11 @@ change a client's option or its setting. The other two add a second client that 
 can see.
 
 **Seen, not changed:** with TLS from the start, a refused certificate is reported as the library words it
-(`Error: self-signed certificate`), without naming the setting as the STARTTLS error does.
+(`Error: self-signed certificate`, with advice added by Node 24 and later), without naming the
+setting as the STARTTLS error does.
 
-**CodeQL's first results.** To be filled in from the first run on the PR.
+**CodeQL's first results.** The first run (PR #73, CodeQL 2.27.7, 103 rules) read all 31 files in `src/` and raised no
+alert, so there was nothing to fix or dismiss.
 
 **Open questions:** none.
 

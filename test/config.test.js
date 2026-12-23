@@ -213,7 +213,9 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 				const mcp = await connectMcp(tlsEnv(envFor(port, { IMAP_TLS: "true" })));
 				try {
 					const res = await call(mcp, "list_folders");
-					assert.equal(res.error, "Error: self-signed certificate");
+					// Node 24 and later add advice after this
+					assert.match(res.error, /^Error: self-signed certificate/);
+					assert.doesNotMatch(res.error, /testpass/);
 					assert.deepEqual(logins, [], "the server never saw LOGIN");
 				} finally {
 					await mcp.close();
