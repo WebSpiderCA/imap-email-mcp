@@ -62,7 +62,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B39** | `accounts` (492): PR #51 | **B54** | `tools/read` (544): PR #66 |
 | **B40** | `credentials` (291): PR #52 | **B55** | `tools/drafts` (291): PR #68 |
 | **B41** | `attachments` (871): PR #53 | **B56** | `tools/send` (296): PR #69 |
-| **B42** | `checkState` (322): PR #54 | **B57** | `server` (377) |
+| **B42** | `checkState` (322): PR #54 | **B57** | `server` (377): PR #70 |
 | **B43** | `config` (453): PR #55 | **B58** | `index` (89); `allowJs` removed, no `.js` left in `src/` |
 | **B44** | `imapClient` (151): PR #56 | | |
 
