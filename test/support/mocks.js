@@ -190,10 +190,10 @@ export async function accountImap(layout, user, password, plugins = []) {
 }
 
 /**
- * A capturing SMTP server. rejectData refuses every message at DATA; rejectRcpt lists addresses refused at RCPT TO
- * (550); onMessage runs before a message is accepted.
+ * A capturing SMTP server. rejectData refuses every message at DATA (a function: those for which it returns true);
+ * rejectRcpt lists addresses refused at RCPT TO (550); onMessage runs, and is awaited, before a message is accepted.
  * starttls offers STARTTLS and secure starts in TLS (both with smtp-server's built-in certificate); auths records each
- * AUTH and whether the connection was encrypted then.
+ * AUTH and whether the connection was encrypted then; errors holds the server's own errors when secure.
  */
 export async function startSmtp({
 	rejectData = false,
@@ -222,18 +222,21 @@ export async function startSmtp({
 		onData(stream, session, cb) {
 			const chunks = [];
 			stream.on("data", (c) => chunks.push(c));
-			stream.on("end", () => {
-				if (rejectData) return cb(Object.assign(new Error("Message refused"), { responseCode: 554 }));
-				onMessage?.();
+			stream.on("end", async () => {
+				if (typeof rejectData === "function" ? rejectData() : rejectData)
+					return cb(Object.assign(new Error("Message refused"), { responseCode: 554 }));
+				await onMessage?.();
 				received.push({ envelope: session.envelope, raw: Buffer.concat(chunks).toString() });
 				cb();
 			});
 		},
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-	// With secure, a client that refuses the certificate is an 'error' event here, which would end the test process.
-	if (secure) server.on("error", () => {});
-	return { server, received, auths, port: server.server.address().port };
+	// With secure, a client that refuses the certificate is an 'error' event here, which would end the test process: it
+	// is kept for the test to read instead.
+	const errors = [];
+	if (secure) server.on("error", (err) => errors.push(err));
+	return { server, received, auths, errors, port: server.server.address().port };
 }
 
 export async function inspect(port, folder) {

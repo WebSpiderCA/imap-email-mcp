@@ -765,7 +765,7 @@ Once configured, use natural language:
 - Nothing was changed: without UIDPLUS the server can't expunge one message on its own, so the tool refused before changing anything. Move it to Trash instead. A refused expunge on a server that has UIDPLUS is under "flagged \Deleted but not removed" below.
 
 **"not removed: ... (do not retry: it was sent ...)"** / **`sent_copy: "failed: ..."`** (`send_draft`; the result has `partial: true`)
-- The draft was sent. Then the server refused to remove the draft, or to file the Sent copy. Don't retry, which would send it again: delete the draft in your mail client. A draft flagged deleted (a send on a server without UIDPLUS) is refused by `send_draft`, so it can't go out twice.
+- The draft was sent. Then the server refused to remove the draft, or to file the Sent copy. Don't retry: delete the draft in your mail client. A draft that is still in Drafts unflagged is refused from then on (`was already sent by this server at ...`), under any UID, unless you edit it; a restarted server doesn't remember it, and a retry would send it again. A draft flagged deleted (a send on a server without UIDPLUS) is refused by `send_draft`, so it can't go out twice.
 
 **"still in the source folder ... (do not retry)"** / **"still in Drafts ... (do not retry)"** (the result has `partial: true`)
 - The message was copied (or the new draft saved), but the old one was not removed: the server refused to flag it as deleted, or, for `update_draft`, Drafts couldn't be opened read-write, so it is now in both places. Don't retry, which would make another copy: delete the original in your mail client.
