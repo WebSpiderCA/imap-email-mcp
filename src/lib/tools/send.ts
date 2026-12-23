@@ -55,7 +55,7 @@ type SendToolsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes">;
 
 /**
  * The message send_email builds, sends and files a copy of: draftFromArgs' (a reply's or a forward's own, read through
- * the client), which is also what mailFromArgs gives a new message. `replyTarget` (the original to flag \\Answered
+ * the client), which is also what mailFromArgs gives a new message. `replyTarget` (the original to flag \Answered
  * once sent), `replyToDiffers` and `forwardedAttachments` are set as properties that are not enumerable, so they never
  * reach nodemailer.
  */
@@ -80,7 +80,7 @@ type DraftAnswered = NonNullable<Awaited<ReturnType<typeof markAnsweredById>>>;
 
 /**
  * send_email's result: the send (the Message-ID and the recipients the SMTP server accepted and rejected), what became
- * of the Sent copy and of a reply's \\Answered (never an error), and only what applies: a reply's reply_to_latest
+ * of the Sent copy and of a reply's \Answered (never an error), and only what applies: a reply's reply_to_latest
  * (replyResult), a forward's forwarded_attachments (forwardedResult), reply_to_differs, and the files attached from
  * outbox/.
  */
@@ -99,7 +99,8 @@ type SendEmailResult = {
 
 /**
  * send_draft's result: the send, what became of its Sent copy and of the draft in Drafts (never an error), what became
- * of the original a reply draft answers, and partial: true only when the draft may still be in Drafts.
+ * of the original a reply draft answers, and partial: true when the Sent copy failed or the draft may still be in
+ * Drafts. A draft the server only flagged \Deleted is not partial on its own.
  */
 type SendDraftResult = {
 	sent: true;
@@ -244,7 +245,7 @@ export const sendHandlers = {
 	 * forward over MAX_READ_BYTES); only then are the message's own fields read (mailFromArgs), so a message that is
 	 * not addressed or named is refused after the original has been read. A message carrying files or a forward's
 	 * attachments is refused over MAX_SEND_BYTES (checkMessageSize) before anything is sent. Once sendMessage resolves
-	 * nothing below throws: the Sent copy and a reply's \\Answered are reported beside sent: true, since an error there
+	 * nothing below throws: the Sent copy and a reply's \Answered are reported beside sent: true, since an error there
 	 * would invite a retry and send the mail again.
 	 *
 	 * @param config The account's config: ALLOW_SEND, its SMTP and IMAP settings, EMAIL_FROM, the signature's,
@@ -339,12 +340,14 @@ export const sendHandlers = {
 	 * connection, so the call is refused before the mailbox is reached. The draft is claimed in draftsInFlight before
 	 * its first await, so a second send_draft for the same draft is refused before it reads anything, and the claim is
 	 * always released in `finally`. A draft whose earlier send ended "unknown whether it was sent" is refused from then
-	 * on (draftsOutcomeUnknown, D13): it is never removed, so a retry can't send it twice. It must be flagged \\Draft
-	 * (requireDraftFlag) and not \\Deleted, be within MAX_SEND_BYTES (the server's size, then the bytes read), and have
+	 * on (draftsOutcomeUnknown, D13): it is never removed, so a retry can't send it twice. It must be flagged \Draft
+	 * (requireDraftFlag) and not \Deleted, be within MAX_SEND_BYTES (the server's size, then the bytes read), and have
 	 * recipients, each refused before anything is sent. Only the Date changes, to the send time (restamp), and Bcc is
-	 * left out of the message sent but kept in the Sent copy. Nothing below the send throws: a failed Sent copy, a
-	 * failed \\Answered flag or a draft left in Drafts is reported beside sent: true, and partial: true comes from
-	 * those states, never from the wording of the messages, so nothing reads as "try again".
+	 * left out of the message sent but kept in the Sent copy. Nothing below the send rejects for a thrown Error: a
+	 * failed Sent copy, a failed \Answered flag or a draft left in Drafts is reported beside sent: true, and partial: true
+	 * comes from those states, never from the wording of the messages, so nothing reads as "try again". The one
+	 * exception is a caught value that is null or undefined: reading `.message` of it throws inside its catch, and the
+	 * call rejects as the old module's plain `err.message` did.
 	 *
 	 * @param config The account's config: ALLOW_SEND, its SMTP and IMAP settings, EMAIL_FROM, SMTP_SAVE_SENT and the
 	 *   Sent folder's override.
@@ -353,13 +356,14 @@ export const sendHandlers = {
 	 * @return A promise of SendDraftResult: the send (the Message-ID the draft carries, or null when it names none,
 	 *   and the recipients the SMTP server accepted and rejected), sent_copy, draft (what became of it: SENT_DRAFT_MESSAGES'
 	 *   states, or why it was left), answered for a draft that is a reply (markAnsweredById's status, absent when it
-	 *   is not one), and partial: true when the draft may still be in Drafts. Rejects, before any connection, with
-	 *   InputError as ALLOW_SEND is off, SMTP_HOST is unset, `attachments` is given, `uid` is not a UID or EMAIL_FROM
-	 *   has no address (envelopeSender), or the same draft is already being sent or was sent with an unknown outcome;
-	 *   then as the connection fails, requireSpecialFolder finds no Drafts folder, the draft is not there, is flagged
-	 *   \\Deleted, is not a draft, or is over MAX_SEND_BYTES, as simpleParser cannot read its headers, or as it has no
-	 *   recipients; then, only for the send itself, as sendMessage fails (a failure after the message data was handed
-	 *   over, D13, adds the draft to draftsOutcomeUnknown before it is rethrown). Nothing after the send rejects.
+	 *   is not one), and partial: true when the Sent copy failed or the draft may still be in Drafts. Rejects, before
+	 *   any connection, with InputError as ALLOW_SEND is off, SMTP_HOST is unset, `attachments` is given, `uid` is not
+	 *   a UID or EMAIL_FROM has no address (envelopeSender), or the same draft is already being sent or was sent with
+	 *   an unknown outcome; then as the connection fails, requireSpecialFolder finds no Drafts folder, the draft is not
+	 *   there, is flagged \Deleted, is not a draft, or is over MAX_SEND_BYTES, as simpleParser cannot read its headers,
+	 *   or as it has no recipients; then, only for the send itself, as sendMessage fails (a failure after the message
+	 *   data was handed over, D13, adds the draft to draftsOutcomeUnknown before it is rethrown). After the send the
+	 *   call rejects only for a caught value that is null or undefined, whose `.message` throws inside its catch.
 	 */
 	async send_draft(config: AccountConfig, args: ToolArgs): Promise<SendDraftResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_draft);
@@ -432,8 +436,10 @@ export const sendHandlers = {
 					throw err;
 				}
 
-				// Sent. Nothing below throws: a failure is reported next to sent: true, so it never reads as "try again".
-				// partial comes from these states, never from the wording of the messages.
+				// Sent. Nothing below rejects for a thrown Error: a failure is reported next to sent: true, so it never
+				// reads as "try again". A caught null or undefined is the exception: reading `.message` throws inside the
+				// catch, as the old module's plain `err.message` did. partial comes from these states, never from the
+				// wording of the messages.
 				let copyFailed = false;
 				let sentCopy: SentCopyResult = sentCopySkipped(config, client);
 				if (!sentCopy) {
