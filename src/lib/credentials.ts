@@ -1,7 +1,7 @@
 /**
  * IMAP Email MCP Server: the mail password from the OS credential store (B8).
  *
- * IMAP_PASSWORD_CREDENTIAL / SMTP_PASSWORD_CREDENTIAL name a stored credential; index.js reads it once at startup
+ * IMAP_PASSWORD_CREDENTIAL / SMTP_PASSWORD_CREDENTIAL name a stored credential; index.ts reads it once at startup
  * and the password is held only in memory. Each platform's fixed command runs through execFile (never a shell, the
  * arguments as an array), with no native dependency:
  * - Windows: powershell.exe under %SystemRoot% (a drive path), -EncodedCommand with a script that calls CredReadW (a

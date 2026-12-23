@@ -9,12 +9,12 @@ import { loadConfig } from "../../src/lib/config.ts";
 import { createServer } from "../../src/lib/server.ts";
 
 /**
- * The entry point the startup tests start: src/index.js, or the file IMAP_MCP_ENTRY names (relative to the working
+ * The entry point the startup tests start: src/index.ts, or the file IMAP_MCP_ENTRY names (relative to the working
  * directory), so CI runs the same tests against the built dist/index.js (B28).
  */
 export const INDEX_PATH = process.env.IMAP_MCP_ENTRY
 	? resolve(process.env.IMAP_MCP_ENTRY)
-	: fileURLToPath(new URL("../../src/index.js", import.meta.url));
+	: fileURLToPath(new URL("../../src/index.ts", import.meta.url));
 
 export const connectMcp = (env) => connectConfig(loadConfig(env));
 
@@ -99,7 +99,7 @@ export async function assertQuotesValue(mcp, tool, field, value) {
 }
 
 /**
- * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
+ * Every variable loadConfig reads. index.ts is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
  * DG5), then with the test's own settings. This module (for the other test files) and test/credentials.test.js keep
  * the same list, and test/config.test.js and test/credentials.test.js each check it against src/lib/config.ts.
@@ -145,7 +145,7 @@ export const SERVER_SETTINGS = [
 
 /**
  * process.env without SERVER_SETTINGS or a numbered account variable (IMAP_<n>_..., B21), then `settings`: the
- * environment index.js is started with.
+ * environment index.ts is started with.
  */
 export const indexEnv = (settings) => ({
 	...Object.fromEntries(

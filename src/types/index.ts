@@ -1,11 +1,8 @@
 /**
- * IMAP Email MCP Server: the types two or more modules share (D37), written from what the JavaScript does today so
- * each module's conversion (B30–B58) imports them instead of typing them again. Types only: every import here is
- * `import type`, so nothing of this file is left at runtime but an empty module.
+ * IMAP Email MCP Server: the types two or more modules share (D37), so each is written once. Types only: every import
+ * here is `import type`, so nothing of this file is left at runtime but an empty module.
  *
- * A type only one module uses stays at the top of that module (`AGENTS.md`). A union written out here whose values
- * live in a module not yet converted is checked against those values when that module is converted, and derived from
- * them then.
+ * A type only one module uses stays at the top of that module (`AGENTS.md`).
  *
  * @license MIT
  */
@@ -22,7 +19,7 @@ import type { SpecialFolder } from "../lib/imapClient.ts";
  * Every tool the server can list, grouped as IMAP_TOOLS's groups are (config.ts's TOOL_GROUPS): read, organise,
  * drafts, send, attachments. Derived from TOOL_GROUPS' values, so a tool added there is one here. Produced by the tool
  * definitions in tools/*.ts; read by config.ts (TOOL_GROUPS, TOOL_NEEDS), server.ts (every tool's handler, the
- * per-account switches) and index.js (the startup line's switches).
+ * per-account switches) and index.ts (the startup line's switches).
  */
 export type ToolName = (typeof TOOL_GROUPS)[keyof typeof TOOL_GROUPS][number];
 
@@ -199,7 +196,7 @@ type MarkExecFile = (
  * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`). The single account's
  * config is the whole config and has none of the fields marked "several accounts". Made by config.ts (loadOne, then
  * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.ts, signatureFile.ts,
- * checkState.ts, server.ts, index.js).
+ * checkState.ts, server.ts, index.ts).
  */
 export type AccountConfig = TestSettings & {
 	/** The settings that were not valid, each a line for validateConfig to report. */
@@ -257,7 +254,7 @@ export type AccountConfig = TestSettings & {
 
 /**
  * The config with several accounts (an accounts file or numbered variables): each account's config, and the
- * server-wide settings once. Made by config.ts's loadConfig; read by config.ts, server.ts and index.js.
+ * server-wide settings once. Made by config.ts's loadConfig; read by config.ts, server.ts and index.ts.
  */
 export type ServerConfig = Pick<TestSettings, "accountResultLimit"> & {
 	/** How the accounts were configured; `conflict` has no accounts and only its problem. */

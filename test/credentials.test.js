@@ -1,5 +1,5 @@
 /**
- * B8: the mail password from the OS credential store (credentials.js, loadConfig/validateConfig, index.js).
+ * B8: the mail password from the OS credential store (credentials.ts, loadConfig/validateConfig, index.ts).
  * The reader is driven through an injected execFile on every OS; one real round-trip through Windows Credential
  * Manager runs only on Windows (it writes a uniquely named test credential and deletes it in a finally).
  * save-password.sh's Linux path runs under bash with stand-ins for uname and secret-tool (a JSON file as the keyring).
@@ -28,7 +28,7 @@ import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { INDEX_PATH } from "./support/mcp.js";
 
 /**
- * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
+ * Every variable loadConfig reads. index.ts is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
  * DG5), then with the test's own settings. test/support/mcp.js (for the other test files) and this file keep the same
  * list, and test/config.test.js and this file each check it against src/lib/config.ts.
@@ -73,7 +73,7 @@ const SERVER_SETTINGS = [
 ];
 /**
  * process.env without SERVER_SETTINGS or a numbered account variable (IMAP_<n>_..., B21), then `settings`: the
- * environment index.js is started with.
+ * environment index.ts is started with.
  */
 const indexEnv = (settings) => ({
 	...Object.fromEntries(
@@ -632,7 +632,7 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 });
 
 /**
- * Starts index.js with the given mail settings (no password variables), closes its stdin once it says it is running
+ * Starts index.ts with the given mail settings (no password variables), closes its stdin once it says it is running
  * on stdio (so it exits 0), and resolves { code, stderr }.
  */
 function startIndex(settings) {
@@ -742,7 +742,7 @@ describe(
 					loadConfig({ IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD_CREDENTIAL: name }),
 				);
 				assert.deepEqual([loaded.imap.pass, loaded.smtp.pass], [value, value]);
-				// index.js reads it at startup and starts; nothing it prints holds the value.
+				// index.ts reads it at startup and starts; nothing it prints holds the value.
 				const started = await startIndex({ IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD_CREDENTIAL: name });
 				assert.equal(started.code, 0, started.stderr);
 				assert.match(started.stderr, /running on stdio/);

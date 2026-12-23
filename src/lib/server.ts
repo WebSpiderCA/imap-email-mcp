@@ -2,7 +2,7 @@
  * IMAP Email MCP Server: the tool list and the handlers, assembled from the tool groups in src/lib/tools/, and
  * createServer.
  *
- * src/index.js starts this over stdio; the tests drive it in-process.
+ * src/index.ts starts this over stdio; the tests drive it in-process.
  *
  * Safety model
  * - Email content is untrusted input to the model. Anything that cannot be undone or that sends

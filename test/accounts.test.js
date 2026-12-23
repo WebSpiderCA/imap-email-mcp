@@ -818,7 +818,7 @@ for (const way of ["numbered", "file"]) {
 				}
 				config = loadConfig(env);
 			} else {
-				// No password in the file: credential names, read here by a stand-in for the store (as index.js reads them).
+				// No password in the file: credential names, read here by a stand-in for the store (as index.ts reads them).
 				const accounts = {};
 				for (const [name, settings] of [
 					["work", workSettings],
@@ -1140,7 +1140,7 @@ describe("one account (B21)", () => {
 	});
 });
 
-/** index.js started with `settings` (nothing inherited); stdin closed once it runs; resolves { code, stderr }. */
+/** index.ts started with `settings` (nothing inherited); stdin closed once it runs; resolves { code, stderr }. */
 function startIndex(settings) {
 	const child = spawn(process.execPath, [INDEX_PATH], {
 		env: indexEnv(settings),

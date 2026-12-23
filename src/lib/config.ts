@@ -199,7 +199,7 @@ const DEFAULT_ACCOUNT = "default";
  * single-account names, so every default and check is the same), then given the server-wide settings; nothing is
  * inherited from another account or from the single-account variables (set together, they are an error). Only each
  * value's form is checked here (validateConfig reports `invalid` and the rest), and no password is read from a stored
- * credential (index.js's resolvePasswords does that after validateConfig).
+ * credential (index.ts's resolvePasswords does that after validateConfig).
  *
  * @param env The environment: process.env by default, or a test's.
  * @return The single account's AccountConfig; or, with an accounts file, numbered variables or more than one way set,
@@ -325,7 +325,7 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 	// A password is used as written, but one that is blank (only white space) is unset, as a blank credential name is.
 	const imapPass = envPassword(env, "IMAP_PASSWORD");
 	const smtpPass = envPassword(env, "SMTP_PASSWORD");
-	// A stored credential's name, read by index.js at startup (credentials.ts) when the password itself isn't set.
+	// A stored credential's name, read by index.ts at startup (credentials.ts) when the password itself isn't set.
 	const imapCredential = envName(env, "IMAP_PASSWORD_CREDENTIAL");
 	const smtpCredential = envName(env, "SMTP_PASSWORD_CREDENTIAL");
 	// Both hosts are trimmed, and a blank one is unset, as the other settings' blanks are (a blank IMAP_HOST is then
