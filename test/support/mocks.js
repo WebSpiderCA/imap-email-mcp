@@ -231,6 +231,8 @@ export async function startSmtp({
 		},
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	// With secure, a client that refuses the certificate is an 'error' event here, which would end the test process.
+	if (secure) server.on("error", () => {});
 	return { server, received, auths, port: server.server.address().port };
 }
 

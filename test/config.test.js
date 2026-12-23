@@ -206,6 +206,23 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		});
 	});
 
+	it("IMAP: with IMAP_TLS=true an untrusted certificate is refused before LOGIN", async () => {
+		await withImapServer(
+			[],
+			async (port, logins) => {
+				const mcp = await connectMcp(tlsEnv(envFor(port, { IMAP_TLS: "true" })));
+				try {
+					const res = await call(mcp, "list_folders");
+					assert.equal(res.error, "Error: self-signed certificate");
+					assert.deepEqual(logins, [], "the server never saw LOGIN");
+				} finally {
+					await mcp.close();
+				}
+			},
+			{ secureConnection: true },
+		);
+	});
+
 	it("IMAP: IMAP_REQUIRE_TLS=false allows the plain connection", async () => {
 		await withImapServer([], async (port, logins) => {
 			const mcp = await connectMcp(tlsEnv(envFor(port), { IMAP_REQUIRE_TLS: "false" }));
@@ -314,6 +331,15 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		});
 	});
 
+	it("SMTP: with SMTP_SECURE=true an untrusted certificate is refused before AUTH, and nothing is sent", async () => {
+		await sendWith({ secure: true }, { SMTP_SECURE: "true" }, (res, smtp) => {
+			assert.match(res.error, /^Error: .*certificate/);
+			assert.doesNotMatch(res.error, /testpass/);
+			assert.deepEqual(smtp.auths, [], "the server never saw AUTH");
+			assert.equal(smtp.received.length, 0);
+		});
+	});
+
 	it("SMTP: a connection that never reached STARTTLS keeps its own error", async () => {
 		const imap = await startImap("plain");
 		const closed = await startSmtp();
@@ -345,6 +371,24 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			assert.ok(smtp.auths.length > 0 && smtp.auths.every((a) => a.secure === true));
 			assert.equal(smtp.received.length, 1);
 		});
+	});
+
+	it("the certificate is checked unless *_TLS_REJECT_UNAUTHORIZED is false, each setting for its own server", () => {
+		const base = { IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p" };
+		const checked = (set) => {
+			const { imap, smtp } = loadConfig({ ...base, ...set });
+			return [imap.rejectUnauthorized, smtp.rejectUnauthorized];
+		};
+		assert.deepEqual(checked({}), [true, true]);
+		for (const value of ["", "true", "0", "no"]) {
+			assert.deepEqual(
+				checked({ IMAP_TLS_REJECT_UNAUTHORIZED: value, SMTP_TLS_REJECT_UNAUTHORIZED: value }),
+				[true, true],
+				`"${value}" leaves it on`,
+			);
+		}
+		assert.deepEqual(checked({ IMAP_TLS_REJECT_UNAUTHORIZED: "false" }), [false, true]);
+		assert.deepEqual(checked({ SMTP_TLS_REJECT_UNAUTHORIZED: "false" }), [true, false]);
 	});
 
 	it("both default to true; values other than true/false are a startup problem", async () => {

@@ -27,6 +27,9 @@ cut with.
   `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built
   server. No module is converted yet, and the server's behaviour is unchanged.
 - Development only: the code is formatted by Prettier and linted by ESLint, both checked in CI; no change to the server's behaviour.
+- Development only: CodeQL scans the code on every pull request, on `main` and weekly, and a test fails if any IMAP or
+  SMTP connection could skip the certificate check without `IMAP_TLS_REJECT_UNAUTHORIZED=false` or
+  `SMTP_TLS_REJECT_UNAUTHORIZED=false`; no change to the server's behaviour.
 
 ### Fixed
 
