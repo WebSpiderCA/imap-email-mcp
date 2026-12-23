@@ -187,6 +187,7 @@ describe("reading a Dovecot mailbox", () => {
 		[{ from: "priya" }, [menu]],
 		[{ to: "team@example.com" }, [menu]],
 		[{ body: "unicorn" }, [menu]],
+		[{ body: "zebra" }, []], // in a header only
 		[{ text: "zebra" }, [logo]],
 		[{ since_date: "2026-03-10" }, [note, digest, logo]],
 		[{ before_date: "2026-03-05" }, [figures]],
@@ -209,6 +210,12 @@ describe("reading a Dovecot mailbox", () => {
 			assert.equal(found.automated_hidden, args.hide_automated ? 1 : undefined);
 		});
 	}
+
+	it("unanswered leaves out a message flagged \\Answered", async () => {
+		const found = await call(mcp, "search_emails", { folder: "Projects", unanswered: true });
+		assert.deepEqual(subjects(found).sort(), ["Old letter", figures]);
+		assert.equal(found.total_matches, 2);
+	});
 
 	it("IGNORE_SENDERS hides a sender, and include_ignored shows it", async () => {
 		const ignoring = await connect(accountEnv("alice", { IGNORE_SENDERS: "@lists.example.org" }));

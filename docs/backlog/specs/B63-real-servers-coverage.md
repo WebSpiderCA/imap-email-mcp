@@ -53,8 +53,8 @@ does against the mocks. No safety rule was broken.
 
 **Files.** `test/integration/servers.sh` makes the certificate and passwords and starts, logs and removes the servers;
 `test/integration/dovecot/` has their configuration; `servers.js` is the tests' support; the tests are `read`,
-`compose`, `organise` and `login.test.js`. `npm run test:integration` runs them, one file at a time, each test bounded at 60
-seconds. CI's job is `integration` in `ci.yml`.
+`compose`, `organise` and `login.test.js`. `npm run test:integration` runs them, one file at a time, each test, and
+each file, bounded at 60 seconds. CI's job is `integration` in `ci.yml`.
 
 **What differs from the text above:**
 - **Ports.** Dovecot's image runs without root and listens on 31993 (TLS) and 31143 (STARTTLS), not 993 and 143. They are
@@ -90,11 +90,29 @@ scratch branch pushed once and deleted, [the job failed](https://github.com/WebS
 **Seen, not changed:** with that fault the six `npm test` jobs never ended and were stopped at the job's 10-minute limit. A
 mock test waits for something the fault prevents, and `npm test` has no `--test-timeout`.
 
-**For B72**, how to run them: with Docker, bash and openssl, `bash test/integration/servers.sh up`, `npm run
+**For B72**, how to run them: with Docker, bash, openssl and curl, `bash test/integration/servers.sh up`, `npm run
 test:integration` (Node 22.19 or later), then `bash test/integration/servers.sh down`.
 
 **Open questions:** none. **B63b** (point 5, coverage) is still to do.
 
 ## Review
 
-(Filled in by the review stage.)
+### B63a review (PR #77), step 1
+
+omp on 5defff4: no defect; two low findings and five nits. It ran in 10 minutes for $0.04 and couldn't run these tests (no
+Docker there). The rows marked "own" are the review stage's own reading. The digests were checked with Docker Hub: each
+is the version its comment names. The fault run's log holds no password, masked or not.
+
+| Finding | Outcome |
+|---|---|
+| own, defect: the job passed when no test ran: `node --test` with a pattern that finds no file exits 0 | Fixed: the step also needs a summary with tests that passed. Tried with no file, a passing test and a failing one |
+| own, defect: `unanswered`'s test passed with the `\Answered` criterion gone: no message in that INBOX had the flag | Fixed: a test on Projects, which has one |
+| own, nit: `body`'s test passed if the search took headers in | Fixed: a word that is only in a header isn't found by `body` |
+| own, nit: the wait for Mailpit's HTTP was 60 seconds for each of 21 tries | Fixed: 5 seconds a try, 60 in all |
+| Low: `servers.sh` and Node could choose different temporary folders | Fixed: TMPDIR, TMP, TEMP, then /tmp in both |
+| Low: `down` and `logs` could remove `tls/` or a file with one of our names from a folder `up` didn't make | Fixed: `up` leaves a marker, and nothing is removed from a folder without it |
+| Nit: the private key is readable by all (0644) | By design: the servers' users in the containers must read it, its folder is 0700, and it is good for two days and `localhost` only |
+| Nit: B72's text leaves out curl | Fixed |
+| Nit: SMTP with a certificate for another name wasn't tested | Fixed |
+| Nit: the guard's tests had no other SMTP host in a numbered account or an accounts file | Fixed: both |
+| Nit: the job never removes the servers | Fixed: a last step runs `down`, which also shows that it works |

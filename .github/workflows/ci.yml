@@ -107,7 +107,16 @@ jobs:
       - run: npm ci
       - name: start the servers and wait until they answer
         run: bash test/integration/servers.sh up
-      - run: npm run test:integration
+      # node --test succeeds when its pattern finds no file, so the summary must also show tests that passed. bash, named
+      # here, runs with pipefail: a failing test still fails the step.
+      - name: npm run test:integration
+        shell: bash
+        run: |
+          npm run test:integration | tee "$RUNNER_TEMP/integration.log"
+          grep -qE '^(ℹ|#) pass [1-9]' "$RUNNER_TEMP/integration.log"
       - name: the servers' logs
         if: failure()
         run: bash test/integration/servers.sh logs
+      - name: remove the servers
+        if: always()
+        run: bash test/integration/servers.sh down

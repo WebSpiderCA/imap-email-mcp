@@ -62,11 +62,15 @@ describe("logging in to Dovecot and Mailpit", () => {
 		});
 	}
 
-	it("a certificate for another name is refused", async () => {
+	it("a certificate for another name is refused: IMAP and SMTP", async () => {
 		// The certificate is for localhost only.
 		await withServer(accountEnv("alice", { IMAP_HOST: "127.0.0.1" }), async (mcp) => {
 			assert.match((await call(mcp, "list_emails")).error, /altnames|does not match/i);
 		});
+		await withServer(accountEnv("alice", { SMTP_HOST: "127.0.0.1" }), async (mcp) => {
+			assert.match((await call(mcp, "send_email", MESSAGE)).error, /altnames|does not match/i);
+		});
+		assert.deepEqual(await received(), []);
 	});
 
 	it("an untrusted certificate is refused: IMAP with TLS and STARTTLS, and SMTP", async () => {
