@@ -11,7 +11,13 @@
  */
 
 import type { AccountConfig, Config, ToolConfig, ToolName } from "../types/index.ts";
-import { accountProblem, accountsFileProblems, crossAccountProblems, findAccounts } from "./accounts.ts";
+import {
+	ACCOUNT_SETTINGS,
+	accountProblem,
+	accountsFileProblems,
+	crossAccountProblems,
+	findAccounts,
+} from "./accounts.ts";
 import { attachmentFolders, checkAttachmentDir } from "./attachments.ts";
 import { stateDirProblem } from "./checkState.ts";
 import { readSignature } from "./signatureFile.ts";
@@ -91,8 +97,10 @@ function checkTlsSetting(env: NodeJS.ProcessEnv, name: string, invalid: string[]
 	invalid.push(`${name} must be true, or exactly false (lower case, no spaces) (got "${raw}")`);
 }
 
-/** The settings checkTlsSetting checks. */
-const TLS_SETTINGS = ["IMAP_TLS", "IMAP_TLS_REJECT_UNAUTHORIZED", "SMTP_SECURE", "SMTP_TLS_REJECT_UNAUTHORIZED"];
+/** The settings checkTlsSetting checks: IMAP_TLS, SMTP_SECURE and the two *_TLS_REJECT_UNAUTHORIZED. */
+const TLS_SETTINGS = Object.keys(ACCOUNT_SETTINGS).filter((name) =>
+	/^(IMAP_TLS|SMTP_SECURE)$|_REJECT_UNAUTHORIZED$/.test(name),
+);
 
 /**
  * true or false (any case) from the environment, blank for the default; anything else is reported by validateConfig.
