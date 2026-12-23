@@ -30,6 +30,12 @@ cut with.
 
 ### Changed
 
+- **`get_email`'s `include_html` must be `true` or `false`**, as every other flag. The text `"true"` used to work, and so
+  did `"false"`, which gave the HTML too; both are now an error.
+- **`since_date` and `before_date` take dates from 1900-01-01 on.** An earlier year is an error; `0050-01-01` used to be
+  read as 1950.
+- **`mark_email` with one `uid` says when the server refused a change**: `not_updated: [uid]`, as with `uids`, next to the
+  flags as they are now. The refusal used to show only in the flags.
 - Development only: the TypeScript toolchain. `tsc` type-checks `src/` and builds `dist/` with type declarations;
   converted `.ts` modules and not-yet-converted `.js` ones build and run together; `npm run dev` and the tests run
   `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built
@@ -53,6 +59,21 @@ cut with.
   failures after the send (an error without any value, an IMAP connection that couldn't be closed) could make the call
   fail although the mail had gone out. They are now in the result; `disconnect: "failed: <why>"` is new, and is there only
   when the connection couldn't be closed. In 2.3.0 too.
+- **`SIGNATURE_FILE` can't be a file in an attachment folder by way of a hard link**, or by a path that leads elsewhere by
+  the time it is checked: the file compared is the one that was read.
+- **Linux: a stored password that isn't UTF-8 is refused at startup**, as on Windows and macOS. It used to be sent with its
+  bad characters replaced, so the login failed. A command ended by a signal is no longer reported as having taken longer
+  than 30 seconds.
+- **`download_attachment` lists the files it saved when a later save fails unexpectedly**, with the error on that
+  attachment's own entry. The whole call used to fail.
+- **`send_email` and `send_draft` say that neither the password nor the message was sent when the STARTTLS handshake
+  fails**, whatever the reason, not only for a refused certificate.
+- A folder flagged `\Noselect` in another letter case is no longer listed as selectable, nor taken as Drafts, Sent or
+  Trash. A preview leaves `&constructor;` and the like as written. An address group in a listing
+  (`undisclosed-recipients`) has no empty `<>` after it, and a name holding an `@` can't be read back as an address.
+- A few cases nothing is known to reach now fail safely: a Sent copy the IMAP server never took is reported as failed, one
+  account's unreadable error no longer fails a read across accounts, a Windows download mark that can't be written leaves
+  no empty one, and the checks of a UID list, a folder and an unfinished JSON text have no gaps.
 
 ### Security
 
