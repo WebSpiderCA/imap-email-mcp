@@ -8,6 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig } from "../src/lib/config.ts";
+import { searchUids } from "../src/lib/imapClient.ts";
 import { createServer } from "../src/lib/server.ts";
 import { call, connectMcp, envFor } from "./support/mcp.js";
 import { appendRaw, hoodiecrow, inspect, LAYOUTS, mime, recordCommands, refuse, startImap } from "./support/mocks.js";
@@ -1621,6 +1622,14 @@ describe("arguments and folder flags read exactly (FIX-LOWS)", () => {
 			(await call(mcp, "list_emails", { since_date: "0050-02-30" })).error,
 			"Error: since_date must be a date in YYYY-MM-DD format",
 		);
+	});
+
+	it("searchUids: no folder open (imapflow's undefined) is the error a refused SEARCH is, never a list", async () => {
+		for (const answer of [undefined, false])
+			await assert.rejects(searchUids({ search: async () => answer }, { all: true }, "Box"), {
+				message: 'The server refused to search "Box"',
+			});
+		assert.deepEqual(await searchUids({ search: async () => [] }, { all: true }, "Box"), []);
 	});
 });
 

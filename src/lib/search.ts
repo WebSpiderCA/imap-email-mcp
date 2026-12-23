@@ -328,8 +328,7 @@ export function unansweredQuery(query: SearchObject, config: Parameters<typeof o
  * @param query The search, before the rules (shownOnly) are applied.
  * @param rules The hiding rules; none: no SEARCH is sent.
  * @param keep Which UIDs count (default: all).
- * @return A promise of the count for each rule's key (`{}` without rules). It rejects as searchUids rejects, and with
- *   TypeError when searchUids gives undefined (no folder open, which no caller does), as the JavaScript did.
+ * @return A promise of the count for each rule's key (`{}` without rules). It rejects as searchUids rejects.
  */
 async function hiddenCounts(
 	client: Pick<ImapFlow, "search">,
@@ -340,10 +339,7 @@ async function hiddenCounts(
 ): Promise<HiddenCounts> {
 	const counts: HiddenCounts = {};
 	for (const rule of rules)
-		// A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
-		counts[rule.count] = ((await searchUids(client, { ...query, or: rule.any }, folder)) as number[]).filter(
-			keep,
-		).length;
+		counts[rule.count] = (await searchUids(client, { ...query, or: rule.any }, folder)).filter(keep).length;
 	return counts;
 }
 
@@ -549,8 +545,7 @@ async function sortByArrival(client: ImapFlow, query: SearchObject): Promise<num
  * @param limit The most messages listed.
  * @param scan has_attachment's state, or undefined without has_attachment.
  * @param dateLimit The most dates fetched for the folder without has_attachment.
- * @return A promise of `{ newest, byUid }`. It rejects as fetchByUid and searchUids reject (searchUids' undefined
- *   finds no candidate, as before).
+ * @return A promise of `{ newest, byUid }`. It rejects as fetchByUid and searchUids reject.
  */
 async function newestByArrival(
 	client: Pick<ImapFlow, "fetchAll" | "search">,
@@ -608,8 +603,7 @@ async function newestByArrival(
  * @param options `byDate` (default false), `dateLimit` (default DATE_FETCH_LIMIT), `sortLimit` (default
  *   SORT_MESSAGE_LIMIT) and `rules` (default none).
  * @return A promise of `{ total, msgs, byUid, hidden }`, msgs newest UID first. It rejects as mailboxOpen (a folder
- *   that can't be opened), searchUids (the refusal names the folder), fetchByUid and sortByArrival reject, and with
- *   TypeError when searchUids gives undefined (no folder open, which can't follow a successful open), as before.
+ *   that can't be opened), searchUids (the refusal names the folder), fetchByUid and sortByArrival reject.
  */
 async function folderMatches(
 	client: ImapFlow,
@@ -632,7 +626,7 @@ async function folderMatches(
 		newest = sorted;
 	} else {
 		// A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
-		const uids = ((await searchUids(client, query, folder)) as number[]).sort((a, b) => a - b);
+		const uids = (await searchUids(client, query, folder)).sort((a, b) => a - b);
 		total = uids.length;
 		if (byDate) ({ newest, byUid } = await newestByArrival(client, folder, query, uids, limit, scan, dateLimit));
 		else newest = [...uids].reverse();
@@ -731,9 +725,8 @@ const MAX_UID = 4294967295;
  *   stored UID or null, the number of (new) matches, whether more than `limit` were new, the baseline (undefined
  *   without `baseline` or with a stored UID), the hidden counts (0 each when the stored UID is MAX_UID or above, with
  *   no SEARCH sent), the UIDs listed and the presented messages. It rejects with TypeError when `options` is missing
- *   or `after` isn't a function, with what `after` throws, as mailboxOpen, searchUids, fetchByUid and fetchPreviews
- *   reject, and with TypeError when searchUids gives undefined (no folder open, which can't follow a successful
- *   open), as before.
+ *   or `after` isn't a function, with what `after` throws, and as mailboxOpen, searchUids, fetchByUid and
+ *   fetchPreviews reject.
  */
 export async function listMessagesAfter(
 	client: Pick<ImapFlow, "mailboxOpen" | "search" | "fetchAll">,
@@ -754,8 +747,7 @@ export async function listMessagesAfter(
 		top =
 			Number.isSafeInteger(next) && next >= 1 && next - 1 <= MAX_UID
 				? next - 1
-				: // A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
-					((await searchUids(client, { all: true }, folder)) as number[]).reduce((m, u) => Math.max(m, u), 0);
+				: (await searchUids(client, { all: true }, folder)).reduce((m, u) => Math.max(m, u), 0);
 	}
 	const query = shownOnly(allMatches, rules);
 	let uids: number[];
@@ -763,12 +755,12 @@ export async function listMessagesAfter(
 	let hidden: HiddenCounts;
 	let moreNew = false;
 	if (stored === null) {
-		uids = ((await searchUids(client, query, folder)) as number[]).sort((a, b) => a - b);
+		uids = (await searchUids(client, query, folder)).sort((a, b) => a - b);
 		wanted = uids.slice(-limit);
 		hidden = await hiddenCounts(client, folder, allMatches, rules);
 	} else {
 		const above = { uid: `${stored + 1}:*` };
-		const found = stored >= MAX_UID ? [] : ((await searchUids(client, { ...query, ...above }, folder)) as number[]);
+		const found = stored >= MAX_UID ? [] : await searchUids(client, { ...query, ...above }, folder);
 		uids = found.filter((u) => u > stored).sort((a, b) => a - b);
 		wanted = uids.slice(0, limit);
 		moreNew = uids.length > limit;

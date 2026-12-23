@@ -298,9 +298,8 @@ async function fetchThreadRows(
  * @param allMail All Mail's path.
  * @param threadId The start message's X-GM-THRID (GMAIL_THREAD_ID passed: digits only).
  * @param failed Where a failure is recorded: `{ folder, error }`, the error's message.
- * @return A promise of the thread, or null (see above). An open, search or FETCH that fails, and searchUids'
- *   undefined (no folder open, which can't follow a successful open: its TypeError), are recorded in `failed`; it
- *   rejects with that error instead when the connection is no longer usable after it.
+ * @return A promise of the thread, or null (see above). An open, search or FETCH that fails is recorded in
+ *   `failed`; it rejects with that error instead when the connection is no longer usable after it.
  */
 async function threadByGmailId(
 	client: SearchClient,
@@ -312,8 +311,7 @@ async function threadByGmailId(
 	let incomplete = false;
 	try {
 		await client.mailboxOpen(allMail, { readOnly: true });
-		// A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
-		let uids = ((await searchUids(client, { threadId }, allMail)) as number[]).sort((a, b) => a - b);
+		let uids = (await searchUids(client, { threadId }, allMail)).sort((a, b) => a - b);
 		if (uids.length > MAX_THREAD_SCAN) {
 			incomplete = true;
 			uids = uids.slice(-MAX_THREAD_SCAN);
@@ -398,10 +396,9 @@ const subjectSearchText = (normalized: string): string => [...normalized].slice(
  * @param failed Where a folder's failure is recorded: `{ folder, error }`, the error's message.
  * @param searched Gets each folder once a search in it has run.
  * @param first startIds(start), when the caller already has it.
- * @return A promise of whether links were left unfollowed. A SUBJECT search or its FETCH that fails (searchUids'
- *   undefined too: no folder open, its TypeError) is skipped; an open, an ID search (searchUids' undefined too) or its
- *   FETCH that fails puts the folder in `failed`. It rejects with that error instead when the connection is no longer
- *   usable after it.
+ * @return A promise of whether links were left unfollowed. A SUBJECT search or its FETCH that fails is skipped; an
+ *   open, an ID search or its FETCH that fails puts the folder in `failed`. It rejects with that error instead when the
+ *   connection is no longer usable after it.
  */
 async function threadByHeaders(
 	client: SearchClient,
@@ -492,10 +489,7 @@ async function threadByHeaders(
 				continue;
 			}
 			try {
-				// A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
-				let uids = ((await searchUids(client, { subject: subjectSearchText(subject) }, folder)) as number[]).sort(
-					(a, b) => b - a,
-				);
+				let uids = (await searchUids(client, { subject: subjectSearchText(subject) }, folder)).sort((a, b) => b - a);
 				searched.add(folder);
 				if (uids.length > MAX_SUBJECT_SCAN) {
 					incomplete = true;
@@ -531,12 +525,7 @@ async function threadByHeaders(
 						break;
 					}
 					searches.set(folder, searches.get(folder)! + 1);
-					// A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
-					for (const uid of (await searchUids(
-						client,
-						linkQuery(pending.slice(i, i + THREAD_ID_GROUP)),
-						folder,
-					)) as number[])
+					for (const uid of await searchUids(client, linkQuery(pending.slice(i, i + THREAD_ID_GROUP)), folder))
 						uids.add(uid);
 					searched.add(folder);
 				}
