@@ -35,7 +35,7 @@ import { attachmentHandlers, attachmentTools } from "./tools/attachments.ts";
 import { draftHandlers, draftTools } from "./tools/drafts.ts";
 import { organiseHandlers, organiseTools } from "./tools/organise.ts";
 import { accountReads, readHandlers, readTools } from "./tools/read.ts";
-import { SEND_DISABLED, sendHandlers, sendTools } from "./tools/send.js";
+import { SEND_DISABLED, sendHandlers, sendTools } from "./tools/send.ts";
 
 /**
  * The tools that read several accounts in one call, given `account: "all"` or a list of names (B22, D34 4). Every
