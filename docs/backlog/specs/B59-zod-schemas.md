@@ -132,3 +132,9 @@ them or none, 2,112 calls, 0 differences.
 | 1. `test/schemas.test.js` checks that each argument has a description, not its text | Fixed for the texts that say which message and folder a tool means: most come from a shared default, so a tool that needs its own could lose it unseen (the one broken copy only the list comparison caught). A new test has each one written out. The other texts are not repeated in a test: "word for word" is this item's rule, proved by the comparison with the base, and later items may reword them |
 | 2. `toInputSchema` removes the safe-integer bounds by their value, so an argument's own bound of that value would go too | Fixed: a comment says no argument may state one |
 | 3. `accountProp` with a single name would give a `const`, not an `enum`; it is only called with two or more | Fixed: its doc says at least two |
+
+### B59a review (PR #76), step 3
+
+Fix check 1, omp on 4387a38, 2026-12-23 15:50 to 15:51: 9,647 tokens in (168,320 more from the cache), 3,451 out, under $0.01.
+**Confirmed:** the three observations are addressed, nothing new found, no nit left. The PRs below this one (B63a, FIX-LOWS)
+were still in review then.
