@@ -66,8 +66,9 @@ type SentMail = Awaited<ReturnType<typeof draftFromArgs>>;
  */
 type ErrorFields = Record<string, unknown>;
 
-/** A result's sent_copy: why no copy was made, the folder it was saved to, or why saving it failed; null until known. */
-type SentCopyResult = ReturnType<typeof sentCopySkipped> | Awaited<ReturnType<typeof appendSent>> | `failed: ${string}`;
+/** A result's sent_copy: why no copy was made, the folder it was saved to, or why saving it failed. */
+type SentCopyResult =
+	NonNullable<ReturnType<typeof sentCopySkipped>> | Awaited<ReturnType<typeof appendSent>> | `failed: ${string}`;
 
 /** send_email's answered, for a reply: whether its original was flagged \Answered (markAnswered). */
 type EmailAnswered = Awaited<ReturnType<typeof markAnswered>>;
@@ -233,16 +234,16 @@ export const sendHandlers = {
 	 * \Answered. A new message needs no IMAP connection before it is sent. The size check (checkMessageSize) is only for a
 	 * message with files or a forward's attachments.
 	 *
-	 * @param config The account's config: ALLOW_SEND, SMTP_SAVE_SENT, its SMTP and IMAP settings, EMAIL_FROM, and the
-	 *   signature's and ATTACHMENT_DIR's settings.
+	 * @param config The account's config: ALLOW_SEND, SMTP_SAVE_SENT, its SMTP and IMAP settings, EMAIL_FROM, the Sent
+	 *   folder's override, and the signature's and ATTACHMENT_DIR's settings.
 	 * @param args The call's arguments (untrusted). A forward's (forwardOptions, which also needs a `to`) and attachments
 	 *   (outboxAttachments) are checked first, before any connection; so are the others of a new message (replyOptions,
 	 *   mailFromArgs). For a reply or a forward the others are checked after connecting (draftFromArgs).
-	 * @return A promise of SendEmailResult. Rejects, nothing sent, with InputError when sending is off or there is no SMTP
-	 *   host (SMTP_HOST, else IMAP_HOST); as forwardOptions, outboxAttachments, replyOptions and mailFromArgs throw; as
-	 *   withImap and draftFromArgs reject; as buildRaw rejects and checkMessageSize throws. Rejects as
-	 *   sendMessage does when the send fails: with "unknown whether it was sent" (D13) when the connection failed after the
-	 *   server had the message.
+	 * @return A promise of SendEmailResult. Rejects, nothing sent, in this order: with InputError when sending is off or
+	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST); as forwardOptions and outboxAttachments throw; for a reply or a
+	 *   forward, as withImap and draftFromArgs reject; for a new message, as replyOptions and mailFromArgs throw; as
+	 *   buildRaw rejects and checkMessageSize throws. Then rejects as sendMessage does when the send fails: with "unknown
+	 *   whether it was sent" (D13) when the connection failed after the server had the message.
 	 */
 	async send_email(config: AccountConfig, args: ToolArgs): Promise<SendEmailResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_email);
@@ -266,7 +267,7 @@ export const sendHandlers = {
 		// Sent. Nothing below throws: the Sent copy and a reply's \Answered (B25) are reported next to sent: true. No IMAP
 		// connection yet: the copy is decided on the settings alone, then again on the connection that would write it; the
 		// flag goes on the original over the same connection.
-		let sentCopy: SentCopyResult = sentCopySkipped(config);
+		let sentCopy: SentCopyResult | null = sentCopySkipped(config);
 		let answered: EmailAnswered | undefined;
 		const target = mail.replyTarget;
 		if (!sentCopy || target) {
@@ -300,7 +301,8 @@ export const sendHandlers = {
 			message_id: info.messageId,
 			accepted: info.accepted,
 			rejected: info.rejected,
-			sent_copy: sentCopy,
+			// Never null here: the callback or the catch set it when no skip did. tsc doesn't follow the callback's assignment.
+			sent_copy: sentCopy as SentCopyResult,
 			...(answered !== undefined ? { answered } : {}),
 			...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
 			...replyResult(mail),
@@ -402,7 +404,7 @@ export const sendHandlers = {
 				// Sent. Nothing below throws: a failure is reported next to sent: true, so it never reads as "try again".
 				// partial comes from these states, never from the wording of the messages.
 				let copyFailed = false;
-				let sentCopy: SentCopyResult = sentCopySkipped(config, client);
+				let sentCopy: SentCopyResult | null = sentCopySkipped(config, client);
 				if (!sentCopy) {
 					try {
 						sentCopy = await appendSent(client, config, restamp(msg.source, date, { keepBcc: true }), date);
