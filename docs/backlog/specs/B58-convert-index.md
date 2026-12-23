@@ -50,7 +50,7 @@ plan's B58 Status cell.
 
 ## Step 0
 
-Checked against `b57-convert-server` at 27adefc on 2026-12-23 (Windows, Node 22.22.3, TypeScript 6.0.3). The spec matches
+Checked against `b57-convert-server` at c0d34cd on 2026-12-23 (Windows, Node 22.22.3, TypeScript 6.0.3). The spec matches
 the code: five local imports, all converted; no exports (importing the file starts the server), so there are no exported
 names to compare.
 
@@ -77,15 +77,16 @@ No `any`, no `!`, no directive.
 
 **No behaviour change** (`.run/tmp/b58/compare.mjs`). The base's entry, `src/index.ts` and `dist/index.js` were started as
 child processes with the same explicit environment, nothing of the machine's own settings in it. Exit code, stdout, stderr
-and the files made were compared: **862 cases, 2,586 starts, no difference.** No start opened a connection (but for the
+and the files made were compared: **883 cases, 2,649 starts, no difference.** No start opened a connection (but for the
 waiting call below) and none printed the password.
 - Settings, 87: none, each required one missing or blank, odd or wrong values for 30 settings, several wrong at once, two ways of
   naming accounts.
 - Folders, 25: ATTACHMENT_DIR missing, relative, a file, or with a file in a subfolder's place; folders that can't be made;
   two accounts. A startup that fails on its settings or a password makes no folder.
-- Credentials, 9: one that isn't in the store, for IMAP, SMTP, one account, two, and an accounts file.
-- Switches, 565: every combination of the three, for one account (single and numbered) with 15 forms of IMAP_TOOLS and for
-  two accounts with five; then three, 20 and 21 accounts, and two accounts files that are refused.
+- Credentials, 32: one that isn't in the store, for IMAP, SMTP, one account, two, and an accounts file; one that a stand-in
+  store gives, so the server starts; accounts files with one account, two (each of the eight switch settings) and wrong ones.
+- Switches, 563: every combination of the three, for one account (single and numbered) with 15 forms of IMAP_TOOLS and for
+  two accounts with five; then three, 20 and 21 accounts.
 - Stdin, 26: closed at once, not there, closed when running, after tools/list, after refused calls and after broken input;
   and closed while a call waits on a silent mail server, which still exits 0 at once.
 - Thrown, 150: 25 values (Errors, null, undefined, text, objects, a Symbol) thrown by loadConfig, the password step (first
