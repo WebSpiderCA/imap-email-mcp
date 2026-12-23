@@ -55,8 +55,8 @@ type SendToolsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes">;
 
 /**
  * The message send_email builds and sends (draftFromArgs' for a reply or a forward, mailFromArgs' for a new one).
- * `replyTarget` (the original to flag \Answered once sent), `replyToDiffers` and `forwardedAttachments` are not
- * enumerable, so they never reach nodemailer.
+ * `replyTarget` (the original to flag \Answered once sent), `replyToLatest`, `replyToDiffers` and
+ * `forwardedAttachments` are not enumerable, so they never reach nodemailer.
  */
 type SentMail = Awaited<ReturnType<typeof draftFromArgs>>;
 
@@ -120,8 +120,8 @@ const draftNotRemoved = (why: unknown): string =>
 
 /**
  * send_draft's draft for each state removeOne returns (its keys are move.ts's OriginalState, so a state removeOne can
- * return with no sentence here is a compile error). The tool description quotes the "flagged-deleted" entry through
- * quotedKey, so that entry must keep its text.
+ * return with no sentence here is a compile error). The tool description quotes the "flagged-deleted" entry up to its
+ * " (" (quotedKey).
  */
 const SENT_DRAFT_MESSAGES: Record<OriginalState, string> = {
 	removed: "removed",
@@ -164,8 +164,8 @@ export const SEND_DISABLED = {
 /**
  * The send group's tool definitions, in this order: send_email, send_draft. server.js adds them to the tool list only
  * when ALLOW_SEND is true, and IMAP_TOOLS may still leave them out. send_email's attachments parameter exists only
- * with ATTACHMENT_DIR (attachmentsProp); send_draft's description quotes SENT_DRAFT_MESSAGES' "flagged-deleted" entry
- * through quotedKey and names MAX_SEND_MIB, so both must keep their text for the description to stay true.
+ * with ATTACHMENT_DIR (attachmentsProp); send_draft's description takes the flagged draft's wording from
+ * SENT_DRAFT_MESSAGES (quotedKey) and the size limit from MAX_SEND_MIB, so it says what the handler does.
  *
  * @param config The tool list's config: ATTACHMENT_DIR and MAX_ATTACHMENT_BYTES.
  * @return A new list each call, of the two definitions.
@@ -220,7 +220,7 @@ export function sendTools(config: SendToolsConfig): ToolDefinition[] {
 
 /**
  * The send group's handlers, by tool name (server.js calls each with the chosen account's config and the call's
- * arguments). Each refuses first when ALLOW_SEND is off, then when SMTP_HOST isn't set, before it reads an argument.
+ * arguments). Each refuses first when ALLOW_SEND is off, then without an SMTP host, before it reads an argument.
  * Nothing is sent until every check has passed. Once the SMTP server has the message, an Error in what follows (the
  * Sent copy, \Answered, removing the draft) is in the result, never a rejection: that would invite a retry and a second
  * send. A UID argument is one validated UID (parseUid), and only the draft sent and a reply's original are ever
@@ -236,12 +236,13 @@ export const sendHandlers = {
 	 * @param config The account's config: ALLOW_SEND, SMTP_SAVE_SENT, its SMTP and IMAP settings, EMAIL_FROM, and the
 	 *   signature's and ATTACHMENT_DIR's settings.
 	 * @param args The call's arguments (untrusted). A forward's (forwardOptions, which also needs a `to`) and attachments
-	 *   (outboxAttachments) are checked first, before any connection; so are the others of a new message (mailFromArgs).
-	 *   For a reply or a forward the others are checked after connecting (draftFromArgs).
-	 * @return A promise of SendEmailResult. Rejects, nothing sent, with InputError when sending is off or SMTP_HOST isn't
-	 *   set; as forwardOptions, outboxAttachments and mailFromArgs throw; as withImap and draftFromArgs reject; and as
-	 *   buildRaw and checkMessageSize reject. Rejects as sendMessage does when the send fails: with "unknown whether it was
-	 *   sent" (D13) when the connection failed after the server had the message.
+	 *   (outboxAttachments) are checked first, before any connection; so are the others of a new message (replyOptions,
+	 *   mailFromArgs). For a reply or a forward the others are checked after connecting (draftFromArgs).
+	 * @return A promise of SendEmailResult. Rejects, nothing sent, with InputError when sending is off or there is no SMTP
+	 *   host (SMTP_HOST, else IMAP_HOST); as forwardOptions, outboxAttachments, replyOptions and mailFromArgs throw; as
+	 *   withImap and draftFromArgs reject; as buildRaw rejects and checkMessageSize throws. Rejects as
+	 *   sendMessage does when the send fails: with "unknown whether it was sent" (D13) when the connection failed after the
+	 *   server had the message.
 	 */
 	async send_email(config: AccountConfig, args: ToolArgs): Promise<SendEmailResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_email);
@@ -313,20 +314,22 @@ export const sendHandlers = {
 	 * when it is a reply, flag its original \Answered. Only its Date changes, to the send time; its Bcc is left out of what
 	 * is sent and kept in the Sent copy (restamp).
 	 *
-	 * A draft is never sent twice by this process: it is claimed in draftsInFlight before the first await (released in
-	 * `finally`), so a second call is refused before it reads anything; and one whose send ended "unknown whether it was
-	 * sent" (D13) stays in draftsOutcomeUnknown and is refused from then on (2.1.1, CS5). One flagged \Deleted (sent
-	 * before, or deleted) is refused too. After the send the draft is removed only when the folder's UIDVALIDITY hasn't
-	 * changed. `partial` comes from what happened, never from the wording of the messages.
+	 * Against a second send: the draft is claimed in draftsInFlight before the first await (released in `finally`), so a
+	 * call made meanwhile is refused before it reads anything; one whose send ended "unknown whether it was sent" (D13)
+	 * stays in draftsOutcomeUnknown and is refused from then on (2.1.1, CS5); one flagged \Deleted (sent before, or
+	 * deleted) is refused. A sent draft left in Drafts unflagged is not remembered: only the result's "do not retry"
+	 * guards it. After the send the draft is removed only when the folder's UIDVALIDITY hasn't changed.
+	 * `partial` comes from what happened, never from the wording of the messages.
 	 *
 	 * @param config The account's config: ALLOW_SEND, SMTP_SAVE_SENT, its SMTP and IMAP settings, EMAIL_FROM, and the
 	 *   Drafts and Sent folders' overrides.
 	 * @param args The call's arguments (untrusted): uid (parseUid); attachments is refused (a draft sends its own).
 	 * @return A promise of SendDraftResult. Rejects, nothing sent: before connecting, with InputError when sending is off,
-	 *   SMTP_HOST isn't set, attachments is given, uid isn't valid, EMAIL_FROM has no address, or the draft is being sent or
-	 *   was sent with an unknown outcome; then as withImap and requireSpecialFolder (no Drafts folder) reject, and with
-	 *   InputError for a draft that isn't there, is flagged \Deleted, isn't flagged \Draft, is over MAX_SEND_BYTES (by the
-	 *   server's size, then by the bytes read) or has no recipients. Rejects as sendMessage does when the send fails.
+	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST), attachments is given, uid isn't valid, EMAIL_FROM has no address,
+	 *   or the draft is being sent or was sent with an unknown outcome; then as withImap, requireSpecialFolder (no Drafts
+	 *   folder), assertExists and imapflow's open and FETCH reject, and with InputError for a draft that isn't there, is
+	 *   flagged \Deleted, isn't flagged \Draft, is over MAX_SEND_BYTES (by the server's size, then by the bytes read) or has
+	 *   no recipients. Rejects as sendMessage does when the send fails.
 	 */
 	async send_draft(config: AccountConfig, args: ToolArgs): Promise<SendDraftResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_draft);
