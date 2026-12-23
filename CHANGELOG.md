@@ -24,8 +24,8 @@ cut with.
   `SMTP_TLS_REJECT_UNAUTHORIZED` take `true`, or exactly `false`: `False`, `no` or `0` used to leave them on without a
   word. `ALLOW_SEND` and `ALLOW_PERMANENT_DELETE` take `true`, `yes`, `on` or `1`, or `false`, `no`, `off` or `0`: anything
   else used to count as off. Ports, timeouts and the other numbers are digits only: `0x10` and `1e3` used to be read as 16
-  and 1000. No value changes its meaning; the server either reads it as before or doesn't start. A blank
-  `IMAP_CONNECTION_TIMEOUT` no longer hides a set `IMAP_AUTH_TIMEOUT`. See
+  and 1000. No value changes its meaning; the server either reads it as before or doesn't start. A blank setting still
+  counts as not set; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no longer hides a set `IMAP_AUTH_TIMEOUT`. See
   [Optional Environment Variables](README.md#optional-environment-variables).
 
 ### Changed

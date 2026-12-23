@@ -619,8 +619,8 @@ function readAccountsFile(path: string): FileResult {
 			} else if (kindOf(value) !== type) {
 				problem = `${key} must be a ${type} (got ${kindOf(value)})`;
 			} else if (type === "number" && !Number.isSafeInteger(value)) {
-				// JSON reads 1e21 as a number; as text ("1e+21") it would pass config.ts's positive-whole-number check. Only a
-				// value too large is told the limit; a negative or fractional one (-1e21, -1.5) is told what config.ts says.
+				// Checked here as well as by config.ts, which would name a large value as text writes it ("1e+21"). Only a value
+				// too large is told the limit; a negative or fractional one (-1e21, -1.5) is told what config.ts says.
 				// The typeof is for the compiler: the value's kind is the setting's, a number.
 				const limit =
 					typeof value === "number" && value > Number.MAX_SAFE_INTEGER ? ` of at most ${Number.MAX_SAFE_INTEGER}` : "";

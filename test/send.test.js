@@ -719,7 +719,6 @@ describe("2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch
 	});
 });
 
-// 2.3 audit, AC2: nodemailer's "Invalid login: <the server's whole reply>" was the error, password and all.
 describe("the Sent copy when the server's connection is not logged in", () => {
 	it("a Sent copy whose APPEND gives false (not logged in) is reported failed, by send_email and send_draft", async () => {
 		const imap = await startImap("gmail");
@@ -747,6 +746,7 @@ describe("the Sent copy when the server's connection is not logged in", () => {
 	});
 });
 
+// 2.3 audit, AC2: nodemailer's "Invalid login: <the server's whole reply>" was the error, password and all.
 describe("a refused SMTP login (2.3 audit, AC2)", () => {
 	const PASS = "Hunter2-Secret";
 	let smtp;

@@ -134,20 +134,20 @@ Add to your config file:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `IMAP_PORT` | `993` | IMAP port |
-| `IMAP_TLS` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 143). Only `true`, or exactly `false` (lower case, no spaces); any other value stops the server at startup |
+| `IMAP_TLS` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 143). Only `true`, or exactly `false` (lower case, no spaces), or blank for the default; any other value stops the server at startup |
 | `IMAP_REQUIRE_TLS` | `true` | With `IMAP_TLS=false`: log in only after STARTTLS, so a server (or an attacker in between) that doesn't offer it gets an error, not your password. `false` allows a plain-text connection: only for a trusted local server. Only `true` or `false`, in any case and with spaces around it allowed (` FALSE ` is `false`); any other value stops the server at startup. No effect with `IMAP_TLS=true` |
-| `IMAP_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for a server with a self-signed certificate. Only `true`, or exactly `false` (lower case, no spaces); any other value stops the server at startup |
+| `IMAP_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for a server with a self-signed certificate. Only `true`, or exactly `false` (lower case, no spaces), or blank for the default; any other value stops the server at startup |
 | `IMAP_CONNECTION_TIMEOUT` | `15000` | Milliseconds to wait for the IMAP server to connect (the 1.x name `IMAP_AUTH_TIMEOUT` still works); in a read across [several accounts](#several-accounts), also how long a command may wait with nothing from the server |
 | `IMAP_SOCKET_TIMEOUT` | `300000` | Milliseconds without any data before a stalled IMAP command is given up (in a read across several accounts, the lower of this and `IMAP_CONNECTION_TIMEOUT`) |
 | `SMTP_HOST` | Same as IMAP_HOST | SMTP server hostname. When it isn't `IMAP_HOST` (compared without case), SMTP never gets the IMAP password: set `SMTP_PASSWORD` or `SMTP_PASSWORD_CREDENTIAL` (with `ALLOW_SEND=true`, the server doesn't start without one) |
 | `SMTP_PORT` | `465` | SMTP port |
-| `SMTP_SECURE` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 587). Only `true`, or exactly `false` (lower case, no spaces); any other value stops the server at startup |
+| `SMTP_SECURE` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 587). Only `true`, or exactly `false` (lower case, no spaces), or blank for the default; any other value stops the server at startup |
 | `SMTP_REQUIRE_TLS` | `true` | With `SMTP_SECURE=false`: authenticate and send only after STARTTLS, so a server that doesn't offer it gets an error, not your password or the message. `false` allows a plain-text connection: only for a trusted local server. Only `true` or `false`, in any case and with spaces around it allowed (` FALSE ` is `false`); any other value stops the server at startup. No effect with `SMTP_SECURE=true` |
 | `SMTP_USER` / `SMTP_PASSWORD` | IMAP values | SMTP login, if different (the IMAP password only when `SMTP_HOST` is unset or the same as `IMAP_HOST`) |
 | `SMTP_PASSWORD_CREDENTIAL` | none | Instead of `SMTP_PASSWORD`: the name of a stored credential, as for `IMAP_PASSWORD_CREDENTIAL` (it may be the same name). Without either, SMTP uses the IMAP password, but only when `SMTP_HOST` is unset or the same as `IMAP_HOST`. Setting both is a startup error |
-| `SMTP_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for an SMTP server with a self-signed certificate. Only `true`, or exactly `false` (lower case, no spaces); any other value stops the server at startup |
+| `SMTP_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for an SMTP server with a self-signed certificate. Only `true`, or exactly `false` (lower case, no spaces), or blank for the default; any other value stops the server at startup |
 | `EMAIL_FROM` | `SMTP_USER` or `IMAP_USER` | From header, e.g. `"Your Name <you@example.com>"` |
-| `ALLOW_SEND` | `false` | `true` adds the `send_email` and `send_draft` tools. `yes`, `on` and `1` are `true`; `no`, `off` and `0` are `false` (any case); any other value stops the server at startup |
+| `ALLOW_SEND` | `false` | `true` adds the `send_email` and `send_draft` tools. `yes`, `on` and `1` are `true`; `no`, `off`, `0` and blank are `false` (any case); any other value stops the server at startup |
 | `ALLOW_PERMANENT_DELETE` | `false` | `true` lets `delete_email` remove mail for good (`permanent: true`, one `uid` at a time). The same values as `ALLOW_SEND` |
 | `SMTP_SAVE_SENT` | `auto` | Copy sent mail to Sent: `auto` skips Gmail and Outlook/Office 365 (by `SMTP_HOST`) and [Proton Mail Bridge](#proton-mail-bridge) (by the IMAP server's ID), which file it themselves; `true` always, `false` never |
 | `IMAP_DRAFTS_FOLDER` / `IMAP_SENT_FOLDER` / `IMAP_TRASH_FOLDER` | auto-detected | Folder path, if detection picks the wrong one |
@@ -785,7 +785,7 @@ Once configured, use natural language:
 - With `IMAP_TLS=false` or `SMTP_SECURE=false` the connection starts in plain text and must be upgraded with STARTTLS before the password goes out. This server didn't offer it (or something between you and it stripped it), so the connection was dropped before logging in. Use `IMAP_TLS=true` (port 993) or `SMTP_SECURE=true` (port 465) if the server supports TLS from the start. Set `IMAP_REQUIRE_TLS=false` or `SMTP_REQUIRE_TLS=false` only for a trusted local test server: the password then travels unencrypted.
 - **"STARTTLS with the ... server failed (...)"** (the reason in brackets, e.g. a certificate error): the server offered STARTTLS but the upgrade failed, and nothing was sent. For a server with a self-signed certificate, see `IMAP_TLS_REJECT_UNAUTHORIZED`/`SMTP_TLS_REJECT_UNAUTHORIZED`.
 
-**`SIGNATURE_FILE "..." does not exist`** (or `must be an absolute path`, `is inside ATTACHMENT_DIR`, `is not a file`, `can't be read`, `was replaced while it was read`, `is not UTF-8 text`, `is ... bytes; the most is 10240`; a tool's error says `SIGNATURE_FILE` without the path)
+**`SIGNATURE_FILE "..." does not exist`** (or `must be an absolute path`, `is inside ATTACHMENT_DIR`, `is not a file`, `can't be read`, `was replaced while it was read`, `has another hard link`, `is not UTF-8 text`, `is ... bytes; the most is 10240`; a tool's error says `SIGNATURE_FILE` without the path)
 - At startup the server stops; in `create_draft`, `update_draft` or `send_email` nothing was saved or sent. Fix the file (or the path), or give `signature: false` for a message that should go out unsigned.
 
 **`IMAP_PASSWORD_CREDENTIAL: Could not read the credential "..." from ...`** (or `SMTP_PASSWORD_CREDENTIAL: ...`)
