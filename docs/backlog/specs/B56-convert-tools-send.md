@@ -134,3 +134,7 @@ functions the comments describe, and found nothing more. The bugs in Step 0's li
 | 3. `sent_copy`'s type includes `null`, which no result has | Fixed: `SentCopyResult` has no null, and the variables are `SentCopyResult \| null`. `send_draft` needs nothing more; `send_email` has a seventh `as` (on the result's `sent_copy`), since tsc doesn't follow an assignment in a callback. |
 
 Comments and types only: the JavaScript made from `send.ts`, comments removed, is identical to 836bbd2's, so Step 0's proof holds.
+
+### B56 review (PR #69), fix check 1
+
+omp on 51eb9fe (1 min, $0.0041): confirmed, the three findings fixed, nothing new. No nits left.
