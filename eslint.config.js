@@ -13,7 +13,8 @@ export default [
 		ignores: ["node_modules/", "dist/", "coverage/", ".run/", "docs/backlog/", "docs/ops/", "test/fixtures/"],
 	},
 	{
-		// The same core rules for a module before and after its conversion; the TypeScript blocks below adjust them.
+		// The core rules for the .js files (the tests, scripts/ and this file) and for .ts; the TypeScript blocks below
+		// adjust them for .ts.
 		files: ["**/*.js", ...TS],
 		languageOptions: {
 			ecmaVersion: "latest",

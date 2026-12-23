@@ -652,7 +652,7 @@ const SETTING_NAMES = new RegExp(
  * A problem with one account, as startup prints it: its label first, and in the numbered way each setting named by
  * that account's variable (IMAP_HOST -> IMAP_2_HOST). The single account's problems are unchanged.
  *
- * @param account The account's config (config.ts's validateConfig and prepareAttachments, index.js's password step):
+ * @param account The account's config (config.ts's validateConfig and prepareAttachments, index.ts's password step):
  *   its `label` and, in the numbered way, its `prefix`.
  * @param message The problem, naming settings by their single-account names.
  * @return The message as it is when the account has no label (the single account); else the label, ": ", and the

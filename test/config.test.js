@@ -1035,7 +1035,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		}
 	});
 
-	/** index.js run with `extra`; resolves with its exit code and stderr once it has started (stdin then closed) or stopped. */
+	/** index.ts run with `extra`; resolves with its exit code and stderr once it has started (stdin then closed) or stopped. */
 	async function startIndex(extra) {
 		const env = indexEnv({ IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD: "p", ...extra });
 		const child = spawn(process.execPath, [INDEX_PATH], {

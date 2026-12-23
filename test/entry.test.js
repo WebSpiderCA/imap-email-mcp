@@ -1,4 +1,4 @@
-// The server's entry point started as an MCP client starts it: a child process on stdio. INDEX_PATH is src/index.js,
+// The server's entry point started as an MCP client starts it: a child process on stdio. INDEX_PATH is src/index.ts,
 // or the file IMAP_MCP_ENTRY names, so CI runs this file against the built dist/index.js as well (B28).
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";

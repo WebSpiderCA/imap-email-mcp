@@ -22,8 +22,22 @@ import {
 import { VERSION } from "./lib/constants.ts";
 import { resolvePasswords } from "./lib/credentials.ts";
 import { createServer, toolDefinitions } from "./lib/server.ts";
+import type { AccountConfig, ToolName } from "./types/index.ts";
 
-async function main() {
+/** One of an account's switches: whether it is on (a path counts as on), its name in the startup line, and its tools. */
+type AccountSwitch = [on: boolean | string | null, name: string, tools: ToolName[]];
+
+/**
+ * Starts the server on stdio from the environment's settings. The order is a rule: the settings are checked, then
+ * every account's password is read, then the attachment folders are made, then the server connects, so a startup that
+ * fails before the folders creates nothing. Messages go to stderr only, since stdout carries the protocol, and none
+ * holds a password.
+ *
+ * @return A promise that resolves once the startup line is written; the process then runs until the client closes the
+ *   pipe, and exits 0. A problem with the settings, a password or a folder is printed and exits 1. It rejects with
+ *   anything else thrown, connecting included.
+ */
+async function main(): Promise<void> {
 	const config = loadConfig();
 	const problems = validateConfig(config);
 	if (problems.length) {
@@ -38,7 +52,8 @@ async function main() {
 		try {
 			await resolvePasswords(account);
 		} catch (err) {
-			console.error(accountProblem(account, err.message));
+			// resolvePasswords rejects only with an Error.
+			console.error(accountProblem(account, (err as Error).message));
 			process.exit(1);
 		}
 	}
@@ -73,18 +88,28 @@ async function main() {
 /**
  * An account's switches that are on, in parentheses, each named as enabled only when IMAP_TOOLS exposes a tool it adds
  * to (R2.2, DG4): one whose tools are all hidden is named apart, so the line never says a hidden tool is on.
+ *
+ * @param account The account's config; only its three switches are read.
+ * @param exposed The names of the tools the server lists.
+ * @return The switches that are on, such as `(enabled: send, attachments)`, or
+ *   `(send and permanent delete disabled)` when none is.
  */
-function switchState(account, exposed) {
-	const switches = [
-		[account.allowSend, "send", ["send_email", "send_draft"]],
-		[account.allowPermanentDelete, "permanent delete", ["delete_email"]],
+function switchState(
+	account: Pick<AccountConfig, "allowSend" | "allowPermanentDelete" | "attachmentDir">,
+	exposed: ReadonlySet<ToolName>,
+): string {
+	const switches = (
 		[
-			account.attachmentDir,
-			"attachments",
-			["list_attachments", "download_attachment", "create_draft", "update_draft", "send_email"],
-		],
-	].filter(([on]) => on);
-	const shown = (tools) => tools.some((name) => exposed.has(name));
+			[account.allowSend, "send", ["send_email", "send_draft"]],
+			[account.allowPermanentDelete, "permanent delete", ["delete_email"]],
+			[
+				account.attachmentDir,
+				"attachments",
+				["list_attachments", "download_attachment", "create_draft", "update_draft", "send_email"],
+			],
+		] satisfies AccountSwitch[]
+	).filter(([on]) => on);
+	const shown = (tools: ToolName[]): boolean => tools.some((name) => exposed.has(name));
 	const enabled = switches.filter(([, , tools]) => shown(tools)).map(([, name]) => name);
 	const hidden = switches.filter(([, , tools]) => !shown(tools)).map(([, name]) => name);
 	const state = [
@@ -94,7 +119,7 @@ function switchState(account, exposed) {
 	return state.length ? `(${state.join("; ")})` : "(send and permanent delete disabled)";
 }
 
-main().catch((err) => {
+main().catch((err: unknown) => {
 	console.error(err);
 	process.exit(1);
 });
