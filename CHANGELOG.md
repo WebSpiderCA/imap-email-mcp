@@ -28,6 +28,15 @@ cut with.
   server. No module is converted yet, and the server's behaviour is unchanged.
 - Development only: the code is formatted by Prettier and linted by ESLint, both checked in CI; no change to the server's behaviour.
 
+### Security
+
+- **This repository's `npm audit` findings of 2026-12-22 are cleared.** `hono` (through the MCP SDK) goes to 4.13.28.
+  `domutils` (through `mailparser` and `htmlparser2`) goes to 4.1.2 with an `overrides` entry, since `mailparser` pins an
+  `htmlparser2` that asks for the old one. The server calls none of the affected functions: `htmlparser2` calls
+  `domutils` only in its feed reader, which nothing here uses, and the `hono` flaw is in its AWS Lambda adapters. npm
+  ignores a dependency's `overrides`, so a project that installs this package still gets the old `domutils`, and its own
+  audit reports it, until `mailparser` moves.
+
 ## [2.3.0] - 2026-12-14
 
 PR [#38](https://github.com/WebSpiderCA/imap-email-mcp/pull/38), merging [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https://github.com/WebSpiderCA/imap-email-mcp/pull/35) (B18 to B26), [#36](https://github.com/WebSpiderCA/imap-email-mcp/pull/36) (leftover nits) and [#37](https://github.com/WebSpiderCA/imap-email-mcp/pull/37) (the 2.3 security audit's fixes); tag [`v2.3.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v2.3.0).
