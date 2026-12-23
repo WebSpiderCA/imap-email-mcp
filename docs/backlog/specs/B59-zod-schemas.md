@@ -119,4 +119,16 @@ listed. Making the list takes 0.9 ms (0.01 ms before), a call that is refused 0.
 
 ## Review
 
-(Filled in by the review stage.)
+### B59a review (PR #76), step 1
+
+omp on 649ad02, 2026-12-23 15:43 to 15:48: 70,516 tokens in (2,803,072 more from the cache), 34,618 out, $0.03. Its verdict:
+no blocking finding, three minor observations. The reviewer's own reading of the diff found no defect, and its rerun of the
+comparisons gave 0 differences: the tool lists on `src/` and `dist/`, all 100,649 refused calls on `src/`, the real
+runs in both layouts on `src/` and in `gmail` on `dist/`. New: 64 setups of three accounts with each switch on one of
+them or none, 2,112 calls, 0 differences.
+
+| Finding | Outcome |
+|---|---|
+| 1. `test/schemas.test.js` checks that each argument has a description, not its text | Fixed for the texts that say which message and folder a tool means: most come from a shared default, so a tool that needs its own could lose it unseen (the one broken copy only the list comparison caught). A new test has each one written out. The other texts are not repeated in a test: "word for word" is this item's rule, proved by the comparison with the base, and later items may reword them |
+| 2. `toInputSchema` removes the safe-integer bounds by their value, so an argument's own bound of that value would go too | Fixed: a comment says no argument may state one |
+| 3. `accountProp` with a single name would give a `const`, not an `enum`; it is only called with two or more | Fixed: its doc says at least two |

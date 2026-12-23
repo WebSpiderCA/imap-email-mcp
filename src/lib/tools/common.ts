@@ -135,6 +135,7 @@ export function toInputSchema(input: z.ZodObject): ToolDefinition["inputSchema"]
 		// The arguments as a client sends them: z.object's output form would add additionalProperties: false.
 		io: "input",
 		override: ({ jsonSchema }): void => {
+			// Told from an argument's own bounds only by their value, so no argument may state one of these two itself.
 			if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum;
 			if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum;
 		},

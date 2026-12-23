@@ -110,6 +110,35 @@ const SCHEMAS = {
 	send_draft: [{ uid: from(1) }, "uid"],
 };
 
+const MESSAGE_UID = "Message UID (a single number from list_emails or search_emails)";
+const FOLDER = "Folder path as shown by list_folders (default: INBOX)";
+/** What each tool's uid and folders are said to be. Most share a text, so one that needs its own could lose it unseen. */
+const TARGETS = {
+	list_emails: { folder: FOLDER },
+	get_email: { uid: MESSAGE_UID, folder: FOLDER },
+	search_emails: { folder: "Folder to search (default: INBOX; ignored with all_folders)" },
+	get_thread: { uid: MESSAGE_UID, folder: FOLDER },
+	get_draft: { uid: "Draft UID (from list_drafts)" },
+	create_draft: {
+		reply_to_folder: "Folder holding the message being replied to (default: INBOX)",
+		forward_folder: "Only with forward_uid: the folder holding the message to forward (default: INBOX)",
+	},
+	update_draft: { uid: "UID of the draft to replace (from list_drafts)" },
+	move_email: {
+		uid: `${MESSAGE_UID}; or give uids`,
+		source_folder: "Folder the emails are in now (default: INBOX)",
+		target_folder: "Destination folder (see list_folders)",
+	},
+	mark_email: { uid: `${MESSAGE_UID}; or give uids`, folder: FOLDER },
+	delete_email: { uid: `${MESSAGE_UID}; or give uids`, folder: FOLDER },
+	download_attachment: { uid: MESSAGE_UID, folder: FOLDER },
+	send_email: {
+		reply_to_folder: "Folder holding the message being replied to (default: INBOX)",
+		forward_folder: "Only with forward_uid: the folder holding the message to forward (default: INBOX)",
+	},
+	send_draft: { uid: "UID of the draft to send (from list_drafts)" },
+};
+
 /** The listed schemas in SCHEMAS' form, each property's description (checked to be there) taken out. */
 function described(tools) {
 	return Object.fromEntries(
@@ -135,6 +164,18 @@ describe("the tools' input schemas (B59)", () => {
 
 	it("are the ones written out here: no key, bound or required argument that zod adds or leaves out", () => {
 		assert.deepEqual(described(toolDefinitions(loadConfig(everything(dir)))), SCHEMAS);
+	});
+
+	it("say which message and folder each tool means", () => {
+		const got = toolDefinitions(loadConfig(everything(dir))).map(({ name, inputSchema: { properties } }) => [
+			name,
+			Object.fromEntries(
+				Object.entries(properties)
+					.filter(([key]) => key === "uid" || key.endsWith("folder"))
+					.map(([key, { description }]) => [key, description]),
+			),
+		]);
+		assert.deepEqual(Object.fromEntries(got.filter(([, targets]) => Object.keys(targets).length > 0)), TARGETS);
 	});
 
 	it("with several accounts, have account first and required, its names in the order configured", () => {

@@ -197,7 +197,7 @@ export function toolDefinitions(config: Config): ToolDefinition[] {
  * The `account` parameter with several accounts: its names, and which allow sending, permanent delete and attachments.
  * For the MULTI_ACCOUNT_TOOLS (`multi`) also "all" or a list of names, and the grouped result.
  *
- * @param accounts The server's accounts.
+ * @param accounts The server's accounts, at least two (one name would be a `const` in the JSON Schema, not an `enum`).
  * @param multi Whether the parameter is for a tool that reads several accounts.
  * @param cap The most messages one call lists in all, which the description names; used only with `multi`.
  * @return The parameter's schema, required. The names are a z.literal, not a z.enum: an enum keeps them as an object's
