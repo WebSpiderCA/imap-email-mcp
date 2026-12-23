@@ -2,7 +2,8 @@
 // runs the server against untrusted certificates is in test/config.test.js ('STARTTLS required').
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -17,14 +18,17 @@ const CLIENTS = [
 ];
 
 /** Names no source file may use: each weakens TLS for the whole process or for one connection. */
-const FORBIDDEN = ["NODE_TLS_REJECT_UNAUTHORIZED", "minVersion", "DEFAULT_MIN_VERSION"];
+const FORBIDDEN = ["minVersion", "DEFAULT_MIN_VERSION", "checkServerIdentity"];
 
-/** Every .ts file under src/, as its path from there (with /) and its text. */
-const readSources = () =>
+/** The variables that turn the check off: a client's own, an account's numbered one (IMAP_1_…), and Node's. */
+const SETTING = /_TLS_REJECT_UNAUTHORIZED$/;
+
+/** Every TypeScript or JavaScript file under `dir` (src/), as its path from there (with /) and its text. */
+const readSources = (dir = SRC) =>
 	new Map(
-		readdirSync(SRC, { recursive: true })
-			.filter((path) => path.endsWith(".ts"))
-			.map((path) => [path.replaceAll("\\", "/"), readFileSync(join(SRC, path), "utf8")]),
+		readdirSync(dir, { recursive: true })
+			.filter((path) => /\.[cm]?[jt]sx?$/.test(path))
+			.map((path) => [path.replaceAll("\\", "/"), readFileSync(join(dir, path), "utf8")]),
 	);
 
 /** The name a node spells: an identifier, or a string (a quoted key, x["key"], a module path). */
@@ -37,10 +41,15 @@ function madeBy(node) {
 	return (ts.isNewExpression(made) || ts.isCallExpression(made)) && made.expression === callee ? made : undefined;
 }
 
-/** True for a name used as a type, or imported: type-only anywhere, as a value only in `file` and not renamed. */
+/**
+ * True for a name used as a type (X, m.X, typeof X, import("m").X), or imported or exported: type-only anywhere, as a
+ * value only imported, in `file` and not renamed.
+ */
 function isTypeOrImport(node, path, file) {
-	const { parent } = node;
-	if (ts.isTypeReferenceNode(parent)) return true;
+	let { parent } = node;
+	while (ts.isQualifiedName(parent)) parent = parent.parent;
+	if (ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent) || ts.isImportTypeNode(parent)) return true;
+	if (ts.isExportSpecifier(parent)) return parent.isTypeOnly || parent.parent.parent.isTypeOnly;
 	if (!ts.isImportSpecifier(parent)) return false;
 	return parent.isTypeOnly || parent.parent.parent.isTypeOnly || (path === file && !parent.propertyName);
 }
@@ -49,8 +58,8 @@ function isTypeOrImport(node, path, file) {
  * What breaks the rule in `files` (path to text), one line each; none when it holds. The rule: ImapFlow and
  * createTransport are used only in their own file, each given one object literal whose `tls` is exactly
  * `{ rejectUnauthorized: config.<section>.rejectUnauthorized }`; config.ts sets that from its own variable, on unless
- * it is "false"; and `tls`, `rejectUnauthorized` (a type's field aside) and the FORBIDDEN names appear nowhere else in
- * the code.
+ * it is "false"; and `tls`, `rejectUnauthorized` (a type's field aside), the SETTING variables (their type in
+ * accounts.ts aside) and the FORBIDDEN names appear nowhere else in the code.
  */
 function tlsProblems(files) {
 	const problems = [];
@@ -89,6 +98,9 @@ function tlsProblems(files) {
 			}
 			if (name?.startsWith("nodemailer/lib/smtp")) report(node, "an SMTP connection made without createTransport");
 			if (FORBIDDEN.includes(name)) report(node, `${name} used`);
+			const typed =
+				ts.isPropertyAssignment(node.parent ?? node) && node.parent.initializer.getText(source) === '"boolean"';
+			if (SETTING.test(name) && !typed && !isAllowed(node)) report(node, `${name} used`);
 			const declared = ts.isPropertySignature(node.parent ?? node); // a field in a type: it sets nothing
 			if ((name === "tls" || name === "rejectUnauthorized") && !declared && !isAllowed(node))
 				report(node, `${name} set or read here`);
@@ -191,6 +203,36 @@ describe("TLS certificate checking, by reading the source (B64)", () => {
 			/NODE_TLS_REJECT_UNAUTHORIZED used/,
 		],
 		[
+			"a client's variable given a default",
+			CONFIG,
+			"",
+			'env.IMAP_TLS_REJECT_UNAUTHORIZED ??= "false";',
+			/IMAP_TLS_REJECT_UNAUTHORIZED used/,
+		],
+		[
+			"a client's variable set from an object",
+			OTHER,
+			"",
+			'Object.assign(env, { SMTP_TLS_REJECT_UNAUTHORIZED: "false" });',
+			/SMTP_TLS_REJECT_UNAUTHORIZED used/,
+		],
+		[
+			"one account's variable",
+			OTHER,
+			"",
+			'process.env.IMAP_1_TLS_REJECT_UNAUTHORIZED = "false";',
+			/IMAP_1_TLS_REJECT_UNAUTHORIZED used/,
+		],
+		[
+			"the certificate's name not checked",
+			OTHER,
+			"",
+			"connect({ host, checkServerIdentity: () => undefined });",
+			/checkServerIdentity used/,
+		],
+		["a subclass", IMAP, "", "class Client extends ImapFlow {}", /ImapFlow used outside/],
+		["a re-export", OTHER, "", 'export { ImapFlow } from "imapflow";', /ImapFlow used outside/],
+		[
 			"Node's variable, quoted",
 			OTHER,
 			"",
@@ -206,4 +248,29 @@ describe("TLS certificate checking, by reading the source (B64)", () => {
 			assert.match(tlsProblems(files).join("\n"), problem);
 		});
 	}
+
+	it("leaves the clients' types alone, wherever they are named", () => {
+		const files = readSources();
+		const types = [
+			'import type { ImapFlow } from "imapflow";',
+			'export type { ImapFlow as Client } from "imapflow";',
+			"type A = ImapFlow[];",
+			"type B = InstanceType<typeof ImapFlow>;",
+			'type C = import("imapflow").ImapFlow;',
+			"type D = ReturnType<typeof nodemailer.createTransport>;",
+		];
+		files.set(OTHER, `${files.get(OTHER)}\n${types.join("\n")}\n`);
+		assert.deepEqual(tlsProblems(files), []);
+	});
+
+	it("reads JavaScript and TypeScript files of every kind, in subfolders too", () => {
+		const dir = mkdtempSync(join(tmpdir(), "tls-sources-"));
+		try {
+			mkdirSync(join(dir, "lib"));
+			for (const name of ["a.ts", "b.js", "lib/c.mts", "lib/d.cjs", "e.json"]) writeFileSync(join(dir, name), "");
+			assert.deepEqual([...readSources(dir).keys()].sort(), ["a.ts", "b.js", "lib/c.mts", "lib/d.cjs"]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });

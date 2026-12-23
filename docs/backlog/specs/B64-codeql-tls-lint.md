@@ -56,10 +56,15 @@ since smtp-server raises an event there when a client refuses its certificate.
 - `config.ts` must set each from its own variable, compared with `!== "false"`.
 - `ImapFlow` and `createTransport` may not be renamed, and nodemailer's own SMTP modules (`nodemailer/lib/smtp…`) may not
   be imported.
+- `IMAP_TLS_REJECT_UNAUTHORIZED` and `SMTP_TLS_REJECT_UNAUTHORIZED` (numbered ones too) may be used only by that line of
+  `config.ts` and as `"boolean"` in `accounts.ts`, so code can't set or default one (added in review).
+- `checkServerIdentity` may not be used (added in review).
+
+A client's name used as a type is fine anywhere. Every kind of `.ts` and `.js` file under `src/` is read.
 
 Not caught: a name put together at run time (`x["t" + "ls"]`), and a dependency's own code.
 
-**Proof.** 21 changes to the real source, each made in memory, are tests in `tls.test.js`. Eleven were also made in
+**Proof.** 27 changes to the real source (21 at first, 6 added in review), each made in memory, are tests in `tls.test.js`. Eleven were also made in
 copies of the tree and both halves run. The source half failed for all eleven. The running half failed for the nine that
 change a client's option or its setting. The other two add a second client that no tool calls, which only the source half
 can see.
@@ -75,4 +80,18 @@ alert, so there was nothing to fix or dismiss.
 
 ## Review
 
-(Filled in by the review stage.)
+### B64 review (PR #73), step 1
+
+omp on facb664: 4.5 minutes, 1.08M tokens (1.0M of them cached), $0.016. No blocking finding, five nits. The last three
+rows are the review stage's own.
+
+| Finding | Outcome |
+|---|---|
+| 1. The `tls` option is compared as text, so a line break or comment in it fails the test | By design: it fails safe, Prettier keeps the line as it is, and the message gives the text wanted |
+| 2. `checkServerIdentity` isn't forbidden, nor a raw `node:tls` connection | Fixed for `checkServerIdentity`. A raw connection isn't one of the two clients, and Node checks its certificate by default |
+| 3. SMTP's refused-certificate test accepts any error with "certificate" in it | Fixed: it must be "self-signed certificate" or "certificate has expired" |
+| 4. `startSmtp` drops every server error when `secure` | Fixed: it keeps them in `errors`, and the test where the certificate is accepted checks there are none |
+| 5. A private repository would need `actions: read`; the pin wasn't checked | No change: the repository is public. The pins are the commits of v4.39.7 and v7.0.1 (checked on GitHub) |
+| Code that sets `*_TLS_REJECT_UNAUTHORIZED` itself (`env.IMAP_TLS_REJECT_UNAUTHORIZED ??= "false"`, a defaults object) turned checking off unseen | Fixed |
+| Only `.ts` files were read, so a `.js` or `.mts` file under `src/` was missed | Fixed |
+| False alarm: `typeof ImapFlow`, `ReturnType<typeof nodemailer.createTransport>`, `import("imapflow").ImapFlow`, `export type` | Fixed |

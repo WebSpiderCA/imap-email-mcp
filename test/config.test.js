@@ -335,7 +335,8 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 
 	it("SMTP: with SMTP_SECURE=true an untrusted certificate is refused before AUTH, and nothing is sent", async () => {
 		await sendWith({ secure: true }, { SMTP_SECURE: "true" }, (res, smtp) => {
-			assert.match(res.error, /^Error: .*certificate/);
+			// smtp-server's built-in certificate is self-signed and has expired: either may be named, with advice after it
+			assert.match(res.error, /^Error: (self-signed certificate|certificate has expired)/);
 			assert.doesNotMatch(res.error, /testpass/);
 			assert.deepEqual(smtp.auths, [], "the server never saw AUTH");
 			assert.equal(smtp.received.length, 0);
@@ -372,6 +373,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			assert.ok(!res.error, res.error);
 			assert.ok(smtp.auths.length > 0 && smtp.auths.every((a) => a.secure === true));
 			assert.equal(smtp.received.length, 1);
+			assert.deepEqual(smtp.errors, [], "the server had no error of its own");
 		});
 	});
 

@@ -193,7 +193,7 @@ export async function accountImap(layout, user, password, plugins = []) {
  * A capturing SMTP server. rejectData refuses every message at DATA; rejectRcpt lists addresses refused at RCPT TO
  * (550); onMessage runs before a message is accepted.
  * starttls offers STARTTLS and secure starts in TLS (both with smtp-server's built-in certificate); auths records each
- * AUTH and whether the connection was encrypted then.
+ * AUTH and whether the connection was encrypted then; errors holds the server's own errors when secure.
  */
 export async function startSmtp({
 	rejectData = false,
@@ -231,9 +231,11 @@ export async function startSmtp({
 		},
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-	// With secure, a client that refuses the certificate is an 'error' event here, which would end the test process.
-	if (secure) server.on("error", () => {});
-	return { server, received, auths, port: server.server.address().port };
+	// With secure, a client that refuses the certificate is an 'error' event here, which would end the test process: it
+	// is kept for the test to read instead.
+	const errors = [];
+	if (secure) server.on("error", (err) => errors.push(err));
+	return { server, received, auths, errors, port: server.server.address().port };
 }
 
 export async function inspect(port, folder) {
