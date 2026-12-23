@@ -11,13 +11,7 @@
  */
 
 import type { AccountConfig, Config, ToolConfig, ToolName } from "../types/index.ts";
-import {
-	ACCOUNT_SETTINGS,
-	accountProblem,
-	accountsFileProblems,
-	crossAccountProblems,
-	findAccounts,
-} from "./accounts.ts";
+import { accountProblem, accountsFileProblems, crossAccountProblems, findAccounts } from "./accounts.ts";
 import { attachmentFolders, checkAttachmentDir } from "./attachments.ts";
 import { stateDirProblem } from "./checkState.ts";
 import { readSignature } from "./signatureFile.ts";
@@ -97,10 +91,13 @@ function checkTlsSetting(env: NodeJS.ProcessEnv, name: string, invalid: string[]
 	invalid.push(`${name} must be true, or exactly false (lower case, no spaces) (got "${raw}")`);
 }
 
-/** The settings checkTlsSetting checks: IMAP_TLS, SMTP_SECURE and the two *_TLS_REJECT_UNAUTHORIZED. */
-const TLS_SETTINGS = Object.keys(ACCOUNT_SETTINGS).filter((name) =>
-	/^(IMAP_TLS|SMTP_SECURE)$|_REJECT_UNAUTHORIZED$/.test(name),
-);
+/** The settings checkTlsSetting checks. test/tls.test.js lets this list be read by loadOne's one loop, nowhere else. */
+const TLS_SETTINGS = [
+	"IMAP_TLS",
+	"SMTP_SECURE",
+	"IMAP_TLS_REJECT_UNAUTHORIZED",
+	"SMTP_TLS_REJECT_UNAUTHORIZED",
+] as const;
 
 /**
  * true or false (any case) from the environment, blank for the default; anything else is reported by validateConfig.
@@ -129,7 +126,8 @@ function envTrueFalse(env: NodeJS.ProcessEnv, name: string, fallback: boolean, i
  * @param name The variable.
  * @param fallback The result when the variable is unset, null or blank, or not a positive whole number.
  * @param invalid The settings that were not valid: a line naming the variable and its value as written is added when
- *   it is not a positive whole number written in digits (trimmed): 1e3, 0x10, 1.5, 0 and -1 are not.
+ *   it is not a positive whole number written in digits (trimmed), at most Number.MAX_SAFE_INTEGER: 1e3, 0x10, 1.5, 0
+ *   and -1 are not.
  * @return The number; else the fallback. Throws TypeError when the value can't be made text (outside its type).
  */
 function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number, invalid: string[]): number {
@@ -137,7 +135,7 @@ function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number, invalid:
 	if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
 	const text = String(raw).trim();
 	const n = Number(text);
-	if (!/^\d+$/.test(text) || n < 1) {
+	if (!/^\d+$/.test(text) || !Number.isSafeInteger(n) || n < 1) {
 		invalid.push(`${name} must be a positive whole number (got "${raw}")`);
 		return fallback;
 	}

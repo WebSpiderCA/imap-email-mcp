@@ -142,7 +142,7 @@ export function attachmentTools(config: AttachmentToolsConfig): ToolSpec[] {
  */
 function unexpectedFailure(err: unknown): string {
 	const code = err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : undefined;
-	const reason = code ?? (err instanceof Error ? err.message : "no error text");
+	const reason = code || (err instanceof Error && err.message) || "no error text";
 	return `unexpected error (${reason}): the file may have been saved, so look in received/ before trying again`;
 }
 

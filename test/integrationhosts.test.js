@@ -48,12 +48,22 @@ describe("the integration tests connect to this machine only (B63)", () => {
 			IMAP_2_PASSWORD: "p",
 		};
 		assert.throws(() => localConfig(numbered), REFUSED);
+		assert.throws(
+			() => localConfig({ ...numbered, IMAP_2_HOST: "localhost", IMAP_2_SMTP_HOST: "smtp.example.com" }),
+			REFUSED,
+		);
+		assert.equal(localConfig({ ...numbered, IMAP_2_HOST: "localhost" }).accounts.length, 2);
 		const dir = mkdtempSync(join(tmpdir(), "imap-mcp-b63-"));
 		try {
 			const file = join(dir, "accounts.json");
-			const there = { IMAP_HOST: "imap.example.com", IMAP_USER: "u", IMAP_PASSWORD_CREDENTIAL: "c" };
-			writeFileSync(file, JSON.stringify({ accounts: { there } }), { mode: 0o600 });
-			assert.throws(() => localConfig({ IMAP_ACCOUNTS_FILE: file }), REFUSED);
+			for (const hosts of [
+				{ IMAP_HOST: "imap.example.com" },
+				{ IMAP_HOST: "localhost", SMTP_HOST: "smtp.example.com" },
+			]) {
+				const there = { ...hosts, IMAP_USER: "u", IMAP_PASSWORD_CREDENTIAL: "c" };
+				writeFileSync(file, JSON.stringify({ accounts: { there } }), { mode: 0o600 });
+				assert.throws(() => localConfig({ IMAP_ACCOUNTS_FILE: file }), REFUSED);
+			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

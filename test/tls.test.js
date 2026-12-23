@@ -23,6 +23,13 @@ const FORBIDDEN = ["minVersion", "DEFAULT_MIN_VERSION", "checkServerIdentity"];
 /** The variables that turn the check off: a client's own, an account's numbered one (IMAP_1_…), and Node's. */
 const SETTING = /_TLS_REJECT_UNAUTHORIZED$/;
 
+/** config.ts's list of the settings its startup check reads (FIX-LOWS), and the only statement that may use it. */
+const SETTINGS_LIST = {
+	name: "TLS_SETTINGS",
+	value: '["IMAP_TLS", "SMTP_SECURE", "IMAP_TLS_REJECT_UNAUTHORIZED", "SMTP_TLS_REJECT_UNAUTHORIZED"] as const',
+	use: "for (const name of TLS_SETTINGS) checkTlsSetting(env, name, invalid);",
+};
+
 /** Every TypeScript or JavaScript file under `dir` (src/), as its path from there (with /) and its text. */
 const readSources = (dir = SRC) =>
 	new Map(
@@ -58,15 +65,16 @@ function isTypeOrImport(node, path, file) {
  * What breaks the rule in `files` (path to text), one line each; none when it holds. The rule: ImapFlow and
  * createTransport are used only in their own file, each given one object literal whose `tls` is exactly
  * `{ rejectUnauthorized: config.<section>.rejectUnauthorized }`; config.ts sets that from its own variable, on unless
- * it is "false"; and `tls`, `rejectUnauthorized` (a type's field aside), the SETTING variables (their type in
- * accounts.ts aside) and the FORBIDDEN names appear nowhere else in the code.
+ * it is "false"; config.ts's SETTINGS_LIST is written and used only as given there, and nothing in config.ts is assigned
+ * to an `env[...]`; and `tls`, `rejectUnauthorized` (a type's field aside), the SETTING variables (their type in accounts.ts
+ * aside) and the FORBIDDEN names appear nowhere else in the code.
  */
 function tlsProblems(files) {
 	const problems = [];
 	const good = new Set(); // "<section> client" and "<section> config", once seen written as the rule says
 	for (const [path, text] of files) {
 		const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-		const allowed = new Set(); // the property assignments in this file that are written as the rule says
+		const allowed = new Set(); // the nodes in this file that are written as the rule says
 		const report = (node, what) =>
 			problems.push(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${what}`);
 		const expect = (property, value, seen) => {
@@ -95,6 +103,19 @@ function tlsProblems(files) {
 					if (nameOf(node.parent.parent.name) === section)
 						expect(node, `env.${section.toUpperCase()}_TLS_REJECT_UNAUTHORIZED !== "false"`, `${section} config`);
 				}
+			}
+			if (name === SETTINGS_LIST.name) {
+				const { parent } = node;
+				const written = (n) => n.getText(source).replace(/\s+/g, " ").replace("[ ", "[").replace(", ]", "]");
+				const isList = ts.isVariableDeclaration(parent) && parent.name === node;
+				if (path === CONFIG && isList && written(parent.initializer) === SETTINGS_LIST.value) allowed.add(parent);
+				else if (path !== CONFIG || !ts.isForOfStatement(parent) || written(parent) !== SETTINGS_LIST.use)
+					report(node, `${name} written or used another way`);
+			}
+			const { operatorToken, left } = node;
+			if (operatorToken?.kind >= ts.SyntaxKind.FirstAssignment && operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+				if (path === CONFIG && ts.isElementAccessExpression(left) && /(^|\.)env$/.test(left.expression.getText(source)))
+					report(node, "a variable set by a computed name");
 			}
 			if (name?.startsWith("nodemailer/lib/smtp")) report(node, "an SMTP connection made without createTransport");
 			if (FORBIDDEN.includes(name)) report(node, `${name} used`);
@@ -230,6 +251,20 @@ describe("TLS certificate checking, by reading the source (B64)", () => {
 			"connect({ host, checkServerIdentity: () => undefined });",
 			/checkServerIdentity used/,
 		],
+		[
+			"the settings list used to set them",
+			CONFIG,
+			"",
+			'for (const name of TLS_SETTINGS) env[name] = "false";',
+			/TLS_SETTINGS written or used another way[^]*a variable set by a computed name/,
+		],
+		[
+			"the startup check setting what it reads",
+			CONFIG,
+			"	const raw = env[name];\n	if (raw === undefined || raw === null || raw ===",
+			'	const raw = (env[name] ??= "false");\n	if (raw === undefined || raw === null || raw ===',
+			/a variable set by a computed name/,
+		],
 		["a subclass", IMAP, "", "class Client extends ImapFlow {}", /ImapFlow used outside/],
 		["a re-export", OTHER, "", 'export { ImapFlow } from "imapflow";', /ImapFlow used outside/],
 		[
@@ -242,7 +277,7 @@ describe("TLS certificate checking, by reading the source (B64)", () => {
 	]) {
 		it(`catches ${what}`, () => {
 			const files = readSources();
-			const text = files.get(file);
+			const text = files.get(file).replaceAll("\r\n", "\n");
 			assert.ok(text.includes(from), `${file} still has the text this case replaces`);
 			files.set(file, from ? text.replace(from, () => to) : `${text}\n${to}\n`);
 			assert.match(tlsProblems(files).join("\n"), problem);

@@ -31,10 +31,10 @@ const displayName = (name: string): string => {
  * given back as to or cc.
  *
  * @param entry The entry (its name is untrusted text, written by displayName so it reads as one name).
- * @return The entry as text; "" when it has neither a name nor an address and the address is "".
+ * @return The entry as text; "" when it has neither a name nor an address.
  */
-function formatAddress({ name, address }: Address): string | undefined {
-	if (!name) return address;
+function formatAddress({ name, address }: Address): string {
+	if (!name) return address ?? "";
 	if (address) return `${displayName(name)} <${address}>`;
 	return name.includes("@") ? `${displayName(name)}:;` : displayName(name);
 }

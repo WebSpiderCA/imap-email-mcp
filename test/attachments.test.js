@@ -2208,6 +2208,22 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		}
 	});
 
+	it("a save that throws an error with no text still gives a reason", async () => {
+		const { mcp } = await client({}, (config) =>
+			Object.defineProperty(config, "markOptions", {
+				get: () => {
+					throw new Error("");
+				},
+			}),
+		);
+		try {
+			const res = await call(mcp, "download_attachment", { uid: 2, index: 0 });
+			assert.match(res[0].failed, /^unexpected error \(no error text\): the file may have been saved/);
+		} finally {
+			await mcp.close();
+		}
+	});
+
 	it("checkFolder refuses when its check fails in a way it can't name", async () => {
 		const { checkFolder } = await import("../src/lib/attachments.ts");
 		for (const thrown of [undefined, null, {}, new Error("")]) {

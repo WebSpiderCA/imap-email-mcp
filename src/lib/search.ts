@@ -625,7 +625,6 @@ async function folderMatches(
 		total = sorted.length;
 		newest = sorted;
 	} else {
-		// A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
 		const uids = (await searchUids(client, query, folder)).sort((a, b) => a - b);
 		total = uids.length;
 		if (byDate) ({ newest, byUid } = await newestByArrival(client, folder, query, uids, limit, scan, dateLimit));

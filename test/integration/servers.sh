@@ -7,7 +7,7 @@
 #   servers.sh down   remove the servers and the folder below
 #
 # The certificate, the passwords and servers.json (which the tests read) are in IMAP_TEST_SERVERS, by default
-# imap-mcp-servers in the temporary folder. They are made anew by each `up` and are good for nothing else.
+# imap-mcp-servers in the temporary folder (Node's: TMPDIR, TMP, TEMP, then /tmp). They are made anew by each `up` and are good for nothing else.
 set -euo pipefail
 
 # Pinned by digest, each the project's own image.
@@ -20,7 +20,10 @@ SMTP=imap-mcp-mailpit
 WAIT_SECONDS=60
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-dir=${IMAP_TEST_SERVERS:-${TMPDIR:-/tmp}/imap-mcp-servers}
+temporary=${TMPDIR:-${TMP:-${TEMP:-/tmp}}}
+dir=${IMAP_TEST_SERVERS:-${temporary%/}/imap-mcp-servers}
+# A file `up` puts in the folder. Nothing is removed from a folder without it: IMAP_TEST_SERVERS could name any folder.
+marker=$dir/made-by-servers.sh
 
 # A new password; hidden from the job's log should anything ever print it.
 new_password() {
@@ -64,7 +67,8 @@ wait_for() {
 up() {
 	# Fails if the folder is there: run `down` first.
 	mkdir -m 700 "$dir"
-	mkdir "$dir/tls"
+	: >"$marker"
+	mkdir -m 755 "$dir/tls"
 	# Self-signed, and only for the name localhost. The servers' users in the containers read the files below.
 	openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
 		-keyout "$dir/tls/tls.key" -out "$dir/tls/tls.crt" 2>/dev/null
@@ -98,7 +102,8 @@ up() {
 	wait_for "$FULL" 10143 "* OK"
 	wait_for "$BASIC" 11143 "* OK"
 	wait_for "$SMTP" 10025 "220 "
-	curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-all-errors --max-time 60 http://127.0.0.1:18025/readyz
+	curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-all-errors --max-time 5 \
+		--retry-max-time "$WAIT_SECONDS" http://127.0.0.1:18025/readyz
 }
 
 logs() {
@@ -107,6 +112,7 @@ logs() {
 		echo "=== $name"
 		docker logs "$name" 2>&1 || true
 	done
+	[[ -f $marker ]] || return 0
 	for name in "$FULL" "$BASIC"; do
 		sessions="$dir/sessions-$name"
 		rm -rf "$sessions"
@@ -124,10 +130,15 @@ logs() {
 
 down() {
 	docker rm -f -v "$FULL" "$BASIC" "$SMTP" >/dev/null 2>&1 || true
-	# Only what up and logs made, by name: IMAP_TEST_SERVERS could be set to any folder.
+	[[ -d $dir ]] || return 0
+	if [[ ! -f $marker ]]; then
+		echo "$dir was not made by servers.sh up: nothing in it was removed" >&2
+		return 1
+	fi
+	# Only what up and logs made, by name; anything else there makes rmdir fail.
 	rm -rf "$dir/tls" "$dir/sessions-$FULL" "$dir/sessions-$BASIC"
-	rm -f "$dir/imap-users" "$dir/smtp-users" "$dir/servers.json"
-	if [[ -d $dir ]]; then rmdir "$dir"; fi
+	rm -f "$dir/imap-users" "$dir/smtp-users" "$dir/servers.json" "$marker"
+	rmdir "$dir"
 }
 
 case ${1:-} in
