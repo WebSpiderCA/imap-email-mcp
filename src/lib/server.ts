@@ -334,6 +334,7 @@ function chooseAccount(accounts: readonly AccountConfig[], args: ToolArgs): Chos
 	}
 	const i = typeof value === "string" ? names.indexOf(value) : -1;
 	if (i < 0) return { error: `Unknown account ${shownAccount(value)}: the accounts are ${names.join(", ")}` };
+	// names has each account's name at the account's own index, so accounts[i] is there.
 	return { account: accounts[i] as AccountConfig, args: rest };
 }
 
@@ -362,6 +363,7 @@ function chooseAccounts(accounts: readonly AccountConfig[], args: ToolArgs): Cho
 	for (const entry of value) {
 		const i = typeof entry === "string" ? names.indexOf(entry) : -1;
 		if (i < 0) return { error: `Unknown account ${shownAccount(entry)} in the list: ${list}` };
+		// As in chooseAccount, accounts[i] is there.
 		const account = accounts[i] as AccountConfig;
 		if (chosen.includes(account))
 			return { error: `account "${entry}" is in the list twice: name each account once (${list})` };
