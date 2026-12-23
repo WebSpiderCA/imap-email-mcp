@@ -160,7 +160,7 @@ type SmtpSettings = {
 
 /**
  * Settings only the tests set on a config, to lower a limit or watch a step; never read from the environment, so the
- * server never has them. Each is read where it applies: attachments.ts and tools/attachments.js, search.ts, server.js.
+ * server never has them. Each is read where it applies: attachments.ts and tools/attachments.ts, search.ts, server.js.
  */
 type TestSettings = {
 	/** Lowers server.js's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
@@ -173,7 +173,7 @@ type TestSettings = {
 	sortMessageLimit?: number;
 	/** Lowers attachments.ts's MAX_RECEIVED_FILES, the most files received/ may hold. */
 	maxReceivedFiles?: number;
-	/** Lowers tools/attachments.js's MAX_DOWNLOAD_CALL_BYTES, the most bytes one download_attachment call saves. */
+	/** Lowers tools/attachments.ts's MAX_DOWNLOAD_CALL_BYTES, the most bytes one download_attachment call saves. */
 	downloadCallBytes?: number;
 	/** Runs at each step of reading a file from outbox/ (attachments.ts's readOutboxFile), with the file's name. */
 	outboxHook?: (stage: "start" | "checked" | "resolving" | "opened", name: string) => void;
@@ -308,7 +308,7 @@ export type ToolView = {
 /**
  * What a tool definition is built from: the single account's config (toolView returns it as it is), or a ToolView.
  * The definitions read a few fields that only one of the two has (tools/read.js's hidingHint: `ignoreSenders` or
- * `anyIgnoreSenders`; tools/attachments.js's attachmentTools: `receivedLimit` and `downloadCallBytes`), so each side
+ * `anyIgnoreSenders`; tools/attachments.ts's attachmentTools: `receivedLimit` and `downloadCallBytes`), so each side
  * names the other's as never set, and reading one gives undefined.
  */
 export type ToolConfig =
