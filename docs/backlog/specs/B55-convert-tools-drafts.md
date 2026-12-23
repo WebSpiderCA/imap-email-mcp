@@ -106,18 +106,10 @@ draft", "as in get_email", "as saved") in both files, and 9 prefix `!` in both �
 lists 9 `!` too but counts `!==` among them and one `!res`; the code has both `!res` throws and no `!==`.) No `as` and no
 `!` was added, and none was changed.
 
-**TSDoc:** every function, method, constant, type and handler; `draftTools`, `draftHandlers` and each of the four handlers state
-in order which argument is refused with which error and which refusals come before connecting. Every fact the old JSDoc
-stated is kept and `{types}` moved into the signatures. Two comment corrections came out of the check of step 1 (commit
-`acd7be5`): `UpdatedDraft`'s comment said `kept_attachments` is given only with new files, where the handler gives it whenever
-a stored attachment was kept (`attachments` is the one given only with files) — the comment now says so; and one comment
-line about `uidValidityOf` claimed `?.` threw on a null mailbox, which it never does. The check of step 2 raised the same
-claim again, so the whole comment was rewritten (commit `5ced14b`) to four lines that state what it returns and that `?.`
-only fails the type check on imapflow's `MailboxObject | false`. `5ced14b` changes no code — every line of its diff is
-inside that doc comment. `acd7be5` changes one line of code, `uidValidityOf`'s `typeof mailbox === "object"` ternary, plus
-comments.
+**TSDoc:** every function, constant and type. When each argument is checked was measured, not read off the code: 33 calls with one
+bad argument each, counting the connections the mock server saw.
 
-**Found and left as it is** (for its own item if wanted, both low; neither is the conversion's doing):
+**Found and left as it is** (cosmetic, for its own item; the old module does the same):
 1. `update_draft` keeps a stored draft's group members but re-saves them as a flat list: the group name does not survive
 (`To: Team: Ann …, Bob …;` is saved as `To: Ann …, Bob …`), and a header whose only entry is an empty group (`Cc:
 undisclosed-recipients:;`) keeps no address and so no header. The old module does the same — the addresses are what RFC 2822
@@ -171,14 +163,19 @@ omp on 4e964bc: no defect, four low findings.
 
 omp on b770058: confirmed, no defect; the running code is identical to 4e964bc's.
 
-#### Leftover nits (fix check 1)
+It left four comment nits; the next review fixed them.
 
-All in `src/lib/tools/drafts.ts`, comments only:
+### B55 review by Claude, 2026-12-23 (the owner asked for a full review of what pi built)
 
-- `UpdatedDraftMail` (74–80): says only `headers` and `attachments` are set after the message is made, but the signature block
-  also replaces `text` and `html`.
-- `create_draft`'s `@return` (356–358): "leaves nothing saved" is certain only when the server refuses the APPEND; on a lost
-  connection the draft may have been saved.
-- `list_drafts` (298–303): `previews: null` counts as not given; it is not refused.
-- `update_draft`'s `@return` (407–411): leaves out that `body`, `html` and a `signature` that isn't a boolean are also refused before
-  connecting.
+The whole module read against the old one and against every function its comments describe. No defect: the running code
+differs from the old module only in the three places listed in Step 0. Fixed, comments and types only:
+
+| Finding | Outcome |
+| --- | --- |
+| The four nits of fix check 1 (`UpdatedDraftMail`, a lost connection during the APPEND, `previews: null`, update_draft's early refusals) | Fixed |
+| `create_draft` and `draftHandlers`: said a message's own fields are checked after connecting only for a reply or a forward; it is so for every message, and for the reply's switches and UID too | Fixed (measured) |
+| `draftHandlers`: "every FETCH, APPEND and removeOne names one validated UID"; an APPEND names none, and list_drafts fetches many | Fixed |
+| `uidValidityOf`: said a lost connection leaves null or undefined in `client.mailbox`; imapflow sets only false | Fixed |
+| `create_draft`: named mailparser as a source of buildRaw's errors | Fixed |
+| `UpdatedDraftMail`'s two content switches typed `boolean`, so the type allowed turning one off; compose.ts has the literal `true` | Fixed: `true` |
+| `NO_ADDRESS_OBJECTS` could be changed by a later edit | Fixed: `readonly` |
