@@ -28,6 +28,7 @@ import {
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
+import { FolderChanged } from "../src/lib/errors.ts";
 import { createServer } from "../src/lib/server.ts";
 import { call, connectMcp, envFor, escapeRegExp, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.js";
 import {
@@ -2146,6 +2147,49 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 			assert.equal(readFileSync(received("report.pdf"), "utf8"), "PDF");
 		} finally {
 			await mcp.close();
+		}
+	});
+
+	it("Windows: a mark that can't be written leaves no empty stream, and the file as it was", async () => {
+		// With platform win32 given, other systems write the same name as an ordinary file beside it.
+		const { markFromInternet } = await import("../src/lib/attachments.ts");
+		const r = attachmentRoot();
+		roots.push(r);
+		const file = join(r.dir, "x.pdf");
+		const stream = `${file}:Zone.Identifier`;
+		writeFileSync(file, "PDF");
+		const fs = require("node:fs");
+		const original = fs.writeSync;
+		fs.writeSync = () => {
+			throw Object.assign(new Error("ENOSPC: simulated"), { code: "ENOSPC" });
+		};
+		syncBuiltinESMExports();
+		let failed;
+		try {
+			failed = await markFromInternet(file, { platform: "win32" });
+		} finally {
+			fs.writeSync = original;
+			syncBuiltinESMExports();
+		}
+		assert.equal(failed, "the Zone.Identifier mark could not be written (ENOSPC)");
+		assert.throws(() => readFileSync(stream), { code: "ENOENT" }, "no stream left");
+		assert.equal(readFileSync(file, "utf8"), "PDF");
+		assert.equal(await markFromInternet(file, { platform: "win32" }), true);
+		assert.equal(readFileSync(stream, "latin1"), "[ZoneTransfer]\r\nZoneId=3\r\n");
+	});
+
+	it("checkFolder refuses when its check fails in a way it can't name", async () => {
+		const { checkFolder } = await import("../src/lib/attachments.ts");
+		for (const thrown of [undefined, null, {}, new Error("")]) {
+			const folders = {
+				get rootPath() {
+					throw thrown;
+				},
+			};
+			assert.throws(
+				() => checkFolder(folders, "received"),
+				(err) => err instanceof FolderChanged && /started with \(it could not be checked\)/.test(err.message),
+			);
 		}
 	});
 
