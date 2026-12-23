@@ -140,7 +140,7 @@ describe("send_draft after the send", () => {
 describe("a sent draft is never sent again by the same process (FIX-B56)", () => {
 	const { drafts } = LAYOUTS.gmail;
 	const SENT_BEFORE =
-		/^Error: Draft UID \d+ was already sent by this server at \d{4}-\d\d-\d\dT[\d:.]+Z \(the same message, byte for byte\); it is not sent again\. The copy left in Drafts can be deleted\.$/;
+		/^Error: Draft UID \d+ was already sent by this server at \d{4}-\d\d-\d\dT[\d:.]+Z \(the same message, by its UID or byte for byte\); it is not sent again\. The copy left in Drafts can be deleted\.$/;
 	const IN_FLIGHT = /^Error: Draft UID \d+ is already being sent by another send_draft call; not sending it again$/;
 	const refuseDeleted = refuse("UID STORE", (data) => /\\Deleted/i.test(data));
 	const rawDraft = (subject) => `From: me@example.com\r\nTo: a@example.com\r\nSubject: ${subject}\r\n\r\nx\r\n`;
@@ -355,6 +355,94 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		});
 	});
 
+	it("takes two accounts whose host or user differ only in letter case as one mailbox", async () => {
+		let during;
+		let again;
+		const onMessage = async () => (during ??= [await again("a2"), await again("a3")]);
+		await withServers({ plugins: [refuseDeleted], onMessage }, async ({ smtp, port, uidOf }) => {
+			const settings = [{}, { IMAP_HOST: "LocalHost" }, { IMAP_USER: "TestUser" }].map((own, i) =>
+				Object.entries({
+					NAME: `a${i + 1}`,
+					...envFor(port, { ...sendEnv(smtp), SMTP_PASSWORD: "x", IMAP_HOST: "localhost", ...own }),
+				}).map(([key, value]) => [`IMAP_${i + 1}_${key.replace(/^IMAP_/, "")}`, value]),
+			);
+			const mcp = await connectMcp(Object.fromEntries(settings.flat()));
+			try {
+				await appendRaw(port, drafts, rawDraft("one mailbox"));
+				const uid = await uidOf("one mailbox");
+				again = (account) => call(mcp, "send_draft", { account, uid });
+				const res = await again("a1");
+				assert.equal(res.sent, true, res.error);
+				for (const { error } of during) assert.match(error, IN_FLIGHT);
+				assert.match((await again("a2")).error, SENT_BEFORE);
+				assert.equal(smtp.received.length, 1);
+			} finally {
+				await mcp.close();
+			}
+		});
+	});
+
+	/** ImapFlow's fetchOne on a server that gives a message other bytes at each read. */
+	const otherBytesEachRead = (original) => {
+		let reads = 0;
+		return async function (...args) {
+			const msg = await original.apply(this, args);
+			if (msg?.source) msg.source = Buffer.concat([Buffer.from(`X-Read: ${++reads}\r\n`), msg.source]);
+			return msg;
+		};
+	};
+
+	it("refuses a sent draft by its UID too, on a server that gives it other bytes at each read", async () => {
+		await withServers({ plugins: [refuseDeleted] }, async ({ mcp, smtp, uidOf }) => {
+			await call(mcp, "create_draft", { to: "a@example.com", subject: "other bytes", body: "x" });
+			const uid = await uidOf("other bytes");
+			await patched("fetchOne", otherBytesEachRead, async () => {
+				assert.equal((await call(mcp, "send_draft", { uid })).sent, true);
+				assert.match((await call(mcp, "send_draft", { uid })).error, SENT_BEFORE);
+			});
+			assert.equal(smtp.received.length, 1);
+		});
+	});
+
+	it("refuses a draft with an unknown outcome by its UID too, on a server that gives it other bytes at each read", async () => {
+		const smtp = await startFailingSmtp("drop-after-data");
+		try {
+			await withServers({ env: { SMTP_PORT: String(smtp.port) } }, async ({ mcp, uidOf }) => {
+				await call(mcp, "create_draft", { to: "a@example.com", subject: "other bytes", body: "x" });
+				const uid = await uidOf("other bytes");
+				await patched("fetchOne", otherBytesEachRead, async () => {
+					assert.match((await call(mcp, "send_draft", { uid })).error, /unknown whether it was sent/);
+					assert.match((await call(mcp, "send_draft", { uid })).error, /it is not sent again/);
+				});
+				assert.equal(smtp.state.messages, 1);
+			});
+		} finally {
+			await new Promise((resolve) => smtp.server.close(resolve));
+		}
+	});
+
+	it('still says "unknown whether it was sent" when the connection then fails to close', async () => {
+		const smtp = await startFailingSmtp("drop-after-data");
+		try {
+			await withServers({ env: { SMTP_PORT: String(smtp.port) } }, async ({ mcp, uidOf }) => {
+				await call(mcp, "create_draft", { to: "a@example.com", subject: "unknown", body: "x" });
+				const uid = await uidOf("unknown");
+				const noLogout = () => () => Promise.reject(new Error("no logout"));
+				const noClose = (original) =>
+					function () {
+						original.call(this);
+						throw new Error("no close");
+					};
+				const res = await patched("logout", noLogout, () =>
+					patched("close", noClose, () => call(mcp, "send_draft", { uid })),
+				);
+				assert.match(res.error, /unknown whether it was sent/);
+			});
+		} finally {
+			await new Promise((resolve) => smtp.server.close(resolve));
+		}
+	});
+
 	for (const layout of ["gmail", "plain"]) {
 		it(`${layout} layout: forgets a draft that is gone or flagged \\Deleted, so the same text can be saved and sent again`, async () => {
 			await withServers({ layout }, async ({ mcp, smtp, port }) => {
@@ -369,6 +457,20 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			});
 		});
 	}
+
+	it("sends a draft it had flagged \\Deleted once the user has taken the flag off", async () => {
+		await withServers({ layout: "plain" }, async ({ mcp, smtp, imap, port }) => {
+			const folder = LAYOUTS.plain.drafts;
+			await appendRaw(port, folder, rawDraft("undeleted"));
+			const { uid } = (await inspect(port, folder)).at(-1);
+			assert.match((await call(mcp, "send_draft", { uid })).draft, /^flagged \\Deleted/);
+			const stored = imap.getMailbox(folder).messages.find((m) => m.uid === uid);
+			stored.flags = stored.flags.filter((flag) => flag !== "\\Deleted");
+			const again = await call(mcp, "send_draft", { uid });
+			assert.equal(again.sent, true, again.error);
+			assert.equal(smtp.received.length, 2);
+		});
+	});
 
 	it("of two identical drafts sent at the same time, sends one; the other can be sent once that one is gone", async () => {
 		await withServers({}, async ({ mcp, smtp, port }) => {

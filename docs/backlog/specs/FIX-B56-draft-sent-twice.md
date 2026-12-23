@@ -67,9 +67,11 @@ another UID.
 - **Unknown outcome:** keyed by content alone. The question was whether the UID could be dropped, since after a UIDVALIDITY
   change it may name another draft, which was then refused. Every existing test's refusal holds without it (its text, and
   nothing sent), so it is dropped. What it costs: the refusal now comes after connecting and reading the draft. If that fails, or
-  the draft is gone, flagged or has no recipients, the call gives that error instead; nothing is sent either way.
+  the draft is gone, flagged or has no recipients, the call gives that error instead; nothing is sent either way. The review
+  put the UID back beside the content, within one UIDVALIDITY only (see Review).
 - **The limit of a content key:** a server that gave other bytes for the same draft at each FETCH would not be recognised. None
-  was seen; the mock servers give the stored bytes.
+  was seen; the mock servers give the stored bytes. Since the review such a draft is still known by its UID, until the
+  UIDVALIDITY changes.
 
 **When `removed` is said.** Read in imapflow: `messageDelete` gives true only after an OK to both STORE and UID EXPUNGE, and a
 refused or lost FETCH throws rather than looking like "no such message". So a draft isn't forgotten on a guess.
@@ -118,4 +120,29 @@ ends, now covers that time too. `startSmtp`'s `rejectData` may now be a function
 
 ## Review
 
-(Filled in by the review stage.)
+### FIX-B56 review (PR #74), step 1
+
+omp (DeepSeek V4.1 Flash) on 5344d2b, 2026-12-23, 15:19 to 15:25: no defect, one minor and one nit, both in the documentation.
+50,778 tokens in, 37,638 out, 1,838,720 from the cache, $0.0214. The review stage's own read found the other four; each was
+reproduced by a test that fails on 5344d2b.
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | omp, minor: `SendEmailResult`'s comment says nothing else is wrong when `disconnect` is there; the Sent copy may have failed too | Fixed |
+| 2 | omp, nit: `disconnect` isn't in the tool descriptions | Fixed: in the note both share, saying the message was sent; README Troubleshooting has an entry |
+| 3 | Own, defect: two accounts for one mailbox whose `IMAP_HOST` differs only in letter case had different keys: both could send the same draft, at once or one after the other. The same for `IMAP_USER` where the server ignores its case | Fixed: `mailboxKey` is in lower case. On a server where the user's case matters this can only refuse too much |
+| 4 | Own, defect: a sent draft left in Drafts was sent again on a server that gives other bytes at each read | Fixed: `draftsSent` has `storedKey` (mailbox, folder, UIDVALIDITY, UID) beside `contentKey`; either refuses |
+| 5 | Own, defect: the same for an unknown outcome, which 2.3.0 did refuse, by UID | Fixed the same way |
+| 6 | Own, defect: when the send ended "unknown whether it was sent" and closing the IMAP connection then threw, the call gave only the close's error (the base too) | Fixed: the send's error is the one given |
+
+**Whether the UID check mattered (4, 5).** Dropping it lost a protection: the content key alone depends on the server giving the
+same bytes twice, and nothing in `send_draft` checks that it does. The UID needs no such trust: within one UIDVALIDITY it never
+names another message (RFC 3501, 2.3.1.1), so it can't refuse the wrong draft, and once the UIDVALIDITY changes the
+content key is what is left. It is a second key in the same set and map, so both are kept, for a sent draft as well.
+
+**Recorded, not changed:**
+- Another name or port of one server (`imap.gmail.com` and `imap.googlemail.com`, 143 and 993) counts as another mailbox.
+- A draft flagged \Deleted after its send and unflagged by the user can be sent again: no tool here takes the flag off. A
+  test now pins it.
+
+Tests: 5 new, 4 of which fail on 5344d2b and one pins what stays. 47 wrong or older versions of the files, 11 of them new, each fail at least one test. `npm test`: 794, 790 pass, 0 fail, 4 skipped. The comparison of Step 0, run again on `src/` and `dist/`: the same counts, no unexplained difference.
