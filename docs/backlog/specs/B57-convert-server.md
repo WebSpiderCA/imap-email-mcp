@@ -132,5 +132,15 @@ omp (DeepSeek V4.1 Flash) on a9234d8, 2026-12-23, 08:38 to 08:42: no defect, thr
 | A read that throws a value with no text (an object without a prototype, a Symbol as `message`) fails the whole read across accounts, not only its own account's part | The same on the base (D37), and nothing here throws one: every library error is an Error. The comments of acrossError and readAccounts said "whatever the error"; they now name this. Recorded for its own item, after B58 |
 | A comment line of chooseAccount is over 120 characters | Fixed |
 
+### B57 review (PR #70), step 3: fix check 1
+
+omp on e29a547, 2026-12-23, 08:44 to 08:46: **confirmed**, no defect, one nit. 38,963 tokens in, 15,915 out, 908,160 from
+the cache, $0.0112.
+
+#### Leftover nits (fix check 1)
+
+- `src/lib/server.ts:416`, acrossError's TSDoc: with the code ETIMEOUT a `message` that can't be made text is not made
+  text, so nothing is thrown there; the comment says it throws.
+
 
 **From B43 (PR #55):** type `toolSelection`'s result as `ReturnType<typeof toolSelection>` (config.ts), not a hand-written copy.
