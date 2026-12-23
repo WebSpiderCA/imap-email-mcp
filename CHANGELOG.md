@@ -36,6 +36,15 @@ cut with.
 - **`get_email` and `get_draft` show every recipient when a message repeats its To, Cc or Bcc header.** Such a field was
   left out of the result, so a sender could hide recipients from the reader by writing the header twice. The addresses
   of every such header are now shown, in the message's order. In 2.3.0 too.
+- **`send_draft` never sends the same draft twice when it couldn't be removed from Drafts.** After a send, the draft stays
+  in Drafts when the server refuses to flag it, or Drafts can't be reopened or its UIDVALIDITY changed. A second
+  `send_draft` then sent it again: only the first result's "do not retry" stood in the way. The server now remembers such
+  a draft by its content and refuses it, saying when it was sent, until the server restarts; an edited draft can be
+  sent. In 2.3.0 too.
+- **After the SMTP server has accepted a message, `send_email` and `send_draft` always return `sent: true`.** A few
+  failures after the send (an error without any value, an IMAP connection that couldn't be closed) could make the call
+  fail although the mail had gone out. They are now in the result; `disconnect: "failed: <why>"` is new, and is there only
+  when the connection couldn't be closed. In 2.3.0 too.
 
 ### Security
 

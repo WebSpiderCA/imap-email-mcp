@@ -190,8 +190,8 @@ export async function accountImap(layout, user, password, plugins = []) {
 }
 
 /**
- * A capturing SMTP server. rejectData refuses every message at DATA; rejectRcpt lists addresses refused at RCPT TO
- * (550); onMessage runs before a message is accepted.
+ * A capturing SMTP server. rejectData refuses every message at DATA (a function: those for which it returns true);
+ * rejectRcpt lists addresses refused at RCPT TO (550); onMessage runs, and is awaited, before a message is accepted.
  * starttls offers STARTTLS and secure starts in TLS (both with smtp-server's built-in certificate); auths records each
  * AUTH and whether the connection was encrypted then; errors holds the server's own errors when secure.
  */
@@ -222,9 +222,10 @@ export async function startSmtp({
 		onData(stream, session, cb) {
 			const chunks = [];
 			stream.on("data", (c) => chunks.push(c));
-			stream.on("end", () => {
-				if (rejectData) return cb(Object.assign(new Error("Message refused"), { responseCode: 554 }));
-				onMessage?.();
+			stream.on("end", async () => {
+				if (typeof rejectData === "function" ? rejectData() : rejectData)
+					return cb(Object.assign(new Error("Message refused"), { responseCode: 554 }));
+				await onMessage?.();
 				received.push({ envelope: session.envelope, raw: Buffer.concat(chunks).toString() });
 				cb();
 			});

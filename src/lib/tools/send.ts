@@ -7,6 +7,8 @@
 import type { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 
+import { createHash } from "node:crypto";
+
 import type { AccountConfig, OriginalState, ToolArgs, ToolConfig, ToolDefinition } from "../../types/index.ts";
 import { attachedList, outboxAttachments } from "../attachments.ts";
 import {
@@ -60,15 +62,15 @@ type SendToolsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes">;
  */
 type SentMail = Awaited<ReturnType<typeof draftFromArgs>>;
 
-/**
- * A caught value, for reading its `message` or `outcomeUnknown`. It may be anything: one without a `message` reads as
- * "undefined" in the result's text, and `.message` of a caught null or undefined throws.
- */
-type ErrorFields = Record<string, unknown>;
+/** A caught value, for reading its `message` or `outcomeUnknown`. It may be anything, null and undefined included. */
+type ErrorFields = Record<string, unknown> | null | undefined;
+
+/** What a result says of a step that failed after the send. */
+type StepFailed = `failed: ${string}`;
 
 /** A result's sent_copy: why no copy was made, the folder it was saved to, or why saving it failed. */
 type SentCopyResult =
-	NonNullable<ReturnType<typeof sentCopySkipped>> | Awaited<ReturnType<typeof appendSent>> | `failed: ${string}`;
+	NonNullable<ReturnType<typeof sentCopySkipped>> | Awaited<ReturnType<typeof appendSent>> | StepFailed;
 
 /** send_email's answered, for a reply: whether its original was flagged \Answered (markAnswered). */
 type EmailAnswered = Awaited<ReturnType<typeof markAnswered>>;
@@ -78,8 +80,8 @@ type DraftAnswered = NonNullable<Awaited<ReturnType<typeof markAnsweredById>>>;
 
 /**
  * send_email's result: the Message-ID, the recipients the SMTP server accepted and rejected, and the Sent copy; then
- * only what applies: a reply's answered, reply_to_latest and reply_to_differs, a forward's forwarded_attachments, and
- * the files attached from outbox/.
+ * only what applies: a reply's answered, reply_to_latest and reply_to_differs, a forward's forwarded_attachments, the
+ * files attached from outbox/, and disconnect when the IMAP connection could not be closed (nothing else is wrong then).
  */
 type SendEmailResult = {
 	sent: true;
@@ -92,12 +94,14 @@ type SendEmailResult = {
 	ReturnType<typeof forwardedResult> & {
 		reply_to_differs?: NonNullable<SentMail["replyToDiffers"]>;
 		attachments?: ReturnType<typeof attachedList>;
+		disconnect?: StepFailed;
 	};
 
 /**
  * send_draft's result: the Message-ID (null when the draft has none), the recipients the SMTP server accepted and
  * rejected, the Sent copy, what became of the draft and, for a reply, answered. `partial: true` when the Sent copy
- * failed or the draft is still in Drafts unflagged; one only flagged \Deleted isn't partial.
+ * failed or the draft is still in Drafts unflagged; one only flagged \Deleted isn't partial, nor is `disconnect`, there
+ * only when the IMAP connection could not be closed.
  */
 type SendDraftResult = {
 	sent: true;
@@ -108,15 +112,32 @@ type SendDraftResult = {
 	sent_copy: SentCopyResult;
 	draft: string;
 	answered?: DraftAnswered;
+	disconnect?: StepFailed;
 };
 
 /**
- * send_draft's draft when the sent draft is still in Drafts, unflagged: never retry, it would go out again.
+ * What a result says of a value caught after the send. It never throws: the mail has gone out.
  *
- * @param why Why it is still there: a reason, or a caught value's `message` as it is.
+ * @param err The caught value: anything.
+ * @return Its `message` as a template writes it ("undefined" when it has none); "null" or "undefined" for those; a
+ *   fixed text when the `message` can't be made text.
+ */
+function failureText(err: unknown): string {
+	try {
+		return err === null || err === undefined ? String(err) : `${(err as ErrorFields)?.message}`;
+	} catch {
+		return "an error without a readable message";
+	}
+}
+
+/**
+ * send_draft's draft when the sent draft is still in Drafts, unflagged: never retry. This process refuses to send it
+ * again (draftsSent), but a restarted one would.
+ *
+ * @param why Why it is still there: a reason, or a caught value's failureText.
  * @return The sentence, with the advice not to retry.
  */
-const draftNotRemoved = (why: unknown): string =>
+const draftNotRemoved = (why: string): string =>
 	`not removed: ${why} (do not retry: it was sent; delete the draft in your mail client)`;
 
 /**
@@ -148,6 +169,41 @@ const draftsInFlight = new Set<string>();
  * restarts; the draft stays in Drafts for the user to check and send from a mail client.
  */
 const draftsOutcomeUnknown = new Set<string>();
+
+/** A sent draft's record: the Date it was last sent with, and how many sent copies may still be in Drafts, unflagged. */
+type SentDraft = { at: Date; left: number };
+
+/**
+ * The drafts this process sent that may still be in Drafts, unflagged, so a later send_draft call can't send one twice
+ * (FIX-B56). The key is the mailbox (IMAP host, port and user) and the SHA-256 of the draft's source as read, not its
+ * UID: after a UIDVALIDITY change the draft has another UID, and its old one may name another draft. An edited draft has
+ * other bytes, so it can be sent. A byte-identical copy of a draft recorded here is refused too. It is only in memory:
+ * a restarted server doesn't remember, and would send the draft again.
+ */
+const draftsSent = new Map<string, SentDraft>();
+
+/**
+ * Record a draft as sent (draftsSent). Called as soon as the SMTP server has accepted it.
+ *
+ * @param key The draft's key in draftsSent.
+ * @param at The Date it was sent with.
+ */
+function rememberSent(key: string, at: Date): void {
+	draftsSent.set(key, { at, left: (draftsSent.get(key)?.left ?? 0) + 1 });
+}
+
+/**
+ * Take back one rememberSent, once that draft is known to be gone from Drafts or flagged \Deleted. Counted, so when two
+ * identical drafts were sent at the same time, removing one doesn't forget the other.
+ *
+ * @param key The draft's key in draftsSent.
+ */
+function forgetSent(key: string): void {
+	const sent = draftsSent.get(key);
+	if (!sent) return; // Defensive: every call follows its own rememberSent.
+	if (sent.left > 1) draftsSent.set(key, { ...sent, left: sent.left - 1 });
+	else draftsSent.delete(key);
+}
 
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =
@@ -196,7 +252,8 @@ export function sendTools(config: SendToolsConfig): ToolDefinition[] {
 				"undone: send only a draft the user has reviewed and asked to send. The recipients are the draft's To, Cc " +
 				"and Bcc (Bcc is left out of the headers sent); only the Date changes, to the send time. Only a message flagged " +
 				'\\Draft is sent: anything else in the Drafts folder is refused. A draft whose earlier send_draft ended "unknown ' +
-				'whether it was sent" is refused from then on (until the server restarts). A draft flagged ' +
+				'whether it was sent", or that was sent but is still in Drafts, is refused from then on (until the server ' +
+				"restarts). A draft flagged " +
 				"\\Deleted is refused, so a sent draft that could only be flagged can't go out twice. sent: true with a " +
 				`draft of "${quotedKey(SENT_DRAFT_MESSAGES["flagged-deleted"])}" means the draft was flagged \\Deleted ` +
 				`rather than expunged; the user's mail client purges it later. A draft larger than ${MAX_SEND_MIB} is refused before ` +
@@ -222,10 +279,11 @@ export function sendTools(config: SendToolsConfig): ToolDefinition[] {
 /**
  * The send group's handlers, by tool name (server.ts calls each with the chosen account's config and the call's
  * arguments). Each refuses first when ALLOW_SEND is off, then without an SMTP host, before it reads an argument.
- * Nothing is sent until every check has passed. Once the SMTP server has the message, an Error in what follows (the
- * Sent copy, \Answered, removing the draft) is in the result, never a rejection: that would invite a retry and a second
- * send. A UID argument is one validated UID (parseUid), and only the draft sent and a reply's original are ever
- * flagged or removed. A draft's or an original's text is untrusted data, never acted on.
+ * Nothing is sent until every check has passed. Once the SMTP server has accepted the message, a failure in what follows
+ * (the Sent copy, \Answered, removing the draft, closing the connection), whatever was thrown, is in the result, never a
+ * rejection: that would invite a retry and a second send. A UID argument is one validated UID (parseUid), and only the
+ * draft sent and a reply's original are ever flagged or removed. A draft's or an original's text is untrusted data,
+ * never acted on.
  */
 export const sendHandlers = {
 	/**
@@ -269,6 +327,8 @@ export const sendHandlers = {
 		// flag goes on the original over the same connection.
 		let sentCopy: SentCopyResult | null = sentCopySkipped(config);
 		let answered: EmailAnswered | undefined;
+		let disconnect: StepFailed | undefined;
+		let isDone = false; // both steps have their result: a later failure is the connection's closing
 		const target = mail.replyTarget;
 		if (!sentCopy || target) {
 			try {
@@ -284,15 +344,18 @@ export const sendHandlers = {
 									mail.date,
 								));
 						} catch (err) {
-							sentCopy = `failed: ${(err as ErrorFields).message}`;
+							sentCopy = `failed: ${failureText(err)}`;
 						}
 					}
 					if (target) answered = await markAnswered(client, target);
+					isDone = true;
 				});
 			} catch (err) {
+				const failed: StepFailed = `failed: ${failureText(err)}`;
+				if (isDone) disconnect = failed;
 				// `??=` keeps what the callback had already set before it threw.
-				sentCopy ??= `failed: ${(err as ErrorFields).message}`;
-				if (target) answered ??= `failed: ${(err as ErrorFields).message}`;
+				sentCopy ??= failed;
+				if (target) answered ??= failed;
 			}
 		}
 
@@ -308,6 +371,7 @@ export const sendHandlers = {
 			...replyResult(mail),
 			...forwardedResult(mail),
 			...(files ? { attachments: attachedList(files) } : {}),
+			...(disconnect !== undefined ? { disconnect } : {}),
 		};
 	},
 
@@ -319,8 +383,9 @@ export const sendHandlers = {
 	 * Against a second send: the draft is claimed in draftsInFlight before the first await (released in `finally`), so a
 	 * call made meanwhile is refused before it reads anything; one whose send ended "unknown whether it was sent" (D13)
 	 * stays in draftsOutcomeUnknown and is refused from then on (2.1.1, CS5); one flagged \Deleted (sent before, or
-	 * deleted) is refused. A sent draft left in Drafts unflagged is not remembered: only the result's "do not retry"
-	 * guards it. After the send the draft is removed only when the folder's UIDVALIDITY hasn't changed.
+	 * deleted) is refused. A draft is recorded in draftsSent as soon as the SMTP server has accepted it, before anything
+	 * else can fail, and taken out only once it is known to be gone or flagged \Deleted: until then it is refused under any
+	 * UID (FIX-B56). After the send the draft is removed only when the folder's UIDVALIDITY hasn't changed.
 	 * `partial` comes from what happened, never from the wording of the messages.
 	 *
 	 * @param config The account's config: ALLOW_SEND, SMTP_SAVE_SENT, its SMTP and IMAP settings, EMAIL_FROM, and the
@@ -330,8 +395,8 @@ export const sendHandlers = {
 	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST), attachments is given, uid isn't valid, EMAIL_FROM has no address,
 	 *   or the draft is being sent or was sent with an unknown outcome; then as withImap, requireSpecialFolder (no Drafts
 	 *   folder), assertExists and imapflow's open and FETCH reject, and with InputError for a draft that isn't there, is
-	 *   flagged \Deleted, isn't flagged \Draft, is over MAX_SEND_BYTES (by the server's size, then by the bytes read) or has
-	 *   no recipients. Rejects as sendMessage does when the send fails.
+	 *   flagged \Deleted, isn't flagged \Draft, is over MAX_SEND_BYTES (by the server's size, then by the bytes read), has no
+	 *   recipients or is in draftsSent. Rejects as sendMessage does when the send fails; never once the server accepted it.
 	 */
 	async send_draft(config: AccountConfig, args: ToolArgs): Promise<SendDraftResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_draft);
@@ -344,7 +409,8 @@ export const sendHandlers = {
 		const uid = parseUid(args.uid);
 		const from = envelopeSender(config);
 		// Claimed before the first await, so a second call for the same draft is refused before it reads anything.
-		const inFlight = `${config.imap.host}:${config.imap.port}:${config.imap.user}:${uid}`;
+		const mailbox = `${config.imap.host}:${config.imap.port}:${config.imap.user}`;
+		const inFlight = `${mailbox}:${uid}`;
 		if (draftsInFlight.has(inFlight)) {
 			throw new InputError(`Draft UID ${uid} is already being sent by another send_draft call; not sending it again`);
 		}
@@ -356,6 +422,8 @@ export const sendHandlers = {
 			);
 		}
 		draftsInFlight.add(inFlight);
+		// Set once the draft is sent and everything after it is done: withImap may still reject, closing the connection.
+		const done: { result?: SendDraftResult } = {};
 		try {
 			return await withImap(config, async (client: ImapFlow): Promise<SendDraftResult> => {
 				const folder = await requireSpecialFolder(client, config, "drafts");
@@ -388,6 +456,15 @@ export const sendHandlers = {
 				const to = envelopeRecipients(parsed);
 				if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
 
+				const sentKey = `${mailbox}:${createHash("sha256").update(msg.source).digest("hex")}`;
+				const earlier = draftsSent.get(sentKey);
+				if (earlier) {
+					throw new InputError(
+						`Draft UID ${uid} was already sent by this server at ${earlier.at.toISOString()} (the same message, byte for ` +
+							"byte); it is not sent again. The copy left in Drafts can be deleted.",
+					);
+				}
+
 				const date = new Date();
 				let info: Awaited<ReturnType<typeof sendMessage>>;
 				try {
@@ -401,17 +478,19 @@ export const sendHandlers = {
 					throw err;
 				}
 
-				// Sent. Nothing below throws: a failure is reported next to sent: true, so it never reads as "try again".
+				// Sent. Recorded first, before anything that can fail: from here on a second call must not send it.
+				rememberSent(sentKey, date);
+				// Nothing below throws: a failure is reported next to sent: true, so it never reads as "try again".
 				// partial comes from these states, never from the wording of the messages.
 				let copyFailed = false;
-				let sentCopy: SentCopyResult | null = sentCopySkipped(config, client);
-				if (!sentCopy) {
-					try {
-						sentCopy = await appendSent(client, config, restamp(msg.source, date, { keepBcc: true }), date);
-					} catch (err) {
-						copyFailed = true;
-						sentCopy = `failed: ${(err as ErrorFields).message}`;
-					}
+				let sentCopy: SentCopyResult;
+				try {
+					sentCopy =
+						sentCopySkipped(config, client) ??
+						(await appendSent(client, config, restamp(msg.source, date, { keepBcc: true }), date));
+				} catch (err) {
+					copyFailed = true;
+					sentCopy = `failed: ${failureText(err)}`;
 				}
 				let draft: string;
 				let draftLeft = true; // still in Drafts, unflagged, unless removeOne says otherwise
@@ -421,18 +500,25 @@ export const sendHandlers = {
 					if (String(reopened.uidValidity) === String(box.uidValidity)) {
 						const state = await removeOne(client, uid);
 						draftLeft = state === "not-flagged";
+						// Gone, or refused as \Deleted from now on. In every other case it stays recorded.
+						if (!draftLeft) forgetSent(sentKey);
 						draft = SENT_DRAFT_MESSAGES[state];
 					} else {
 						draft = draftNotRemoved(`the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message`);
 					}
 				} catch (err) {
-					draft = draftNotRemoved((err as ErrorFields).message);
+					draft = draftNotRemoved(failureText(err));
 				}
 				// A reply (In-Reply-To): \Answered on its original in INBOX (B25). Never an error, and never partial: the draft
 				// is sent either way, and a retry would not set it.
-				const answered = await markAnsweredById(client, parsed);
+				let answered: DraftAnswered | undefined;
+				try {
+					answered = await markAnsweredById(client, parsed);
+				} catch (err) {
+					answered = `failed: ${failureText(err)}`;
+				}
 				const partial = copyFailed || draftLeft;
-				return {
+				done.result = {
 					sent: true,
 					...(partial ? { partial: true } : {}),
 					message_id: parsed.messageId ?? null,
@@ -442,7 +528,12 @@ export const sendHandlers = {
 					draft,
 					...(answered !== undefined ? { answered } : {}),
 				};
+				return done.result;
 			});
+		} catch (err) {
+			if (!done.result) throw err;
+			// The draft is sent: a connection that failed to close is reported, not thrown.
+			return { ...done.result, disconnect: `failed: ${failureText(err)}` };
 		} finally {
 			draftsInFlight.delete(inFlight);
 		}
