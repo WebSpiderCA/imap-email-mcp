@@ -68,8 +68,9 @@ type ReadOptions = {
 
 /**
  * A message's headers as readMessage gives them, first, in this order: its UID and folder, the Message-ID, the
- * addresses as mailparser writes them as text, the subject, the date (isoDate's), the flags and In-Reply-To. Every
- * value but the UID, the folder and the flags is the sender's text, undefined when the message has none.
+ * addresses as mailparser writes them as text (a repeated To, Cc or Bcc header's too: addressText), the subject, the
+ * date (isoDate's), the flags and In-Reply-To. Every value but the UID, the folder and the flags is the sender's text,
+ * undefined when the message has none.
  */
 type MessageHead = {
 	uid: number;
@@ -143,14 +144,18 @@ function addWindow(out: Partial<MessageBody>, key: WindowKey, w: TextWindow, off
 }
 
 /**
- * Give an address header as text, as mailparser writes it. mailparser gives an array, one object per header, for a
- * message with more than one To, Cc or Bcc header; an array has no `text`, so such a message's field is undefined, as
- * it was in the JavaScript (B37's finding, left as it is).
+ * Give a To, Cc or Bcc header as text, as mailparser writes it. For a message with more than one such header mailparser
+ * gives an array, one object per header: every header's text is given, so repeating a header hides no recipient from
+ * the reader (FIX-B37). The text is for display only, never parsed as addresses again.
  * @param value The header as mailparser parsed it: none, one header's addresses, or an array of them.
- * @return The addresses as text; undefined for none and for an array. Throws nothing.
+ * @return One header's text as it is ("" for an empty header); for an array, the texts that aren't empty, in the
+ *   message's order and with duplicates kept, joined with ", "; undefined for none and for an array without any text.
  */
-const addressText = (value: AddressObject | AddressObject[] | undefined): string | undefined =>
-	Array.isArray(value) ? undefined : value?.text;
+function addressText(value: AddressObject | AddressObject[] | undefined): string | undefined {
+	if (!Array.isArray(value)) return value?.text;
+	const texts = value.map((header) => header.text).filter((text) => text !== "");
+	return texts.length ? texts.join(", ") : undefined;
+}
 
 /** The largest message get_email, get_draft and update_draft read: its whole source is held and parsed in memory. */
 export const MAX_READ_BYTES = 50 * 1024 * 1024;
