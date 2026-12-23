@@ -50,8 +50,72 @@ plan's B57 Status cell.
 
 ## Step 0
 
-(Filled in by the build stage: the types added to `src/types/index.ts` and who uses them, each library type that
-needed narrowing and how, any `no-explicit-any` warning left and why, any bug found and left as it is.)
+Checked against `b56-convert-tools-send` at 4644e79 on 2026-12-23 (Windows, Node 22.22.3, TypeScript 6.0.3, MCP SDK as
+locked). The spec matches the code: nine local imports, all converted; four exports (`ACCOUNT_RESULT_LIMIT`,
+`toolDefinitions`, `handlers`, `createServer`).
+
+**Import form:** `git grep -nE "server\.js\b"` over src, test, scripts, `.github` and the config files listed 36 lines
+before, 12 of them imports in eight files: `src/index.js` and, in `test/`, accounts, attachments (one static, one dynamic),
+config (one static, three dynamic), entry, multiread, read and `support/mcp.js`. After it, 2 lines are left, both the title
+of a test (`config.test.js:35`, `credentials.test.js:614`: "SERVER_SETTINGS names every variable server.js reads"), kept so
+the tests have the same names. The comments that named this file or `tools/*.js` (constants.ts, the five tool groups,
+types/index.ts, index.js:6, `ignore.test.js:702`) name `.ts`. README lines 820 and 822 still say `server.js` (README
+unchanged; recorded for after B58).
+
+**No type added to `src/types/index.ts`.** Used from it: `Config`, `AccountConfig`, `ToolArgs`, `ToolDefinition`,
+`ToolHandler`, `AccountRead` and `ToolName` (its comment now says what this file uses it for). `handlers` is a
+`Record<ToolName, ToolHandler>`, so a tool without a handler is a type error; its results are therefore `unknown` to an
+importer. `toolSelection`'s result is inferred from config.ts, never written out (B43). Module-private types at the top:
+`MultiAccountTool`, `AccountSwitch`, `OneAccountProp`, `SeveralAccountsProp`, `Refusal`, `ChosenAccount`,
+`ChosenAccounts`, `AccountResult`, `AccountEntry`, `AcrossResult`, `AcrossOptions`, `ListedMessages` and `ErrorFields`. The
+SDK's `CallToolResult` and `ListToolsResult` type the two request handlers' results.
+
+**Runtime edits** (types and comments stripped from both files, then compared: these are the only differences, layout
+aside; each gives the same result for every input):
+- `hasOwnKey` (the same `Object.prototype.hasOwnProperty.call`, for `handlers` and `SEND_DISABLED`) and
+  `isMultiAccountTool` (the same `MULTI_ACCOUNT_TOOLS.includes`): type guards, so a name from outside is a tool's name only
+  once it was checked.
+- `"error" in chosen` and `across && "error" in across` for `chosen.error` and `across?.error`: only a refusal has the
+  key, and its text is never empty.
+- acrossError tests `` `${message}` `` where RegExp.test made the same text itself (a Symbol throws the same TypeError).
+- `failure`, `listing` and chooseAccounts' `account` name a value that was read in place.
+
+**Assertions: eight `as`, no `!`, no `any`;** three `satisfies ToolName[]`, so a misspelt tool in the switches' lists is a
+type error:
+- `accounts[0] as AccountConfig`, twice in chooseAccount: reached only with fewer than two accounts, and the server never
+  starts with none. With none (a config made by hand) the call still fails as before.
+- `accounts[i] as AccountConfig` in chooseAccount and in chooseAccounts: `i` was found in the accounts' own names.
+- `err as ErrorFields`, three times: a caught value may be anything, so the type includes null and undefined.
+- `data as ListedMessages` in readAccounts: a read's result is unknown; both fields are read with `?.` and `Array.isArray`.
+
+**Found and left as it is** (cosmetic): an unknown `account` over 40 characters is cut by UTF-16 units, so an emoji at the
+cut shows as an escaped half (`\ud83d`) in the refusal.
+
+**No behaviour change.** `.run/tmp/b57/compare.mjs` and `server.mjs` load the base's file, `src/lib/server.ts` and the built
+`dist/lib/server.js` and compare every result's text (key order included), every error, and what each handler and read was
+given: **83,368 cases, 250,104 results, no difference.**
+- The tool list, 3,672 cases: one and two accounts with every combination of ALLOW_SEND, ALLOW_PERMANENT_DELETE and
+  ATTACHMENT_DIR per account, 15 forms of IMAP_TOOLS, 11 of accountResultLimit, IMAP_STATE_DIR, IGNORE_SENDERS and
+  MAX_BODY_CHARS; 1, 3 and 20 numbered accounts; odd configs; and through the SDK's client.
+- Calls, 38,232 cases on the handler createServer registers and 3,186 through the SDK's client: 27 names (every tool,
+  "constructor", "__proto__", "", other letter case, none) with 17 forms of the arguments and 50 of `account`, on 12
+  configs; the SDK's client with those of them it can send.
+- The per-account switches, 22,528 cases: every tool, for every combination of two accounts' switches, with 11 forms of
+  `permanent` and `attachments`.
+- What a handler gives or throws, 6,976 cases: 33 values given and 38 thrown or rejected, for every tool, with one account
+  and two.
+- Reads across accounts, 8,289 cases: every one of those values for each of the three tools with seven pairs of timeouts,
+  then 6,000 drawn calls of 1 to 20 accounts with limits and caps around each other. No two reads were open at once, and no
+  account's config was changed.
+- Real runs, 485 calls: the SDK's client, the mock IMAP servers and a capturing SMTP server, with one account, two, one
+  that refuses the login, one that stops answering, and a low cap. Every command each server got and every message sent
+  are compared too.
+
+**Mutants:** 79 of 81 broken copies of `server.ts` are caught. The other two change nothing: filtering the list by
+IMAP_TOOLS' `requested` instead of `names` (the list already holds only allowed tools), and leaving `stopped ||` out of
+the cap's test (once the cap is passed the count no longer changes). A tsc probe with eight `@ts-expect-error` lines is
+clean, and seven of eight type mistakes put into a copy are refused by tsc; the eighth, another `not_read` text, is not,
+since an account's result may hold any field. The comparison catches that one.
 
 ## Review
 
