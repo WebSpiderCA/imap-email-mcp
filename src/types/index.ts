@@ -43,7 +43,7 @@ export type { SaveSent } from "../lib/config.ts";
 
 /**
  * list_emails' and search_emails' `format` (B24): `json` (the default), an object per message, or `compact`, one
- * tab-separated line per message. Parsed by tools/read.js, passed through search.ts, and made by compact.ts.
+ * tab-separated line per message. Parsed by tools/read.ts, passed through search.ts, and made by compact.ts.
  */
 export type ListingFormat = "json" | "compact";
 
@@ -307,7 +307,7 @@ export type ToolView = {
 
 /**
  * What a tool definition is built from: the single account's config (toolView returns it as it is), or a ToolView.
- * The definitions read a few fields that only one of the two has (tools/read.js's hidingHint: `ignoreSenders` or
+ * The definitions read a few fields that only one of the two has (tools/read.ts's hidingHint: `ignoreSenders` or
  * `anyIgnoreSenders`; tools/attachments.ts's attachmentTools: `receivedLimit` and `downloadCallBytes`), so each side
  * names the other's as never set, and reading one gives undefined.
  */
@@ -337,7 +337,7 @@ export type ToolArgs = Record<string, unknown>;
 export type ToolHandler = (config: AccountConfig, args: ToolArgs) => Promise<unknown>;
 
 /**
- * One of the reads that may cover several accounts in one call (tools/read.js's accountReads, B22), as server.js runs
+ * One of the reads that may cover several accounts in one call (tools/read.ts's accountReads, B22), as server.js runs
  * it: given the call's arguments and the server's config (for IMAP_STATE_DIR), it checks the arguments once, before
  * any connection, and returns `limit`, the most messages one account's read lists (0 for list_folders), and `read`,
  * which reads one account as the tool alone would.

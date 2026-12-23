@@ -59,7 +59,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B36** | `compact` (101): PR #48 | **B51** | `tools/common` (279): PR #63 |
 | **B37** | `message` (106): PR #49 | **B52** | `tools/organise` (274): PR #64 |
 | **B38** | `signatureFile` (90): PR #50 | **B53** | `tools/attachments` (146): PR #65 |
-| **B39** | `accounts` (492): PR #51 | **B54** | `tools/read` (544) |
+| **B39** | `accounts` (492): PR #51 | **B54** | `tools/read` (544): PR #66 |
 | **B40** | `credentials` (291): PR #52 | **B55** | `tools/drafts` (291) |
 | **B41** | `attachments` (871): PR #53 | **B56** | `tools/send` (296) |
 | **B42** | `checkState` (322): PR #54 | **B57** | `server` (377) |
