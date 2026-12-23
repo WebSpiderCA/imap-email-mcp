@@ -122,4 +122,15 @@ and boundaries become numbered tokens. Every send went to a server on localhost.
 
 ## Review
 
-(Filled in by the review stage.)
+### B56 review (PR #69), step 1
+
+omp on 836bbd2 (6.4 min, $0.0278): approved, no defect, three nits. Claude read the whole diff too, against the old file and the
+functions the comments describe, and found nothing more. The bugs in Step 0's list stay as recorded, for their own PR.
+
+| Finding | Outcome |
+| ------- | ------- |
+| 1. `send_email`'s `@param config` leaves out the Sent folder's override | Fixed: named. The Sent copy and the reply_to_latest check read it. |
+| 2. `send_email`'s `@return` gives an order that holds only for a new message | Fixed: it follows the handler, a reply or forward and a new message named apart. |
+| 3. `sent_copy`'s type includes `null`, which no result has | Fixed: `SentCopyResult` has no null, and the variables are `SentCopyResult \| null`. `send_draft` needs nothing more; `send_email` has a seventh `as` (on the result's `sent_copy`), since tsc doesn't follow an assignment in a callback. |
+
+Comments and types only: the JavaScript made from `send.ts`, comments removed, is identical to 836bbd2's, so Step 0's proof holds.
