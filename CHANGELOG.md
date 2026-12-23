@@ -19,6 +19,14 @@ cut with.
   `node /path/to/imap-email-mcp/dist/index.js` (see [Quick Start](README.md#quick-start)); `package.json`'s `main` and
   `bin` point there, and the package ships `dist/`, not `src/`.
 - **Node.js 22.18 or later** (`engines` `>=22.18.0`), the first Node 22 release that runs TypeScript without a flag.
+- **A setting whose value isn't one it takes stops the server at startup**, naming the setting and the values it takes,
+  where the server used to guess. `IMAP_TLS`, `SMTP_SECURE`, `IMAP_TLS_REJECT_UNAUTHORIZED` and
+  `SMTP_TLS_REJECT_UNAUTHORIZED` take `true`, or exactly `false`: `False`, `no` or `0` used to leave them on without a
+  word. `ALLOW_SEND` and `ALLOW_PERMANENT_DELETE` take `true`, `yes`, `on` or `1`, or `false`, `no`, `off` or `0`: anything
+  else used to count as off. Ports, timeouts and the other numbers are digits only: `0x10` and `1e3` used to be read as 16
+  and 1000. No value changes its meaning; the server either reads it as before or doesn't start. A blank
+  `IMAP_CONNECTION_TIMEOUT` no longer hides a set `IMAP_AUTH_TIMEOUT`. See
+  [Optional Environment Variables](README.md#optional-environment-variables).
 
 ### Changed
 

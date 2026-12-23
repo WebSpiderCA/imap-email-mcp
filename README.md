@@ -134,21 +134,21 @@ Add to your config file:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `IMAP_PORT` | `993` | IMAP port |
-| `IMAP_TLS` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 143) |
+| `IMAP_TLS` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 143). Only `true`, or exactly `false` (lower case, no spaces); any other value stops the server at startup |
 | `IMAP_REQUIRE_TLS` | `true` | With `IMAP_TLS=false`: log in only after STARTTLS, so a server (or an attacker in between) that doesn't offer it gets an error, not your password. `false` allows a plain-text connection: only for a trusted local server. Only `true` or `false`, in any case and with spaces around it allowed (` FALSE ` is `false`); any other value stops the server at startup. No effect with `IMAP_TLS=true` |
-| `IMAP_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for a server with a self-signed certificate |
+| `IMAP_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for a server with a self-signed certificate. Only `true`, or exactly `false` (lower case, no spaces); any other value stops the server at startup |
 | `IMAP_CONNECTION_TIMEOUT` | `15000` | Milliseconds to wait for the IMAP server to connect (the 1.x name `IMAP_AUTH_TIMEOUT` still works); in a read across [several accounts](#several-accounts), also how long a command may wait with nothing from the server |
 | `IMAP_SOCKET_TIMEOUT` | `300000` | Milliseconds without any data before a stalled IMAP command is given up (in a read across several accounts, the lower of this and `IMAP_CONNECTION_TIMEOUT`) |
 | `SMTP_HOST` | Same as IMAP_HOST | SMTP server hostname. When it isn't `IMAP_HOST` (compared without case), SMTP never gets the IMAP password: set `SMTP_PASSWORD` or `SMTP_PASSWORD_CREDENTIAL` (with `ALLOW_SEND=true`, the server doesn't start without one) |
 | `SMTP_PORT` | `465` | SMTP port |
-| `SMTP_SECURE` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 587) |
+| `SMTP_SECURE` | `true` | Use TLS from the start (`false` = plain connection upgraded with STARTTLS, e.g. port 587). Only `true`, or exactly `false` (lower case, no spaces); any other value stops the server at startup |
 | `SMTP_REQUIRE_TLS` | `true` | With `SMTP_SECURE=false`: authenticate and send only after STARTTLS, so a server that doesn't offer it gets an error, not your password or the message. `false` allows a plain-text connection: only for a trusted local server. Only `true` or `false`, in any case and with spaces around it allowed (` FALSE ` is `false`); any other value stops the server at startup. No effect with `SMTP_SECURE=true` |
 | `SMTP_USER` / `SMTP_PASSWORD` | IMAP values | SMTP login, if different (the IMAP password only when `SMTP_HOST` is unset or the same as `IMAP_HOST`) |
 | `SMTP_PASSWORD_CREDENTIAL` | none | Instead of `SMTP_PASSWORD`: the name of a stored credential, as for `IMAP_PASSWORD_CREDENTIAL` (it may be the same name). Without either, SMTP uses the IMAP password, but only when `SMTP_HOST` is unset or the same as `IMAP_HOST`. Setting both is a startup error |
-| `SMTP_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for an SMTP server with a self-signed certificate |
+| `SMTP_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for an SMTP server with a self-signed certificate. Only `true`, or exactly `false` (lower case, no spaces); any other value stops the server at startup |
 | `EMAIL_FROM` | `SMTP_USER` or `IMAP_USER` | From header, e.g. `"Your Name <you@example.com>"` |
-| `ALLOW_SEND` | `false` | `true` adds the `send_email` and `send_draft` tools |
-| `ALLOW_PERMANENT_DELETE` | `false` | `true` lets `delete_email` remove mail for good (`permanent: true`, one `uid` at a time) |
+| `ALLOW_SEND` | `false` | `true` adds the `send_email` and `send_draft` tools. `yes`, `on` and `1` are `true`; `no`, `off` and `0` are `false` (any case); any other value stops the server at startup |
+| `ALLOW_PERMANENT_DELETE` | `false` | `true` lets `delete_email` remove mail for good (`permanent: true`, one `uid` at a time). The same values as `ALLOW_SEND` |
 | `SMTP_SAVE_SENT` | `auto` | Copy sent mail to Sent: `auto` skips Gmail and Outlook/Office 365 (by `SMTP_HOST`) and [Proton Mail Bridge](#proton-mail-bridge) (by the IMAP server's ID), which file it themselves; `true` always, `false` never |
 | `IMAP_DRAFTS_FOLDER` / `IMAP_SENT_FOLDER` / `IMAP_TRASH_FOLDER` | auto-detected | Folder path, if detection picks the wrong one |
 | `MAX_BODY_CHARS` | `20000` | Default window for `get_email`/`get_draft` text and HTML, in characters (100 to 100,000); also the budget `get_thread`'s `include_text` shares across the conversation's texts (see [Reading less](#reading-less)) |
@@ -161,6 +161,9 @@ Add to your config file:
 | `IMAP_ACCOUNTS_FILE` | none | Absolute path of a JSON file of accounts, for one server serving several mailboxes; see [Several accounts](#several-accounts), which also gives the numbered form of each setting above (`IMAP_1_HOST`, …) |
 | `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, one that exists and isn't a folder, one that can't be checked (on Linux and macOS, for example a path through a file), or on Linux and macOS one that group or others can write stops the server at startup. Server-wide |
 | `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
+
+Ports, timeouts and `MAX_…` settings are whole numbers in digits (`993`, not `0x3e1` or `1e3`); anything else stops the
+server at startup, naming the setting. A blank one counts as not set.
 
 ### Fewer tools, fewer tokens
 

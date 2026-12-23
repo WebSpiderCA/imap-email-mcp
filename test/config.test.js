@@ -636,6 +636,92 @@ describe("configuration", () => {
 		);
 	});
 
+	it("a TLS setting that is neither true nor exactly false stops the server, and is never read as false", () => {
+		for (const name of ["IMAP_TLS", "SMTP_SECURE", "IMAP_TLS_REJECT_UNAUTHORIZED", "SMTP_TLS_REJECT_UNAUTHORIZED"]) {
+			const isOn = (config) =>
+				({
+					IMAP_TLS: config.imap.secure,
+					SMTP_SECURE: config.smtp.secure,
+					IMAP_TLS_REJECT_UNAUTHORIZED: config.imap.rejectUnauthorized,
+					SMTP_TLS_REJECT_UNAUTHORIZED: config.smtp.rejectUnauthorized,
+				})[name];
+			for (const value of ["False", " false", "FALSE", "no", "0", "off", "ture"]) {
+				const config = loadConfig({ ...base, [name]: value });
+				assert.deepEqual(validateConfig(config), [
+					`${name} must be true, or exactly false (lower case, no spaces) (got "${value}")`,
+				]);
+				assert.equal(isOn(config), true, `${name}=${value}`);
+			}
+			for (const [value, on] of [
+				["", true],
+				[" ", true],
+				["true", true],
+				[" TRUE ", true],
+				["false", false],
+			]) {
+				const config = loadConfig({ ...base, [name]: value });
+				assert.deepEqual(validateConfig(config), [], `${name}="${value}"`);
+				assert.equal(isOn(config), on, `${name}="${value}"`);
+			}
+		}
+	});
+
+	it("ALLOW_SEND and ALLOW_PERMANENT_DELETE: a value that is neither on nor off stops the server", () => {
+		for (const [name, key] of [
+			["ALLOW_SEND", "allowSend"],
+			["ALLOW_PERMANENT_DELETE", "allowPermanentDelete"],
+		]) {
+			for (const value of ["ture", "enabled", "2", "y"]) {
+				const config = loadConfig({ ...base, [name]: value });
+				assert.deepEqual(validateConfig(config), [
+					`${name} must be true, yes, on or 1, or false, no, off or 0 (got "${value}")`,
+				]);
+				assert.equal(config[key], false);
+			}
+			for (const [values, on] of [
+				[["true", "YES", " on ", "1"], true],
+				[["false", "No", " off ", "0", "", " "], false],
+			])
+				for (const value of values) {
+					const config = loadConfig({ ...base, [name]: value });
+					assert.deepEqual([config[key], validateConfig(config)], [on, []], `${name}="${value}"`);
+				}
+		}
+	});
+
+	it("a number is digits only: 0x10, 1e3, 1.0 and +5 stop the server", () => {
+		for (const value of ["0x10", "1e3", "1.0", "+5", "0b1", "1 000"])
+			assert.deepEqual(validateConfig(loadConfig({ ...base, IMAP_PORT: value })), [
+				`IMAP_PORT must be a positive whole number (got "${value}")`,
+			]);
+		const config = loadConfig({ ...base, IMAP_PORT: " 1143 ", SMTP_PORT: "0025" });
+		assert.deepEqual([config.imap.port, config.smtp.port, validateConfig(config)], [1143, 25, []]);
+	});
+
+	it("a loose value in an account's numbered variable is reported under that variable's name", () => {
+		const config = loadConfig({
+			IMAP_1_NAME: "work",
+			IMAP_1_HOST: "h",
+			IMAP_1_USER: "u",
+			IMAP_1_PASSWORD: "p",
+			IMAP_1_TLS: "False",
+			IMAP_1_ALLOW_SEND: "maybe",
+		});
+		assert.deepEqual(validateConfig(config), [
+			'account "work" (IMAP_1_*): IMAP_1_TLS must be true, or exactly false (lower case, no spaces) (got "False")',
+			'account "work" (IMAP_1_*): IMAP_1_ALLOW_SEND must be true, yes, on or 1, or false, no, off or 0 (got "maybe")',
+		]);
+	});
+
+	it("a blank IMAP_CONNECTION_TIMEOUT is not set, so IMAP_AUTH_TIMEOUT counts", () => {
+		for (const blank of ["", " "])
+			assert.equal(
+				loadConfig({ ...base, IMAP_AUTH_TIMEOUT: "7000", IMAP_CONNECTION_TIMEOUT: blank }).imap.connectionTimeout,
+				7000,
+			);
+		assert.equal(loadConfig({ ...base, IMAP_CONNECTION_TIMEOUT: " " }).imap.connectionTimeout, 15000);
+	});
+
 	it("IMAP_CONNECTION_TIMEOUT wins over the old IMAP_AUTH_TIMEOUT name", async () => {
 		const { loadConfig: load } = await import("../src/lib/config.ts");
 		assert.equal(load({ ...base, IMAP_AUTH_TIMEOUT: "7000" }).imap.connectionTimeout, 7000);
