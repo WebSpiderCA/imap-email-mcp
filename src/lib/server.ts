@@ -298,7 +298,8 @@ function accountRefusal(
 }
 
 /**
- * An `account` value for a message: a string JSON-quoted and cut at 40 characters, anything else by its kind.
+ * An `account` value for a message: a string JSON-quoted and cut at 40 UTF-16 code units (an emoji split there shows as
+ * an escaped half), anything else by its kind.
  *
  * @param v The value given (untrusted).
  * @return The quoted text ("..." marks a cut), or `of type ` and the kind (null and array named as such).
@@ -310,8 +311,8 @@ const shownAccount = (v: unknown): string =>
 
 /**
  * The account a call names, and its arguments without `account`; or the refusal. With one account `account` may be
- * left out (the call is then exactly the single account's); with several it is required. Only a name in the config is ever used, so
- * no argument can reach another account's settings, connection or password.
+ * left out (the call is then exactly the single account's); with several it is required. Only a name in the config is
+ * ever used, so no argument can reach another account's settings, connection or password.
  *
  * @param accounts The server's accounts, at least one.
  * @param args The call's arguments (untrusted). An `account` of undefined or null counts as left out.
@@ -412,7 +413,7 @@ function acrossAccounts(account: AccountConfig): AccountConfig {
  * @param err What its read threw: anything.
  * @return The timeout's text when `err` is a socket timeout (its code ETIMEOUT, or its message starting "Socket
  *   timeout") that acrossAccounts shortened; else its `message` as it is, or `err` as text when that is missing or
- *   empty.
+ *   empty. Throws TypeError when `err` or its `message` can't be made text (such as an object without a prototype).
  */
 function acrossError(account: AccountConfig, err: unknown): unknown {
 	const failure = err as ErrorFields;
@@ -431,7 +432,7 @@ function acrossError(account: AccountConfig, err: unknown): unknown {
  * One of the MULTI_ACCOUNT_TOOLS across `chosen` (B22, D34 4): its arguments are checked once, before any connection
  * (a problem refuses the call), then each account is read in turn over its own connection, closed before the next
  * opens, so there is one connection at a time. A server that stops answering ends its account's part after its
- * connection timeout (acrossAccounts). An account whose read throws, whatever the error, is `{ account, error }` (the
+ * connection timeout (acrossAccounts). An account whose read throws, whatever the Error, is `{ account, error }` (the
  * message a call for it alone would give, as that call reports any error, or the timeout's) and is listed in
  * accounts_failed, never shown as empty.
  *
@@ -445,7 +446,8 @@ function acrossError(account: AccountConfig, err: unknown): unknown {
  * @param args The call's arguments without `account` (untrusted).
  * @param options `all`, `several`, `cap` and `server`, as AcrossOptions says.
  * @return A promise of the entries, the failed accounts' names and whether the cap stopped it. Rejects, nothing read,
- *   with what the tool's own check of the arguments throws (InputError for a bad one).
+ *   with what the tool's own check of the arguments throws (InputError for a bad one). Rejects too, the other accounts'
+ *   results lost, when a read throws a value acrossError can't make text of; nothing here throws one.
  */
 async function readAccounts(
 	tool: MultiAccountTool,

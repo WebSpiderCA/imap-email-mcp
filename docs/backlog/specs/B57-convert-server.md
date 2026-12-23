@@ -119,7 +119,18 @@ since an account's result may hold any field. The comparison catches that one.
 
 ## Review
 
-(Filled in by the review stage.)
+### B57 review (PR #70), step 1
+
+omp (DeepSeek V4.1 Flash) on a9234d8, 2026-12-23, 08:38 to 08:42: no defect, three minor observations. 42,388 tokens in,
+17,328 out, 1,168,000 from the cache, $0.0127. The last two rows are the review stage's own.
+
+| Finding | Outcome |
+|---|---|
+| `shownAccount`'s TSDoc says "40 characters"; the cut is by UTF-16 code units | Comment fixed: it says so, and what an emoji split there shows as. The code stays (Step 0) |
+| `chooseAccount`, `chooseAccounts` and `singleAccountOnly` call `Object.hasOwn`, not `hasOwnKey` | By design: unchanged from the base; `hasOwnKey` is there for its type guard, which they don't need |
+| `handlers`' results are `unknown` to an importer | By design (Step 0) |
+| A read that throws a value with no text (an object without a prototype, a Symbol as `message`) fails the whole read across accounts, not only its own account's part | The same on the base (D37), and nothing here throws one: every library error is an Error. The comments of acrossError and readAccounts said "whatever the error"; they now name this. Recorded for its own item, after B58 |
+| A comment line of chooseAccount is over 120 characters | Fixed |
 
 
 **From B43 (PR #55):** type `toolSelection`'s result as `ReturnType<typeof toolSelection>` (config.ts), not a hand-written copy.
