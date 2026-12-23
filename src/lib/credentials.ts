@@ -333,7 +333,8 @@ export function parseMacPassword(stderr: string): string | null {
 
 /**
  * Read a field of a failed run's error as `err.code`, `err.killed` and `err.signal` read it once `err` was truthy:
- * execFile's errors carry them (an exit code or a Node error name; killed and the signal after the timeout).
+ * execFile's errors carry them (an exit code or a Node error name; killed once the timeout ended the command; the
+ * signal that ended it).
  *
  * @param err The error execFile gave, or the value it threw.
  * @param field The field to read.
@@ -348,8 +349,9 @@ const getErrorField = (err: unknown, field: ErrorField): unknown =>
  * @param err The error execFile gave (or threw): its `code` (ENOENT, ERR_CHILD_PROCESS_STDIO_MAXBUFFER, or the exit
  *   code), `killed` and `signal` are read; nothing else, so neither its message nor its output reaches the reason.
  * @param platform The platform the command ran on, which says what an exit code means.
- * @return The reason, for readCredential's error: a missing tool, a timeout, too large a value, what the platform's
- *   exit code means, or "the command failed" (with the exit code when it is a number). Throws nothing.
+ * @return The reason, for readCredential's error: a missing tool, a timeout (`killed`, which only execFile's own
+ *   timeout sets here), the signal that ended the command otherwise, too large a value, what the platform's exit code
+ *   means, or "the command failed" (with the exit code when it is a number). Throws nothing.
  */
 function failureReason(err: unknown, platform: NodeJS.Platform): string {
 	if (getErrorField(err, "code") === "ENOENT") {
@@ -357,8 +359,10 @@ function failureReason(err: unknown, platform: NodeJS.Platform): string {
 		if (platform === "darwin") return "/usr/bin/security was not found";
 		return `secret-tool was not found in ${SECRET_TOOL_PATHS.join(", ")}: install libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch)`;
 	}
-	if (getErrorField(err, "killed") || getErrorField(err, "signal"))
+	if (getErrorField(err, "killed"))
 		return `it took longer than ${CREDENTIAL_TIMEOUT_MS / 1000} s (is the keyring locked?)`;
+	const signal = getErrorField(err, "signal");
+	if (typeof signal === "string" && signal) return `the command was ended by ${signal}`;
 	if (getErrorField(err, "code") === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "the stored value is too large";
 	const code = getErrorField(err, "code");
 	const exit = typeof code === "number" ? code : null;
@@ -392,6 +396,22 @@ function shown(name: string): string {
 }
 
 /**
+ * Decode a stored value's bytes as UTF-8, a leading BOM kept as part of the value.
+ *
+ * @param bytes The command's stdout.
+ * @return The text, or null when the bytes aren't UTF-8: a character put in place of a bad byte would be sent as part
+ *   of the password.
+ */
+function utf8Value(bytes: Buffer): string | null {
+	try {
+		return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+	} catch {
+		// The fatal decoder's TypeError, which carries nothing of the value, is not passed on.
+		return null;
+	}
+}
+
+/**
  * The password stored under `name`, read with the platform's fixed command. `execFile` is injectable for tests
  * (Node's signature: file, args, options, callback(err, stdout, stderr)). Rejects with an Error that names the
  * credential and never holds the value or the command's output.
@@ -403,7 +423,7 @@ function shown(name: string): string {
  *   UTF-8, a trailing newline kept (neither adds one); on macOS what parseMacPassword reads from stderr. It rejects
  *   with an Error (`Could not read the credential "<name>" from <store>: <reason>. <how to create it>.`, no `cause`)
  *   when the command fails, times out, isn't found or gives too much output, when execFile throws, when macOS's
- *   output isn't in the form expected or isn't UTF-8, and when the value is empty. Throws TypeError (before any
+ *   output isn't in the form expected, when the value isn't UTF-8, and when it is empty. Throws TypeError (before any
  *   promise) when `options` is null.
  */
 export function readCredential(
@@ -424,10 +444,14 @@ export function readCredential(
 					platform === "darwin"
 						? parseMacPassword(asText(stderr))
 						: Buffer.isBuffer(stdout)
-							? stdout.toString("utf8")
+							? utf8Value(stdout)
 							: String(stdout ?? "");
 				if (text === null)
-					return fail("the Keychain tool's output was not in the form expected, or the value is not UTF-8");
+					return fail(
+						platform === "darwin"
+							? "the Keychain tool's output was not in the form expected, or the value is not UTF-8"
+							: "its stored value is not UTF-8 text, so it was not used",
+					);
 				if (text === "") return fail("it is empty");
 				resolve(text);
 			});
