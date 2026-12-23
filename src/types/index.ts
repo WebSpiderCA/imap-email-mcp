@@ -30,7 +30,7 @@ export type ToolName = (typeof TOOL_GROUPS)[keyof typeof TOOL_GROUPS][number];
  * The special folders found by role: the IMAP_DRAFTS_FOLDER, IMAP_SENT_FOLDER and IMAP_TRASH_FOLDER overrides, then
  * the SPECIAL-USE flag, then the common names (imapClient.ts's resolveSpecialFolder). Derived in imapClient.ts from its
  * role table's keys (SPECIAL), so a role added there is one here. The keys of the config's `folders` (config.ts);
- * asked for by send.ts and thread.ts (sent), tools/drafts.js and tools/send.js (drafts) and tools/organise.ts (trash).
+ * asked for by send.ts and thread.ts (sent), tools/drafts.ts and tools/send.js (drafts) and tools/organise.ts (trash).
  */
 export type { SpecialFolder };
 
@@ -51,7 +51,7 @@ export type ListingFormat = "json" | "compact";
  * Where a delete or a move left the original message (move.ts's removeOne and moveOne): `removed` (UID EXPUNGE under
  * UIDPLUS, or MOVE), `flagged-deleted` (only flagged \Deleted, for the user's mail client to purge: no other message is
  * ever expunged), or `not-flagged` (still there, unchanged: do not retry). Derived in move.ts from its SOURCE_MESSAGES'
- * keys (each state's sentence), so a state added there is one here; tools/organise.ts, tools/drafts.js and
+ * keys (each state's sentence), so a state added there is one here; tools/organise.ts, tools/drafts.ts and
  * tools/send.js read it.
  */
 export type { OriginalState } from "../lib/move.ts";
