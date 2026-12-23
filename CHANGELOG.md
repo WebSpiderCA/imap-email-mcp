@@ -40,6 +40,9 @@ cut with.
   converted `.ts` modules and not-yet-converted `.js` ones build and run together; `npm run dev` and the tests run
   `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built
   server. No module is converted yet, and the server's behaviour is unchanged.
+- Development only: each tool's arguments are defined once, in zod, and the JSON Schema a client sees and the handlers'
+  argument types both come from that definition. `zod` is now a direct dependency, at the version the MCP SDK already
+  installed. The tool list, every check and every message are unchanged.
 - Development only: the code is formatted by Prettier and linted by ESLint, both checked in CI; no change to the server's behaviour.
 - Development only: CodeQL scans the code on every pull request, on `main` and weekly, and a test fails if any IMAP or
   SMTP connection could skip the certificate check without `IMAP_TLS_REJECT_UNAUTHORIZED=false` or

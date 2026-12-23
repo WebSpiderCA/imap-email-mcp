@@ -6,10 +6,11 @@
 
 import type { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
+import { z } from "zod";
 
 import { createHash } from "node:crypto";
 
-import type { AccountConfig, OriginalState, ToolArgs, ToolConfig, ToolDefinition } from "../../types/index.ts";
+import type { AccountConfig, ArgsOf, OriginalState, ToolArgs, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { attachedList, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
@@ -38,6 +39,7 @@ import {
 import { sendMessage } from "../smtpClient.ts";
 import { optionalString, parseUid } from "../validation.ts";
 import {
+	attachmentsInput,
 	attachmentsProp,
 	composeProps,
 	draftFromArgs,
@@ -218,16 +220,28 @@ export const SEND_DISABLED = {
 		"Sending is disabled on this server (set ALLOW_SEND=true to enable it). Send the draft from your mail client instead.",
 };
 
+/** send_email's arguments (attachmentsInput completes or removes `attachments`). */
+const SEND_EMAIL_INPUT = z.object({
+	...composeProps,
+	...signatureProp,
+	...replyProps,
+	...forwardProps,
+	...attachmentsProp,
+});
+
+/** send_draft's arguments. */
+const SEND_DRAFT_INPUT = z.object({ uid: uidProp("UID of the draft to send (from list_drafts)") });
+
 /**
  * The send group's tool definitions, in this order: send_email, send_draft. server.ts adds them to the tool list only
  * when ALLOW_SEND is true, and IMAP_TOOLS may still leave them out. send_email's attachments parameter exists only
- * with ATTACHMENT_DIR (attachmentsProp); send_draft's description takes the flagged draft's wording from
+ * with ATTACHMENT_DIR (attachmentsInput); send_draft's description takes the flagged draft's wording from
  * SENT_DRAFT_MESSAGES (quotedKey) and the size limit from MAX_SEND_MIB, so it says what the handler does.
  *
  * @param config The tool list's config: ATTACHMENT_DIR and MAX_ATTACHMENT_BYTES.
  * @return A new list each call, of the two definitions.
  */
-export function sendTools(config: SendToolsConfig): ToolDefinition[] {
+export function sendTools(config: SendToolsConfig): ToolSpec[] {
 	return [
 		{
 			name: "send_email",
@@ -239,10 +253,7 @@ export function sendTools(config: SendToolsConfig): ToolDefinition[] {
 				'is flagged \\Answered (nothing else about it changes): answered: "set", or "failed: <why>", which is never an ' +
 				"error since the mail went out." +
 				SEND_RESULT_HINT,
-			inputSchema: {
-				type: "object",
-				properties: { ...composeProps, ...signatureProp, ...replyProps, ...forwardProps, ...attachmentsProp(config) },
-			},
+			input: attachmentsInput(SEND_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 		},
 		{
@@ -266,11 +277,7 @@ export function sendTools(config: SendToolsConfig): ToolDefinition[] {
 				partialHint(
 					"the message was sent but its Sent copy failed (sent_copy) or the draft is still in Drafts (draft)",
 				),
-			inputSchema: {
-				type: "object",
-				properties: { uid: uidProp("UID of the draft to send (from list_drafts)") },
-				required: ["uid"],
-			},
+			input: SEND_DRAFT_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 		},
 	];
@@ -303,7 +310,7 @@ export const sendHandlers = {
 	 *   buildRaw rejects and checkMessageSize throws. Then rejects as sendMessage does when the send fails: with "unknown
 	 *   whether it was sent" (D13) when the connection failed after the server had the message.
 	 */
-	async send_email(config: AccountConfig, args: ToolArgs): Promise<SendEmailResult> {
+	async send_email(config: AccountConfig, args: ArgsOf<typeof SEND_EMAIL_INPUT>): Promise<SendEmailResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_email);
 		if (!config.smtp.host) throw new InputError("SMTP_HOST is not configured");
 		const forward = forwardOptions(args);
@@ -398,10 +405,11 @@ export const sendHandlers = {
 	 *   flagged \Deleted, isn't flagged \Draft, is over MAX_SEND_BYTES (by the server's size, then by the bytes read), has no
 	 *   recipients or is in draftsSent. Rejects as sendMessage does when the send fails; never once the server accepted it.
 	 */
-	async send_draft(config: AccountConfig, args: ToolArgs): Promise<SendDraftResult> {
+	async send_draft(config: AccountConfig, args: ArgsOf<typeof SEND_DRAFT_INPUT>): Promise<SendDraftResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_draft);
 		if (!config.smtp.host) throw new InputError("SMTP_HOST is not configured");
-		if (optionalString(args, "attachments") !== undefined) {
+		// Not one of its arguments: read as any call's, to refuse it.
+		if (optionalString<ToolArgs>(args, "attachments") !== undefined) {
 			throw new InputError(
 				"send_draft sends the draft as saved and takes no attachments: attach files with update_draft, then send it",
 			);

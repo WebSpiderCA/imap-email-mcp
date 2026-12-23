@@ -8,6 +8,7 @@
  */
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { z } from "zod";
 
 import type { ACCOUNT_SETTINGS } from "../lib/accounts.ts";
 import type { TOOL_GROUPS } from "../lib/config.ts";
@@ -316,15 +317,28 @@ export type ToolConfig =
 
 /**
  * A tool as tools/list gives it: the MCP SDK's Tool, with one of this server's names and always a description. Made
- * by the tool groups' definitions (tools/*.ts), listed by server.ts's toolDefinitions.
+ * by server.ts's toolDefinitions from the groups' ToolSpecs.
  */
 export type ToolDefinition = Tool & { name: ToolName; description: string };
+
+/**
+ * A tool as its group defines it (tools/*.ts): a ToolDefinition with its arguments as a zod object, `input`, which
+ * server.ts turns into the `inputSchema` (tools/common.ts's toInputSchema).
+ */
+export type ToolSpec = Omit<ToolDefinition, "inputSchema"> & { input: z.ZodObject };
 
 /**
  * A call's arguments, as server.ts passes them to a handler: the client's object without `account`. Untrusted:
  * every handler checks each value it reads (validation.ts).
  */
 export type ToolArgs = Record<string, unknown>;
+
+/**
+ * One tool's arguments, from its zod object: the names it defines, so a misspelt one is a type error. Every value is
+ * `unknown` and may be missing, whatever the schema says of it: a call isn't parsed with zod, so only a validator
+ * (validation.ts) says what a value is.
+ */
+export type ArgsOf<Input extends z.ZodObject> = { [Name in keyof Input["shape"]]?: unknown };
 
 /**
  * A tool's handler (the tool groups' `*Handlers`, called by server.ts): given the chosen account's config only, it

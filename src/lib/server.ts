@@ -28,6 +28,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { CallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 
 import type {
 	AccountConfig,
@@ -37,12 +38,14 @@ import type {
 	ToolDefinition,
 	ToolHandler,
 	ToolName,
+	ToolSpec,
 } from "../types/index.ts";
 import { MAX_ACCOUNTS } from "./accounts.ts";
 import { ATTACHMENTS_DISABLED } from "./attachments.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { VERSION } from "./constants.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.ts";
+import { toInputSchema } from "./tools/common.ts";
 import { draftHandlers, draftTools } from "./tools/drafts.ts";
 import { organiseHandlers, organiseTools } from "./tools/organise.ts";
 import { accountReads, readHandlers, readTools } from "./tools/read.ts";
@@ -53,24 +56,6 @@ type MultiAccountTool = keyof typeof accountReads;
 
 /** A per-account switch, by its config key: ALLOW_SEND, ALLOW_PERMANENT_DELETE or ATTACHMENT_DIR (on when set). */
 type AccountSwitch = "allowSend" | "allowPermanentDelete" | "attachmentDir";
-
-/** The JSON-schema `account` parameter of a tool that takes one account. */
-type OneAccountProp = { type: "string"; enum: string[]; description: string };
-
-/** The JSON-schema `account` parameter of a MultiAccountTool: a name or "all", or a list of names. */
-type SeveralAccountsProp = {
-	anyOf: [
-		{ type: "string"; enum: string[] },
-		{
-			type: "array";
-			items: { type: "string"; enum: string[] };
-			minItems: number;
-			maxItems: number;
-			uniqueItems: boolean;
-		},
-	];
-	description: string;
-};
 
 /** A call refused before anything is done: the error's text. */
 type Refusal = { error: string };
@@ -155,25 +140,45 @@ function accountResultCap(config: Pick<Config, "accountResultLimit">): number {
 }
 
 /**
- * The tool list. With several accounts (B21, D41) a tool is listed when at least one account allows it (toolView),
- * and every tool takes `account`, required: one of the names, or for the MULTI_ACCOUNT_TOOLS also "all" or a list
- * (B22). With one account the list is exactly the single account's (no `account` in it: the argument is still
- * accepted, but only the account's own name, or "all" or a list of it for the MULTI_ACCOUNT_TOOLS).
+ * The tools a client can call: those the settings allow and, with IMAP_TOOLS, it names.
  *
  * @param config The server's config (loadConfig's).
- * @return The tools the settings allow and, with IMAP_TOOLS, it names: the read, drafts, organise, attachments and send
- *   groups', in that order.
+ * @return The read, drafts, organise, attachments and send groups' definitions, in that order, without `account`.
  */
-export function toolDefinitions(config: Config): ToolDefinition[] {
+function listedTools(config: Config): ToolSpec[] {
 	const view = toolView(config);
 	const tools = [...readTools(view), ...draftTools(view), ...organiseTools(view)];
 	if (view.attachmentDir) tools.push(...attachmentTools(view));
 	if (view.allowSend) tools.push(...sendTools(view));
 	// IMAP_TOOLS only narrows (B16, D26): the tools above are already those the other settings allow.
 	const selection = toolSelection(config);
-	const listed = selection ? tools.filter((t) => selection.names.has(t.name)) : tools;
+	return selection ? tools.filter((t) => selection.names.has(t.name)) : tools;
+}
+
+/**
+ * A tool as tools/list gives it.
+ *
+ * @param spec The tool, as its group defines it.
+ * @param input Its arguments, `account` included where it takes one.
+ * @return The definition: `input` as its JSON Schema, the rest as it is.
+ */
+function toolDefinition({ input: _own, ...spec }: ToolSpec, input: z.ZodObject): ToolDefinition {
+	return { ...spec, inputSchema: toInputSchema(input) };
+}
+
+/**
+ * The tool list. With several accounts (B21, D41) a tool is listed when at least one account allows it (toolView),
+ * and every tool takes `account`, required: one of the names, or for the MULTI_ACCOUNT_TOOLS also "all" or a list
+ * (B22). With one account the list is exactly the single account's (no `account` in it: the argument is still
+ * accepted, but only the account's own name, or "all" or a list of it for the MULTI_ACCOUNT_TOOLS).
+ *
+ * @param config The server's config (loadConfig's).
+ * @return listedTools' tools, in that order, each with its JSON Schema.
+ */
+export function toolDefinitions(config: Config): ToolDefinition[] {
+	const listed = listedTools(config);
 	const accounts = accountsOf(config);
-	if (accounts.length < 2) return listed;
+	if (accounts.length < 2) return listed.map((t) => toolDefinition(t, t.input));
 	const one = accountProp(accounts, false);
 	// The cap a call applies; a bad test value (refused by every call across accounts) is neither shown nor thrown here.
 	let cap = ACCOUNT_RESULT_LIMIT;
@@ -183,14 +188,9 @@ export function toolDefinitions(config: Config): ToolDefinition[] {
 		// keep ACCOUNT_RESULT_LIMIT
 	}
 	const several = accountProp(accounts, true, cap);
-	return listed.map((t) => ({
-		...t,
-		inputSchema: {
-			...t.inputSchema,
-			properties: { account: MULTI_ACCOUNT_TOOLS.includes(t.name) ? several : one, ...t.inputSchema.properties },
-			required: ["account", ...(t.inputSchema.required || [])],
-		},
-	}));
+	return listed.map((t) =>
+		toolDefinition(t, z.object({ account: MULTI_ACCOUNT_TOOLS.includes(t.name) ? several : one, ...t.input.shape })),
+	);
 }
 
 /**
@@ -200,13 +200,10 @@ export function toolDefinitions(config: Config): ToolDefinition[] {
  * @param accounts The server's accounts.
  * @param multi Whether the parameter is for a tool that reads several accounts.
  * @param cap The most messages one call lists in all, which the description names; used only with `multi`.
- * @return The parameter's JSON schema.
+ * @return The parameter's schema, required. The names are a z.literal, not a z.enum: an enum keeps them as an object's
+ *   keys, which puts an account named "2" before one named "work".
  */
-function accountProp(
-	accounts: readonly AccountConfig[],
-	multi: boolean,
-	cap?: number,
-): OneAccountProp | SeveralAccountsProp {
+function accountProp(accounts: readonly AccountConfig[], multi: boolean, cap?: number): z.ZodType {
 	const names = accounts.map(accountName);
 	/** The names of the accounts with the switch on, or "none". */
 	const which = (key: AccountSwitch): string =>
@@ -220,33 +217,33 @@ function accountProp(
 		"of these for an account without it is refused, nothing done. Every successful result has account, the account's " +
 		"name (list_folders' list is in folders, any other list in result); a call that fails (an error result) does not.";
 	if (!multi) {
-		return {
-			type: "string",
-			enum: names,
-			description:
+		return z
+			.literal(names)
+			.describe(
 				`The account (mailbox) to use: ${names.join(", ")}. Required: this server has several accounts, and a call acts on ` +
-				`the one named only: one account, never "all" or a list (only ${MULTI_ACCOUNT_TOOLS.join(", ")} read several). ` +
-				switches,
-		};
+					`the one named only: one account, never "all" or a list (only ${MULTI_ACCOUNT_TOOLS.join(", ")} read several). ` +
+					switches,
+			);
 	}
-	return {
-		anyOf: [
-			{ type: "string", enum: [...names, "all"] },
-			{ type: "array", items: { type: "string", enum: names }, minItems: 1, maxItems: names.length, uniqueItems: true },
-		],
-		description:
+	return z
+		.union([
+			z.literal([...names, "all"]),
+			// zod has no unique list, so uniqueItems is only stated; chooseAccounts refuses a name given twice.
+			z.array(z.literal(names)).min(1).max(names.length).meta({ uniqueItems: true }),
+		])
+		.describe(
 			`The account (mailbox) to read: ${names.join(", ")}; "all" for every account (in that order); or a list of names ` +
-			"(read in the order given). Required: this server has several accounts. " +
-			switches +
-			' With "all" or a list the accounts are read one after another, each as it would be alone (folder, limit and ' +
-			"the other arguments apply to each; a server silent for its connection timeout fails that account), and the " +
-			"result is { accounts: [...], accounts_failed: [...] }: each entry is that account's result with account, or " +
-			"{ account, error } when its connection, login or folder failed " +
-			`(never shown as empty; its name is then in accounts_failed). At most ${cap} messages are listed in all: an ` +
-			`account is read only while the messages already listed plus limit are at most ${cap}, the rest are listed as ` +
-			'{ account, not_read: "result limit" } and the result has result_limit_reached: true (a smaller limit reads ' +
-			"more accounts in one call).",
-	};
+				"(read in the order given). Required: this server has several accounts. " +
+				switches +
+				' With "all" or a list the accounts are read one after another, each as it would be alone (folder, limit and ' +
+				"the other arguments apply to each; a server silent for its connection timeout fails that account), and the " +
+				"result is { accounts: [...], accounts_failed: [...] }: each entry is that account's result with account, or " +
+				"{ account, error } when its connection, login or folder failed " +
+				`(never shown as empty; its name is then in accounts_failed). At most ${cap} messages are listed in all: an ` +
+				`account is read only while the messages already listed plus limit are at most ${cap}, the rest are listed as ` +
+				'{ account, not_read: "result limit" } and the result has result_limit_reached: true (a smaller limit reads ' +
+				"more accounts in one call).",
+		);
 }
 
 /**
@@ -566,7 +563,7 @@ export function createServer(config: Config): Server {
 
 	server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
 		const { name, arguments: args = {} } = request.params;
-		const listed = toolDefinitions(config).some((t) => t.name === name);
+		const listed = listedTools(config).some((t) => t.name === name);
 		const handler: ToolHandler | null = hasOwnKey(handlers, name) ? handlers[name] : null;
 		if (!handler || !listed) {
 			// A tool IMAP_TOOLS doesn't name is unknown here (B16): hidden tools are refused, not only left out of the list.

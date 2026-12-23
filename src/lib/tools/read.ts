@@ -5,15 +5,16 @@
  */
 
 import type { ImapFlow, SearchObject } from "imapflow";
+import { z } from "zod";
 
 import type {
 	AccountConfig,
 	AccountRead,
+	ArgsOf,
 	Config,
 	ListingFormat,
-	ToolArgs,
 	ToolConfig,
-	ToolDefinition,
+	ToolSpec,
 } from "../../types/index.ts";
 import { markChecked, readState, serverId } from "../checkState.ts";
 import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
@@ -55,7 +56,18 @@ import {
 	parseWindow,
 	searchText,
 } from "../validation.ts";
-import { folderProp, limitProp, LISTED, previewsProp, uidProp, UNTRUSTED, windowProps } from "./common.ts";
+import {
+	folderProp,
+	limitProp,
+	LISTED,
+	previewsProp,
+	switchProp,
+	textProp,
+	uidProp,
+	UNTRUSTED,
+	windowInput,
+	windowProps,
+} from "./common.ts";
 
 /** What hidingHint reads of the config: an account's own IGNORE_SENDERS, or several accounts' anyIgnoreSenders. */
 type HidingHintConfig = Pick<ToolConfig, "ignoreSenders" | "anyIgnoreSenders">;
@@ -68,12 +80,6 @@ type BodyCharsConfig = Pick<ToolConfig, "maxBodyChars">;
  * list's two forms (hidingHint) and MAX_BODY_CHARS.
  */
 type ReadToolsConfig = Pick<ToolConfig, "stateDir"> & HidingHintConfig & BodyCharsConfig;
-
-/** A JSON-schema boolean the tool list publishes: a switch (previewsProp's form). */
-type BooleanProp = (typeof previewsProp)["previews"];
-
-/** The JSON-schema format parameter: one of ListingFormat's values. */
-type FormatProp = { type: "string"; enum: ListingFormat[]; description: string };
 
 /** What a listing hides for one call (hidingRules' options): include_ignored and hide_automated, both always given. */
 type HidingOptions = Required<NonNullable<Parameters<typeof hidingRules>[1]>>;
@@ -148,6 +154,18 @@ type EmailResult = ReturnType<typeof publicMessage>;
 /** get_thread's result: the conversation. */
 type ThreadResult = Awaited<ReturnType<typeof readThread>>;
 
+/** list_folders' arguments (untrusted): none. */
+type ListFoldersArgs = ArgsOf<typeof LIST_FOLDERS_INPUT>;
+
+/** list_emails' arguments (untrusted). */
+type ListEmailsArgs = ArgsOf<typeof LIST_EMAILS_INPUT>;
+
+/** search_emails' arguments (untrusted). */
+type SearchEmailsArgs = ArgsOf<typeof SEARCH_EMAILS_INPUT>;
+
+/** The arguments list_emails and search_emails share that parseFormat and listingOptions read (untrusted). */
+type ListingArgs = Pick<ListEmailsArgs & SearchEmailsArgs, "include_ignored" | "hide_automated" | "format">;
+
 /** An AccountRead's result (types/index.ts) whose `read` resolves to a known type. */
 type CheckedRead<T> = Omit<ReturnType<AccountRead>, "read"> & { read: (config: AccountConfig) => Promise<T> };
 
@@ -156,9 +174,9 @@ type CheckedRead<T> = Omit<ReturnType<AccountRead>, "read"> & { read: (config: A
  * only IMAP_STATE_DIR.
  */
 type AccountReads = {
-	list_folders: (args: ToolArgs) => CheckedRead<FolderEntry[]>;
-	list_emails: (args: ToolArgs, server?: Pick<Config, "stateDir">) => CheckedRead<EmailsResult>;
-	search_emails: (args: ToolArgs) => CheckedRead<SearchResult>;
+	list_folders: (args: ListFoldersArgs) => CheckedRead<FolderEntry[]>;
+	list_emails: (args: ListEmailsArgs, server?: Pick<Config, "stateDir">) => CheckedRead<EmailsResult>;
+	search_emails: (args: SearchEmailsArgs) => CheckedRead<SearchResult>;
 };
 
 /** list_emails' description with IMAP_STATE_DIR set (B23). */
@@ -177,16 +195,11 @@ const NEW_ONLY_HINT =
 	"nothing was marked.";
 
 /** list_emails' new_only and mark_checked, only with IMAP_STATE_DIR (B23). */
-const NEW_ONLY_PROPS: Record<"new_only" | "mark_checked", BooleanProp> = {
-	new_only: {
-		type: "boolean",
-		description: "Only the messages that arrived since this folder was last marked checked (default false)",
-	},
-	mark_checked: {
-		type: "boolean",
-		description:
-			"With new_only: true, after listing, mark the folder checked up to the highest UID listed (default false)",
-	},
+const NEW_ONLY_PROPS = {
+	new_only: switchProp("Only the messages that arrived since this folder was last marked checked (default false)"),
+	mark_checked: switchProp(
+		"With new_only: true, after listing, mark the folder checked up to the highest UID listed (default false)",
+	),
 };
 
 /**
@@ -250,41 +263,92 @@ const includeTextHint = (config: BodyCharsConfig): string =>
 	"the call): read those with get_email.";
 
 /** get_thread's include_text and trim (B26). */
-const THREAD_TEXT_PROPS: Record<"include_text" | "trim", BooleanProp> = {
-	include_text: {
-		type: "boolean",
-		description: "Also return each message's text (default false); the texts are trimmed unless trim: false",
-	},
-	trim: {
-		type: "boolean",
-		description: "With include_text: trim each text (default true); false gives the whole texts",
-	},
+const THREAD_TEXT_PROPS = {
+	include_text: switchProp("Also return each message's text (default false); the texts are trimmed unless trim: false"),
+	trim: switchProp("With include_text: trim each text (default true); false gives the whole texts"),
 };
 
+/** The values format takes. */
+const LISTING_FORMATS = ["json", "compact"] as const satisfies readonly ListingFormat[];
+
 /** list_emails' and search_emails' unanswered, include_ignored, hide_automated and format (B24, B25). */
-const LISTING_PROPS: Record<"unanswered" | "include_ignored" | "hide_automated", BooleanProp> & { format: FormatProp } =
-	{
-		unanswered: {
-			type: "boolean",
-			description:
-				"Only mail nobody has answered: no \\Answered flag, not a draft, not from your own addresses (default false)",
-		},
-		include_ignored: {
-			type: "boolean",
-			description: "Also list mail from the account's IGNORE_SENDERS (default false)",
-		},
-		hide_automated: {
-			type: "boolean",
-			description:
-				"Leave out automated mail (mailing lists, newsletters, auto-replies); default the account's HIDE_AUTOMATED, else false",
-		},
-		format: {
-			type: "string",
-			enum: ["json", "compact"],
-			description:
-				'"json" (default): an object per message; "compact": one tab-separated line per message, fewer tokens',
-		},
-	};
+const LISTING_PROPS = {
+	unanswered: switchProp(
+		"Only mail nobody has answered: no \\Answered flag, not a draft, not from your own addresses (default false)",
+	),
+	include_ignored: switchProp("Also list mail from the account's IGNORE_SENDERS (default false)"),
+	hide_automated: switchProp(
+		"Leave out automated mail (mailing lists, newsletters, auto-replies); default the account's HIDE_AUTOMATED, else false",
+	),
+	format: z
+		.enum(LISTING_FORMATS)
+		.describe('"json" (default): an object per message; "compact": one tab-separated line per message, fewer tokens')
+		.optional(),
+};
+
+/** list_folders' arguments: none. */
+const LIST_FOLDERS_INPUT = z.object({});
+
+/** list_emails' arguments; new_only and mark_checked are listed only with IMAP_STATE_DIR. */
+const LIST_EMAILS_INPUT = z.object({
+	folder: folderProp().optional(),
+	limit: limitProp,
+	unseen_only: switchProp("Only unread emails"),
+	since_date: textProp("Only emails on or after this date (YYYY-MM-DD)"),
+	before_date: textProp("Only emails before this date (YYYY-MM-DD)"),
+	...previewsProp,
+	...NEW_ONLY_PROPS,
+	...LISTING_PROPS,
+});
+
+/** get_email's arguments (windowInput adds max_chars' description). */
+const GET_EMAIL_INPUT = z.object({
+	uid: uidProp(),
+	folder: folderProp().optional(),
+	include_html: switchProp("Also return the HTML body (default false)"),
+	trim: switchProp("Cut the quoted history, header blocks, signature and mobile footer from the text (default false)"),
+	...windowProps,
+});
+
+/**
+ * A search_emails text criterion's schema, as searchText takes it: at most MAX_SEARCH_TEXT characters.
+ *
+ * @param description The parameter's description.
+ * @return A new schema each call.
+ */
+const criterionProp = (description: string): z.ZodOptional<z.ZodString> =>
+	z.string().max(MAX_SEARCH_TEXT).describe(description).optional();
+
+/** search_emails' arguments. */
+const SEARCH_EMAILS_INPUT = z.object({
+	folder: folderProp("Folder to search (default: INBOX; ignored with all_folders)").optional(),
+	subject: criterionProp("Text in the subject"),
+	from: criterionProp("Text in the sender"),
+	to: criterionProp("Text in the recipients"),
+	body: criterionProp("Text in the body"),
+	text: criterionProp("Text anywhere in the headers or body"),
+	since_date: textProp("On or after this date (YYYY-MM-DD)"),
+	before_date: textProp("Before this date (YYYY-MM-DD)"),
+	unseen_only: switchProp("Only unread emails"),
+	flagged: switchProp("true = only flagged (starred) emails, false = only unflagged"),
+	has_attachment: switchProp(
+		"true = only emails with an attachment (embedded images don't count), false = only without",
+	),
+	all_folders: switchProp(
+		`Search every selectable folder except Trash and Junk, at most ${MAX_SEARCH_FOLDERS} (default false)`,
+	),
+	limit: limitProp,
+	...previewsProp,
+	...LISTING_PROPS,
+});
+
+/** get_thread's arguments. */
+const GET_THREAD_INPUT = z.object({
+	uid: uidProp(),
+	folder: folderProp().optional(),
+	...previewsProp,
+	...THREAD_TEXT_PROPS,
+});
 
 /**
  * format: "json" (the default) or "compact" (B24).
@@ -292,7 +356,7 @@ const LISTING_PROPS: Record<"unanswered" | "include_ignored" | "hide_automated",
  * @param args The call's arguments (untrusted); `format` is read.
  * @return The format; "json" when it is absent or null. Throws InputError for any other value.
  */
-function parseFormat(args: ToolArgs): ListingFormat {
+function parseFormat(args: ListingArgs): ListingFormat {
 	const format = optionalString(args, "format");
 	if (format === undefined) return "json";
 	if (format !== "json" && format !== "compact") throw new InputError('format must be "json" or "compact"');
@@ -307,7 +371,7 @@ function parseFormat(args: ToolArgs): ListingFormat {
  *   HIDE_AUTOMATED decides) and `format`. Throws InputError, in that order, for a switch that isn't true or false or a
  *   format parseFormat refuses.
  */
-function listingOptions(args: ToolArgs): ListingOptions {
+function listingOptions(args: ListingArgs): ListingOptions {
 	return {
 		includeIgnored: optionalBool(args, "include_ignored") === true,
 		hideAutomated: optionalBool(args, "hide_automated"),
@@ -338,13 +402,13 @@ const accountQuery =
  *   `maxBodyChars` is stated as max_chars' default (get_email) and as include_text's budget (get_thread).
  * @return A new list each call, of the five definitions. Throws TypeError when `config` is null or undefined.
  */
-export function readTools(config: ReadToolsConfig): ToolDefinition[] {
+export function readTools(config: ReadToolsConfig): ToolSpec[] {
 	return [
 		{
 			name: "list_folders",
 			description:
 				"List the folders in the mailbox, with their special use (Drafts, Sent, Trash, Junk...) where known.",
-			inputSchema: { type: "object", properties: {} },
+			input: LIST_FOLDERS_INPUT,
 			annotations: { readOnlyHint: true },
 		},
 		{
@@ -357,19 +421,7 @@ export function readTools(config: ReadToolsConfig): ToolDefinition[] {
 				UNANSWERED_HINT +
 				hidingHint(config) +
 				UNTRUSTED,
-			inputSchema: {
-				type: "object",
-				properties: {
-					folder: folderProp(),
-					limit: limitProp,
-					unseen_only: { type: "boolean", description: "Only unread emails" },
-					since_date: { type: "string", description: "Only emails on or after this date (YYYY-MM-DD)" },
-					before_date: { type: "string", description: "Only emails before this date (YYYY-MM-DD)" },
-					...previewsProp,
-					...(config.stateDir ? NEW_ONLY_PROPS : {}),
-					...LISTING_PROPS,
-				},
-			},
+			input: config.stateDir ? LIST_EMAILS_INPUT : LIST_EMAILS_INPUT.omit({ new_only: true, mark_checked: true }),
 			annotations: { readOnlyHint: true },
 		},
 		{
@@ -387,21 +439,7 @@ export function readTools(config: ReadToolsConfig): ToolDefinition[] {
 				GET_EMAIL_TRIM_HINT +
 				"Does not mark it as read." +
 				UNTRUSTED,
-			inputSchema: {
-				type: "object",
-				properties: {
-					uid: uidProp(),
-					folder: folderProp(),
-					include_html: { type: "boolean", description: "Also return the HTML body (default false)" },
-					trim: {
-						type: "boolean",
-						description:
-							"Cut the quoted history, header blocks, signature and mobile footer from the text (default false)",
-					},
-					...windowProps(config),
-				},
-				required: ["uid"],
-			},
+			input: windowInput(GET_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: true },
 		},
 		{
@@ -437,32 +475,7 @@ export function readTools(config: ReadToolsConfig): ToolDefinition[] {
 				UNANSWERED_HINT +
 				hidingHint(config) +
 				UNTRUSTED,
-			inputSchema: {
-				type: "object",
-				properties: {
-					folder: folderProp("Folder to search (default: INBOX; ignored with all_folders)"),
-					subject: { type: "string", maxLength: MAX_SEARCH_TEXT, description: "Text in the subject" },
-					from: { type: "string", maxLength: MAX_SEARCH_TEXT, description: "Text in the sender" },
-					to: { type: "string", maxLength: MAX_SEARCH_TEXT, description: "Text in the recipients" },
-					body: { type: "string", maxLength: MAX_SEARCH_TEXT, description: "Text in the body" },
-					text: { type: "string", maxLength: MAX_SEARCH_TEXT, description: "Text anywhere in the headers or body" },
-					since_date: { type: "string", description: "On or after this date (YYYY-MM-DD)" },
-					before_date: { type: "string", description: "Before this date (YYYY-MM-DD)" },
-					unseen_only: { type: "boolean", description: "Only unread emails" },
-					flagged: { type: "boolean", description: "true = only flagged (starred) emails, false = only unflagged" },
-					has_attachment: {
-						type: "boolean",
-						description: "true = only emails with an attachment (embedded images don't count), false = only without",
-					},
-					all_folders: {
-						type: "boolean",
-						description: `Search every selectable folder except Trash and Junk, at most ${MAX_SEARCH_FOLDERS} (default false)`,
-					},
-					limit: limitProp,
-					...previewsProp,
-					...LISTING_PROPS,
-				},
-			},
+			input: SEARCH_EMAILS_INPUT,
 			annotations: { readOnlyHint: true },
 		},
 		{
@@ -493,16 +506,7 @@ export function readTools(config: ReadToolsConfig): ToolDefinition[] {
 				LISTED +
 				includeTextHint(config) +
 				UNTRUSTED,
-			inputSchema: {
-				type: "object",
-				properties: {
-					uid: uidProp(),
-					folder: folderProp(),
-					...previewsProp,
-					...THREAD_TEXT_PROPS,
-				},
-				required: ["uid"],
-			},
+			input: GET_THREAD_INPUT,
 			annotations: { readOnlyHint: true },
 		},
 	];
@@ -643,9 +647,9 @@ export const accountReads: AccountReads = {
 	 *   hide_automated, format or unanswered; and mark_checked: true with a filter (the message names unseen_only, since_date,
 	 *   before_date and unanswered, those given, in that order). A since_date after before_date is not refused.
 	 */
-	list_emails(args: ToolArgs, server?: Pick<Config, "stateDir">): CheckedRead<EmailsResult> {
+	list_emails(args: ListEmailsArgs, server?: Pick<Config, "stateDir">): CheckedRead<EmailsResult> {
 		// new_only and mark_checked exist only with IMAP_STATE_DIR (B23); passed without it, they are refused.
-		for (const key of ["new_only", "mark_checked"]) {
+		for (const key of ["new_only", "mark_checked"] as const) {
 			if (!server?.stateDir && optionalString(args, key) !== undefined) throw new InputError(newOnlyDisabled(key));
 		}
 		const newOnly = optionalBool(args, "new_only") === true;
@@ -712,7 +716,7 @@ export const accountReads: AccountReads = {
 	 *   attachmentScanBudget's Error for a bad attachmentScanLimit (set only by tests). Throws InputError, before any connection, for the first bad
 	 *   argument in the order above. A since_date after before_date is not refused.
 	 */
-	search_emails(args: ToolArgs): CheckedRead<SearchResult> {
+	search_emails(args: SearchEmailsArgs): CheckedRead<SearchResult> {
 		const allFolders = optionalBool(args, "all_folders") === true;
 		// With all_folders the folder argument is ignored, as the schema says.
 		const folder = allFolders ? undefined : parseFolder(args.folder, "INBOX");
@@ -773,7 +777,7 @@ export const readHandlers = {
 	 * @param args Not read.
 	 * @return A promise of the folders. It rejects as accountReads.list_folders' `read` does.
 	 */
-	async list_folders(config: AccountConfig, args: ToolArgs): Promise<FolderEntry[]> {
+	async list_folders(config: AccountConfig, args: ListFoldersArgs): Promise<FolderEntry[]> {
 		return accountReads.list_folders(args).read(config);
 	},
 
@@ -785,7 +789,7 @@ export const readHandlers = {
 	 * @return A promise of the listing. It rejects with what accountReads.list_emails throws, before connecting, and as
 	 *   its `read` rejects.
 	 */
-	async list_emails(config: AccountConfig, args: ToolArgs): Promise<EmailsResult> {
+	async list_emails(config: AccountConfig, args: ListEmailsArgs): Promise<EmailsResult> {
 		return accountReads.list_emails(args, config).read(config);
 	},
 
@@ -801,7 +805,7 @@ export const readHandlers = {
 	 *   readMessage reject (a message over MAX_READ_BYTES is an InputError); and with InputError when the folder has no
 	 *   such message.
 	 */
-	async get_email(config: AccountConfig, args: ToolArgs): Promise<EmailResult> {
+	async get_email(config: AccountConfig, args: ArgsOf<typeof GET_EMAIL_INPUT>): Promise<EmailResult> {
 		const uid = parseUid(args.uid);
 		const folder = parseFolder(args.folder, "INBOX");
 		const { maxChars, offset, htmlOffset } = parseWindow(config, args);
@@ -828,7 +832,7 @@ export const readHandlers = {
 	 * @return A promise of the listing. It rejects with what accountReads.search_emails and its `read` throw, before
 	 *   connecting, and as that `read` rejects.
 	 */
-	async search_emails(config: AccountConfig, args: ToolArgs): Promise<SearchResult> {
+	async search_emails(config: AccountConfig, args: SearchEmailsArgs): Promise<SearchResult> {
 		return accountReads.search_emails(args).read(config);
 	},
 
@@ -842,7 +846,7 @@ export const readHandlers = {
 	 *   folder, previews, include_text and trim, in that order, or for trim (true or false) without include_text: true;
 	 *   then as withImap and readThread reject.
 	 */
-	async get_thread(config: AccountConfig, args: ToolArgs): Promise<ThreadResult> {
+	async get_thread(config: AccountConfig, args: ArgsOf<typeof GET_THREAD_INPUT>): Promise<ThreadResult> {
 		const uid = parseUid(args.uid);
 		const folder = parseFolder(args.folder, "INBOX");
 		const previews = optionalBool(args, "previews") !== false;
