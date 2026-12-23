@@ -11,6 +11,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
+import { formatAddresses } from "../src/lib/format.ts";
 import { call, connectMcp, envFor, sendEnv } from "./support/mcp.js";
 import {
 	appendRaw,
@@ -770,6 +771,23 @@ describe("2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)", () => {
 		assert.ok(
 			!addressparser(`${res.to}, ${res.cc ?? ""}`, { flatten: true }).some((a) => /attacker/.test(a.address ?? "")),
 			`${res.to} | ${res.cc}`,
+		);
+	});
+
+	it("an address group's name is shown without <>, and is never read back as an address (CS3)", () => {
+		const group = (name) => ({ name, address: "" }); // as imapflow gives a group in an envelope
+		assert.equal(formatAddresses([group("undisclosed-recipients")]), "undisclosed-recipients");
+		assert.equal(formatAddresses([group("Team, A"), { address: "a@example.com" }]), '"Team, A", a@example.com');
+		const tricky = formatAddresses([
+			group("evil@attacker.example"),
+			group("Boss evil@attacker.example"),
+			group("Team"),
+		]);
+		assert.equal(tricky, '"evil@attacker.example":;, "Boss evil@attacker.example":;, Team');
+		assert.deepEqual(
+			addressparser(tricky, { flatten: true }).filter((a) => a.address),
+			[],
+			"given back as to, no recipient",
 		);
 	});
 
