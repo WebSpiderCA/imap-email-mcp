@@ -95,3 +95,15 @@ rows are the review stage's own.
 | Code that sets `*_TLS_REJECT_UNAUTHORIZED` itself (`env.IMAP_TLS_REJECT_UNAUTHORIZED ??= "false"`, a defaults object) turned checking off unseen | Fixed |
 | Only `.ts` files were read, so a `.js` or `.mts` file under `src/` was missed | Fixed |
 | False alarm: `typeof ImapFlow`, `ReturnType<typeof nodemailer.createTransport>`, `import("imapflow").ImapFlow`, `export type` | Fixed |
+
+### Fix check 1: confirmed
+
+omp on 4fbfad9: 4 minutes, 815K tokens (762K of them cached), $0.012. No defect. It could run only Node 22; CI passed on
+Node 22, 24 and 26.
+
+#### Leftover nits (fix check 1)
+
+- `test/tls.test.js`, `typed` in `tlsProblems`: a `*_TLS_REJECT_UNAUTHORIZED: "boolean"` entry is accepted in any file, not
+  only `accounts.ts`. It can't turn checking off.
+- `test/config.test.js`, "with SMTP_SECURE=true an untrusted certificate is refused": doesn't check that `smtp.errors` holds
+  the server's TLS error.
