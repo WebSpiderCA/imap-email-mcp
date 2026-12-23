@@ -3,7 +3,7 @@
 // capturing SMTP servers: each call reaches only its account's servers, with only its account's password.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
 	chmodSync,
@@ -438,6 +438,20 @@ describe("several accounts: the accounts file (B21)", () => {
 		assert.equal(duplicateKey('{"a": {"x": 1, "y": [1, "x"], "x": 2}}'), "x");
 		assert.equal(duplicateKey('{"\\u0061": 1, "a": 2}'), "a", "keys compared as decoded");
 		assert.equal(duplicateKey('[{"k": 1}, {"k": 1, "k": 2}]'), "k");
+	});
+
+	it("duplicateKey ends with the text when a string has no closing quote", () => {
+		// In a process of its own, so a scan that never ends fails the test instead of hanging the run.
+		const url = new URL("../src/lib/accounts.ts", import.meta.url).href;
+		const texts = ['{"a', '"', '{"a": "b\\', '{"a": 1, "a": 2, "b'];
+		const script = `import { duplicateKey } from ${JSON.stringify(url)};
+			console.log(JSON.stringify(${JSON.stringify(texts)}.map((t) => duplicateKey(t))));`;
+		const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+			encoding: "utf8",
+			timeout: 20000,
+		});
+		assert.equal(run.error, undefined);
+		assert.deepEqual(JSON.parse(run.stdout), [null, null, null, "a"]);
 	});
 });
 

@@ -364,9 +364,10 @@ const isPlainObject = (v: unknown): v is JsonObject => kindOf(v) === "object";
  * compared as decoded (`"\u0061"` is `"a"`), in objects at any depth; strings and arrays hold none.
  *
  * @param text A JSON text JSON.parse has accepted (readAccountsFile's, and checkState.ts's state file). Other text is
- *   not supported: an unterminated string never ends the scan, and a key that isn't a valid JSON string throws
- *   JSON.parse's SyntaxError.
- * @return The first key seen a second time in the same object; null when no object repeats a key.
+ *   not supported: the scan ends with the text, but a key that isn't a valid JSON string throws JSON.parse's
+ *   SyntaxError.
+ * @return The first key seen a second time in the same object; null when no object repeats a key before the text (or a
+ *   string without its closing quote) ends.
  */
 export function duplicateKey(text: string): string | null {
 	const stack: (Set<string> | null)[] = [];
@@ -375,7 +376,8 @@ export function duplicateKey(text: string): string | null {
 		const c = text[i];
 		if (c === '"') {
 			let j = i + 1;
-			while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+			while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+			if (j >= text.length) return null;
 			const top = stack[stack.length - 1];
 			if (expectKey && top) {
 				// One JSON string, from its opening quote to its closing one, so JSON.parse gives a string.
