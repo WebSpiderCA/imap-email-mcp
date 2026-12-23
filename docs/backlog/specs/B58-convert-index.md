@@ -50,8 +50,55 @@ plan's B58 Status cell.
 
 ## Step 0
 
-(Filled in by the build stage: the types added to `src/types/index.ts` and who uses them, each library type that
-needed narrowing and how, any `no-explicit-any` warning left and why, any bug found and left as it is.)
+Checked against `b57-convert-server` at 27adefc on 2026-12-23 (Windows, Node 22.22.3, TypeScript 6.0.3). The spec matches
+the code: five local imports, all converted; no exports (importing the file starts the server), so there are no exported
+names to compare.
+
+**The running code is the same.** With types and comments removed, `src/index.ts` and the base's `src/index.js` give
+identical text, and so do the two built `dist/index.js` files.
+
+**Types.** None added to `src/types/index.ts`; `AccountConfig` and `ToolName` are used from it. One private type,
+`AccountSwitch`, a switch's value, name and tools: a misspelt tool there is now a type error. `switchState` takes only the
+three switches it reads. `toolSelection`'s result is inferred (B43). One `as`: `(err as Error).message` in the password step.
+resolvePasswords rejects only with an Error, and the cast reads `message` as before for anything else. One `satisfies`.
+No `any`, no `!`, no directive.
+
+**No `.js` is left in `src/`** (`git ls-files 'src/**/*.js' 'src/*.js'` is empty):
+- `allowJs` and `checkJs` are out of `tsconfig.json`; the type check, lint and build pass.
+- `eslint.config.js` had no exception for `src/*.js`. Its `**/*.js` stays for the tests, `scripts/` and itself; its comment
+  says so.
+- `npm run dev` runs `src/index.ts`. The published entry is still `dist/index.js`: its first line is the shebang, and
+  `npm pack --dry-run` lists the same 132 files with the same modes as the base.
+- `test/support/mcp.js` starts `src/index.ts` (the one code line changed in `test/`). Comments in `src/` and `test/` name
+  `index.ts`. Nine test titles still say `index.js`, so the tests keep their names.
+- `src/types/index.ts`'s header no longer speaks of modules still to be converted.
+- README line 7 told a user to point the client at `src/index.js`, which no longer exists: it now says `dist/index.js`, as
+  Quick Start does. The rest of README is unchanged.
+
+**No behaviour change** (`.run/tmp/b58/compare.mjs`). The base's entry, `src/index.ts` and `dist/index.js` were started as
+child processes with the same explicit environment, nothing of the machine's own settings in it. Exit code, stdout, stderr
+and the files made were compared: **862 cases, 2,586 starts, no difference.** No start opened a connection (but for the
+waiting call below) and none printed the password.
+- Settings, 87: none, each required one missing or blank, odd or wrong values for 30 settings, several wrong at once, two ways of
+  naming accounts.
+- Folders, 25: ATTACHMENT_DIR missing, relative, a file, or with a file in a subfolder's place; folders that can't be made;
+  two accounts. A startup that fails on its settings or a password makes no folder.
+- Credentials, 9: one that isn't in the store, for IMAP, SMTP, one account, two, and an accounts file.
+- Switches, 565: every combination of the three, for one account (single and numbered) with 15 forms of IMAP_TOOLS and for
+  two accounts with five; then three, 20 and 21 accounts, and two accounts files that are refused.
+- Stdin, 26: closed at once, not there, closed when running, after tools/list, after refused calls and after broken input;
+  and closed while a call waits on a silent mail server, which still exits 0 at once.
+- Thrown, 150: 25 values (Errors, null, undefined, text, objects, a Symbol) thrown by loadConfig, the password step (first
+  and second account), connecting (thrown and rejected) and what follows it.
+
+**Broken copies:** 28 of 28 are caught (`mutants.mjs`), among them the folders made before the passwords, the exit on close
+left out and each tool left out of a switch's list. Five type mistakes put into a copy are all refused by tsc.
+
+**Found, left as it is:** no bug. For B61: AGENTS.md prefers `process.exitCode` to `process.exit()`; this file calls
+`process.exit(1)` for a failed startup and `process.exit(0)` when the client closes the pipe (D37: unchanged here).
+
+**For the README and CHANGELOG work after B58:** README lines 814 (still speaks of JavaScript not yet converted), 818, 820
+and 822 name `.js` files in `src/`; CHANGELOG's Unreleased says no module is converted yet.
 
 ## Review
 
