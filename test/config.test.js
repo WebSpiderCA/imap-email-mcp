@@ -333,6 +333,67 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		});
 	});
 
+	it("SMTP: a STARTTLS answered with something other than TLS says neither the password nor the message was sent", async () => {
+		const imap = await startImap("plain");
+		const commands = [];
+		const server = createNetServer((socket) => {
+			let isUpgrading = false;
+			socket.on("error", () => {});
+			socket.write("220 test ESMTP\r\n");
+			socket.on("data", (chunk) => {
+				if (isUpgrading) return socket.write("500 what was that?\r\n");
+				const command = String(chunk).trim();
+				commands.push(command);
+				isUpgrading = command === "STARTTLS";
+				socket.write(isUpgrading ? "220 go ahead\r\n" : "250-test\r\n250-AUTH PLAIN\r\n250 STARTTLS\r\n");
+			});
+		});
+		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const mcp = await connectMcp(smtpEnv(imap.address().port, server.address().port));
+		try {
+			const res = await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" });
+			assert.match(
+				res.error,
+				/^Error: STARTTLS with the SMTP server failed \(.*wrong version number.*\S\), so neither the password nor the message was sent\. Use SMTP_SECURE=true \(port 465\), or set SMTP_REQUIRE_TLS=false only for a trusted local server\.$/,
+			);
+			assert.deepEqual([commands.length, /^EHLO /.test(commands[0]), commands[1]], [2, true, "STARTTLS"]);
+		} finally {
+			await mcp.close();
+			await new Promise((resolve) => server.close(resolve));
+			await new Promise((resolve) => imap.close(resolve));
+		}
+	});
+
+	it("SMTP: a TLS failure after the upgrade, once the password was sent, never says it was not", async () => {
+		const imap = await startImap("plain");
+		const smtp = await startSmtp({ starttls: true });
+		smtp.server.on("error", () => {}); // the client's TLS alert, which would otherwise end the test process
+		// Between the two: once the server has seen AUTH, its answer is replaced with text that is not TLS.
+		const proxy = createNetServer((client) => {
+			const upstream = connectNet(smtp.port, "127.0.0.1");
+			for (const socket of [client, upstream]) socket.on("error", () => {});
+			client.pipe(upstream);
+			upstream.on("data", (chunk) => client.write(smtp.auths.length ? "250 not TLS any more\r\n" : chunk));
+			client.on("close", () => upstream.destroy());
+		});
+		await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+		const mcp = await connectMcp(
+			smtpEnv(imap.address().port, proxy.address().port, { SMTP_TLS_REJECT_UNAUTHORIZED: "false" }),
+		);
+		try {
+			const res = await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" });
+			assert.equal(smtp.auths.length, 1, "the password was sent");
+			assert.match(res.error, /SSL routines/, "a TLS failure, as before the upgrade");
+			assert.doesNotMatch(res.error, /STARTTLS|password/);
+			assert.equal(smtp.received.length, 0);
+		} finally {
+			await mcp.close();
+			await new Promise((resolve) => proxy.close(resolve));
+			await new Promise((resolve) => smtp.server.close(resolve));
+			await new Promise((resolve) => imap.close(resolve));
+		}
+	});
+
 	it("SMTP: with SMTP_SECURE=true an untrusted certificate is refused before AUTH, and nothing is sent", async () => {
 		await sendWith({ secure: true }, { SMTP_SECURE: "true" }, (res, smtp) => {
 			// smtp-server's built-in certificate is self-signed and has expired: either may be named, with advice after it
