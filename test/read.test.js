@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { loadConfig } from "../src/lib/config.ts";
 import { createServer } from "../src/lib/server.ts";
 import { call, connectMcp, envFor } from "./support/mcp.js";
-import { hoodiecrow, inspect, LAYOUTS, mime, recordCommands, refuse, startImap } from "./support/mocks.js";
+import { appendRaw, hoodiecrow, inspect, LAYOUTS, mime, recordCommands, refuse, startImap } from "./support/mocks.js";
 
 const LONG_WORDS = "lorem ".repeat(2000);
 
@@ -1479,6 +1479,96 @@ describe("bounded reads: get_email and a reply's quote never fetch a huge source
 		const drafts = await inspect(server.address().port, LAYOUTS.gmail.drafts);
 		const quoted = drafts.find((m) => m.parsed.subject === "Re: no size").parsed.text;
 		assert.equal(quoted.trim(), "No size\n\nSam wrote:\n> Hello quote\n> [quoted text truncated]");
+	});
+});
+
+describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
+	const L = LAYOUTS.gmail;
+	let imap;
+	let port;
+	let mcp;
+	before(async () => {
+		imap = await startImap("gmail");
+		port = imap.address().port;
+		mcp = await connectMcp(envFor(port));
+	});
+	after(async () => {
+		await mcp.close();
+		await new Promise((resolve) => imap.close(resolve));
+	});
+	/** Store a message with these address headers in `folder`; its UID. */
+	const store = async (folder, subject, headers) => {
+		const flags = folder === L.drafts ? ["\\Draft", "\\Seen"] : ["\\Seen"];
+		const raw = `From: Sam <sam@example.com>\r\n${headers.join("\r\n")}\r\nSubject: ${subject}\r\nMessage-ID: <${subject}@example.com>\r\n\r\nbody\r\n`;
+		await appendRaw(port, folder, raw, flags);
+		return (await inspect(port, folder)).find((m) => m.parsed.subject === subject).uid;
+	};
+	/** The message as get_email reads it from INBOX and as get_draft reads it from Drafts. */
+	const readBoth = async (subject, headers) => [
+		await call(mcp, "get_email", { uid: await store("INBOX", subject, headers) }),
+		await call(mcp, "get_draft", { uid: await store(L.drafts, subject, headers) }),
+	];
+
+	it("two of each: every address is shown, in the message's order, a duplicate kept", async () => {
+		const both = await readBoth("two-of-each", [
+			"To: one@example.com",
+			"Cc: c1@example.com",
+			"Bcc: b1@example.com",
+			'To: "Two, T" <two@example.com>, one@example.com',
+			"Cc: Cee <c2@example.com>",
+			"Bcc: b2@example.com",
+		]);
+		for (const m of both) {
+			assert.equal(m.to, 'one@example.com, "Two, T" <two@example.com>, one@example.com', JSON.stringify(m));
+			assert.equal(m.cc, 'c1@example.com, "Cee" <c2@example.com>');
+			assert.equal(m.bcc, "b1@example.com, b2@example.com");
+		}
+	});
+
+	it("one of the two an empty group or empty: the other's addresses are shown", async () => {
+		const both = await readBoth("one-empty", [
+			"To: undisclosed-recipients:;",
+			"To: shown@example.com",
+			"Cc:",
+			"Cc: seen@example.com",
+		]);
+		for (const m of both) {
+			assert.equal(m.to, '"undisclosed-recipients": ;, shown@example.com', JSON.stringify(m));
+			assert.equal(m.cc, "seen@example.com", "no separator for the empty header");
+		}
+	});
+
+	it("one header each, or two empty ones: the result is as it was, to the byte", async () => {
+		const headers = ["To: One <one@example.com>, two@example.com", "Cc: Team: a@example.com;", "Bcc:"];
+		/** The tool's whole text for the message is this one; its flags are taken from it (the mock may add \Recent). */
+		const assertWhole = async (tool, uid, folder) => {
+			const { text } = (await mcp.callTool({ name: tool, arguments: { uid } })).content[0];
+			const expected = JSON.stringify(
+				{
+					uid,
+					folder,
+					message_id: "<one-each@example.com>",
+					from: '"Sam" <sam@example.com>',
+					to: '"One" <one@example.com>, two@example.com',
+					cc: '"Team": a@example.com;',
+					bcc: "",
+					subject: "one-each",
+					flags: JSON.parse(text).flags,
+					text: "body\n",
+					attachments: [],
+				},
+				null,
+				2,
+			);
+			assert.equal(text, expected);
+		};
+		await assertWhole("get_email", await store("INBOX", "one-each", headers), "INBOX");
+		await assertWhole("get_draft", await store(L.drafts, "one-each", headers), L.drafts);
+
+		for (const m of await readBoth("two-empty", ["To:", "To:"])) {
+			assert.equal(m.subject, "two-empty", JSON.stringify(m));
+			assert.ok(!("to" in m), "no address in either: no to");
+		}
 	});
 });
 

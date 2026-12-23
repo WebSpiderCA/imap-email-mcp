@@ -28,6 +28,12 @@ cut with.
   server. No module is converted yet, and the server's behaviour is unchanged.
 - Development only: the code is formatted by Prettier and linted by ESLint, both checked in CI; no change to the server's behaviour.
 
+### Fixed
+
+- **`get_email` and `get_draft` show every recipient when a message repeats its To, Cc or Bcc header.** Such a field was
+  left out of the result, so a sender could hide recipients from the reader by writing the header twice. The addresses
+  of every such header are now shown, in the message's order. In 2.3.0 too.
+
 ### Security
 
 - **This repository's `npm audit` findings of 2026-12-22 are cleared.** `hono` (through the MCP SDK) goes to 4.13.28.
