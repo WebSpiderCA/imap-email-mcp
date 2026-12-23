@@ -405,6 +405,9 @@ function acrossAccounts(account: AccountConfig): AccountConfig {
 	return { ...account, imap: { ...account.imap, socketTimeout: connectionTimeout } };
 }
 
+/** The error of an account whose read threw a value with no text. */
+const NO_ERROR_TEXT = "the read failed, and the error has no text";
+
 /**
  * The error of an account that failed in a read across accounts; for one that timed out (acrossAccounts), naming the
  * bound.
@@ -412,13 +415,18 @@ function acrossAccounts(account: AccountConfig): AccountConfig {
  * @param account The account's own config, its socket timeout not shortened.
  * @param err What its read threw: anything.
  * @return The timeout's text when `err` is a socket timeout (its code ETIMEOUT, or its message starting "Socket
- *   timeout") that acrossAccounts shortened; else its `message` as it is, or `err` as text when that is missing or
- *   empty. Throws TypeError when `err` or its `message` can't be made text (such as an object without a prototype).
+ *   timeout") that acrossAccounts shortened; else its `message`, or `err` when that is missing or empty, as text;
+ *   NO_ERROR_TEXT when that can't be made text (such as an object without a prototype).
  */
-function acrossError(account: AccountConfig, err: unknown): unknown {
+function acrossError(account: AccountConfig, err: unknown): string {
 	const failure = err as ErrorFields;
-	const message = failure?.message || String(err);
-	if (failure?.code !== "ETIMEOUT" && !/^Socket timeout/i.test(`${message}`)) return message;
+	let message: string;
+	try {
+		message = `${failure?.message || String(err)}`;
+	} catch {
+		return NO_ERROR_TEXT;
+	}
+	if (failure?.code !== "ETIMEOUT" && !/^Socket timeout/i.test(message)) return message;
 	const { connectionTimeout, socketTimeout } = account.imap;
 	if (!(connectionTimeout < socketTimeout)) return message;
 	return (
@@ -446,8 +454,7 @@ function acrossError(account: AccountConfig, err: unknown): unknown {
  * @param args The call's arguments without `account` (untrusted).
  * @param options `all`, `several`, `cap` and `server`, as AcrossOptions says.
  * @return A promise of the entries, the failed accounts' names and whether the cap stopped it. Rejects, nothing read,
- *   with what the tool's own check of the arguments throws (InputError for a bad one). Rejects too, the other accounts'
- *   results lost, when a read throws a value acrossError can't make text of; nothing here throws one.
+ *   with what the tool's own check of the arguments throws (InputError for a bad one).
  */
 async function readAccounts(
 	tool: MultiAccountTool,
