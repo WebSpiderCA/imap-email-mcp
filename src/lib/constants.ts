@@ -6,7 +6,7 @@
  */
 
 /**
- * The server's version, as the MCP handshake (server.js), the IMAP ID (imapClient.ts) and the startup line (index.js)
+ * The server's version, as the MCP handshake (server.ts), the IMAP ID (imapClient.ts) and the startup line (index.js)
  * report it. It is package.json's version, written here so no module reads package.json at runtime; the test "VERSION
  * matches package.json" fails when the two differ.
  */

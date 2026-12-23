@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
-import { toolDefinitions } from "../src/lib/server.js";
+import { toolDefinitions } from "../src/lib/server.ts";
 import { INDEX_PATH, indexEnv } from "./support/mcp.js";
 
 describe("the entry point over stdio (B28)", () => {

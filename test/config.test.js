@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
 import { sentCopySkipped, SERVER_ID_NAME_CHARS } from "../src/lib/send.ts";
-import { toolDefinitions } from "../src/lib/server.js";
+import { toolDefinitions } from "../src/lib/server.ts";
 import { call, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS, showArg } from "./support/mcp.js";
 import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.js";
 
@@ -390,7 +390,7 @@ describe("configuration", () => {
 	});
 	it("the tool schemas and descriptions state the bounds and results the code has", async () => {
 		const { loadConfig: load } = await import("../src/lib/config.ts");
-		const { toolDefinitions } = await import("../src/lib/server.js");
+		const { toolDefinitions } = await import("../src/lib/server.ts");
 		const tools = toolDefinitions(load({ ...base, ALLOW_PERMANENT_DELETE: "true", ALLOW_SEND: "true" }));
 		const tool = (name) => tools.find((t) => t.name === name);
 		for (const name of ["get_email", "get_draft"]) {
@@ -520,7 +520,7 @@ describe("configuration", () => {
 
 	it("create_draft and send_email take reply_all and quote_original as booleans", async () => {
 		const { loadConfig: load } = await import("../src/lib/config.ts");
-		const { toolDefinitions } = await import("../src/lib/server.js");
+		const { toolDefinitions } = await import("../src/lib/server.ts");
 		const tools = toolDefinitions(load({ ...base, ALLOW_SEND: "true" }));
 		for (const name of ["create_draft", "send_email"]) {
 			const props = tools.find((t) => t.name === name).inputSchema.properties;
@@ -576,7 +576,7 @@ describe("configuration", () => {
 
 	it("create_draft, update_draft and send_email take signature as a boolean", async () => {
 		const { loadConfig: load } = await import("../src/lib/config.ts");
-		const { toolDefinitions } = await import("../src/lib/server.js");
+		const { toolDefinitions } = await import("../src/lib/server.ts");
 		const tools = toolDefinitions(load({ ...base, ALLOW_SEND: "true" }));
 		for (const name of ["create_draft", "update_draft", "send_email"]) {
 			const prop = tools.find((t) => t.name === name).inputSchema.properties.signature;

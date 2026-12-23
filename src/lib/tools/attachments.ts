@@ -66,7 +66,7 @@ type SaveCall = Parameters<typeof saveAttachment>[5];
 type SaveResult = Awaited<ReturnType<typeof saveAttachment>>;
 
 /**
- * The attachments group's tool definitions, in this order: list_attachments, download_attachment. server.js lists them
+ * The attachments group's tool definitions, in this order: list_attachments, download_attachment. server.ts lists them
  * only when ATTACHMENT_DIR is set (with several accounts, when any account has it). download_attachment's description
  * states the limits this config gives.
  *
@@ -129,7 +129,7 @@ export function attachmentTools(config: AttachmentToolsConfig): ToolDefinition[]
 }
 
 /**
- * The attachments group's handlers, by tool name (server.js calls each with the chosen account's config and the call's
+ * The attachments group's handlers, by tool name (server.ts calls each with the chosen account's config and the call's
  * arguments). Neither works without ATTACHMENT_DIR, and no path or file name can be chosen by the caller: files are
  * listed only from ATTACHMENT_DIR's outbox/ and received/, and saved only in received/, under a name made safe from the
  * attachment's filename (saveAttachment). Email content is untrusted: a filename is data, never a path.

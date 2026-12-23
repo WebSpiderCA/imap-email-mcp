@@ -699,7 +699,7 @@ describe("the compact format (B24)", () => {
 		const big = await startImap("gmail");
 		const client = await connectMcp(envFor(big.address().port));
 		try {
-			// As the server prints a result (src/lib/server.js's ok).
+			// As the server prints a result (src/lib/server.ts's ok).
 			const size = async (args) =>
 				Buffer.byteLength(JSON.stringify(await call(client, "list_emails", { limit: 20, ...args }), null, 2));
 			const json = await size({});

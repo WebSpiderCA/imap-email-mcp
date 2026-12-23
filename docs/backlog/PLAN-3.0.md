@@ -62,7 +62,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B39** | `accounts` (492): PR #51 | **B54** | `tools/read` (544): PR #66 |
 | **B40** | `credentials` (291): PR #52 | **B55** | `tools/drafts` (291): PR #68 |
 | **B41** | `attachments` (871): PR #53 | **B56** | `tools/send` (296): PR #69 |
-| **B42** | `checkState` (322): PR #54 | **B57** | `server` (377) |
+| **B42** | `checkState` (322): PR #54 | **B57** | `server` (377): PR #70 |
 | **B43** | `config` (453): PR #55 | **B58** | `index` (89); `allowJs` removed, no `.js` left in `src/` |
 | **B44** | `imapClient` (151): PR #56 | | |
 
@@ -158,3 +158,4 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D49 | 2026-12-16 | Claude's defaults for what D29, D35 and D37 left to this plan (the owner may change any before its item is built). Items continue 2.3's numbering, from B27. `module`/`moduleResolution` are `NodeNext`, not D29's `Bundler`, since D35 builds with `tsc`, not esbuild. Imports name `.ts` and `tsc` rewrites them, so `AGENTS.md`'s extension-less imports don't apply without a bundler (D29 foresaw this). The plan is reviewed by the owner before `backlog-v3.0` is cut. |
 | D50 | 2026-12-16 | The owner took Claude's defaults for the plan's four open questions ("Use defaults and start"). (1) Every module keeps its own conversion PR, as D37 says, however small. (2) Stateful modules become classes (`AGENTS.md` step 2) in refactor items after B58, not inside the conversion PRs, so each conversion stays a no-behaviour-change diff. (3) The tests move to TypeScript in B62, after B58; until then the unchanged JavaScript tests are each conversion's proof. (4) `engines` becomes `>=22.18.0` in B28, the first Node 22 release with type stripping on by default. |
 | D51 | 2026-12-16 | Claude's default (the owner may change it): `tsc` rewrites `.ts` import paths in emitted `.js` but not in `.d.ts` (found in B32: a type-only import of `../types/index.ts`, and a declaration re-export copying an importer's path). The build runs `scripts/fix-dts-imports.js` after `tsc` to rewrite them to `.js`, so the published declarations don't rely on a consumer's TypeScript resolving `.ts`; CI's check for `.ts` paths in `dist/` keeps scanning `.d.ts`. |
+| D52 | 2026-12-23 | The owner: two items may be built at a time ("if you can built 2 tasks at a time lets push finishing 3.0 as fast as possible"), replacing D35's one at a time. Each is built in its own worktree and its own PR, stacked so the stack still merges in order, and each PR still gets its own omp review and fix checks. (B55 was built, and B56 begun, by pi, a local model, as a trial on 2026-12-22; Claude reviewed both in full.) |

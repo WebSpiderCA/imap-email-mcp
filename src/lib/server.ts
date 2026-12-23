@@ -26,7 +26,18 @@
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import type { CallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+
+import type {
+	AccountConfig,
+	AccountRead,
+	Config,
+	ToolArgs,
+	ToolDefinition,
+	ToolHandler,
+	ToolName,
+} from "../types/index.ts";
 import { MAX_ACCOUNTS } from "./accounts.ts";
 import { ATTACHMENTS_DISABLED } from "./attachments.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
@@ -37,12 +48,72 @@ import { organiseHandlers, organiseTools } from "./tools/organise.ts";
 import { accountReads, readHandlers, readTools } from "./tools/read.ts";
 import { SEND_DISABLED, sendHandlers, sendTools } from "./tools/send.ts";
 
+/** A tool that reads several accounts in one call: one of accountReads' (tools/read.ts). */
+type MultiAccountTool = keyof typeof accountReads;
+
+/** A per-account switch, by its config key: ALLOW_SEND, ALLOW_PERMANENT_DELETE or ATTACHMENT_DIR (on when set). */
+type AccountSwitch = "allowSend" | "allowPermanentDelete" | "attachmentDir";
+
+/** The JSON-schema `account` parameter of a tool that takes one account. */
+type OneAccountProp = { type: "string"; enum: string[]; description: string };
+
+/** The JSON-schema `account` parameter of a MultiAccountTool: a name or "all", or a list of names. */
+type SeveralAccountsProp = {
+	anyOf: [
+		{ type: "string"; enum: string[] },
+		{
+			type: "array";
+			items: { type: "string"; enum: string[] };
+			minItems: number;
+			maxItems: number;
+			uniqueItems: boolean;
+		},
+	];
+	description: string;
+};
+
+/** A call refused before anything is done: the error's text. */
+type Refusal = { error: string };
+
+/** chooseAccount's result: the account a call acts on and its arguments without `account`, or the refusal. */
+type ChosenAccount = { account: AccountConfig; args: ToolArgs } | Refusal;
+
+/** chooseAccounts' result: the accounts a call reads, in order, and its arguments without `account`, or the refusal. */
+type ChosenAccounts = { accounts: readonly AccountConfig[]; args: ToolArgs } | Refusal;
+
+/** A result with its account's name first (withAccount). `account` is unknown: a field of that name in the data wins. */
+type AccountResult = { account: unknown; [field: string]: unknown };
+
+/**
+ * An account's part of a read across accounts: its result, why it failed (acrossError's value), or that it was not read
+ * because of the cap on messages.
+ */
+type AccountEntry = AccountResult | { account: string; error: unknown } | { account: string; not_read: "result limit" };
+
+/**
+ * A read across accounts: an entry for each account, in the order read; then, only when there are any, the names of
+ * the failed ones, and `result_limit_reached` when the cap left an account unread.
+ */
+type AcrossResult = { accounts: AccountEntry[]; accounts_failed?: string[]; result_limit_reached?: true };
+
+/**
+ * What readAccounts needs besides the call: `all` the server's accounts (a refusal names those with the switch),
+ * `several` whether there is more than one, `cap` the most messages listed in all, `server` the server's config.
+ */
+type AcrossOptions = { all: readonly AccountConfig[]; several: boolean; cap: number; server: Config };
+
+/** The lists of a listing that count towards the cap: `messages`, or a compact listing's `lines` (B24). */
+type ListedMessages = { messages?: unknown; lines?: unknown } | null | undefined;
+
+/** A caught value, for reading its `message` or `code`. It may be anything, null and undefined included. */
+type ErrorFields = { message?: unknown; code?: unknown } | null | undefined;
+
 /**
  * The tools that read several accounts in one call, given `account: "all"` or a list of names (B22, D34 4). Every
  * other tool takes one account: a UID means something only in one account's folder, and an acting tool never acts
  * on several (D41).
  */
-const MULTI_ACCOUNT_TOOLS = Object.keys(accountReads);
+const MULTI_ACCOUNT_TOOLS: readonly string[] = Object.keys(accountReads);
 
 /**
  * The most messages one call across accounts lists in all (B22). Measured in the spec's Step 0: a listed message is
@@ -52,10 +123,32 @@ const MULTI_ACCOUNT_TOOLS = Object.keys(accountReads);
 export const ACCOUNT_RESULT_LIMIT = 100;
 
 /**
+ * Whether a tool may read several accounts in one call.
+ *
+ * @param name The tool's name.
+ * @return True for one of the MULTI_ACCOUNT_TOOLS; false otherwise.
+ */
+const isMultiAccountTool = (name: string): name is MultiAccountTool => MULTI_ACCOUNT_TOOLS.includes(name);
+
+/**
+ * Whether an object has a key of its own. For a name from outside: one every object inherits, such as "constructor" or
+ * "__proto__", is not a key.
+ *
+ * @param object The object.
+ * @param key The name to look for.
+ * @return True when the object itself has the key; false when it has none, or only inherits it.
+ */
+const hasOwnKey = <T extends object>(object: T, key: PropertyKey): key is keyof T =>
+	Object.prototype.hasOwnProperty.call(object, key);
+
+/**
  * The cap for one call across accounts: config.accountResultLimit (set only by tests), else ACCOUNT_RESULT_LIMIT. It
  * must be a whole number of at least 1: NaN would make `listed + limit > cap` always false and the cap never stop.
+ *
+ * @param config The server's config.
+ * @return The most messages the call lists in all. Throws Error when accountResultLimit is anything else.
  */
-function accountResultCap(config) {
+function accountResultCap(config: Pick<Config, "accountResultLimit">): number {
 	const n = config.accountResultLimit ?? ACCOUNT_RESULT_LIMIT;
 	if (!Number.isInteger(n) || n < 1) throw new Error("accountResultLimit must be a whole number of at least 1");
 	return n;
@@ -66,8 +159,12 @@ function accountResultCap(config) {
  * and every tool takes `account`, required: one of the names, or for the MULTI_ACCOUNT_TOOLS also "all" or a list
  * (B22). With one account the list is exactly the single account's (no `account` in it: the argument is still
  * accepted, but only the account's own name, or "all" or a list of it for the MULTI_ACCOUNT_TOOLS).
+ *
+ * @param config The server's config (loadConfig's).
+ * @return The tools the settings allow and, with IMAP_TOOLS, it names: the read, drafts, organise, attachments and send
+ *   groups', in that order.
  */
-export function toolDefinitions(config) {
+export function toolDefinitions(config: Config): ToolDefinition[] {
 	const view = toolView(config);
 	const tools = [...readTools(view), ...draftTools(view), ...organiseTools(view)];
 	if (view.attachmentDir) tools.push(...attachmentTools(view));
@@ -99,10 +196,20 @@ export function toolDefinitions(config) {
 /**
  * The `account` parameter with several accounts: its names, and which allow sending, permanent delete and attachments.
  * For the MULTI_ACCOUNT_TOOLS (`multi`) also "all" or a list of names, and the grouped result.
+ *
+ * @param accounts The server's accounts.
+ * @param multi Whether the parameter is for a tool that reads several accounts.
+ * @param cap The most messages one call lists in all, which the description names; used only with `multi`.
+ * @return The parameter's JSON schema.
  */
-function accountProp(accounts, multi, cap) {
+function accountProp(
+	accounts: readonly AccountConfig[],
+	multi: boolean,
+	cap?: number,
+): OneAccountProp | SeveralAccountsProp {
 	const names = accounts.map(accountName);
-	const which = (key) =>
+	/** The names of the accounts with the switch on, or "none". */
+	const which = (key: AccountSwitch): string =>
 		accounts
 			.filter((a) => a[key])
 			.map(accountName)
@@ -142,17 +249,33 @@ function accountProp(accounts, multi, cap) {
 	};
 }
 
-/** The tools each per-account switch gates, for the refusal with several accounts (the single account's tools aren't listed without it). */
-const SEND_TOOLS = ["send_email", "send_draft"];
-const ATTACHMENT_TOOLS = ["list_attachments", "download_attachment"];
-const ATTACHING_TOOLS = ["create_draft", "update_draft", "send_email"];
+/**
+ * The tools a per-account switch gates, for the refusal with several accounts (the single account's tools aren't
+ * listed without it): ALLOW_SEND's, ATTACHMENT_DIR's, and those that need ATTACHMENT_DIR only for `attachments`.
+ */
+const SEND_TOOLS: readonly string[] = ["send_email", "send_draft"] satisfies ToolName[];
+const ATTACHMENT_TOOLS: readonly string[] = ["list_attachments", "download_attachment"] satisfies ToolName[];
+const ATTACHING_TOOLS: readonly string[] = ["create_draft", "update_draft", "send_email"] satisfies ToolName[];
 
 /**
  * With several accounts: why this call is refused for this account, before anything is done (B21, D41), or null. A
  * tool is listed when any account allows it, so the account's own switch is checked here; the handler checks it again.
+ *
+ * @param name The tool's name.
+ * @param account The account the call names.
+ * @param args The call's arguments (untrusted): `permanent` counts only when it is true, `attachments` unless it is
+ *   undefined or null.
+ * @param accounts The server's accounts: the refusal names those with the switch on.
+ * @return The refusal's text; null when the account's switches allow the call.
  */
-function accountRefusal(name, account, args, accounts) {
-	const others = (key) =>
+function accountRefusal(
+	name: string,
+	account: AccountConfig,
+	args: ToolArgs,
+	accounts: readonly AccountConfig[],
+): string | null {
+	/** The names of the accounts with the switch on, or "none". */
+	const others = (key: AccountSwitch): string =>
 		accounts
 			.filter((a) => a[key])
 			.map(accountName)
@@ -174,34 +297,46 @@ function accountRefusal(name, account, args, accounts) {
 	return null;
 }
 
-/** An `account` value for a message: a string JSON-quoted and cut at 40 characters, anything else by its kind. */
-const shownAccount = (v) =>
+/**
+ * An `account` value for a message: a string JSON-quoted and cut at 40 UTF-16 code units (an emoji split there shows as
+ * an escaped half), anything else by its kind.
+ *
+ * @param v The value given (untrusted).
+ * @return The quoted text ("..." marks a cut), or `of type ` and the kind (null and array named as such).
+ */
+const shownAccount = (v: unknown): string =>
 	typeof v === "string"
 		? JSON.stringify(v.length > 40 ? `${v.slice(0, 40)}...` : v)
 		: `of type ${v === null ? "null" : Array.isArray(v) ? "array" : typeof v}`;
 
 /**
  * The account a call names, and its arguments without `account`; or the refusal. With one account `account` may be
- * left out (the call is exactly today's); with several it is required. Only a name in the config is ever used, so
- * no argument can reach another account's settings, connection or password.
+ * left out (the call is then exactly the single account's); with several it is required. Only a name in the config is
+ * ever used, so no argument can reach another account's settings, connection or password.
+ *
+ * @param accounts The server's accounts, at least one.
+ * @param args The call's arguments (untrusted). An `account` of undefined or null counts as left out.
+ * @return The account and the arguments (`args` itself when it has no `account`); or the refusal: `account` left out
+ *   with several accounts, or not exactly one of their names.
  */
-function chooseAccount(accounts, args) {
+function chooseAccount(accounts: readonly AccountConfig[], args: ToolArgs): ChosenAccount {
 	const names = accounts.map(accountName);
 	const given = Object.hasOwn(args, "account") && args.account !== undefined && args.account !== null;
 	if (!Object.hasOwn(args, "account")) {
 		if (accounts.length > 1)
 			return { error: `account is required: this server has several accounts (${names.join(", ")})` };
-		return { account: accounts[0], args };
+		return { account: accounts[0] as AccountConfig, args };
 	}
 	const { account: value, ...rest } = args;
 	if (!given) {
 		if (accounts.length > 1)
 			return { error: `account is required: this server has several accounts (${names.join(", ")})` };
-		return { account: accounts[0], args: rest };
+		return { account: accounts[0] as AccountConfig, args: rest };
 	}
 	const i = typeof value === "string" ? names.indexOf(value) : -1;
 	if (i < 0) return { error: `Unknown account ${shownAccount(value)}: the accounts are ${names.join(", ")}` };
-	return { account: accounts[i], args: rest };
+	// names has each account's name at the account's own index, so accounts[i] is there.
+	return { account: accounts[i] as AccountConfig, args: rest };
 }
 
 /**
@@ -209,8 +344,13 @@ function chooseAccount(accounts, args) {
  * arguments without `account`; the refusal; or null when `account` is neither (one account, chooseAccount). "all" is
  * every account in configuration order; a list is 1 to 20 distinct names, in its order. Every entry is checked before
  * any connection, and only names in the config are used.
+ *
+ * @param accounts The server's accounts.
+ * @param args The call's arguments (untrusted).
+ * @return The accounts and the arguments; the refusal, for a list that is empty or too long, or for the first entry that
+ *   isn't an account's name or repeats one; or null.
  */
-function chooseAccounts(accounts, args) {
+function chooseAccounts(accounts: readonly AccountConfig[], args: ToolArgs): ChosenAccounts | null {
 	if (!Object.hasOwn(args, "account")) return null;
 	const { account: value, ...rest } = args;
 	if (value !== "all" && !Array.isArray(value)) return null;
@@ -220,19 +360,28 @@ function chooseAccounts(accounts, args) {
 	if (!value.length) return { error: `account is an empty list: name one or more accounts, or "all" (${list})` };
 	if (value.length > MAX_ACCOUNTS)
 		return { error: `account lists ${value.length} names; the most is ${MAX_ACCOUNTS} (${list})` };
-	const chosen = [];
+	const chosen: AccountConfig[] = [];
 	for (const entry of value) {
 		const i = typeof entry === "string" ? names.indexOf(entry) : -1;
 		if (i < 0) return { error: `Unknown account ${shownAccount(entry)} in the list: ${list}` };
-		if (chosen.includes(accounts[i]))
+		// As in chooseAccount, accounts[i] is there.
+		const account = accounts[i] as AccountConfig;
+		if (chosen.includes(account))
 			return { error: `account "${entry}" is in the list twice: name each account once (${list})` };
-		chosen.push(accounts[i]);
+		chosen.push(account);
 	}
 	return { accounts: chosen, args: rest };
 }
 
-/** A tool outside MULTI_ACCOUNT_TOOLS given "all" or a list: refused, naming the tools that read several (D41). */
-function singleAccountOnly(tool, accounts, args) {
+/**
+ * A tool outside MULTI_ACCOUNT_TOOLS given "all" or a list: refused, naming the tools that read several (D41).
+ *
+ * @param tool The tool's name.
+ * @param accounts The server's accounts, which the refusal names.
+ * @param args The call's arguments (untrusted).
+ * @return The refusal's text; null when `account` is neither "all" nor a list (chooseAccount checks it then).
+ */
+function singleAccountOnly(tool: string, accounts: readonly AccountConfig[], args: ToolArgs): string | null {
 	if (!Object.hasOwn(args, "account") || (args.account !== "all" && !Array.isArray(args.account))) return null;
 	return (
 		`${tool} takes one account, not "all" or a list: only ${MULTI_ACCOUNT_TOOLS.join(", ")} read several ` +
@@ -245,17 +394,31 @@ function singleAccountOnly(tool, accounts, args) {
  * command may wait with nothing from the server) no longer than its connection timeout, so a server that greets and
  * then stalls ends only its own part, as failed, after IMAP_CONNECTION_TIMEOUT (15 s by default) instead of holding up
  * every account after it for IMAP_SOCKET_TIMEOUT (5 minutes). A server that keeps answering is never cut short.
+ *
+ * @param account The account's config, which is not changed.
+ * @return A copy with the shorter socket timeout; the config itself when its socket timeout is no longer than its
+ *   connection timeout.
  */
-function acrossAccounts(account) {
+function acrossAccounts(account: AccountConfig): AccountConfig {
 	const { connectionTimeout, socketTimeout } = account.imap;
 	if (!(connectionTimeout < socketTimeout)) return account;
 	return { ...account, imap: { ...account.imap, socketTimeout: connectionTimeout } };
 }
 
-/** The error of an account that timed out in a read across accounts (acrossAccounts), naming the bound. */
-function acrossError(account, err) {
-	const message = err?.message || String(err);
-	if (err?.code !== "ETIMEOUT" && !/^Socket timeout/i.test(message)) return message;
+/**
+ * The error of an account that failed in a read across accounts; for one that timed out (acrossAccounts), naming the
+ * bound.
+ *
+ * @param account The account's own config, its socket timeout not shortened.
+ * @param err What its read threw: anything.
+ * @return The timeout's text when `err` is a socket timeout (its code ETIMEOUT, or its message starting "Socket
+ *   timeout") that acrossAccounts shortened; else its `message` as it is, or `err` as text when that is missing or
+ *   empty. Throws TypeError when `err` or its `message` can't be made text (such as an object without a prototype).
+ */
+function acrossError(account: AccountConfig, err: unknown): unknown {
+	const failure = err as ErrorFields;
+	const message = failure?.message || String(err);
+	if (failure?.code !== "ETIMEOUT" && !/^Socket timeout/i.test(`${message}`)) return message;
 	const { connectionTimeout, socketTimeout } = account.imap;
 	if (!(connectionTimeout < socketTimeout)) return message;
 	return (
@@ -269,19 +432,33 @@ function acrossError(account, err) {
  * One of the MULTI_ACCOUNT_TOOLS across `chosen` (B22, D34 4): its arguments are checked once, before any connection
  * (a problem refuses the call), then each account is read in turn over its own connection, closed before the next
  * opens, so there is one connection at a time. A server that stops answering ends its account's part after its
- * connection timeout (acrossAccounts). An account whose read throws, whatever the error, is `{ account, error }` (the
+ * connection timeout (acrossAccounts). An account whose read throws, whatever the Error, is `{ account, error }` (the
  * message a call for it alone would give, as that call reports any error, or the timeout's) and is listed in
- * accounts_failed, never shown as empty. An account is
- * read only while the messages already listed plus the call's limit are at most `cap` (the first always is); the call's
- * limit is at most MAX_LIMIT, which the cap equals outside tests, so the total never passes it and no account's list is
- * cut short (a test cap below the limit lets the first account pass it); the
- * rest are `{ account, not_read: "result limit" }`, with result_limit_reached.
+ * accounts_failed, never shown as empty.
+ *
+ * An account is read only while the messages already listed plus the call's limit are at most `cap` (the first always
+ * is); the rest are `{ account, not_read: "result limit" }`, with result_limit_reached. The call's limit is at most
+ * MAX_LIMIT, which the cap equals outside tests, so the total never passes it and no account's list is cut short (a
+ * test cap below the limit lets the first account pass it).
+ *
+ * @param tool The tool.
+ * @param chosen The accounts to read, in order (chooseAccounts').
+ * @param args The call's arguments without `account` (untrusted).
+ * @param options `all`, `several`, `cap` and `server`, as AcrossOptions says.
+ * @return A promise of the entries, the failed accounts' names and whether the cap stopped it. Rejects, nothing read,
+ *   with what the tool's own check of the arguments throws (InputError for a bad one). Rejects too, the other accounts'
+ *   results lost, when a read throws a value acrossError can't make text of; nothing here throws one.
  */
-async function readAccounts(tool, chosen, args, { all, several, cap, server }) {
+async function readAccounts(
+	tool: MultiAccountTool,
+	chosen: readonly AccountConfig[],
+	args: ToolArgs,
+	{ all, several, cap, server }: AcrossOptions,
+): Promise<AcrossResult> {
 	// `server`: the server's config, for its server-wide settings (list_emails' IMAP_STATE_DIR, B23).
-	const { limit, read } = accountReads[tool](args, server);
-	const entries = [];
-	const failed = [];
+	const { limit, read }: ReturnType<AccountRead> = accountReads[tool](args, server);
+	const entries: AccountEntry[] = [];
+	const failed: string[] = [];
 	let listed = 0;
 	let stopped = false;
 	for (const [i, account] of chosen.entries()) {
@@ -298,8 +475,9 @@ async function readAccounts(tool, chosen, args, { all, several, cap, server }) {
 			const data = await read(acrossAccounts(account));
 			entries.push(withAccount(tool, name, data));
 			// A compact listing (B24) has its messages as lines.
-			if (Array.isArray(data?.messages)) listed += data.messages.length;
-			else if (Array.isArray(data?.lines)) listed += data.lines.length;
+			const listing = data as ListedMessages;
+			if (Array.isArray(listing?.messages)) listed += listing.messages.length;
+			else if (Array.isArray(listing?.lines)) listed += listing.lines.length;
 		} catch (err) {
 			entries.push({ account: name, error: acrossError(account, err) });
 			failed.push(name);
@@ -315,22 +493,40 @@ async function readAccounts(tool, chosen, args, { all, several, cap, server }) {
 /**
  * A result with several accounts: `account` first; list_folders' list goes in `folders`, any other list (such as
  * download_attachment's) or anything else not an object in `result`.
+ *
+ * @param tool The tool's name.
+ * @param name The account's name.
+ * @param data What the tool's handler or read gave.
+ * @return A new object; an object's own `account` field replaces the name.
  */
-function withAccount(tool, name, data) {
+function withAccount(tool: string, name: string, data: unknown): AccountResult {
 	if (tool === "list_folders" && Array.isArray(data)) return { account: name, folders: data };
 	if (data === null || typeof data !== "object" || Array.isArray(data)) return { account: name, result: data };
 	return { account: name, ...data };
 }
 
-function ok(data) {
+/**
+ * A successful call's result.
+ *
+ * @param data What the tool gave: text as it is, anything else as JSON indented by two spaces.
+ * @return The MCP result, one text item.
+ */
+function ok(data: unknown): CallToolResult {
 	return { content: [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data, null, 2) }] };
 }
 
-function fail(message) {
+/**
+ * A failed or refused call's result: an error the model reads, not a protocol error.
+ *
+ * @param message What went wrong.
+ * @return The MCP result: `isError`, and one text item, the message after "Error: ".
+ */
+function fail(message: unknown): CallToolResult {
 	return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
 }
 
-export const handlers = {
+/** Every tool's handler, by the tool's name (each group's: tools/*.ts). createServer calls the one a call names. */
+export const handlers: Record<ToolName, ToolHandler> = {
 	...readHandlers,
 	...draftHandlers,
 	...organiseHandlers,
@@ -338,31 +534,46 @@ export const handlers = {
 	...sendHandlers,
 };
 
-export function createServer(config) {
+/**
+ * The MCP server for a config, not yet connected to a transport: it answers tools/list with toolDefinitions' list, and
+ * tools/call by the tool's handler.
+ *
+ * A call's name and arguments are untrusted. Refused before any handler runs: a tool that isn't listed (an unknown one
+ * and one IMAP_TOOLS leaves out are both "Unknown tool"; one whose setting is off is told which), an `account` the tool
+ * can't take, and with several accounts a call the account's own switches don't allow. A handler is given the chosen
+ * account's config and no other's. A refusal, or a handler that throws or rejects, is a result with `isError`, not a
+ * protocol error.
+ *
+ * @param config The server's config (loadConfig's), its passwords resolved (credentials.ts).
+ * @return The server; connect it to a transport to start it.
+ */
+export function createServer(config: Config): Server {
 	const server = new Server({ name: "imap-email-mcp", version: VERSION }, { capabilities: { tools: {} } });
 	// Each account's config, made once at startup: a handler is given the chosen account's and nothing else.
 	const accounts = accountsOf(config);
 	const several = accounts.length > 1;
 
-	server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolDefinitions(config) }));
+	server.setRequestHandler(ListToolsRequestSchema, async (): Promise<ListToolsResult> => ({
+		tools: toolDefinitions(config),
+	}));
 
-	server.setRequestHandler(CallToolRequestSchema, async (request) => {
+	server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
 		const { name, arguments: args = {} } = request.params;
 		const listed = toolDefinitions(config).some((t) => t.name === name);
-		const handler = Object.prototype.hasOwnProperty.call(handlers, name) ? handlers[name] : null;
+		const handler: ToolHandler | null = hasOwnKey(handlers, name) ? handlers[name] : null;
 		if (!handler || !listed) {
 			// A tool IMAP_TOOLS doesn't name is unknown here (B16): hidden tools are refused, not only left out of the list.
 			// One it names whose setting is off (the send group without ALLOW_SEND) still says which setting.
 			const selection = toolSelection(config);
 			if (selection && !selection.requested.has(name)) return fail(`Unknown tool: ${name}`);
-			if (Object.prototype.hasOwnProperty.call(SEND_DISABLED, name)) return fail(SEND_DISABLED[name]);
+			if (hasOwnKey(SEND_DISABLED, name)) return fail(SEND_DISABLED[name]);
 			if (name === "list_attachments" || name === "download_attachment") return fail(ATTACHMENTS_DISABLED);
 			return fail(`Unknown tool: ${name}`);
 		}
-		const input = args && typeof args === "object" ? args : {};
-		if (MULTI_ACCOUNT_TOOLS.includes(name)) {
+		const input: ToolArgs = args && typeof args === "object" ? args : {};
+		if (isMultiAccountTool(name)) {
 			const across = chooseAccounts(accounts, input);
-			if (across?.error) return fail(across.error);
+			if (across && "error" in across) return fail(across.error);
 			if (across) {
 				try {
 					const cap = accountResultCap(config);
@@ -370,7 +581,7 @@ export function createServer(config) {
 						await readAccounts(name, across.accounts, across.args, { all: accounts, several, cap, server: config }),
 					);
 				} catch (err) {
-					return fail(err?.message || String(err));
+					return fail((err as ErrorFields)?.message || String(err));
 				}
 			}
 		} else {
@@ -378,14 +589,14 @@ export function createServer(config) {
 			if (refusal) return fail(refusal);
 		}
 		const chosen = chooseAccount(accounts, input);
-		if (chosen.error) return fail(chosen.error);
+		if ("error" in chosen) return fail(chosen.error);
 		const refused = several ? accountRefusal(name, chosen.account, chosen.args, accounts) : null;
 		if (refused) return fail(refused);
 		try {
 			const result = await handler(chosen.account, chosen.args);
 			return ok(several ? withAccount(name, accountName(chosen.account), result) : result);
 		} catch (err) {
-			return fail(err?.message || String(err));
+			return fail((err as ErrorFields)?.message || String(err));
 		}
 	});
 

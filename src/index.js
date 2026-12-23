@@ -3,7 +3,7 @@
 /**
  * IMAP Email MCP Server: stdio entry point.
  *
- * The tools and handlers are in lib/ (lib/server.js assembles them). Configuration comes from environment variables;
+ * The tools and handlers are in lib/ (lib/server.ts assembles them). Configuration comes from environment variables;
  * see README.md and .env.example.
  *
  * @license MIT
@@ -21,7 +21,7 @@ import {
 } from "./lib/config.ts";
 import { VERSION } from "./lib/constants.ts";
 import { resolvePasswords } from "./lib/credentials.ts";
-import { createServer, toolDefinitions } from "./lib/server.js";
+import { createServer, toolDefinitions } from "./lib/server.ts";
 
 async function main() {
 	const config = loadConfig();

@@ -6,7 +6,7 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
-import { ACCOUNT_RESULT_LIMIT } from "../src/lib/server.js";
+import { ACCOUNT_RESULT_LIMIT } from "../src/lib/server.ts";
 import { MAX_LIMIT } from "../src/lib/validation.ts";
 import { call, connectConfig, connectMcp, envFor } from "./support/mcp.js";
 import { accountImap, appendRaw, stall, startImap, startSmtp } from "./support/mocks.js";

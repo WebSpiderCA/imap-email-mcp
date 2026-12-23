@@ -21,8 +21,8 @@ import type { SpecialFolder } from "../lib/imapClient.ts";
 /**
  * Every tool the server can list, grouped as IMAP_TOOLS's groups are (config.ts's TOOL_GROUPS): read, organise,
  * drafts, send, attachments. Derived from TOOL_GROUPS' values, so a tool added there is one here. Produced by the tool
- * definitions in tools/*.js; read by config.ts (TOOL_GROUPS, TOOL_NEEDS), server.js (the tools that read several
- * accounts, the per-account switches) and index.js (the startup line's switches).
+ * definitions in tools/*.ts; read by config.ts (TOOL_GROUPS, TOOL_NEEDS), server.ts (every tool's handler, the
+ * per-account switches) and index.js (the startup line's switches).
  */
 export type ToolName = (typeof TOOL_GROUPS)[keyof typeof TOOL_GROUPS][number];
 
@@ -160,10 +160,10 @@ type SmtpSettings = {
 
 /**
  * Settings only the tests set on a config, to lower a limit or watch a step; never read from the environment, so the
- * server never has them. Each is read where it applies: attachments.ts and tools/attachments.ts, search.ts, server.js.
+ * server never has them. Each is read where it applies: attachments.ts and tools/attachments.ts, search.ts, server.ts.
  */
 type TestSettings = {
-	/** Lowers server.js's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
+	/** Lowers server.ts's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
 	accountResultLimit?: number;
 	/** Lowers search.ts's ATTACHMENT_SCAN_LIMIT, the most messages has_attachment checks in one call. */
 	attachmentScanLimit?: number;
@@ -199,7 +199,7 @@ type MarkExecFile = (
  * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`). The single account's
  * config is the whole config and has none of the fields marked "several accounts". Made by config.ts (loadOne, then
  * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.ts, signatureFile.ts,
- * checkState.ts, server.js, index.js).
+ * checkState.ts, server.ts, index.js).
  */
 export type AccountConfig = TestSettings & {
 	/** The settings that were not valid, each a line for validateConfig to report. */
@@ -257,7 +257,7 @@ export type AccountConfig = TestSettings & {
 
 /**
  * The config with several accounts (an accounts file or numbered variables): each account's config, and the
- * server-wide settings once. Made by config.ts's loadConfig; read by config.ts, server.js and index.js.
+ * server-wide settings once. Made by config.ts's loadConfig; read by config.ts, server.ts and index.js.
  */
 export type ServerConfig = Pick<TestSettings, "accountResultLimit"> & {
 	/** How the accounts were configured; `conflict` has no accounts and only its problem. */
@@ -283,7 +283,7 @@ export type Config = AccountConfig | ServerConfig;
 /**
  * What the tool list is built from with several accounts (config.ts's toolView): the switches are "any account's",
  * and `attachmentDir` and `stateDir` are true, never a path, so it is never a config a handler could use. Read by the
- * tool definitions in tools/*.js and by server.js.
+ * tool definitions in tools/*.ts and by server.ts.
  */
 export type ToolView = {
 	tools: string[] | null;
@@ -315,29 +315,29 @@ export type ToolConfig =
 	| (AccountConfig & { anyIgnoreSenders?: never; receivedLimit?: never })
 	| (ToolView & { ignoreSenders?: never; downloadCallBytes?: never });
 
-// Tool plumbing: the definitions the tool groups list and the handlers server.js calls.
+// Tool plumbing: the definitions the tool groups list and the handlers server.ts calls.
 
 /**
  * A tool as tools/list gives it: the MCP SDK's Tool, with one of this server's names and always a description. Made
- * by the tool groups' definitions (tools/*.js), listed by server.js's toolDefinitions.
+ * by the tool groups' definitions (tools/*.ts), listed by server.ts's toolDefinitions.
  */
 export type ToolDefinition = Tool & { name: ToolName; description: string };
 
 /**
- * A call's arguments, as server.js passes them to a handler: the client's object without `account`. Untrusted:
+ * A call's arguments, as server.ts passes them to a handler: the client's object without `account`. Untrusted:
  * every handler checks each value it reads (validation.ts).
  */
 export type ToolArgs = Record<string, unknown>;
 
 /**
- * A tool's handler (the tool groups' `*Handlers`, called by server.js): given the chosen account's config only, it
- * resolves to the result server.js prints as JSON (or as it is, when a string), or rejects with the error the call
+ * A tool's handler (the tool groups' `*Handlers`, called by server.ts): given the chosen account's config only, it
+ * resolves to the result server.ts prints as JSON (or as it is, when a string), or rejects with the error the call
  * reports.
  */
 export type ToolHandler = (config: AccountConfig, args: ToolArgs) => Promise<unknown>;
 
 /**
- * One of the reads that may cover several accounts in one call (tools/read.ts's accountReads, B22), as server.js runs
+ * One of the reads that may cover several accounts in one call (tools/read.ts's accountReads, B22), as server.ts runs
  * it: given the call's arguments and the server's config (for IMAP_STATE_DIR), it checks the arguments once, before
  * any connection, and returns `limit`, the most messages one account's read lists (0 for list_folders), and `read`,
  * which reads one account as the tool alone would.

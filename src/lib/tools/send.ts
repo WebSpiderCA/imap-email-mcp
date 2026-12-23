@@ -163,7 +163,7 @@ export const SEND_DISABLED = {
 };
 
 /**
- * The send group's tool definitions, in this order: send_email, send_draft. server.js adds them to the tool list only
+ * The send group's tool definitions, in this order: send_email, send_draft. server.ts adds them to the tool list only
  * when ALLOW_SEND is true, and IMAP_TOOLS may still leave them out. send_email's attachments parameter exists only
  * with ATTACHMENT_DIR (attachmentsProp); send_draft's description takes the flagged draft's wording from
  * SENT_DRAFT_MESSAGES (quotedKey) and the size limit from MAX_SEND_MIB, so it says what the handler does.
@@ -220,7 +220,7 @@ export function sendTools(config: SendToolsConfig): ToolDefinition[] {
 }
 
 /**
- * The send group's handlers, by tool name (server.js calls each with the chosen account's config and the call's
+ * The send group's handlers, by tool name (server.ts calls each with the chosen account's config and the call's
  * arguments). Each refuses first when ALLOW_SEND is off, then without an SMTP host, before it reads an argument.
  * Nothing is sent until every check has passed. Once the SMTP server has the message, an Error in what follows (the
  * Sent copy, \Answered, removing the draft) is in the result, never a rejection: that would invite a retry and a second
