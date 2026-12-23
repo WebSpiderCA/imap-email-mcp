@@ -218,9 +218,9 @@ export function sentCopySkipped(config: SentCopyConfig, client: ServerInfoClient
  * @param config The account's config, for IMAP_SENT_FOLDER.
  * @param raw The message as sent (the Sent copy keeps its Bcc).
  * @param date The message's Date, the APPEND's internal date.
- * @return A promise of `saved to "<the Sent folder>"` once the APPEND resolved (its result isn't read: imapflow's
- *   `false`, which it gives only when the connection isn't logged in or the path is empty, reads the same). Rejects
- *   with InputError when no Sent folder is found, with LIST's error, and with the APPEND's error.
+ * @return A promise of `saved to "<the Sent folder>"` once the APPEND succeeded. Rejects with InputError when no Sent
+ *   folder is found, with LIST's error, with the APPEND's error, and with an Error naming the folder when the APPEND
+ *   gives `false` (imapflow's answer when the connection isn't logged in).
  */
 export async function appendSent(
 	client: AppendClient,
@@ -229,7 +229,8 @@ export async function appendSent(
 	date: Date,
 ): Promise<`saved to "${string}"`> {
 	const sent = await requireSpecialFolder(client, config, "sent");
-	await client.append(sent, raw, ["\\Seen"], date);
+	if (!(await client.append(sent, raw, ["\\Seen"], date)))
+		throw new Error(`the copy was not saved to "${sent}": the IMAP connection is not logged in`);
 	return `saved to "${sent}"`;
 }
 
