@@ -764,6 +764,9 @@ Once configured, use natural language:
 **"not removed: ... (do not retry: it was sent ...)"** / **`sent_copy: "failed: ..."`** (`send_draft`; the result has `partial: true`)
 - The draft was sent. Then the server refused to remove the draft, or to file the Sent copy. Don't retry: delete the draft in your mail client. A draft that is still in Drafts unflagged is refused from then on (`was already sent by this server at ...`), under any UID, unless you edit it; a restarted server doesn't remember it, and a retry would send it again. A draft flagged deleted (a send on a server without UIDPLUS) is refused by `send_draft`, so it can't go out twice.
 
+**`disconnect: "failed: ..."`** (`send_email`, `send_draft`)
+- The message was sent and every step after it has its own result; only closing the IMAP connection failed. There is nothing to do. Don't send again.
+
 **"still in the source folder ... (do not retry)"** / **"still in Drafts ... (do not retry)"** (the result has `partial: true`)
 - The message was copied (or the new draft saved), but the old one was not removed: the server refused to flag it as deleted, or, for `update_draft`, Drafts couldn't be opened read-write, so it is now in both places. Don't retry, which would make another copy: delete the original in your mail client.
 - `update_draft`'s **"may still be in Drafts ... (do not retry ...)"**: the connection was lost (or the server failed) while the old draft was being removed, so it may or may not be flagged. The new version is saved; check Drafts and delete the old one there.
