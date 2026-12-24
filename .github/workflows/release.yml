@@ -124,7 +124,8 @@ jobs:
           TARBALL: ${{ needs.check.outputs.tarball }}
         run: |
           npm pack
-          echo "sha256=$(sha256sum "$TARBALL" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          # In the log too, for a person who has to publish this file by hand.
+          echo "sha256=$(sha256sum "$TARBALL" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
       # Uploaded before it is tried, so nothing the trial installs can change what is handed on.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
