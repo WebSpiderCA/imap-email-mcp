@@ -132,3 +132,17 @@ Reviewed: this item's own commits, `33b9954..e7bda00`, and the merge's two confl
 | `lineAt` in `trim.ts`: "as `Row` has it" said nothing | Fixed: without its line ending |
 
 No test: only comments, the rules' comments and texts changed.
+
+### B65 review (PR #102), fix check 1
+
+omp on 25618e0, 6 min 45 s, 53,000 tokens out, $0.03: findings 1, 2, 3, 5 and 6 fixed; the new text on `no-types` (finding 4) still isn't
+exact. No defect and no failing gate: **confirmed**. That the last three rows above aren't in omp's file is right: they are the
+review stage's own, as the text says. "Exported type" under "What to build" is the request; the table says what was built.
+
+#### Leftover nits (fix check 1)
+
+- `eslint.config.js`, the comment on `no-types`, and this spec's bullet and table row on it: with the context `any` it misses exported
+  function declarations, class declarations and the functions of properties and class fields; `export const f = (a) => a` is checked.
+- This spec's bullet on wording: `The value.` passes for a parameter with another name; for one named `value` it fails.
+- `src/lib/tools/read.ts`, search_emails' `read`: "the folders searchAllFolders takes" is clearer as "searches".
+- `CHANGELOG.md`, the entry on ESLint: "complete comments" is more than is asked of a small helper, and a callback needs none.
