@@ -20,10 +20,11 @@ import type { MailComposerAttachment, MailComposerOptions } from "nodemailer/lib
 import addressparser from "nodemailer/lib/addressparser";
 
 import type { AccountConfig, ToolArgs } from "../types/index.ts";
-import { fetchAttachment, leastSize, MAX_SAVES, MIME_TYPE, riskyName, safeFileName } from "./attachments.ts";
+import { fetchAttachment, leastSize, MAX_SAVES, MIME_TYPE } from "./attachments.ts";
 import type { outboxAttachments } from "./attachments.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from "./constants.ts";
 import { EncodingMismatch, InputError } from "./errors.ts";
+import { riskyName, safeFileName } from "./fileNames.ts";
 import { codePointCut, dateValue, formatAddresses } from "./format.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";

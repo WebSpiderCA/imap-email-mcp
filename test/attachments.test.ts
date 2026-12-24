@@ -212,7 +212,7 @@ const B9_STORAGE: Record<LayoutName, () => MockStorage> = {
 
 describe("safeFileName: an attachment filename becomes one safe name", () => {
 	it("makes every hostile name a plain file name", async () => {
-		const { safeFileName } = await import("../src/lib/attachments.ts");
+		const { safeFileName } = await import("../src/lib/fileNames.ts");
 		const once = HOSTILE.map(([name, expected, type], i) => ({
 			name,
 			i,
@@ -2128,7 +2128,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 				],
 			);
 			assert.equal(readFileSync(received("attachment-0"), "utf8"), "MZ-EXE");
-			const { safeFileName, riskyName } = await import("../src/lib/attachments.ts");
+			const { safeFileName, riskyName } = await import("../src/lib/fileNames.ts");
 			assert.equal(safeFileName(undefined, 2, "application/x-msdownload"), "attachment-2");
 			assert.equal(safeFileName(undefined, 2, "application/x-sh"), "attachment-2");
 			assert.equal(

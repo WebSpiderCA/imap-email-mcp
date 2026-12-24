@@ -16,13 +16,13 @@ import {
 	listFolderFiles,
 	MAX_DOWNLOAD_CALL_BYTES,
 	MAX_LISTED_FILES,
-	MAX_NAME_CHARS,
 	MAX_PART_INDEX,
 	MAX_RECEIVED_FILES,
 	MAX_SAVES,
 	saveAttachment,
 } from "../attachments.ts";
 import { FolderChanged, InputError } from "../errors.ts";
+import { MAX_NAME_CHARS } from "../fileNames.ts";
 import { withImap } from "../imapClient.ts";
 import { messageParts, notAttachment } from "../messageParts.ts";
 import { parseFolder, parseUid, parseWholeNumber } from "../validation.ts";
