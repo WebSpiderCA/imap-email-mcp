@@ -145,7 +145,8 @@ Bytes with LF line endings, at f183acd (`plugin`, `docs` and `messages` at their
    ```bash
    cat > .run/tmp/returns.config.js <<'E'
    import base from "../../eslint.config.js";
-   const rules = { "@typescript-eslint/explicit-function-return-type": ["error", { allowExpressions: true }] };
+   const options = { allowExpressions: true, allowHigherOrderFunctions: false };
+   const rules = { "@typescript-eslint/explicit-function-return-type": ["error", options] };
    export default [...base, { files: ["**/*.ts"], rules }];
    E
    npx eslint -c .run/tmp/returns.config.js "test/**/*.ts"
@@ -190,3 +191,15 @@ review stage's own.
 | The same in `test/support/echo.ts` (`refuse`, `ask`), which omp missed | Fixed. Neither lint nor the type check asks for it, so step 6 above now has a check |
 | A test file that matches no pattern (`x.test.mts`, `test/support/y.test.ts`; after B62d, any `.test.js`) isn't run, and nothing says so | Fixed: `test/testfiles.test.ts`. It fails for each of the three |
 | B70 (#89) merged meanwhile | Merged in. `plugin.test.js` is run and linted, and is in B62d's row |
+
+### B62a review (PR #91), step 3: fix check 1
+
+omp on 37c5396: the fixes hold. 3 minutes, 26 K tokens in (0.6 M cached), 15 K out, $0.01.
+
+| Finding | Outcome |
+| --- | --- |
+| Step 6's check for return types passes a function that returns a function | Fixed as a defect, since B62b to d rely on it: `allowHigherOrderFunctions: false`. On the first version of `send.test.ts` it now finds all eight, not five; on `test/` and `src/` as they are, none |
+
+#### Leftover nits (fix check 1)
+
+- `test/support/echo.ts`, `ask`: its return type is `unknown`; a block body with `void` would say more.
