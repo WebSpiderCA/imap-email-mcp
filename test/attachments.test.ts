@@ -229,6 +229,14 @@ describe("safeFileName: an attachment filename becomes one safe name", () => {
 			"no extension for an unknown type",
 		);
 		assert.equal(safeFileName("report.pdf", 0), "report.pdf");
+		assert.equal(safeFileName(" . a . b . ", 0), "a . b");
+		// In time for a name with a long run inside it too (R3.0a)
+		const start = Date.now();
+		assert.match(safeFileName(`x${" ".repeat(400_000)}y.pdf`, 0), /^x\.pdf$/);
+		assert.match(safeFileName(`x${"\u0315\u0300".repeat(200_000)}y.pdf`, 0), /pdf$/);
+		assert.equal(safeFileName(`${"a/".repeat(1000)}b.pdf${" ".repeat(2000)}`, 0), "b.pdf");
+		assert.equal(safeFileName(`${"n".repeat(5000)}.tar.gz`, 0), `${"n".repeat(147)}.gz`);
+		assert.ok(Date.now() - start < 5_000, `the name took ${Date.now() - start} ms`);
 		assert.equal(safeFileName("Résumé – 2026.pdf", 0), "Résumé – 2026.pdf", "ordinary Unicode stays");
 		assert.equal(safeFileName("CON .txt", 0), "_CON .txt");
 		assert.equal(safeFileName("lpt9.tar.gz", 0), "_lpt9.tar.gz");
@@ -2149,7 +2157,21 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 				"diagcab msu sct xbap vb shb ade mde accde accdb mdb slk iqy rdp one theme website pyz pyc appimage webloc inetloc " +
 				"fileloc mobileconfig vsix xlw wbk search-ms msh1xml printerexport vsdm afploc osax sparseimage swf WEBSITE Rdp";
 			for (const ending of endings.split(" ")) assert.equal(riskyName(`file.pdf.${ending}`), true, ending);
-			for (const n of ["a.pdf", "a.csv", "a.zip", "a.txt", "a.jpg", "a.html", "a.eml", "a.ics", "a.vsdx", "a.crt"])
+			for (const n of [
+				"a.pdf",
+				"a.csv",
+				"a.zip",
+				"a.txt",
+				"a.jpg",
+				"a.html",
+				"a.eml",
+				"a.ics",
+				"a.vsdx",
+				"a.crt",
+				"a.cdr",
+				"a.mat",
+				"a.out",
+			])
 				assert.equal(riskyName(n), false, n);
 			assert.equal(safeFileName(undefined, 4, "application/vnd.ms-excel"), "attachment-4", "no .xls from Content-Type");
 			assert.equal(safeFileName(undefined, 4, "application/msword"), "attachment-4", "no .doc from Content-Type");

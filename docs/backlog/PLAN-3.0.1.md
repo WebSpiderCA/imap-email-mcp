@@ -33,6 +33,10 @@ an install from npm must show 0 findings.
 **Open question:** where HTML becomes text. `mailparser` does it for a message that has no text part, with `html-to-text`, which is
 what brings in `domutils`. `postal-mime` has a converter of its own; the comparison has to show whether it is good enough.
 
+**With the converter goes its guard:** `src/lib/mailText.ts` counts the HTML's nesting with `htmlparser2`, a direct dependency since
+3.0 only because `html-to-text` uses it, reads `mailparser`'s undocumented tree of parts, and has limits measured on that
+converter. Another converter needs its own measurements; `htmlparser2` goes when nothing uses it.
+
 **Docs:** the CHANGELOG, and "What `npm audit` shows" in `docs/guide/checking-a-release.md` goes, with the README's words on it.
 
 ## Close

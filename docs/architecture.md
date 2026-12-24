@@ -160,8 +160,10 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   ([`message.ts`](../src/lib/message.ts)); `received/` and each download have a size limit
   ([`attachments.ts`](../src/lib/attachments.ts)); a conversation is followed up to a fixed number of messages
   ([`headerThread.ts`](../src/lib/headerThread.ts), [`thread.ts`](../src/lib/thread.ts)); trimming takes time in proportion
-  to the text ([`trim.ts`](../src/lib/trim.ts)); HTML over 524,288 characters, or with more than 25 quotes, lists, links and
-  headings inside each other, isn't turned into text, and the result says so ([`mailText.ts`](../src/lib/mailText.ts)).
+  to the text ([`trim.ts`](../src/lib/trim.ts)); HTML over 524,288 characters without its comments, style sheets
+  and pasted pictures, or with more than 25 quotes, lists, links and headings inside each other (fewer with very many
+  lines in them), isn't turned into text, and the result says so. The converter's own parser counts them, on exactly what
+  the converter then gets ([`mailText.ts`](../src/lib/mailText.ts)).
   Tests: [`read.test.ts`](../test/read.test.ts), "get_email refuses a message over 50 MiB";
   [`attachments.test.ts`](../test/attachments.test.ts), "MAX_RECEIVED_BYTES caps what received/ holds";
   [`thread.test.ts`](../test/thread.test.ts), "1,200 replies to the start message over INBOX and Sent";

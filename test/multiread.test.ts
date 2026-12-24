@@ -617,6 +617,18 @@ describe("reads across accounts: a server that keeps sending fails only its own 
 		for (const s of servers) await new Promise<void>((resolve) => s.server.close(resolve));
 	});
 
+	it("an IMAP_SOCKET_TIMEOUT longer than a timer can be isn't a limit of no time", async () => {
+		const quick = config.accounts?.[1];
+		assert.ok(quick);
+		const { socketTimeout } = quick.imap;
+		quick.imap.socketTimeout = 3_000_000_000;
+		try {
+			assert.equal((await call(mcp, "list_emails", { account: "all" })).accounts_failed, undefined);
+		} finally {
+			quick.imap.socketTimeout = socketTimeout;
+		}
+	});
+
 	for (const tool of ["list_emails", "list_folders"] as const) {
 		it(`${tool}: a server that keeps sending without answering is given up at the limit`, async () => {
 			const endless = config.accounts?.[0];

@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { accountName } from "../config.ts";
 import { MAX_UID } from "../constants.ts";
-import { InputError } from "../errors.ts";
+import { ImapError, InputError } from "../errors.ts";
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
 import type { LogFields } from "../logger.ts";
 import { loggerOf } from "../logger.ts";
@@ -458,6 +458,12 @@ export const organiseHandlers = {
 				// either check can't turn into a "deleted" for a message that is still in the folder.
 				const removed = await removeOne(client, uid);
 				if (removed !== "removed") {
+					// Read off a lost connection, a refusal may not be one: the server may have done it before that.
+					if (!client.usable) {
+						throw new ImapError(
+							`The connection was lost while deleting UID ${uid} for good (its state is unknown: check "${folder}" before retrying)`,
+						);
+					}
 					// flagged but not purged is partial, like a copy whose original stayed; refused outright changed nothing
 					return {
 						deleted: false,

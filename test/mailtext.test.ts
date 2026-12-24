@@ -3,6 +3,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { simpleParser } from "mailparser";
+import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -180,6 +181,113 @@ describe("which HTML is turned into text", () => {
 		assert.match(text, /^Plain\s+Before/);
 	});
 
+	it("each part is measured alone, on exactly what is converted", async () => {
+		const many = MAX_HTML_NESTING + 5;
+		const plain = "Content-Type: text/plain\r\n\r\nPlain";
+		const deep = HTML + quotes(many, "x");
+		// What the first part leaves open would hide the next one's nesting if they were read as one document.
+		for (const first of ["<!--", "<title>", "<p a='", "<style>", "<x>".repeat(many)]) {
+			const { text, htmlSkipped } = await readMail(Buffer.from(mime("mixed", [plain, HTML + first, deep])));
+			assert.equal(htmlSkipped, "nested too deeply to turn into text", first);
+			assert.equal(text.trim(), "Plain", first);
+		}
+		const closed = "<blockquote></x>".repeat(many);
+		const stack = await readMail(Buffer.from(mime("mixed", [plain, HTML + "<x>".repeat(many), HTML + closed])));
+		assert.equal(stack.htmlSkipped, "nested too deeply to turn into text");
+		// Two parts that are fine alone are fine together.
+		const half = HTML + "<blockquote>".repeat(MAX_HTML_NESTING - 5) + "x";
+		const both = await readMail(Buffer.from(mime("mixed", [plain, half, half])));
+		assert.equal(both.htmlSkipped, undefined);
+		assert.equal(both.text.match(/x/g)?.length, 2);
+	});
+
+	it("many lines inside fewer levels are too deep as well", async () => {
+		const levels = MAX_HTML_NESTING - 5;
+		assert.equal(isNestedTooDeep("<ul>".repeat(levels) + "x<br>".repeat(1000)), false);
+		assert.equal(isNestedTooDeep("<ul>".repeat(levels) + "x<br>".repeat(60_000)), true);
+		assert.equal(isNestedTooDeep("<ul>".repeat(levels) + "x\n".repeat(60_000)), true);
+		assert.equal(isNestedTooDeep("<b>".repeat(1001)), true);
+		assert.equal(isNestedTooDeep("<p>x</p>".repeat(60_000)), false);
+	});
+
+	it("the check and the converter use one copy of the parser", () => {
+		const own = createRequire(import.meta.url);
+		const converter = createRequire(createRequire(own.resolve("mailparser")).resolve("html-to-text"));
+		assert.equal(converter.resolve("htmlparser2"), own.resolve("htmlparser2"));
+	});
+
+	it("the text is mailparser's own, also with several parts and a message in the message", async () => {
+		const plain = "Content-Type: text/plain; charset=utf-8\r\n\r\ncafé\r\n\r\nsecond";
+		const html = `${HTML}<p>One<br/>\r\ntwo</p><ul><li>three</ul>`;
+		const inner =
+			"Content-Type: message/rfc822\r\nContent-Disposition: inline\r\n\r\nFrom: Ann <ann@example.com>\r\nTo: a@example.com\r\nTo: b@example.com\r\n" +
+			`Subject: Inner\r\nDate: Tue, 02 Jun 2026 09:30:00 +0000\r\n${html}`;
+		for (const raw of [
+			mime("mixed", [html, plain]),
+			mime("mixed", [plain, html, PDF, html, plain]),
+			mime("mixed", [plain, inner]),
+			mime("mixed", [mime("alternative", [plain, html]).replaceAll("BB", "CC"), html]),
+			mime("mixed", [plain, `${HTML}<!-- <br/>\n --><p>x</p>`]),
+		]) {
+			const { text, mail, htmlSkipped } = await readMail(Buffer.from(raw), { html: true });
+			const expected = await simpleParser(raw);
+			assert.equal(text, expected.text);
+			assert.equal(mail.text, expected.text);
+			assert.equal(mail.html || undefined, expected.html || undefined);
+			assert.equal(htmlSkipped, undefined);
+		}
+	});
+
+	it("without any plain text, no part's words are lost, whatever tags stand in its comments or attributes", async () => {
+		const one = "<p>One</p>";
+		for (const [first, second] of [
+			[one, "<!-- <body> --><p>Two</p>"],
+			[one, "<script>var x = '<body>';</script><p>Two</p>"],
+			[one, "<a title='<body>'>Two</a>"],
+			["<body>One</body>", "<p>Two</p>"],
+			["<html><body>One</body>", "<p>Two</p>"],
+			["<!-- <body> --><p>One</p>", "<html><body>Two</body></html>"],
+			["<p>One</p><!--", "<p>Two</p>"],
+		] as const) {
+			const { text, htmlSkipped } = await readMail(Buffer.from(mime("mixed", [HTML + first, HTML + second])));
+			assert.match(text, /^One\n+Two$/, second);
+			assert.equal(htmlSkipped, undefined);
+		}
+	});
+
+	it("nothing is said of an HTML part without a word in it", async () => {
+		const inner = `Content-Type: message/rfc822\r\nContent-Disposition: inline\r\n\r\nSubject: Inner\r\n${HTML}`;
+		for (const raw of [mime("mixed", [inner]), mime("mixed", [HTML]), `${HTML}<p></p>`])
+			assert.equal((await readMail(Buffer.from(raw))).htmlSkipped, undefined, raw);
+	});
+
+	it("in HTML that is too long, only what the converter doesn't read is left out", async () => {
+		const bulk = `<!-- ${"x".repeat(MAX_HTML_CHARS)} -->`;
+		for (const part of [
+			`<a title="<style>">link</a>`,
+			`<a title="<!--">link</a>`,
+			"<textarea><style></textarea>",
+			"<!-->",
+			"<style/>",
+			"<style>p { a: b }</style>",
+			"<<!-- -->b>",
+		]) {
+			const html = `<p>Start</p>${bulk}${part}<p>End</p>`;
+			const plain = "Content-Type: text/plain\r\n\r\nPlain";
+			const { text, htmlSkipped } = await readMail(Buffer.from(mime("mixed", [plain, HTML + html])));
+			assert.equal(text, (await simpleParser(mime("mixed", [plain, HTML + html]))).text, part);
+			assert.equal(htmlSkipped, undefined, part);
+		}
+	});
+
+	it("a very long plain text isn't made into HTML", async () => {
+		const plain = `Content-Type: text/plain\r\n\r\n${"x\r\n".repeat(MAX_HTML_CHARS)}`;
+		const raw = Buffer.from(mime("mixed", [plain, `${HTML}<p>Short</p>`]));
+		const { mail, text } = await readMail(raw, { html: true });
+		assert.equal(String(mail.html).replaceAll("<br/>\n", ""), "<p>Short</p>");
+		assert.ok(text.length > MAX_HTML_CHARS && text.trimEnd().endsWith("Short"));
+	});
+
 	it("an end tag counts only where the parser takes it for one", () => {
 		const many = MAX_HTML_NESTING + 1;
 		const open = "<blockquote>";
@@ -194,6 +302,8 @@ describe("which HTML is turned into text", () => {
 			`<title>${open}</title>`,
 			"<li><a name=x></li>",
 			"<p>x<h1>y</h1>",
+			"<svg><a/></svg>",
+			"<math><blockquote/></math>",
 		])
 			assert.equal(isNestedTooDeep(`<ul>${flat.repeat(many * 4)}`), false, flat);
 		for (const nested of [
@@ -212,6 +322,8 @@ describe("which HTML is turned into text", () => {
 			`${open}<script>${end}</script >`,
 			`${open}<p><h1></p>`,
 			`${open}</blockquote/>`,
+			`<svg><ul/>${open}</ul>`,
+			`<math><h1/>${open}</h1>`,
 		])
 			assert.equal(isNestedTooDeep(nested.repeat(many)), true, nested);
 		assert.equal(isNestedTooDeep(`<!--${open.repeat(many)}`), false, "a comment that never ends");

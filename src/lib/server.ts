@@ -439,6 +439,9 @@ function singleAccountOnly(tool: string, accounts: readonly AccountConfig[], arg
  */
 const MAX_ACCOUNT_READ_MS = 10 * 60 * 1000;
 
+/** The longest time a timer takes, about 24 days: Node fires one with a longer time at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 /**
  * An account's config for its part of a read across accounts (2.3 audit, AC1): its IMAP socket timeout (how long a
  * command may wait with nothing from the server) no longer than its connection timeout, so a server that greets and
@@ -451,7 +454,7 @@ const MAX_ACCOUNT_READ_MS = 10 * 60 * 1000;
  */
 function acrossAccounts(account: AccountConfig): AccountConfig {
 	const { connectionTimeout, socketTimeout } = account.imap;
-	const { readLimit = Math.max(MAX_ACCOUNT_READ_MS, socketTimeout) } = account.imap;
+	const { readLimit = Math.min(Math.max(MAX_ACCOUNT_READ_MS, socketTimeout), MAX_TIMER_MS) } = account.imap;
 	return {
 		...account,
 		imap: { ...account.imap, socketTimeout: Math.min(connectionTimeout, socketTimeout), readLimit },
@@ -492,8 +495,8 @@ function acrossError(account: AccountConfig, err: unknown): string {
  * One of the MULTI_ACCOUNT_TOOLS across `chosen` (B22, D34 4): its arguments are checked once, before any connection
  * (a problem refuses the call), then each account is read in turn over its own connection, closed before the next
  * opens, so there is one connection at a time. A server that stops answering ends its account's part after its
- * connection timeout, and one that never gets done after MAX_ACCOUNT_READ_MS (acrossAccounts). An account whose read throws, whatever the Error, is `{ account, error }` (the
- * message a call for it alone would give, as that call reports any error, or the timeout's) and is listed in
+ * connection timeout, and one that never gets done after MAX_ACCOUNT_READ_MS (acrossAccounts). An account whose read
+ * throws, whatever the Error, is `{ account, error }` (the message a call for it alone would give, as that call reports any error, or the timeout's) and is listed in
  * accounts_failed, never shown as empty.
  *
  * An account is read only while the messages already listed plus the call's limit are at most `cap` (the first always
