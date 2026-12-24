@@ -12,6 +12,7 @@ One process, started by the MCP client. It keeps no connection to a mail server 
 below is a group of modules, and **a module imports only from its own box or from boxes below it**, never in a cycle.
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 480}}}%%
 flowchart TB
     client["MCP client (the assistant's program)"]
 
