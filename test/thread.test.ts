@@ -1213,3 +1213,144 @@ describe("get_thread reads at most 1,000 messages a call (B15)", () => {
 		);
 	});
 });
+
+// B94: the lookup by headers, command by command. r-0, the start, is in Archive with a message of another conversation
+// that has its subject; r-1, in Sent, has it too; r-2 and r-3, in INBOX, have their own, so only an ID search finds them:
+// r-2 in the first round (by r-1's ID), r-3 in the second, and the third, for r-3's ID, finds nothing new.
+describe("get_thread by headers: the commands of a lookup in three folders (B94)", () => {
+	const { archive, sent } = LAYOUTS.plain as { archive: string; sent: string };
+	const everyMessage = ["r-0", "r-1", "r-2", "r-3"].map((id) => `<${id}@example.com>`);
+
+	/** What the lookup reads of the messages `uids`. */
+	const fetched = (uids: string): string =>
+		`UID FETCH ${uids} (UID FLAGS BODYSTRUCTURE ENVELOPE INTERNALDATE BODY.PEEK[HEADER.FIELDS (message-id in-reply-to references x-forwarded-message-id)])`;
+	/** The search for messages linked to one ID, or to either of two. */
+	const linkedTo = (...ids: string[]): string => {
+		const each = ids.map((name) => {
+			const id = `<${name}@example.com>`;
+			return `OR OR HEADER MESSAGE-ID ${id} HEADER IN-REPLY-TO ${id} OR HEADER REFERENCES ${id} HEADER X-FORWARDED-MESSAGE-ID ${id}`;
+		});
+		return `UID SEARCH ${ids.length > 1 ? "OR " : ""}${each.join(" ")}`;
+	};
+	/** The commands up to the first ID search: the start message's, then each folder's candidates. */
+	const candidates = [
+		...[`EXAMINE ${archive}`, fetched("1")],
+		...[`EXAMINE ${archive}`, "UID SEARCH SUBJECT trip", fetched("2")],
+		...[`EXAMINE ${sent}`, "UID SEARCH SUBJECT trip", fetched("1")],
+		...["EXAMINE INBOX", "UID SEARCH SUBJECT trip"],
+	];
+
+	/** What get_thread answers for r-0, and the lookup's commands in order, each without its tag. */
+	const lookup = async (...plugins: MockPlugin[]): Promise<{ res: Thread; commands: string[] }> => {
+		const storage = LAYOUTS.plain.storage() as LayoutStorage;
+		const replyTo = (id: string): string => `In-Reply-To: <${id}@example.com>\r\n`;
+		storage["INBOX."].folders.Archive.messages = [
+			{ raw: threadMsg("r-0", { subject: "trip" }), internaldate: threadDay(1) },
+			{ raw: threadMsg("other", { subject: "Re: trip" }), internaldate: threadDay(2) },
+		];
+		storage["INBOX."].folders.Sent.messages = [
+			{ raw: threadMsg("r-1", { subject: "Re: trip", extra: replyTo("r-0") }), internaldate: threadDay(3) },
+		];
+		storage.INBOX.messages = [
+			{ raw: threadMsg("r-2", { subject: "flights", extra: replyTo("r-1") }), internaldate: threadDay(4) },
+			{ raw: threadMsg("r-3", { subject: "hotels", extra: replyTo("r-2") }), internaldate: threadDay(5) },
+		];
+		const received: string[] = [];
+		const recorded = ["EXAMINE", "SELECT", "UID SEARCH", "SEARCH", "UID FETCH", "FETCH", ...MUTATING_COMMANDS];
+		const server = hoodiecrow({ storage, plugins: [...plugins, recordCommands(recorded, received)] });
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const client = await connectMcp(envFor(server.address().port));
+		try {
+			const res = await call(client, "get_thread", { uid: 1, folder: archive, previews: false });
+			return { res, commands: received.map((c) => c.trim().replace(/^\S+ /, "")) };
+		} finally {
+			await client.close();
+			await new Promise<void>((resolve) => server.close(resolve));
+		}
+	};
+	const ids = (res: Thread): (string | undefined)[] => res.messages.map((m) => m.message_id);
+
+	it("the candidates of each folder, then round after round of ID searches, always in the folders' order", async () => {
+		const { res, commands } = await lookup();
+		assert.ok(!res.error, res.error);
+		assert.deepEqual(ids(res), everyMessage);
+		assert.deepEqual(res.folders_searched, [archive, sent, "INBOX"]);
+		assert.deepEqual([res.folders_failed, res.links_not_followed], [undefined, undefined]);
+		assert.deepEqual(commands, [
+			...candidates,
+			...[`EXAMINE ${archive}`, linkedTo("r-0", "r-1")],
+			...[`EXAMINE ${sent}`, linkedTo("r-0", "r-1")],
+			...["EXAMINE INBOX", linkedTo("r-0", "r-1"), fetched("1")],
+			...[`EXAMINE ${archive}`, linkedTo("r-2")],
+			...[`EXAMINE ${sent}`, linkedTo("r-2")],
+			...["EXAMINE INBOX", linkedTo("r-2"), fetched("2")],
+			...[`EXAMINE ${archive}`, linkedTo("r-3")],
+			...[`EXAMINE ${sent}`, linkedTo("r-3")],
+			...["EXAMINE INBOX", linkedTo("r-3")],
+		]);
+	});
+
+	it("a folder that fails in the second round is in folders_failed once, and isn't opened again", async () => {
+		// The first search for r-2's ID is the second round's, in Archive.
+		let searches = 0;
+		const { res, commands } = await lookup(
+			refuse("UID SEARCH", (data) => String(data).includes("<r-2@example.com>") && searches++ === 0),
+		);
+		assert.ok(!res.error, res.error);
+		assert.deepEqual(
+			res.folders_failed.map((f) => f.folder),
+			[archive],
+		);
+		assert.deepEqual(res.folders_searched, [archive, sent, "INBOX"], "it was searched before");
+		assert.deepEqual(ids(res), everyMessage, "what it gave before stays, and the others are still searched");
+		assert.deepEqual(commands, [
+			...candidates,
+			...[`EXAMINE ${archive}`, linkedTo("r-0", "r-1")],
+			...[`EXAMINE ${sent}`, linkedTo("r-0", "r-1")],
+			...["EXAMINE INBOX", linkedTo("r-0", "r-1"), fetched("1")],
+			...[`EXAMINE ${archive}`, linkedTo("r-2")],
+			...[`EXAMINE ${sent}`, linkedTo("r-2")],
+			...["EXAMINE INBOX", linkedTo("r-2"), fetched("2")],
+			...[`EXAMINE ${sent}`, linkedTo("r-3")],
+			...["EXAMINE INBOX", linkedTo("r-3")],
+		]);
+	});
+
+	it("a folder that can't be opened for its candidates is in folders_failed once, and no ID search is run in it", async () => {
+		const { res, commands } = await lookup(refuse("EXAMINE", (data) => String(data).includes(sent)));
+		assert.ok(!res.error, res.error);
+		assert.deepEqual(
+			res.folders_failed.map((f) => f.folder),
+			[sent],
+		);
+		assert.deepEqual(res.folders_searched, [archive, "INBOX"]);
+		// Without r-1 nothing links r-2 to r-0.
+		assert.deepEqual(ids(res), ["<r-0@example.com>"]);
+		assert.deepEqual(commands, [
+			...candidates.slice(0, 6),
+			...["EXAMINE INBOX", "UID SEARCH SUBJECT trip"],
+			...[`EXAMINE ${archive}`, linkedTo("r-0")],
+			...["EXAMINE INBOX", linkedTo("r-0")],
+		]);
+	});
+
+	it("a refused SUBJECT search is no failure: the ID searches find the same messages", async () => {
+		const { res } = await lookup(refuse("UID SEARCH", (data) => /SUBJECT/.test(String(data))));
+		assert.ok(!res.error, res.error);
+		assert.deepEqual(ids(res), everyMessage);
+		assert.deepEqual(res.folders_searched, [archive, sent, "INBOX"]);
+		assert.equal(res.folders_failed, undefined);
+	});
+
+	it("a connection lost during an ID search is an error, not a failed folder", async () => {
+		const { res } = await lookup((server) => {
+			const search = server.getCommandHandler("UID SEARCH") as CommandHandler;
+			server.setCommandHandler("UID SEARCH", (connection, parsed, data, callback) => {
+				if (!/HEADER/.test(String(data))) return search(connection, parsed, data, callback);
+				connection.socket.destroy();
+				return undefined;
+			});
+		});
+		assert.match(res.error, /^Error: /);
+	});
+});
