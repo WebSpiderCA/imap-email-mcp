@@ -1,16 +1,44 @@
 import js from "@eslint/js";
 import eslintConfigPrettier from "eslint-config-prettier";
+import jsdocPlugin from "eslint-plugin-jsdoc";
 import prettierPlugin from "eslint-plugin-prettier";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
 const TS = ["**/*.ts"];
 
+/**
+ * The most statements a small helper's body has: one that is a single expression, or has at most this many statements at its
+ * top level, may have a one-line comment without tags (AGENTS.md, "Documentation"; B65).
+ */
+const SMALL_HELPER_STATEMENTS = 4;
+
+/** A function in any form; a method's or a constructor's is a FunctionExpression. */
+const FUNCTION = ":matches(ArrowFunctionExpression, FunctionDeclaration, FunctionExpression)";
+const LARGE = `[body.body.length>${SMALL_HELPER_STATEMENTS}]`;
+
+/** The functions whose comment must name every parameter and the result: all but a small helper with a one-line comment. */
+const FULLY_DOCUMENTED = [
+	FUNCTION + LARGE,
+	// endLine counts the comment's own lines from 0, so this is a comment of two lines or more.
+	{ context: `${FUNCTION}:not(${LARGE})`, comment: "JsdocBlock[endLine>0]" },
+];
+const EVERY_COMMENT = { contexts: ["any"] };
+
 export default [
 	// Kept in sync with .prettierignore: a path added or removed here is added or removed there too. Only the paths
 	// that can hold code are listed; ESLint ignores node_modules/ itself.
 	{
-		ignores: ["node_modules/", "dist/", "coverage/", ".run/", "docs/backlog/", "docs/ops/", "test/fixtures/"],
+		ignores: [
+			"node_modules/",
+			"dist/",
+			"coverage/",
+			".run/",
+			"docs/api/",
+			"docs/backlog/",
+			"docs/ops/",
+			"test/fixtures/",
+		],
 	},
 	{
 		// The core rules for the .js files (scripts/ and this file) and for .ts; the TypeScript blocks below
@@ -50,6 +78,56 @@ export default [
 		files: ["src/**/*.ts"],
 		ignores: ["src/lib/logger.ts"],
 		rules: { "no-console": "error" },
+	},
+	{
+		// AGENTS.md's "Documentation", as far as a rule can check it (B65): that a comment is there and complete. That it is
+		// true, no rule can tell. The tests' helpers follow the same standard unchecked.
+		files: ["src/**/*.ts"],
+		plugins: { jsdoc: jsdocPlugin },
+		settings: { jsdoc: { mode: "typescript", tagNamePreference: { returns: "return" } } },
+		rules: {
+			// Every class, type, method and named function, one inside another function too; not a callback without a name.
+			"jsdoc/require-jsdoc": [
+				"error",
+				{
+					// The fixer adds an empty comment, which only hides what is missing.
+					enableFixer: false,
+					exemptEmptyConstructors: false,
+					require: {
+						ArrowFunctionExpression: true,
+						ClassDeclaration: true,
+						ClassExpression: true,
+						FunctionDeclaration: true,
+						FunctionExpression: true,
+						MethodDefinition: true,
+					},
+					contexts: ["TSTypeAliasDeclaration"],
+				},
+			],
+			"jsdoc/require-description": ["error", EVERY_COMMENT],
+			// A description that only says the name again.
+			"jsdoc/informative-docs": "error",
+			"jsdoc/require-param": ["error", { contexts: FULLY_DOCUMENTED, checkDestructured: false, enableFixer: false }],
+			// The declared names, in the signature's order.
+			"jsdoc/check-param-names": ["error", { checkDestructured: false }],
+			"jsdoc/require-param-description": ["error", EVERY_COMMENT],
+			// No hyphen: `@param name What`.
+			"jsdoc/require-hyphen-before-param-description": ["error", "never"],
+			// Also for a promise of nothing ("A promise that resolves when ..."); a plain void function has no @return.
+			"jsdoc/require-returns": ["error", { contexts: FULLY_DOCUMENTED, forceReturnsWithAsync: true }],
+			"jsdoc/require-returns-check": "error",
+			"jsdoc/require-returns-description": ["error", EVERY_COMMENT],
+			// The signature has the types: no {type} in a tag, and no @type or @typedef. no-types skips every comment when it is
+			// given EVERY_COMMENT's context.
+			"jsdoc/no-types": "error",
+			// @return and not @returns (tagNamePreference), and no misspelt tag.
+			"jsdoc/check-tag-names": ["error", { typed: true }],
+			"jsdoc/empty-tags": "error",
+			"jsdoc/check-alignment": "error",
+			"jsdoc/multiline-blocks": "error",
+			// A block with tags that starts with /* isn't read by any of these rules.
+			"jsdoc/no-bad-blocks": "error",
+		},
 	},
 	{
 		// These match control characters on purpose: the preview turns them into spaces, and the tests check that a

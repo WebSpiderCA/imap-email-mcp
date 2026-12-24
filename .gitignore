@@ -27,6 +27,8 @@ npm-debug.log*
 # Build outputs
 dist/
 build/
+# TypeDoc's pages (npm run docs:api)
+docs/api/
 
 # Package manager locks (optional - uncomment if you want to include)
 # package-lock.json

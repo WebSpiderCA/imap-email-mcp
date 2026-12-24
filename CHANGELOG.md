@@ -123,6 +123,8 @@ cut with.
   (`npm run test:integration`), beside the mock ones; no change to the server's behaviour.
 - Development only: a CI job measures how much of `src/` the tests run and fails when it falls below the floor, and a
   test that hangs fails after two minutes; no change to the server's behaviour.
+- Development only: ESLint checks that everything in `src/` has a complete comment, and `npm run docs:api` makes an API
+  reference from the comments, which CI keeps with each run; no change to the server's behaviour.
 
 ### Fixed
 

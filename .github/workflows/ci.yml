@@ -58,6 +58,15 @@ jobs:
       - run: npm run build
       # docs/reference/tools.md is what the tool definitions give (B74). If not: npm run docs:tools, and commit it.
       - run: npm run docs:check
+      # The API reference, from the comments in src/ (B65): a link in one that leads nowhere fails it. The pages aren't
+      # committed; they are kept with the run, to be downloaded.
+      - run: npm run docs:api
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-reference
+          path: docs/api/
+          if-no-files-found: error
+          retention-days: 14
 
   # The shipped dist/ tested, not only the sources: the tests that start the server as a child process start the
   # built dist/index.js instead (IMAP_MCP_ENTRY, read by test/support/mcp.ts).
