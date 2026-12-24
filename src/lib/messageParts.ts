@@ -170,7 +170,7 @@ export function messageParts(structure: MessageStructureObject | undefined): Mes
 	 * Put a part in `out`, or each part of a multipart, in order and at any depth.
 	 *
 	 * @param node The part; anything but an object is passed over.
-	 * @param inRelated Whether a multipart/related is above it: an image with a Content-ID there is an embedded one.
+	 * @param inRelated Whether a multipart/related is above it: an image with a Content-ID there is embedded unless it is marked attachment.
 	 * @param parent The type of the multipart right above it; null for the message itself.
 	 */
 	const walk = (node: MessageStructureObject | undefined, inRelated: boolean, parent: string | null): void => {

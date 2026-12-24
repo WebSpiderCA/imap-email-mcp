@@ -1,0 +1,113 @@
+# B65: TSDoc checked in CI, and a generated reference
+
+**Size:** S–M. **Decision:** D29.
+
+## What to build
+
+1. `eslint-plugin-jsdoc` (a new development dependency, allowed here) in `eslint.config.js` for `src/**/*.ts`: every function,
+   method, class and exported type has a comment; every parameter is described under its own name; `@return` where something
+   is returned; no `{types}` in tags. Errors, not warnings.
+2. TypeDoc (a new development dependency) with `npm run docs:api`, writing to `docs/api/` (git-ignored), with
+   `validation` for broken links set to fail. CI's lint job runs it and keeps the result as an artifact.
+3. Fix what the rules find.
+
+## Traps
+
+- `AGENTS.md` writes `@param name What` with no hyphen, and `@return`, not `@returns`: set the plugin's tag preference to
+  match, or it reports every comment in the code.
+- The rules prove a comment exists, not that it is true. Where one is missing, read the code and write what it does; don't
+  fill gaps with the function's name in other words.
+- Check that the TypeDoc version supports the TypeScript in use (6.0.x) before anything else. If none does, build part 1
+  and say so.
+- `private` and unexported functions aren't in TypeDoc's output by default; the lint rule is what covers them.
+
+## Proof
+
+Remove one comment, one `@param` and one `@return` in a scratch copy: lint fails on each. `npm test` is unchanged and the
+built `.js` files are identical to the base's.
+
+## Docs
+
+CHANGELOG: development only.
+
+## Open questions
+
+- Commit the generated pages, or keep them as a CI artifact? Default: an artifact, so diffs stay readable. The user-facing
+  tool reference is B74 and is committed.
+
+## Step 0
+
+Built on 2026-12-24 on b95-attachment-folder-class (#100) with backlog-v3.0 merged in.
+
+### The two tools
+
+| | eslint-plugin-jsdoc `^63.3.3` | typedoc `^0.28.20` |
+|---|---|---|
+| ESLint 9.39, TypeScript 6.0 | peer `eslint` `^9.0.0` among others; needs no TypeScript | peer `typescript` up to `6.0.x` (support added in 0.28.18) |
+| Node 22.18 | `^22.13.0 \|\| >=24` | `>= 18` |
+| Licence | BSD-3-Clause | Apache-2.0 |
+
+- **Not the plugin's newest major:** from 64.0.0 it needs Node 22.22.2, above this project's minimum (22.18.0). 63.3.3 is the last
+  of 63. A Dependabot update to 64 or later raises what a contributor needs, not what the server does.
+- They bring 34 packages, all for development only, none with an install script: MIT, BSD, Apache-2.0, BlueOak-1.0.0, and two data
+  packages of `spdx-expression-parse` under CC0-1.0 and CC-BY-3.0. Nothing of them ships.
+- `npm audit --omit=dev` stays 0. `npm audit` goes from 3 to 5 moderate: TypeDoc's `minimatch` 10 can be made slow by a hostile
+  pattern (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4). No fixed 10.x exists and TypeDoc asks for `^10.2.5`. The patterns it gets are
+  those in `typedoc.json`, so nobody else's text reaches it. Accepted, not overridden.
+
+### The rules, against AGENTS.md
+
+| AGENTS.md | Checked by |
+|---|---|
+| Every function, method and class gets JSDoc; the spec's types | `require-jsdoc`: classes, type aliases, methods, constructors, and every function with a name, inside another function and as an object's property too. Not a callback without a name |
+| A summary | `require-description` |
+| Every parameter, in signature order, with the declared name | `require-param`, `check-param-names`, `require-param-description` |
+| No `{type}` braces | `no-types`; `check-tag-names` with `typed` refuses `@type` and `@typedef` |
+| `@param name What`, no hyphen | `require-hyphen-before-param-description: never` |
+| `@return`, not `@returns` | `tagNamePreference`, reported by `check-tag-names` |
+| `@return` left out for plain `void`, there for a promise of nothing | `require-returns` with `forceReturnsWithAsync`, `require-returns-check`, `require-returns-description` |
+| A small helper may use one line | below |
+
+- **A small helper** is a function whose body is one expression, or has at most four statements at its top level. Its comment may be
+  one line without tags. A comment of two lines or more names every parameter and the result, whatever the size. Four is the most
+  that a one-line comment in `src/` had, so AGENTS.md's practice sets the figure. A selector can count statements but not lines, so a
+  function with one long `try` counts as small (`withFile` in `logFile.ts`).
+- `informative-docs` fails a description that only says the name again (`@param path The path.`). It found 17.
+- **Off, since no rule fits:** that a summary starts with a verb, that a class's comment starts with its name, that a group of
+  constants has a comment, that a changed function's comment is still true. The blank line before the tags isn't in AGENTS.md's
+  example but is everywhere in the code, so neither is required.
+- `require-jsdoc`'s fixer is off: it writes an empty comment.
+- `no-types` takes no notice of comments when it is given the context `any`, as the other rules are. A break showed it; it has the
+  default contexts.
+
+### What they found in `src/`
+
+No top-level function, method, class or type lacked a comment. 52 functions inside others, or set as a property, did. Five had a
+comment without its tags. 17 descriptions only said the name again. All are written from the code. Five comments had their
+"Throws ..." below the last `@param`, where the reference shows it as part of that parameter: moved up.
+
+**The code is the same:** `dist/` built before and after has the same 80 `.js` and `.d.ts` files, equal once comments are taken out
+(compared as printed by TypeScript without comments, and token by token).
+
+### Tests and scripts
+
+The same rules would report 540 places in `test/*.test.ts` (most a named function inside a test), 15 in `test/integration/`, 43 in
+`test/support/` and 9 in `scripts/`. 43 comments in the helpers aren't a small change, so the rules are for `src/` only, as the spec has it.
+
+### The reference
+
+- One page for each module, with what it exports: `typedoc.json`, `npm run docs:api`, about 4 MB in `docs/api/` (ignored by Git,
+  Prettier and ESLint, and not in the npm package, whose file list is unchanged).
+- Any warning fails it, a link that leads nowhere among them. `src/` has no `{@link}` today.
+- Raw HTML is off (`markdownItOptions`): with TypeDoc's default the browser takes the `<name>` of a comment for a tag, and the word
+  disappears. It was so in eight comments.
+- TypeDoc never shows a file's own comment when that has `@license`, as all here do, so a module's page starts with its list.
+  `docs/architecture.md` says what each module is for. A type that isn't exported is named without a link.
+
+### The open question
+
+An artifact, as proposed: `api-reference`, kept 14 days, from CI's lint job.
+
+## Review
+
+(Filled in by the review stage.)
