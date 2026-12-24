@@ -241,11 +241,11 @@ describe("the log file (B61)", () => {
 		const file = new LogFile(path);
 		assert.ok(!existsSync(path), "not before it is opened");
 		file.open();
-		assert.equal(statSync(path).size, 0);
-		if (POSIX) assert.equal(statSync(path).mode & 0o777, 0o600);
+		assert.equal(readFileSync(path, "utf8"), "");
 		file.append("one");
 		new LogFile(path).append("two");
 		assert.equal(readFileSync(path, "utf8"), "one\ntwo\n");
+		if (POSIX) assert.equal(statSync(path).mode & 0o777, 0o600);
 	});
 
 	it("is renamed to .1 when a line would take it over the limit, replacing the last one", () => {
@@ -280,6 +280,16 @@ describe("the log file (B61)", () => {
 		assert.equal(statSync(path).size, 500);
 	});
 
+	it("a file that is no marker is left alone, however old", () => {
+		const path = join(newFolder(), "imap.log");
+		const old = new Date(Date.now() - 11_000);
+		writeFileSync(`${path}.rotating`, "someone's");
+		utimesSync(`${path}.rotating`, old, old);
+		const file = new LogFile(path, 250);
+		for (let i = 0; i < 4; i++) file.append(LINE);
+		assert.equal(readFileSync(`${path}.rotating`, "utf8"), "someone's");
+	});
+
 	it("another process renaming it is left to, unless it ended while doing so", () => {
 		const path = join(newFolder(), "imap.log");
 		const marker = `${path}.rotating`;
@@ -292,10 +302,6 @@ describe("the log file (B61)", () => {
 		file.append(LINE);
 		file.append(LINE);
 		assert.deepEqual([existsSync(marker), statSync(`${path}.1`).size, statSync(path).size], [false, 400, 100]);
-		writeFileSync(marker, "someone's");
-		utimesSync(marker, old, old);
-		for (let i = 0; i < 3; i++) file.append(LINE);
-		assert.equal(readFileSync(marker, "utf8"), "someone's", "a file that is no marker is left alone");
 	});
 
 	it("renamed by another process at the same moment isn't renamed again", (t) => {
@@ -331,12 +337,15 @@ describe("the log file (B61)", () => {
 			fork(fileURLToPath(new URL("./support/logwriter.js", import.meta.url)), [path, "45000", name, String(count)]),
 		);
 		t.after(() => children.forEach((child) => child.kill()));
+		const ended = Promise.all(children.map((child) => new Promise((resolve) => child.once("exit", resolve))));
 		const answers = () =>
 			Promise.all(children.map((child) => new Promise((resolve) => child.once("message", resolve))));
 		assert.deepEqual(new Set(await answers()), new Set(["ready"]));
 		const done = answers();
 		children.forEach((child) => child.send("go"));
 		assert.deepEqual((await done).flat(), []);
+		// Not only answered: a process killed while it ends leaves an empty coverage file, which fails the coverage job.
+		await ended;
 		const lines = [`${path}.1`, path].flatMap((file) => readFileSync(file, "utf8").trimEnd().split("\n"));
 		const expected = names.flatMap((name) => Array.from({ length: count }, (_, i) => `${name} ${i} ${"x".repeat(80)}`));
 		assert.deepEqual(lines.sort(), expected.sort());
@@ -374,9 +383,12 @@ describe("the log file (B61)", () => {
 		writeFileSync(at("target"), "", { mode: 0o600 });
 		symlinkSync(at("target"), at("link"));
 		symlinkSync(at("nowhere"), at("dangling"));
+		assert.match(logFileProblem(at("dangling")), /is not a plain file$/);
+		assert.ok(!existsSync(at("nowhere")), "the startup check makes nothing");
 		for (const name of ["link", "dangling"]) assertRefused(at(name), "is not a plain file");
 		assert.equal(statSync(at("target")).size, 0);
-		assert.ok(!existsSync(at("nowhere")));
+		// Windows follows the link when it opens it: an empty file may be made there, and nothing is written to it.
+		if (POSIX) assert.ok(!existsSync(at("nowhere")));
 	});
 
 	it("needs an absolute path in a folder that exists; the check makes nothing", () => {
