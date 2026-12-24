@@ -31,7 +31,7 @@ an install from npm must show 0 findings.
    finds in a draft must be identical: they decide who gets the mail.
 
 **Open question:** where HTML becomes text. `mailparser` does it for a message that has no text part, with `html-to-text`, which is
-what brings in `domutils`. `postal-mime` has its own way or none that fits; the comparison has to show which.
+what brings in `domutils`. `postal-mime` has a converter of its own; the comparison has to show whether it is good enough.
 
 **Docs:** the CHANGELOG, and the README's "What `npm audit` shows" goes.
 
