@@ -36,7 +36,8 @@ None.
 
 ## Step 0
 
-Built on 2026-12-23 on b68-markdown-bodies, with b69-rename merged in. Three items are built at a time now, and this one
+Built on 2026-12-23 on b68-markdown-bodies, with b69-rename and then b72-security-architecture
+merged in (B72 left the generator's commands in CONTRIBUTING.md and the links from docs/architecture.md to this item). Three items are built at a time now, and this one
 comes before the other documentation items: CI keeps the reference current, so they needn't come first.
 
 ### The reference

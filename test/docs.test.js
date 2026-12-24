@@ -281,7 +281,8 @@ describe("the guides' links and names (B74)", () => {
 
 	it("lead to a file and a heading that are there", () => {
 		let count = 0;
-		for (const file of ["README.md", "CHANGELOG.md", REFERENCE, ...GUIDES]) {
+		const others = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "docs/architecture.md"];
+		for (const file of [...others, REFERENCE, ...GUIDES]) {
 			const links = tokensOf(read(file)).flatMap(({ children }) =>
 				(children ?? []).filter(({ type }) => type === "link_open").map((token) => token.attrGet("href")),
 			);
