@@ -1,6 +1,6 @@
 {
 	"name": "@webspiderca/imap-email-mcp",
-	"version": "2.3.0",
+	"version": "3.0.0",
 	"description": "IMAP Email MCP Server (Enterprise Fork): gives Claude Code and other MCP clients email through IMAP/SMTP. Read, search, compose, and manage emails from any IMAP provider.",
 	"type": "module",
 	"main": "dist/index.js",

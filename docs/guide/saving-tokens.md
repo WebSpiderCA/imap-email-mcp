@@ -100,7 +100,7 @@ The numbers come from a script in the server's code:
 npm run docs:sizes
 ```
 
-They are for version 2.3.0 of the server with the changes made for 3.0, measured on 2026-12-24. The mailbox was a made-up one on the same computer, with 20 ordinary emails of three short lines and a conversation of ten.
+They are for version 3.0.0 of the server, measured on 2026-12-24. The mailbox was a made-up one on the same computer, with 20 ordinary emails of three short lines and a conversation of ten.
 
 - **Characters** are counted. The list of tools is counted as the server sends it, and your client may pass on less than that.
 - **Tokens are an estimate:** the characters divided by four. Each model counts in its own way, so the real number can differ a good deal.

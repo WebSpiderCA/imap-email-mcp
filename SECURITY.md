@@ -11,11 +11,11 @@ Only the newest release gets security fixes. A fix is made in the next release, 
 
 | Version         | Security fixes                         |
 | --------------- | -------------------------------------- |
-| 2.3.x           | Yes, until a newer version is released |
-| 2.2.x and older | No: update                             |
+| 3.0.x           | Yes, until a newer version is released |
+| 2.3.x and older | No: update                             |
 
-3.0 is being built and isn't released. Once it is, it takes the place of 2.3 in this table. It needs Node.js 22.18 or later,
-and the MCP client's configuration must name the new entry point: see [the changelog](CHANGELOG.md).
+3.0 needs Node.js 22.18 or later, and an MCP client's configuration that runs a clone must name the new entry point: see
+[the changelog](CHANGELOG.md).
 
 The npm package `imap-email-mcp`, without a scope, is the original project, not this one. Report a problem in it to
 [its author](https://github.com/jdickey1/imap-email-mcp), and here too if this server has it.

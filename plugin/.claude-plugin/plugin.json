@@ -1,7 +1,7 @@
 {
 	"name": "imap-email",
 	"displayName": "IMAP Email MCP Server (Enterprise Fork)",
-	"version": "2.3.0",
+	"version": "3.0.0",
 	"description": "Read, search, draft and organise the email of any IMAP provider. The password stays in your system's credential store; sending and permanent delete are off until you turn them on.",
 	"author": {
 		"name": "WebSpiderCA",

@@ -4,7 +4,7 @@ A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that p
 
 > **This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp) with safety and correctness fixes. This fork's npm package is `@webspiderca/imap-email-mcp`. The one without the scope, `imap-email-mcp`, is the original, so `npx -y imap-email-mcp` does **not** run this fork.
 
-> **What's new:** 2.3.0 adds [several accounts](#several-accounts) in one server (read together with `account: "all"`), [new mail since the last check](#new-mail-since-the-last-check), an [ignore list for automated senders](#ignoring-automated-senders), [compact lists](#compact-lists), [unanswered mail and safer replies](#unanswered-mail-and-safe-replies), and [trimmed reading](#reading-less) with a whole conversation's text in one `get_thread` call. **The entry point moved to `dist/index.js`:** change your MCP client's config (see [Quick Start](#quick-start)). See the [changelog](CHANGELOG.md) for every release.
+> **What's new:** 3.0.0 is this fork's first release on npm. It adds a [Claude Code plugin](#claude-code-cli), [Markdown bodies](#available-tools), a [log](#logging), structured results, a [user guide](docs/guide/index.md) and [releases you can check](#verify-a-release). **The entry point moved to `dist/index.js`, Node.js must be 22.18 or later, and a setting with a value it doesn't take now stops the server.** The [changelog](CHANGELOG.md) says what to change, and has every release.
 
 > **Safe by default:** sending mail and permanent deletion are off until you turn them on (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`). An AI assistant that reads your email also reads text written by strangers, and that text can try to instruct it. Keep send/delete behind your MCP client's approval prompt even when enabled.
 
@@ -236,7 +236,7 @@ Your MCP client sends every tool's name, description and arguments to the model 
 | `send` | `send_email`, `send_draft` (only with `ALLOW_SEND=true`) |
 | `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`) |
 
-Measured on 2026-12-14 (2.3.0) as the characters of the `tools/list` result through an MCP client: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 42,000; the default (12 tools) about 28,500; `IMAP_TOOLS=read` about 15,200. A token is roughly three to four characters.
+Measured on 2026-12-24 (3.0.0, with one account) as the characters of the `tools/list` result through an MCP client: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 50,000; the default (12 tools) about 34,100; `IMAP_TOOLS=read` about 18,900 ([more sizes](docs/guide/saving-tokens.md)). A token is roughly three to four characters.
 
 `IMAP_TOOLS` trims the tool list; it is **not a permission boundary**. A tool you leave out can't be called, but the tools you keep do all they do: `drafts` alone can still read any message, from any folder, by forwarding or replying to it in a draft (`create_draft`'s `forward_uid` and `reply_to_uid`) and reading the draft back (`get_draft`), and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`, and your MCP client's approval prompts.
 
