@@ -53,7 +53,7 @@ function render(source) {
 	const { text, html } = renderMarkdown(source);
 	const read = readHtml(html);
 	for (const { href, text: shown } of read.links) {
-		assert.match(href, /^(https?|mailto):[\x21-\x7e]+$/i, source);
+		assert.match(href, /^(https?|mailto):[\x21-\x7e]*$/i, source);
 		assert.ok(shown.trim(), `a link that shows nothing: ${source}`);
 		assert.ok(text.includes(href.replace(/^mailto:/i, "")), `the text shows ${href}: ${text}`);
 	}
@@ -113,6 +113,7 @@ describe("renderMarkdown: links (B68)", () => {
 		// Nothing is written twice.
 		["<https://b.c> <x@y.z>", "https://b.c x@y.z", ["https://b.c", "https://b.c"], ["mailto:x@y.z", "x@y.z"]],
 		["[https://b.c](https://b.c)", "https://b.c", ["https://b.c", "https://b.c"]],
+		["[](MAILTO:) [](mailto:)", "MAILTO: mailto:", ["MAILTO:", "MAILTO:"], ["mailto:", "mailto:"]],
 		["[x@y.z](MAILTO:x@y.z)", "x@y.z", ["MAILTO:x@y.z", "x@y.z"]],
 		// Titles, quotes and tags in them.
 		[
@@ -306,24 +307,45 @@ describe("renderMarkdown: its limits (B68)", () => {
 		}
 	});
 
-	it("a long hostile source takes seconds, not minutes", { timeout: 60_000 }, () => {
+	/** How long `run` takes, in seconds, the better of two runs: a test's timeout can't stop code that never waits. */
+	const secondsOf = (run) => {
+		const once = () => {
+			const start = process.hrtime.bigint();
+			run();
+			return Number(process.hrtime.bigint() - start) / 1e9;
+		};
+		return Math.min(once(), once());
+	};
+
+	/** Stop the module's clock for a test (a mock would keep a record of each of the many looks at it). */
+	const stopClock = (t) => {
+		Object.defineProperty(performance, "now", { value: () => 0, configurable: true });
+		t.after(() => delete performance.now);
+	};
+
+	// These compare two times, with the module's clock stopped, so that a slow machine or a coverage run changes nothing.
+	it("a long hostile source takes time in proportion to its length", (t) => {
+		stopClock(t);
 		for (const part of ["*", "[", "`", "`a``", "[a](", "![", "*[a_ ", "- a\n", "[a](https://b.c)\n", "|a", "<a"]) {
-			assert.ok(renderMarkdown(part.repeat(200_000 / part.length)).text.length > 0);
+			const [short, long] = [25_000, 100_000].map((length) =>
+				secondsOf(() => assert.ok(renderMarkdown(part.repeat(length / part.length)).text.length > 0)),
+			);
+			assert.ok(long < 8 * short + 0.05, `${part}: ${short} s, and ${long} s for 4 times the length`);
 		}
 	});
 
-	/** How long `run` takes, in seconds: a test's timeout can't stop code that never waits. */
-	const secondsOf = (run) => {
-		const start = performance.now();
-		run();
-		return (performance.now() - start) / 1000;
-	};
-
-	it("many images in one link, or many quoted attributions, are read once each", () => {
-		const images = `[${"![](https://b.c)".repeat(60_000)}](https://d.e)`;
-		assert.ok(secondsOf(() => assert.equal(renderMarkdown(images).text, "https://d.e")) < 6);
-		const body = `${"> wrote:\n".repeat(40_000)}x`;
-		assert.ok(secondsOf(() => assert.equal(bodyArgs({ body, body_format: "markdown" }).body, body)) < 6);
+	it("many images in one link, or many quoted attributions, are read once each", (t) => {
+		stopClock(t);
+		const images = "![](https://b.c)".repeat(40_000);
+		const apart = secondsOf(() => renderMarkdown(images));
+		const inLink = secondsOf(() => assert.equal(renderMarkdown(`[${images}](https://d.e)`).text, "https://d.e"));
+		assert.ok(inLink < 8 * apart, `${inLink} s in a link, ${apart} s apart`);
+		const quoted = (line) => {
+			const body = `${line.repeat(20_000)}x`;
+			return secondsOf(() => assert.equal(bodyArgs({ body, body_format: "markdown" }).body, body));
+		};
+		const [other, wrote] = [quoted("> written\n"), quoted("> wrote:\n")];
+		assert.ok(wrote < 8 * other, `${wrote} s with attributions, ${other} s without`);
 	});
 
 	const slow = {
@@ -334,7 +356,9 @@ describe("renderMarkdown: its limits (B68)", () => {
 
 	it("a source markdown-it reads in quadratic time is stopped", () => {
 		const source = ">-\nb\n".repeat(MAX_MARKDOWN_CHARS / 5);
-		assert.ok(secondsOf(() => assert.throws(() => renderMarkdown(source), slow)) < 15);
+		const start = performance.now();
+		assert.throws(() => renderMarkdown(source), slow);
+		assert.ok(performance.now() - start < 15_000);
 	});
 
 	it("the time is checked at blocks, at the lines of one, and in a line", (t) => {
@@ -455,6 +479,9 @@ for (const layout of Object.keys(LAYOUTS)) {
 				text: `*x*\n\n${quote}`,
 				html: "<p><em>x</em></p>\n<br><br>On 2026-01-01, Bob wrote:<br>&gt; *a*<br>&gt; [b](https://b.c)",
 			});
+			// The attribution of a message without a date, from a sender whose name starts with ">".
+			await done("create_draft", { ...markdown, signature: false, body: "*x*\r\n\r\n> Bob wrote:\r\n> *a*\r\n> *b*" });
+			assert.equal((await newest()).html, "<p><em>x</em></p>\n<br><br>&gt; Bob wrote:<br>&gt; *a*<br>&gt; *b*");
 			await done("create_draft", { ...markdown, signature: false, body: `${quote}\n\n*x*` });
 			assert.match((await newest()).html, /<blockquote>\n<p><em>a<\/em><br>\n<a href="https:\/\/b\.c">b<\/a>/);
 		});

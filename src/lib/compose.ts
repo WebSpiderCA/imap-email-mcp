@@ -891,12 +891,13 @@ const FORWARD_LINE = "---------- Forwarded message ----------";
 /**
  * Where a Markdown body stops being the user's own (B68): a signature's "-- " line, a forwarded block, or a reply's quote
  * at the end ("... wrote:" and lines that start with ">"). A body has them when it is a saved draft's, edited. The
- * "... wrote:" line is no quoted one itself, so that each quote is read once: from every line of a long one, it takes minutes.
+ * "... wrote:" line may start with ">" (a sender's name can), but only when the line above it doesn't: a long quote read again
+ * from each of its lines takes minutes.
  */
 const NOT_MARKDOWN = [
 	/^-- $/m,
 	new RegExp(`^${FORWARD_LINE}$`, "m"),
-	/^(?!>).* wrote:\r?\n(?:>.*(?:\r?\n|$))+\s*$(?![\s\S])/m,
+	/^(?<!^>.*\r?\n).* wrote:\r?\n(?:>.*(?:\r?\n|$))+\s*$(?![\s\S])/m,
 ];
 
 /**

@@ -287,7 +287,7 @@ function linkEdits(token: Token, shifts: SourceShift[]): SourceEdit[] {
 		if (open.hidden) return [marks, { ...end, text: "" }];
 		const href = attrOf(open, "href");
 		const label = token.content.slice(place.labelStart, place.labelEnd);
-		const isShown = label === href || label === href.replace(/^mailto:/i, "");
+		const isShown = label !== "" && [href, href.replace(/^mailto:/i, "")].includes(label);
 		const title = attrOf(open, "title").replace(/\s+/g, " ");
 		const target = [isShown ? "" : href, title && `"${title}"`].filter(Boolean).join(" ");
 		return [marks, { ...end, text: target && (isBlankLink(tokens, i) ? target : ` (${target})`) }];

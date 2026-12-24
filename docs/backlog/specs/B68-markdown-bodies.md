@@ -139,5 +139,20 @@ omp (DeepSeek V4.1 Flash) on ed85b31, 2026-12-23 21:21 to 21:42, 6.9 million tok
 | Nit: `[x@y.z](MAILTO:x@y.z)` has its address twice | Fixed |
 | Claude: some sources of 1 MB block the server for many minutes (markdown-it, quadratic) | Fixed: refused after 5 s |
 | Claude: many images in one link took 13 s at 1 MB (linkEdits, quadratic) | Fixed: 0.4 s |
-| Claude: lines of `> wrote:` took 5 s at 144 KB, minutes at 1 MB (NOT_MARKDOWN, quadratic, before any limit) | Fixed: the attribution can't be a quoted line |
+| Claude: lines of `> wrote:` took 5 s at 144 KB, minutes at 1 MB (NOT_MARKDOWN, quadratic, before any limit) | Fixed: tried only at the first line of a quote (after fix check 1) |
 | Claude: the tools don't say that a body stays as typed from a `-- ` line on, nor that a new body alone leaves the old HTML | Fixed in the descriptions and the README |
+
+### B68 review (PR #84), step 3
+
+Fix check 1 on a1a3c2d, 2026-12-23 21:50 to 21:55, 1.9 million tokens (1.8 cached), $0.02: every earlier finding closed, two
+new ones, both from the fixes. CI then showed a third.
+
+| Finding | Outcome |
+|---|---|
+| 1. A quote whose attribution starts with ">" (no date, a sender's name like that) is read as Markdown | Fixed, with a test: only a second quoted line in a row can't be one |
+| 2. `[](MAILTO:)` has no address in the text | Fixed, with a test, for `mailto:` too |
+| CI: the coverage run, many times slower, went over the 5 seconds in a test of 200 KB sources | Only overhead: each of those sources takes twice the time at twice the length, up to 400 KB. The timing tests now stop the deadline's clock and compare two times (n and 4n, or a like source), and each still fails with its fix undone |
+
+#### Leftover nits (fix check 1)
+
+- README, under Markdown: "An image becomes a link" doesn't say that one whose alt text holds a link stays as typed.
