@@ -1,8 +1,46 @@
-# B91: ship mailparser inside the package, with the fixed domutils
+# B91: the SBOM's missing packages, and what `npm audit` shows an installer
 
-**Size:** S. **Decision:** D57 (the owner, 2026-12-23: "Fix it in this sprint in a branch"). In 3.0, before the close.
+**Size:** S. **Decision:** D60 (the owner, 2026-12-24: "Make it a 3.0.1 release so 3.1 is just features not dependants"), which replaces
+D57. In 3.0, before the close.
 
-## Why
+It began as "ship `mailparser` inside the package, with the fixed `domutils`" (D57). That was built and tried, and dropped: the results
+are below, so that nobody has to try it again. `mailparser` is dealt with in 3.0.1 (B96, [`PLAN-3.0.1.md`](../PLAN-3.0.1.md)).
+
+## What this PR holds
+
+1. **The SBOM.** `npm sbom --omit=dev` leaves out every package that a development dependency needs as well (npm 10, 11 and 12): 11 of
+   3.0's production packages, `nodemailer` among them. `release.yml` now reads a copy of `package.json` and the lock file without the development
+   dependencies, and `scripts/check-sbom.js` stops the release when the SBOM's list isn't the lock file's.
+2. **README and CHANGELOG:** what `npm audit` shows for 3.0.0, and how a project takes the fixed `domutils` itself.
+3. **The plan:** D57, D59, D60, and `PLAN-3.0.1.md`.
+
+The `overrides` stay: they give a clone, and our CI, the fixed `domutils`.
+
+**A project's own `overrides`** (`{ "htmlparser2": { "domutils": "^4.1.2" } }`), from a stand-in registry on 127.0.0.1 with npm 10.9.8, 11.21.3 and
+12.2.3: `npm audit` goes from 5 high to 0, in a new project and in one that had the package already (after `npm install`). `npm ci`, `ls --all`, `sbom`,
+`update` and `update --dry-run` exit 0, and the server starts and reads an HTML message.
+
+## Why the bundle was dropped
+
+It made `npm audit` show 0, and broke other npm commands in a project that has the package. Each repair led to the next one:
+
+| What broke | On npm | Why | Repair |
+|---|---|---|---|
+| `npm ci`: "Missing: domutils@3.2.2 from lock file"; `npm ls --all` and `npm sbom`: "invalid" | 10, 11, 12 | The packed `htmlparser2` still asks for `domutils` `^3.2.2` | Change that range in the packed file while packing. Worked, with a packing script of 100 lines and a refusal of plain `npm pack` |
+| `npm update`: `EALLOWREMOTE`, "Refusing to fetch nodemailer-10.6.11.tgz". npm 10 and 11 installed an unused second `nodemailer` | 12 | We ask for `nodemailer` ourselves and it was packed through `mailparser` only, so npm saw an update for it | Name it in `bundleDependencies` too. Worked, also with an invented newer version of each of the 32 packed packages |
+| `npm update --dry-run` and `npm update --package-lock-only`: `EALLOWREMOTE` for our own tarball | 12 | npm 12 opens a bundling package's tarball by its address, which its new default `allow-remote=none` forbids. It does the same with `npm@^11` from npm's registry | None on our side |
+
+Of 29 commands in a project, nothing else differed from the package without a bundle, except that `npm audit` and `npm audit fix` exit 0. Global installs (`-g`), pnpm and yarn weren't tried.
+The bundle would also have cost us a release for each fix to one of 32 packages, for code that no test email reached.
+
+One trap for whoever packs in a test: on Windows, npm's tar can store a hard-linked file as a link to another file, because it compares
+inode numbers that JavaScript rounds. Pack a real copy.
+
+## The experiment (dropped)
+
+As it was written and tried on 2026-12-23, before the table above. Nothing in this section is in the code.
+
+### Why it was tried
 
 `domutils` up to 4.0.2 has six advisories (GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr high, four moderate): deeply nested HTML
 costs quadratic time or overflows the stack. `mailparser` brings it in through `html-to-text` and `htmlparser2` 10.1.0. This
@@ -10,7 +48,7 @@ repository's `overrides` give it 4.1.2, but npm ignores a dependency's `override
 affected version and 5 high findings. `mailparser`'s newest version (3.15.9) still pins `htmlparser2` 10.1.0.
 B71's review tried the ways out (its spec, "Would an npm-shrinkwrap.json ..."): only `bundleDependencies` works on npm 10, 11 and 12.
 
-## What changes
+### What was to change
 
 1. `package.json`: `"bundleDependencies": ["mailparser"]`; the lock file by npm, not by hand. The `overrides` stay: they
    choose the version that is bundled.
@@ -24,7 +62,7 @@ B71's review tried the ways out (its spec, "Would an npm-shrinkwrap.json ..."): 
    take the bundle out (`mailparser` on an `htmlparser2` that takes `domutils` 4.0.3 or later: drop both lines).
    `docs/backlog/PLAN-3.0.md`: this item's row and D57.
 
-## Settle by trying, and write down
+### Settle by trying, and write down
 
 - Is the parser right with `domutils` 4 under an `htmlparser2` that asks for `^3.2.2`? It is a new major version. The override has been
   in the tree since the dependency audit (PR #67), so the suite runs on it, but list 4.0.0's breaking changes and what
@@ -41,16 +79,16 @@ B71's review tried the ways out (its spec, "Would an npm-shrinkwrap.json ..."): 
   server's own `nodemailer` must stay the version package.json asks for.
 - Size and start time before and after; the first `npx` start too.
 
-## Must not change
+### Must not change
 
 What the tools answer. The Node minimum. `dist/`. No other dependency's version. Nothing is published: a stand-in registry only.
 
-## Tests
+### Tests
 
 The tarball test fails when: `bundleDependencies` is taken out; the `overrides` are taken out; a development package is added to
 the bundle.
 
-## Step 0
+### Step 0
 
 Checked against f183acd on 2026-12-23, with npm 10.9.11, 11.21.3 and 12.2.3 and Node 22.22.3 on Windows. The design holds. One thing the
 spec didn't know changes the release workflow: `npm sbom` (below).
@@ -127,7 +165,7 @@ version, which this item must not.
 **Taking the bundle out.** When `mailparser` uses an `htmlparser2` that asks for `domutils` 4.1.2 or later: drop `bundleDependencies`,
 `overrides`, `check-bundle.js`, its test and its two workflow steps, and the SBOM's copy. CONTRIBUTING.md says so.
 
-### Tests
+#### Tests
 
 - `test/bundle.test.js` reads npm's own list of the tarball. It packs a hard-linked copy of the checkout without `scripts`, since
   npm 10 runs `prepare` (the build, which empties `dist/`) in `npm pack` even with `--ignore-scripts`.
@@ -136,3 +174,16 @@ version, which this item must not.
   `devDependencies` out of the tarball without a word, so the test also compares the list in `package.json`.
 - `test/release.test.js` runs the workflow's SBOM commands. With the old command it fails (tried with npm 10.9.8).
 - CI's `dist` job and the release's `build` job install the tarball in an empty folder and run `check-bundle.js` on it; CI also starts it.
+
+## Review
+
+### B91 review (PR #92), step 1: omp on 4c6374a, and Claude's own reading
+
+| Finding | Outcome |
+|---|---|
+| `npm ci` fails in a project that has the package (Claude) | Repaired, then the bundle was dropped (above) |
+| The SBOM lacks 11 production packages; the base has the same fault, from B71 (Claude) | Fixed, with a check in the release and two tests |
+| `check-bundle.js` passes for a folder that doesn't exist; `release.yml`'s `paths` lacks it (Claude) | Gone with the bundle |
+| omp: `isFixed` takes a prerelease; the bundle test doesn't see `overrides` taken out of `package.json` alone; CONTRIBUTING's list is short | Gone with the bundle |
+
+omp's run: 5 minutes, 1.25 million tokens (1.17 million cached), $0.02.

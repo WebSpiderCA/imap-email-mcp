@@ -1,6 +1,6 @@
 // B71: what a pushed tag publishes. The two scripts release.yml runs, on made-up changelogs and in small git repositories,
 // and the workflow file itself: its guards, its permissions, and its publish and release steps run under bash with
-// stand-ins for npm, curl, git and gh. Nothing here reaches a network.
+// stand-ins for npm, curl, git and gh. Its SBOM is written by npm itself, from the lock file. Nothing here reaches a network.
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -430,6 +430,12 @@ const SBOM = "owner-some-pkg-1.1.0.spdx.json";
 const hash = (algorithm: string, text: string, encoding: "hex" | "base64"): string =>
 	createHash(algorithm).update(text).digest(encoding);
 
+/** This process's environment, with bash's and Node's folders first on PATH. */
+function bashEnv(bash: string): Record<string, string | undefined> {
+	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
+	return { ...inherited, PATH: [dirname(bash), dirname(process.execPath), process.env.PATH].join(delimiter) };
+}
+
 /**
  * Runs a step's script as GitHub does, in a folder whose release/ holds `files`, with stand-ins for npm, curl, git and gh:
  * each call of npm and gh goes to calls.txt, gh answers from GH_DRAFTS (one line per release of the tag, or "broken"), curl
@@ -464,14 +470,12 @@ function runStep(
 		}
 	`;
 	writeFileSync(join(cwd, "step.sh"), `${standIns}\n${script}`);
-	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
 	// Every test that gets here is skipped when there is no bash.
 	const bash = BASH as string;
 	const { status, stdout, stderr } = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], {
 		cwd,
 		env: {
-			...inherited,
-			PATH: [dirname(bash), dirname(process.execPath), process.env.PATH].join(delimiter),
+			...bashEnv(bash),
 			GITHUB_EVENT_NAME: "push",
 			GITHUB_REF: "refs/tags/v1.1.0",
 			GITHUB_REPOSITORY: "Owner/some-pkg",
@@ -497,6 +501,64 @@ function runStep(
 		existsSync(join(cwd, file)) ? readFileSync(join(cwd, file), "utf8").trim().split("\n") : [];
 	return { status, output: stdout + stderr, calls: read("calls.txt"), outputs: read("outputs.txt") };
 }
+
+/** package-lock.json, as far as the SBOM's test reads it. */
+type LockFile = { packages: Record<string, { version: string; dev?: boolean }> };
+
+/** An SPDX SBOM, as far as its test reads it. The first package is this one. */
+type Sbom = { packages: { name: string; versionInfo: string }[] };
+
+/** Runs the commands of release.yml that write and check the SBOM, with this project's package.json and the lock file given. */
+function writeSbom(lock: LockFile): { status: number | null; output: string; sbom: Sbom } {
+	const cwd = makeFolder();
+	const script = stepScript("check", "write the SBOM and the release's text");
+	writeFileSync(join(cwd, "step.sh"), script.slice(0, script.indexOf("node scripts/changelog-section.js")));
+	writeFileSync(join(cwd, "package.json"), readProjectFile("package.json"));
+	writeFileSync(join(cwd, "package-lock.json"), JSON.stringify(lock));
+	mkdirSync(join(cwd, "temp"));
+	mkdirSync(join(cwd, "scripts"));
+	writeFileSync(join(cwd, "scripts", "check-sbom.js"), readProjectFile("scripts/check-sbom.js"));
+	const bash = BASH as string;
+	const { status, stdout, stderr } = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], {
+		cwd,
+		env: { ...bashEnv(bash), RUNNER_TEMP: join(cwd, "temp").replaceAll("\\", "/"), SBOM },
+		encoding: "utf8",
+		timeout: 60000,
+		windowsHide: true,
+	});
+	const file = join(cwd, "release-text", SBOM);
+	const sbom = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Sbom) : { packages: [] };
+	return { status, output: stdout + stderr, sbom };
+}
+
+describe("release.yml's SBOM (B91)", { skip: !BASH }, () => {
+	const lock = JSON.parse(readProjectFile("package-lock.json")) as LockFile;
+
+	it("names every package an install brings, also one that a development package needs too, and no other", () => {
+		const { status, output, sbom } = writeSbom(lock);
+		assert.equal(status, 0, output);
+		const installed = Object.entries(lock.packages)
+			.filter(([path, { dev }]) => path && !dev)
+			.map(([path, { version }]) => `${path.split("node_modules/").at(-1)}@${version}`);
+		const listed = sbom.packages.slice(1).map(({ name, versionInfo }) => `${name}@${versionInfo}`);
+		assert.deepEqual([...new Set(listed)].sort(), [...new Set(installed)].sort());
+		assert.ok(listed.some((id) => id.startsWith("nodemailer@")));
+		assert.equal(sbom.packages[0]?.name, "@webspiderca/imap-email-mcp");
+	});
+
+	it("stops the release when the list isn't the lock file's", () => {
+		// Marked as npm marks a development package, imapflow isn't expected. But the server needs it, so npm lists it.
+		const path = "node_modules/imapflow";
+		const imapflow = lock.packages[path];
+		assert.ok(imapflow);
+		const { status, output } = writeSbom({
+			...lock,
+			packages: { ...lock.packages, [path]: { ...imapflow, dev: true } },
+		});
+		assert.equal(status, 1, output);
+		assert.match(output, /Missing: \. Too many: imapflow@/);
+	});
+});
 
 /** Runs that aren't the pushed tag v1.1.0. */
 const OTHER_RUNS: Record<string, string>[] = [

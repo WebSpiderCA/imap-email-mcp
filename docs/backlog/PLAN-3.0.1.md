@@ -1,0 +1,42 @@
+# Backlog 3.0.1: plan
+
+**Focus:** dependencies only. A patch release after 3.0.0 and before 3.1, so that 3.1 holds features only (D60, the owner,
+2026-12-24: "Make it a 3.0.1 release so 3.1 is just features not dependants"). No new feature, and no tool changes.
+
+**Why:** an install of 3.0.0 shows 5 high `npm audit` findings, all from `domutils` under `mailparser`. This repository's
+`overrides` don't reach an install, and packing `mailparser` inside the package broke npm commands for users
+([B91](specs/B91-bundle-mailparser.md)).
+
+**Base:** branch `backlog-v3.0.1`, cut from `main` at 3.0.0. **Reviewer:** `omp` (D23). The gate is
+[3.0's](PLAN-3.0.md#gate-every-item).
+
+| Item | What | Size | Status |
+|---|---|---|---|
+| **B96** | Replace `mailparser`, or take its fixed release | M | To do |
+
+## B96
+
+**First choice: `mailparser`'s own fix,** if it is released by then
+([mailparser#490](https://github.com/nodemailer/mailparser/issues/490), which waits for
+[html-to-text#332](https://github.com/html-to-text/node-html-to-text/issues/332)). Then `overrides` goes from `package.json`, and
+an install from npm must show 0 findings.
+
+**Otherwise `postal-mime`** (4.3.0 on 2026-12-24, no dependencies, MIT-0), but a comparison comes before any change:
+
+1. Parse every fixture and every mock message of the tests with both. Compare the text, the HTML, the addresses (a header that is
+   there twice too), dates, IDs, attachments, charsets, and broken mail.
+2. Do it for each place in `src/` that calls `simpleParser` (`compose`, `message`, `thread`, `tools/send`), and look at each
+   one that uses its types (`attachments`, `messageParts`, `send`, `tools/drafts`).
+3. Switch only when the tools' results stay the same, or the owner has accepted each difference. The recipients `send_draft`
+   finds in a draft must be identical: they decide who gets the mail.
+
+**Open question:** where HTML becomes text. `mailparser` does it for a message that has no text part, with `html-to-text`, which is
+what brings in `domutils`. `postal-mime` has its own way or none that fits; the comparison has to show which.
+
+**Docs:** the CHANGELOG, and the README's "What `npm audit` shows" goes.
+
+## Close
+
+The version in every place at once, as in [3.0's close](PLAN-3.0.md#close-after-b95-the-owner-starts-it-d36), then the merge, the tag
+`v3.0.1`, the GitHub Release and the email. It is the first release through npm's trusted publisher, which the owner sets up
+within the 2 days before it; 3.0.0 is published by hand.
