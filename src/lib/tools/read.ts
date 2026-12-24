@@ -24,15 +24,13 @@ import { accountName } from "../config.ts";
 import { ImapError, InputError } from "../errors.ts";
 import { hasFlag } from "../format.ts";
 import { withImap } from "../imapClient.ts";
+import { ATTACHMENT_SCAN_LIMIT, matchScan, SCAN_BATCH } from "../matchScan.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import {
-	ATTACHMENT_SCAN_LIMIT,
 	hidingRules,
 	listMessages,
 	listMessagesAfter,
-	matchScan,
 	MAX_SEARCH_FOLDERS,
-	SCAN_BATCH,
 	searchAllFolders,
 	unansweredQuery,
 } from "../search.ts";

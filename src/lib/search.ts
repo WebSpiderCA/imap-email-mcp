@@ -1,6 +1,6 @@
 /**
  * IMAP Email MCP Server (Enterprise Fork): listing and search: one folder's newest matches, the all-folder merge by
- * arrival, has_attachment's scan.
+ * arrival. What the server's search can't check is checked by matchScan.ts.
  *
  * @license MIT
  */
@@ -21,11 +21,12 @@ import { searchCompiler } from "imapflow/lib/search-compiler.js";
 
 import type { AccountConfig, ListingFormat } from "../types/index.ts";
 import { compactList } from "./compact.ts";
-import { fromOwner, ownAddresses, ownSearchAddresses } from "./compose.ts";
+import { ownSearchAddresses } from "./compose.ts";
 import { MAX_UID } from "./constants.ts";
-import { ConfigError, getErrorMessage } from "./errors.ts";
+import { getErrorMessage } from "./errors.ts";
 import { formatAddresses, hasFlag, isoDate } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
+import { DATE_BATCH, type MatchCounts, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";
 
@@ -104,31 +105,6 @@ type HiddenCounts = Partial<Record<HiddenCount, number>>;
 
 /** hidingRules' options: the call's include_ignored (default false) and hide_automated (unset: the account's). */
 type HidingOptions = { includeIgnored?: boolean | undefined; hideAutomated?: boolean | undefined };
-
-/**
- * One account's state in one call for what is checked here, not by the server's search (matchScan), shared by every
- * folder of the call. `want` is has_attachment's answer looked for (undefined: not asked); `others` the owner's
- * addresses in the other accounts, whose mail unanswered leaves out (B67; empty: nothing to leave out). `remaining`
- * is the messages (and, without SORT, dates) the budget has left, `scanned` the messages checked, `capped` whether the
- * budget stopped the scan, `unknown` the messages whose structure the server didn't give. `exact`: every match of every
- * folder so far was checked, so the total is known, and `forTotal` how many more may be checked for that.
- */
-type MatchScan = {
-	readonly want: boolean | undefined;
-	readonly others: ReadonlySet<string>;
-	remaining: number;
-	scanned: number;
-	capped: boolean;
-	unknown: number;
-	exact: boolean;
-	forTotal: number;
-};
-
-/** A scan's part of a result (matchCounts): `scan_limit_reached` and `structure_unavailable` only when set. */
-type ScanResult = { scanned: number; scan_limit_reached?: true; structure_unavailable?: number };
-
-/** How many messages a listing found: all the matches, or what a scan that didn't check them all checked. */
-type MatchCounts = ScanResult | { total_matches: number };
 
 /** A folder's matches in the order they are listed, and whether they are newest by UID instead of by arrival. */
 type ArrivalOrder = { newest: number[]; byUid: boolean };
@@ -356,60 +332,6 @@ async function hiddenCounts(
 	return counts;
 }
 
-/**
- * The most messages one call checks here, by their structure (has_attachment) or their From (unanswered with several
- * accounts); config.attachmentScanLimit lowers it in tests.
- */
-export const ATTACHMENT_SCAN_LIMIT = 2000;
-
-/**
- * matchScan's budget for one call: config.attachmentScanLimit (set only by tests), else ATTACHMENT_SCAN_LIMIT. It must
- * be a whole number of at least 0: anything else would leave the budget NaN, and scanMatches would never end.
- *
- * @param config The account's config (its attachmentScanLimit is read).
- * @return The budget. Throws ConfigError ("attachmentScanLimit must be a whole number of at least 0") when
- *   attachmentScanLimit is set (not null or undefined) to anything but a whole number of at least 0; TypeError when
- *   `config` is null or undefined.
- */
-function attachmentScanBudget(config: Pick<AccountConfig, "attachmentScanLimit">): number {
-	const n = config.attachmentScanLimit ?? ATTACHMENT_SCAN_LIMIT;
-	if (!Number.isInteger(n) || n < 0) throw new ConfigError("attachmentScanLimit must be a whole number of at least 0");
-	return n;
-}
-
-/**
- * What one account's listing must check here, message by message, because the server can't be asked: has_attachment's
- * answer, and with unanswered whether a message is from the owner's other accounts, whose addresses no server is told
- * (D55). An address that is this account's own too is left to the server's search (unansweredQuery).
- *
- * @param config The account's config: its addresses, the other accounts' and attachmentScanLimit.
- * @param options `want`, has_attachment's answer looked for (undefined: not asked), and `unanswered`.
- * @return The call's scan, new; undefined when there is nothing to check, so the listing sends what it always sent.
- *   Throws as attachmentScanBudget throws, when there is something to check.
- */
-export function matchScan(
-	config: Parameters<typeof ownAddresses>[0] & Pick<AccountConfig, "otherOwnAddresses" | "attachmentScanLimit">,
-	{ want, unanswered }: { want?: boolean | undefined; unanswered: boolean },
-): MatchScan | undefined {
-	const own = ownAddresses(config);
-	const others = new Set(unanswered ? config.otherOwnAddresses?.filter((a) => !own.has(a)) : []);
-	if (want === undefined && !others.size) return undefined;
-	const budget = attachmentScanBudget(config);
-	return {
-		want,
-		others,
-		remaining: budget,
-		scanned: 0,
-		capped: false,
-		unknown: 0,
-		exact: want === undefined,
-		forTotal: budget,
-	};
-}
-
-/** Messages fetched in one batch of a scan that stops at `limit`. */
-export const SCAN_BATCH = 100;
-
 /** The most folders an all_folders search searches. */
 export const MAX_SEARCH_FOLDERS = 100;
 
@@ -421,88 +343,6 @@ export const LIST_FETCH: FetchQueryObject = {
 	bodyStructure: true,
 	internalDate: true,
 };
-
-/**
- * The scan of one folder's matches (`uids`), in the order given, in batches, until `limit` are to be listed or the
- * call's budget (`scan.remaining`, shared by every folder) is spent. Left out: a message from one of `scan.others`
- * (its envelope's From, as fromOwner judges it: one without a From is listed), then one whose body structure doesn't
- * give has_attachment's wanted answer. scan counts what it checked and notes when the budget stopped it. A message
- * whose structure the server didn't give can't be judged either way: it is counted in scan.unknown, never as a match
- * or a non-match. The loop is bounded by the budget and the matches; each FETCH names only UIDs the SEARCH returned, at
- * most `size` of them, and only what is checked.
- *
- * @param client The connected client, with the folder open.
- * @param uids The folder's matching UIDs, in the order to scan.
- * @param limit The most matches wanted.
- * @param scan The call's scan state, updated here.
- * @param size The most messages in one batch.
- * @return A promise of at most `limit` UIDs to list, in the order given. It rejects as fetchByUid rejects.
- */
-async function scanMatches(
-	client: FetchClient,
-	uids: readonly number[],
-	limit: number,
-	scan: MatchScan,
-	size = SCAN_BATCH,
-): Promise<number[]> {
-	const { want, others } = scan;
-	const fields: FetchQueryObject = {
-		...(others.size ? { envelope: true } : {}),
-		...(want !== undefined ? { bodyStructure: true } : {}),
-	};
-	const found: number[] = [];
-	let start = 0;
-	while (start < uids.length && found.length < limit) {
-		if (scan.remaining <= 0) {
-			scan.capped = true;
-			break;
-		}
-		const batch = uids.slice(start, start + Math.min(size, scan.remaining));
-		start += batch.length;
-		scan.remaining -= batch.length;
-		const rows = await fetchByUid(client, batch, fields);
-		// A UID expunged since the SEARCH has no row: it no longer exists, so it is neither scanned nor listed.
-		scan.scanned += rows.length;
-		const byUid = new Map(rows.map((row) => [row.uid, row]));
-		for (const uid of batch) {
-			const row = byUid.get(uid);
-			if (!row || fromOwner(row, others)) continue;
-			if (want === undefined) found.push(uid);
-			else if (!row.bodyStructure) scan.unknown++;
-			else if (hasAttachments(messageParts(row.bodyStructure)) === want) found.push(uid);
-		}
-	}
-	return found.slice(0, limit);
-}
-
-/** How many UIDs one FETCH of INTERNALDATE, or of every match's envelope, asks for (a packed set, so a short command). */
-const DATE_BATCH = 1000;
-
-/**
- * The folder's matches without the mail from the owner's other accounts, when every one of them can be checked: then
- * the folder is listed and counted as if the server had left that mail out. Checked for this are at most `scan.forTotal`
- * messages a call, apart from the scan's own budget, so a total never costs a folder its turn. More matches, or
- * has_attachment (which gives no total): undefined, and the caller scans until `limit` are found.
- *
- * @param client The connected client, with the folder open.
- * @param uids The folder's matching UIDs.
- * @param scan The call's scan state, updated here: not `exact` from the first folder with too many matches on.
- * @return A promise of the UIDs to list, in the order given; undefined when they weren't all checked. It rejects as
- *   fetchByUid rejects.
- */
-async function checkEveryMatch(
-	client: FetchClient,
-	uids: readonly number[],
-	scan: MatchScan,
-): Promise<number[] | undefined> {
-	scan.exact &&= uids.length <= scan.forTotal;
-	if (!scan.exact) return undefined;
-	scan.forTotal -= uids.length;
-	const all = { ...scan, remaining: uids.length };
-	const found = await scanMatches(client, uids, Infinity, all, DATE_BATCH);
-	scan.scanned = all.scanned;
-	return found;
-}
 
 /** A day in milliseconds, for SINCE's margin. */
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -640,12 +480,11 @@ async function newestByArrival(
 	// Newest by UID, built only on the paths that use it.
 	const reversed = (byUid: boolean): ArrivalOrder => ({ newest: [...uids].reverse(), byUid });
 	if (scan) {
-		if (uids.length <= limit) return reversed(uids.length > scan.remaining);
+		if (uids.length <= limit) return reversed(!scan.covers(uids.length));
 		// The dates must leave at least `limit` structure checks, or a folder whose matches just fit the budget would be
 		// listed as searched with nothing checked (R2.2, SE2, CO1): it is taken by UID instead and checked as far as the
 		// budget goes.
-		if (uids.length + limit > scan.remaining) return reversed(true);
-		scan.remaining -= uids.length;
+		if (!scan.takeDates(uids.length, limit)) return reversed(true);
 		return { newest: newestFirst(uids, await arrivalTimes(client, uids)), byUid: false };
 	}
 	if (uids.length <= limit) return reversed(false);
@@ -701,7 +540,7 @@ async function folderMatches(
 	const sortable = byDate && hasCap(client, "SORT") && !(box?.exists > sortLimit);
 	const sorted = sortable ? await sortByArrival(client, query) : false;
 	const matches = sorted || (await searchUids(client, query, folder)).sort((a, b) => a - b);
-	const checked = scan && (await checkEveryMatch(client, matches, scan));
+	const checked = scan && (await scan.checkEveryMatch(client, matches));
 	const uids = checked ?? matches;
 	const unchecked = checked ? undefined : scan;
 	let newest = uids;
@@ -710,7 +549,7 @@ async function folderMatches(
 		if (byDate) ({ newest, byUid } = await newestByArrival(client, folder, query, uids, limit, unchecked, dateLimit));
 		else newest = [...uids].reverse();
 	}
-	const wanted = unchecked ? await scanMatches(client, newest, limit, unchecked) : newest.slice(0, limit);
+	const wanted = unchecked ? await unchecked.scanMatches(client, newest, limit) : newest.slice(0, limit);
 	// Only the UIDs asked for, once each (fetchByUid): an unsolicited FETCH is never listed (2.3 audit, ST1).
 	const msgs = await fetchByUid(client, wanted, LIST_FETCH);
 	msgs.sort((a, b) => b.uid - a.uid);
@@ -718,22 +557,14 @@ async function folderMatches(
 }
 
 /**
- * How many messages a listing found: total_matches when it is known; else what the scan checked, and whether the cap
- * stopped it.
+ * How many messages a listing found: total_matches, or a scan's own answer (MatchScan's matchCounts).
  *
- * @param scan The call's scan state, or undefined with nothing to check.
+ * @param scan The call's scan, or undefined with nothing to check.
  * @param total The matches, which count only when every one was checked (or none had to be).
- * @return `total_matches`; or `scanned`, with `scan_limit_reached: true` when capped and `structure_unavailable` when
- *   any was unknown.
+ * @return `total_matches`, or what the scan checked.
  */
 const matchCounts = (scan: MatchScan | undefined, total: number): MatchCounts =>
-	!scan || scan.exact
-		? { total_matches: total }
-		: {
-				scanned: scan.scanned,
-				...(scan.capped ? { scan_limit_reached: true } : {}),
-				...(scan.unknown ? { structure_unavailable: scan.unknown } : {}),
-			};
+	scan ? scan.matchCounts(total) : { total_matches: total };
 
 /**
  * One folder's listing, newest first: total_matches (or, with a scan that didn't check every match, scanned instead,
@@ -851,8 +682,8 @@ export async function listMessagesAfter(
 	}
 	if (scan) {
 		uids =
-			(await checkEveryMatch(client, uids, scan)) ??
-			(await scanMatches(client, uids, stored === null ? limit : limit + 1, scan));
+			(await scan.checkEveryMatch(client, uids)) ??
+			(await scan.scanMatches(client, uids, stored === null ? limit : limit + 1));
 	}
 	const wanted = uids.slice(0, limit).sort((a, b) => a - b);
 	const moreNew = stored !== null && uids.length > limit;
@@ -960,8 +791,7 @@ export async function searchAllFolders(
 	const hidden: Record<string, number> = Object.fromEntries(rules.map((r) => [r.count, 0]));
 	let total = 0;
 	for (const [order, folder] of folders.entries()) {
-		if (scan && !scan.exact && scan.remaining <= 0) {
-			scan.capped = true;
+		if (scan?.stopIfSpent()) {
 			notScanned.push(folder);
 			continue;
 		}

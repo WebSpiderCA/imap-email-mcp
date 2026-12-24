@@ -1443,3 +1443,141 @@ describe("gmail layout with X-GM-EXT-1: a newer draft in the thread is not a new
 		assert.equal(res.reply_to_latest, "checked");
 	});
 });
+
+// B93: what the messages checked here cost, seen in what each folder's FETCHes ask for: one call's folders share the budget
+// (attachmentScanLimit), the checks for a total have their own, and without SORT the dates come off the budget.
+for (const sort of [false, true]) {
+	describe(`all_folders${sort ? ", with SORT" : ""}: what each folder's checks take off the call's budget (B93)`, () => {
+		/** A folder of `n` strangers' messages without an attachment, UID 1 the oldest or, `reversed`, the newest. */
+		const folder = (n: number, reversed = false): MockMessage[] =>
+			Array.from({ length: n }, (_, i) => ({
+				raw: `From: s${i}@example.net\r\nSubject: c${i}\r\nMessage-ID: <${randomUUID()}@example.com>\r\n\r\nx\r\n`,
+				internaldate: at(reversed ? n - i : i),
+			}));
+
+		/**
+		 * One search_emails with all_folders on a server with the folders INBOX, A and B, searched in that order.
+		 *
+		 * @param folders Each folder's messages.
+		 * @param budget The most messages the call may check (attachmentScanLimit).
+		 * @param args The call's other arguments; limit is 2 without one.
+		 * @param options `refused`: the server answers the first FETCH, INBOX's, with NO.
+		 * @return A promise of the result and of each FETCH as "<folder> <UIDs> <fields>", without those of the messages
+		 *   listed.
+		 */
+		async function checks(
+			folders: { INBOX: MockMessage[]; A: MockMessage[]; B: MockMessage[] },
+			budget: number,
+			args: ToolArgs,
+			{ refused = false } = {},
+		): Promise<{ res: Reply<"search_emails">; fetches: string[] }> {
+			const commands: string[] = [];
+			let refuseNext = refused;
+			const refuseFirst = refuse("UID FETCH", () => {
+				const now = refuseNext;
+				refuseNext = false;
+				return now;
+			});
+			const imap = hoodiecrow({
+				storage: {
+					INBOX: { messages: folders.INBOX },
+					"": { separator: "/", folders: { A: { messages: folders.A }, B: { messages: folders.B } } },
+				},
+				plugins: [...(sort ? ["SORT"] : []), refuseFirst, recordCommands(["EXAMINE", "UID FETCH"], commands)],
+			});
+			let mcp: Client | undefined;
+			try {
+				await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
+				const config = loadConfig(envFor(imap.address().port)) as AccountConfig;
+				mcp = await connectConfig({ ...config, attachmentScanLimit: budget, otherOwnAddresses: ["me@home.example"] });
+				const res = await call(mcp, "search_emails", { all_folders: true, limit: 2, previews: false, ...args });
+				assert.ok(!res.error, res.error);
+				let open = "";
+				const fetches: string[] = [];
+				for (const command of commands) {
+					const examined = / EXAMINE "?([^"]+)"?$/i.exec(command);
+					if (examined) open = examined[1] as string;
+					const [, uidSet, fields] = / UID FETCH (\S+) \(UID ([^)]+)\)/i.exec(command) ?? [];
+					// The rows of the messages listed ask for the flags too.
+					if (fields && !fields.includes("FLAGS")) fetches.push(`${open} ${uidSet} ${fields}`);
+				}
+				return { res, fetches };
+			} finally {
+				await mcp?.close();
+				await close(imap);
+			}
+		}
+
+		it("unanswered: a folder checked in full for the total leaves the next one the whole budget", async () => {
+			// INBOX's 4 are all the checks there are for a total. The budget is still 4: A's newest 4 take it, and B gets none.
+			const folders = { INBOX: folder(4), A: folder(6), B: folder(1) };
+			const { res, fetches } = await checks(folders, 4, { unanswered: true, limit: 5 });
+			assert.deepEqual(fetches, ["INBOX 1:4 ENVELOPE", "A 3:6 ENVELOPE"]);
+			assert.deepEqual([res.scanned, res.scan_limit_reached, res.folders_not_scanned], [8, true, ["B"]]);
+		});
+
+		it("unanswered: a total's checks are paid for though their FETCH is refused, and no later folder has a total again", async () => {
+			// INBOX leaves 1 check for a total, too few for A's 2. B's 1 would fit, but a total without A's is none.
+			const folders = { INBOX: folder(4), A: folder(2), B: folder(1) };
+			const { res, fetches } = await checks(folders, 5, { unanswered: true }, { refused: true });
+			assert.deepEqual(fetches, ["INBOX 1:4 ENVELOPE", "A 1:2 ENVELOPE", "B 1 ENVELOPE"]);
+			assert.deepEqual([res.scanned, res.total_matches, res.scan_limit_reached], [3, undefined, undefined]);
+			assert.deepEqual([res.folders_failed?.map((f) => f.folder), res.folders_searched], [["INBOX"], ["A", "B"]]);
+		});
+
+		it("has_attachment: without SORT a folder's dates come off the budget too, while they leave limit checks", async () => {
+			const folders = { INBOX: folder(8), A: folder(4, true), B: folder(3) };
+			// INBOX: 8 dates and 8 checks. Of 22 that leaves 6: A's 4 dates and limit's 2 checks, its newest by arrival.
+			const fits = await checks(folders, 22, { has_attachment: true });
+			assert.deepEqual(
+				fits.fetches,
+				sort
+					? ["INBOX 1:8 BODYSTRUCTURE", "A 1:4 BODYSTRUCTURE", "B 1:3 BODYSTRUCTURE"]
+					: ["INBOX 1:8 INTERNALDATE", "INBOX 1:8 BODYSTRUCTURE", "A 1:4 INTERNALDATE", "A 1:2 BODYSTRUCTURE"],
+			);
+			assert.deepEqual(
+				[fits.res.scanned, fits.res.folders_by_uid, fits.res.folders_not_scanned],
+				sort ? [15, undefined, undefined] : [10, undefined, ["B"]],
+			);
+			// One less: no dates of A, whose 4 are checked by UID, and 1 check is left for B's 3.
+			const over = await checks(folders, 21, { has_attachment: true });
+			assert.deepEqual(
+				over.fetches,
+				sort
+					? fits.fetches
+					: ["INBOX 1:8 INTERNALDATE", "INBOX 1:8 BODYSTRUCTURE", "A 1:4 BODYSTRUCTURE", "B 3 BODYSTRUCTURE"],
+			);
+			assert.deepEqual(
+				[over.res.scanned, over.res.folders_by_uid, over.res.scan_limit_reached],
+				sort ? [15, undefined, undefined] : [13, ["A", "B"], true],
+			);
+		});
+
+		it("has_attachment: a folder with at most limit matches needs no dates, and is by UID only when the budget can't check them all", async () => {
+			// Without SORT INBOX takes 3 dates and 3 checks. Of 8 that leaves A's 2 checks, of 7 one too few.
+			const folders = { INBOX: folder(3), A: folder(2, true), B: folder(1) };
+			for (const [budget, uids, byUid] of [
+				[8, "1:2", undefined],
+				[7, "2", ["A"]],
+			] as const) {
+				const { res, fetches } = await checks(folders, budget, { has_attachment: true });
+				assert.deepEqual(
+					fetches,
+					sort
+						? ["INBOX 1:3 BODYSTRUCTURE", "A 1:2 BODYSTRUCTURE", "B 1 BODYSTRUCTURE"]
+						: ["INBOX 1:3 INTERNALDATE", "INBOX 1:3 BODYSTRUCTURE", `A ${uids} BODYSTRUCTURE`],
+				);
+				assert.deepEqual([res.folders_by_uid, res.folders_not_scanned], sort ? [undefined, undefined] : [byUid, ["B"]]);
+			}
+		});
+
+		it("has_attachment: what a refused FETCH asked for is off the budget, but not counted as scanned", async () => {
+			// The FETCH refused is INBOX's of the 4 dates, or with SORT of the 4 structures. Either leaves 2 of the 6.
+			const folders = { INBOX: folder(4), A: folder(4), B: folder(1) };
+			const { res, fetches } = await checks(folders, 6, { has_attachment: true }, { refused: true });
+			assert.deepEqual(fetches, [`INBOX 1:4 ${sort ? "BODYSTRUCTURE" : "INTERNALDATE"}`, "A 3:4 BODYSTRUCTURE"]);
+			assert.deepEqual([res.scanned, res.scan_limit_reached, res.folders_not_scanned], [2, true, ["B"]]);
+			assert.deepEqual([res.folders_failed?.map((f) => f.folder), res.folders_searched], [["INBOX"], ["A"]]);
+		});
+	});
+}
