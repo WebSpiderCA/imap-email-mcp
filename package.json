@@ -22,6 +22,7 @@
 		"format:check": "prettier --check .",
 		"docs:tools": "node scripts/gen-tool-reference.js",
 		"docs:check": "node scripts/gen-tool-reference.js --check",
+		"docs:sizes": "node scripts/measure-sizes.js",
 		"prepare": "husky && npm run build",
 		"prepack": "npm run build"
 	},

@@ -178,6 +178,44 @@ profile, `claude -p` in a folder never trusted, whose `.claude/settings.json` se
 **Not tried:** Claude Desktop and Cursor; macOS and Linux (their password lines, `chmod`); Claude Code's `ask` rules and the
 texts for the AI in a session, which needs a signed-in client; what a real provider writes in `Received`.
 
+### B73c: recipes, saving tokens
+
+Written on 2026-12-24 on 3104a35, with aa94beb (B91) merged in. Two pages, a script that measures, its test, and links. Nothing
+in `src/` or the workflows changed. The pages get no omp review (the owner, 2026-12-17); the script and its test do.
+
+**What differs from the text above**
+
+- **`scripts/measure-sizes.js` needs the tests' mocks,** so it runs in a clone and not from the npm package, though `scripts/`
+  ships. Its header says so. `npm run docs:sizes` prints the page's three tables. `test/docs.test.ts` runs it and checks that
+  the page has the same tables but for the numbers, so a changed description of a tool doesn't fail `npm test`. **3.0's sweep
+  should run it once more** and set the page's numbers, version and date.
+- **The figures are characters as JSON without spaces** for the tool list and the second copy, and the text as the server
+  prints it for a result. Tokens are characters / 4.
+- **The whole conversation passes `MAX_BODY_CHARS`** (its texts are 21,638 characters): two emails come without their text and
+  one is cut. The page says so, since that is what a reader gets.
+- **Only the daily check is for a job that nobody watches,** and its entry has `IMAP_TOOLS=read`.
+
+**From outside** (read 2026-12-24): Claude Code gives the model only the tools' names until it needs one, by default:
+<https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search>.
+
+**Proof.** A script made each recipe's calls in the prompt's order with the MCP SDK's client, over stdio, to the built
+`dist/index.js`: the first with three mock mailboxes, an accounts file and a scratch stored password (deleted afterwards), the
+others in both layouts. 81 checks pass. What it found, now in the prompts:
+
+- Without UIDPLUS `create_draft` gives no `uid`, so the assistant must look in `list_drafts` before `get_draft`.
+- Without UIDPLUS a deleted email stays in its folder, flagged, and a new search finds it again: a second round of the clean-up
+  would copy it to Trash twice. The prompt stops there.
+
+**Not tried:** what an assistant makes of the prompts, which needs a signed-in client and a model; the daily check's entry
+through `npx` (B73a and B73b started the same command); macOS and Linux.
+
 ## Review
 
-(Filled in by the review stage.)
+### B73c review (PR #101), step 1
+
+omp on 407312e, 2026-12-24, 05:39 to 05:47: 72,032 tokens in, 62,340 out, 3,368,704 from the cache, $0.04. It read only the script,
+its test and `docs:sizes` (the pages are documentation). It found nothing; one finding is the review stage's own.
+
+| Finding | Outcome |
+| --- | --- |
+| The review stage's: a row whose `IMAP_TOOLS` the server would refuse at startup (a tool or group renamed since, a setting left out) was measured all the same, as "0 tools, 12 characters" or as a shorter list, and the test passed | Fixed: `measureToolLists` stops with `toolSelection`'s problem, so the script exits 1 and the test fails. Shown with three wrong rows: exit 0 before, 1 after. The figures are unchanged |
