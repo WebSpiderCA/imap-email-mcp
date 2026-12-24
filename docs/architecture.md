@@ -328,10 +328,11 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **A state folder on a network drive isn't covered.** The lock that keeps several server processes from losing each other's
   marks works on a local disk, and only among processes that all have it: 2.3 and older don't
   ([`stateLock.ts`](../src/lib/stateLock.ts)).
-- **Your addresses can become known to others.** `reply_all` keeps the address of your other accounts in To or Cc, so the
-  recipients and their mail servers see it. `unanswered: true` gives each account's mail server the addresses of all your
-  accounts, in its search ([`answered.test.js`](../test/answered.test.js), "reply_all keeps the owner's other address in To and
-  Cc", "leaves out every account's addresses in each account").
+- **Your other addresses can become known to others through a reply.** `reply_all` keeps the address of your other accounts in To or
+  Cc, so the recipients and their mail servers see it. By itself the server tells no mail server another account's address:
+  `unanswered: true` leaves that mail out on this side
+  ([`answered.test.js`](../test/answered.test.js), "reply_all keeps the owner's other address in To and Cc", "every tool, with
+  every byte each server got").
 - **The log holds email text when you let it.** With `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, results are written
   to it with only the passwords replaced (a very long one is cut). The server warns at startup while that is on
   ([`logging.test.js`](../test/logging.test.js), "with IMAP_LOG_CONTENT").
