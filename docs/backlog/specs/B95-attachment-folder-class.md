@@ -5,15 +5,16 @@
 ## Goal
 
 The real paths of ATTACHMENT_DIR, `outbox/` and `received/` are found once and compared before every use. Today they are a record that
-is found through a map by config object (`preparedFolders`) and handed to seven functions, each of which must remember to call
-`checkFolder` first. A class for one account's folder holds the paths, and no method reaches a file without the check. `attachments.ts`
-then has the rules on names, limits and message parts, and no longer the file system's.
+is found through a map by config object (`preparedFolders`) and handed on by both handlers of `tools/attachments` to six functions, which
+must see to it that `checkFolder` comes first. A class for one account's folder holds the paths, and no method reaches a file without the
+check. `attachments.ts` then has the rules on limits and message parts, and no longer the file system's.
 
 ## What moves
 
 To a new `src/lib/attachmentFolder.ts`, a class `AttachmentFolder`:
 
-- the five paths, private; the check (`checkFolder`) and its texts (`folderChanged`);
+- the six paths (ATTACHMENT_DIR and the two subfolders, each as configured and as found), private; the check (`checkFolder`) and its
+  texts (`folderChanged`);
 - what is done in the folder: list a subfolder (`folderNames`, `listFolderFiles`), what `received/` holds (`receivedUsage`), create and
   write a file (`writeReceived`, `removeCreated`), read a file of `outbox/` (`readOutboxFile`, `readHandle`);
 - beside it, as functions, since they run before there is a folder to hold: `checkAttachmentDir`, and the preparation that makes the
@@ -23,12 +24,17 @@ To a new `src/lib/attachmentFolder.ts`, a class `AttachmentFolder`:
 
 ## What stays
 
-In `attachments.ts`, as functions: the names (`safeFileName`, `riskyName`, `outboxNameProblem`), the mark of the web, fetching a part,
-`saveAttachment` with its quota, the list a call names, and a draft's kept attachments. The byte count of one download call (`SaveCall`)
-stays a parameter: it is the call's, not the folder's.
+As functions: the names (`safeFileName`, `riskyName`, `outboxNameProblem`; see the first trap), and in `attachments.ts` the mark
+of the web, fetching a part, `saveAttachment` with its quota, the list a call names, and a draft's kept attachments. The byte count of
+one download call (`SaveCall`) stays a parameter: it is the call's, not the folder's.
 
 ## Traps
 
+- **No cycle.** What moves uses rules on names that stay: `listFolderFiles` and `readOutboxFile` use `outboxNameProblem` (and `showName`),
+  `writeReceived` uses `splitExtension`. `attachmentFolder.ts` can't import them from `attachments.ts`, which imports it: give the name rules
+  a file of their own, below both.
+- Two uses are outside the folder's own methods: `saveAttachment` marks the saved file by its full path, and `download_attachment` checks
+  `received/` before it connects. The class needs a method for each, not a way to read the paths.
 - **The order of the checks is the protection.** Check the folder, create or open without following a link, compare the handle, the
   real path and the file at that path, only then write or read. Move the steps, don't rearrange them. The hooks (`start`, `checked`,
   `resolving`, `opened`, `created`) stay between the same steps.
@@ -52,5 +58,6 @@ Covered already: `attachments.test.ts` (swaps, links, hard links, quotas, names,
 
 ## Touches
 
-`src/lib/attachments.ts`, `src/lib/config.ts`, `src/lib/tools/attachments.ts`; the links in `docs/architecture.md`. `tools/send.ts` and
+`src/lib/attachments.ts`, `src/lib/config.ts`, `src/lib/tools/attachments.ts`, `test/docs.test.ts`; in `docs/architecture.md` the modules (the
+diagram and the table) and the links. `tools/send.ts` and
 `tools/drafts.ts` call `outboxAttachments`, which keeps its signature.

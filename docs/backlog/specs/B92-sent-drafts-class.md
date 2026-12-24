@@ -61,7 +61,8 @@ the same time; without the UID claim it still passes, but two tests of `send.tes
 
 ## Touches
 
-`src/lib/tools/send.ts` only, and the links to it in `docs/architecture.md`.
+`src/lib/tools/send.ts` only; in `docs/architecture.md` the modules (the diagram and the table name each one) and the links that lead
+to what moved.
 
 ## Record (2026-12-24)
 

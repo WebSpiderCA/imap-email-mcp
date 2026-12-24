@@ -17,9 +17,11 @@ To a new `src/lib/headerThread.ts`, a class `HeaderThread`:
 - the lookup's state: the kept and the searched IDs, the messages seen in each folder, those waiting for an ID, the counts of kept and read
   messages and of searches, the folders that failed here, and whether a bound was reached;
 - a method that runs the lookup, and one each for its steps: the same-subject candidates, the ID searches, keeping a message, adding one;
-- the helpers only it uses (`startIds`, `linkQuery`, the subject functions) as functions beside it.
+- the helpers only it uses (`linkQuery`, the subject functions) as functions beside it.
 
-`fetchThreadRows` and `linkIds` serve the Gmail path too: they are exported from one of the two files.
+What both files need moves as well, and `thread.ts` imports it: `fetchThreadRows` and `linkIds` (the Gmail path), `startIds` (`findThread`
+says with it that the start message has no ID to look for), `THREAD_FETCH`, `THREAD_ID` and the bounds. The other way round would be a
+cycle: `headerThread.ts` never imports `thread.ts`.
 
 ## What stays
 
@@ -48,4 +50,6 @@ Covered already: `thread.test.ts` (both paths, every bound, the failures), `trim
 
 ## Touches
 
-`src/lib/thread.ts` only. After B93 it imports `SCAN_BATCH` from `matchScan.ts`; if both are built at once, that line is the only conflict.
+`src/lib/thread.ts`; the imports of the bounds in `src/lib/tools/read.ts` and of `THREAD_ID` in `src/lib/send.ts`; the modules in
+`docs/architecture.md` (the diagram and the table). After B93 it imports `SCAN_BATCH` from `matchScan.ts`; if both are built at once, the
+imports there and in `tools/read.ts` are the only conflicts.
