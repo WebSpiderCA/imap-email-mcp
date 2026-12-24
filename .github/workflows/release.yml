@@ -15,6 +15,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/changelog-section.js
+      - scripts/check-sbom.js
       - scripts/release-check.js
   workflow_dispatch:
 
@@ -74,7 +75,17 @@ jobs:
           SBOM: ${{ steps.check.outputs.sbom }}
         run: |
           mkdir release-text
-          npm sbom --package-lock-only --omit=dev --sbom-format=spdx > "release-text/$SBOM"
+          # npm sbom --omit=dev also leaves out what a development dependency needs too, such as nodemailer (npm 10 to 12). So
+          # it reads a copy without the development dependencies.
+          mkdir "$RUNNER_TEMP/sbom"
+          cp package.json package-lock.json "$RUNNER_TEMP/sbom"
+          (
+            cd "$RUNNER_TEMP/sbom"
+            npm pkg delete devDependencies
+            npm prune --package-lock-only --ignore-scripts --no-audit --no-fund > /dev/null
+            npm sbom --package-lock-only --sbom-format=spdx
+          ) > "release-text/$SBOM"
+          node scripts/check-sbom.js "release-text/$SBOM"
           node scripts/changelog-section.js "$VERSION" "$GITHUB_SHA" > release-text/notes.md
           cat release-text/notes.md >> "$GITHUB_STEP_SUMMARY"
           cd release-text

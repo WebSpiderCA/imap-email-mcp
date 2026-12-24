@@ -21,7 +21,7 @@ is cut, alongside 3.0's own plan, and its items were renumbered then from P1–P
 item (B74). 3.0 moves the code to TypeScript, built by `tsc` with zod schemas (D35). The specs are written for that layout,
 each just before its build, and each one's Step 0 checks it against 3.0's actual code.
 
-**Base:** branch `backlog-v3.1`, cut from `main` at 3.0.0. Items are **stacked** as in 2.2 and 2.3: the first item
+**Base:** branch `backlog-v3.1`, cut from `main` at 3.0.1 (D60). Items are **stacked** as in 2.2 and 2.3: the first item
 branches off `backlog-v3.1`, and each later item branches off the previous item's branch once that one's review is
 confirmed. 3.1 is built one item at a time, never in parallel (D35).
 
