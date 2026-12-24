@@ -59,32 +59,35 @@ Built on 2026-12-24 on b95-attachment-folder-class (#100) with backlog-v3.0 merg
 
 | AGENTS.md | Checked by |
 |---|---|
-| Every function, method and class gets JSDoc; the spec's types | `require-jsdoc`: classes, type aliases, methods, constructors, and every function with a name, inside another function and as an object's property too. Not a callback without a name |
-| A summary | `require-description` |
-| Every parameter, in signature order, with the declared name | `require-param`, `check-param-names`, `require-param-description` |
-| No `{type}` braces | `no-types`; `check-tag-names` with `typed` refuses `@type` and `@typedef` |
+| Every function, method and class gets JSDoc; the spec's types | `require-jsdoc`: classes, type aliases (AGENTS.md doesn't ask for those; exported or not), methods, constructors, and every function that is declared or is the value of a variable or a property, inside another function too. Looser than AGENTS.md: a function that stands anywhere else (given to a call, with a name of its own or not; returned; in a list; a default value) needs none |
+| A summary | `require-description`, in every comment there is, a file's and a constant's too |
+| Every parameter, in signature order, with the declared name | `require-param`, `check-param-names`, `require-param-description`. A destructured parameter has one `@param`, whose name isn't checked |
+| No `{type}` braces | `no-types`, for `@param` and `@return`; `check-tag-names` with `typed` refuses the tags TypeScript makes needless (`@type`, `@typedef`, `@private`, `@readonly` and others) |
 | `@param name What`, no hyphen | `require-hyphen-before-param-description: never` |
 | `@return`, not `@returns` | `tagNamePreference`, reported by `check-tag-names` |
 | `@return` left out for plain `void`, there for a promise of nothing | `require-returns` with `forceReturnsWithAsync`, `require-returns-check`, `require-returns-description` |
 | A small helper may use one line | below |
+| Its example's form | `check-alignment`, `multiline-blocks` (no text beside `/**`), `empty-tags`, `no-bad-blocks` (not `/*` before tags). Stricter: AGENTS.md states none of these |
 
 - **A small helper** is a function whose body is one expression, or has at most four statements at its top level. Its comment may be
   one line without tags. A comment of two lines or more names every parameter and the result, whatever the size. Four is the most
   that a function with a one-line comment had in `src/` (but for `answer` in `server.ts`, with 12, now written out), so the
   practice sets the figure. A selector can count statements but not lines, so a
-  function with one long `try` counts as small (`withFile` in `logFile.ts`).
+  function with one long `try` counts as small (`withFile` in `logFile.ts`). A larger function without parameters or a result
+  has nothing to name, so one line passes there too.
 - `informative-docs` fails a description that only says the name again (`@param path The path.`). It found 17.
 - **Off, since no rule fits:** that a summary starts with a verb, that a class's comment starts with its name, that a group of
   constants has a comment, that a changed function's comment is still true. The blank line before the tags isn't in AGENTS.md's
   example but is everywhere in the code, so neither is required.
 - `require-jsdoc`'s fixer is off: it writes an empty comment.
-- `no-types` takes no notice of comments when it is given the context `any`, as the other rules are. A break showed it; it has the
-  default contexts.
+- `no-types` misses the comments of exported functions and of properties when it is given the context `any`, as the other rules
+  are. A break showed it; it has the default contexts.
+- **They prove little of the wording:** `TODO`, or `The value.` for a parameter, passes. Only the name said again fails.
 
 ### What they found in `src/`
 
 No top-level function, method, class or type lacked a comment. 52 functions inside others, or set as a property, did. Five had a
-comment without its tags. 17 descriptions only said the name again. All are written from the code. Five comments had their
+comment without its tags. 17 descriptions only said the name again. All are written from the code. Four comments had their
 "Throws ..." below the last `@param`, where the reference shows it as part of that parameter: moved up.
 
 **The code is the same:** `dist/` built before and after has the same 80 `.js` and `.d.ts` files, equal once comments are taken out
@@ -111,4 +114,21 @@ An artifact, as proposed: `api-reference`, kept 14 days, from CI's lint job.
 
 ## Review
 
-(Filled in by the review stage.)
+### B65 review (PR #102), step 1
+
+omp (DeepSeek V4.1 Flash) on 6fc5ff6, 15 min 30 s, 126,000 tokens out, $0.09: no defect in what the server does, six findings.
+Reviewed: this item's own commits, `33b9954..e7bda00`, and the merge's two conflicts. The last three rows are the review stage's own.
+
+| Finding | Outcome |
+|---|---|
+| 1. `require-jsdoc` never asks about a function given to a call, returned, in a list or as a default value, with a name of its own or not; three texts said "every named function" | Fixed: `eslint.config.js`, CONTRIBUTING.md and the table above say what it covers. `src/` has no such function with a name |
+| 2. A function of over four statements without parameters or a result passes with one line | By design: it has nothing to name. Said above |
+| 3. Wrong comments: `read` of search_emails ("all its folders when the call names none": it is `all_folders`, and no folder means INBOX); `plainHtml`'s `text` left out a reply's quote; `failed` in `checkState.ts` left out "error"; `quote` in `common.ts` counts code points and adds "…"; `answer`'s `args` said an array counts as none | Fixed, each from the code |
+| 4. "`no-types` skips every comment" with the context `any` is wrong | Fixed: it misses those of exported functions and of properties (tried on each form) |
+| 5. Rules stricter than AGENTS.md that the table didn't name; a destructured parameter's name isn't checked | Fixed: in the table |
+| 6. Four "Throws ..." moved, not five; the changelog's "everything in `src/`" | Fixed, and in the PR's text |
+| `after` in `read.ts`: imapflow gives the folder's name as it was asked for, not "as the server has it" | Fixed |
+| `mark` in `checkState.ts`: the higher UID is kept only under the same server too | Fixed |
+| `lineAt` in `trim.ts`: "as `Row` has it" said nothing | Fixed: without its line ending |
+
+No test: only comments, the rules' comments and texts changed.

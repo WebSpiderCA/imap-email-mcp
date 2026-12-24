@@ -907,7 +907,8 @@ const NOT_MARKDOWN = [
  * Text as HTML, as this server writes a signature and a forwarded block: escaped, each line break as <br>, the block in a
  * <div>.
  *
- * @param text What follows the user's own words in a body: a signature, a forwarded block or both.
+ * @param text What follows the user's own words in a body, from the first NOT_MARKDOWN match: a signature, a forwarded block or a
+ *   reply's quote, or several of them; "" for none.
  * @return The same lines as HTML.
  */
 function plainHtml(text: string): string {

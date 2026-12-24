@@ -86,7 +86,9 @@ export default [
 		plugins: { jsdoc: jsdocPlugin },
 		settings: { jsdoc: { mode: "typescript", tagNamePreference: { returns: "return" } } },
 		rules: {
-			// Every class, type, method and named function, one inside another function too; not a callback without a name.
+			// Every class, type and method, and every function that is declared or is the value of a variable or a property, inside
+			// another function too. The rule never asks about one that stands anywhere else: given to a call (a name of its own
+			// makes no difference), returned, in a list, a default value.
 			"jsdoc/require-jsdoc": [
 				"error",
 				{
@@ -108,7 +110,7 @@ export default [
 			// A description that only says the name again.
 			"jsdoc/informative-docs": "error",
 			"jsdoc/require-param": ["error", { contexts: FULLY_DOCUMENTED, checkDestructured: false, enableFixer: false }],
-			// The declared names, in the signature's order.
+			// The declared names, in the signature's order. A destructured parameter has one @param, whose name isn't checked.
 			"jsdoc/check-param-names": ["error", { checkDestructured: false }],
 			"jsdoc/require-param-description": ["error", EVERY_COMMENT],
 			// No hyphen: `@param name What`.
@@ -117,11 +119,12 @@ export default [
 			"jsdoc/require-returns": ["error", { contexts: FULLY_DOCUMENTED, forceReturnsWithAsync: true }],
 			"jsdoc/require-returns-check": "error",
 			"jsdoc/require-returns-description": ["error", EVERY_COMMENT],
-			// The signature has the types: no {type} in a tag, and no @type or @typedef. no-types skips every comment when it is
-			// given EVERY_COMMENT's context.
+			// The signature has the types: no {type} in @param and @return. It has its default contexts: with EVERY_COMMENT's it
+			// misses the comments of exported functions and of properties.
 			"jsdoc/no-types": "error",
-			// @return and not @returns (tagNamePreference), and no misspelt tag.
+			// @return and not @returns (tagNamePreference), no misspelt tag, and none that TypeScript makes needless, such as @type.
 			"jsdoc/check-tag-names": ["error", { typed: true }],
+			// The comment's form, which AGENTS.md only shows by its example.
 			"jsdoc/empty-tags": "error",
 			"jsdoc/check-alignment": "error",
 			"jsdoc/multiline-blocks": "error",

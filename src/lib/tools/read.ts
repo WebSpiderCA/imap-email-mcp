@@ -674,7 +674,7 @@ async function listNew(
 			baseline: mark,
 			/**
 			 * Tell where the new messages start, once the folder is open. Notes in `opened` its UIDVALIDITY, its name as the
-			 * server has it and, when there is no mark to go by, why.
+			 * server was asked for it and, when there is no mark to go by, why.
 			 *
 			 * @param box The open folder, as imapflow describes it.
 			 * @return The last UID marked checked, or null when there is none for this folder and UIDVALIDITY. Throws ImapError
@@ -864,7 +864,7 @@ export const accountReads: AccountReads = {
 		const forAccount = accountQuery(query, unanswered);
 		return {
 			limit,
-			/** Searches one account's folder, or all its folders when the call names none. */
+			/** Searches one account's folder, or with all_folders the folders searchAllFolders takes. */
 			read: (config: AccountConfig): Promise<SearchResult> => {
 				const q = forAccount(config);
 				// Each account's own scan budget, as a call for it alone would have.

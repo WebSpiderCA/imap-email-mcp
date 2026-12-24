@@ -645,7 +645,7 @@ export function createServer(config: Config): Server {
 	 * Answer a call, filling in `facts` for the log.
 	 *
 	 * @param name The tool's name as the call gives it (untrusted).
-	 * @param args The call's arguments (untrusted); anything but an object counts as none.
+	 * @param args The call's arguments (untrusted); none when it isn't an object or an array.
 	 * @param facts What the log says of the call: its accounts and outcome, and what failed, are set as they are known.
 	 * @return A promise of the handler's result, or of a result with `isError` for a refusal and for what a handler throws.
 	 */

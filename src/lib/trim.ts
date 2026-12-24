@@ -132,7 +132,7 @@ const footer = (line: string): boolean => line.length <= MAX_FOOTER_LINE_CHARS &
  *
  * @param rows The text's rows.
  * @param i Which one (0-based).
- * @return Its text, as `Row` has it.
+ * @return Its text without its line ending.
  */
 const lineAt = (rows: readonly Row[], i: number): string => (rows[i] as Row).line;
 

@@ -61,10 +61,12 @@ After a change to a tool's description, arguments or result, run `npm run docs:t
 CI also runs the startup tests against the built server, the tests against real mail servers, and a coverage check that fails
 below 99% of lines, 92% of branches or 99% of functions. [CodeQL](.github/workflows/codeql.yml) scans the code.
 
-`npm run lint` also checks the comments in `src/`: every class, type, method and named function has one, a function inside another
-too, with a description of each parameter (`@param name What`) and of the result (`@return`). A small helper, whose body is one
-expression or at most four statements, may have a one-line comment without them. `npm run docs:api` makes pages from the comments
-of what each module exports; it fails for a link that leads nowhere. CI keeps the pages with its run as `api-reference`.
+`npm run lint` also checks the comments in `src/`: every class, type and method has one, and every function that is declared or is the
+value of a variable or a property, inside another function too. It describes each parameter (`@param name What`; one for a
+destructured parameter as a whole) and the result (`@return`). A small helper, whose body is one expression or at most four
+statements, may have a one-line comment without them. A function that stands anywhere else, such as a callback, needs none.
+`npm run docs:api` makes pages from the comments of what each module exports; it fails for a link that leads nowhere. CI keeps
+the pages with its run as `api-reference`.
 
 After a change in [`plugin/`](plugin), the Claude Code plugin, or in `.claude-plugin/`, which lists it, also run
 `claude plugin validate ./plugin --strict` and `claude plugin validate . --strict`. CI doesn't have that command.

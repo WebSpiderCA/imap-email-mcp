@@ -467,7 +467,7 @@ export async function markChecked(
 	dir: string,
 	{ account, server, folder, uidvalidity, uid, now = new Date() }: MarkCheckedOptions,
 ): Promise<number> {
-	/** The error for a state that can't be written: the system error's code, else its message; `err` is its cause. */
+	/** The error for a state that can't be written: its cause `err`, named by its code, else its message, else "error". */
 	const failed = (err: unknown): Error =>
 		new EmailMcpError(
 			`${STATE_VAR}: the state could not be written (${getErrorField(err, "code") || getErrorField(err, "message") || "error"}), so nothing was marked checked`,
@@ -500,9 +500,9 @@ export async function markChecked(
 	 * from the start when it has to. A file that can't be used is kept as a copy first.
 	 *
 	 * @param replace Puts the new text in the state file's place.
-	 * @return The UID stored: the higher of the stored one and `uid` within one UIDVALIDITY, else `uid`. Throws InputError
-	 *   when the state has no room for the account, the folder or the bytes, failed's error when the copy can't be made,
-	 *   and what readState and `replace` throw.
+	 * @return The UID stored: the higher of the stored one and `uid` under the same server and UIDVALIDITY, else `uid`.
+	 *   Throws InputError when the state has no room for the account, the folder or the bytes, failed's error when the copy
+	 *   can't be made, and what readState and `replace` throw.
 	 */
 	const mark = (replace: (text: string) => void): number => {
 		const current = readState(dir);

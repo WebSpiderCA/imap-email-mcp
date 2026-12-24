@@ -479,7 +479,7 @@ const MAX_REFUSAL_QUOTE = 200;
 async function latestCheck(client: ImapFlow, config: LatestConfig, folder: string, uid: number): Promise<ReplyStatus> {
 	const { status, newer } = await newerInThread(client, config, folder, uid);
 	if (!newer) return status;
-	/** Text from the message, for the error: on one line, cut to MAX_REFUSAL_QUOTE characters, in JSON quotes. */
+	/** Text from the message, for the error: on one line, cut at MAX_REFUSAL_QUOTE code points (then "…"), in JSON quotes. */
 	const quote = (v: string | undefined): string => {
 		const text = blockLine(v ?? "");
 		const end = codePointCut(text, MAX_REFUSAL_QUOTE);
