@@ -131,3 +131,14 @@ credential made with `cmdkey` and the mark was read back, and one with another u
 commands were compared with the scripts and the reader, not run. The packed list is the same 150 paths.
 
 **Recorded:** `.env.example` says to copy it to `.env`, which nothing in the server reads (older than this item).
+
+### B69 review (PR #85), fix check 1
+
+omp on 919f896, 2026-12-23, 5 minutes, 0.98M tokens (0.90M of them cached), $0.02: **confirmed**, all eight fixed, no defect.
+
+#### Leftover nits (fix check 1)
+
+- `docs/backlog/PLAN-3.0.md`, the close's step 5, point 1: "so merging it changes no file" should say that the merge commit
+  then has the same files as the PR's last commit (point 4 checks that).
+- `test/naming.test.js`, the display name's check: a line break inside "(Enterprise Fork)" still fails it, though its comment
+  says a line break inside the name is fine.
