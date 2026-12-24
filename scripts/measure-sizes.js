@@ -12,6 +12,7 @@
 
 import { readFileSync } from "node:fs";
 
+import { loadConfig, toolSelection } from "../src/lib/config.ts";
 import { outlookThreadMessages } from "../test/fixtures/trim/outlook-thread.ts";
 import { hoodiecrow } from "../test/support/hoodiecrow.ts";
 import { connectMcp, envFor } from "../test/support/mcp.ts";
@@ -142,13 +143,16 @@ async function withClient(env, use) {
 /**
  * Measures the tool list for each of TOOL_LISTS.
  *
- * @return A promise of the table.
+ * @return A promise of the table. It rejects when the server would refuse a row's IMAP_TOOLS, such as a tool renamed since.
  */
 async function measureToolLists() {
 	const rows = [];
 	for (const [name, settings] of TOOL_LISTS) {
 		// No server answers at port 1, and none is asked: a tool list needs no mailbox.
-		const list = await withClient(envFor(1, settings), (client) => client.listTools());
+		const env = envFor(1, settings);
+		const [problem] = toolSelection(loadConfig(env))?.problems ?? [];
+		if (problem) throw new Error(`"${name}": ${problem}`);
+		const list = await withClient(env, (client) => client.listTools());
 		const size = sizeOf(list);
 		rows.push([name, list.tools.length, shown(size), tokens(size)]);
 	}

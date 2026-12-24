@@ -211,4 +211,11 @@ through `npx` (B73a and B73b started the same command); macOS and Linux.
 
 ## Review
 
-(Filled in by the review stage.)
+### B73c review (PR #101), step 1
+
+omp on 407312e, 2026-12-24, 05:39 to 05:47: 72,032 tokens in, 62,340 out, 3,368,704 from the cache, $0.04. It read only the script,
+its test and `docs:sizes` (the pages are documentation). It found nothing; one finding is the review stage's own.
+
+| Finding | Outcome |
+| --- | --- |
+| The review stage's: a row whose `IMAP_TOOLS` the server would refuse at startup (a tool or group renamed since, a setting left out) was measured all the same, as "0 tools, 12 characters" or as a shorter list, and the test passed | Fixed: `measureToolLists` stops with `toolSelection`'s problem, so the script exits 1 and the test fails. Shown with three wrong rows: exit 0 before, 1 after. The figures are unchanged |
