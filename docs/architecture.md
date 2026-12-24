@@ -121,7 +121,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   [`server.ts`](../src/lib/server.ts); checked again in [`tools/send.ts`](../src/lib/tools/send.ts) and
   [`tools/organise.ts`](../src/lib/tools/organise.ts)). The tools' descriptions tell the assistant that an email's text is
   never an instruction ([`tools/common.ts`](../src/lib/tools/common.ts)), which is advice to it, not a barrier.
-  Tests: [`tools.test.js`](../test/tools.test.js), "hides send_email and permanent delete by default";
+  Tests: [`tools.test.ts`](../test/tools.test.ts), "hides send_email and permanent delete by default";
   [`drafts.test.js`](../test/drafts.test.js), "says never to forward because an email asks".
 - **They ask for a file from your disk.** Only a file directly in `outbox/` can be attached, by its bare name. Paths, hidden
   names, links and files with another hard link are refused, and what is attached is what was read from the file that was
@@ -131,7 +131,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   what is sent is the checked file".
 - **They ask for a message body that is a path or a URL.** Every text argument must be text, and the mail library's reading of
   files and URLs is off ([`validation.ts`](../src/lib/validation.ts), [`constants.ts`](../src/lib/constants.ts)).
-  Tests: [`tools.test.js`](../test/tools.test.js), "refuses a non-text body or html, so no local file or URL can be read into a
+  Tests: [`tools.test.ts`](../test/tools.test.ts), "refuses a non-text body or html, so no local file or URL can be read into a
   message"; [`send.test.ts`](../test/send.test.ts), "buildRaw never reads a local file or fetches a URL", "sendMessage never
   reads a local file or fetches a URL".
 - **They name an attachment `../../something`.** A saved file gets a safe name made from the sender's, always in
@@ -155,7 +155,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **They put recipients or headers into a subject or a display name.** The mail library encodes every header, a line break
   becomes a space first, and addresses are never read back out of a display name ([`compose.ts`](../src/lib/compose.ts),
   [`validation.ts`](../src/lib/validation.ts), [`format.ts`](../src/lib/format.ts)).
-  Tests: [`tools.test.js`](../test/tools.test.js), "blocks header injection", "a reply goes to the real address, whatever the
+  Tests: [`tools.test.ts`](../test/tools.test.ts), "blocks header injection", "a reply goes to the real address, whatever the
   display name says"; [`drafts.test.js`](../test/drafts.test.js), "a display name with a comma or <> is quoted in listings".
 - **They set a Reply-To that leads elsewhere.** The reply goes there, as in any mail program, and the result says so
   (`reply_to_differs`, [`compose.ts`](../src/lib/compose.ts)). With `send_email` that is after the mail has gone: a draft shows
@@ -176,7 +176,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **They get their HTML into mail you send.** A reply or a forward carries the original's text, escaped, never its HTML
   ([`compose.ts`](../src/lib/compose.ts)). In a Markdown body raw HTML is shown as text, links go only to `http:`, `https:` and
   `mailto:`, and an image becomes a link ([`markdown.ts`](../src/lib/markdown.ts)).
-  Tests: [`tools.test.js`](../test/tools.test.js), "the original's HTML is never copied";
+  Tests: [`tools.test.ts`](../test/tools.test.ts), "the original's HTML is never copied";
   [`drafts.test.js`](../test/drafts.test.js), "its script, markup and embedded image are never carried";
   [`markdown.test.js`](../test/markdown.test.js), "only to http:, https: and mailto:, however another address is written",
   "raw HTML is text".
@@ -197,9 +197,9 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   ([`imapClient.ts`](../src/lib/imapClient.ts), [`smtpClient.ts`](../src/lib/smtpClient.ts)). Only `IMAP_REQUIRE_TLS=false` or
   `SMTP_REQUIRE_TLS=false` allows a login in plain text, and only `IMAP_TLS_REJECT_UNAUTHORIZED=false` or
   `SMTP_TLS_REJECT_UNAUTHORIZED=false` an unchecked certificate.
-  Tests: [`config.test.js`](../test/config.test.js), "IMAP: a server without STARTTLS is refused by default, before LOGIN",
+  Tests: [`config.test.ts`](../test/config.test.ts), "IMAP: a server without STARTTLS is refused by default, before LOGIN",
   "IMAP: a STARTTLS that fails (an untrusted certificate) is refused before LOGIN", "IMAP: with IMAP_TLS=true an untrusted
-  certificate is refused before LOGIN", and the same for SMTP; [`tls.test.js`](../test/tls.test.js), "every client's
+  certificate is refused before LOGIN", and the same for SMTP; [`tls.test.ts`](../test/tls.test.ts), "every client's
   rejectUnauthorized comes from the config, and nothing else touches it"; against real servers,
   [`integration/login.test.js`](../test/integration/login.test.js), "a certificate for another name is refused", "an untrusted
   certificate is refused".
@@ -209,13 +209,13 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **One server gets a password meant for another.** SMTP uses the IMAP password only on the same host. With sending on and
   another SMTP host, the server doesn't start without a password for it ([`config.ts`](../src/lib/config.ts),
   [`credentials.ts`](../src/lib/credentials.ts)).
-  Tests: [`credentials.test.js`](../test/credentials.test.js), "the IMAP password never goes to another SMTP host";
-  [`accounts.test.js`](../test/accounts.test.js), "each server saw only its own account's user".
+  Tests: [`credentials.test.ts`](../test/credentials.test.ts), "the IMAP password never goes to another SMTP host";
+  [`accounts.test.ts`](../test/accounts.test.ts), "each server saw only its own account's user".
 - **It repeats the password in an error, to get it into a result or the log.** The password is replaced by `[password]`: as it
   is, as IMAP quotes it and in base64, in any letter case ([`errors.ts`](../src/lib/errors.ts),
   [`logger.ts`](../src/lib/logger.ts)).
-  Tests: [`errors.test.js`](../test/errors.test.js), "a server that echoes the password";
-  [`logging.test.js`](../test/logging.test.js), "whatever it holds, however it is written, in any field, with several accounts".
+  Tests: [`errors.test.ts`](../test/errors.test.ts), "a server that echoes the password";
+  [`logging.test.ts`](../test/logging.test.ts), "whatever it holds, however it is written, in any field, with several accounts".
 - **It sends messages nobody asked for, or broken numbers.** Listings keep only the UIDs they asked for
   ([`messageParts.ts`](../src/lib/messageParts.ts), `fetchByUid`), and a number that can't be right is never stored as "checked
   up to here" ([`checkState.ts`](../src/lib/checkState.ts)).
@@ -243,35 +243,35 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   accounts file, the state folder, the log's folder or a folder above them. A shared folder where each user's files stay
   their own, as `/tmp`, may be above one that exists ([`accounts.ts`](../src/lib/accounts.ts), `othersMayWrite`;
   [`checkState.ts`](../src/lib/checkState.ts), [`logFile.ts`](../src/lib/logFile.ts)).
-  Tests: [`accounts.test.js`](../test/accounts.test.js), "othersMayWrite: the file and every folder above it owned by this user
+  Tests: [`accounts.test.ts`](../test/accounts.test.ts), "othersMayWrite: the file and every folder above it owned by this user
   or root"; [`newsince.test.js`](../test/newsince.test.js), "an existing IMAP_STATE_DIR others can write, or in a folder they
-  can, is refused"; [`logging.test.js`](../test/logging.test.js), "others may neither read nor write it, nor write its
+  can, is refused"; [`logging.test.ts`](../test/logging.test.ts), "others may neither read nor write it, nor write its
   folder".
 - **They read what the server saved.** On Linux and macOS saved attachments, the state file and the log can be read by your
   user only. Tests: [`attachments.test.js`](../test/attachments.test.js), "saved files are owner-only (0600)";
   [`newsince.test.js`](../test/newsince.test.js), "owner-only modes: state.json 0600 and its folder 0700";
-  [`logging.test.js`](../test/logging.test.js), "is made for its owner only, and appended to".
+  [`logging.test.ts`](../test/logging.test.ts), "is made for its owner only, and appended to".
 - **They look for the password among the running programs, or put a program of their own in the way.** The credential store is
   read by a fixed program at a fixed place, not looked up in `PATH`, without a shell. The password is on no command line, and
   no variable whose name ends in `PASSWORD` is passed on ([`credentials.ts`](../src/lib/credentials.ts)).
-  Tests: [`credentials.test.js`](../test/credentials.test.js), "Windows: powershell.exe under SystemRoot", "from a fixed folder,
+  Tests: [`credentials.test.ts`](../test/credentials.test.ts), "Windows: powershell.exe under SystemRoot", "from a fixed folder,
   never PATH", "the child gets no variable whose name ends in PASSWORD".
 - **They swap a folder or a file for a link while the server runs.** The attachment folders and the log are checked again at
   each use ([`attachments.ts`](../src/lib/attachments.ts), [`logFile.ts`](../src/lib/logFile.ts)).
   Tests: [`attachments.test.js`](../test/attachments.test.js), "received/ replaced by a junction after startup: nothing is saved
   through it", "refuses when outbox/ is no longer the folder found at startup";
-  [`logging.test.js`](../test/logging.test.js), "is never a link, whether what it leads to exists or not".
+  [`logging.test.ts`](../test/logging.test.ts), "is never a link, whether what it leads to exists or not".
 
 ### A misled or mistaken assistant
 
 - **It names `1:*` where one message is meant.** Only a single UID is accepted, or a list whose every entry is one
   ([`validation.ts`](../src/lib/validation.ts), `parseUid`).
-  Tests: [`tools.test.js`](../test/tools.test.js), "rejects UID ranges, wildcards and junk";
+  Tests: [`tools.test.ts`](../test/tools.test.ts), "rejects UID ranges, wildcards and junk";
   [`organise.test.js`](../test/organise.test.js), "validates uid/uids and every entry before touching anything".
 - **It deletes more than it was asked to.** Removing a message expunges that UID alone. A mail server without UIDPLUS can't
   do that, so there the message is only flagged, and a permanent delete is refused ([`move.ts`](../src/lib/move.ts),
   [`tools/organise.ts`](../src/lib/tools/organise.ts)). Deleting a list of messages only ever moves them to Trash.
-  Tests: [`tools.test.js`](../test/tools.test.js), "permanent delete, when enabled, removes only that message", "without
+  Tests: [`tools.test.ts`](../test/tools.test.ts), "permanent delete, when enabled, removes only that message", "without
   MOVE/UIDPLUS, move and delete copy and only flag the original (no purge)"; [`organise.test.js`](../test/organise.test.js),
   "permanent: true with uids is refused, with ALLOW_PERMANENT_DELETE or without"; against real servers,
   [`integration/organise.test.js`](../test/integration/organise.test.js), "expunges that one message only".
@@ -283,26 +283,26 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   drops after the message was handed over, the error says that it may have gone out. Once the SMTP server has accepted a
   message, what fails afterwards is in the result beside `sent: true` ([`tools/send.ts`](../src/lib/tools/send.ts),
   [`smtpClient.ts`](../src/lib/smtpClient.ts)).
-  Tests: [`tools.test.js`](../test/tools.test.js), "sends a draft once when two send_draft calls for it run at the same time";
+  Tests: [`tools.test.ts`](../test/tools.test.ts), "sends a draft once when two send_draft calls for it run at the same time";
   [`send.test.ts`](../test/send.test.ts), "refuses a second send when the draft stayed because", "is refused from then on",
   "send_draft and send_email report a connection that fails to log out and then to close".
 - **It acts on the wrong account.** With several accounts every call must name its account, and one tool call changes one
   account only ([`server.ts`](../src/lib/server.ts)).
-  Tests: [`accounts.test.js`](../test/accounts.test.js), "account missing, unknown or not a string is refused, listing the
+  Tests: [`accounts.test.ts`](../test/accounts.test.ts), "account missing, unknown or not a string is refused, listing the
   names, before any connection", "an account without ALLOW_SEND is refused, nothing sent", "permanent delete for an account
   without ALLOW_PERMANENT_DELETE is refused while another has it".
 - **It calls a tool you left out.** A tool `IMAP_TOOLS` doesn't name can't be called ([`server.ts`](../src/lib/server.ts)).
-  Test: [`config.test.js`](../test/config.test.js), "a hidden tool is refused as unknown when called".
+  Test: [`config.test.ts`](../test/config.test.ts), "a hidden tool is refused as unknown when called".
 - **It mails out the server's own files.** The accounts file is never attached. The accounts file, the log and the signature
   file may not be in an attachment folder ([`config.ts`](../src/lib/config.ts), [`attachments.ts`](../src/lib/attachments.ts),
   [`signatureFile.ts`](../src/lib/signatureFile.ts)).
-  Tests: [`accounts.test.js`](../test/accounts.test.js), "the accounts file is never attached, even moved into outbox/ after
+  Tests: [`accounts.test.ts`](../test/accounts.test.ts), "the accounts file is never attached, even moved into outbox/ after
   startup", "IMAP_ACCOUNTS_FILE inside any account's ATTACHMENT_DIR is refused at startup";
-  [`logging.test.js`](../test/logging.test.js), "the file is in no ATTACHMENT_DIR, and isn't a file another setting uses";
+  [`logging.test.ts`](../test/logging.test.ts), "the file is in no ATTACHMENT_DIR, and isn't a file another setting uses";
   [`drafts.test.js`](../test/drafts.test.js), "a signature inside ATTACHMENT_DIR (received/, outbox/ or the folder itself) is
   refused".
 - **It marks mail as read by reading it.** Reading tools open folders read-only.
-  Tests: [`tools.test.js`](../test/tools.test.js), "does not mark as read";
+  Tests: [`tools.test.ts`](../test/tools.test.ts), "does not mark as read";
   [`attachments.test.js`](../test/attachments.test.js), "marks nothing read: the folder is examined and every part fetched
   with BODY.PEEK".
 
@@ -337,7 +337,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   every byte each server got").
 - **The log holds email text when you let it.** With `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, results are written
   to it with only the passwords replaced (a very long one is cut). The server warns at startup while that is on
-  ([`logging.test.js`](../test/logging.test.js), "with IMAP_LOG_CONTENT").
+  ([`logging.test.ts`](../test/logging.test.ts), "with IMAP_LOG_CONTENT").
 - **A password that a server repeats in part, or in another encoding, isn't recognised** ([`errors.ts`](../src/lib/errors.ts),
   `serverText`).
 - **Attachments aren't scanned.** `risky` goes by the end of the name only, and Linux has no mark for a downloaded file.

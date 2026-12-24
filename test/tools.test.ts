@@ -3,31 +3,47 @@
 // and a capturing SMTP server (smtp-server). Two IMAP layouts are covered:
 //   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { ImapFlow } from "imapflow";
-import { simpleParser } from "mailparser";
+import { type AddressObject, type ParsedMail, simpleParser } from "mailparser";
+import type { SMTPServerAddress } from "smtp-server";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loginError, withImap } from "../src/lib/imapClient.ts";
-import { assertQuotesValue, call, connectMcp, envFor } from "./support/mcp.ts";
-import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.ts";
+import type { AccountConfig, ToolArgs, ToolName } from "../src/types/index.ts";
+import type { MockImapServer } from "./support/hoodiecrow.ts";
+import { assertQuotesValue, call, connectMcp, envFor, type ListedTool, type Reply } from "./support/mcp.ts";
+import {
+	appendRaw,
+	type CapturingSmtp,
+	inspect,
+	type InspectedMessage,
+	type LayoutName,
+	LAYOUTS,
+	startImap,
+	startSmtp,
+} from "./support/mocks.ts";
+
+/** A message the SMTP server accepted. */
+type Received = CapturingSmtp["received"][number];
 
 /** A raw message without the named header fields (each with its folded lines); the body is left alone. */
-function withoutFields(raw, names) {
+function withoutFields(raw: string, names: string[]): string {
 	const end = raw.indexOf("\r\n\r\n");
 	const re = new RegExp(`^(?:${names.join("|")}):.*\\r\\n(?:[ \\t].*\\r\\n)*`, "gim");
 	return raw.slice(0, end + 2).replace(re, "") + raw.slice(end + 2);
 }
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	const L = LAYOUTS[layout];
 
 	describe(`${layout} layout`, () => {
-		let imap;
-		let port;
-		let mcp;
+		let imap: MockImapServer;
+		let port: number;
+		let mcp: Client;
 
 		// A fresh mailbox for every test file section; tests below are ordered and share state.
 		before(async () => {
@@ -37,15 +53,15 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 		after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		});
 
 		it("hides send_email and permanent delete by default", async () => {
-			const { tools } = await mcp.listTools();
+			const tools = (await mcp.listTools()).tools as ListedTool[];
 			const names = tools.map((t) => t.name);
 			assert.ok(!names.includes("send_email"));
 			assert.ok(names.includes("create_draft"));
-			const del = tools.find((t) => t.name === "delete_email");
+			const del = tools.find((t) => t.name === "delete_email") as ListedTool;
 			assert.equal(del.inputSchema.properties.permanent, undefined);
 			const res = await call(mcp, "send_email", { to: "x@example.com", subject: "s", body: "b" });
 			assert.match(res.error, /Sending is disabled/);
@@ -60,7 +76,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const folders = await call(mcp, "list_folders");
 			const paths = folders.map((f) => f.path);
 			for (const p of [L.drafts, L.sent, L.trash]) assert.ok(paths.includes(p), `${p} in ${paths}`);
-			assert.equal(folders.find((f) => f.path === L.sent).special_use, "\\Sent");
+			assert.equal(folders.find((f) => f.path === L.sent)?.special_use, "\\Sent");
 		});
 
 		it("list_emails returns only the newest N, newest first", async () => {
@@ -79,7 +95,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 
 		it('unseen_only must be true or false: the text "false" is refused, not read as true', async () => {
-			for (const tool of ["list_emails", "search_emails"]) {
+			for (const tool of ["list_emails", "search_emails"] as const) {
 				const res = await call(mcp, tool, { unseen_only: "false" });
 				assert.equal(res.error, "Error: unseen_only must be true or false", tool);
 				const all = await call(mcp, tool, { unseen_only: false, limit: 100 });
@@ -106,7 +122,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 		it("an unparsable Date header does not break listing or reading", async () => {
 			const res = await call(mcp, "list_emails", { folder: L.odd });
 			assert.ok(!res.error, res.error);
-			assert.equal(res.messages.find((m) => m.subject === "bad date").date, "soon");
+			assert.equal(res.messages.find((m) => m.subject === "bad date")?.date, "soon");
 			assert.ok(!(await call(mcp, "get_email", { folder: L.odd, uid: 1 })).error);
 		});
 
@@ -129,7 +145,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.match(html.text, /Hello/);
 			const withHtml = await call(mcp, "get_email", { uid: 5, include_html: true });
 			assert.match(withHtml.html, /<b>world<\/b>/);
-			const flags = (await inspect(port, "INBOX")).find((m) => m.uid === 5).flags;
+			const { flags } = (await inspect(port, "INBOX")).find((m) => m.uid === 5) as InspectedMessage;
 			assert.ok(!flags.includes("\\Seen"), "reading must not set \\Seen");
 			assert.match((await call(mcp, "get_email", { uid: 999 })).error, /No message with UID 999/);
 		});
@@ -197,7 +213,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				["from", 12, "a number"],
 				["to", ["a"], "an array"],
 				["body", false, "a boolean"],
-			]) {
+			] as const) {
 				const res = await call(mcp, "search_emails", { [key]: value });
 				assert.match(res.error ?? "", new RegExp(`${key} must be text, not ${kind}`), `search_emails refuses ${key}`);
 			}
@@ -221,7 +237,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const d = drafts.find((m) => m.parsed.subject?.startsWith("Café"));
 			assert.ok(d, "draft saved");
 			assert.equal(d.parsed.subject, "Café ünïcode Bcc: evil@attacker.example");
-			assert.equal(d.parsed.bcc.text, "boss@example.com", "only the real Bcc");
+			assert.equal((d.parsed.bcc as AddressObject).text, "boss@example.com", "only the real Bcc");
 			assert.ok(!/^Bcc: evil/im.test(d.raw), "no injected header");
 			assert.match(d.raw, /^Subject: =\?UTF-8\?/m, "non-ASCII subject is encoded");
 			assert.ok(d.flags.includes("\\Draft"));
@@ -271,7 +287,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					["bcc", true, "a boolean"],
 					["subject", fileArg, "an object"],
 					["body", 42, "a number"],
-				]) {
+				] as const) {
 					const res = await call(client, "create_draft", {
 						to: "x@example.com",
 						subject: "s",
@@ -283,7 +299,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 				const reply = await call(client, "create_draft", { reply_to_uid: 3, html: fileArg });
 				assert.match(reply.error, /html must be text, not an object/);
 				await call(client, "create_draft", { to: "x@example.com", subject: "to update", body: "plain" });
-				const uid = (await call(client, "list_drafts")).messages.find((m) => m.subject === "to update").uid;
+				const drafted = (await call(client, "list_drafts")).messages.find((m) => m.subject === "to update");
+				const { uid } = drafted as { uid: number };
 				for (const key of ["html", "body", "subject", "to", "cc", "bcc"]) {
 					const updated = await call(client, "update_draft", { uid, [key]: fileArg });
 					assert.match(
@@ -296,10 +313,10 @@ for (const layout of Object.keys(LAYOUTS)) {
 				assert.ok(!drafts.some((m) => m.raw.includes(secret)), "the secret never reached Drafts");
 				const kept = drafts.filter((m) => m.parsed.subject === "to update");
 				assert.equal(kept.length, 1, "the refused updates left one draft");
-				assert.equal(kept[0].parsed.text.trim(), "plain", "the refused updates left the draft as it was");
+				assert.equal(kept[0]?.parsed.text?.trim(), "plain", "the refused updates left the draft as it was");
 			} finally {
 				await client.close();
-				await new Promise((resolve) => smtp.server.close(resolve));
+				await new Promise<void>((resolve) => smtp.server.close(resolve));
 				rmSync(dir, { recursive: true, force: true });
 			}
 		});
@@ -309,8 +326,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.equal(res.subject, "Re: Message 3");
 			assert.equal(res.to, "Replies <replies@example.com>");
 			const d = (await inspect(port, L.drafts)).find((m) => m.parsed.subject === "Re: Message 3");
-			assert.equal(d.parsed.inReplyTo, "<msg3@example.com>");
-			assert.deepEqual(d.parsed.references, ["<root@example.com>", "<parent@example.com>", "<msg3@example.com>"]);
+			assert.equal(d?.parsed.inReplyTo, "<msg3@example.com>");
+			assert.deepEqual(d?.parsed.references, ["<root@example.com>", "<parent@example.com>", "<msg3@example.com>"]);
 		});
 
 		it("a reply goes to the real address, whatever the display name says", async () => {
@@ -318,23 +335,27 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.ok(!res.error, res.error);
 			const d = (await inspect(port, L.drafts)).find((m) => m.parsed.subject === "Re: tricky name");
 			assert.deepEqual(
-				d.parsed.to.value.map((a) => a.address),
+				(d?.parsed.to as AddressObject).value.map((a) => a.address),
 				["a@original.example"],
 			);
 		});
 
 		describe("replies: reply_all and the quoted original", () => {
-			let client;
+			let client: Client;
 			before(async () => {
 				client = await connectMcp(envFor(port, { SMTP_USER: "alias@example.com" }));
 			});
 			after(async () => {
 				await client.close();
 			});
-			const reply = (uid, args) => call(client, "create_draft", { reply_to_uid: uid, reply_to_folder: L.odd, ...args });
-			const saved = async (subject) =>
-				(await inspect(port, L.drafts)).find((m) => m.parsed.subject === `Re: ${subject}`);
-			const addresses = (field) => (field ? field.value.map((a) => a.address.toLowerCase()) : []);
+			const reply = (uid: number, args: ToolArgs): Promise<Reply<"create_draft">> =>
+				call(client, "create_draft", { reply_to_uid: uid, reply_to_folder: L.odd, ...args });
+			// Typed as found: all but one test read the draft, and fail when there is none.
+			const saved = async (subject: string): Promise<InspectedMessage> =>
+				(await inspect(port, L.drafts)).find((m) => m.parsed.subject === `Re: ${subject}`) as InspectedMessage;
+			// mailparser gives a list only for a header that comes twice.
+			const addresses = (field: ParsedMail["to"]): string[] =>
+				field ? (field as AddressObject).value.map((a) => (a.address as string).toLowerCase()) : [];
 
 			it("reply_all: To is Reply-To plus the original To, Cc the original Cc, without your own addresses or repeats", async () => {
 				const res = await reply(4, { reply_all: true, subject: "all", body: "Thanks" });
@@ -346,7 +367,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					["bob@example.com", "carol@example.com"],
 					"alias (SMTP_USER) and the repeated alice are gone",
 				);
-				assert.equal(d.parsed.to.value[0].name, "Sam Lists");
+				assert.equal((d.parsed.to as AddressObject).value[0]?.name, "Sam Lists");
 				assert.equal(res.to, "Sam Lists <sam.reply@example.com>, Alice <alice@example.com>");
 				assert.equal(res.cc, "Bob <bob@example.com>, Carol <carol@example.com>");
 
@@ -363,7 +384,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				for (const [args, fields] of [
 					[{ reply_all: true }, "Reply-To/From, To and Cc"],
 					[{}, "Reply-To/From"],
-				]) {
+				] as const) {
 					assert.equal(
 						(await reply(7, { ...args, subject: "nobody" })).error,
 						`Error: No one to reply to: every address in the original's ${fields} is your own (EMAIL_FROM, SMTP_USER or IMAP_USER). Give to.`,
@@ -407,7 +428,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				await reply(4, { subject: "quoted", body: "Thanks\n" });
 				const quoted = await saved("quoted");
 				assert.equal(
-					quoted.parsed.text.replace(/\n$/, ""),
+					quoted.parsed.text?.replace(/\n$/, ""),
 					"Thanks\n\nOn Tue, 02 Jun 2026 09:30:00 +0000, Sam wrote:\n> Line one\n> \n> Line three",
 				);
 				assert.equal(quoted.parsed.html, false, "no HTML part unless the reply has html");
@@ -415,13 +436,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 				await reply(1, { subject: "undated", body: "ok" });
 				const undated = await saved("undated");
 				assert.equal(
-					undated.parsed.text.replace(/\n$/, ""),
+					undated.parsed.text?.replace(/\n$/, ""),
 					"ok\n\na@example.com wrote:\n> x",
 					'an unparsable Date: no "On <date>,"',
 				);
 
 				await reply(8, { subject: "long", body: "ok" });
-				const lines = (await saved("long")).parsed.text.replace(/\n$/, "").split("\n");
+				const lines = ((await saved("long")).parsed.text as string).replace(/\n$/, "").split("\n");
 				assert.equal(lines[2], "long@example.com wrote:");
 				const quotedLines = lines.slice(3);
 				assert.ok(
@@ -439,7 +460,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				);
 
 				await reply(10, { subject: "astral", body: "ok" });
-				const astral = (await saved("astral")).parsed.text.replace(/\n$/, "").split("\n");
+				const astral = ((await saved("astral")).parsed.text as string).replace(/\n$/, "").split("\n");
 				assert.deepEqual(
 					astral.slice(3),
 					[`> ${"\u{1F600}".repeat(50000)}`, "> [quoted text truncated]"],
@@ -452,13 +473,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 				);
 				await reply(3, { subject: "no sender", to: "x@example.com", body: "ok" });
 				assert.equal(
-					(await saved("no sender")).parsed.text.split("\n")[2],
+					(await saved("no sender")).parsed.text?.split("\n")[2],
 					"the sender wrote:",
 					"an original without From",
 				);
 
 				await reply(4, { subject: "unquoted", body: "Just this", quote_original: false });
-				assert.equal((await saved("unquoted")).parsed.text.trim(), "Just this");
+				assert.equal((await saved("unquoted")).parsed.text?.trim(), "Just this");
 
 				assert.match((await reply(4, { subject: "bad", reply_all: "yes" })).error, /reply_all must be true or false/);
 				const sender = await connectMcp(
@@ -468,7 +489,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					for (const [c, tool] of [
 						[client, "create_draft"],
 						[sender, "send_email"],
-					]) {
+					] as const) {
 						for (const key of ["reply_all", "quote_original"]) {
 							const res = await call(c, tool, { to: "a@example.com", subject: "not a reply", [key]: false });
 							assert.equal(res.error, `Error: ${key} is used only with reply_to_uid`, tool);
@@ -482,22 +503,27 @@ for (const layout of Object.keys(LAYOUTS)) {
 			it("the HTML quote is the original's text, escaped; the original's HTML is never copied", async () => {
 				await reply(5, { subject: "html quote", body: "Plain", html: "<p>Mine</p>" });
 				const d = await saved("html quote");
+				// It was given html, so it isn't false.
+				const html = d.parsed.html as string;
 				assert.ok(
-					d.parsed.html.startsWith("<p>Mine</p><p>On Tue, 02 Jun 2026 09:30:00 +0000, Sam wrote:</p><blockquote>"),
-					d.parsed.html,
+					html.startsWith("<p>Mine</p><p>On Tue, 02 Jun 2026 09:30:00 +0000, Sam wrote:</p><blockquote>"),
+					html,
 				);
 				assert.match(
-					d.parsed.html,
+					html,
 					/<blockquote>Watch &lt;script&gt;alert\(1\)&lt;\/script&gt; &amp; &quot;this&quot;<\/blockquote>/,
 				);
-				assert.doesNotMatch(d.parsed.html, /<script|ORIGINAL-HTML-MARKER|tracker\.example/);
+				assert.doesNotMatch(html, /<script|ORIGINAL-HTML-MARKER|tracker\.example/);
 				assert.match(
-					d.parsed.text,
+					d.parsed.text as string,
 					/^> Watch <script>alert\(1\)<\/script> & "this"$/m,
 					"the text quote is the text as written",
 				);
 				await reply(4, { subject: "html lines", body: "b", html: "<p>h</p>" });
-				assert.match((await saved("html lines")).parsed.html, /<blockquote>Line one<br><br>Line three<\/blockquote>$/);
+				assert.match(
+					(await saved("html lines")).parsed.html as string,
+					/<blockquote>Line one<br><br>Line three<\/blockquote>$/,
+				);
 			});
 
 			it('with reply_all a display name holding "," and "<" never becomes a recipient', async () => {
@@ -528,7 +554,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 						body: "Sent",
 					});
 					assert.ok(res.sent, res.error);
-					const wire = smtp.received.at(-1);
+					const wire = smtp.received.at(-1) as Received;
 					assert.deepEqual(wire.envelope.rcptTo.map((r) => r.address.toLowerCase()).sort(), [
 						"alice@example.com",
 						"bob@example.com",
@@ -536,14 +562,14 @@ for (const layout of Object.keys(LAYOUTS)) {
 						"sam.reply@example.com",
 					]);
 					const quote = /^Sent\n\nOn Tue, 02 Jun 2026 09:30:00 \+0000, Sam wrote:\n> Line one$/m;
-					assert.match((await simpleParser(wire.raw)).text, quote);
+					assert.match((await simpleParser(wire.raw)).text as string, quote);
 					assert.equal(res.sent_copy, `saved to "${L.sent}"`);
 					const copy = (await inspect(port, L.sent)).find((m) => m.parsed.messageId === res.message_id);
 					assert.ok(copy, "a Sent copy with the same Message-ID");
-					assert.match(copy.parsed.text, quote, "the Sent copy carries the quote");
+					assert.match(copy.parsed.text as string, quote, "the Sent copy carries the quote");
 				} finally {
 					await sender.close();
-					await new Promise((resolve) => smtp.server.close(resolve));
+					await new Promise<void>((resolve) => smtp.server.close(resolve));
 				}
 			});
 		});
@@ -556,26 +582,27 @@ for (const layout of Object.keys(LAYOUTS)) {
 				html: "<p>rich</p>",
 			});
 			const listed = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "html draft");
-			const draft = await call(mcp, "get_draft", { uid: listed.uid });
+			const draft = await call(mcp, "get_draft", { uid: listed?.uid });
 			assert.match(draft.html, /<p>rich<\/p>/);
 			assert.equal(draft.text.trim(), "plain");
 		});
 
 		it("update_draft keeps unchanged fields and saves before removing the old draft", async () => {
-			const before = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "Re: Message 3");
+			const { messages } = await call(mcp, "list_drafts");
+			const before = messages.find((m) => m.subject === "Re: Message 3") as { uid: number };
 			const res = await call(mcp, "update_draft", { uid: before.uid, body: "Thanks again!" });
 			assert.equal(res.updated, true);
 			const drafts = await inspect(port, L.drafts);
-			const fresh = drafts.find((m) => m.uid === res.new_uid);
+			const fresh = drafts.find((m) => m.uid === res.new_uid) as InspectedMessage;
 			assert.equal(fresh.parsed.subject, "Re: Message 3");
-			assert.deepEqual(fresh.parsed.to.value, [{ name: "Replies", address: "replies@example.com" }]);
-			assert.equal(fresh.parsed.text.trim(), "Thanks again!");
+			assert.deepEqual((fresh.parsed.to as AddressObject).value, [{ name: "Replies", address: "replies@example.com" }]);
+			assert.equal(fresh.parsed.text?.trim(), "Thanks again!");
 			assert.equal(fresh.parsed.inReplyTo, "<msg3@example.com>", "threading kept");
 			const old = drafts.find((m) => m.uid === before.uid);
 			if (layout === "gmail") {
 				assert.equal(old, undefined, "old draft removed with UID EXPUNGE");
 			} else {
-				assert.ok(old.flags.includes("\\Deleted"), "old draft only flagged without UIDPLUS");
+				assert.ok(old?.flags.includes("\\Deleted"), "old draft only flagged without UIDPLUS");
 				assert.match(res.old_draft, /flagged/);
 				assert.ok(
 					drafts.some((m) => m.parsed.subject === "other draft"),
@@ -632,15 +659,16 @@ for (const layout of Object.keys(LAYOUTS)) {
 				const moved = await call(mcp, "move_email", { uid: 9, target_folder: L.archive });
 				assert.equal(moved.moved, true, "flagged \\Deleted is a completed move on these servers");
 				assert.equal(moved.partial, undefined);
-				assert.match(moved.source_message, /flagged \\Deleted/);
+				// With one uid, a sentence; with uids, one for each.
+				assert.match(moved.source_message as string, /flagged \\Deleted/);
 				const del = await call(mcp, "delete_email", { uid: 11 });
 				assert.equal(del.moved_to, L.trash);
-				assert.match(del.source_message, /flagged \\Deleted/);
+				assert.match(del.source_message as string, /flagged \\Deleted/);
 				assert.equal(del.deleted, true);
 				assert.equal(del.partial, undefined);
 				const inbox = await inspect(port, "INBOX");
 				assert.equal(inbox.length, 31, "nothing purged");
-				for (const uid of [9, 11]) assert.ok(inbox.find((m) => m.uid === uid).flags.includes("\\Deleted"));
+				for (const uid of [9, 11]) assert.ok(inbox.find((m) => m.uid === uid)?.flags.includes("\\Deleted"));
 				assert.ok(
 					inbox.some((m) => m.parsed.subject === "pending purge"),
 					"other \\Deleted message untouched",
@@ -667,7 +695,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			);
 			t.after(async () => {
 				await client.close();
-				await new Promise((resolve) => smtp.server.close(resolve));
+				await new Promise<void>((resolve) => smtp.server.close(resolve));
 			});
 			const res = await call(client, "send_email", {
 				reply_to_uid: 3,
@@ -677,7 +705,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.equal(res.sent, true);
 			assert.equal(res.sent_copy, `saved to "${L.sent}"`);
 			assert.equal(smtp.received.length, 1);
-			const wire = smtp.received[0];
+			const wire = smtp.received[0] as Received;
 			assert.deepEqual(wire.envelope.rcptTo.map((r) => r.address).sort(), [
 				"hidden@example.com",
 				"replies@example.com",
@@ -687,20 +715,20 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.equal(onWire.inReplyTo, "<msg3@example.com>");
 			const copy = (await inspect(port, L.sent)).find((m) => m.parsed.messageId === res.message_id);
 			assert.ok(copy, "copy in Sent with the same Message-ID");
-			assert.equal(copy.parsed.bcc.text, "hidden@example.com", "Sent copy keeps Bcc for the record");
+			assert.equal((copy.parsed.bcc as AddressObject).text, "hidden@example.com", "Sent copy keeps Bcc for the record");
 			assert.ok(copy.flags.includes("\\Seen"));
 			const tricky = await call(client, "send_email", { reply_to_uid: 2, reply_to_folder: L.odd, body: "hi" });
 			assert.ok(tricky.sent, tricky.error);
 			assert.deepEqual(
-				smtp.received[1].envelope.rcptTo.map((r) => r.address),
+				smtp.received[1]?.envelope.rcptTo.map((r) => r.address),
 				["a@original.example"],
 			);
 		});
 
 		describe("send_draft", () => {
-			let smtp;
-			let client;
-			const draftUid = async (subject) =>
+			let smtp: CapturingSmtp;
+			let client: Client;
+			const draftUid = async (subject: string): Promise<number | undefined> =>
 				(await call(client, "list_drafts", { limit: 100 })).messages.find((m) => m.subject === subject)?.uid;
 			before(async () => {
 				smtp = await startSmtp();
@@ -715,7 +743,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			});
 			after(async () => {
 				await client.close();
-				await new Promise((resolve) => smtp.server.close(resolve));
+				await new Promise<void>((resolve) => smtp.server.close(resolve));
 			});
 
 			it("sends the stored draft unchanged but for Date and Bcc, files it in Sent and removes the draft", async () => {
@@ -728,7 +756,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					bcc: "hidden@example.com",
 				});
 				const uid = await draftUid("Re: send me");
-				const stored = (await inspect(port, L.drafts)).find((m) => m.uid === uid);
+				const stored = (await inspect(port, L.drafts)).find((m) => m.uid === uid) as InspectedMessage;
 				const before = smtp.received.length;
 				const res = await call(client, "send_draft", { uid });
 				assert.ok(!res.error, res.error);
@@ -743,8 +771,12 @@ for (const layout of Object.keys(LAYOUTS)) {
 				);
 				assert.deepEqual(res.rejected, []);
 				assert.equal(smtp.received.length, before + 1);
-				const wire = smtp.received.at(-1);
-				assert.equal(wire.envelope.mailFrom.address, "me@example.com", "envelope sender is the address of EMAIL_FROM");
+				const wire = smtp.received.at(-1) as Received;
+				assert.equal(
+					(wire.envelope.mailFrom as SMTPServerAddress).address,
+					"me@example.com",
+					"envelope sender is the address of EMAIL_FROM",
+				);
 				assert.deepEqual(wire.envelope.rcptTo.map((r) => r.address).sort(), [
 					"copy@example.com",
 					"hidden@example.com",
@@ -768,8 +800,12 @@ for (const layout of Object.keys(LAYOUTS)) {
 
 				const copy = (await inspect(port, L.sent)).find((m) => m.parsed.messageId === res.message_id);
 				assert.ok(copy, "Sent copy with the same Message-ID");
-				assert.equal(copy.parsed.bcc.text, "hidden@example.com", "the Sent copy keeps Bcc");
-				assert.equal(copy.parsed.date.getTime(), onWire.date.getTime(), "the Sent copy carries the send Date");
+				assert.equal((copy.parsed.bcc as AddressObject).text, "hidden@example.com", "the Sent copy keeps Bcc");
+				assert.equal(
+					(copy.parsed.date as Date).getTime(),
+					onWire.date?.getTime(),
+					"the Sent copy carries the send Date",
+				);
 				assert.equal(
 					withoutFields(copy.raw, ["Date"]),
 					withoutFields(stored.raw, ["Date"]),
@@ -785,7 +821,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				} else {
 					assert.match(res.draft, /^flagged \\Deleted, not removed/);
 					await assertQuotesValue(client, "send_draft", "draft", res.draft);
-					assert.ok(left.flags.includes("\\Deleted"), "draft only flagged without UIDPLUS");
+					assert.ok(left?.flags.includes("\\Deleted"), "draft only flagged without UIDPLUS");
 					assert.ok(
 						drafts.some((m) => m.parsed.subject === "other draft"),
 						"unrelated \\Deleted draft untouched",
@@ -807,24 +843,25 @@ for (const layout of Object.keys(LAYOUTS)) {
 				const started = Date.now() - 1000;
 				const res = await call(client, "send_draft", { uid: await draftUid("folded") });
 				assert.ok(!res.error, res.error);
-				const wire = smtp.received.at(-1);
+				const wire = smtp.received.at(-1) as Received;
 				assert.deepEqual(
 					wire.envelope.rcptTo.map((r) => r.address),
 					["a@example.com", "c@example.com", "b1@example.com", "b2@example.com"],
 				);
 				assert.doesNotMatch(wire.raw, /b[12]@example\.com|^Bcc/im, "both lines of the folded Bcc are gone");
-				assert.ok((await simpleParser(wire.raw)).date.getTime() >= started, "Date is the send time, not the saved one");
+				const { date } = (await simpleParser(wire.raw)) as { date: Date };
+				assert.ok(date.getTime() >= started, "Date is the send time, not the saved one");
 				assert.equal(withoutFields(wire.raw, ["Date"]), withoutFields(raw, ["Date", "Bcc"]));
 
 				// No Date: one is added first. Two Date fields: they become one.
 				for (const [subject, dates] of [
 					["undated", ""],
 					["twice dated", "Date: Mon, 01 Jan 2024 00:00:00 +0000\r\n".repeat(2)],
-				]) {
+				] as const) {
 					const plain = `To: a@example.com\r\nSubject: ${subject}\r\n${dates}\r\nbody\r\n`;
 					await appendRaw(port, L.drafts, plain);
 					assert.ok(!(await call(client, "send_draft", { uid: await draftUid(subject) })).error, subject);
-					const sent = smtp.received.at(-1).raw;
+					const { raw: sent } = smtp.received.at(-1) as Received;
 					assert.equal((sent.match(/^Date:/gim) || []).length, 1, `${subject}: one Date`);
 					if (!dates) assert.match(sent, /^Date: /, "added first");
 					assert.equal(withoutFields(sent, ["Date"]), withoutFields(plain, ["Date"]), subject);
@@ -865,7 +902,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				const results = await Promise.all([call(client, "send_draft", { uid }), call(client, "send_draft", { uid })]);
 				assert.equal(smtp.received.length, before + 1, "one message on the wire");
 				assert.equal(results.filter((r) => r.sent === true).length, 1);
-				assert.match(results.find((r) => r.error).error, /already being sent by another send_draft call/);
+				assert.match(results.find((r) => r.error)?.error as string, /already being sent by another send_draft call/);
 			});
 
 			it("leaves the draft untouched when the SMTP server refuses the message", async () => {
@@ -888,7 +925,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					assert.ok(!(await inspect(port, L.sent)).some((m) => m.parsed.subject === "refused send"), "no Sent copy");
 				} finally {
 					await c.close();
-					await new Promise((resolve) => refusing.server.close(resolve));
+					await new Promise<void>((resolve) => refusing.server.close(resolve));
 				}
 			});
 		});
@@ -898,10 +935,10 @@ for (const layout of Object.keys(LAYOUTS)) {
 // The 2.3 live check: every tool reported a refused login as only "Error: Command failed". imapflow's error carries
 // authenticationFailed and the server's text; withImap's error names the account and quotes that text, never the
 // password.
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	describe(`${layout} layout: a refused login names the account and the server's reason (2.3 live check)`, () => {
 		const PASSWORD = "wrong-Secret-9";
-		const TOOLS = [
+		const TOOLS: [tool: ToolName, args: ToolArgs][] = [
 			["list_folders", {}],
 			["list_emails", {}],
 			["search_emails", { subject: "x" }],
@@ -910,7 +947,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			["list_drafts", {}],
 		];
 		const REFUSED = 'Error: Login failed for account "default": Login failed: authentication failure';
-		const refusedLogin = async (plugins, check) => {
+		const refusedLogin = async (plugins: string[], check: (error: string, tool: string) => void): Promise<void> => {
 			const imap = await startImap(layout, plugins);
 			const mcp = await connectMcp(envFor(imap.address().port, { IMAP_PASSWORD: PASSWORD }));
 			try {
@@ -921,7 +958,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				}
 			} finally {
 				await mcp.close();
-				await new Promise((resolve) => imap.close(resolve));
+				await new Promise<void>((resolve) => imap.close(resolve));
 			}
 		};
 
@@ -937,11 +974,20 @@ for (const layout of Object.keys(LAYOUTS)) {
 }
 
 describe("loginError: what a refused login says (2.3 live check)", () => {
-	const config = (host, pass = "pw-Secret") => ({ name: "work", imap: { host, pass } });
-	const refused = (props) => Object.assign(new Error("Command failed"), { authenticationFailed: true, ...props });
+	// All that loginError reads of a config.
+	const config = (host: string, pass: string = "pw-Secret"): AccountConfig =>
+		({ name: "work", imap: { host, pass } }) as AccountConfig;
+	const refused = (props: { responseText?: string }): Error =>
+		Object.assign(new Error("Command failed"), { authenticationFailed: true, ...props });
 	/** The message for a refused login whose server text is `responseText`. */
-	const said = (responseText, { host = "mail.example.com", pass, caps = new Map() } = {}) =>
-		loginError(config(host, pass), caps, refused({ responseText })).message;
+	const said = (
+		responseText: string,
+		{
+			host = "mail.example.com",
+			pass,
+			caps = new Map(),
+		}: { host?: string; pass?: string; caps?: ImapFlow["capabilities"] } = {},
+	): string => loginError(config(host, pass), caps, refused({ responseText })).message;
 	const PREFIX = 'Login failed for account "work": ';
 	const ADVICE = "Gmail needs an app password (2-step verification on); see the README";
 
@@ -949,7 +995,7 @@ describe("loginError: what a refused login says (2.3 live check)", () => {
 		assert.equal(said("Invalid credentials (Failure)"), `${PREFIX}Invalid credentials (Failure)`);
 		const own = Object.assign(new Error("No password configured"), { authenticationFailed: true });
 		assert.equal(loginError(config("mail.example.com"), new Map(), own).message, `${PREFIX}No password configured`);
-		const bare = loginError({ imap: { host: "h" } }, new Map(), refused({})).message;
+		const bare = loginError({ imap: { host: "h" } } as AccountConfig, new Map(), refused({})).message;
 		assert.equal(bare, 'Login failed for account "default": the server refused the login');
 	});
 
@@ -1004,9 +1050,9 @@ describe("loginError: what a refused login says (2.3 live check)", () => {
 		);
 		const plain = Buffer.from("\0u\0hunter2").toString("base64");
 		const alone = Buffer.from("hunter2").toString("base64");
-		const loginAs = (responseText) =>
+		const loginAs = (responseText: string): string =>
 			loginError(
-				{ name: "work", imap: { host: "h", user: "u", pass: "hunter2" } },
+				{ name: "work", imap: { host: "h", user: "u", pass: "hunter2" } } as AccountConfig,
 				new Map(),
 				refused({ responseText }),
 			).message;
@@ -1021,7 +1067,7 @@ describe("loginError: what a refused login says (2.3 live check)", () => {
 	it("the connection error log replaces an echoed password too", async () => {
 		const { connect } = ImapFlow.prototype;
 		const { error } = console;
-		const logged = [];
+		const logged: string[] = [];
 		ImapFlow.prototype.connect = async function () {
 			this.emit("error", new Error("socket said PW-Secret"));
 			throw refused({ responseText: "no" });
@@ -1037,7 +1083,7 @@ describe("loginError: what a refused login says (2.3 live check)", () => {
 				requireTls: true,
 			};
 			await assert.rejects(
-				withImap({ name: "work", imap }, async () => {}),
+				withImap({ name: "work", imap } as AccountConfig, async () => {}),
 				{ message: `${PREFIX}no` },
 			);
 		} finally {
@@ -1051,7 +1097,7 @@ describe("loginError: what a refused login says (2.3 live check)", () => {
 	it("the connection error log replaces the password's one-line spelling and base64 too", async () => {
 		const { connect } = ImapFlow.prototype;
 		const { error } = console;
-		const logged = [];
+		const logged: string[] = [];
 		const pass = "a  b\tc";
 		ImapFlow.prototype.connect = async function () {
 			this.emit("error", new Error(`socket said A B C and ${Buffer.from(pass).toString("base64")}`));
@@ -1061,7 +1107,7 @@ describe("loginError: what a refused login says (2.3 live check)", () => {
 		try {
 			const imap = { host: "mail.example.com", port: 993, secure: true, user: "u", pass, requireTls: true };
 			await assert.rejects(
-				withImap({ name: "work", imap }, async () => {}),
+				withImap({ name: "work", imap } as AccountConfig, async () => {}),
 				{ message: `${PREFIX}no` },
 			);
 		} finally {

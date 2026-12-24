@@ -15,7 +15,7 @@ import type { draftHandlers } from "../../src/lib/tools/drafts.ts";
 import type { organiseHandlers } from "../../src/lib/tools/organise.ts";
 import { accountReads, type readHandlers } from "../../src/lib/tools/read.ts";
 import type { sendHandlers } from "../../src/lib/tools/send.ts";
-import type { Config, ToolArgs, ToolName } from "../../src/types/index.ts";
+import type { Config, ToolArgs, ToolDefinition, ToolName } from "../../src/types/index.ts";
 
 /** Every tool's handler with its own types: in server.ts's `handlers` a result is unknown. */
 type Handlers = typeof readHandlers &
@@ -83,6 +83,37 @@ export type AcrossReply<Name extends MultiAccountTool> = Failure & {
 	accounts: (Reply<Name> & { not_read: string })[];
 	accounts_failed: string[];
 	result_limit_reached: true;
+};
+
+/** An argument one of the tools takes: its handler's, and `account`, which server.ts takes out. */
+type ArgName =
+	| {
+			[Name in ToolName]: Handlers[Name] extends (config: never, args: infer Args) => unknown ? keyof Args : never;
+	  }[ToolName]
+	| "account";
+
+/** A JSON Schema as the tests read it: each field as if it were always there, as a result's are (Shown). */
+export type JsonSchema = {
+	type: string;
+	description: string;
+	enum: string[];
+	anyOf: [JsonSchema, ...JsonSchema[]];
+	items: JsonSchema;
+	minimum: number;
+	maximum: number;
+	default: unknown;
+	minLength: number;
+	maxLength: number;
+	minItems: number;
+	maxItems: number;
+};
+
+/**
+ * A tool of the tool list as the tests read it: every argument of every tool as if it were always there, so a name no
+ * tool has is a type error. `(await mcp.listTools()).tools as ListedTool[]`.
+ */
+export type ListedTool = Omit<ToolDefinition, "inputSchema"> & {
+	inputSchema: { type: "object"; properties: Record<ArgName, JsonSchema>; required: ArgName[] };
 };
 
 /** A tool's outputSchema, as the tool list gives it. */
@@ -283,8 +314,8 @@ export async function assertQuotesValue(mcp: Client, tool: string, field: unknow
 /**
  * Every variable loadConfig reads. index.ts is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
- * DG5), then with the test's own settings. This module (for the other test files) and test/credentials.test.js keep
- * the same list, and test/config.test.js and test/credentials.test.js each check it against src/lib/config.ts.
+ * DG5), then with the test's own settings. This module (for the other test files) and test/credentials.test.ts keep
+ * the same list, and test/config.test.ts and test/credentials.test.ts each check it against src/lib/config.ts.
  */
 export const SERVER_SETTINGS = [
 	"IMAP_HOST",

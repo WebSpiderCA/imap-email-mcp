@@ -103,7 +103,7 @@ function checkTlsSetting(env: NodeJS.ProcessEnv, name: string, invalid: string[]
 	invalid.push(`${name} must be true, or exactly false (lower case, no spaces) (got "${raw}")`);
 }
 
-/** The settings checkTlsSetting checks. test/tls.test.js lets this list be read by loadOne's one loop, nowhere else. */
+/** The settings checkTlsSetting checks. test/tls.test.ts lets this list be read by loadOne's one loop, nowhere else. */
 const TLS_SETTINGS = [
 	"IMAP_TLS",
 	"SMTP_SECURE",

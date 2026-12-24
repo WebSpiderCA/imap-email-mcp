@@ -1,6 +1,6 @@
 // The names (B69, D28, D48): the npm package's, which the README's configs start, and the one people see. What keeps the
-// old name on purpose is checked where it is used: the credential marker (credentials.test.js), the handshake's name
-// (entry.test.ts) and the IMAP ID (config.test.js).
+// old name on purpose is checked where it is used: the credential marker (credentials.test.ts), the handshake's name
+// (entry.test.ts) and the IMAP ID (config.test.ts).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { DISPLAY_NAME } from "../src/lib/constants.ts";
 import { MARKER } from "../src/lib/credentials.ts";
 
 const PACKAGE = "@webspiderca/imap-email-mcp";
-const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 describe("the names", () => {
 	const pkg = JSON.parse(read("package.json"));
@@ -28,7 +28,7 @@ describe("the names", () => {
 		const release = { tag: `v${pkg.version}`, isOnMain: true, isApprovalNeeded: true };
 		assert.deepEqual(findProblems({ manifest: pkg, repository: "WebSpiderCA/imap-email-mcp", ...release }), []);
 		const verify = readme.slice(readme.indexOf("### Verify a release"), readme.indexOf("## Quick Start"));
-		const [, version] = verify.match(/gh release download v(\S+)/);
+		const [, version] = verify.match(/gh release download v(\S+)/) as RegExpMatchArray;
 		assert.ok(verify.includes(`gh attestation verify ${getTarballName({ name: pkg.name, version })} `), verify);
 		assert.ok(verify.includes(`npm pack ${PACKAGE}@${version}\``), verify);
 	});
@@ -36,7 +36,8 @@ describe("the names", () => {
 	it("the README's commands and client configs start that package", () => {
 		const blocks = [...readme.matchAll(/^```(\w*)\r?\n([\s\S]*?)^```/gm)].map(([, language, text]) => ({
 			language,
-			text,
+			// The pattern has this group in every match.
+			text: text as string,
 		}));
 		// Another tool's npx line is no concern of this test.
 		const commands = blocks.flatMap(({ text }) =>
@@ -54,9 +55,9 @@ describe("the names", () => {
 	});
 
 	it("the READMEs' by-hand commands save a password where the server looks for it, under the name the config gives", () => {
-		const [, name] = readme.match(/-e IMAP_PASSWORD_CREDENTIAL=(\S+)/);
+		const [, name] = readme.match(/-e IMAP_PASSWORD_CREDENTIAL=(\S+)/) as RegExpMatchArray;
 		const pluginReadme = read("plugin/README.md");
-		assert.equal(pluginReadme.match(/--config imap_credential=(\S+)/)[1], name);
+		assert.equal((pluginReadme.match(/--config imap_credential=(\S+)/) as RegExpMatchArray)[1], name);
 		const commands = {
 			windows: /`cmdkey \/generic:(\S+) \/user:(\S+) \/pass`/g,
 			macos: /`security add-generic-password -U -s (\S+) -a (\S+) -w`/g,
@@ -82,12 +83,13 @@ describe("the names", () => {
 		const sources = ["src", "scripts"].flatMap((dir) =>
 			readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true, withFileTypes: true })
 				.filter((entry) => entry.isFile())
-				.map((entry) => [entry.name, readFileSync(`${entry.parentPath}/${entry.name}`, "utf8")]),
+				.map((entry): [string, string] => [entry.name, readFileSync(`${entry.parentPath}/${entry.name}`, "utf8")]),
 		);
 		assert.ok(sources.length > 30, `${sources.length} files read`);
 		// A line break inside the name is fine, also in a comment.
 		const short = /IMAP Email MCP Server(?!\s+(?:[*#] )?\(Enterprise Fork\)).*/;
-		for (const [file, text] of [["README.md", readme], [".env.example", read(".env.example")], ...sources]) {
+		const files: [string, string][] = [["README.md", readme], [".env.example", read(".env.example")], ...sources];
+		for (const [file, text] of files) {
 			assert.equal(text.match(short)?.[0], undefined, `${file} has the name without "(Enterprise Fork)"`);
 		}
 	});

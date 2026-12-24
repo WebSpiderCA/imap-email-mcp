@@ -231,10 +231,13 @@ export const LAYOUTS: Record<LayoutName, Layout> = {
  * Starts a mock IMAP server on a free port. Its user is testuser, with testpass.
  *
  * @param layout The mailbox layout.
- * @param extraPlugins Plugins added to the layout's.
+ * @param extraPlugins Plugins added to the layout's: hoodiecrow-imap's own by name, or a test's.
  * @return A promise of the server, listening; close it at the test's end.
  */
-export async function startImap(layout: LayoutName, extraPlugins: MockPlugin[] = []): Promise<MockImapServer> {
+export async function startImap(
+	layout: LayoutName,
+	extraPlugins: (string | MockPlugin)[] = [],
+): Promise<MockImapServer> {
 	const server = hoodiecrow({
 		storage: LAYOUTS[layout].storage(),
 		plugins: [...LAYOUTS[layout].plugins, ...extraPlugins],

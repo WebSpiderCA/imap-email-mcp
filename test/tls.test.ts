@@ -1,5 +1,5 @@
 // B64: certificate checking stays on unless *_TLS_REJECT_UNAUTHORIZED=false. This half reads the source; the half that
-// runs the server against untrusted certificates is in test/config.test.js ('STARTTLS required').
+// runs the server against untrusted certificates is in test/config.test.ts ('STARTTLS required').
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -31,18 +31,20 @@ const SETTINGS_LIST = {
 };
 
 /** Every TypeScript or JavaScript file under `dir` (src/), as its path from there (with /) and its text. */
-const readSources = (dir = SRC) =>
+const readSources = (dir: string = SRC): Map<string, string> =>
 	new Map(
-		readdirSync(dir, { recursive: true })
+		// Strings, as no encoding is given.
+		(readdirSync(dir, { recursive: true }) as string[])
 			.filter((path) => /\.[cm]?[jt]sx?$/.test(path))
 			.map((path) => [path.replaceAll("\\", "/"), readFileSync(join(dir, path), "utf8")]),
 	);
 
 /** The name a node spells: an identifier, or a string (a quoted key, x["key"], a module path). */
-const nameOf = (node) => (node && (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) ? node.text : undefined);
+const nameOf = (node: ts.Node | undefined): string | undefined =>
+	node && (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) ? node.text : undefined;
 
 /** The `new X(…)` or `x.y(…)` whose callee this name is, or undefined. */
-function madeBy(node) {
+function madeBy(node: ts.Node): ts.NewExpression | ts.CallExpression | undefined {
 	const callee = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;
 	const made = callee.parent;
 	return (ts.isNewExpression(made) || ts.isCallExpression(made)) && made.expression === callee ? made : undefined;
@@ -52,7 +54,7 @@ function madeBy(node) {
  * True for a name used as a type (X, m.X, typeof X, import("m").X), or imported or exported: type-only anywhere, as a
  * value only imported, in `file` and not renamed.
  */
-function isTypeOrImport(node, path, file) {
+function isTypeOrImport(node: ts.Node, path: string, file: string): boolean {
 	let { parent } = node;
 	while (ts.isQualifiedName(parent)) parent = parent.parent;
 	if (ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent) || ts.isImportTypeNode(parent)) return true;
@@ -69,59 +71,70 @@ function isTypeOrImport(node, path, file) {
  * to an `env[...]`; and `tls`, `rejectUnauthorized` (a type's field aside), the SETTING variables (their type in accounts.ts
  * aside) and the FORBIDDEN names appear nowhere else in the code.
  */
-function tlsProblems(files) {
-	const problems = [];
-	const good = new Set(); // "<section> client" and "<section> config", once seen written as the rule says
+function tlsProblems(files: ReadonlyMap<string, string>): string[] {
+	const problems: string[] = [];
+	const good = new Set<string>(); // "<section> client" and "<section> config", once seen written as the rule says
 	for (const [path, text] of files) {
 		const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-		const allowed = new Set(); // the nodes in this file that are written as the rule says
-		const report = (node, what) =>
+		const allowed = new Set<ts.Node>(); // the nodes in this file that are written as the rule says
+		const report = (node: ts.Node, what: string): number =>
 			problems.push(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${what}`);
-		const expect = (property, value, seen) => {
+		const expect = (
+			property: (ts.Node & { initializer?: ts.Node }) | undefined,
+			value: string,
+			seen: string,
+		): boolean => {
 			if (property?.initializer?.getText(source) !== value) return false;
 			allowed.add(property);
 			good.add(seen);
 			return true;
 		};
-		const isAllowed = (node) => {
+		const isAllowed = (node: ts.Node): boolean => {
 			for (let n = node; n; n = n.parent) if (allowed.has(n)) return true;
 			return false;
 		};
-		const visit = (node) => {
+		const visit = (node: ts.Node): void => {
 			const name = nameOf(node);
 			for (const { section, maker, file } of CLIENTS) {
 				if (name === maker) {
 					const made = madeBy(node);
 					if (made && path === file) {
 						const options = made.arguments?.length === 1 ? made.arguments[0] : undefined;
-						const tls = options?.properties?.find((p) => nameOf(p.name) === "tls");
+						// Only an object literal has properties.
+						const { properties } = (options ?? {}) as Partial<ts.ObjectLiteralExpression>;
+						const tls = properties?.find((p) => nameOf(p.name) === "tls");
 						const value = `{ rejectUnauthorized: config.${section}.rejectUnauthorized }`;
 						if (!expect(tls, value, `${section} client`)) report(made, `${maker} without tls: ${value}`);
 					} else if (made || !isTypeOrImport(node, path, file)) report(node, `${maker} used outside its one place`);
 				}
 				if (path === CONFIG && ts.isPropertyAssignment(node) && nameOf(node.name) === "rejectUnauthorized") {
-					if (nameOf(node.parent.parent.name) === section)
+					if (nameOf((node.parent.parent as ts.NamedDeclaration).name) === section)
 						expect(node, `env.${section.toUpperCase()}_TLS_REJECT_UNAUTHORIZED !== "false"`, `${section} config`);
 				}
 			}
 			if (name === SETTINGS_LIST.name) {
 				const { parent } = node;
-				const written = (n) => n.getText(source).replace(/\s+/g, " ").replace("[ ", "[").replace(", ]", "]");
+				const written = (n: ts.Node): string =>
+					n.getText(source).replace(/\s+/g, " ").replace("[ ", "[").replace(", ]", "]");
 				const isList = ts.isVariableDeclaration(parent) && parent.name === node;
-				if (path === CONFIG && isList && written(parent.initializer) === SETTINGS_LIST.value) allowed.add(parent);
+				if (path === CONFIG && isList && written(parent.initializer as ts.Expression) === SETTINGS_LIST.value)
+					allowed.add(parent);
 				else if (path !== CONFIG || !ts.isForOfStatement(parent) || written(parent) !== SETTINGS_LIST.use)
 					report(node, `${name} written or used another way`);
 			}
-			const { operatorToken, left } = node;
+			// Only a binary expression has both; with no operator, neither comparison is true.
+			const { operatorToken, left } = node as ts.BinaryExpression;
 			if (operatorToken?.kind >= ts.SyntaxKind.FirstAssignment && operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
 				if (path === CONFIG && ts.isElementAccessExpression(left) && /(^|\.)env$/.test(left.expression.getText(source)))
 					report(node, "a variable set by a computed name");
 			}
 			if (name?.startsWith("nodemailer/lib/smtp")) report(node, "an SMTP connection made without createTransport");
-			if (FORBIDDEN.includes(name)) report(node, `${name} used`);
+			if (FORBIDDEN.includes(name as string)) report(node, `${name} used`);
 			const typed =
-				ts.isPropertyAssignment(node.parent ?? node) && node.parent.initializer.getText(source) === '"boolean"';
-			if (SETTING.test(name) && !typed && !isAllowed(node)) report(node, `${name} used`);
+				ts.isPropertyAssignment(node.parent ?? node) &&
+				(node.parent as ts.PropertyAssignment).initializer.getText(source) === '"boolean"';
+			// A node with no name is tested as "undefined", which isn't a setting.
+			if (SETTING.test(name as string) && !typed && !isAllowed(node)) report(node, `${name} used`);
 			const declared = ts.isPropertySignature(node.parent ?? node); // a field in a type: it sets nothing
 			if ((name === "tls" || name === "rejectUnauthorized") && !declared && !isAllowed(node))
 				report(node, `${name} set or read here`);
@@ -146,9 +159,9 @@ describe("TLS certificate checking, by reading the source (B64)", () => {
 	// problem reported]. No text to replace: the replacement is added at the end of the file.
 	const IMAP_TLS = "tls: { rejectUnauthorized: config.imap.rejectUnauthorized },";
 	const SMTP_TLS = "tls: { rejectUnauthorized: config.smtp.rejectUnauthorized },";
-	const [IMAP, SMTP] = CLIENTS.map((c) => c.file);
+	const [IMAP, SMTP] = CLIENTS.map((c) => c.file) as [string, string];
 	const OTHER = "lib/search.ts";
-	for (const [what, file, from, to, problem] of [
+	const cases: [what: string, file: string, from: string, to: string, problem: RegExp][] = [
 		["IMAP: no tls option", IMAP, IMAP_TLS, "", /ImapFlow without tls/],
 		["SMTP: no tls option", SMTP, SMTP_TLS, "", /createTransport without tls/],
 		["IMAP: a literal false", IMAP, IMAP_TLS, "tls: { rejectUnauthorized: false },", /ImapFlow without tls/],
@@ -274,10 +287,11 @@ describe("TLS certificate checking, by reading the source (B64)", () => {
 			'process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0";',
 			/NODE_TLS_REJECT_UNAUTHORIZED used/,
 		],
-	]) {
+	];
+	for (const [what, file, from, to, problem] of cases) {
 		it(`catches ${what}`, () => {
 			const files = readSources();
-			const text = files.get(file).replaceAll("\r\n", "\n");
+			const text = (files.get(file) as string).replaceAll("\r\n", "\n");
 			assert.ok(text.includes(from), `${file} still has the text this case replaces`);
 			files.set(file, from ? text.replace(from, () => to) : `${text}\n${to}\n`);
 			assert.match(tlsProblems(files).join("\n"), problem);

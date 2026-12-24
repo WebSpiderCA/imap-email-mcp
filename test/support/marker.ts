@@ -10,7 +10,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 
 /** The argument: see above. */
-type MarkerOptions = { module?: string; stopAt?: [name: string, n: number]; goOn?: string; clock?: number };
+export type MarkerOptions = { module?: string; stopAt?: [name: string, n: number]; goOn?: string; clock?: number };
 
 /** A message: the state folder, and the mail folders to mark in it. */
 type MarkRequest = { dir: string; folders: string[] };

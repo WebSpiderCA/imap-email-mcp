@@ -11,8 +11,9 @@ import * as errors from "../src/lib/errors.ts";
 import { withImap } from "../src/lib/imapClient.ts";
 import { readSignature } from "../src/lib/signatureFile.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
-import { assertNoSecret, startEchoImap, startEchoSmtp } from "./support/echo.ts";
-import { call, connectMcp, INDEX_PATH, indexEnv } from "./support/mcp.ts";
+import { assertNoSecret, type EchoLogin, startEchoImap, startEchoSmtp } from "./support/echo.ts";
+import type { AccountConfig, ServerConfig } from "../src/types/index.ts";
+import { type AcrossReply, call, connectMcp, INDEX_PATH, indexEnv, type Reply } from "./support/mcp.ts";
 
 const { describeError, EmailMcpError, getErrorField, getErrorMessage, ImapError, redactSecret, SmtpError } = errors;
 
@@ -21,17 +22,22 @@ const WORK = { user: "work@example.com", pass: 'pa"ss\\Word-1' };
 const HOME = { user: "home@example.com", pass: 'x-PA"SS\\word-1-y' };
 const LOGINS = [WORK, HOME];
 
+/** An error of the server's, as the tests read it: the mail library's error it was made from is its cause. */
+type Rejection = Error & {
+	cause: Error & { code?: string; authenticationFailed?: boolean; responseText: string };
+};
+
 /** What `promise` rejects with. */
-const rejection = (promise) =>
+const rejection = (promise: Promise<unknown>): Promise<Rejection> =>
 	promise.then(
 		() => assert.fail("it didn't reject"),
-		(err) => err,
+		(err: Rejection) => err,
 	);
 
 /** `fn()` with console.error's lines collected: they are its result. */
-async function withStderr(fn) {
+async function withStderr(fn: () => Promise<unknown>): Promise<string> {
 	const { error } = console;
-	const lines = [];
+	const lines: string[] = [];
 	console.error = (...args) => lines.push(args.map(String).join(" "));
 	try {
 		await fn();
@@ -41,20 +47,23 @@ async function withStderr(fn) {
 	return lines.join("\n");
 }
 
-/** The settings of accounts "work" and "home", on their own IMAP and SMTP ports, able to send. */
-const twoAccounts = (ports) =>
+/** An account's ports. */
+type Ports = { imap: number; smtp: number };
+
+/** The settings of accounts "work" and "home", on their own IMAP and SMTP ports (two), able to send. */
+const twoAccounts = (ports: Ports[]): Record<string, string> =>
 	Object.fromEntries(
 		["work", "home"].flatMap((name, i) =>
 			Object.entries({
 				NAME: name,
 				HOST: "127.0.0.1",
-				PORT: String(ports[i].imap),
+				PORT: String((ports[i] as Ports).imap),
 				TLS: "false",
 				REQUIRE_TLS: "false",
-				USER: LOGINS[i].user,
-				PASSWORD: LOGINS[i].pass,
+				USER: (LOGINS[i] as EchoLogin).user,
+				PASSWORD: (LOGINS[i] as EchoLogin).pass,
 				SMTP_HOST: "127.0.0.1",
-				SMTP_PORT: String(ports[i].smtp),
+				SMTP_PORT: String((ports[i] as Ports).smtp),
 				SMTP_SECURE: "false",
 				SMTP_REQUIRE_TLS: "false",
 				ALLOW_SEND: "true",
@@ -73,10 +82,10 @@ describe("the error classes (B60)", () => {
 		"SendOutcomeUnknownError",
 		"FolderChanged",
 		"EncodingMismatch",
-	];
+	] as const;
 
 	it("each is an EmailMcpError with its own name, its message and its cause", () => {
-		for (const name of ["EmailMcpError", ...KINDS]) {
+		for (const name of ["EmailMcpError", ...KINDS] as const) {
 			const cause = new Error("behind it");
 			const err = new errors[name]("what went wrong", { cause });
 			assert.ok(err instanceof errors[name] && err instanceof EmailMcpError && err instanceof Error, name);
@@ -107,7 +116,10 @@ describe("the error classes (B60)", () => {
 		try {
 			assert.throws(
 				() => readSignature({ signatureFile: join(dir, "none.txt"), attachmentDir: null }),
-				(err) => err instanceof errors.ConfigError && err.cause.code === "ENOENT" && !err.message.includes(dir),
+				(err) =>
+					err instanceof errors.ConfigError &&
+					(err.cause as NodeJS.ErrnoException).code === "ENOENT" &&
+					!err.message.includes(dir),
 			);
 		} finally {
 			rmSync(dir, { recursive: true });
@@ -118,14 +130,14 @@ describe("the error classes (B60)", () => {
 		const server = await startEchoSmtp(WORK, "PLAIN", "no code");
 		const smtp = { host: "127.0.0.1", port: server.port, secure: false, requireTls: false, ...WORK };
 		try {
-			const unknown = await rejection(sendMessage({ smtp }, MAIL));
+			const unknown = await rejection(sendMessage({ smtp } as AccountConfig, MAIL));
 			assert.ok(unknown instanceof errors.SendOutcomeUnknownError, unknown.name);
 			assert.ok(!(unknown instanceof SmtpError), "an SmtpError says nothing was sent");
 			assert.equal(unknown.cause.code, "EMESSAGE");
 		} finally {
 			await server.close();
 		}
-		const refused = await rejection(sendMessage({ smtp }, MAIL));
+		const refused = await rejection(sendMessage({ smtp } as AccountConfig, MAIL));
 		assert.ok(!(refused instanceof EmailMcpError), "nodemailer's own error");
 	});
 });
@@ -155,8 +167,9 @@ describe("describeError: an error and its causes, for stderr (B60)", () => {
 		// The stack keeps the message it had when it was first read; the second new one is also in the first frame's path.
 		for (const message of ["refused: 550 no", "errors.test.js", null]) {
 			const changed = new Error("refused");
-			const frames = changed.stack.slice("Error: refused".length);
-			changed.message = message;
+			const frames = (changed.stack as string).slice("Error: refused".length);
+			// null on purpose: JavaScript lets a library set it.
+			changed.message = message as string;
 			assert.equal(describeError(changed, []), `Error: ${message}${frames}`);
 		}
 	});
@@ -172,15 +185,15 @@ describe("describeError: an error and its causes, for stderr (B60)", () => {
 	});
 
 	it("ends on a cause that points to itself or back, and after ten causes", () => {
-		const lines = (err) => describeError(err, []).split("\nCaused by: ");
+		const lines = (err: unknown): string[] => describeError(err, []).split("\nCaused by: ");
 		const self = new Error("self");
 		self.cause = self;
 		assert.deepEqual(lines(self).slice(1), ["an error printed above"]);
 		const back = new Error("back", { cause: new Error("behind") });
-		back.cause.cause = back;
+		(back.cause as Error).cause = back;
 		assert.deepEqual([lines(back).length, lines(back)[2]], [3, "an error printed above"]);
-		const chain = (n) => (n ? new Error(`e${n}`, { cause: chain(n - 1) }) : new Error("last"));
-		assert.match(lines(chain(10))[10], /^Error: last/);
+		const chain = (n: number): Error => (n ? new Error(`e${n}`, { cause: chain(n - 1) }) : new Error("last"));
+		assert.match(lines(chain(10))[10] as string, /^Error: last/);
 		assert.deepEqual([lines(chain(11)).length, lines(chain(11))[11]], [12, "more errors, not printed"]);
 	});
 
@@ -193,13 +206,13 @@ describe("describeError: an error and its causes, for stderr (B60)", () => {
 });
 
 describe("a server that echoes the password (B60)", () => {
-	for (const auth of ["AUTH=PLAIN", "AUTH=LOGIN", ""]) {
+	for (const auth of ["AUTH=PLAIN", "AUTH=LOGIN", ""] as const) {
 		it(`IMAP, ${auth || "LOGIN"}: not in a result, on stderr, or in the error printed with its causes`, async () => {
 			const servers = await Promise.all(LOGINS.map((login) => startEchoImap(login, auth)));
 			const env = twoAccounts(servers.map(({ port }) => ({ imap: port, smtp: 1 })));
 			const mcp = await connectMcp(env);
 			try {
-				let results;
+				let results!: [Reply<"list_folders">, AcrossReply<"list_emails">, Reply<"create_draft">];
 				const stderr = await withStderr(async () => {
 					results = [
 						await call(mcp, "list_folders", { account: "work" }),
@@ -209,12 +222,16 @@ describe("a server that echoes the password (B60)", () => {
 				});
 				assert.match(results[0].error, /^Error: Login failed for account "work": you said \[password\] and/);
 				assert.deepEqual(results[1].accounts_failed, ["work", "home"]);
-				assertNoSecret(results.map((r) => r.error ?? r.accounts.map((a) => a.error).join()).join(), LOGINS, "results");
+				assertNoSecret(
+					results.map((r) => r.error ?? (r as AcrossReply<"list_emails">).accounts.map((a) => a.error).join()).join(),
+					LOGINS,
+					"results",
+				);
 				assertNoSecret(stderr, LOGINS, "stderr");
-				for (const account of loadConfig(env).accounts) {
+				for (const account of (loadConfig(env) as ServerConfig).accounts) {
 					const err = await rejection(withImap(account, async () => {}));
 					assert.ok(err instanceof ImapError && err.cause.authenticationFailed);
-					assert.ok(err.cause.responseText.includes(account.imap.pass), "the cause has the echo");
+					assert.ok(err.cause.responseText.includes(account.imap.pass as string), "the cause has the echo");
 					// imapflow keeps the reply beside its message: as the message, the chain would show it.
 					err.cause.message = err.cause.responseText;
 					const printed = describeError(err, LOGINS);
@@ -232,14 +249,15 @@ describe("a server that echoes the password (B60)", () => {
 		});
 	}
 
-	for (const auth of ["PLAIN", "LOGIN"]) {
+	const AUTHS = ["PLAIN", "LOGIN"] as const;
+	for (const auth of AUTHS) {
 		it(`SMTP, AUTH ${auth}: a refused login is not in a result, on stderr, or in the error with its causes`, async () => {
 			const servers = await Promise.all(LOGINS.map((login) => startEchoSmtp(login, auth, "AUTH")));
 			const env = twoAccounts(servers.map(({ port }) => ({ imap: 1, smtp: port })));
 			const mcp = await connectMcp(env);
 			try {
-				for (const [i, account] of loadConfig(env).accounts.entries()) {
-					let res;
+				for (const [i, account] of (loadConfig(env) as ServerConfig).accounts.entries()) {
+					let res!: Reply<"send_email">;
 					const stderr = await withStderr(async () => {
 						res = await call(mcp, "send_email", {
 							account: account.name,
@@ -252,7 +270,7 @@ describe("a server that echoes the password (B60)", () => {
 					assertNoSecret(res.error + stderr, LOGINS, `result and stderr, account ${i + 1}`);
 					const err = await rejection(sendMessage(account, MAIL));
 					assert.ok(err instanceof SmtpError && err.cause.code === "EAUTH");
-					assert.ok(err.cause.message.includes(account.smtp.pass), "the cause has the echo");
+					assert.ok(err.cause.message.includes(account.smtp.pass as string), "the cause has the echo");
 					assertNoSecret(describeError(err, LOGINS), LOGINS, "the chain");
 				}
 			} finally {
@@ -263,14 +281,16 @@ describe("a server that echoes the password (B60)", () => {
 	}
 
 	// What nodemailer put in the message was passed on: the server's whole reply, password and all.
-	for (const at of ["greeting", "EHLO", "MAIL", "RCPT", "DATA", "message", "no code"]) {
+	for (const at of ["greeting", "EHLO", "MAIL", "RCPT", "DATA", "message", "no code"] as const) {
 		it(`SMTP, refusing at ${at}: not in a result, on stderr, or in the error with its causes`, async () => {
-			const servers = await Promise.all(LOGINS.map((login, i) => startEchoSmtp(login, ["PLAIN", "LOGIN"][i], at)));
+			const servers = await Promise.all(
+				LOGINS.map((login, i) => startEchoSmtp(login, AUTHS[i] as "PLAIN" | "LOGIN", at)),
+			);
 			const env = twoAccounts(servers.map(({ port }) => ({ imap: 1, smtp: port })));
 			const mcp = await connectMcp(env);
 			try {
-				for (const account of loadConfig(env).accounts) {
-					let res;
+				for (const account of (loadConfig(env) as ServerConfig).accounts) {
+					let res!: Reply<"send_email">;
 					const stderr = await withStderr(async () => {
 						res = await call(mcp, "send_email", {
 							account: account.name,
@@ -284,7 +304,7 @@ describe("a server that echoes the password (B60)", () => {
 					assertNoSecret(res.error + stderr, LOGINS, "result and stderr");
 					const err = await rejection(sendMessage(account, MAIL));
 					assert.equal(err.name, at === "no code" ? "SendOutcomeUnknownError" : "SmtpError");
-					assert.ok(err.cause.message.includes(account.smtp.pass), "the cause has the echo");
+					assert.ok(err.cause.message.includes(account.smtp.pass as string), "the cause has the echo");
 					assertNoSecret(describeError(err, LOGINS), LOGINS, "the chain");
 				}
 			} finally {
@@ -300,7 +320,9 @@ describe("a server that echoes the password (B60)", () => {
 			// The IMAP password is another one: the SMTP server is sent only its own.
 			const smtp = { host: "127.0.0.1", port: server.port, secure: false, requireTls: true, ...login };
 			try {
-				const err = await rejection(sendMessage({ smtp, imap: { user: login.user, pass: "another" } }, MAIL));
+				const err = await rejection(
+					sendMessage({ smtp, imap: { user: login.user, pass: "another" } } as AccountConfig, MAIL),
+				);
 				assert.match(
 					err.message,
 					/^STARTTLS with the SMTP server failed \(Connection closed unexpectedly: 454 you said \[password\] and .* there\), so neither the password nor the message was sent\. /,
@@ -319,17 +341,17 @@ describe("a server that echoes the password (B60)", () => {
 		const server = await startEchoSmtp(login, "PLAIN", "MAIL");
 		const smtp = { host: "127.0.0.1", port: server.port, secure: false, requireTls: false, ...login };
 		try {
-			const err = await rejection(sendMessage({ smtp }, MAIL));
+			const err = await rejection(sendMessage({ smtp } as AccountConfig, MAIL));
 			assert.match(err.message, /^Mail command failed: 550-you said \[password\] and /);
 		} finally {
 			await server.close();
 		}
-		const closed = await rejection(sendMessage({ smtp: { ...smtp, pass: "p" } }, MAIL));
+		const closed = await rejection(sendMessage({ smtp: { ...smtp, pass: "p" } } as AccountConfig, MAIL));
 		assert.doesNotMatch(closed.message, /\[password\]/);
 	});
 
 	it("a fatal error prints its causes with every account's password taken out, and exits 1", () => {
-		const base64 = (s) => Buffer.from(s).toString("base64");
+		const base64 = (s: string): string => Buffer.from(s).toString("base64");
 		const echoes = LOGINS.flatMap(({ user, pass }) => [pass, base64(pass), base64(`\0${user}\0${pass}`)]);
 		const ports = [
 			{ imap: 1, smtp: 1 },

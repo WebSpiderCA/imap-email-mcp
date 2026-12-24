@@ -3,7 +3,7 @@
 // the lock, and a hook on node:fs runs a second mark between any two file steps of a first one.
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
+import { type ChildProcess, fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs, {
@@ -25,17 +25,19 @@ import fs, {
 import { syncBuiltinESMExports } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import type { Readable } from "node:stream";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { markChecked, readState, STATE_FILE } from "../src/lib/checkState.ts";
 import { LOCK_FOLDER } from "../src/lib/stateLock.ts";
+import type { MarkerOptions } from "./support/marker.ts";
 
 const MARKER = fileURLToPath(new URL("support/marker.ts", import.meta.url));
 const HOST = createHash("sha256").update(hostname()).digest("hex").slice(0, 16);
 const MINUTE = 60_000;
 
 const base = mkdtempSync(join(tmpdir(), "imap-mcp-b66-"));
-const children = new Set();
+const children = new Set<ChildProcess>();
 after(async () => {
 	for (const child of children) {
 		const ended = once(child, "exit");
@@ -47,14 +49,14 @@ after(async () => {
 
 let made = 0;
 /** A new, empty state folder. */
-function stateFolder() {
+function stateFolder(): string {
 	const dir = join(base, `s${(made += 1)}`);
 	mkdirSync(dir);
 	return dir;
 }
 
 /** A process that marks (support/marker.ts), ready; it is killed at the end if it still runs. */
-async function startMarker(options = {}) {
+async function startMarker(options: MarkerOptions = {}): Promise<ChildProcess> {
 	const child = fork(MARKER, [JSON.stringify(options)], { execArgv: [], stdio: ["ignore", "pipe", "inherit", "ipc"] });
 	children.add(child);
 	child.once("exit", () => children.delete(child));
@@ -62,39 +64,46 @@ async function startMarker(options = {}) {
 	return child;
 }
 
+/** What a process answers (support/marker.ts). */
+type MarkAnswer = { marked: string[]; errors: string[] };
+
 /** `child` marks `folders` in `dir`: a promise of { marked, errors }. */
-async function markIn(child, dir, folders) {
+async function markIn(child: ChildProcess, dir: string, folders: string[]): Promise<MarkAnswer> {
 	const answer = once(child, "message");
 	child.send({ dir, folders });
 	return (await answer)[0];
 }
 
 /** Let a child end by itself. */
-async function end(child) {
+async function end(child: ChildProcess): Promise<void> {
 	const ended = once(child, "exit");
 	child.disconnect();
 	await ended;
 }
 
-const mark = (dir, folder, uid = 5) =>
+const mark = (dir: string, folder: string, uid: number = 5): Promise<number> =>
 	markChecked(dir, { account: "work", server: "0123456789abcdef", folder, uidvalidity: "1", uid });
 
 /** The marked folders and their UIDs, by name; the file must be whole. */
-function marks(dir) {
+function marks(dir: string): Record<string, number> {
 	const { accounts, warning } = readState(dir);
 	assert.equal(warning, undefined);
 	return Object.fromEntries([...(accounts.get("work")?.folders ?? [])].map(([k, v]) => [k, v.last_uid]).sort());
 }
 
 /** A process ID that was a process's and is nobody's now. */
-async function endedPid() {
+async function endedPid(): Promise<number> {
 	const child = await startMarker();
 	await end(child);
-	return child.pid;
+	// It was started, so it had one.
+	return child.pid as number;
 }
 
+/** A lock to leave in a state folder (plantLock). */
+type PlantedLock = { pid: number; age?: number; folderAge?: number; host?: string; file?: boolean };
+
 /** Put a lock in `dir` as `pid` on `host` would have left it `age` ms ago; its folder's own time is `folderAge` ago. */
-function plantLock(dir, { pid, age = 0, folderAge = age, host = HOST, file = true }) {
+function plantLock(dir: string, { pid, age = 0, folderAge = age, host = HOST, file = true }: PlantedLock): string {
 	const name = `${pid}.${Date.now() - age}.${host}.${"ab".repeat(12)}`;
 	const folder = join(dir, LOCK_FOLDER, name);
 	mkdirSync(folder, { recursive: true });
@@ -112,7 +121,7 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 	it("four processes marking 25 folders each at once: all 100 are there, and nothing else is left", async () => {
 		const dir = stateFolder();
 		const markers = await Promise.all([1, 2, 3, 4].map(() => startMarker()));
-		const folders = (p) => Array.from({ length: 25 }, (_, i) => `p${p}-${i}`);
+		const folders = (p: number): string[] => Array.from({ length: 25 }, (_, i) => `p${p}-${i}`);
 		const answers = await Promise.all(markers.map((child, p) => markIn(child, dir, folders(p))));
 		// On a slow disk one process can wait its 5 seconds out while the others mark without a pause. It is then told so,
 		// which loses nothing; those folders are marked again, one process at a time.
@@ -124,7 +133,7 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 		}
 		for (const [p, { marked }] of answers.entries()) {
 			const refused = folders(p).filter((folder) => !marked.includes(folder));
-			assert.deepEqual(await markIn(markers[p], dir, refused), { marked: refused, errors: [] });
+			assert.deepEqual(await markIn(markers[p] as ChildProcess, dir, refused), { marked: refused, errors: [] });
 		}
 		assert.deepEqual(Object.keys(marks(dir)), markers.flatMap((_, p) => folders(p)).sort());
 		assert.deepEqual(readdirSync(dir), [STATE_FILE]);
@@ -154,7 +163,7 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 		// The second rename is the new file's, over state.json; the first put the lock in place.
 		const child = await startMarker({ stopAt: ["renameSync", 2], goOn: join(base, "never") });
 		child.send({ dir, folders: ["killed"] });
-		await once(child.stdout, "data");
+		await once(child.stdout as Readable, "data");
 		assert.equal(readdirSync(join(dir, LOCK_FOLDER)).length, 1, "it holds the lock");
 		const ended = once(child, "exit");
 		child.kill("SIGKILL");
@@ -171,8 +180,8 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 		const goOn = join(base, "go-on");
 		const child = await startMarker({ stopAt: ["renameSync", 2], goOn, clock: -MINUTE });
 		const answer = markIn(child, dir, ["stopped"]);
-		await once(child.stdout, "data");
-		const [holder] = readdirSync(join(dir, LOCK_FOLDER));
+		await once(child.stdout as Readable, "data");
+		const [holder] = readdirSync(join(dir, LOCK_FOLDER)) as [string];
 		const old = new Date(Date.now() - MINUTE);
 		utimesSync(join(dir, LOCK_FOLDER, holder), old, old);
 		assert.equal(await mark(dir, "meanwhile"), 5);
@@ -186,7 +195,7 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 
 	it("a lock that isn't stale is waited for 5 seconds and left alone; the server and reads go on meanwhile", async () => {
 		const gone = await endedPid();
-		const cases = {
+		const cases: Record<string, PlantedLock> = {
 			"a running process": { pid: process.ppid },
 			"this process": { pid: process.pid },
 			"old by its name only": { pid: process.ppid, age: MINUTE, folderAge: 0 },
@@ -220,7 +229,7 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 
 	it("a stale lock is taken over: an old one whose process ID is in use, another host's, one from the future, an empty one", async () => {
 		const gone = await endedPid();
-		for (const [name, lock] of Object.entries({
+		for (const [name, lock] of Object.entries<PlantedLock>({
 			"its process is gone": { pid: gone },
 			"its process ID is another's now": { pid: process.ppid, age: MINUTE },
 			"this process's own ID": { pid: process.pid, age: MINUTE },
@@ -243,10 +252,10 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 		const gone = await endedPid();
 		const outside = join(base, "outside");
 		mkdirSync(join(outside, `${gone}.1.${HOST}.${"ab".repeat(12)}`), { recursive: true });
-		const listing = (path) =>
+		const listing = (path: string): string[] =>
 			readdirSync(path, { recursive: true, withFileTypes: true }).map((e) => `${e.name} ${e.isFile()}`);
 		const before = listing(outside);
-		const cases = {
+		const cases: Record<string, (lock: string) => void> = {
 			"a file": (lock) => writeFileSync(lock, "garbage"),
 			"a link to a folder": (lock) => symlinkSync(outside, lock, "junction"),
 			"a folder with something else in it": (lock) => mkdirSync(join(lock, "mine"), { recursive: true }),
@@ -301,8 +310,8 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 		const dir = stateFolder();
 		writeFileSync(join(dir, STATE_FILE), "not json");
 		const now = new Date("2026-12-14T08:00:00.000Z");
-		const name = (n) => join(dir, `${STATE_FILE}.corrupt-2026-12-14T08-00-00.000Z${n ? `-${n}` : ""}`);
-		const markNow = () =>
+		const name = (n: number): string => join(dir, `${STATE_FILE}.corrupt-2026-12-14T08-00-00.000Z${n ? `-${n}` : ""}`);
+		const markNow = (): Promise<number> =>
 			markChecked(dir, { account: "work", server: "0123456789abcdef", folder: "a", uidvalidity: "1", uid: 5, now });
 		for (let n = 0; n < 99; n++) writeFileSync(name(n), "kept");
 		assert.equal(await markNow(), 5, "the last free name");
@@ -334,7 +343,7 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 
 	it(
 		"a folder that can't be written fails the mark at once, with the system's code",
-		{ skip: (process.platform === "win32" || process.getuid() === 0) && "needs a mode that applies to this user" },
+		{ skip: (process.platform === "win32" || process.getuid?.() === 0) && "needs a mode that applies to this user" },
 		async () => {
 			const dir = stateFolder();
 			await mark(dir, "a");
@@ -368,20 +377,32 @@ const FS_CALLS = [
 	"rmdirSync",
 	"unlinkSync",
 	"writeSync",
-];
+] as const;
+
+/** Those functions of node:fs. */
+type FsCalls = Pick<typeof fs, (typeof FS_CALLS)[number]>;
+
+/** The same, to call or replace by name, whatever each one's arguments are. */
+type FsByName = Record<keyof FsCalls, (...args: unknown[]) => unknown>;
 
 /**
  * Run `first()` and, just before its `at`th call of node:fs, `second()`, whose own calls aren't counted. A mark runs up
  * to its first wait before its promise is given back, so a second mark that needn't wait is done when `first` goes on.
  *
- * @return { ran, results }: whether `first` made that many calls, and both promises' outcomes (Promise.allSettled).
+ * @return A promise of `ran`, whether `first` made that many calls, and `results`, both promises' outcomes
+ *   (Promise.allSettled); only `first`'s when `ran` is false.
  */
-async function interleave(first, at, second) {
-	const originals = Object.fromEntries(FS_CALLS.map((name) => [name, fs[name]]));
+async function interleave(
+	first: () => Promise<unknown>,
+	at: number,
+	second: () => Promise<unknown>,
+): Promise<{ ran: boolean; results: PromiseSettledResult<unknown>[] }> {
+	const originals = Object.fromEntries(FS_CALLS.map((name) => [name, fs[name]])) as FsByName;
 	let calls = 0;
-	let inner = null;
+	// Set by the functions below, which the compiler doesn't follow.
+	let inner = null as Promise<unknown> | null;
 	for (const name of FS_CALLS) {
-		fs[name] = (...args) => {
+		(fs as unknown as FsByName)[name] = (...args) => {
 			if (inner === null) {
 				calls += 1;
 				if (calls === at) {
@@ -404,7 +425,7 @@ async function interleave(first, at, second) {
 }
 
 /** Run `fn` with this process's clock a minute ahead: every lock looks stale to it, a live one too. */
-function asIfLater(fn) {
+function asIfLater<T>(fn: () => T): T {
 	const now = Date.now;
 	Date.now = () => now() + MINUTE;
 	try {
@@ -415,8 +436,8 @@ function asIfLater(fn) {
 }
 
 /** Run `fn` with some of node:fs's functions replaced: `make` gets the originals and gives the replacements. */
-async function withFs(make, fn) {
-	const originals = Object.fromEntries(FS_CALLS.map((name) => [name, fs[name]]));
+async function withFs<T>(make: (originals: FsCalls) => Partial<FsCalls>, fn: () => Promise<T>): Promise<T> {
+	const originals = Object.fromEntries(FS_CALLS.map((name) => [name, fs[name]])) as unknown as FsCalls;
 	Object.assign(fs, make(originals));
 	syncBuiltinESMExports();
 	try {
@@ -428,10 +449,10 @@ async function withFs(make, fn) {
 }
 
 /** An error as node:fs throws it. */
-const systemError = (code) => Object.assign(new Error(code), { code });
+const systemError = (code: string): NodeJS.ErrnoException => Object.assign(new Error(code), { code });
 
 describe("file steps that fail, and their order (B66)", () => {
-	const corruptFolder = () => {
+	const corruptFolder = (): string => {
 		const dir = stateFolder();
 		writeFileSync(join(dir, STATE_FILE), "not json");
 		return dir;
@@ -439,22 +460,23 @@ describe("file steps that fail, and their order (B66)", () => {
 
 	it("the copy of a corrupt file is on the disk before the new file replaces the corrupt one", async () => {
 		const dir = corruptFolder();
-		const steps = [];
-		const paths = new Map();
+		const steps: string[] = [];
+		const paths = new Map<number, string>();
 		await withFs(
 			(real) => ({
 				openSync: (path, ...rest) => {
 					const fd = real.openSync(path, ...rest);
-					paths.set(fd, basename(path));
+					// The server gives node:fs its paths as strings.
+					paths.set(fd, basename(path as string));
 					return fd;
 				},
 				fsyncSync: (fd) => {
 					real.fsyncSync(fd);
-					steps.push(`fsync ${paths.get(fd).replace(/corrupt-.*/, "corrupt")}`);
+					steps.push(`fsync ${(paths.get(fd) as string).replace(/corrupt-.*/, "corrupt")}`);
 				},
 				renameSync: (from, to) => {
 					real.renameSync(from, to);
-					steps.push(`rename to ${basename(to)}`);
+					steps.push(`rename to ${basename(to as string)}`);
 				},
 			}),
 			() => mark(dir, "a"),
@@ -465,7 +487,7 @@ describe("file steps that fail, and their order (B66)", () => {
 
 	it("a copy that can't be put on the disk fails the mark: the corrupt file stays, no copy and no lock do", async () => {
 		const dir = corruptFolder();
-		const failing = () => ({
+		const failing = (): Partial<FsCalls> => ({
 			fsyncSync: () => {
 				throw systemError("EIO");
 			},
@@ -480,7 +502,7 @@ describe("file steps that fail, and their order (B66)", () => {
 
 	it("a lock that can't be put in place, nor its folder removed: the error is the first one's", async () => {
 		const dir = stateFolder();
-		const failing = () => ({
+		const failing = (): Partial<FsCalls> => ({
 			renameSync: () => {
 				throw systemError("EXDEV");
 			},
@@ -497,7 +519,7 @@ describe("file steps that fail, and their order (B66)", () => {
 });
 
 describe("a second mark between any two file steps of a first one (B66)", () => {
-	const starts = {
+	const starts: Record<string, (dir: string, pid: number) => unknown> = {
 		"no file yet": () => {},
 		"a file": (dir) => mark(dir, "before", 7),
 		"a corrupt file": (dir) => writeFileSync(join(dir, STATE_FILE), "not json"),
@@ -512,7 +534,7 @@ describe("a second mark between any two file steps of a first one (B66)", () => 
 				for (; at < 200; at++) {
 					const dir = stateFolder();
 					await prepare(dir, pid);
-					const second = () => mark(dir, "second", 6);
+					const second = (): Promise<number> => mark(dir, "second", 6);
 					const { ran, results } = await interleave(
 						() => mark(dir, "first"),
 						at,
@@ -528,7 +550,7 @@ describe("a second mark between any two file steps of a first one (B66)", () => 
 					const kept = readdirSync(dir).filter((f) => f !== STATE_FILE);
 					if (start === "a corrupt file") {
 						assert.equal(kept.length, 1, `at call ${at}: ${kept}`);
-						assert.equal(readFileSync(join(dir, kept[0]), "utf8"), "not json", `at call ${at}`);
+						assert.equal(readFileSync(join(dir, kept[0] as string), "utf8"), "not json", `at call ${at}`);
 					} else assert.deepEqual(kept, [], `at call ${at}`);
 					if (!ran) break;
 				}
@@ -545,7 +567,7 @@ describe("a second mark between any two file steps of a first one (B66)", () => 
 			const stale = plantLock(dir, { pid });
 			const live = join(dir, LOCK_FOLDER, `${process.ppid}.${Date.now()}.${HOST}.${"ef".repeat(12)}`);
 			/** Take the stale lock over, if it is still there, and give it back a moment later. */
-			const second = async () => {
+			const second = async (): Promise<void> => {
 				if (!existsSync(stale)) return;
 				took += 1;
 				renameSync(stale, live);
@@ -557,7 +579,7 @@ describe("a second mark between any two file steps of a first one (B66)", () => 
 			};
 			const { ran, results } = await interleave(() => mark(dir, "first"), at, second);
 			assert.deepEqual(results[0], { status: "fulfilled", value: 5 }, `at call ${at}`);
-			assert.equal(results[1]?.reason, undefined, `at call ${at}`);
+			assert.equal((results[1] as PromiseRejectedResult | undefined)?.reason, undefined, `at call ${at}`);
 			assert.deepEqual(marks(dir), { first: 5 });
 			assert.deepEqual(readdirSync(dir), [STATE_FILE], `at call ${at}`);
 			if (!ran) break;
@@ -574,10 +596,10 @@ describe("a second mark between any two file steps of a first one (B66)", () => 
 			await mark(dir, "old");
 			const text = readFileSync(join(dir, STATE_FILE));
 			rmSync(join(dir, STATE_FILE));
-			const file = readdirSync(plantLock(dir, { pid }))[0];
-			writeFileSync(join(lock, readdirSync(lock)[0], file), text);
+			const file = readdirSync(plantLock(dir, { pid }))[0] as string;
+			writeFileSync(join(lock, readdirSync(lock)[0] as string, file), text);
 			// The system had found the old holder's folder before it was renamed, so the file is looked for where that is now.
-			const second = async () => {
+			const second = async (): Promise<boolean> => {
 				const from = existsSync(lock) && readdirSync(lock).map((holder) => join(lock, holder, file))[0];
 				if (!from || !existsSync(from)) return false;
 				renameSync(from, join(dir, STATE_FILE));
@@ -586,7 +608,11 @@ describe("a second mark between any two file steps of a first one (B66)", () => 
 			};
 			const { ran, results } = await interleave(() => mark(dir, "first"), at, second);
 			assert.deepEqual(results[0], { status: "fulfilled", value: 5 }, `at call ${at}`);
-			assert.deepEqual(marks(dir), { first: 5, ...(results[1]?.value ? { old: 5 } : {}) }, `at call ${at}`);
+			assert.deepEqual(
+				marks(dir),
+				{ first: 5, ...((results[1] as PromiseFulfilledResult<boolean> | undefined)?.value ? { old: 5 } : {}) },
+				`at call ${at}`,
+			);
 			if (!ran) break;
 		}
 		assert.ok(wrote > 3, `written at ${wrote} points`);
