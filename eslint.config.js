@@ -120,7 +120,7 @@ export default [
 			"jsdoc/require-returns-check": "error",
 			"jsdoc/require-returns-description": ["error", EVERY_COMMENT],
 			// The signature has the types: no {type} in @param and @return. It has its default contexts: with EVERY_COMMENT's it
-			// misses the comments of exported functions and of properties.
+			// misses exported function declarations, class declarations, and the functions of properties and class fields.
 			"jsdoc/no-types": "error",
 			// @return and not @returns (tagNamePreference), no misspelt tag, and none that TypeScript makes needless, such as @type.
 			"jsdoc/check-tag-names": ["error", { typed: true }],

@@ -44,7 +44,7 @@ SMTP_SAVE_SENT must be auto, true or false (got "<value>")
 IMAP_LOG_LEVEL must be error, warn, info or debug (got "<value>")
 ```
 
-Correct the value, or remove the setting to get its default. A number is written in digits only: `993`, not `1e3` or `0x3e1`.
+Correct the value, or remove the setting to get its default. A number is written in digits only: `993`, not `1e3` or `0x3e1`. The largest one is 9007199254740991, where the message names no other limit.
 
 ### `IGNORE_SENDERS` has a bad entry
 

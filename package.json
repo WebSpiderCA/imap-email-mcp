@@ -51,7 +51,7 @@
 		"url": "git+https://github.com/WebSpiderCA/imap-email-mcp.git"
 	},
 	"bugs": {
-		"url": "https://github.com/WebSpiderCA/imap-email-mcp/issues"
+		"url": "https://github.com/WebSpiderCA/imap-email-mcp/blob/main/CONTRIBUTING.md"
 	},
 	"homepage": "https://github.com/WebSpiderCA/imap-email-mcp#readme",
 	"engines": {

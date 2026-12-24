@@ -87,7 +87,8 @@ file again, and its last rename must fail. Judging a lock stale can then be wron
 - **`keepCorrupt` copies the corrupt file, and no longer renames it.** A paused holder that had read a corrupt file could
   rename away the good one written since. The new file then replaces the corrupt one, so there is also no moment without
   a `state.json`. If the write then fails, the copy is deleted again.
-  The copy is fsynced before the corrupt file is replaced, so a power cut can't take both.
+  The copy is fsynced before the corrupt file is replaced, so a power cut can't take its text; the folder isn't fsynced, so on
+  Linux the copy's name could still be lost.
 - **A `state.lock` that isn't ours is refused at once**, with a message that says so, whatever its age: a file, a link, a
   folder with anything else in it. On Windows, Node's rename of a folder over a file replaces the file, so it is looked at
   first.

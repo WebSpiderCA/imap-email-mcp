@@ -221,8 +221,8 @@ Add to your config file:
 | `IMAP_LOG_CONTENT` | `false` | `true` lets the log hold email content, at `IMAP_LOG_LEVEL=debug`; only for debugging. Only `true` or `false`. Server-wide |
 | `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
 
-Ports, timeouts and `MAX_…` settings are whole numbers in digits (`993`, not `0x3e1` or `1e3`); anything else stops the
-server at startup, naming the setting. A blank one counts as not set.
+Ports, timeouts and `MAX_…` settings are whole numbers in digits (`993`, not `0x3e1` or `1e3`), at most 9007199254740991
+where the table gives no other limit; anything else stops the server at startup, naming the setting. A blank one counts as not set.
 
 ### Fewer tools, fewer tokens
 
@@ -521,13 +521,16 @@ such as `jsmith`, is left out). It is part of the server's search (`UNANSWERED U
 `hide_automated` as the other filters do.
 
 **With several accounts, mail from your other accounts' addresses is left out too**: a reply you sent from your personal
-address in a work conversation isn't listed as waiting. No mail server is ever told another account's address: the search
-names only the account's own, and this server then reads the From of the messages found and leaves the others out, by
-the whole address (not a substring). `limit` is still filled, and `total_matches` counts only what may be listed, as
-long as at most 2,000 messages a call (per account) need checking. With more, only the newest are checked, 100 at a
-time until `limit` are found, at most 2,000, and the result says so as it does for `has_attachment`: `scanned` instead
+address in a work conversation isn't listed as waiting. By itself this server tells no mail server another account's
+address: the search names only the account's own, and this server then reads the From of the messages found and leaves
+the others out, by the whole address (not a substring). Mail you send is another matter: a `reply_all` keeps your other
+address in To or Cc (below), and the servers that carry it see it. `limit` is still filled, and `total_matches` counts only what may be listed, as
+long as at most 2,000 messages a call (per account) need checking. With more, only the newest are checked (with
+`new_only`, once the folder has a mark, the oldest of the new ones, which are listed first), 100 at a time until `limit`
+are found, at most 2,000 (4,000 in a call with `all_folders`), and the result says so as it does for `has_attachment`: `scanned` instead
 of `total_matches`, `scan_limit_reached: true` when the check stopped at its bound, and with `all_folders`
-`folders_not_scanned` and `folders_by_uid` (see Listing and search). `ignored_hidden` and `automated_hidden` count what
+`folders_not_scanned` and `folders_by_uid` (see Listing and search). A check that stopped at its bound can't tell whether
+more is new, so `more_new` is then left out. `ignored_hidden` and `automated_hidden` count what
 those rules hid in the search, so they may count mail from your other accounts too.
 
 What it can't know:
@@ -572,8 +575,8 @@ reply_to_latest: false to reply to UID 1 anyway. Nothing was saved or sent.
 
 Anyone who has one of the conversation's Message-IDs (every recipient of a message in it) can send a "newer"
 message, with any From, so the refusal never only points the reply there: it says where a reply to it would go (its
-Reply-To, else its From, leaving out this account's own addresses, adding `(its Reply-To, which differs from its
-From)` when they differ), labels its date, From and Subject as the sender's text (each on one line and cut at 200
+Reply-To, else its From, leaving out repeats and this account's own addresses, "no one but you" when none is left, adding
+`(its Reply-To, which differs from its From)` when they differ), labels its date, From and Subject as the sender's text (each on one line and cut at 200
 characters with `…`), and asks the client to confirm with you before replying to it, preferably as a draft. The reply is
 never switched to the newer message.
 INTERNALDATE counts whole seconds: a message that arrived in the same second as the original counts as newer when it
@@ -786,7 +789,7 @@ Every `uid` must be a single message UID; ranges such as `1:*` are rejected. Wit
 **Markdown.** With `body_format: "markdown"`, `create_draft`, `update_draft` and `send_email` read `body` as Markdown and send it twice: as HTML, and as plain text, which is the Markdown itself with each link as `text (url)`. `body` is then required, and `html` can't be given. The default, `"text"`, sends the body as typed.
 
 - Headings, lists, quotes, code, tables, emphasis and links are supported; each line break is kept. The HTML has no styles, classes or scripts, and raw HTML in the body is shown as text.
-- A link goes only to an `http:`, `https:` or `mailto:` address; any other is left as text. An image becomes a link with its alt text, so opening the mail loads nothing. A bare address (not in a Markdown link, and without `<` and `>` around it) stays text.
+- A link goes only to an `http:`, `https:` or `mailto:` address; any other is left as text. An image becomes a link with its alt text, so opening the mail loads nothing (one whose alt text holds a link stays as typed). A bare address (not in a Markdown link, and without `<` and `>` around it) stays text.
 - Your signature, a reply's quote and a forwarded text are never read as Markdown. That holds when you give `update_draft` a draft's own text back too: from the first `-- ` line or `---------- Forwarded message ----------` line on, or for a quote at the very end (`... wrote:`, then lines starting with `>`), the body stays as typed. In a new body too, wherever such a line is: a lone `-- ` in a code block, or a quote you end your mail with.
 - **Give `body_format: "markdown"` again each time you give `update_draft` a new body** for a draft made with it. A new `body` alone changes only the plain text, as it always has: the draft keeps its old HTML, which is what most mail programs show.
 - `update_draft` with Markdown replaces both parts, so an image embedded in the old HTML is no longer shown. It stays attached unless you give `attachments`. `get_draft` gives the plain text, where the links are no longer Markdown: write them again to keep them as links.
@@ -833,7 +836,7 @@ Set `ATTACHMENT_DIR` to the absolute path of a folder you created for attachment
 
 - A name is never a path: one with `/`, `\`, `:` (a drive or `file:stream`), a leading dot (`.env`, and so `.` and `..`), a trailing dot or space, a control character or a lone surrogate, one of `<>"|?*`, or a Windows device name (`CON`, `NUL`, `COM1`, ..., also in another form of the same letters, such as `COM¹` or full-width `ＣＯＮ`) is refused, as is one over 255 characters. `list_attachments` leaves such files out of its `outbox` list.
 - The real name must pass the same rule: on Windows a short 8.3 name (`HIDDEN~1`) that reaches `.hidden` is refused. A file is attached under its real name (its own case, never a short name).
-- The file must be a regular file directly in `outbox/`: a symbolic link, junction, folder or a file with another hard link (which could be a file kept elsewhere) is refused. It is checked by name, opened, checked again on the open file (the same file, still one link) and by its real path, then read from that open file, and the file at its real path must be that same open file (so `outbox/` swapped for a junction and back during the checks can't attach a file from elsewhere): a file swapped in after the checks is never what gets attached; one whose size changes while it is read (still being written) is refused. Each file is read once, before the message is built: what is saved, sent and copied to Sent is the same bytes.
+- The file must be a regular file directly in `outbox/`: a symbolic link, junction, folder or a file with another hard link (which could be a file kept elsewhere) is refused. It is checked by name, opened, checked again on the open file (the same file, still one link) and by its real path, then read from that open file, and the file at its real path must be that same open file: when `outbox/` or the file is swapped for something else during the checks and they see it, the file is refused (what they can miss is under [What is not covered](docs/architecture.md#what-is-not-covered)). One whose size changes while it is read (still being written) is refused. Each file is read once, before the message is built: what is saved, sent and copied to Sent is the same bytes.
 - At most 10 files, each at most `MAX_ATTACHMENT_BYTES` or 19,108,785 bytes, whichever is less (the tool description gives the number), and the whole message at most 25 MiB (26,214,400 bytes) once encoded (base64 makes a file about a third larger, so the files come to at most about 19.1 MB, 19,108,785 bytes, together). The same file twice is refused. Any refusal stops the call: nothing is saved or sent.
 - Each file is attached under its own name (encoded for non-ASCII names, RFC 2231) with a type from its extension, else `application/octet-stream`. Results list `attachments: [{ name, size }]`, plus `attached_as`, the file's real name the message carries, when it differs from the name given (a case variant, or a Windows short name such as `AVERYL~1.TXT`).
 - `update_draft` without `attachments` keeps the draft's attachments as they are stored in the draft (`kept_attachments` lists them), never re-read from disk, each with the type and charset its part declares; a list replaces them; `[]` removes them. An image the draft's HTML shows (a `cid:` link in `src=`, `href=` or a CSS `url()`, with character references and CSS escapes read; a `cid:` in the text or another attribute doesn't count; one inside an HTML or CSS comment does, since Outlook shows what its conditional comments hold) is part of the body, not a file: it stays while the HTML shows it, with a list or `[]` too (`kept_attachments` lists it). `send_draft` sends the attachments the draft holds and reads no file.
@@ -898,7 +901,7 @@ The code is in `src/`: `src/index.ts` is the stdio entry and the only place the 
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the build, the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 22, 24 and 26; the format check, ESLint (the comments in `src/` too), the type check, the build, whether the tool reference is current, and the API reference made from the comments (`npm run docs:api`); and the startup tests against the built `dist/index.js`.
 
-A pushed tag `v1.2.3` runs [`.github/workflows/release.yml`](.github/workflows/release.yml): it checks that the tag is `package.json`'s version, on `main` and in the changelog with a date, runs the tests, packs once, installs and starts that tarball, publishes it to npm after an approval, and makes the GitHub Release. A push that changes that file or its scripts, or a run started by hand, is a dry run that publishes nothing. `node scripts/changelog-section.js 2.3.0 v2.3.0` prints a release's text.
+A pushed tag `v1.2.3` runs [`.github/workflows/release.yml`](.github/workflows/release.yml): it checks that the tag is `package.json`'s version, on `main` and in the changelog with a date, runs the tests, packs once, installs and starts that tarball, publishes it to npm after an approval, and makes the GitHub Release. A push that changes that file, its scripts or `package.json`, or a run started by hand, is a dry run that publishes nothing. `node scripts/changelog-section.js 2.3.0 v2.3.0` prints a release's text.
 
 ## License
 

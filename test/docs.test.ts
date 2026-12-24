@@ -740,6 +740,29 @@ describe("the files and tests that the project's documents name (B72)", () => {
 	});
 });
 
+describe(".env.example", () => {
+	const text = read(".env.example");
+
+	it("shows only settings there are, and each account setting", () => {
+		const named = new Set(text.match(/^(?:# )?[A-Z][A-Z0-9_]*(?==)/gm)?.map((name) => name.replace("# ", "")));
+		const known = [...Object.keys(ACCOUNT_SETTINGS), ...SERVER_WIDE_SETTINGS] as string[];
+		assert.deepEqual(
+			[...named].filter((name) => !known.includes(name) && !/^IMAP_\d_/.test(name)),
+			[],
+		);
+		assert.deepEqual(
+			known.filter((name) => !text.includes(name)),
+			["IMAP_AUTH_TIMEOUT"],
+			"but for the old name of IMAP_CONNECTION_TIMEOUT",
+		);
+	});
+
+	it("doesn't say that the server reads such a file, and has no account of Microsoft's, which take no password", () => {
+		assert.doesNotMatch(text, /(?<!\w)\.env\b/);
+		assert.doesNotMatch(text, /office365\.com|outlook\.com/i);
+	});
+});
+
 describe("the guides' links and names (B74)", () => {
 	/** A heading's anchor on GitHub. */
 	const anchorOf = (heading: string): string =>

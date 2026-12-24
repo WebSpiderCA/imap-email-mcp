@@ -80,9 +80,9 @@ Built on 2026-12-24 on b95-attachment-folder-class (#100) with backlog-v3.0 merg
   constants has a comment, that a changed function's comment is still true. The blank line before the tags isn't in AGENTS.md's
   example but is everywhere in the code, so neither is required.
 - `require-jsdoc`'s fixer is off: it writes an empty comment.
-- `no-types` misses the comments of exported functions and of properties when it is given the context `any`, as the other rules
-  are. A break showed it; it has the default contexts.
-- **They prove little of the wording:** `TODO`, or `The value.` for a parameter, passes. Only the name said again fails.
+- `no-types` misses exported function declarations, class declarations and the functions of properties and class fields when it is
+  given the context `any`, as the other rules are (`export const f = (a) => a` is checked). A break showed it; it has the default contexts.
+- **They prove little of the wording:** `TODO`, or `The value.` for a parameter not named `value`, passes. Only the name said again fails.
 
 ### What they found in `src/`
 
@@ -124,7 +124,7 @@ Reviewed: this item's own commits, `33b9954..e7bda00`, and the merge's two confl
 | 1. `require-jsdoc` never asks about a function given to a call, returned, in a list or as a default value, with a name of its own or not; three texts said "every named function" | Fixed: `eslint.config.js`, CONTRIBUTING.md and the table above say what it covers. `src/` has no such function with a name |
 | 2. A function of over four statements without parameters or a result passes with one line | By design: it has nothing to name. Said above |
 | 3. Wrong comments: `read` of search_emails ("all its folders when the call names none": it is `all_folders`, and no folder means INBOX); `plainHtml`'s `text` left out a reply's quote; `failed` in `checkState.ts` left out "error"; `quote` in `common.ts` counts code points and adds "…"; `answer`'s `args` said an array counts as none | Fixed, each from the code |
-| 4. "`no-types` skips every comment" with the context `any` is wrong | Fixed: it misses those of exported functions and of properties (tried on each form) |
+| 4. "`no-types` skips every comment" with the context `any` is wrong | Fixed: it misses some forms (tried on each; which ones is above) |
 | 5. Rules stricter than AGENTS.md that the table didn't name; a destructured parameter's name isn't checked | Fixed: in the table |
 | 6. Four "Throws ..." moved, not five; the changelog's "everything in `src/`" | Fixed, and in the PR's text |
 | `after` in `read.ts`: imapflow gives the folder's name as it was asked for, not "as the server has it" | Fixed |
