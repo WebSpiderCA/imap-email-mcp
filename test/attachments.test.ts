@@ -2166,7 +2166,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 	});
 
 	it("macOS: the quarantine attribute through /usr/bin/xattr; a failure is reported, the file still saved", async () => {
-		const { markFromInternet } = await import("../src/lib/attachments.ts");
+		const { markFromInternet } = await import("../src/lib/attachmentFolder.ts");
 		type ExecFile = NonNullable<NonNullable<AccountConfig["markOptions"]>["execFile"]>;
 		const calls: { file: string; args: readonly string[]; options: { shell?: unknown } }[] = [];
 		const exec = (fail: boolean): ExecFile =>
@@ -2205,7 +2205,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 
 	it("Windows: a mark that can't be written leaves no empty stream, and the file as it was", async () => {
 		// With platform win32 given, other systems write the same name as an ordinary file beside it.
-		const { markFromInternet } = await import("../src/lib/attachments.ts");
+		const { markFromInternet } = await import("../src/lib/attachmentFolder.ts");
 		const r = attachmentRoot();
 		roots.push(r);
 		const file = join(r.dir, "x.pdf");
@@ -2276,17 +2276,17 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		}
 	});
 
-	it("checkFolder refuses when its check fails in a way it can't name", async () => {
-		const { checkFolder } = await import("../src/lib/attachments.ts");
+	it("AttachmentFolder's check refuses when it fails in a way it can't name", async () => {
+		const { AttachmentFolder } = await import("../src/lib/attachmentFolder.ts");
 		for (const thrown of [undefined, null, {}, new Error("")]) {
 			// Its other paths are never read: the first read throws.
-			const folders = {
+			const paths = {
 				get rootPath(): string {
 					throw thrown;
 				},
-			} as Parameters<typeof checkFolder>[0];
+			} as ConstructorParameters<typeof AttachmentFolder>[0];
 			assert.throws(
-				() => checkFolder(folders, "received"),
+				() => new AttachmentFolder(paths).check("received"),
 				(err) => err instanceof FolderChanged && /started with \(it could not be checked\)/.test(err.message),
 			);
 		}
