@@ -19,8 +19,8 @@ const RELEASE_HEADING = /^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})\s*$/;
 /** What ends a section: the next `## ` heading, or the link definitions at the end of the file (`[2.3.0]: https://…`). */
 const SECTION_END = /^(?:## |\[[^\]]+\]: )/;
 
-/** The line that opens or closes a fenced code block. */
-const FENCE = /^\s*(?:```|~~~)/;
+/** The line that opens or closes a fenced code block: its marker, and what follows it. */
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 
 /** The section's first paragraph when it only names its pull requests and tag, which the release's text gives itself. */
 const PULL_REQUEST_LINE = /^PRs? \[?#\d+/;
@@ -31,8 +31,14 @@ const BLOCK_START = /^\s*(?:[-*+] |\d+[.)] |#{1,6} |>|\|)/;
 /** A heading or a table row: nothing after it continues it. */
 const SINGLE_LINE = /^\s*(?:#{1,6} |\|)/;
 
-/** A Markdown link's target that isn't a full address: `](README.md#quick-start)`, `](#fixed)`. */
-const RELATIVE_LINK = /\]\((?![a-z][a-z0-9+.-]*:|\/\/)(?:\.\/)?([^)\s]+)\)/gi;
+/** A line of its own that draws a rule, or makes the line above it a heading: `---`, `* * *`, `===`. */
+const RULE = /^\s*(?:=+|-{2,}|(?:[-*_]\s*){3,})$/;
+
+/**
+ * A Markdown link's target that isn't a full address, and its title: `](README.md#quick-start)`, `](a.md "A title")`. A target
+ * in angle brackets isn't found.
+ */
+const RELATIVE_LINK = /\]\((?![a-z][a-z0-9+.-]*:|\/\/)(?:\.\/)?([^)\s<]+)(\s+"[^"]*")?\)/gi;
 
 /** The subject GitHub gives a merged pull request's merge commit. */
 const MERGE_SUBJECT = /^Merge pull request #(\d+) from /;
@@ -47,11 +53,12 @@ const MAX_GIT_OUTPUT = 64 * 1024 * 1024;
  * @return One `{ line, isCode }` per line.
  */
 function markCode(lines) {
-	let isOpen = false;
+	let open = "";
 	return lines.map((line) => {
-		const isFence = FENCE.test(line);
-		const isCode = isOpen || isFence;
-		if (isFence) isOpen = !isOpen;
+		const [, marker = "", rest = ""] = FENCE.exec(line) ?? [];
+		const isCode = open !== "" || marker !== "";
+		if (!open) open = marker;
+		else if (marker.startsWith(open) && !rest.trim()) open = ""; // the same marker, at least as long
 		return { line, isCode };
 	});
 }
@@ -97,12 +104,12 @@ export function joinWrapped(text) {
 	const joined = [];
 	let canContinue = false;
 	for (const { line, isCode } of markCode(text.split("\n"))) {
-		if (canContinue && !isCode && line.trim() && !BLOCK_START.test(line)) {
+		if (canContinue && !isCode && line.trim() && !BLOCK_START.test(line) && !RULE.test(line)) {
 			joined.push(`${joined.pop()} ${line.trim()}`);
 			continue;
 		}
 		joined.push(line);
-		canContinue = !isCode && line.trim() !== "" && !SINGLE_LINE.test(line);
+		canContinue = !isCode && line.trim() !== "" && !SINGLE_LINE.test(line) && !RULE.test(line);
 	}
 	return joined.join("\n");
 }
@@ -121,7 +128,7 @@ export function pinLinks(text, base) {
 				? line
 				: line.replace(
 						RELATIVE_LINK,
-						(_, target) => `](${base}${target.startsWith("#") ? "CHANGELOG.md" : ""}${target})`,
+						(_, target, title = "") => `](${base}${target.startsWith("#") ? "CHANGELOG.md" : ""}${target}${title})`,
 					),
 		)
 		.join("\n");

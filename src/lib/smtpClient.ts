@@ -198,8 +198,7 @@ function smtpLoginError(config: AccountConfig, err: unknown): SmtpError {
  * Send `mail` over SMTP (smtpTransport, smtpSend) with file and URL access off, on the transport and on the message.
  * A failure after the message data was handed over is reported as "unknown whether it was sent" (D13), never as a
  * plain error that invites a retry. The transport is closed whatever happens; a close that throws changes nothing, so
- * it never makes an accepted send look failed (FIX-B56). The outcome is logged, and the
- * logger never throws.
+ * it never makes an accepted send look failed (FIX-B56). The outcome is logged, and the logger never throws.
  *
  * @param config The account's config: its SMTP settings and name.
  * @param mail The message, as sendMail takes it (MailComposer's fields, or `raw` with an `envelope`); NO_CONTENT_ACCESS

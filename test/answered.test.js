@@ -1,12 +1,12 @@
 // B25: unanswered mail and reply safety. unanswered: true on list_emails and search_emails (no \Answered, not a draft,
-// not from the account's own addresses, in the server's search); \Answered set on the original once a reply is sent
+// not from the account's own addresses, in the server's search, nor from the owner's other accounts, checked here); \Answered set on the original once a reply is sent
 // (send_email's reply_to_uid, send_draft's In-Reply-To); and a reply to a message that isn't the newest in its
 // conversation (from someone else) refused unless reply_to_latest: false. End-to-end against hoodiecrow-imap and a
 // capturing smtp-server; the reply tests run on both mock layouts.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
@@ -851,13 +851,13 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 		assert.equal("otherOwnAddresses" in loadConfig(envFor(1)), false, "one account: nothing is added");
 	});
 
-	it("unanswered leaves out mail from the other account's addresses, and a login that isn't an address hides nothing", async () => {
+	it("unanswered leaves out the other account's mail, and the search names only the account's own addresses", async () => {
 		searches.length = 0;
 		const res = await call(mcp, "list_emails", { account: "work", unanswered: true, previews: false });
 		assert.deepEqual(uids(res), [5, 4, 3, 1]);
 		assert.equal(res.total_matches, 4);
 		const froms = [...searches.join("\n").matchAll(/FROM "?([^\s")]+)/g)].map((m) => m[1]);
-		assert.deepEqual(froms, ["me@example.com", "alias@example.com", "me@home.example", "box@home.example"]);
+		assert.deepEqual(froms, ["me@example.com", "alias@example.com"], "no other account's address (D55)");
 		const found = await call(mcp, "search_emails", {
 			account: "work",
 			unanswered: true,
@@ -887,7 +887,7 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 		}
 	});
 
-	it("20 accounts with three addresses each: one search with all 60", async () => {
+	it("20 accounts with three addresses each: one search, with the account's own two", async () => {
 		const many = Array.from({ length: 19 }, (_, i) => ({
 			name: `n${i}`,
 			...envFor(1, { IMAP_USER: `login${i}@${"d".repeat(60)}.example`, SMTP_USER: `smtp${i}@many.example` }),
@@ -901,7 +901,7 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 				[6, 5, 4, 3, 2, 1],
 			);
 			assert.equal(searches.length, 1);
-			assert.equal(searches[0].match(/FROM /g).length, 2 + 19 * 3);
+			assert.equal(searches[0].match(/FROM /g).length, 2);
 		} finally {
 			await client.close();
 		}
@@ -971,6 +971,332 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 			res.error,
 			/A reply to it would go to "Me@Home\.example" \(its Reply-To, which differs from its From\)\./,
 		);
+	});
+});
+
+// D55: the owner's other accounts' addresses are never sent to a mail server, so their mail is left out here (matchScan).
+for (const sort of [false, true]) {
+	describe(`unanswered with several accounts${sort ? ", with SORT" : ""}: the other accounts' mail is left out here, and no server is told of it (B67, D55)`, () => {
+		const HOME = ["Home <Me@Home.example>", "box@HOME.example", "zoë@home.example"];
+		const commands = [];
+		const base = mkdtempSync(join(tmpdir(), "imap-mcp-others-"));
+		let imap;
+		let config;
+		const clients = [];
+
+		const pdf = [
+			"MIME-Version: 1.0",
+			'Content-Type: multipart/mixed; boundary="b"',
+			"",
+			"--b",
+			"Content-Type: text/plain",
+			"",
+			"text",
+			"--b",
+			'Content-Type: application/pdf; name="a.pdf"',
+			'Content-Disposition: attachment; filename="a.pdf"',
+			"",
+			"JVBERi0=",
+			"--b--",
+			"",
+		].join("\r\n");
+		/** Message i: from `from`, arrived at at(i), with an attachment when `file`. */
+		const mail = (i, from, { file = false, headers = [] } = {}) => ({
+			raw: [
+				`From: ${from}`,
+				`Subject: m${i}`,
+				`Message-ID: <m${i}@example.com>`,
+				...headers,
+				file ? pdf : "\r\ntext\r\n",
+			].join("\r\n"),
+			internaldate: at(i),
+		});
+		const stranger = (i) => `s${i}@example.net`;
+
+		/** The server's config: `work` on the mock, `home` and `side` elsewhere, never connected to. */
+		const several = (port, extra = {}) => {
+			const accounts = {
+				work: envFor(port),
+				home: { ...envFor(1, { IMAP_USER: "Box@Home.example", SMTP_USER: "zoë@home.example" }), EMAIL_FROM: HOME[0] },
+			};
+			const numbered = Object.entries(accounts).flatMap(([name, settings], i) => [
+				[`IMAP_${i + 1}_NAME`, name],
+				...Object.entries(settings).map(([key, value]) => [`IMAP_${i + 1}_${key.replace(/^IMAP_/, "")}`, value]),
+			]);
+			return loadConfig({ ...Object.fromEntries(numbered), ...extra });
+		};
+		/** A client whose accounts check at most `limit` messages a call. */
+		const connect = async (limit) => {
+			const limited = { ...config, accounts: config.accounts.map((a) => ({ ...a, attachmentScanLimit: limit })) };
+			clients.push(await connectConfig(limited));
+			return clients.at(-1);
+		};
+		const list = (client, args) =>
+			call(client, "list_emails", { account: "work", unanswered: true, previews: false, ...args });
+		const search = (client, args) =>
+			call(client, "search_emails", { account: "work", unanswered: true, previews: false, ...args });
+
+		before(async () => {
+			const storage = LAYOUTS.plain.storage();
+			// INBOX, UIDs 1 to 30: every third from a stranger (3, 6 ... 30), the others from the home account.
+			storage.INBOX = {
+				messages: Array.from({ length: 30 }, (_, n) =>
+					(n + 1) % 3
+						? mail(n + 1, HOME[n % 3], { file: true })
+						: mail(n + 1, stranger(n + 1), { file: (n + 1) % 2 === 0 }),
+				),
+			};
+			// Old: arrived after INBOX's, in the reverse of the UID order: UID 1 is the newest.
+			storage["INBOX."].folders.Old = {
+				messages: Array.from({ length: 6 }, (_, n) => mail(60 - n, n % 2 ? HOME[0] : stranger(60 - n))),
+			};
+			delete storage["INBOX."].folders.Odd;
+			const record = recordCommands(["UID SEARCH", "UID SORT", "UID FETCH"], commands);
+			imap = hoodiecrow({ storage, plugins: [...(sort ? ["SORT"] : []), record] });
+			await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+			config = several(imap.address().port, { IMAP_STATE_DIR: join(base, "state") });
+			assert.deepEqual(validateConfig(config), []);
+		});
+		after(async () => {
+			for (const client of clients) await client.close();
+			if (imap) await close(imap);
+			rmSync(base, { recursive: true, force: true });
+		});
+
+		it("limit is filled past the other account's mail, and total_matches counts only what may be listed", async () => {
+			const mcp = await connect(2000);
+			commands.length = 0;
+			const res = await list(mcp, { limit: 4 });
+			assert.deepEqual(uids(res), [30, 27, 24, 21]);
+			assert.equal(res.total_matches, 10);
+			assert.ok(!("scanned" in res));
+			assert.equal(commands.length, 3, "one SEARCH, one FETCH of the envelopes, one of the messages listed");
+			assert.doesNotMatch(commands.join("\n"), /home|CHARSET/i, "nor does an address outside ASCII change the search");
+			const compact = await list(mcp, { limit: 4, format: "compact" });
+			assert.equal(compact.total_matches, 10);
+			assert.deepEqual(
+				compact.lines.map((line) => Number(line.split("\t")[0])),
+				[30, 27, 24, 21],
+			);
+			const all = await call(mcp, "list_emails", { account: ["work"], unanswered: true, previews: false, limit: 100 });
+			assert.deepEqual(uids(all.accounts[0]), [30, 27, 24, 21, 18, 15, 12, 9, 6, 3]);
+			assert.equal(all.accounts[0].total_matches, 10);
+		});
+
+		it("exactly as many matches as may be checked: total_matches; one more: scanned instead, limit still filled", async () => {
+			const exact = await list(await connect(30), { limit: 4 });
+			assert.deepEqual([uids(exact), exact.total_matches, exact.scanned], [[30, 27, 24, 21], 10, undefined]);
+			const over = await list(await connect(29), { limit: 4 });
+			assert.deepEqual(uids(over), [30, 27, 24, 21]);
+			assert.ok(!("total_matches" in over), "a total it doesn't know is never given");
+			assert.equal(over.scanned, 29);
+			assert.ok(!("scan_limit_reached" in over), "limit was filled");
+		});
+
+		it("the bound reached before limit are found says so", async () => {
+			const mcp = await connect(7);
+			for (const res of [await list(mcp, { limit: 4 }), await search(mcp, { limit: 4 })]) {
+				assert.deepEqual(uids(res), [30, 27, 24]);
+				assert.deepEqual([res.scanned, res.scan_limit_reached, res.total_matches], [7, true, undefined]);
+			}
+		});
+
+		it("all_folders: newest first by arrival over the folders, with the total of all", async () => {
+			const res = await search(await connect(2000), { all_folders: true, limit: 5 });
+			assert.deepEqual(
+				res.messages.map((m) => m.subject),
+				["m60", "m58", "m56", "m30", "m27"],
+			);
+			assert.equal(res.total_matches, 13);
+			assert.ok(!res.folders_by_uid && !res.folders_not_scanned && !("scanned" in res), JSON.stringify(res));
+		});
+
+		it("all_folders, a later folder over what is left for the total: still in date order, scanned instead of a total", async () => {
+			// INBOX's 30 are all checked; of the 33 only 3 are left for Old's 6, so Old is scanned until limit are found.
+			const res = await search(await connect(33), { all_folders: true, limit: 2 });
+			assert.deepEqual(
+				res.messages.map((m) => m.subject),
+				["m60", "m58"],
+			);
+			assert.deepEqual([res.scanned, res.total_matches, res.scan_limit_reached], [36, undefined, undefined]);
+			assert.ok(!res.folders_by_uid && !res.folders_not_scanned, JSON.stringify(res));
+		});
+
+		it("new_only: more_new and total_matches count only what may be listed, below and above the bound", async () => {
+			const file = join(base, "state", "state.json");
+			const mcp = await connect(2000);
+			assert.ok(!(await call(mcp, "list_emails", { account: "work", new_only: true, mark_checked: true })).error);
+			const state = JSON.parse(readFileSync(file, "utf8"));
+			state.accounts.work.folders.INBOX.last_uid = 20;
+			writeFileSync(file, JSON.stringify(state));
+			const checked = async (client, limit) => {
+				const res = await list(client, { new_only: true, limit });
+				return [uids(res), res.more_new, res.total_matches, res.scanned, res.scan_limit_reached];
+			};
+			// Above UID 20: 21, 24, 27 and 30 are strangers'.
+			assert.deepEqual(await checked(mcp, 4), [[30, 27, 24, 21], undefined, 4, undefined, undefined]);
+			assert.deepEqual(await checked(mcp, 3), [[27, 24, 21], true, 4, undefined, undefined], "the oldest limit");
+			const low = await connect(9);
+			assert.deepEqual(await checked(low, 2), [[24, 21], true, undefined, 9, undefined]);
+			assert.deepEqual(
+				await checked(low, 3),
+				[[27, 24, 21], undefined, undefined, 9, true],
+				"whether more are new isn't known",
+			);
+			rmSync(join(base, "state"), { recursive: true });
+			const all = await list(mcp, { new_only: true, limit: 2 });
+			assert.deepEqual([uids(all), all.first_check, all.total_matches, all.more_new], [[30, 27], true, 10, undefined]);
+			const first = await list(low, { new_only: true, limit: 2 });
+			assert.deepEqual([uids(first), first.first_check, first.scanned, first.more_new], [[30, 27], true, 9, undefined]);
+		});
+
+		it("all_folders past the bound: the folders taken by UID and those never reached are named", async () => {
+			const res = await search(await connect(8), { all_folders: true, limit: 2 });
+			// INBOX (30 matches) is over the bound and takes all 8 checks; Old has its turn no more.
+			assert.deepEqual([res.scanned, res.scan_limit_reached, res.total_matches], [8, true, undefined]);
+			assert.deepEqual(res.folders_by_uid, sort ? undefined : ["INBOX"]);
+			assert.ok(res.folders_not_scanned.includes("INBOX.Old"), JSON.stringify(res.folders_not_scanned));
+			assert.deepEqual(
+				res.messages.map((m) => m.subject),
+				["m30", "m27"],
+			);
+		});
+
+		it("has_attachment with unanswered: both are checked, in one scan", async () => {
+			const mcp = await connect(2000);
+			commands.length = 0;
+			const res = await search(mcp, { has_attachment: true, limit: 100 });
+			assert.deepEqual(uids(res), [30, 24, 18, 12, 6]);
+			assert.deepEqual([res.scanned, res.total_matches], [30, undefined]);
+			assert.equal(commands.length, 3);
+			assert.deepEqual(uids(await search(mcp, { has_attachment: false, limit: 2 })), [27, 21]);
+		});
+
+		it("without unanswered, and for an address that is both accounts' own, nothing more is fetched", async () => {
+			const mcp = await connect(2000);
+			commands.length = 0;
+			const res = await list(mcp, { unanswered: false, limit: 2 });
+			assert.deepEqual([uids(res), res.total_matches, commands.length], [[30, 29], 30, 2]);
+			commands.length = 0;
+			assert.equal((await search(mcp, { unanswered: false, has_attachment: true, limit: 1 })).scanned, 30);
+			assert.ok(!/ENVELOPE/i.test(commands[1]), `the scan reads only what it checks: ${commands[1]}`);
+			const twin = { ...config, accounts: [{ ...config.accounts[0], otherOwnAddresses: ["me@example.com"] }] };
+			clients.push(await connectConfig(twin));
+			commands.length = 0;
+			assert.equal(
+				(await call(clients.at(-1), "list_emails", { unanswered: true, previews: false })).total_matches,
+				30,
+			);
+			assert.equal(commands.length, 2);
+		});
+	});
+}
+
+describe("no command names another account's address, whatever the tool (B67, D55)", () => {
+	it("every tool, with every byte each server got", async () => {
+		const root = mkdtempSync(join(tmpdir(), "imap-mcp-private-"));
+		const got = { work: [], home: [] };
+		const listen = (server, name) => server.on("connection", (socket) => socket.on("data", (d) => got[name].push(d)));
+		const servers = {};
+		const smtps = {};
+		let mcp;
+		try {
+			const env = { IMAP_STATE_DIR: join(root, "state") };
+			const addresses = {
+				work: ["me@work.example", "smtp@work.example", "login@work.example"],
+				home: ["me@home.example", "smtp@home.example", "login@home.example"],
+			};
+			for (const [i, name] of ["work", "home"].entries()) {
+				const other = name === "work" ? "home" : "work";
+				const [from, smtpUser, user] = addresses[name];
+				const password = `pw-${randomUUID()}`;
+				const line = (id, sender, more = "") =>
+					`From: ${sender}\r\nTo: ${from}\r\nSubject: ${id}\r\nMessage-ID: <${id}@example.com>\r\n${more}`;
+				const file =
+					'MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n' +
+					'--b\r\nContent-Type: application/pdf; name="a.pdf"\r\nContent-Disposition: attachment; filename="a.pdf"\r\n\r\nJVBERi0=\r\n--b--\r\n';
+				const storage = LAYOUTS.plain.storage();
+				const raws = [
+					line("q1", "ann@example.net", file),
+					// The owner's answer from the other account: newerInThread and get_thread read it, unanswered leaves it out.
+					line("q2", addresses[other][0], "In-Reply-To: <q1@example.com>\r\n\r\nmine\r\n"),
+					line("q3", "bob@example.net", "\r\nhi\r\n"),
+					line("q4", "cat@example.net", "\r\nhi\r\n"),
+				];
+				storage.INBOX = { messages: raws.map((raw, n) => ({ raw, internaldate: at(n) })) };
+				const server = hoodiecrow({ storage, plugins: ["UIDPLUS"], users: { [user]: { password } } });
+				await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+				servers[name] = server;
+				listen(server.server, name);
+				smtps[name] = await startSmtp();
+				listen(smtps[name].server.server, name);
+				const attachmentDir = join(root, name);
+				mkdirSync(attachmentDir);
+				const settings = {
+					...envFor(server.address().port, { IMAP_USER: user, IMAP_PASSWORD: password }),
+					...sendEnv(smtps[name]),
+					SMTP_USER: smtpUser,
+					EMAIL_FROM: `Me <${from}>`,
+					ALLOW_PERMANENT_DELETE: "true",
+					ATTACHMENT_DIR: attachmentDir,
+				};
+				env[`IMAP_${i + 1}_NAME`] = name;
+				for (const [key, value] of Object.entries(settings)) env[`IMAP_${i + 1}_${key.replace(/^IMAP_/, "")}`] = value;
+			}
+			const config = loadConfig(env);
+			assert.deepEqual(validateConfig(config), []);
+			mcp = await connectConfig(config);
+			const called = new Set();
+			const run = async (tool, args) => {
+				called.add(tool);
+				const res = await call(mcp, tool, args);
+				assert.ok(!res.error, `${tool}: ${res.error}`);
+				return res;
+			};
+			for (const listing of [{}, { new_only: true }, { format: "compact" }, { hide_automated: true }]) {
+				const res = await run("list_emails", { account: "all", unanswered: true, ...listing });
+				assert.deepEqual(
+					res.accounts.map((a) => a.total_matches),
+					[3, 3],
+				);
+			}
+			for (const more of [{}, { all_folders: true }, { has_attachment: true }]) {
+				await run("search_emails", { account: "all", unanswered: true, ...more });
+			}
+			await run("list_folders", { account: "all" });
+			for (const account of ["work", "home"]) {
+				await run("get_email", { account, uid: 1 });
+				assert.equal((await run("get_thread", { account, uid: 1 })).total, 2);
+				const reply = { account, reply_to_uid: 1, reply_all: true, body: "x" };
+				assert.equal((await run("send_email", reply)).reply_to_latest, "checked");
+				const { uid } = await run("create_draft", reply);
+				await run("list_drafts", { account });
+				await run("get_draft", { account, uid });
+				const updated = await run("update_draft", { account, uid, body: "y" });
+				await run("send_draft", { account, uid: updated.new_uid });
+				await run("download_attachment", { account, uid: 1 });
+				await run("list_attachments", { account });
+				await run("mark_email", { account, uid: 3, seen: true });
+				await run("move_email", { account, uid: 3, target_folder: "INBOX.Trash" });
+				await run("delete_email", { account, uid: 4, permanent: true });
+			}
+			const { tools } = await mcp.listTools();
+			assert.deepEqual([...called].sort(), tools.map((t) => t.name).sort(), "every tool was called");
+			for (const name of ["work", "home"]) {
+				const sent = Buffer.concat(got[name]).toString("latin1");
+				assert.match(sent, /UID SEARCH/i);
+				assert.match(sent, /RCPT TO/i);
+				assert.ok(sent.toLowerCase().includes(addresses[name][0]), "its own address is there");
+				for (const address of addresses[name === "work" ? "home" : "work"])
+					assert.ok(!sent.toLowerCase().includes(address), `${name}'s server was sent ${address}`);
+				assert.ok(!sent.toLowerCase().includes(name === "work" ? "home.example" : "work.example"));
+			}
+		} finally {
+			await mcp?.close();
+			for (const { server } of Object.values(smtps)) await close(server);
+			for (const server of Object.values(servers)) await close(server);
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 
