@@ -104,8 +104,12 @@ export function isNestedTooDeep(html: string, message: { work: number } = { work
 /** The elements of which the converter reads nothing. */
 const HIDDEN: ReadonlySet<string> = new Set(["style", "script"]);
 
-/** The bytes of a file written into a tag as a `data:` address. */
-const EMBEDDED_BYTES = /(\bdata:[^:,<>"'\s]{0,200};base64,)[A-Za-z0-9+/=]+/gi;
+/**
+ * The bytes of a file written into an attribute as a `data:` address: in quotes they can be folded into lines, without
+ * quotes a space ends them.
+ */
+const EMBEDDED_BYTES = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%-]+/gi;
+const QUOTED_BYTES = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%\s-]+/gi;
 
 /**
  * HTML of over MAX_HTML_CHARS without what makes it long and adds no word to its text: its comments, what is in its style
@@ -136,22 +140,25 @@ function withoutBulk(html: string): string {
 	};
 	const parser = new Parser({
 		ontext: check,
-		onattribute: check,
+		/** Shortens an attribute with a picture in it. An alt text stays: its words are shown. */
+		onattribute(name, value, quote) {
+			if (!hidden && name !== "alt" && value.length > 100) {
+				const attribute = html.slice(parser.startIndex, parser.endIndex);
+				const short = attribute.replace(quote ? QUOTED_BYTES : EMBEDDED_BYTES, "$1");
+				if (short !== attribute) replace(parser.startIndex, short, parser.endIndex);
+			}
+			check();
+		},
 		/** Empties a comment. */
 		oncomment() {
 			if (!hidden) replace(parser.startIndex, "<!---->", parser.endIndex + 1);
 			check();
 		},
-		/** Shortens a tag with a picture in it, and notes the start of a HIDDEN element. */
-		onopentag(name, _attributes, isImplied) {
+		/** Notes the start of a HIDDEN element. What follows a `<style/>` is read as markup, so it stays. */
+		onopentag(name) {
 			elements++;
-			const [start, end] = [parser.startIndex, parser.endIndex + 1];
-			if (!hidden && !isImplied) {
-				const tag = html.slice(start, end);
-				if (tag.includes("base64,")) replace(start, tag.replace(EMBEDDED_BYTES, "$1"), end);
-				// What follows a `<style/>` is read as markup, so it stays.
-				if (HIDDEN.has(name) && !tag.endsWith("/>")) hidden = { from: end, elements };
-			}
+			const end = parser.endIndex + 1;
+			if (!hidden && HIDDEN.has(name) && !html.endsWith("/>", end)) hidden = { from: end, elements };
 			check();
 		},
 		/** Leaves out what is in the HIDDEN element that ends here. */

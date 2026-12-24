@@ -294,6 +294,29 @@ describe("which HTML is turned into text", () => {
 		}
 	});
 
+	it("a pasted picture is left out wherever its address stands in the tag, and however it is written", async () => {
+		const bytes = "iVBO".repeat(MAX_HTML_CHARS / 2);
+		const address = `data:image/png;base64,${bytes}`;
+		const folded = `data:image/png;base64,\r\n${bytes.replace(/.{76}/g, "$&\r\n")}`;
+		const plain = "Content-Type: text/plain\r\n\r\nPlain";
+		for (const tag of [
+			`<img src="${address}" alt="Photo" width=9>`,
+			`<img alt="Photo" src="${address}">`,
+			`<img src=${address} alt=Photo width=9>`,
+			`<img src='${folded}' alt='Photo'/>`,
+			`<img src="${address.replaceAll("O", "_").replace("base64", "BASE64")}" alt="Photo">`,
+			`<img src="${address}" style="background: url(${address})" alt="Photo"><img src="${address}">`,
+			`<table background="${address}"><tr><td><a href=""><img src="${address}" alt="Photo"></a></table>`,
+		]) {
+			const html = `${HTML}<p>Before</p>${tag}<p>After</p>`;
+			for (const raw of [html, mime("mixed", [plain, html]), mime("related", [html, PNG])]) {
+				const { text, htmlSkipped } = await readMail(Buffer.from(raw));
+				assert.equal(htmlSkipped, undefined, tag.slice(0, 40));
+				assert.match(text, /Before\s+Photo \[data:image\/png;base64,\s*\][^]*After$/i, tag.slice(0, 40));
+			}
+		}
+	});
+
 	it("a very long plain text isn't made into HTML", async () => {
 		const plain = `Content-Type: text/plain\r\n\r\n${"x\r\n".repeat(MAX_HTML_CHARS)}`;
 		const raw = Buffer.from(mime("mixed", [plain, `${HTML}<p>Short</p>`]));
