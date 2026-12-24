@@ -94,7 +94,8 @@
 	},
 	"files": [
 		"dist/",
-		"scripts/",
+		"!dist/**/*.map",
+		"scripts/save-password.*",
 		".env.example",
 		"CHANGELOG.md"
 	],

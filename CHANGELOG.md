@@ -32,8 +32,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   `imap-email-mcp`, which on npm is the original project. MCP clients can start it with
   `npx -y @webspiderca/imap-email-mcp` (see [Quick start](README.md#quick-start)). If you run a clone, the new name
   changes nothing for you. If your client runs `npx -y github:WebSpiderCA/imap-email-mcp`, change it to the npm package:
-  the GitHub form still works, but it now downloads the development tools and builds the server before the first start,
-  which can take longer than a client waits. The command is still `imap-email-mcp`, and saved passwords, settings and
+  the GitHub form still works with npm 10 and 11, but it now downloads the development tools and builds the server before
+  the first start, which can take longer than a client waits. npm 12 refuses packages from Git (`EALLOWGIT`). The command is still `imap-email-mcp`, and saved passwords, settings and
   state files keep working.
 - **The entry point is now `dist/index.js`**, built by `npm install` (or `npm run build`) from `src/`, which is TypeScript
   now; the move itself changed nothing in what the server does. An MCP client config that runs

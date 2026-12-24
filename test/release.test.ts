@@ -761,3 +761,37 @@ describe("release.yml's steps, with stand-ins for its programs (B71)", { skip: !
 		for (const { calls } of [done, other]) assert.ok(calls.length === 1 && calls[0]?.startsWith("gh release view"));
 	});
 });
+
+describe("the npm package", () => {
+	it("holds the built server and the password scripts, and nothing that needs the sources (3.0's audit)", () => {
+		const root = fileURLToPath(new URL("..", import.meta.url));
+		// Without scripts, so nothing is built here: what is in dist/ depends on the checkout.
+		const packed = spawnSync("npm pack --dry-run --json --ignore-scripts", {
+			cwd: root,
+			encoding: "utf8",
+			shell: true,
+			timeout: 60_000,
+		});
+		const [{ files }] = JSON.parse(packed.stdout) as [{ files: { path: string }[] }];
+		const paths = files.map(({ path }) => path).filter((path) => !path.startsWith("dist/"));
+		assert.deepEqual(paths.sort(), [
+			".env.example",
+			"CHANGELOG.md",
+			"LICENSE",
+			"README.md",
+			"package.json",
+			"scripts/save-password.ps1",
+			"scripts/save-password.sh",
+		]);
+		assert.deepEqual(
+			files.filter(({ path }) => path.endsWith(".map")),
+			[],
+			"a map leads to src/, which isn't in the package",
+		);
+	});
+
+	it("CI runs the tests on the oldest Node.js that package.json allows", () => {
+		const { engines } = JSON.parse(readProjectFile("package.json")) as { engines: { node: string } };
+		assert.ok(readProjectFile(".github/workflows/ci.yml").includes(`node: ${engines.node.replace(">=", "")}\n`));
+	});
+});
