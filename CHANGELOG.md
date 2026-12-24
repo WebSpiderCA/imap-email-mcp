@@ -135,6 +135,12 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Fixed
 
+- **A recipient that can't be read is refused, not left out.** In `to`, `cc` and `bcc`, two addresses with only a space or a
+  line break between them, or a name without an address, were dropped, and the email went to the others with `sent: true`.
+  A line break now separates addresses as a comma does. Anything else that can't be read stops the call: nothing is saved or
+  sent, and the error names it. `create_draft` and `update_draft` now answer with `to`, `cc` and `bcc` as saved, where
+  `create_draft` repeated what was asked for and no result showed Bcc. In 2.3.0 too. See [Moving, deleting and sending
+  drafts](docs/reference/tool-behaviour.md#moving-deleting-and-sending-drafts).
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.

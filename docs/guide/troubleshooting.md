@@ -570,6 +570,14 @@ UID <n> in "<folder>" is not the latest message in its conversation: a newer one
 
 Someone else wrote after the message you are replying to. Decide which one to answer. To answer the older one, ask for `reply_to_latest: false`. See [Unanswered mail and safe replies](../reference/configuration.md#a-reply-to-an-email-that-isnt-the-newest).
 
+### A recipient can't be read
+
+```text
+<to, cc or bcc>: "<entry>" can't be read as a recipient, so nothing was saved or sent. …
+```
+
+The entry is a name without an address, or has two addresses without a comma between them. Separate addresses with commas, or give each its own line.
+
 ### There is no one to send it to
 
 ```text

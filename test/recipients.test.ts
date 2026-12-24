@@ -1,0 +1,186 @@
+// The recipients a call gives: each one is in the message and in the result, or the call is refused (3.0's audit).
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import addressparser from "nodemailer/lib/addressparser";
+import type { AddressInfo } from "node:net";
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type { MockImapServer } from "./support/hoodiecrow.ts";
+import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
+import { appendRaw, type CapturingSmtp, encodedWord, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.ts";
+
+const { drafts } = LAYOUTS.gmail;
+
+/** The addresses in a result's field, or none without the field. */
+const addressesIn = (text: string | undefined): string[] =>
+	addressparser(text ?? "", { flatten: true }).map((a) => a.address);
+
+describe("the recipients of a draft and a send", () => {
+	let imap: MockImapServer;
+	let port: number;
+	let smtp: CapturingSmtp;
+	let mcp: Client;
+
+	before(async () => {
+		imap = await startImap("gmail");
+		({ port } = imap.address() as AddressInfo);
+		smtp = await startSmtp();
+		mcp = await connectMcp(envFor(port, sendEnv(smtp)));
+	});
+	after(async () => {
+		await mcp.close();
+		await new Promise<void>((done) => imap.close(done));
+		await new Promise<void>((done) => smtp.server.close(done));
+	});
+
+	/** The last message the SMTP server took: whom it was sent to. */
+	const sentTo = (): string[] => {
+		const { envelope } = smtp.received.at(-1) as CapturingSmtp["received"][number];
+		return envelope.rcptTo.map((r) => r.address);
+	};
+	const sendDraft = async (uid: number | null): Promise<string[]> => {
+		const res = await call(mcp, "send_draft", { uid });
+		assert.equal(res.sent, true, res.error);
+		return sentTo();
+	};
+
+	it("refuses an entry that can't be read, names it, and saves and sends nothing", async () => {
+		const kept = await call(mcp, "create_draft", { to: "bob@example.com", subject: "kept", body: "b" });
+		const before = (await inspect(port, drafts)).map((m) => m.uid);
+		const boss = "boss@example.com";
+		for (const [args, entry] of [
+			[{ to: boss, cc: "ann@x.com bob@x.com" }, "ann@x.com bob@x.com"],
+			[{ to: boss, bcc: "ann@x.com bob@x.com" }, "ann@x.com bob@x.com"],
+			[{ to: "Ann <ann@x.com> bob@x.com, cat@x.com" }, "Ann <ann@x.com> bob@x.com"],
+			[{ to: "Ann <ann@x.com> Bob <bob@x.com>" }, "bob@x.com"],
+			[{ to: "bob@x.com Ann <ann@x.com>" }, "bob@x.com"],
+			[{ to: '"Ann <ann@x.com>, bob@x.com' }, "ann@x.com"],
+			[{ to: "ann@x.com (bob@x.com)" }, "bob@x.com"],
+			[{ to: "Bob, cat@x.com" }, "Bob"],
+			[{ to: "Bob\nCat <cat@x.com>" }, "Bob"],
+			[{ to: "team: ann@x.com, Bob;" }, "Bob"],
+			[{ to: ".a@x.com, cat@x.com" }, ".a@x.com"],
+			[{ to: "ann@x.com，bob@x.com" }, "ann@x.com，bob@x.com"],
+			[{ to: boss, cc: "," }, ","],
+		] as const) {
+			const text = `can't be read as a recipient, so nothing was saved or sent.`;
+			for (const [tool, more] of [
+				["send_email", { subject: "s", body: "b" }],
+				["create_draft", { subject: "s", body: "b" }],
+				["update_draft", { uid: kept.uid }],
+			] as const) {
+				const { error } = await call(mcp, tool, { ...more, ...args });
+				const field = "bcc" in args ? "bcc" : "cc" in args ? "cc" : "to";
+				assert.ok(error?.startsWith(`Error: ${field}: ${JSON.stringify(entry)} ${text}`), `${tool}: ${error}`);
+			}
+		}
+		assert.equal(smtp.received.length, 0, "nothing was sent");
+		assert.deepEqual(
+			(await inspect(port, drafts)).map((m) => m.uid),
+			before,
+			"no draft was saved or replaced",
+		);
+	});
+
+	it("reads a line break as a comma", async () => {
+		const args = {
+			to: "Ann <ann@x.com>\nBob <bob@x.com>\r\n\r\ncat@x.com,\n",
+			cc: "dan@x.com\u2028eve@x.com",
+			bcc: "\nfay@x.com",
+			subject: "lines",
+			body: "b",
+		};
+		const all = ["ann@x.com", "bob@x.com", "cat@x.com", "dan@x.com", "eve@x.com", "fay@x.com"];
+		assert.deepEqual((await call(mcp, "send_email", args)).accepted, all);
+		assert.deepEqual(sentTo(), all);
+		const draft = await call(mcp, "create_draft", args);
+		assert.equal(draft.to, "Ann <ann@x.com>, Bob <bob@x.com>, cat@x.com");
+		assert.equal(draft.cc, "dan@x.com, eve@x.com");
+		assert.equal(draft.bcc, "fay@x.com");
+		assert.deepEqual(await sendDraft(draft.uid), all);
+	});
+
+	it("shows in the result who the draft goes to: a new list, one that is kept, and one that is emptied", async () => {
+		const draft = await call(mcp, "create_draft", { to: "ann@x.com", cc: "bob@x.com", subject: "u", body: "b" });
+		const changed = await call(mcp, "update_draft", {
+			uid: draft.uid,
+			to: "Cat <cat@x.com>\ndan@x.com",
+			bcc: "eve@x.com",
+		});
+		assert.equal(changed.to, "Cat <cat@x.com>, dan@x.com");
+		assert.equal(changed.cc, "bob@x.com");
+		assert.equal(changed.bcc, "eve@x.com");
+		const emptied = await call(mcp, "update_draft", { uid: changed.new_uid, cc: "" });
+		assert.equal(emptied.cc, undefined);
+		assert.deepEqual(await sendDraft(emptied.new_uid), ["cat@x.com", "dan@x.com", "eve@x.com"]);
+	});
+
+	it("takes a group's members, and a group that names no one", async () => {
+		const res = await call(mcp, "create_draft", {
+			to: "undisclosed-recipients:;",
+			cc: "Team: ann@x.com, Bob <bob@x.com>;",
+			bcc: "cat@x.com",
+			subject: "groups",
+			body: "b",
+		});
+		assert.equal(res.to, "undisclosed-recipients:;");
+		assert.equal(res.cc, "ann@x.com, Bob <bob@x.com>");
+		assert.deepEqual(await sendDraft(res.uid), ["ann@x.com", "bob@x.com", "cat@x.com"]);
+	});
+
+	it("shows a computed recipient as the draft has it, whatever a sender wrote as the address", async () => {
+		const word = encodedWord("ann").replace(/=$/, "=");
+		await appendRaw(
+			port,
+			"Archive",
+			`From: Eve <eve@example.com>\r\nReply-To: <${word}@example.com>\r\nTo: me@example.com\r\nSubject: odd reply-to\r\n` +
+				"Message-ID: <odd-reply-to@example.com>\r\n\r\nx\r\n",
+			[],
+		);
+		const uid = (await inspect(port, "Archive")).at(-1)?.uid;
+		const res = await call(mcp, "create_draft", { reply_to_uid: uid, reply_to_folder: "Archive", body: "b" });
+		assert.ok(!res.error, res.error);
+		assert.deepEqual(addressesIn(res.to), await sendDraft(res.uid));
+	});
+
+	it("the addresses in a result equal those in the envelope and in the saved draft, for any list it takes", async () => {
+		const names = ["", "Ann ", '"Smith, John" ', '"other@x.com" ', "Zoé ", '"a \\"b\\" <c@x.com>" ', "A (b) "];
+		const locals = ["ann", "o'neil", "a+b", '"x,y"', "jörg", "UP"];
+		const domains = ["x.com", "[127.0.0.1]", "sub.x-y.com"];
+		const separators = [", ", ",", "\n", "\r\n ", "; ", ",\n"];
+		// A fixed sequence (a linear congruential generator), so a failure can be repeated.
+		let seed = 7;
+		const pick = <T>(list: readonly T[]): T => {
+			seed = (seed * 1103515245 + 12345) % 2147483648;
+			return list[Math.floor(seed / 65536) % list.length] as T;
+		};
+		for (let round = 0; round < 40; round++) {
+			const expected: string[] = [];
+			const list = (field: string, count: number): string => {
+				let text = "";
+				for (let i = 0; i < count; i++) {
+					const name = pick(names);
+					const local = pick(locals);
+					// Each address once, so no list depends on which of two is kept.
+					const unique = local.endsWith('"') ? `${local.slice(0, -1)}${field}${i}"` : `${local}${field}${i}`;
+					const address = `${unique}@${pick(domains)}`;
+					expected.push(address);
+					text += `${i ? pick(separators) : ""}${name ? `${name}<${address}>` : address}`;
+				}
+				return text;
+			};
+			const args = {
+				to: list("t", 1 + (round % 4)),
+				cc: list("c", round % 3),
+				bcc: list("b", round % 2),
+				subject: "p",
+				body: "b",
+			};
+			const sent = await call(mcp, "send_email", args);
+			assert.deepEqual(sent.accepted, expected, JSON.stringify(args));
+			const draft = await call(mcp, "create_draft", args);
+			const shown = [draft.to, draft.cc, draft.bcc].flatMap(addressesIn);
+			assert.deepEqual(shown, expected, JSON.stringify([args, draft]));
+			assert.deepEqual(await sendDraft(draft.uid), expected, JSON.stringify(args));
+		}
+	});
+});

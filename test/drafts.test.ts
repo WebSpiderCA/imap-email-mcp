@@ -908,7 +908,7 @@ describe("2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)", () => {
 		assert.deepEqual(addressesOf(d.parsed.to), ["zed@example.com"]);
 		assert.deepEqual(addressesOf(d.parsed.cc), ["yan@example.com"]);
 		assert.match(
-			(await call(mcp, "create_draft", { reply_to_uid: 6, reply_to_folder: L.odd, cc: "nobody", body: "x" })).error,
+			(await call(mcp, "create_draft", { reply_to_uid: 6, reply_to_folder: L.odd, cc: "nobody:;", body: "x" })).error,
 			/No one to reply to: cc has no address/,
 		);
 	});

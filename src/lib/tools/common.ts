@@ -290,13 +290,15 @@ export const bodyFormatProp = (extra: string = ""): z.ZodOptional<z.ZodEnum<{ te
 
 /** A message's own fields (to, subject, body, html, body_format, cc, bcc), on create_draft, update_draft and send_email. */
 export const composeProps = {
-	to: textProp("Recipient address(es), comma-separated"),
+	to: textProp(
+		"Recipient address(es), separated by commas or line breaks; one that can't be read is refused, never left out",
+	),
 	subject: textProp("Subject line"),
 	body: textProp("Plain-text body, or Markdown with body_format"),
 	html: textProp("HTML body (optional; sent alongside the plain text)"),
 	body_format: bodyFormatProp(),
-	cc: textProp("CC recipients, comma-separated"),
-	bcc: textProp("BCC recipients, comma-separated"),
+	cc: textProp("CC recipients, as in to"),
+	bcc: textProp("BCC recipients, as in to"),
 };
 
 /** The signature switch (SIGNATURE_FILE), on create_draft and send_email. */
