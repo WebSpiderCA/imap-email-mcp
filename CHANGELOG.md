@@ -61,9 +61,17 @@ cut with.
   `SMTP_TLS_REJECT_UNAUTHORIZED=false`; no change to the server's behaviour.
 - Development only: CI also tests the server against real mail servers, two Dovecots and Mailpit in containers
   (`npm run test:integration`), beside the mock ones; no change to the server's behaviour.
+- Development only: a CI job measures how much of `src/` the tests run and fails when it falls below the floor, and a
+  test that hangs fails after two minutes; no change to the server's behaviour.
 
 ### Fixed
 
+- **Server processes sharing one `IMAP_STATE_DIR` no longer lose each other's marks.** When two marked mail checked at the
+  same moment, the later one could write over the earlier one, and the next check then passed over mail or listed it
+  again. A mark now takes a lock in the folder (`state.lock`), waiting for it at most 5 seconds, and fails, saying nothing
+  was marked, when it can't have it. On Windows a mark also waits while another program has `state.json` open, where it used
+  to fail at once. Every process must be this version, and network drives aren't covered. See
+  [New mail since the last check](README.md#new-mail-since-the-last-check). In 2.3.0 too.
 - **`get_email` and `get_draft` show every recipient when a message repeats its To, Cc or Bcc header.** Such a field was
   left out of the result, so a sender could hide recipients from the reader by writing the header twice. The addresses
   of every such header are now shown, in the message's order. In 2.3.0 too.

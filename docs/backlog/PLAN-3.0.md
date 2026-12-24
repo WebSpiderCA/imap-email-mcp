@@ -82,7 +82,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 
 | Item | What | Size | Status |
 |---|---|---|---|
-| **B63** | Integration tests against real servers in containers: Dovecot (IMAP) and Mailpit (SMTP), in a Linux CI job (Windows runners have no service containers), beside the mocks. A coverage report with a floor at the measured figure rounded down (D35) | L | a: PR #77 |
+| **B63** | Integration tests against real servers in containers: Dovecot (IMAP) and Mailpit (SMTP), in a Linux CI job (Windows runners have no service containers), beside the mocks. A coverage report with a floor at the measured figure rounded down (D35) | L | a: PR #77, b: PR #78 |
 | **B64** | CodeQL. The TLS lint (D47): a test that every ImapFlow and nodemailer transport keeps certificate checking on unless `*_TLS_REJECT_UNAUTHORIZED=false` is set | S | PR #73 |
 | **B65** | TSDoc checked in CI (every exported and internal function documented). TypeDoc reference generated | S–M | To do |
 
@@ -90,7 +90,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 
 | Item | What | Size | Status |
 |---|---|---|---|
-| **B66** | A cross-process lock for `IMAP_STATE_DIR` (ST3): two processes sharing one state folder no longer lose a first mark | M | To do |
+| **B66** | A cross-process lock for `IMAP_STATE_DIR` (ST3): two processes sharing one state folder no longer lose a first mark | M | PR #79 |
 | **B67** | Every configured account's addresses count as "own" for `unanswered` and the reply-to-latest check (RS6). A missing `IMAP_STATE_DIR`'s parents checked the way an existing folder is (review note 3) | S | To do |
 
 ### F. Features and the new name

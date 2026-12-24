@@ -93,7 +93,57 @@ mock test waits for something the fault prevents, and `npm test` has no `--test-
 **For B72**, how to run them: with Docker, bash, openssl and curl, `bash test/integration/servers.sh up`, `npm run
 test:integration` (Node 22.19 or later), then `bash test/integration/servers.sh down`.
 
-**Open questions:** none. **B63b** (point 5, coverage) is still to do.
+**Open questions:** none.
+
+### B63b (point 5: coverage; and a time limit for the tests)
+
+**Nothing under `src/` changed.** A new CI job, `coverage` in `ci.yml` (Linux, Node 24), runs `npm test`'s tests once more
+with Node's own coverage and puts the table in the job's summary. `npm test` has no floor: the figures differ by platform.
+
+| | Measured in that job | Floor | On Windows, Node 22 |
+|---|---|---|---|
+| Lines | 99.32% | 99 | 99.33% |
+| Branches | 92.91% | 92 | 93.25% |
+| Functions | 99.10% | 99 | 99.10% |
+
+- **The figures move a little between runs of the same code:** V8 reports a few branches differently from run to run, in
+  `attachments.ts`, `config.ts` and `move.ts`. Three runs of the CI job gave
+  lines 99.32, 99.34, 99.34; branches 92.91, 92.93, 93.01; functions 99.10 each time, as in six runs on Windows. So 93 for
+  branches would fail some runs, and 92 doesn't. Functions have no room: 659 of 665 run, so one
+  new untested function fails the job. Branches have room for about 33 of 3,671, lines for about 45 of 14,184.
+- **What a line counts.** Node counts every line of a file that isn't inside code that never ran, comments and types
+  included. These files have long comments, so the line figure flatters; the branch figure says more.
+- **Lowest:** by branches, `checkState.ts` (78.83%), `send.ts` (85.88%), `attachments.ts` (89.32%), `signatureFile.ts`
+  (89.47%), `messageParts.ts` (89.62%); by lines, `index.ts` (96.00%) and `checkState.ts` (96.22%).
+- **Not run there:** mostly what follows a failure the tests don't cause. `checkState.ts`: a state file that can't be written
+  or renamed. `send.ts`: the folder's UIDVALIDITY changed, or the message gone, before `\Answered` is set. `index.ts`: an
+  attachment folder that can't be made, and the last catch. No test was written to raise a number.
+- **Not in the table:** `src/types/index.ts`, which is only types. Node lists only files a test loaded; a new module that
+  `index.ts` imports, directly or not, is loaded by the startup tests, so it is counted.
+- **The tests that start the server as a child process count.** Node gives the child its coverage folder by itself, they
+  run the same `src/`, and without them `index.ts` isn't in the table at all. A child that is killed writes nothing; the tests
+  only kill one that is still running after 60 seconds.
+- **Not counted:** the real-server tests (another job), and `dist/`.
+- **The job also needs a test that passed:** with a pattern that finds no file, Node reports 100% and exits 0.
+
+**Time limit.** `npm test`, the `dist` job's tests and this job have `--test-timeout=120000`; `test:integration` had its 60
+seconds already (B63a; its slowest file takes 6). Node applies it to each test and to each file as a whole. The slowest file
+in five CI runs was `credentials.test.js` on Windows, about 26 seconds.
+
+**The hang B63a saw** wasn't a wait. "A server that refuses to flag messages \Deleted" in `organise.test.js` closed its mock
+server in its last lines, which a failed check skips; the listening server then kept the file's process alive for good.
+Four more tests had the same shape (one more in `organise`, and one each in `drafts`, `read` and `tools`). All five now close in
+`t.after`, which runs either way.
+
+**Proof.**
+- [A CI run](https://github.com/WebSpiderCA/imap-email-mcp/actions/runs/51483433588) with the branch floor at 93, above the
+  figure: 866 tests passed, none failed, and the job failed on the floor.
+- The job's own script, locally, with failing tests and the floors met: it fails, and the table is still written.
+- With the folder-wide EXPUNGE in `removeOne`, locally: before, `organise.test.js` ran until its time limit; now all of
+  `npm test` ends in 18 seconds with 31 failures and no timeout.
+- A failure put into each of the other four tests: before, each file ran until its limit; now each ends in 2 to 8 seconds.
+
+**Open questions:** none.
 
 ## Review
 
@@ -124,3 +174,20 @@ minutes and $0.02. **Confirmed.**
 
 - `test/integration/servers.sh:23` and `servers.js:21`: on Windows, Node ignores TMPDIR and takes TEMP before TMP, so the
   two defaults differ when TMPDIR is set there or TEMP and TMP differ. `servers.js` could use the script's own chain.
+
+### B63b review (PR #78), step 1
+
+omp on cd60149: no defect; three nits. It ran in 4 and a half minutes for $0.03. The rows marked "own" are the review
+stage's own reading. The job's script was run locally with a failing test, a file that never ends, no matching file and
+figures under the floor: it failed each time. With the real files it passed (99.33, 93.14, 99.10).
+
+| Finding | Outcome |
+|---|---|
+| own, low: one more test with the hang's shape: "received/ replaced by a junction" in `attachments.test.js` had two checks between starting its mock server and its `try` | Fixed: the server closes in `t.after`, set right after it starts. With the second check made to fail, the file ran until its time limit before (30 seconds in the trial) and now ends in 1 |
+| own, nit: two tests in `tools.test.js` closed a client in their last lines. It holds nothing open, so a failure didn't hang | Fixed: `t.after` |
+| own, nit: this spec said one or two untested functions fail the job | Fixed: it is one, and the cause of the moving figures is named |
+| Nit: the coverage job repeats `npm test`'s command, and a change to one can miss the other | A comment in `ci.yml` says to change both. Node reads no option after the file pattern, so `npm test -- <flags>` can't be used |
+| Nit: `t.after` is set after both the server and the client are made, and closes both | By design: the client is made in this process and connects to nothing, and the tests' `try`/`finally` blocks have the same order. The time limit covers the rest |
+| Nit: when `npm ci` fails, the summary step fails too, on the missing log | Fixed: it ends quietly without a log |
+
+Fix check 1 of 173b2af: no defect, nothing new, no nit left over. omp took 2 minutes and $0.01. **Confirmed.**
