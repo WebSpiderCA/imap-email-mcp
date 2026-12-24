@@ -78,11 +78,11 @@ export async function startEchoImap(
 		const sent: string[] = [];
 		let tag: string;
 		let steps = 0;
-		const refuse = () => {
+		const refuse = (): void => {
 			state.logins++;
 			socket.write(`${tag} NO ${echoOf(login, sent)}\r\n`);
 		};
-		const ask = () => (steps-- > 0 ? socket.write("+ \r\n") : refuse());
+		const ask = (): unknown => (steps-- > 0 ? socket.write("+ \r\n") : refuse());
 		socket.write(`* OK [CAPABILITY IMAP4rev1 ${auth}] ready\r\n`);
 		onLine((line) => {
 			if (steps >= 0 && sent.length) return void (sent.push(line), ask());
