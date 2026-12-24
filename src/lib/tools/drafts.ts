@@ -9,7 +9,7 @@ import type { AddressObject, EmailAddress, ParsedMail } from "mailparser";
 import type { MailComposerAttachment, MailComposerOptions } from "nodemailer/lib/mail-composer";
 import { z } from "zod";
 
-import type { AccountConfig, ArgsOf, OriginalState, ToolConfig, ToolSpec } from "../../types/index.ts";
+import type { AccountConfig, ArgsOf, Fits, OriginalState, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { attachedList, keptAttachments, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
@@ -44,6 +44,7 @@ import {
 	forwardProps,
 	limitProp,
 	LISTED,
+	listedMessage,
 	partialHint,
 	previewsProp,
 	quotedKey,
@@ -105,7 +106,7 @@ type UpdatedDraftMail = {
 type KeptDraftAttachment = { filename: string | undefined; size: number };
 
 /** list_drafts' result: the Drafts folder and its listing (search.ts's listMessages). */
-type ListedDrafts = { folder: string } & Awaited<ReturnType<typeof listMessages>>;
+type ListedDrafts = Fits<{ folder: string } & Awaited<ReturnType<typeof listMessages>>, typeof LIST_DRAFTS_OUTPUT>;
 
 /** get_draft's result: the draft as readMessage gives it, without mailparser's own object (publicMessage). */
 type DraftMessage = ReturnType<typeof publicMessage>;
@@ -204,6 +205,13 @@ const uidValidityOf = (mailbox: MailboxObject | false): bigint | undefined =>
 /** list_drafts' arguments. */
 const LIST_DRAFTS_INPUT = z.object({ limit: limitProp, ...previewsProp });
 
+/** list_drafts' result. Both counts and `messages` are optional only to fit listMessages' type: it is never compact here. */
+const LIST_DRAFTS_OUTPUT = z.object({
+	folder: z.string(),
+	total_matches: z.int().optional(),
+	messages: z.array(listedMessage).optional(),
+});
+
 /** get_draft's arguments (windowInput adds max_chars' description). */
 const GET_DRAFT_INPUT = z.object({ uid: uidProp("Draft UID (from list_drafts)"), ...windowProps });
 
@@ -243,6 +251,7 @@ export function draftTools(config: DraftToolsConfig): ToolSpec[] {
 			name: "list_drafts",
 			description: "List drafts, most recently saved first." + LISTED + UNTRUSTED,
 			input: LIST_DRAFTS_INPUT,
+			output: LIST_DRAFTS_OUTPUT,
 			annotations: { readOnlyHint: true },
 		},
 		{

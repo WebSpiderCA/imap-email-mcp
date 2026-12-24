@@ -45,7 +45,7 @@ import { ATTACHMENTS_DISABLED } from "./attachments.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { VERSION } from "./constants.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.ts";
-import { toInputSchema } from "./tools/common.ts";
+import { onlyTrue, toToolSchema } from "./tools/common.ts";
 import { draftHandlers, draftTools } from "./tools/drafts.ts";
 import { organiseHandlers, organiseTools } from "./tools/organise.ts";
 import { accountReads, readHandlers, readTools } from "./tools/read.ts";
@@ -160,10 +160,42 @@ function listedTools(config: Config): ToolSpec[] {
  *
  * @param spec The tool, as its group defines it.
  * @param input Its arguments, `account` included where it takes one.
- * @return The definition: `input` as its JSON Schema, the rest as it is.
+ * @param several Whether the server has several accounts.
+ * @return The definition: `input` and the result (resultSchema) as JSON Schemas, the rest as it is.
  */
-function toolDefinition({ input: _own, ...spec }: ToolSpec, input: z.ZodObject): ToolDefinition {
-	return { ...spec, inputSchema: toInputSchema(input) };
+function toolDefinition(spec: ToolSpec, input: z.ZodObject, several: boolean): ToolDefinition {
+	const { input: _own, output, ...rest } = spec;
+	return {
+		...rest,
+		inputSchema: toToolSchema(input),
+		...(output ? { outputSchema: toToolSchema(resultSchema(rest.name, output, several)) } : {}),
+	};
+}
+
+/**
+ * A tool's result in every form a call may return it, for its `outputSchema`. With several accounts it has `account`
+ * (withAccount). A MULTI_ACCOUNT_TOOLS' result across accounts (readAccounts) has `accounts` instead, each entry that
+ * account's result, its `error` or `not_read`: so none of its fields is required. That holds with one account too,
+ * where "all" is accepted; its `accounts` is then left out here, as `account` is from the arguments.
+ *
+ * @param name The tool's name.
+ * @param output Its result for one account, as its group defines it.
+ * @param several Whether the server has several accounts.
+ * @return The result's fields.
+ */
+function resultSchema(name: ToolName, output: z.ZodObject, several: boolean): z.ZodObject {
+	const account = z.string();
+	if (!isMultiAccountTool(name)) return several ? z.object({ account, ...output.shape }) : output;
+	const listing = output.partial();
+	if (!several) return listing;
+	const entry = { ...listing.shape, error: z.string().optional(), not_read: z.string().optional() };
+	return z.object({
+		account: account.optional(),
+		...listing.shape,
+		accounts: z.array(z.object({ account, ...entry })).optional(),
+		accounts_failed: z.array(z.string()).optional(),
+		result_limit_reached: onlyTrue,
+	});
 }
 
 /**
@@ -173,12 +205,12 @@ function toolDefinition({ input: _own, ...spec }: ToolSpec, input: z.ZodObject):
  * accepted, but only the account's own name, or "all" or a list of it for the MULTI_ACCOUNT_TOOLS).
  *
  * @param config The server's config (loadConfig's).
- * @return listedTools' tools, in that order, each with its JSON Schema.
+ * @return listedTools' tools, in that order, each with its JSON Schemas.
  */
 export function toolDefinitions(config: Config): ToolDefinition[] {
 	const listed = listedTools(config);
 	const accounts = accountsOf(config);
-	if (accounts.length < 2) return listed.map((t) => toolDefinition(t, t.input));
+	if (accounts.length < 2) return listed.map((t) => toolDefinition(t, t.input, false));
 	const one = accountProp(accounts, false);
 	// The cap a call applies; a bad test value (refused by every call across accounts) is neither shown nor thrown here.
 	let cap = ACCOUNT_RESULT_LIMIT;
@@ -189,7 +221,11 @@ export function toolDefinitions(config: Config): ToolDefinition[] {
 	}
 	const several = accountProp(accounts, true, cap);
 	return listed.map((t) =>
-		toolDefinition(t, z.object({ account: MULTI_ACCOUNT_TOOLS.includes(t.name) ? several : one, ...t.input.shape })),
+		toolDefinition(
+			t,
+			z.object({ account: MULTI_ACCOUNT_TOOLS.includes(t.name) ? several : one, ...t.input.shape }),
+			true,
+		),
 	);
 }
 
@@ -513,17 +549,22 @@ function withAccount(tool: string, name: string, data: unknown): AccountResult {
  * A successful call's result.
  *
  * @param data What the tool gave: text as it is, anything else as JSON indented by two spaces.
- * @return The MCP result, one text item.
+ * @param structured Whether the tool has an `outputSchema`: `data` is then an object.
+ * @return The MCP result: one text item, and with `structured` the same data as `structuredContent`.
  */
-function ok(data: unknown): CallToolResult {
-	return { content: [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data, null, 2) }] };
+function ok(data: unknown, structured: boolean): CallToolResult {
+	const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+	const content: CallToolResult["content"] = [{ type: "text", text }];
+	// Read back from the text, so the two can't differ: a field that is undefined is in neither.
+	return structured ? { content, structuredContent: JSON.parse(text) as Record<string, unknown> } : { content };
 }
 
 /**
  * A failed or refused call's result: an error the model reads, not a protocol error.
  *
  * @param message What went wrong.
- * @return The MCP result: `isError`, and one text item, the message after "Error: ".
+ * @return The MCP result: `isError`, and one text item, the message after "Error: ". Never `structuredContent`: an error
+ *   fits no `outputSchema`.
  */
 function fail(message: unknown): CallToolResult {
 	return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
@@ -563,9 +604,9 @@ export function createServer(config: Config): Server {
 
 	server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
 		const { name, arguments: args = {} } = request.params;
-		const listed = listedTools(config).some((t) => t.name === name);
+		const tool = listedTools(config).find((t) => t.name === name);
 		const handler: ToolHandler | null = hasOwnKey(handlers, name) ? handlers[name] : null;
-		if (!handler || !listed) {
+		if (!handler || !tool) {
 			// A tool IMAP_TOOLS doesn't name is unknown here (B16): hidden tools are refused, not only left out of the list.
 			// One it names whose setting is off (the send group without ALLOW_SEND) still says which setting.
 			const selection = toolSelection(config);
@@ -574,6 +615,7 @@ export function createServer(config: Config): Server {
 			if (name === "list_attachments" || name === "download_attachment") return fail(ATTACHMENTS_DISABLED);
 			return fail(`Unknown tool: ${name}`);
 		}
+		const structured = tool.output !== undefined;
 		const input: ToolArgs = args && typeof args === "object" ? args : {};
 		if (isMultiAccountTool(name)) {
 			const across = chooseAccounts(accounts, input);
@@ -583,6 +625,7 @@ export function createServer(config: Config): Server {
 					const cap = accountResultCap(config);
 					return ok(
 						await readAccounts(name, across.accounts, across.args, { all: accounts, several, cap, server: config }),
+						structured,
 					);
 				} catch (err) {
 					return fail((err as ErrorFields)?.message || String(err));
@@ -598,7 +641,7 @@ export function createServer(config: Config): Server {
 		if (refused) return fail(refused);
 		try {
 			const result = await handler(chosen.account, chosen.args);
-			return ok(several ? withAccount(name, accountName(chosen.account), result) : result);
+			return ok(several ? withAccount(name, accountName(chosen.account), result) : result, structured);
 		} catch (err) {
 			return fail((err as ErrorFields)?.message || String(err));
 		}

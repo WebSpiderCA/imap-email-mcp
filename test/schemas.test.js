@@ -1,5 +1,5 @@
-// The tools' input schemas (B59): the JSON Schema a client sees, made from the zod definitions, and that its bounds are
-// the ones the validators keep.
+// The tools' schemas (B59): the JSON Schema a client sees, made from the zod definitions; that the arguments' bounds are
+// the ones the validators keep; and the structured results.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
@@ -322,6 +322,234 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		for (const [tool, key, { maxLength }] of texts) {
 			await takes(tool, key, "a".repeat(maxLength), `${maxLength} characters`);
 			await refuses(tool, key, "a".repeat(maxLength + 1), `${maxLength + 1} characters`);
+		}
+	});
+});
+
+const NUMBER = { type: "integer" };
+const TRUE = { type: "boolean", const: true };
+const TEXTS = { type: "array", items: TEXT };
+const list = (properties, ...required) => ({ type: "array", items: { type: "object", properties, required } });
+const LISTED = {
+	uid: NUMBER,
+	date: TEXT,
+	from: TEXT,
+	to: TEXT,
+	subject: TEXT,
+	flags: TEXTS,
+	seen: FLAG,
+	flagged: FLAG,
+	has_attachments: FLAG,
+	preview: TEXT,
+};
+/** A message of a read of several folders. */
+const FOUND = { ...LISTED, folder: TEXT, duplicate_message_id: TRUE };
+const ALWAYS = ["uid", "flags", "seen", "flagged"];
+const FAILED = list({ folder: TEXT, error: {} }, "folder", "error");
+const HIDDEN = { ignored_hidden: NUMBER, automated_hidden: NUMBER };
+const COMPACT = {
+	format: { type: "string", const: "compact" },
+	columns: TEXTS,
+	lines: TEXTS,
+};
+const NEW_ONLY = {
+	new_only: TRUE,
+	first_check: TRUE,
+	uidvalidity_changed: TRUE,
+	stored_uid: NUMBER,
+	more_new: TRUE,
+	marked_checked_uid: NUMBER,
+	state_warning: TEXT,
+};
+
+/** Every result a schema describes: its fields for one account, and those that are in every result. */
+const RESULTS = {
+	list_emails: [
+		{
+			folder: TEXT,
+			total_matches: NUMBER,
+			messages: list(LISTED, ...ALWAYS),
+			...HIDDEN,
+			...COMPACT,
+			...NEW_ONLY,
+		},
+	],
+	search_emails: [
+		{
+			folder: TEXT,
+			folders_searched: TEXTS,
+			folder_limit_reached: TRUE,
+			folders_failed: FAILED,
+			folders_not_scanned: TEXTS,
+			folders_by_uid: TEXTS,
+			total_matches: NUMBER,
+			scanned: NUMBER,
+			scan_limit_reached: TRUE,
+			structure_unavailable: NUMBER,
+			duplicates_skipped: NUMBER,
+			messages: list(FOUND, ...ALWAYS),
+			...HIDDEN,
+			...COMPACT,
+		},
+	],
+	get_thread: [
+		{
+			folder: TEXT,
+			uid: NUMBER,
+			method: { type: "string", enum: ["headers", "gmail_thread_id"] },
+			folders_searched: TEXTS,
+			folders_failed: FAILED,
+			total: NUMBER,
+			truncated: TRUE,
+			links_not_followed: TRUE,
+			text_budget_reached: TRUE,
+			messages: list(
+				{
+					...FOUND,
+					message_id: TEXT,
+					in_reply_to: TEXT,
+					text: TEXT,
+					text_truncated: TRUE,
+					text_omitted: TEXT,
+					trimmed: {
+						type: "object",
+						properties: { quoted: NUMBER, header_block: NUMBER, signature: NUMBER, footer: NUMBER },
+					},
+					text_untrimmed_chars: NUMBER,
+					kept_inline_quotes: TRUE,
+					trim_skipped: TEXT,
+				},
+				...ALWAYS,
+			),
+		},
+		"folder",
+		"uid",
+		"method",
+		"folders_searched",
+		"total",
+		"messages",
+	],
+	list_drafts: [{ folder: TEXT, total_matches: NUMBER, messages: list(LISTED, ...ALWAYS) }, "folder"],
+};
+
+/** A schema of RESULTS as JSON Schema writes it: no `required` when nothing is. */
+const object = (properties, required) => ({
+	type: "object",
+	properties,
+	...(required.length ? { required } : {}),
+});
+
+describe("the structured results (B59)", () => {
+	let imap;
+	let base;
+	let dir;
+	before(async () => {
+		({ base, dir } = attachmentRoot());
+		imap = await startImap("plain");
+	});
+	after(async () => {
+		await new Promise((resolve) => imap.close(resolve));
+		rmSync(base, { recursive: true, force: true });
+	});
+
+	/** The outputSchemas in the tool list, by tool. */
+	const outputs = (env) =>
+		Object.fromEntries(
+			toolDefinitions(loadConfig(env))
+				.filter((t) => t.outputSchema)
+				.map((t) => [t.name, t.outputSchema]),
+		);
+	const without = (properties, keys) =>
+		Object.fromEntries(Object.entries(properties).filter(([key]) => !Object.hasOwn(keys, key)));
+
+	it("have the schemas written out here, on these four tools only", () => {
+		const one = Object.fromEntries(
+			Object.entries(RESULTS).map(([name, [properties, ...required]]) => [name, object(properties, required)]),
+		);
+		assert.deepEqual(outputs(everything(dir)), one);
+		// new_only exists only with IMAP_STATE_DIR.
+		const { list_emails: listing, ...others } = one;
+		assert.deepEqual(outputs(envFor(1)), {
+			...others,
+			list_emails: object(without(listing.properties, NEW_ONLY), []),
+		});
+	});
+
+	it("with several accounts, have account, and accounts where a call can read several", () => {
+		const across = (properties) =>
+			object(
+				{
+					account: TEXT,
+					...properties,
+					accounts: list({ account: TEXT, ...properties, error: TEXT, not_read: TEXT }, "account"),
+					accounts_failed: TEXTS,
+					result_limit_reached: TRUE,
+				},
+				[],
+			);
+		const own = ([properties, ...required]) => object({ account: TEXT, ...properties }, ["account", ...required]);
+		assert.deepEqual(outputs(numbered(["work", "home"], dir)), {
+			list_emails: across(RESULTS.list_emails[0]),
+			search_emails: across(RESULTS.search_emails[0]),
+			get_thread: own(RESULTS.get_thread),
+			list_drafts: own(RESULTS.list_drafts),
+		});
+	});
+
+	it("are the text's data, beside the text; an error and every other tool have none", async () => {
+		const port = String(imap.address().port);
+		const login = { USER: "testuser", PASSWORD: "testpass", TLS: "false", REQUIRE_TLS: "false" };
+		const account = (n, settings) =>
+			Object.fromEntries(Object.entries({ ...login, ...settings }).map(([key, v]) => [`IMAP_${n}_${key}`, v]));
+		const several = {
+			...account(1, { NAME: "work", HOST: "127.0.0.1", PORT: port }),
+			// Nothing listens on port 1.
+			...account(2, { NAME: "down", HOST: "127.0.0.1", PORT: "1" }),
+		};
+		const listings = ["list_emails", "search_emails"];
+		const shared = [
+			...listings.flatMap((name) => [
+				[name, { limit: 2 }],
+				[name, { limit: 2, format: "compact" }],
+			]),
+			["search_emails", { all_folders: true, limit: 2 }],
+			["list_drafts", {}],
+			["get_thread", { uid: 1, include_text: true }],
+		];
+		const across = listings.map((name) => [name, { account: "all", limit: 2 }]);
+		for (const [env, calls] of [
+			[envFor(port), [...shared, ...across]],
+			[several, [...shared.map(([name, args]) => [name, { ...args, account: "work" }]), ...across]],
+		]) {
+			// Not through call(), which checks this too: this test must fail on its own.
+			const client = await connectMcp(env);
+			const run = (name, args) => client.callTool({ name, arguments: args });
+			for (const [name, args] of calls) {
+				const { content, structuredContent, isError } = await run(name, args);
+				const what = `${name} ${JSON.stringify(args)}`;
+				assert.equal(isError, undefined, what);
+				assert.equal(content.length, 1, what);
+				assert.ok(structuredContent, what);
+				assert.equal(content[0].text, JSON.stringify(structuredContent, null, 2), what);
+			}
+			const only = env === several ? { account: "work" } : {};
+			for (const [name, args] of [
+				["list_emails", { limit: 0 }],
+				["search_emails", { folder: "Nope" }],
+				["get_thread", { uid: 999 }],
+				["list_drafts", { limit: 0 }],
+			]) {
+				const { isError, structuredContent } = await run(name, { ...args, ...only });
+				assert.deepEqual([isError, structuredContent], [true, undefined], name);
+			}
+			for (const [name, args] of [
+				["list_folders", {}],
+				["get_email", { uid: 1 }],
+			]) {
+				const { isError, structuredContent } = await run(name, { ...args, ...only });
+				assert.deepEqual([isError, structuredContent], [undefined, undefined], name);
+			}
+			await client.close();
 		}
 	});
 });
