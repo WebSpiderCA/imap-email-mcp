@@ -43,7 +43,7 @@ import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
 import { splitHeaders } from "../send.ts";
 import { sentDrafts } from "../sentDrafts.ts";
-import { oneLine, optionalBool, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
+import { oneLine, optionalBool, optionalString, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
 	attachmentsInput,
 	attachmentsProp,
@@ -190,6 +190,9 @@ const OLD_DRAFT_MESSAGES: Record<OldDraftState, string> = {
 const NO_FROM =
 	"the draft has no sender: EMAIL_FROM (or the login, when it isn't set) holds no address. Most mail programs fill in their " +
 	"own; send_draft refuses it";
+
+/** update_draft's arguments that change what the draft holds: a call without any only saves it again. */
+const DRAFT_CONTENT = ["to", "cc", "bcc", "subject", "body", "html", "attachments"] as const;
 
 /** update_draft's html when a draft that had HTML has none now (D61). */
 const HTML_REMOVED =
@@ -518,9 +521,7 @@ export const draftHandlers = {
 		const files = outboxAttachments(config, args);
 		// Only a new body or html gets the signature; a kept body is kept as stored.
 		const signature = signatureOption(args) && (newBody || newHtml) ? composeSignature(config) : null;
-		const isChange = Object.entries(given).some(
-			([name, value]) => name !== "uid" && (value ?? undefined) !== undefined,
-		);
+		const isChange = DRAFT_CONTENT.some((name) => optionalString(args, name) !== undefined);
 		// A draft that is being sent isn't replaced, nor sent while it is replaced: a copy that looks unsent would be left.
 		const claim = sentDrafts.claimUid(config, uid, "update");
 		const work = withImap(config, async (client: ImapFlow): Promise<UpdatedDraft> => {

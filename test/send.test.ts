@@ -267,7 +267,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			assert.equal((await call(mcp, "send_draft", { uid })).sent, true);
 			const sent = /Draft UID \d+ was already sent by this server at [^ ]+Z\. /;
 			const before = (await inspect(port, drafts)).length;
-			for (const nothing of [{}, { subject: null, signature: undefined }]) {
+			for (const nothing of [{}, { subject: null }, { signature: true, body_format: "text" }]) {
 				assert.match((await call(mcp, "update_draft", { uid, ...nothing })).error, sent);
 			}
 			assert.equal((await inspect(port, drafts)).length, before, "no new draft");
