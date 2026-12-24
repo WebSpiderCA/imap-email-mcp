@@ -116,6 +116,18 @@ export type ListedTool = Omit<ToolDefinition, "inputSchema"> & {
 	inputSchema: { type: "object"; properties: Record<ArgName, JsonSchema>; required: ArgName[] };
 };
 
+/**
+ * Finds a tool in a client's tool list.
+ *
+ * @param client The client.
+ * @param name The tool's name, one the list has.
+ * @return A promise of the tool, typed as the tests read it.
+ */
+export async function listedTool(client: Client, name: ToolName): Promise<ListedTool> {
+	const { tools } = await client.listTools();
+	return tools.find((tool) => tool.name === name) as ListedTool;
+}
+
 /** A tool's outputSchema, as the tool list gives it. */
 type OutputSchema = NonNullable<Tool["outputSchema"]>;
 

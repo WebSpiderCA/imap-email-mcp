@@ -10,7 +10,7 @@ import { organiseTools } from "../src/lib/tools/organise.ts";
 import { parseUidTarget } from "../src/lib/validation.ts";
 import type { ToolArgs } from "../src/types/index.ts";
 import type { CommandHandler, MockImapServer, MockMessage, MockPlugin } from "./support/hoodiecrow.ts";
-import { assertQuotesValue, call, connectMcp, envFor, type ListedTool, type Reply } from "./support/mcp.ts";
+import { assertQuotesValue, call, connectMcp, envFor, listedTool, type ListedTool, type Reply } from "./support/mcp.ts";
 import {
 	hoodiecrow,
 	inbox,
@@ -30,12 +30,6 @@ const byUid = (messages: readonly InspectedMessage[], uid: number): InspectedMes
 
 /** What a bulk result says of one UID, in its source_message or its failed. */
 const textFor = (texts: unknown, uid: number): string => (texts as Record<number, string>)[uid] as string;
-
-/** A tool of the client's list. */
-async function listedTool(client: Client, name: string): Promise<ListedTool> {
-	const tools = (await client.listTools()).tools as ListedTool[];
-	return tools.find((t) => t.name === name) as ListedTool;
-}
 
 /** Each of the recorded mutating commands `sent` names exactly one UID, and that UID is in `allowed`. */
 function assertOneUidPerCommand(sent: string[], allowed: number[]): void {
