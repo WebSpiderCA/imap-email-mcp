@@ -14,7 +14,7 @@ cut with.
 
 ## [2.3.1] - 2026-12-24
 
-A security release. Tag [`v2.3.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v2.3.1).
+PR [#106](https://github.com/WebSpiderCA/imap-email-mcp/pull/106); tag [`v2.3.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v2.3.1).
 
 **Compatibility:** nothing to change in an existing setup, and Node.js 22 as before; update the clone and run
 `npm install`. No tool, argument, setting or entry point was renamed, removed or changed meaning. Results have two new
