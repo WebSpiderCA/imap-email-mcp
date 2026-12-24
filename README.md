@@ -822,6 +822,8 @@ Once configured, use natural language:
 
 ## Security Best Practices
 
+What the server protects, from whom, and what it can't: the [threat model](docs/architecture.md#threat-model). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 1. **Use App Passwords** - Never use your main account password
 2. **Environment Variables** - Store credentials in env vars, not in code. They sit in plain text in your MCP client's config file, so protect that file, or keep the password in your OS credential store with `IMAP_PASSWORD_CREDENTIAL` (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)).
 3. **Review Before Sending** - Draft, review, then `send_draft`: the assistant writes a draft (`create_draft`), you read it in your mail client, and `send_draft` sends that message unchanged. With `ALLOW_SEND` off, send the reviewed draft from your mail client instead.
@@ -834,6 +836,8 @@ Once configured, use natural language:
 - [FAQ](docs/guide/faq.md): what the assistant can and can't do, finding email, accounts, privacy.
 
 ## Development
+
+To change the code, start with [CONTRIBUTING.md](CONTRIBUTING.md); [docs/architecture.md](docs/architecture.md) shows how it is built.
 
 ```bash
 npm install
