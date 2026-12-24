@@ -17,8 +17,8 @@ import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from "../src/l
 import { VERSION } from "../src/lib/constants.ts";
 import { sentCopySkipped, SERVER_ID_NAME_CHARS } from "../src/lib/send.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { call, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS, showArg } from "./support/mcp.js";
-import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.js";
+import { call, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS, showArg } from "./support/mcp.ts";
+import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.ts";
 
 /** The variables src/lib/config.ts reads from the environment, from its source. */
 const settingsRead = () =>
@@ -63,10 +63,10 @@ describe("test helpers", () => {
 });
 
 describe("the no-delay preload (B18, D40)", () => {
-	// npm test loads test/support/nodelay.js with --import; a run without it (node --test on a file) skips this check.
+	// npm test loads test/support/nodelay.ts with --import; a run without it (node --test on a file) skips this check.
 	// Under npm test (npm sets npm_lifecycle_event) it never skips: a preload that stopped reaching the test file's
 	// process fails the first test below (B18 N2).
-	const loaded = process.execArgv.some((arg) => /(^|[\\/])nodelay\.js$/.test(arg));
+	const loaded = process.execArgv.some((arg) => /(^|[\\/])nodelay\.ts$/.test(arg));
 	const underNpmTest = process.env.npm_lifecycle_event === "test";
 	// Node keeps a socket's setNoDelay setting under an internal symbol (Node 22, 24 and 26 in CI); undefined if a
 	// release drops it, which fails the second test rather than passing it.
@@ -81,7 +81,7 @@ describe("the no-delay preload (B18, D40)", () => {
 		() => {
 			assert.ok(
 				loaded,
-				`process.execArgv is ${JSON.stringify(process.execArgv)}: npm test's --import ./test/support/nodelay.js did not reach it`,
+				`process.execArgv is ${JSON.stringify(process.execArgv)}: npm test's --import ./test/support/nodelay.ts did not reach it`,
 			);
 		},
 	);

@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { call, INDEX_PATH, indexEnv } from "../support/mcp.js";
+import { call, INDEX_PATH, indexEnv } from "../support/mcp.ts";
 import { accountEnv, CERTIFICATE, clearReceived, connect, contents, localConfig, received, reset } from "./servers.js";
 
 const MESSAGE = { to: "sam@example.net", subject: "Hello", body: "Hi" };

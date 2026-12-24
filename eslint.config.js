@@ -35,7 +35,7 @@ export default [
 	{
 		files: TS,
 		languageOptions: {
-			// Type information from tsconfig.json, for the rules that need it.
+			// Type information from tsconfig.json (test/tsconfig.json for the tests), for the rules that need it.
 			parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
 		},
 		rules: {
@@ -54,7 +54,7 @@ export default [
 	{
 		// These match control characters on purpose: the preview turns them into spaces, and the tests check that a
 		// saved file name and an error message hold none.
-		files: ["src/lib/messageParts.ts", "test/attachments.test.js", "test/send.test.js"],
+		files: ["src/lib/messageParts.ts", "test/attachments.test.{js,ts}", "test/send.test.ts"],
 		rules: { "no-control-regex": "off" },
 	},
 	// Last, so it turns off every rule that Prettier's formatting would contradict.

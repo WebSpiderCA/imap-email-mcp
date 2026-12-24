@@ -14,8 +14,8 @@ import { join } from "node:path";
 import { buildRaw } from "../src/lib/compose.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
-import { call, connectMcp, envFor, sendEnv } from "./support/mcp.js";
-import { appendRaw, inspect, LAYOUTS, refuse, startImap, startSmtp } from "./support/mocks.js";
+import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
+import { appendRaw, inspect, LAYOUTS, refuse, startImap, startSmtp } from "./support/mocks.ts";
 
 /**
  * A bare SMTP server for the failures smtp-server can't stage: 'drop-after-data' reads the whole message (through the

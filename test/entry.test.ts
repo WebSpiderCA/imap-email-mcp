@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { loadConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { INDEX_PATH, indexEnv } from "./support/mcp.js";
+import { INDEX_PATH, indexEnv } from "./support/mcp.ts";
 
 describe("the entry point over stdio (B28)", () => {
 	it("starts, says it is running, and lists the tools the sources define for the same settings", async () => {

@@ -23,8 +23,8 @@ import { loadConfig, prepareAttachments, validateConfig } from "../src/lib/confi
 import { resolvePasswords } from "../src/lib/credentials.ts";
 import { readSignature } from "../src/lib/signatureFile.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS } from "./support/mcp.js";
-import { accountImap, inspect, startImap, startSmtp } from "./support/mocks.js";
+import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS } from "./support/mcp.ts";
+import { accountImap, inspect, startImap, startSmtp } from "./support/mocks.ts";
 
 /** A temp folder for one test; removed by `done`. */
 function tempDir() {

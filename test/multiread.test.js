@@ -9,8 +9,8 @@ import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { ACCOUNT_RESULT_LIMIT } from "../src/lib/server.ts";
 import { accountReads } from "../src/lib/tools/read.ts";
 import { MAX_LIMIT } from "../src/lib/validation.ts";
-import { call, connectConfig, connectMcp, envFor } from "./support/mcp.js";
-import { accountImap, appendRaw, stall, startImap, startSmtp } from "./support/mocks.js";
+import { call, connectConfig, connectMcp, envFor } from "./support/mcp.ts";
+import { accountImap, appendRaw, stall, startImap, startSmtp } from "./support/mocks.ts";
 
 /** The numbered variables for `list` ({ name, imap, user, password, extra }), account n being list[n - 1]. */
 function numberedEnv(list) {
