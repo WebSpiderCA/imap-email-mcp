@@ -308,7 +308,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		account.otherAttachmentDirs = accounts
 			.filter((a): a is AccountConfig & { attachmentDir: string } => a !== account && !!a.attachmentDir)
 			.map((a) => a.attachmentDir);
-		// Mail from the owner's other accounts isn't a stranger's (B67): a list of addresses, nothing else of those accounts.
+		// Mail from the owner's other accounts isn't a stranger's (B67): a list of addresses, nothing else of those
+		// accounts, and never sent to this account's server (D55).
 		account.otherOwnAddresses = [
 			...new Set([...addresses].flatMap(([other, list]) => (other === account ? [] : list))),
 		];
@@ -364,7 +365,7 @@ export const accountName = (account: Pick<AccountConfig, "name">): string => acc
  * @param config The config (loadConfig's).
  * @return The single account's config, as it is (the same object); with several accounts a new ToolView: the
  *   server-wide settings, IMAP_STATE_DIR as whether it is set, ALLOW_SEND, ALLOW_PERMANENT_DELETE, IGNORE_SENDERS
- *   (non-empty) and ATTACHMENT_DIR as whether any account has them, the MAX_RECEIVED_BYTES of the accounts with
+ *   (non-empty) and ATTACHMENT_DIR as whether any account has them, whether there is more than one account, the MAX_RECEIVED_BYTES of the accounts with
  *   ATTACHMENT_DIR (the smallest when they differ; Infinity when none has it) and, only when they differ,
  *   `receivedLimit` naming each one's. Throws TypeError when `config` is null or undefined.
  */
@@ -383,6 +384,8 @@ export function toolView(config: Config): ToolConfig {
 		allowPermanentDelete: accounts.some((a) => a.allowPermanentDelete),
 		// list_emails' and search_emails' ignore-list sentence (2.3 review): true when any account has IGNORE_SENDERS, not the list.
 		anyIgnoreSenders: accounts.some((a) => (a.ignoreSenders?.length ?? 0) > 0),
+		// unanswered's word on the other accounts' mail (B67).
+		severalAccounts: accounts.length > 1,
 		attachmentDir: withDir.length > 0,
 		// With one limit, limits[0] is that limit: an account's maxReceivedBytes, a number.
 		maxReceivedBytes: limits.length === 1 ? (limits[0] as number) : Math.min(...limits),

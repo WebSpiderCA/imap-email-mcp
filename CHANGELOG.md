@@ -29,8 +29,8 @@ cut with.
   [Optional Environment Variables](README.md#optional-environment-variables).
 - **On Linux and macOS an `IMAP_STATE_DIR` that doesn't exist yet can stop the server at startup.** The nearest folder
   above it that exists, and every folder above that, must be yours (or root's) and writable only by its owner, as was
-  already so for an `IMAP_STATE_DIR` that exists. Run `chmod go-w` on the folder at fault, or make the state folder
-  yourself in a place only you can write. A path through a symlink whose target is missing stops it too. See
+  already so for an `IMAP_STATE_DIR` that exists. Run `chmod go-w` on the folder at fault, or choose a place only you can
+  write; for a folder directly in `/tmp`, make it yourself first (`mkdir -m 700`). A path through a symlink whose target is missing stops it too. See
   [New mail since the last check](README.md#new-mail-since-the-last-check).
 
 ### Added
@@ -50,9 +50,10 @@ cut with.
 
 - **With several accounts, mail from any of your accounts' addresses counts as yours**, in `unanswered: true` and in the
   check that a reply goes to the newest message. A reply you sent from another of your accounts used to be listed as
-  unanswered, and used to block a reply to the message before it. Each account's mail server now gets your other accounts'
-  addresses in that search. Who a reply goes to is unchanged: `reply_all` still keeps your other address in To or Cc. With
-  one account nothing changes. See [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
+  unanswered, and used to block a reply to the message before it. No mail server is told another account's address: this
+  server checks the From of the messages found, up to 2,000 a call, and past that gives `scanned` instead of
+  `total_matches`, as `has_attachment` does. Who a reply goes to is unchanged: `reply_all` still keeps your other address
+  in To or Cc. With one account nothing changes. See [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
 - **An `IMAP_STATE_DIR` that doesn't exist yet is checked at startup** on Linux and macOS, by the folders above it (see
   Breaking). It used to be checked only once it existed.
 - **`get_email`'s `include_html` must be `true` or `false`**, as every other flag. The text `"true"` used to work, and so
