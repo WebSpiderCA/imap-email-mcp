@@ -236,7 +236,7 @@ Your MCP client sends every tool's name, description and arguments to the model 
 | `send` | `send_email`, `send_draft` (only with `ALLOW_SEND=true`) |
 | `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`) |
 
-Measured on 2026-12-24 (3.0.0, with one account) as the characters of the `tools/list` result through an MCP client: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 50,000; the default (12 tools) about 34,100; `IMAP_TOOLS=read` about 18,900 ([more sizes](docs/guide/saving-tokens.md)). A token is roughly three to four characters.
+Measured on 2026-12-24 (3.0.0, with one account) as the characters of the `tools/list` result through an MCP client: every tool and argument (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR` and `IMAP_STATE_DIR` on, 16 tools) is about 50,000; the default (12 tools) about 34,100; `IMAP_TOOLS=read` about 18,900 ([more sizes](docs/guide/saving-tokens.md)). A token is roughly three to four characters.
 
 `IMAP_TOOLS` trims the tool list; it is **not a permission boundary**. A tool you leave out can't be called, but the tools you keep do all they do: `drafts` alone can still read any message, from any folder, by forwarding or replying to it in a draft (`create_draft`'s `forward_uid` and `reply_to_uid`) and reading the draft back (`get_draft`), and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`, and your MCP client's approval prompts.
 

@@ -166,17 +166,17 @@ export class LogFile {
 	 */
 	private tryAppend(line: string, limit: number): boolean {
 		return this.withFile((fd) => {
-			const data = this.dataFor(line, fstatSync(fd).size === 0);
-			if (this.isFull(fd, data.length, limit)) return false;
+			const { size } = fstatSync(fd);
+			const data = this.dataFor(line, size === 0);
+			if (this.isFull(size, data.length, limit)) return false;
 			this.isLineCut = writeSync(fd, data) !== data.length;
 			if (this.isLineCut) throw new EmailMcpError(`${LOG_VAR} took only part of a line`);
 			return true;
 		});
 	}
 
-	/** Whether `bytes` more would take the open file over `limit`. An empty one is never full. */
-	private isFull(fd: number, bytes: number, limit: number): boolean {
-		const { size } = fstatSync(fd);
+	/** Whether `bytes` more would take a file of `size` bytes over `limit`. An empty one is never full. */
+	private isFull(size: number, bytes: number, limit: number): boolean {
 		return size > 0 && size + bytes > limit;
 	}
 
@@ -223,7 +223,8 @@ export class LogFile {
 			return;
 		}
 		try {
-			if (this.withFile((fd) => this.isFull(fd, bytes, this.maxBytes))) renameSync(this.path, `${this.path}.1`);
+			if (this.withFile((fd) => this.isFull(fstatSync(fd).size, bytes, this.maxBytes)))
+				renameSync(this.path, `${this.path}.1`);
 		} catch {
 			/* Something has it open (Windows), or `<name>.1` is a folder: tried again at the next line. */
 		} finally {

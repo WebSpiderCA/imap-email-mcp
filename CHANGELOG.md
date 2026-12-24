@@ -35,9 +35,10 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   which can take longer than a client waits. The command is still `imap-email-mcp`, and saved passwords, settings and
   state files keep working.
 - **The entry point is now `dist/index.js`**, built by `npm install` (or `npm run build`) from `src/`, which is TypeScript
-  now. An MCP client config that runs `node /path/to/imap-email-mcp/src/index.js` must change to
-  `node /path/to/imap-email-mcp/dist/index.js` (see [Quick Start](README.md#quick-start)); `package.json`'s `main` and
-  `bin` point there, and the package ships `dist/`, not `src/`.
+  now; the move itself changed nothing in what the server does. An MCP client config that runs
+  `node /path/to/imap-email-mcp/src/index.js` must change to `node /path/to/imap-email-mcp/dist/index.js` (see [Quick
+  Start](README.md#quick-start)); `package.json`'s `main` and `bin` point there, and the package ships `dist/`, not
+  `src/`.
 - **Node.js 22.18 or later** (`engines` `>=22.18.0`), the first Node 22 release that runs TypeScript without a flag.
 - **A setting whose value isn't one it takes stops the server at startup**, naming the setting and the values it takes,
   where the server used to guess. `IMAP_TLS`, `SMTP_SECURE`, `IMAP_TLS_REJECT_UNAUTHORIZED` and
@@ -64,7 +65,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **Structured results** for `list_emails`, `search_emails`, `list_drafts` and `get_thread`: each has an `outputSchema` in
   the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
   `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
-  about twice the tokens on such a result.
+  about twice the tokens on such a result. The tool list is larger, mostly for the schemas: about 34,100
+  characters with the default settings, where 2.3.0 had 28,500 (see [Fewer tools, fewer
+  tokens](README.md#fewer-tools-fewer-tokens)).
 - **A log**, off by default. `IMAP_LOG_FILE` names a file that gets one line per tool call, send, delete, refused login
   and connection error; `IMAP_LOG_LEVEL` (`error`, `warn`, `info`, `debug`) sets how much, and puts the same lines on
   stderr. No password, no argument of a call and no email content is logged; `IMAP_LOG_CONTENT=true` lets the content
@@ -106,8 +109,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **With several accounts, mail from any of your accounts' addresses counts as yours**, in `unanswered: true` and in the
   check that a reply goes to the newest message. A reply you sent from another of your accounts used to be listed as
   unanswered, and used to block a reply to the message before it. The search names only the account's own addresses, so
-  by itself the server tells no mail server another account's: it checks the From of the messages found, up to 2,000 a
-  call, and past that gives `scanned` instead of `total_matches`, as `has_attachment` does. Who a reply goes to is
+  by itself the server tells no mail server another account's address: it checks the From of the messages found, up to
+  2,000 a call, and past that gives `scanned` instead of `total_matches`, as `has_attachment` does. Who a reply goes to is
   unchanged: `reply_all` still keeps your other address in To or Cc, where the recipients and their mail servers see it.
   With one account nothing changes. See [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
 - **`get_email`'s `include_html` must be `true` or `false`**, as every other flag. The text `"true"` used to work, and so
@@ -383,7 +386,7 @@ renamed or removed. Fixes from a security audit and code review of 2.1.0.
 - `received/` is capped (`MAX_RECEIVED_BYTES`, 1 GiB by default, and 10,000 files), and one `download_attachment` call saves at most 256 MiB.
 - macOS: the Keychain is read with `security -g`, so a password with non-ASCII characters is no longer returned as hex. Windows: a stored value that isn't UTF-16 is refused instead of decoded into garbage, and `%SystemRoot%` must be a drive path. Linux: `secret-tool` is run from a fixed folder, never through `PATH`; no reader gets the password variables.
 - Results quote a display name with a comma or `<>`, so it can't read as another recipient; a reply to a Reply-To other than the From says so (`reply_to_differs`); a blank `to` or `cc` counts as not given, and `reply_to_uid: null` as not given.
-- Saving and attaching re-check the file at its real path against the open file, so a folder swapped for a junction and back can't redirect a write or an attachment; tool errors no longer show absolute paths; `list_attachments` leaves out outbox files that can never be attached.
+- Saving and attaching re-check the file at its real path against the open file, so a folder swapped for a junction is noticed and nothing is saved or attached (what this can miss is under [What is not covered](docs/architecture.md#what-is-not-covered)); tool errors no longer show absolute paths; `list_attachments` leaves out outbox files that can never be attached.
 
 ## [2.1.0] - 2026-12-12
 
