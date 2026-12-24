@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { findProblems, getTarballName } from "../scripts/release-check.js";
 import { DISPLAY_NAME } from "../src/lib/constants.ts";
+import { MARKER } from "../src/lib/credentials.ts";
 
 const PACKAGE = "@webspiderca/imap-email-mcp";
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -37,7 +38,10 @@ describe("the names", () => {
 			language,
 			text,
 		}));
-		const commands = blocks.flatMap(({ text }) => [...text.matchAll(/npx .*/g)].map(([line]) => line.trim()));
+		// Another tool's npx line is no concern of this test.
+		const commands = blocks.flatMap(({ text }) =>
+			[...text.matchAll(/npx .*imap-email.*/g)].map(([line]) => line.trim()),
+		);
 		// The command alone, and in claude mcp add.
 		assert.ok(commands.length >= 2, `${commands.length} npx commands`);
 		for (const command of commands) assert.equal(command, `npx -y ${PACKAGE}`);
@@ -49,6 +53,24 @@ describe("the names", () => {
 		for (const { command, args } of servers) assert.deepEqual([command, ...args], ["npx", "-y", PACKAGE]);
 	});
 
+	it("the README's by-hand commands save a password where the server looks for it, under the name the config gives", () => {
+		const [, name] = readme.match(/-e IMAP_PASSWORD_CREDENTIAL=(\S+)/);
+		const commands = {
+			windows: /`cmdkey \/generic:(\S+) \/user:(\S+) \/pass`/g,
+			macos: /`security add-generic-password -U -s (\S+) -a (\S+) -w`/g,
+			linux: /`secret-tool store --label="[^"]*" service (\S+) application (\S+)`/g,
+		};
+		for (const [system, command] of Object.entries(commands)) {
+			const saved = [...readme.matchAll(command)].map(([, ...stored]) => stored);
+			// In Quick Start, and in "Keeping your password out of the config".
+			const expected = [
+				[name, MARKER],
+				[name, MARKER],
+			];
+			assert.deepEqual(saved, expected, system);
+		}
+	});
+
 	it("the display name is in full wherever it is shown", () => {
 		assert.equal(DISPLAY_NAME, "IMAP Email MCP Server (Enterprise Fork)");
 		assert.equal(readme.split(/\r?\n/)[0], `# ${DISPLAY_NAME}`);
@@ -56,11 +78,13 @@ describe("the names", () => {
 		const sources = ["src", "scripts"].flatMap((dir) =>
 			readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true, withFileTypes: true })
 				.filter((entry) => entry.isFile())
-				.map((entry) => readFileSync(`${entry.parentPath}/${entry.name}`, "utf8")),
+				.map((entry) => [entry.name, readFileSync(`${entry.parentPath}/${entry.name}`, "utf8")]),
 		);
 		assert.ok(sources.length > 30, `${sources.length} files read`);
-		for (const text of [readme, read(".env.example"), ...sources]) {
-			assert.doesNotMatch(text, /IMAP Email MCP Server(?! \(Enterprise Fork\))/);
+		// A line break inside the name is fine, also in a comment.
+		const short = /IMAP Email MCP Server(?!\s+(?:[*#] )?\(Enterprise Fork\)).*/;
+		for (const [file, text] of [["README.md", readme], [".env.example", read(".env.example")], ...sources]) {
+			assert.equal(text.match(short)?.[0], undefined, `${file} has the name without "(Enterprise Fork)"`);
 		}
 	});
 });

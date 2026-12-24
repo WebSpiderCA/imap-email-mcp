@@ -16,8 +16,11 @@ cut with.
 
 - **The npm package is `@webspiderca/imap-email-mcp`**, this fork's first on npm; `package.json`'s name used to be
   `imap-email-mcp`, which on npm is the original project. MCP clients can start it with
-  `npx -y @webspiderca/imap-email-mcp` (see [Quick Start](README.md#quick-start)). If you run a clone, there is nothing to
-  do. The command is still `imap-email-mcp`, and saved passwords, settings and state files keep working.
+  `npx -y @webspiderca/imap-email-mcp` (see [Quick Start](README.md#quick-start)). If you run a clone, the new name changes
+  nothing for you. If your client runs `npx -y github:WebSpiderCA/imap-email-mcp`, change it to the npm package: the GitHub
+  form still works, but it now downloads the development tools and builds the server before the first start, which can take
+  longer than a client waits. The command is still `imap-email-mcp`, and saved passwords, settings and state files keep
+  working.
 - **The entry point is now `dist/index.js`**, built from `src/` by `npm install` (or `npm run build`). An MCP client
   config that runs `node /path/to/imap-email-mcp/src/index.js` must change to
   `node /path/to/imap-email-mcp/dist/index.js` (see [Quick Start](README.md#quick-start)); `package.json`'s `main` and

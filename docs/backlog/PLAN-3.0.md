@@ -150,10 +150,28 @@ finished code.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PR, reviewed by omp.
 5. **Release**. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
    publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
-   **The README must not reach `main` before the package can be on npm** (B69): its install lines name the package, and
-   people read the README on `main`. The workflow publishes only a commit that is on `main` (B71), so there is a gap: the
-   run and its approval. Merge the release PR only when the dry run is green, and the npm organization, the trusted
-   publisher and the `npm` environment are ready; then push the tag at once and approve.
+   **The README must not reach `main` before the package is on npm** (B69): its install lines name the package, and people
+   read the README on `main`. npm takes no trusted publisher for a package that doesn't exist, so 3.0.0 is published by
+   hand anyway (B71), and that can come first. This order replaces the one in B71's spec:
+   1. The npm organization and the `npm` environment with its reviewer exist. The release PR holds `main`'s last commit,
+      so merging it changes no file. Its last commit has the version, the date and green CI.
+   2. A dry run on that commit is green. Only a push that changes `release.yml` or one of its two scripts starts one (B71),
+      so let the last commit change one, or add `package.json` to the workflow's `paths` before.
+   3. The owner downloads that run's `tarball` artifact, checks it against the SHA-256 in the `build` job's log, and runs
+      `npm publish ./webspiderca-imap-email-mcp-3.0.0.tgz --access public`. Then `npx -y @webspiderca/imap-email-mcp@3.0.0`
+      starts from npm.
+   4. At once, merge the release PR with a merge commit. `git rev-parse <commit>^{tree}` gives the same for `main` and the
+      PR's last commit.
+   5. The merge brings `release.yml` to `main`, which starts a dry run there. Its SHA-256 must be the published one; if it
+      isn't, stop before the tag.
+   6. Push the tag `v3.0.0` and approve. The `publish` job finds this tarball on npm and publishes nothing; the attestations
+      and the GitHub Release follow.
+   7. The trusted publisher, within the 2 days before 3.0.1.
+
+   What this rests on: the same files give the same tarball. Two commits of B71 did (7109a4c and ba2dafd), and a tarball
+   packed on Windows with an older Node and npm differed from the runner's only in one file's mode. If step 5 or 6 differs
+   all the same, the package on npm is still good and the README's install lines work; but the workflow can't attest 3.0.0
+   or make its GitHub Release, so its "Verify a release" would fail until 3.0.1.
 
 ## Decisions
 

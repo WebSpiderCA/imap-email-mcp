@@ -58,8 +58,8 @@ Then, in the examples below, use `node /path/to/imap-email-mcp/dist/index.js`, w
 First save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
 
 - **Windows:** `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass`
-- **macOS:** `security add-generic-password -s imap-email-mcp -a imap-email-mcp -w`
-- **Linux:** `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp`
+- **macOS:** `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w`
+- **Linux:** `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp` (`secret-tool` is in the package `libsecret-tools` on Debian/Ubuntu, `libsecret` on Fedora/Arch)
 
 With a clone, use its script instead, from the clone's folder. It also checks that the password can be read back:
 
@@ -78,6 +78,8 @@ claude mcp add imap-email -s user \
   -- npx -y @webspiderca/imap-email-mcp
 ```
 
+> **On Windows,** write the command on one line, without the backslashes. In PowerShell also put the `--` in quotes (`'--'`): where Claude Code was installed with npm, PowerShell drops a bare `--`, and `claude` then takes `-y` for an option of its own.
+
 > **Warning:** `-e IMAP_PASSWORD='your-app-password'` instead also works, but the password then sits in your shell's history and in plain text in Claude Code's config. If you use it, wrap a password with special shell characters (`%`, `^`, `*`, `$`, `!`, etc.) in single quotes, and clear the line from your history afterwards.
 
 > **Sending through another host:** with `ALLOW_SEND=true` and an `SMTP_HOST` that isn't `IMAP_HOST` (Gmail's `smtp.gmail.com`, say), also pass `-e SMTP_PASSWORD_CREDENTIAL=imap-email-mcp` (the same name is fine): the IMAP password is never sent to another host on its own.
@@ -95,9 +97,9 @@ Remove with:
 claude mcp remove imap-email -s user
 ```
 
-### Cursor
+### Cursor (now Grok Build)
 
-Add to `~/.cursor/mcp.json` in your home folder:
+Cursor is now called Grok Build; its settings folder is still `.cursor`. Add to `~/.cursor/mcp.json` in your home folder:
 
 ```json
 {
@@ -121,6 +123,7 @@ Add to `~/.cursor/mcp.json` in your home folder:
 Add to your config file:
 - **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
 - **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+- **Linux:** `~/.config/Claude/claude_desktop_config.json`
 
 ```json
 {
@@ -664,7 +667,7 @@ written, stderr says so once and the tools go on.
      ./scripts/save-password.sh imap-email-mcp
      ```
 2. In the MCP client's config, replace `IMAP_PASSWORD=...` with `IMAP_PASSWORD_CREDENTIAL=imap-email-mcp`. For a name with spaces, quotes, a backslash or a control character, copy the JSON line the script printed into the client's JSON config as it is (it is already escaped); in a shell command such as `claude mcp add -e`, quote the name for that shell. For a separate SMTP password, save a second one and set `SMTP_PASSWORD_CREDENTIAL`; otherwise SMTP uses the IMAP password, but only when `SMTP_HOST` is unset or the same host as `IMAP_HOST`. For a provider with its own SMTP host (Gmail, Outlook, Yahoo, ...) set `SMTP_PASSWORD_CREDENTIAL` to the same name.
-3. To delete it: the same command with `--remove`.
+3. To delete it: the same command with `--remove`. Without a clone: `cmdkey /delete:imap-email-mcp` (Windows), `security delete-generic-password -s imap-email-mcp -a imap-email-mcp` (macOS) or `secret-tool clear service imap-email-mcp application imap-email-mcp` (Linux).
 
 How it works:
 
@@ -674,7 +677,7 @@ How it works:
 - The value is used exactly as stored, a trailing newline included. On macOS the server reads the `password:` line of `security -g`, which shows any password with a byte outside printable ASCII as hex (`0x...`): that is decoded, so a non-ASCII password works (`-w` would print it as bare hex, which can't be told from a password that is itself hex). On Windows the value must be UTF-16 text, as `cmdkey`, the Control Panel and `save-password.ps1` store it; another encoding (an odd number of bytes, a broken character) is refused at startup, never decoded into the wrong password.
 - **A credential you create by hand** must carry the mark too:
   - Windows: a **Generic** credential whose address is the name and whose user name is `imap-email-mcp`: `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass` (it asks for the password), or in Control Panel > Credential Manager > Windows Credentials > Add a generic credential. To mark one you made before 2.1.1, edit it there and set its user name to `imap-email-mcp`, or make it again.
-  - macOS: `security add-generic-password -s imap-email-mcp -a imap-email-mcp -w` (as the last option, `-w` makes `security` ask for the password). An item with another account isn't read: delete it and add it again with `-a imap-email-mcp`.
+  - macOS: `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w` (as the last option, `-w` makes `security` ask for the password; `-U` replaces the one you saved before). An item with another account isn't read: delete it and add it again with `-a imap-email-mcp`.
   - Linux: `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp` (it asks for the password). An item without the `application` attribute isn't read: store it again with it.
 - The scripts replace or remove only credentials they created themselves (`save-password.ps1` marks them with its comment and the user name `imap-email-mcp`, `save-password.sh` with its account or `application` attribute, `imap-email-mcp`), and refuse a name another program's credential already uses.
 - With standard input redirected, `save-password.ps1` and (on Linux) `save-password.sh` read the password as one line from it, for scripted setups. Windows PowerShell 5.1 pipes text to a program as ASCII (`$OutputEncoding`), so a piped password's non-ASCII characters arrive as `?`: `save-password.ps1` warns when a piped password holds a `?`. Type the password at the prompt, or set `$OutputEncoding = New-Object System.Text.UTF8Encoding $false` before piping.
