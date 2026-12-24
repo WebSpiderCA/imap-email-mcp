@@ -39,6 +39,10 @@ cut with.
 
 ### Added
 
+- **A Claude Code plugin**, in [`plugin/`](plugin/README.md), with this repository as its marketplace. It asks for the
+  settings in a form (the name of a saved credential, never a password), starts one exact version of the npm package, and
+  brings a skill with rules for handling email safely. Sending, permanent delete and attachments stay off until you turn
+  them on. See [Quick Start](README.md#claude-code-cli).
 - **Structured results** for `list_emails`, `search_emails`, `list_drafts` and `get_thread`: each has an `outputSchema` in
   the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
   `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends

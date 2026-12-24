@@ -53,9 +53,9 @@ Then, in the examples below, use `node /path/to/imap-email-mcp/dist/index.js`, w
 
 ### Claude Code (CLI)
 
-**Important:** Claude Code CLI uses `claude mcp add`, not config files.
+The [plugin](plugin/README.md) is the simplest way: it asks for the settings in a form and gives Claude rules for handling email safely. Or add the server yourself with `claude mcp add`. Use one of the two, or Claude gets every tool twice.
 
-First save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
+**For both,** first save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
 
 - **Windows:** `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass`
 - **macOS:** `security add-generic-password -s imap-email-mcp -a imap-email-mcp -w`
@@ -68,7 +68,16 @@ With a clone, use its script instead, from the clone's folder. It also checks th
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp   # Windows
 ```
 
-Then add the server with the credential's name, not the password:
+**With the plugin,** run these in Claude Code, fill in the form (it asks for the credential's name, never the password) and restart Claude Code:
+
+```text
+/plugin marketplace add WebSpiderCA/imap-email-mcp
+/plugin install imap-email@imap-email-mcp
+```
+
+The [plugin's README](plugin/README.md) explains each setting, how to turn on sending, permanent delete and attachments, what is stored where, and how to remove everything. The plugin is for one mail account. For [several accounts](#several-accounts), use `claude mcp add`.
+
+**With `claude mcp add`,** give the server the credential's name, not the password:
 
 ```bash
 claude mcp add imap-email -s user \

@@ -141,6 +141,8 @@ finished code.
 ## Close (after B74; the owner starts it, D36)
 
 1. **Nits sweep** `SWEEP-3.0`. Every `Leftover nits` line, the version 3.0.0, and `CHANGELOG.md`'s `[3.0.0]`.
+   The version changes in every place at once: `package.json`, the lock file, `plugin/.claude-plugin/plugin.json` and the
+   pinned package in `plugin/.mcp.json` (B70; `test/plugin.test.js` fails when one is forgotten).
    Under Breaking: the npm name, the `dist/` entry point, the Node minimum, and the 2.3 upgrade note (AC4, ST8).
 2. **README review and rework** (D29). Checked line by line against the server. It is reordered for a new reader:
    what it is and why it is safe, then a quick start, then reference. It gains the "What makes it enterprise"
