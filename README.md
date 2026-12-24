@@ -36,11 +36,11 @@ An assistant that reads your email also reads text written by strangers, and tha
 - **It can't send, or delete for good, until you allow it.** What it deletes goes to Trash. [What it can do from the start](docs/guide/security.md#what-the-assistant-can-do-from-the-start)
 - **Reading changes nothing.** The tools that read open a folder read-only. [How that is tested](docs/architecture.md#a-misled-or-mistaken-assistant)
 - **A change names each email it is for.** No tool takes a range, and deleting for good takes one email at a time. [How that is tested](docs/architecture.md#a-misled-or-mistaken-assistant)
-- **Your password goes only to the mail server it is for.** It can stay in your system's password store, and the server never puts it in a result or its log. [How passwords are kept](docs/reference/configuration.md#passwords)
+- **Your password goes only to the mail server it is for.** It can stay in your system's password store, and the server keeps it out of its results and its log. [How passwords are kept](docs/reference/configuration.md#passwords)
 - **The connection must be encrypted** before the password is sent, unless you turn that off. [The network](docs/architecture.md#the-network)
 - **It uses only the files and folders you name.** No tool takes a path. [Which files it reads and writes](docs/guide/faq.md#which-files-does-it-read-and-write)
 - **It connects to your mail servers and to nothing else.** [Where your email goes](docs/guide/faq.md#where-does-my-email-go)
-- **A setting with a value it doesn't take stops the server,** and the message names the setting. It never guesses. [The settings](docs/reference/configuration.md)
+- **A setting with a value it doesn't take stops the server,** and the message names the setting. It never guesses at a value. [The settings](docs/reference/configuration.md)
 
 **What no setting prevents:**
 
@@ -72,7 +72,7 @@ This is the short way, for Claude Code. [Getting started](docs/guide/getting-sta
 node --version
 ```
 
-**2. Get an app password** from your mail provider. Most want one instead of your usual password. [Mail providers](docs/guide/providers.md) says where to make it, and which server names to use.
+**2. Get an app password** from your mail provider. Many want one instead of your usual password. [Mail providers](docs/guide/providers.md) says where to make it, and which server names to use.
 
 **3. Save the password** in your system's password store. The command asks for it, so it doesn't end up in your shell's history:
 
@@ -98,7 +98,7 @@ claude mcp add imap-email -s user \
   -- npx -y @webspiderca/imap-email-mcp
 ```
 
-Sending and permanent delete are off anyway. The two `false` lines keep them off when [the settings of a project folder](docs/guide/security.md#a-project-folder-can-turn-sending-on) try to turn them on. To turn one on later, remove the server (`claude mcp remove imap-email -s user`) and add it again with `true`.
+Sending and permanent delete are off anyway. The two `false` lines keep them off when [the settings of a project folder](docs/guide/security.md#a-project-folder-can-turn-sending-on) try to turn them on. To turn one on later, remove the server (`claude mcp remove imap-email -s user`) and add it again with `true`. Sending also needs the settings of your provider's sending server, from [Mail providers](docs/guide/providers.md).
 
 **5. Restart Claude Code** and ask it to list your mail folders.
 
