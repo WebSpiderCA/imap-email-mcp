@@ -545,6 +545,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"when text_truncated is true, call again with offset = text_next_offset. With include_html the HTML is " +
 				"windowed separately (html_offset = html_next_offset), so a call returns up to max_chars of each. " +
 				"text_past_end (or html_past_end) means the offset was at or past the end: the body is text_total_chars long. " +
+				"A list of over 100 addresses or attachments is cut, and says how many more there are (+n, attachments_not_listed). " +
 				"html_skipped says why HTML that belongs in the text is missing from it; include_html still gives that HTML. " +
 				`An email over ${MAX_READ_MIB} is refused (its attachments can still be saved with download_attachment). ` +
 				GET_EMAIL_TRIM_HINT +

@@ -9,7 +9,7 @@
 import type { FetchMessageObject, MessageAddressObject } from "imapflow";
 
 import type { ListingFormat } from "../types/index.ts";
-import { codePointCut, formatAddresses, hasFlag } from "./format.ts";
+import { codePointCut, hasFlag, LISTED_ADDRESSES, shortAddresses } from "./format.ts";
 
 /** A listed message as a compact line reads it: imapflow's UID, its flags, and its envelope's From list. */
 type CompactMessage = Pick<FetchMessageObject, "uid" | "flags" | "envelope">;
@@ -97,7 +97,7 @@ function compactDate(iso: string | undefined): string {
 }
 
 /**
- * Show the first From address as the JSON listing writes it (formatAddresses: an untrusted display name is quoted
+ * Show the first From address as the JSON listing writes it (shortAddresses: an untrusted display name is quoted
  * unless it is only atext, so it never reads as another address), and +n when there are n more.
  *
  * @param list The envelope's From list, or undefined when the envelope has none.
@@ -109,9 +109,9 @@ function firstFrom(list: readonly MessageAddressObject[] | undefined): string {
 	if (!list?.length) return "";
 	const first = list[0];
 	// Defensive: a list with a length has a first address (imapflow's envelope parser builds each one). The
-	// JavaScript threw TypeError in formatAddresses for a hole there; this gives "" instead.
+	// JavaScript threw TypeError for a hole there; this gives "" instead.
 	if (first === undefined) return "";
-	return `${formatAddresses([first])}${list.length > 1 ? ` +${list.length - 1}` : ""}`;
+	return `${shortAddresses([first], LISTED_ADDRESSES)}${list.length > 1 ? ` +${list.length - 1}` : ""}`;
 }
 
 /**

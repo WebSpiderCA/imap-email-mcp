@@ -138,6 +138,11 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.
+- **One email can no longer make a list too long to use.** A very long subject or address list was shown whole in every
+  list with that email, also with `format: "compact"`. A list now shows at most 500 characters of a subject and 20
+  addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100 attachments, and each says how many it
+  leaves out. In 2.3.0 too. See [Listing and
+  searching](docs/reference/tool-behaviour.md#listing-and-searching).
 - **`get_email` and `get_draft` no longer make up a date.** For a Date header that isn't a date they gave the time of the
   call, so an old or forged email looked as if it had just been sent. They now give the header's text, as the listings do.
   In 2.3.0 too.

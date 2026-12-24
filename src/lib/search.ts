@@ -24,7 +24,15 @@ import { compactList } from "./compact.ts";
 import { ownSearchAddresses } from "./compose.ts";
 import { MAX_UID } from "./constants.ts";
 import { getErrorMessage } from "./errors.ts";
-import { formatAddresses, hasFlag, isoDate } from "./format.ts";
+import {
+	hasFlag,
+	isoDate,
+	LISTED_ADDRESSES,
+	MAX_LISTED_SUBJECT,
+	MAX_RAW_DATE,
+	shortAddresses,
+	shortText,
+} from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
 import { DATE_BATCH, type MatchCounts, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
@@ -187,11 +195,12 @@ type AllFoldersListing = {
 /**
  * One listed message. seen and flagged come from the flags; has_attachments from the attachment rule (messageParts),
  * when the body structure was fetched; preview only when previews were fetched; folder only for an all-folder search.
- * The envelope's fields are the sender's text, passed on as data.
+ * The envelope's fields are the sender's text, passed on as data, each cut to a length no ordinary message has, so that
+ * one message can't make a listing too long to use.
  *
  * @param msg The fetched message (its uid, envelope, flags and bodyStructure are read).
  * @param options `folder` and `preview`, each added only when not undefined.
- * @return The summary: uid, folder, date (isoDate's), from and to (formatAddresses'), subject, flags (a copy, `[]`
+ * @return The summary: uid, folder, date (isoDate's), from and to (shortAddresses'), subject, flags (a copy, `[]`
  *   without flags), seen, flagged, has_attachments and preview. Throws TypeError when `msg` is null or undefined, or
  *   `options` is null; imapflow's rows and this module's calls never are.
  */
@@ -200,10 +209,10 @@ export function summarize(msg: ListedMessage, { folder, preview }: SummaryOption
 	return {
 		uid: msg.uid,
 		...(folder !== undefined ? { folder } : {}),
-		date: isoDate(e.date),
-		from: formatAddresses(e.from),
-		to: formatAddresses(e.to),
-		subject: e.subject,
+		date: shortText(isoDate(e.date), MAX_RAW_DATE),
+		from: shortAddresses(e.from, LISTED_ADDRESSES),
+		to: shortAddresses(e.to, LISTED_ADDRESSES),
+		subject: shortText(e.subject, MAX_LISTED_SUBJECT),
 		flags: msg.flags ? [...msg.flags] : [],
 		seen: hasFlag(msg.flags, "\\Seen"),
 		flagged: hasFlag(msg.flags, "\\Flagged"),

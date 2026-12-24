@@ -20,6 +20,7 @@ import type {
 } from "./attachmentFolder.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "./constants.ts";
 import { EncodingMismatch, FolderChanged, getErrorField, InputError } from "./errors.ts";
+import { shortFilename } from "./format.ts";
 import { outboxNameProblem, riskyName, safeFileName, showName } from "./fileNames.ts";
 import { CHARSET, decodedSize, PART_NUMBER } from "./messageParts.ts";
 import type { messageParts } from "./messageParts.ts";
@@ -235,7 +236,8 @@ export async function saveAttachment(
 	call: SaveCall,
 ): Promise<SaveResult> {
 	const max = config.maxAttachmentBytes;
-	const entry: SaveEntry = { index: a.index, ...(a.filename !== undefined ? { filename: a.filename } : {}) };
+	const filename = shortFilename(a.filename);
+	const entry: SaveEntry = { index: a.index, ...(filename !== undefined ? { filename } : {}) };
 	const limit = `the most is ${max} bytes (MAX_ATTACHMENT_BYTES)`;
 	/**
 	 * Why there is no room for one more file: in received/ (files, then bytes), or in what one call may save.

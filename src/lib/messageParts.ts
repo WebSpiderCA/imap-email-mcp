@@ -10,7 +10,7 @@ import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureOb
 // imapflow's UID-set packing and its merge of one message's FETCH rows (package export ./lib/*.js), for fetchByUid
 import { mergeFetchRows, packMessageRange } from "imapflow/lib/tools.js";
 import type { Attachment } from "mailparser";
-import { codePointCut } from "./format.ts";
+import { codePointCut, shortFilename } from "./format.ts";
 
 /** The client fetchByUid and fetchPreviews FETCH with: imapflow's, of which only fetchAll is used. */
 type FetchClient = Pick<ImapFlow, "fetchAll">;
@@ -283,7 +283,7 @@ export function attachmentList(
 ): ParsedListing[] | ListedAttachment[] {
 	if (!structure) {
 		return (parsedAttachments || []).map((a) => ({
-			filename: a.filename,
+			filename: shortFilename(a.filename),
 			content_type: a.contentType,
 			size: a.size,
 			disposition: a.contentDisposition,
@@ -293,7 +293,7 @@ export function attachmentList(
 		const same = (parsedAttachments || []).find((p) => p.partId === a.part && (p.filename || undefined) === a.filename);
 		return {
 			index: a.index,
-			filename: a.filename,
+			filename: shortFilename(a.filename),
 			content_type: a.content_type,
 			size: same ? same.size : decodedSize(a),
 			disposition: a.disposition,
