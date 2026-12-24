@@ -29,6 +29,7 @@ import {
 	type InspectedMessage,
 	type LayoutName,
 	LAYOUTS,
+	mime,
 	recordCommands,
 	refuse,
 	startImap,
@@ -2172,6 +2173,49 @@ describe("one new part of a draft never leaves the other's old text (D61)", () =
 		assert.doesNotMatch(now.raw, /OLD|pasted/);
 	});
 
+	it("of what other programs embed or attach, only an image that the old HTML shows goes with it", async () => {
+		const html = (body: string): string => `Content-Type: text/html\r\n\r\n<p>OLD</p>${body}`;
+		const part = (type: string, name: string, disposition: string): string =>
+			`Content-Type: ${type}; name="${name}"\r\nContent-ID: <${name}>\r\n${disposition}`;
+		const inline = (name: string): string => `Content-Disposition: inline; filename="${name}"\r\n`;
+		const plain = "Content-Type: text/plain\r\n\r\nOLD";
+		for (const [type, parts, removed, kept] of [
+			// Outlook gives an embedded image no Content-Disposition.
+			["related", [html('<img src="cid:a.png">'), part("image/png", "a.png", "") + PNG], ["a.png"], undefined],
+			["related", [html(""), part("image/png", "a.png", inline("a.png")) + PNG], undefined, ["a.png"]],
+			[
+				"mixed",
+				[html('<a href="cid:a.pdf">'), part("application/pdf", "a.pdf", inline("a.pdf")) + PNG],
+				undefined,
+				["a.pdf"],
+			],
+			// Files that mailparser reads as more of the text.
+			["mixed", [html(""), part("text/html", "a.html", inline("a.html")) + "\r\n<p>FILE</p>"], undefined, ["a.html"]],
+			["mixed", [plain, part("text/plain", "a.txt", inline("a.txt")) + "\r\nFILE"], undefined, ["a.txt"]],
+			// The one text of a message is its text, also with a name.
+			["mixed", [part("text/plain", "body.txt", inline("body.txt")) + "\r\nOLD"], undefined, undefined],
+		] as const) {
+			await appendRaw(
+				port,
+				L.drafts,
+				`From: me@example.com\r\nTo: a@example.com\r\nSubject: s\r\n${mime(type, parts)}`,
+				["\\Draft"],
+			);
+			const uid = (await inspect(port, L.drafts)).at(-1)?.uid;
+			const res = await update({ uid, body: "NEW" });
+			const names = (list: { filename?: string }[] | undefined): (string | undefined)[] | undefined =>
+				list?.map((a) => a.filename);
+			assert.deepEqual([names(res.removed_images), names(res.kept_attachments)], [removed, kept], parts[1]);
+			const now = await stored(res.new_uid);
+			assert.equal(text(now), "NEW");
+			assert.deepEqual(
+				now.parsed.attachments.map((a) => a.filename),
+				kept ?? [],
+			);
+			if (kept && /FILE/.test(String(parts[1]))) assert.match(String(now.parsed.attachments[0]?.content), /FILE/);
+		}
+	});
+
 	it("new html alone has the text made from it, signed as the HTML is", async () => {
 		const args = { to: "a@example.com", subject: "price", body: "Price: 100", html: "<p>Price: 100</p>" };
 		const made = await call(mcp, "create_draft", args);
@@ -2206,7 +2250,7 @@ describe("one new part of a draft never leaves the other's old text (D61)", () =
 		const both = await update({ uid: subject.new_uid, body: "two", html: "<p>2</p>" });
 		assert.deepEqual([both.text, both.html], [undefined, undefined]);
 		assert.equal(text(await stored(both.new_uid)), "two");
-		const blank = await update({ uid: both.new_uid, html: "" });
+		const blank = await update({ uid: both.new_uid, html: " \n" });
 		assert.equal(blank.html, REMOVED);
 		const now = await stored(blank.new_uid);
 		assert.deepEqual([text(now), now.parsed.html], ["two", false]);

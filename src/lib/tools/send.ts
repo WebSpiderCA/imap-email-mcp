@@ -33,6 +33,7 @@ import {
 	envelopeSender,
 	markAnswered,
 	markAnsweredById,
+	refuseNameless,
 	restamp,
 	sentCopySkipped,
 	splitHeaders,
@@ -421,6 +422,7 @@ export const sendHandlers = {
 
 				// Recipients from the parsed headers (address objects, never display text); the body isn't needed.
 				const parsed = await simpleParser(Buffer.from(`${splitHeaders(msg.source).header}\r\n\r\n`, "latin1"));
+				refuseNameless(parsed, uid, ["to", "cc", "bcc"], "nothing was sent");
 				const to = envelopeRecipients(parsed);
 				if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
 

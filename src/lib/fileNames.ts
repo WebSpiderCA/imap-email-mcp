@@ -37,14 +37,17 @@ const EXTENSION = /\.[^.\s]{1,20}$/u;
 const WITH_DRIVE = /^(?:[A-Za-z]:|[\\/]{2})/;
 
 /**
- * Whether a setting's path is the same place from every working directory, which a client chooses: absolute, and on Windows
- * with its drive.
+ * Why a setting's path isn't the same place from every working directory, which a client chooses: it must be absolute, and
+ * on Windows have its drive.
  *
  * @param path As the setting has it, trimmed.
- * @return True when it is.
+ * @return What it must be, to follow the setting's name; null when it is.
  */
-export const isFullPath = (path: string): boolean =>
-	isAbsolute(path) && (process.platform !== "win32" || WITH_DRIVE.test(path));
+export function pathProblem(path: string): string | null {
+	if (!isAbsolute(path)) return "must be an absolute path";
+	if (process.platform !== "win32" || WITH_DRIVE.test(path)) return null;
+	return "must be an absolute path with its drive, such as C:/mail";
+}
 
 /**
  * [stem, extension] ("x.pdf" → ["x", ".pdf"]; a name that is only an extension has none).

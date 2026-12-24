@@ -156,7 +156,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   line break between them, or a name without an address, were dropped, and the email went to the others with `sent: true`.
   A line break now separates addresses as a comma does. Anything else that can't be read stops the call: nothing is saved or
   sent, and the error names it. `create_draft` and `update_draft` now answer with `to`, `cc` and `bcc` as saved, where
-  `create_draft` repeated what was asked for and no result showed Bcc. In 2.3.0 too. See [Moving, deleting and sending
+  `create_draft` repeated what was asked for and no result showed Bcc. A draft that a mail program saved with such a
+  recipient isn't sent either, and `update_draft` asks for that field again. In 2.3.0 too. See [Moving, deleting and sending
   drafts](docs/reference/tool-behaviour.md#moving-deleting-and-sending-drafts).
 - **`send_email` answers in time when the IMAP server is silent after the send.** Saving the copy in Sent waited up to 5
   minutes, but many clients give up after 60 seconds: an email that had gone out looked like a failure, and a second try

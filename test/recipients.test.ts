@@ -53,7 +53,18 @@ describe("the recipients of a draft and a send", () => {
 			[{ to: "Ann <ann@x.com> bob@x.com, cat@x.com" }, "Ann <ann@x.com> bob@x.com"],
 			[{ to: "Ann <ann@x.com> Bob <bob@x.com>" }, "bob@x.com"],
 			[{ to: "bob@x.com Ann <ann@x.com>" }, "bob@x.com"],
-			[{ to: '"Ann <ann@x.com>, bob@x.com' }, "ann@x.com"],
+			[{ to: '"Ann <ann@x.com>, bob@x.com' }, '"Ann <ann@x.com>, bob@x.com'],
+			// Quotes out of place, which hide a recipient from nodemailer or join two into one address.
+			[{ to: '5" pipes <ann@x.com>, 6" pipes <bob@x.com>' }, "ann@x.com"],
+			[{ to: '"Ann <ann@x.com>, "Bob <bob@x.com>' }, "ann@x.com"],
+			[{ to: '"ann@x.com, bob@x.com"' }, '"ann@x.com, bob@x.com"'],
+			[{ to: '["ann@x.com","bob@x.com"]' }, '["ann@x.com","bob@x.com"]'],
+			[{ to: 'Ann <"ann@x.com">' }, "Ann"],
+			// A quoted local part is an address too.
+			[{ to: 'Ann <ann@x.com> <"b b"@x.com>' }, '"b b"@x.com'],
+			[{ to: '"bob"@x.com <ann@x.com>' }, '"bob"@x.com'],
+			[{ to: 'Ann <"ann"@x.com> Bob <"bob"@x.com>' }, '"bob"@x.com'],
+			[{ to: '\\"ann@x.com\\"' }, '\\"ann@x.com\\"'],
 			[{ to: "ann@x.com (bob@x.com)" }, "bob@x.com"],
 			[{ to: "Bob, cat@x.com" }, "Bob"],
 			[{ to: "Bob\nCat <cat@x.com>" }, "Bob"],
@@ -81,6 +92,32 @@ describe("the recipients of a draft and a send", () => {
 			before,
 			"no draft was saved or replaced",
 		);
+	});
+
+	it("a stored draft's recipient without an address is refused and named, until its field is given again", async () => {
+		const sent = smtp.received.length;
+		for (const cc of ["Bob, cat@x.com", "ann@x.com bob@x.com, cat@x.com", "Team: Bob, cat@x.com;"]) {
+			const raw = `From: me@example.com\r\nTo: ann@x.com\r\nCc: ${cc}\r\nSubject: typed\r\n\r\nx\r\n`;
+			await appendRaw(port, drafts, raw, ["\\Draft"]);
+			const uid = (await inspect(port, drafts)).at(-1)?.uid;
+			const name = cc.startsWith("ann") ? "ann@x.com bob@x.com" : "Bob";
+			const text = `Error: Draft UID ${uid} has "${name}" in cc, which can't be read as a recipient; `;
+			assert.ok((await call(mcp, "send_draft", { uid })).error?.startsWith(`${text}nothing was sent.`));
+			assert.ok(
+				(await call(mcp, "update_draft", { uid, body: "y" })).error?.startsWith(`${text}the draft is unchanged.`),
+			);
+			assert.equal(smtp.received.length, sent);
+			const res = await call(mcp, "update_draft", { uid, cc: "bob@x.com, cat@x.com" });
+			assert.deepEqual([res.to, res.cc], ["ann@x.com", "bob@x.com, cat@x.com"], res.error);
+		}
+	});
+
+	it("takes a name that repeats the address in other letters, and a quoted name that holds another one", async () => {
+		const to =
+			'Ann@X.com <ann@x.com>, "bob@x.com" <bob@y.com>, "Cat, or dan@x.com" <cat@x.com>, "e,f"@x.com, "gus"@x.com';
+		const res = await call(mcp, "send_email", { to, subject: "names", body: "b" });
+		assert.deepEqual(res.accepted, ["ann@x.com", "bob@y.com", "cat@x.com", '"e,f"@x.com', "gus@x.com"], res.error);
+		assert.deepEqual(sentTo(), res.accepted);
 	});
 
 	it("reads a line break as a comma", async () => {
@@ -127,6 +164,14 @@ describe("the recipients of a draft and a send", () => {
 		assert.equal(res.to, "undisclosed-recipients:;");
 		assert.equal(res.cc, "ann@x.com, Bob <bob@x.com>");
 		assert.deepEqual(await sendDraft(res.uid), ["ann@x.com", "bob@x.com", "cat@x.com"]);
+	});
+
+	it("writes a group that names no one once, also when its name holds an address", async () => {
+		const group = '"team@x.com":;';
+		const res = await call(mcp, "create_draft", { to: group, cc: "ann@x.com", subject: "group", body: "b" });
+		assert.equal(res.to, group, res.error);
+		const raw = (await inspect(port, drafts)).find((m) => m.uid === res.uid)?.raw;
+		assert.match(String(raw), /^To: "team@x\.com":;\r?$/m);
 	});
 
 	it("shows a computed recipient as the draft has it, whatever a sender wrote as the address", async () => {

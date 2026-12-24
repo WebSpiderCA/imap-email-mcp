@@ -955,8 +955,8 @@ describe("configuration", () => {
 			const settings = { SIGNATURE_FILE: path, ATTACHMENT_DIR: path, IMAP_STATE_DIR: path, IMAP_LOG_FILE: path };
 			const problems = validateConfig(loadConfig({ ...base, ...settings }));
 			assert.equal(problems.length, 4);
-			for (const problem of problems) assert.match(problem, / must be an absolute path$/);
-			assert.match(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: path })).join(), / must be an absolute path$/);
+			for (const problem of [...problems, ...validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: path }))])
+				assert.match(problem, / must be an absolute path with its drive, such as C:\/mail$/);
 		}
 	});
 

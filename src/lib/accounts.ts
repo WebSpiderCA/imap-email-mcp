@@ -23,7 +23,7 @@ import type {
 	FoundAccount,
 } from "../types/index.ts";
 import { ConfigError, getErrorField } from "./errors.ts";
-import { isFullPath } from "./fileNames.ts";
+import { pathProblem } from "./fileNames.ts";
 import { codePointCut } from "./format.ts";
 
 /** A setting's type in an accounts file, from ACCOUNT_SETTINGS' values: `password` is never allowed in the file. */
@@ -559,7 +559,8 @@ function readAccountsFile(path: string): FileResult {
 		accounts: [],
 		problems: [problem],
 	});
-	if (!isFullPath(path)) return fail(`${where} must be an absolute path`);
+	const badPath = pathProblem(path);
+	if (badPath) return fail(`${where} ${badPath}`);
 	const writable = othersMayWrite(path);
 	if (writable) {
 		const what = writable.at ? `: the folder "${writable.at}" above it ${writable.problem}` : ` ${writable.problem}`;

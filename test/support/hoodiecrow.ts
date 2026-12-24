@@ -98,6 +98,8 @@ export type MockImapServer = EventEmitter & {
 	/** A command's handler; false for a command that neither the server nor a plugin has. */
 	getCommandHandler: (command: string) => CommandHandler | false;
 	setCommandHandler: (command: string, handler: CommandHandler) => void;
+	/** Adds a capability to what the server says it can do. */
+	registerCapability: (keyword: string) => void;
 	appendMessage: (mailbox: string, flags: string[], internaldate: Date | string, raw: string) => void;
 	/** A FETCH answers with the messages every one of these lets through. */
 	fetchFilters: ((connection: MockConnection, message: StoredMessage) => boolean)[];

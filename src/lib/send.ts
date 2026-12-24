@@ -12,13 +12,17 @@ import type { AccountConfig } from "../types/index.ts";
 import type { replyContext } from "./compose.ts";
 import { getErrorMessage, ImapError, InputError } from "./errors.ts";
 import { openFolder, saveMessage } from "./folderCommands.ts";
-import { dateValue } from "./format.ts";
+import { dateValue, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
 import { senderAddress } from "./recipients.ts";
+import type { RecipientField } from "./recipients.ts";
 import { parseUid } from "./validation.ts";
+
+/** The most characters (code points) of a stored recipient that a refusal quotes. */
+const MAX_QUOTED_NAME = 200;
 
 /** The client markAnswered flags with: imapflow's, of which mailboxOpen, search (searchUids) and messageFlagsAdd are used. */
 type AnsweredClient = Pick<ImapFlow, "mailboxOpen" | "search" | "messageFlagsAdd">;
@@ -338,6 +342,32 @@ export function envelopeRecipients(parsed: RecipientHeaders): string[] {
 	for (const key of ["to", "cc", "bcc"] as const)
 		for (const obj of ([] as AddressObject[]).concat(parsed[key] || [])) walk(obj.value);
 	return [...seen.values()];
+}
+
+/**
+ * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
+ * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
+ *
+ * @param parsed The draft as mailparser parsed its headers.
+ * @param uid The draft's UID, for the error.
+ * @param fields The headers to check.
+ * @param outcome How the error goes on, such as "nothing was sent".
+ */
+export function refuseNameless(
+	parsed: RecipientHeaders,
+	uid: number,
+	fields: readonly RecipientField[],
+	outcome: string,
+): void {
+	for (const field of fields) {
+		const entries = ([] as AddressObject[]).concat(parsed[field] || []).flatMap((obj) => obj.value);
+		const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
+		if (!nameless) continue;
+		throw new InputError(
+			`Draft UID ${uid} has ${JSON.stringify(shortText(nameless.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
+				`recipient; ${outcome}. Give update_draft ${field} again, with every recipient's address`,
+		);
+	}
 }
 
 /**

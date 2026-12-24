@@ -46,8 +46,8 @@ export async function openFolder(
  * @param message The message's bytes, its `flags` and its internal `date`.
  * @param refused What the error says when the server refuses, such as `Server refused to save the draft in "Drafts"`.
  * @return A promise of imapflow's answer, or false when the connection isn't logged in. Rejects with an ImapError, imapflow's
- *   its cause, when the server refuses, saying that the mailbox is full when the server gave that code; and with imapflow's
- *   error otherwise.
+ *   its cause, when the server refuses, saying that the mailbox is full when the server gave that code, or when the message
+ *   is over the size that it takes (imapflow then doesn't send it); and with imapflow's error otherwise.
  */
 export async function saveMessage(
 	client: Pick<ImapFlow, "append">,
@@ -58,8 +58,14 @@ export async function saveMessage(
 	try {
 		return await client.append(folder, raw, flags, date);
 	} catch (err) {
-		if (!isRefusal(err)) throw err;
-		const isFull = getErrorField(err, "serverResponseCode") === "OVERQUOTA";
-		throw new ImapError(`${refused}${isFull ? ": the mailbox is full" : ""}`, { cause: err });
+		const code = getErrorField(err, "serverResponseCode");
+		if (!isRefusal(err) && code !== "APPENDLIMIT") throw err;
+		const why =
+			code === "OVERQUOTA"
+				? ": the mailbox is full"
+				: code === "APPENDLIMIT"
+					? ": it is larger than the server takes"
+					: "";
+		throw new ImapError(`${refused}${why}`, { cause: err });
 	}
 }

@@ -12,7 +12,7 @@ import type { MailComposerAttachment, MailComposerOptions } from "nodemailer/lib
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, Fits, OriginalState, ToolConfig, ToolSpec } from "../../types/index.ts";
-import { attachedList, keptAttachments, outboxAttachments } from "../attachments.ts";
+import { attachedList, filesInText, keptAttachments, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
 	bodyArgs,
@@ -38,10 +38,10 @@ import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
 import { removeOne } from "../move.ts";
-import { recipientsArg, senderAddress } from "../recipients.ts";
+import { emptyGroup, recipientsArg, senderAddress } from "../recipients.ts";
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
-import { splitHeaders } from "../send.ts";
+import { refuseNameless, splitHeaders } from "../send.ts";
 import { sentDrafts } from "../sentDrafts.ts";
 import { oneLine, optionalBool, optionalString, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
@@ -257,7 +257,7 @@ async function savedAddresses(raw: Buffer): Promise<SavedAddresses> {
 			formatAddresses(keptAddresses(saved[field])) ??
 			NO_ADDRESS_OBJECTS.concat(saved[field] || [])
 				.flatMap((list) => list.value)
-				.map(({ name }) => `${formatAddresses([{ name }]) ?? ""}:;`)
+				.map(({ name }) => emptyGroup(name))
 				.join(", ");
 		if (text) out[field] = text;
 	}
@@ -507,10 +507,12 @@ export const draftHandlers = {
 		const uid = parseUid(given.uid);
 		const args = bodyArgs(given);
 		const newBody = textArg(args, "body") !== undefined;
-		const html = textArg(args, "html");
+		const givenHtml = textArg(args, "html");
+		// Only white space is no HTML: it would hide the text from most readers.
+		const html = givenHtml?.trim() === "" ? "" : givenHtml;
 		const newHtml = html !== undefined;
 		// One part alone never leaves the other as it was: most mail programs show the HTML, some only the text (D61).
-		const made = html?.trim() && !newBody ? await textOfHtml(html) : undefined;
+		const made = html && !newBody ? await textOfHtml(html) : undefined;
 		// Read whole or refused, before anything is read from the server.
 		const recipients = {
 			to: recipientsArg(args, "to"),
@@ -538,13 +540,16 @@ export const draftHandlers = {
 			// UIDs are only unique within one UIDVALIDITY: checked again before the old one is removed (CS7).
 			const validity = uidValidityOf(client.mailbox);
 			const p: ParsedMail = old._raw;
+			// Only the fields that are kept: a new list replaces the old one.
+			const keptFields = (["to", "cc", "bcc"] as const).filter((field) => !recipients[field]);
+			refuseNameless(p, uid, keptFields, "the draft is unchanged");
 			// A draft another program saved may be from another of the user's addresses; every draft here is from EMAIL_FROM.
 			const oldFrom = keptAddresses(p.from)?.[0];
 			const isFromChanged =
 				oldFrom !== undefined && oldFrom.address.toLowerCase() !== senderAddress(config.from)?.toLowerCase();
 			// The new version is a new message to every mail program, and send_draft would send it.
 			const sentBefore =
-				sentDrafts.describeSend(claim, { folder, uidValidity: validity }) ??
+				sentDrafts.describeSend(claim, { folder, uidValidity: validity, source: old._source }) ??
 				(hasFlag(old.flags, "\\Deleted")
 					? `Draft UID ${uid} is flagged \\Deleted: it was sent, replaced or deleted already`
 					: undefined);
@@ -591,14 +596,19 @@ export const draftHandlers = {
 					if (made?.text) mail.text = signed.text;
 				}
 			}
+			// The text these files were read as is replaced, so they would be gone without a word.
+			const textFiles = !files && (newBody || newHtml) ? await filesInText(client, uid) : [];
 			// Not given: every stored attachment is kept. Given: the files replace the draft's own, but an image the HTML
 			// (as it will be saved) still shows stays, so the body never points at nothing.
 			const isHtmlRemoved = Boolean(p.html) && !mail.html;
-			/** Whether an attachment is there only for the HTML that is removed: it goes with it, never out as a file. */
+			/** Whether an attachment is an image that is there only for the HTML that is removed: it goes with it, never out as a file. */
 			const isForOldHtml = (a: ReturnType<typeof keptAttachments>[number]): boolean =>
-				isHtmlRemoved && a.contentDisposition === "inline" && shownInHtml(a, p.html);
+				isHtmlRemoved &&
+				a.contentDisposition === "inline" &&
+				a.contentType.startsWith("image/") &&
+				shownInHtml(a, p.html);
 			const removedImages = keptAttachments(p).filter(isForOldHtml);
-			const stored = keptAttachments(p).filter((a) => !isForOldHtml(a));
+			const stored = [...keptAttachments(p).filter((a) => !isForOldHtml(a)), ...textFiles];
 			const kept = files ? stored.filter((a) => shownInHtml(a, mail.html)) : stored;
 			const parts = [...(files ? files.map((f) => f.attachment) : []), ...kept];
 			if (parts.length) mail.attachments = parts;

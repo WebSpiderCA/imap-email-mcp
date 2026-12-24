@@ -247,7 +247,7 @@ SIGNATURE_FILE "<path>" has another hard link, and an attachment folder holds to
 SIGNATURE_FILE "<path>" has another hard link, and an attachment folder can't be searched for it (<code>): use a copy
 ```
 
-Correct the file or the path. The file is read again for every message, so a tool can give the same errors later, without the path:
+Correct the file or the path, on Windows with its drive, such as `C:/mail/signature.txt`. The file is read again for every message, so a tool can give the same errors later, without the path:
 
 ```text
 SIGNATURE_FILE does not exist. Nothing was saved or sent; fix the file and try again.
@@ -282,7 +282,7 @@ IMAP_STATE_DIR can't be checked (<code>)
 IMAP_STATE_DIR: a folder above it can't be checked (<code>)
 ```
 
-Correct the path. The folder doesn't have to exist yet. If the path goes through a link, the link's target must exist.
+Correct the path, on Windows with its drive, such as `C:/mail/state`. The folder doesn't have to exist yet. If the path goes through a link, the link's target must exist.
 
 ```text
 IMAP_STATE_DIR is writable by group or others; only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)
@@ -587,7 +587,7 @@ Server refused to save the new draft in "<folder>"; the old draft is unchanged
 the mail server refused to save the copy in "<folder>"
 ```
 
-The first two end in `the mailbox is full` when the mail server says so. Otherwise look whether the folder is there, and whether the mailbox has room. The third stands in `sent_copy`: that email was sent.
+They end in `the mailbox is full` when the mail server says so, or in `it is larger than the server takes`: then leave out an attachment, or send a link to it. Otherwise look whether the folder is there, and whether the mailbox has room. The third stands in `sent_copy`: that email was sent.
 
 ### It isn't a draft
 
@@ -611,7 +611,13 @@ Someone else wrote after the message you are replying to. Decide which one to an
 <to, cc or bcc>: "<entry>" can't be read as a recipient, so nothing was saved or sent. …
 ```
 
-The entry is a name without an address, or has two addresses without a comma between them. Separate addresses with commas, or give each its own line.
+The entry is a name without an address, or has two addresses without a comma between them. Separate addresses with commas, or give each its own line. A double quote (`"`) that isn't closed, or stands in the middle of a name, can be the reason too.
+
+```text
+Draft UID <n> has "<entry>" in <to, cc or bcc>, which can't be read as a recipient; …
+```
+
+The draft was saved like that, often because you were still typing a name in your mail program. Correct it there, or have the assistant give the draft all addresses of that field again.
 
 ### There is no one to send it to
 

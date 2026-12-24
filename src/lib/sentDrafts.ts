@@ -149,21 +149,19 @@ export class SentDrafts {
 	}
 
 	/**
-	 * Tell whether a draft that update_draft is about to replace has been sent, by where it is stored.
+	 * Tell whether a draft that update_draft is about to replace has been sent, by where it is stored or by its content, as
+	 * claimContent does.
 	 *
 	 * @param claim The call's claimUid.
-	 * @param draft The draft's folder, and its UIDVALIDITY when it was read.
+	 * @param draft The draft as read: its folder, the folder's UIDVALIDITY and its source.
 	 * @return A sentence for the result or an error; undefined when this process knows of no send.
 	 */
-	public describeSend(
-		{ mailbox, uid }: UidClaim,
-		{ folder, uidValidity }: Pick<ReadDraft, "folder" | "uidValidity">,
-	): string | undefined {
-		const key = storedKey(mailbox, folder, uidValidity, uid);
-		if (this.outcomeUnknown.has(key)) {
+	public describeSend({ mailbox, uid }: UidClaim, { folder, uidValidity, source }: ReadDraft): string | undefined {
+		const keys = [contentKey(mailbox, source), storedKey(mailbox, folder, uidValidity, uid)];
+		if (keys.some((key) => this.outcomeUnknown.has(key))) {
 			return `Draft UID ${uid} may have gone out already: when this server sent it, the connection failed before the answer`;
 		}
-		const sentAt = this.sent.get(key);
+		const sentAt = keys.map((key) => this.sent.get(key)).find(Boolean);
 		return sentAt && `Draft UID ${uid} was already sent by this server at ${sentAt.toISOString()}`;
 	}
 

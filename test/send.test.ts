@@ -359,6 +359,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			assert.notEqual(renumbered, old);
 			assert.equal(await uidOf("second"), old, "the old UID names the other draft now");
 			assert.match((await call(mcp, "send_draft", { uid: renumbered })).error, SENT_BEFORE);
+			assert.match((await call(mcp, "update_draft", { uid: renumbered })).error, /was already sent by this server at /);
 			const other = await call(mcp, "send_draft", { uid: old });
 			assert.equal(other.sent, true, other.error);
 			assert.deepEqual(
@@ -425,6 +426,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 					(await call(mcp, "send_draft", { uid: renumbered })).error,
 					new RegExp(`^Error: Draft UID ${renumbered} was sent earlier by this server .* it is not sent again\\.`),
 				);
+				assert.match((await call(mcp, "update_draft", { uid: renumbered })).error, /may have gone out already: /);
 				assert.equal(smtp.state.messages, 1, "not sent twice");
 				assert.match((await call(mcp, "send_draft", { uid: old })).error, /unknown whether it was sent/, "tried");
 				assert.equal(smtp.state.messages, 2);

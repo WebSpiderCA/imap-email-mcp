@@ -1188,4 +1188,17 @@ describe("what the mail server refuses is named (3.0's audit)", () => {
 			assert.equal((await call(mcp, "send_email", message)).sent_copy, copy);
 		}
 	});
+
+	it("a draft that is larger than the server says it takes (APPENDLIMIT)", async (t) => {
+		const limit: MockPlugin = (server) => server.registerCapability("APPENDLIMIT=1000");
+		const imap = await startImap("gmail", [limit]);
+		t.after(() => imap.close());
+		const mcp = await connectMcp(envFor(imap.address().port));
+		t.after(() => mcp.close());
+		const { uid } = await call(mcp, "create_draft", { to: "a@example.com", subject: "s", body: "x" });
+		assert.equal(
+			(await call(mcp, "update_draft", { uid, body: "y".repeat(2000) })).error,
+			`Error: Server refused to save the new draft in "${LAYOUTS.gmail.drafts}"; the old draft is unchanged: it is larger than the server takes`,
+		);
+	});
 });

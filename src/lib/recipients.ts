@@ -28,8 +28,12 @@ export type RecipientField = "to" | "cc" | "bcc";
 /** What ends a line in the caller's text. An address each on its own line is a list, as with commas. */
 const LINE_BREAKS = /[\r\n\v\f\u0085\u2028\u2029]+/;
 
-/** A closed quoted string: a name or a local part, whose text is no list of addresses. */
-const QUOTED = /"(?:[^"\\]|\\.)*"/gs;
+/**
+ * A quoted string whose text is no list of addresses: a whole name, from the start of an entry to its `<` or a group's `:`,
+ * or a local part, whose address is the first group. Any other quote, such as one that isn't closed, can hide a recipient
+ * from the parser, so what follows it is searched too.
+ */
+const QUOTED = /(?<=^|[,;:])\s*"(?:[^"\\]|\\.)*"(?=\s*[<:])|("(?:[^"\\]|\\.)*"@[^\s<>(),;"]+)/gs;
 
 /** A run of text without white space or list syntax. A colon is list syntax too, but not in an address's [IPv6:...]. */
 const WORD = /[^\s<>(),;"]+/g;
@@ -51,20 +55,46 @@ const unreadable = (field: RecipientField, entry: string): InputError =>
 	);
 
 /**
- * What looks like an address in a text, wherever it stands outside a quoted string.
+ * What looks like an address in a text, wherever it stands outside a quoted name or local part (QUOTED).
  *
  * @param text A line of the caller's recipients.
  * @return Every word with an "@" inside it, in order, without the single quotes around it.
  */
 function findAddresses(text: string): string[] {
-	return [...text.replace(QUOTED, " ").matchAll(WORD)]
+	const quoted: string[] = [];
+	const rest = text.replace(QUOTED, (_match, address: string | undefined) => {
+		if (address) quoted.push(address);
+		return " ";
+	});
+	const words = [...rest.matchAll(WORD)]
 		.flatMap(([word]) => {
 			const literal = word.indexOf("@[");
 			return literal === -1 ? word.split(":") : [word.slice(word.lastIndexOf(":", literal) + 1)];
 		})
 		.map((word) => word.replace(/^'|'$/g, ""))
 		.filter((word) => /.@./.test(word));
+	return [...quoted, ...words];
 }
+
+/** An address to compare: `"ann"@x.com` and `Ann@X.com` are `ann@x.com`, as nodemailer leaves out quotes that aren't needed. */
+const comparable = (address: string): string => address.replace(/["\\]/g, "").toLowerCase();
+
+/** An empty group as header text. formatAddresses writes a name with an `@` as such a group already. */
+export function emptyGroup(name: string): EmptyGroup {
+	const text = formatAddresses([{ name }]) ?? "";
+	return `${text.replace(/:;$/, "")}:;`;
+}
+
+/**
+ * Whether nodemailer read an address that the text has. With quotes out of place it joins pieces of a list into one local
+ * part, which it quotes, or takes a quoted string for the whole address.
+ *
+ * @param address The address, as nodemailer read it.
+ * @param line The text it was read from.
+ * @return True when it has a local part and a domain, and one with quotes stands in the text as it is.
+ */
+const isWhole = (address: string | undefined, line: string): address is string =>
+	!!address && !/^@|[@"\\]$/.test(address) && (!address.startsWith('"') || line.includes(address));
 
 /**
  * The recipients in one line, in order, a group's members in its place.
@@ -77,15 +107,18 @@ function findAddresses(text: string): string[] {
 function parseLine(field: RecipientField, line: string): Recipients {
 	const out: Recipients = [];
 	for (const entry of addressparser(line)) {
-		if (entry.group && !entry.group.length) out.push(`${formatAddresses([{ name: entry.name }]) ?? ""}:;`);
+		if (entry.group && !entry.group.length) out.push(emptyGroup(entry.name));
 		// nodemailer flattens a group in a group, so a group's members are never groups.
 		for (const { name, address } of entry.group ?? [entry]) {
-			if (!address || /^@|@$/.test(address)) throw unreadable(field, name || line.trim());
+			if (!isWhole(address, line)) throw unreadable(field, name || line.trim());
 			out.push({ name, address });
 		}
 	}
-	const read = new Set(flatRecipients(out).map((r) => r.address));
-	const lost = findAddresses(line).find((text) => !read.has(text) || text.indexOf("@") !== text.lastIndexOf("@"));
+	// A name that repeats the address in other letters, as in `Ann@X.com <ann@x.com>`, is no one else.
+	const read = new Set(flatRecipients(out).map((r) => comparable(r.address)));
+	const lost = findAddresses(line).find(
+		(text) => !read.has(comparable(text)) || (!text.startsWith('"') && text.indexOf("@") !== text.lastIndexOf("@")),
+	);
 	if (lost !== undefined) throw unreadable(field, lost);
 	return out;
 }

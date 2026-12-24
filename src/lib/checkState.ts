@@ -31,7 +31,7 @@ import type { AccountConfig } from "../types/index.ts";
 import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.ts";
 import { MAX_UID } from "./constants.ts";
 import { EmailMcpError, getErrorField, InputError } from "./errors.ts";
-import { isFullPath } from "./fileNames.ts";
+import { pathProblem } from "./fileNames.ts";
 import { withStateLock } from "./stateLock.ts";
 
 /**
@@ -146,14 +146,15 @@ const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
  *
  * @param dir IMAP_STATE_DIR as configured.
  * @param options For the tests, passed on to othersMayWrite: `platform`, `uid`, `realpath` and `stat`.
- * @return A message naming IMAP_STATE_DIR, never the path: "must be an absolute path"; "can't be checked (CODE)" when
+ * @return A message naming IMAP_STATE_DIR, never the path: pathProblem's; "can't be checked (CODE)" when
  *   its stat fails other than with ENOENT ("error" for a failure with no code); "exists and is not a directory";
  *   othersMayWrite's problem (after ": a folder above it" when a folder above it is at fault) and OWNER_ONLY_ADVICE; or
  *   missingDirProblem's. Null when it is fine. Throws Node's TypeError when `dir` isn't a string, and TypeError when
  *   `options` is null (othersMayWrite's).
  */
 export function stateDirProblem(dir: string, options?: StateDirOptions): string | null {
-	if (!isFullPath(dir)) return `${STATE_VAR} must be an absolute path`;
+	const badPath = pathProblem(dir);
+	if (badPath) return `${STATE_VAR} ${badPath}`;
 	const path = resolve(dir);
 	let st: Stats;
 	try {
