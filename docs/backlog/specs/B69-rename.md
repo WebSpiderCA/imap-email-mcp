@@ -54,7 +54,7 @@ Checked against 50b203e (B61). The spec holds; no open question.
 | README: the title, the fork note, Quick Start and the three clients' configs | change |
 | README: the credential's name and mark, the clone's folder, the IMAP ID, the repository's links | stay |
 | `.env.example`: line 1 | changes; its credential names, paths and the mark stay |
-| The header comments in `src/` and `scripts/fix-dts-imports.js` (35 files) | change, each first paragraph wrapped again at 120 |
+| The header comments in `src/` and `scripts/fix-dts-imports.js` (35 files, and `markdown.ts` after merging B68) | change, each first paragraph wrapped again at 120 |
 | `src/index.ts`: the startup line; `src/lib/server.ts`: `title` | change, both from the new `DISPLAY_NAME` in `constants.ts` |
 | `src/lib/server.ts`: the server info's `name` | stays |
 | `src/lib/credentials.ts`: `MARKER`, `IMAP_EMAIL_MCP_CREDENTIAL_NAME`, the reader, the messages | stay |
@@ -92,7 +92,7 @@ posts report trouble both with and without the wrapper.
 
 **Proof**
 
-| Check | Result |
+| Check (the last run after merging B68, ed85b31) | Result |
 |---|---|
 | `save-password.ps1` and `.sh` against the base | the same |
 | `credentials.ts` against the base | line 2 only, the header comment |
@@ -100,7 +100,7 @@ posts report trouble both with and without the wrapper.
 | The built `.js` files without comments, against the base | only `index.js`, `constants.js` and `server.js` differ |
 | `tools/list` over stdio, base and new, with the default settings, everything on, and `IMAP_TOOLS=read` | the same text |
 | The startup line in those runs | differs only in the name |
-| `npm pack` | `webspiderca-imap-email-mcp-2.3.0.tgz`; the same 144 paths |
+| `npm pack` | `webspiderca-imap-email-mcp-2.3.0.tgz`; the same 148 paths |
 | `npx -y file:<that tarball>` started by the MCP SDK's client on Windows, `command: "npx"` | connects, 12 tools. From npm itself: not possible before the release |
 | The new and changed tests on the base | fail |
 

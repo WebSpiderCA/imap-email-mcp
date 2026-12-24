@@ -15,6 +15,7 @@ import type { AccountConfig, ArgsOf, OriginalState, ToolArgs, ToolConfig, ToolSp
 import { attachedList, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
+	bodyArgs,
 	buildRaw,
 	checkMessageSize,
 	forwardOptions,
@@ -312,18 +313,19 @@ export const sendHandlers = {
 	 *
 	 * @param config The account's config: ALLOW_SEND, SMTP_SAVE_SENT, its SMTP and IMAP settings, EMAIL_FROM, the Sent
 	 *   folder's override, and the signature's and ATTACHMENT_DIR's settings.
-	 * @param args The call's arguments (untrusted). A forward's (forwardOptions, which also needs a `to`) and attachments
-	 *   (outboxAttachments) are checked first, before any connection; so are the others of a new message (replyOptions,
-	 *   mailFromArgs). For a reply or a forward the others are checked after connecting (draftFromArgs).
+	 * @param given The call's arguments (untrusted). A Markdown body (bodyArgs), a forward's (forwardOptions, which also
+	 *   needs a `to`) and attachments (outboxAttachments) are checked first, before any connection; so are the others of a
+	 *   new message (replyOptions, mailFromArgs). For a reply or a forward the others are checked after connecting (draftFromArgs).
 	 * @return A promise of SendEmailResult. Rejects, nothing sent, in this order: with InputError when sending is off or
-	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST); as forwardOptions and outboxAttachments throw; for a reply or a
-	 *   forward, as withImap and draftFromArgs reject; for a new message, as replyOptions and mailFromArgs throw; as
+	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST); as bodyArgs, forwardOptions and outboxAttachments throw; for a
+	 *   reply or a forward, as withImap and draftFromArgs reject; for a new message, as replyOptions and mailFromArgs throw; as
 	 *   buildRaw rejects and checkMessageSize throws. Then rejects as sendMessage does when the send fails: with "unknown
 	 *   whether it was sent" (D13) when the connection failed after the server had the message.
 	 */
-	async send_email(config: AccountConfig, args: ArgsOf<typeof SEND_EMAIL_INPUT>): Promise<SendEmailResult> {
+	async send_email(config: AccountConfig, given: ArgsOf<typeof SEND_EMAIL_INPUT>): Promise<SendEmailResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_email);
 		if (!config.smtp.host) throw new InputError("SMTP_HOST is not configured");
+		const args = bodyArgs(given);
 		const forward = forwardOptions(args);
 		// Read once, only now that sending is allowed: the message sent and its Sent copy are built from these bytes.
 		const files = outboxAttachments(config, args);
