@@ -3,6 +3,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
 import * as errors from "../src/lib/errors.ts";
@@ -82,7 +84,9 @@ describe("the error classes (B60)", () => {
 				[err.name, err.message, err.cause, String(err)],
 				[name, "what went wrong", cause, `${name}: what went wrong`],
 			);
-			assert.ok(!("cause" in new errors[name]("x")), `${name}: no cause unless one is given`);
+			for (const options of [undefined, {}, { cause: undefined }])
+				assert.ok(!("cause" in new errors[name]("x", options)), `${name}: no cause unless one is given`);
+			assert.equal(new errors[name]("x", { cause: null }).cause, null);
 			for (const other of KINDS) assert.equal(err instanceof errors[other], other === name, `${name}, ${other}`);
 		}
 	});
@@ -99,11 +103,15 @@ describe("the error classes (B60)", () => {
 	});
 
 	it("a file that can't be read keeps the system's error as the cause, and its path out of the message", () => {
-		const signatureFile = join(import.meta.dirname, "no-such-signature.txt");
-		assert.throws(
-			() => readSignature({ signatureFile, attachmentDir: null }),
-			(err) => err instanceof errors.ConfigError && err.cause.code === "ENOENT" && !err.message.includes(signatureFile),
-		);
+		const dir = mkdtempSync(join(tmpdir(), "imap-mcp-b60-"));
+		try {
+			assert.throws(
+				() => readSignature({ signatureFile: join(dir, "none.txt"), attachmentDir: null }),
+				(err) => err instanceof errors.ConfigError && err.cause.code === "ENOENT" && !err.message.includes(dir),
+			);
+		} finally {
+			rmSync(dir, { recursive: true });
+		}
 	});
 
 	it("no reply to the message is SendOutcomeUnknownError; a connection refused before it is not", async () => {
@@ -134,6 +142,19 @@ describe("describeError: an error and its causes, for stderr (B60)", () => {
 		const bare = Object.assign(new Error("no stack"), { stack: undefined, cause: null });
 		assert.equal(describeError(bare, []), "Error: no stack\nCaused by: null");
 		assert.equal(describeError(undefined, []), "undefined");
+		assert.equal(
+			describeError({ message: "no Error", cause: { code: 1 } }, []),
+			"no Error\nCaused by: [object Object]",
+		);
+	});
+
+	it("prints a message once, with a line like a stack frame in it or changed after the error was made", () => {
+		const framed = describeError(new ImapError("one\n    at two\nthree"), []);
+		assert.match(framed, /^ImapError: one\n {4}at two\nthree\n {4}at /);
+		assert.equal(framed.split("three").length, 2);
+		const changed = new Error("refused");
+		changed.message += ": 550 no";
+		assert.match(describeError(changed, []), /^Error: refused: 550 no\n {4}at /);
 	});
 
 	it("never throws, whatever was thrown", () => {
@@ -268,6 +289,26 @@ describe("a server that echoes the password (B60)", () => {
 			}
 		});
 	}
+
+	it("SMTP, a STARTTLS reply cut off by the close: not in the error, nor in it with its causes", async () => {
+		for (const login of LOGINS) {
+			const server = await startEchoSmtp(login, "PLAIN", "STARTTLS");
+			// The IMAP password is another one: the SMTP server is sent only its own.
+			const smtp = { host: "127.0.0.1", port: server.port, secure: false, requireTls: true, ...login };
+			try {
+				const err = await rejection(sendMessage({ smtp, imap: { user: login.user, pass: "another" } }, MAIL));
+				assert.match(
+					err.message,
+					/^STARTTLS with the SMTP server failed \(Connection closed unexpectedly: 454 you said \[password\] and .* there\), so neither the password nor the message was sent\. /,
+				);
+				assert.ok(err instanceof SmtpError && err.cause.message.includes(login.pass), "the cause has the echo");
+				assertNoSecret(err.message, LOGINS, "the message");
+				assertNoSecret(describeError(err, LOGINS), LOGINS, "the chain");
+			} finally {
+				await server.close();
+			}
+		}
+	});
 
 	it("only the server's reply is changed: nodemailer's own words are not, whatever the password", async () => {
 		const login = { user: "u", pass: "command" };
