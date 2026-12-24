@@ -3,19 +3,20 @@
 // "ready", writes them when told to go, and answers with the errors it met.
 import { LogFile } from "../../src/lib/logFile.ts";
 
-const [path, maxBytes, name, count] = process.argv.slice(2);
+// The test gives all four.
+const [path, maxBytes, name, count] = process.argv.slice(2) as [string, string, string, string];
 const file = new LogFile(path, Number(maxBytes));
 
 process.on("message", () => {
-	const errors = [];
+	const errors: string[] = [];
 	for (let i = 0; i < Number(count); i++) {
 		try {
 			file.append(`${name} ${i} ${"x".repeat(80)}`);
 		} catch (err) {
-			errors.push(err.message);
+			errors.push((err as Error).message);
 		}
 	}
-	process.send(errors);
+	process.send?.(errors);
 	process.disconnect();
 });
-process.send("ready");
+process.send?.("ready");

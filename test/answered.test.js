@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
-import { call, connectConfig, connectMcp, envFor, sendEnv } from "./support/mcp.js";
+import { call, connectConfig, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
 import {
 	accountImap,
 	appendRaw,
@@ -22,7 +22,7 @@ import {
 	refuse,
 	startImap,
 	startSmtp,
-} from "./support/mocks.js";
+} from "./support/mocks.ts";
 
 const close = (server) => new Promise((resolve) => server.close(resolve));
 const uids = (res) => res.messages.map((m) => m.uid);

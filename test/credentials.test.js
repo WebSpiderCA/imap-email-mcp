@@ -25,13 +25,13 @@ import {
 	resolvePasswords,
 } from "../src/lib/credentials.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
-import { BASH } from "./support/bash.js";
-import { INDEX_PATH } from "./support/mcp.js";
+import { BASH } from "./support/bash.ts";
+import { INDEX_PATH } from "./support/mcp.ts";
 
 /**
  * Every variable loadConfig reads. index.ts is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
- * DG5), then with the test's own settings. test/support/mcp.js (for the other test files) and this file keep the same
+ * DG5), then with the test's own settings. test/support/mcp.ts (for the other test files) and this file keep the same
  * list, and test/config.test.js and this file each check it against src/lib/config.ts.
  */
 const SERVER_SETTINGS = [

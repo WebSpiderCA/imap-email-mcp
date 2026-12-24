@@ -55,9 +55,9 @@ Then, in the examples below, use `node /path/to/imap-email-mcp/dist/index.js`, w
 
 ### Claude Code (CLI)
 
-**Important:** Claude Code CLI uses `claude mcp add`, not config files.
+The [plugin](plugin/README.md) is the simplest way: it asks for the settings in a form and gives Claude rules for handling email safely. Or add the server yourself with `claude mcp add`. Use one of the two, or Claude gets every tool twice.
 
-First save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
+**For both,** first save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
 
 - **Windows:** `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass`
 - **macOS:** `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w`
@@ -70,7 +70,16 @@ With a clone, use its script instead, from the clone's folder. It also checks th
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp   # Windows
 ```
 
-Then add the server with the credential's name, not the password:
+**With the plugin,** run these in Claude Code, fill in the form (it asks for the credential's name, never the password) and restart Claude Code:
+
+```text
+/plugin marketplace add WebSpiderCA/imap-email-mcp
+/plugin install imap-email@imap-email-mcp
+```
+
+The [plugin's README](plugin/README.md) explains each setting, how to turn on sending, permanent delete and attachments, what is stored where, and how to remove everything. The plugin is for one mail account. For [several accounts](#several-accounts), use `claude mcp add`.
+
+**With `claude mcp add`,** give the server the credential's name, not the password:
 
 ```bash
 claude mcp add imap-email -s user \
@@ -869,7 +878,7 @@ npm test
 
 The server is moving to TypeScript one module at a time (3.0): `src/` holds the sources (TypeScript and the JavaScript not yet converted, built and run together, with the types several modules share in `src/types/`), and `tsc` builds them into `dist/` with type declarations. `npm run build` lints and rebuilds `dist/` (a lint error fails the build); `npm run typecheck` type-checks `src/` without building; `npm run docs:tools` writes `docs/reference/tools.md` from the tool definitions; run it after changing one, since CI fails when the file is out of date (`npm run docs:check`). `npm run dev` runs the server from `src/` directly (Node 22.18 and later strip the types themselves, so no build is needed), and `npm start` runs the built `dist/index.js`. `npm test` runs against `src/`; the tests that start the server as a child process start the file `IMAP_MCP_ENTRY` names instead when it is set, which is how CI tests the built `dist/index.js`.
 
-The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched. `npm test` also loads `test/support/nodelay.js` (`--import`), which turns off Nagle's algorithm on the tests' own sockets; without it (`node --test test/read.test.js` directly, say) the tests still pass but run about ten times slower on Linux, and the check that the preload works is skipped.
+The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched. `npm test` also loads `test/support/nodelay.ts` (`--import`), which turns off Nagle's algorithm on the tests' own sockets; without it (`node --test test/read.test.js` directly, say) the tests still pass but run about ten times slower on Linux, and the check that the preload works is skipped.
 
 `test/credentials.test.js` covers the credential-store reader (`src/lib/credentials.js`) with a stand-in for `execFile` on every OS, and `save-password.sh`'s Linux path under bash with stand-ins for `uname` and `secret-tool` (on Windows, Git for Windows' bash); on Windows it also writes uniquely named test credentials to Credential Manager (directly and through `save-password.ps1`), reads them back with the server's reader, starts `src/index.js` with one, and deletes them.
 

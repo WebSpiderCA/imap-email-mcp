@@ -90,7 +90,7 @@ The message lists the variables it found. Keep one way and remove the variables 
 IMAP_<n>_NAME is not set, but <variables> are: every numbered account needs a name
 IMAP_<n>_NAME: account name "<name>" must be 1 to 32 lower-case letters, digits, "_" or "-", starting with a letter or digit
 IMAP_<n>_NAME: account name "all" is reserved (it means every account)
-IMAP_<n>_NAME and IMAP_<n>_NAME are both "<name>": account names must be unique
+IMAP_<n>_NAME and IMAP_<m>_NAME are both "<name>": account names must be unique
 ```
 
 A variable is `IMAP_<n>_` and the setting's name without its own `IMAP_`: `IMAP_HOST` becomes `IMAP_1_HOST`, and `SMTP_HOST` becomes `IMAP_1_SMTP_HOST`.
@@ -113,13 +113,15 @@ IMAP_ACCOUNTS_FILE "<path>" is writable by group or others; someone else could p
 IMAP_ACCOUNTS_FILE "<path>" is owned by another user; someone else could point its accounts at their own server: …
 IMAP_ACCOUNTS_FILE "<path>" can't be checked (<code>); someone else could point its accounts at their own server: …
 IMAP_ACCOUNTS_FILE "<path>": the folder "<folder>" above it is writable by group or others; someone else could …
+IMAP_ACCOUNTS_FILE "<path>": the folder "<folder>" above it is owned by another user; someone else could …
+IMAP_ACCOUNTS_FILE "<path>": the folder "<folder>" above it can't be checked (<code>); someone else could …
 ```
 
 Linux and macOS only. The file says which server each password goes to, so only you (or root) may own it and every folder above it, and only the owner may write them. Run `chmod go-w` on the file or the folder named, or move the file to a place only you can write.
 
 ```text
 IMAP_ACCOUNTS_FILE "<path>" is not UTF-8 text
-IMAP_ACCOUNTS_FILE "<path>" is not valid JSON at line <n> column <n>
+IMAP_ACCOUNTS_FILE "<path>" is not valid JSON at line <n> column <m>
 IMAP_ACCOUNTS_FILE "<path>": the key "<key>" appears twice in one object
 IMAP_ACCOUNTS_FILE "<path>" must hold { "accounts": { "<name>": { "IMAP_HOST": "...", ... } } }
 IMAP_ACCOUNTS_FILE "<path>": unknown key "<key>" (the file holds only "accounts")
@@ -128,7 +130,7 @@ IMAP_ACCOUNTS_FILE "<path>" lists <n> accounts; the most is 20
 IMAP_ACCOUNTS_FILE: account name "<name>" must be 1 to 32 lower-case letters, digits, "_" or "-", starting with a letter or digit
 account "<name>" (IMAP_ACCOUNTS_FILE) must be an object of settings (got <type>)
 account "<name>" (IMAP_ACCOUNTS_FILE): unknown setting "<key>"
-account "<name>" (IMAP_ACCOUNTS_FILE): <setting> must be a <type> (got <type>)
+account "<name>" (IMAP_ACCOUNTS_FILE): <setting> must be a <type> (got <other type>)
 account "<name>" (IMAP_ACCOUNTS_FILE): <setting> must be a positive whole number of at most <n> (got "<value>")
 account "<name>" (IMAP_ACCOUNTS_FILE): IMAP_PASSWORD is not allowed in the file (no passwords in it): set IMAP_PASSWORD_CREDENTIAL to a stored credential's name
 ```
@@ -142,7 +144,7 @@ IMAP_ACCOUNTS_FILE "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside
 IMAP_LOG_FILE "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside every attachment folder, since a file there can be attached and mailed out
 SIGNATURE_FILE "<path>" is inside ATTACHMENT_DIR; keep the signature outside the attachment folder
 SIGNATURE_FILE "<path>" is inside another account's attachment folder; keep the signature outside every attachment folder
-<account> and <account>: ATTACHMENT_DIR "<folder>" and "<folder>" are the same folder or one is inside the other: give each account a folder of its own
+<account> and <other account>: ATTACHMENT_DIR "<folder>" and "<other folder>" are the same folder or one is inside the other: give each account a folder of its own
 ```
 
 Move the file, or choose another folder for `ATTACHMENT_DIR`. With several accounts the message also says whose folder it is.
@@ -252,6 +254,9 @@ ATTACHMENT_DIR "<path>" does not exist
 ATTACHMENT_DIR "<path>" is not a folder
 ATTACHMENT_DIR "<path>" can't be read (<code>)
 ATTACHMENT_DIR "<path>" is a symbolic link or junction; it must be a real folder
+ATTACHMENT_DIR "<path>": outbox is not a folder
+ATTACHMENT_DIR "<path>": outbox is a symbolic link or junction; it must be a real folder
+ATTACHMENT_DIR "<path>": outbox can't be read (<code>)
 ATTACHMENT_DIR "<path>": outbox can't be created (<code>)
 ATTACHMENT_DIR "<path>": outbox does not resolve to a folder inside ATTACHMENT_DIR
 ```
@@ -264,6 +269,7 @@ Make the folder yourself: the server makes only `outbox/` and `received/` in it.
 IMAP_STATE_DIR must be an absolute path
 IMAP_STATE_DIR exists and is not a directory
 IMAP_STATE_DIR can't be checked (<code>)
+IMAP_STATE_DIR: a folder above it can't be checked (<code>)
 ```
 
 Correct the path. The folder doesn't have to exist yet. If the path goes through a link, the link's target must exist.
@@ -271,11 +277,14 @@ Correct the path. The folder doesn't have to exist yet. If the path goes through
 ```text
 IMAP_STATE_DIR is writable by group or others; only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)
 IMAP_STATE_DIR is owned by another user; only your user (or root) may own it and every folder above it, …
+IMAP_STATE_DIR can't be checked (<code>); only your user (or root) may own it and every folder above it, …
 IMAP_STATE_DIR: a folder above it is writable by group or others; only your user (or root) may own it and every folder above it, …
+IMAP_STATE_DIR: a folder above it is owned by another user; only your user (or root) may own it and every folder above it, …
+IMAP_STATE_DIR: a folder above it can't be checked (<code>); only your user (or root) may own it and every folder above it, …
 IMAP_STATE_DIR: a folder above it is writable by group or others; only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w); it doesn't exist yet: in a shared folder such as /tmp, make it yourself first (mkdir -m 700)
 ```
 
-Linux and macOS only. Someone who can write there could hide new mail from you. Run `chmod go-w` on the folder, or choose one in your home folder. When the message says that the folder doesn't exist yet, and the one above it is shared (`/tmp`, say), don't change the shared one: make yours first, with `mkdir -m 700`.
+Linux and macOS only. Someone who can write there could hide new mail from you. A folder that can't be checked is refused too; the code says why (`EACCES`: no permission). Run `chmod go-w` on the folder, or choose one in your home folder. When the message says that the folder doesn't exist yet, and the one above it is shared (`/tmp`, say), don't change the shared one: make yours first, with `mkdir -m 700`.
 
 ### The log file can't be used
 
@@ -295,6 +304,8 @@ Choose another file, in a folder that exists. Beside the log the server also use
 IMAP_LOG_FILE "<path>" is owned by another user
 IMAP_LOG_FILE "<path>" can be read or written by others (chmod 600 it)
 IMAP_LOG_FILE "<path>": the folder "<folder>" is writable by group or others; only your user (or root) may own it …
+IMAP_LOG_FILE "<path>": the folder "<folder>" is owned by another user; only your user (or root) may own it …
+IMAP_LOG_FILE "<path>": the folder "<folder>" can't be checked (<code>); only your user (or root) may own it …
 ```
 
 Linux and macOS only. Run the `chmod` the message names, or choose a folder only you can write.
@@ -546,7 +557,7 @@ A received message that was moved to Drafts isn't a draft, and is never changed 
 ### A reply isn't to the latest message
 
 ```text
-UID <n> in "<folder>" is not the latest message in its conversation: a newer one from someone else is UID <n> in "<folder>". …
+UID <n> in "<folder>" is not the latest message in its conversation: a newer one from someone else is UID <m> in "<other folder>". …
 ```
 
 Someone else wrote after the message you are replying to. Decide which one to answer. To answer the older one, ask for `reply_to_latest: false`. See [Unanswered mail and safe replies](../../README.md#unanswered-mail-and-safe-replies).
@@ -592,9 +603,9 @@ Shorten or simplify the body, or send it as plain text. An ordinary mail doesn't
 
 ```text
 With its attachments the message is <n> bytes (base64 makes a file about a third larger); the most is 26214400 bytes (25 MiB). …
-Draft UID <n> is <n> bytes; send_draft sends at most 26214400 bytes (25 MiB)
+Draft UID <n> is <size> bytes; send_draft sends at most 26214400 bytes (25 MiB)
 The original's attachments come to over 26214400 bytes (25 MiB), the most one message carries. Give include_attachments: false to forward it without them. …
-UID <n> has <n> attachments; a forward carries at most 100. Give include_attachments: false to forward it without them …
+UID <n> has <count> attachments; a forward carries at most 100. Give include_attachments: false to forward it without them …
 ```
 
 Send fewer or smaller files, or forward the text only, with `include_attachments: false`.
@@ -616,9 +627,9 @@ Only files that you put in `outbox/` can be attached, by their names alone. Copy
 ### An attachment isn't saved
 
 ```text
-it is about <n> bytes; the most is <n> bytes (MAX_ATTACHMENT_BYTES)
+it is about <size> bytes; the most is <limit> bytes (MAX_ATTACHMENT_BYTES)
 received/ holds <n> files; the most is 10000: remove some first
-received/ holds <n> bytes and this is <n>; the most it holds is <n> bytes (MAX_RECEIVED_BYTES): remove files from received/ first
+received/ holds <total> bytes and this is <size>; the most it holds is <limit> bytes (MAX_RECEIVED_BYTES): remove files from received/ first
 this call saved <n> bytes already; one call saves at most 268435456 bytes: save it in another call (with index)
 not attempted: at most 100 are tried per call; save it with index
 ```

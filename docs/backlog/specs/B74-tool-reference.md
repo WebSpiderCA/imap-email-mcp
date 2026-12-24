@@ -112,3 +112,23 @@ b72-security-architecture was merged in again with B68, B69 and B71. The review 
 | With several accounts `list_emails` and `search_emails` say one sentence more since B67's review, and the reference left it out unseen | Fixed: the section on several accounts shows it, and the script stops at any other difference it can't show |
 | Troubleshooting lacked B68's Markdown errors, and what to do about `it doesn't exist yet: in a shared folder such as /tmp …`; it said that a folder in `/tmp` can't be used | Fixed with the merge |
 | The FAQ said that the log never holds email content | Fixed: unless `IMAP_LOG_CONTENT` is on |
+
+### B74 review (PR #88), step 1
+
+omp's review of cd872c4 (2026-12-23, 13 min 43 s, $0.07; 156,668 tokens in, 9,535,232 cached, 106,664 out). Every finding is right.
+
+| Finding | Outcome |
+|---|---|
+| 1. Startup messages put together from parts were missing from the page (`outbox is not a folder`; the folder above `IMAP_STATE_DIR`, `IMAP_ACCOUNTS_FILE` or `IMAP_LOG_FILE` owned by another user or not checkable), and the test couldn't see it | Fixed: 11 messages added. A new test makes each form (the three problems of `othersMayWrite` at each place, `outbox` as a file and as a link) and looks for it on the page: 9 were missing. The other test also takes `...Problems` functions, `unshift` and messages without words of their own |
+| 2. The generator passed over a changed `required`, a changed or removed result field, and other differences by a setting or by several accounts | Fixed: `requireSameRest` stops it at any difference that isn't text or something only one of the two has. A test for each kind |
+| 3. The tests didn't check the type, bounds and default cells, the "Needs" and "Its numbers depend on" lines, or the section on several accounts | Fixed: all are compared with the definitions |
+| 4. The same `<n>` twice in one message for two values | Fixed in 9 messages, and a test finds a repeated marker |
+
+### B74 review (PR #88), fix check 1
+
+omp on 5070740 (2026-12-23, 8 min 9 s, $0.03; 55,468 tokens in, 2,109,696 cached, 60,312 out): all four fixed, no new finding. Confirmed.
+
+#### Leftover nits (fix check 1)
+
+- `test/docs.test.js`, "shows what several accounts add": the Type column of the added fields, and the type and bounds beside each group of tools, are not compared with the definitions.
+- `test/docs.test.js`, "shows every description word for word": a bounds cell is compared by its numbers, not its words (`items`, `characters`, `no item twice`).

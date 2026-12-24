@@ -6,8 +6,8 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { replyableId } from "../src/lib/messageIds.ts";
-import { call, connectMcp, envFor, sendEnv } from "./support/mcp.js";
-import { hoodiecrow, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse, startSmtp } from "./support/mocks.js";
+import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
+import { hoodiecrow, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse, startSmtp } from "./support/mocks.ts";
 
 const threadDay = (d, h = 12) => new Date(Date.UTC(2026, 3, d, h));
 
