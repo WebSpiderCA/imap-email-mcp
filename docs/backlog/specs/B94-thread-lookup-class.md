@@ -105,3 +105,7 @@ The review stage ran the build stage's comparison again, with a count of the bou
 but one: the bound on the searches of a folder (MAX_THREAD_SEARCHES). 3,000 more, made for long chains, wide fans and late failures, reach that
 one too (137 times); in 749 a folder failed in the second round or later. Old and new sent the same commands and gave the same result or error in
 all of them, and in the 3,000 no unsafe ID reached a SEARCH. The scripts aren't in the repository.
+
+### B94 review (PR #99), step 3: fix check 1
+
+omp on d5c6087: confirmed, nothing new. 1 minute, 19 K tokens in (0.4 M cached), 5 K out, under $0.01. No nit is left over.
