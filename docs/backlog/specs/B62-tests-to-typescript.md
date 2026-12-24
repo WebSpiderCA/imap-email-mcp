@@ -202,9 +202,8 @@ Built on B62a at 628b47d, with its review fixes (c47a4d2, B70 in it) merged in. 
   - `schemas`: a limit of 101, UID 0, a description lost.
   - `statelock`: a wait of one second, a lock never stale, the corrupt file's copy not flushed.
   - `naming`: the display name, the credentials' mark, the package's name.
-- **Not caught, before or after:** in `tools/send`, a second call for a draft in flight is refused twice, by its UID and by its content, with
-  one message. With the first check gone, "sends a draft once when two send_draft calls for it run at the same time" still passes.
-  The refactor of `tools/send` should know it.
+- **For the refactor of `tools/send`:** a draft in flight is claimed by its UID, then by its content. Without the first claim, `tools`'s
+  test of two calls at the same time still passes (before the conversion too), as the second refuses it; two of `send`'s fail.
 
 ## Review
 
