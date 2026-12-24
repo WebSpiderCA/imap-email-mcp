@@ -1,0 +1,306 @@
+# B71: a pushed tag v1.2.3 publishes to npm the tarball this run built and tested, then makes the GitHub Release with that
+# tarball and its SBOM. npm takes this repository's OIDC token (trusted publishing), so no npm token is stored anywhere.
+#
+# Every other run is a dry run: check and build only, neither of which may write or ask for an OIDC token. A dry run starts
+# by hand, or when a push to any branch changes this file or its scripts (by hand works only once this file is on main).
+#
+# npm's trusted publisher names this file: renaming it stops publishing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["**"]
+    # GitHub doesn't apply paths to a pushed tag.
+    paths:
+      - .github/workflows/release.yml
+      - scripts/changelog-section.js
+      - scripts/release-check.js
+  workflow_dispatch:
+
+permissions: {}
+
+# A second run for the same tag waits for the first. A run is never stopped half-way through a release.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash # with pipefail
+
+jobs:
+  # Installs nothing, so no dependency's code runs before the version, the SBOM and the release's text are settled.
+  check:
+    name: check the version, write the SBOM and the release's text
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # to read the npm environment's rules
+    outputs:
+      name: ${{ steps.check.outputs.name }}
+      version: ${{ steps.check.outputs.version }}
+      commit: ${{ steps.check.outputs.commit }}
+      tarball: ${{ steps.check.outputs.tarball }}
+      sbom: ${{ steps.check.outputs.sbom }}
+      sbom-sha256: ${{ steps.text.outputs.sbom-sha256 }}
+      notes-sha256: ${{ steps.text.outputs.notes-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # main, the tags and the merge commits
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # GitHub makes a missing environment, without rules, when a job names it: publishing would then ask nobody.
+      - name: read the npm environment's rules
+        id: environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments?per_page=100" \
+            --jq '[.environments[] | select(.name == "npm") | .protection_rules[].type] | join(" ")')
+          echo "rules=$rules" >> "$GITHUB_OUTPUT"
+      - name: check the tag, the commit, the CHANGELOG and package.json
+        id: check
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
+          ENVIRONMENT_RULES: ${{ steps.environment.outputs.rules }}
+        run: node scripts/release-check.js
+      # The text goes to files only: a line of it in the log could be read as a workflow command.
+      - name: write the SBOM and the release's text
+        id: text
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+          SBOM: ${{ steps.check.outputs.sbom }}
+        run: |
+          mkdir release-text
+          npm sbom --package-lock-only --omit=dev --sbom-format=spdx > "release-text/$SBOM"
+          node scripts/changelog-section.js "$VERSION" "$GITHUB_SHA" > release-text/notes.md
+          cat release-text/notes.md >> "$GITHUB_STEP_SUMMARY"
+          cd release-text
+          echo "sbom-sha256=$(sha256sum "$SBOM" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          echo "notes-sha256=$(sha256sum notes.md | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-text
+          path: release-text/
+          if-no-files-found: error
+          overwrite: true # when the whole run is started again
+          retention-days: 30
+
+  # Runs the development dependencies, so it may only read. What it hands on is the tarball and its SHA-256.
+  build:
+    name: build, test and pack
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # No dependency needs its install script. npm pack builds dist/ (package.json's prepack).
+      - run: npm ci --ignore-scripts
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm audit --omit=dev
+      - name: pack, once
+        id: pack
+        env:
+          TARBALL: ${{ needs.check.outputs.tarball }}
+        run: |
+          npm pack
+          echo "sha256=$(sha256sum "$TARBALL" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      # Uploaded before it is tried, so nothing the trial installs can change what is handed on.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball
+          path: ${{ needs.check.outputs.tarball }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+      - name: install the tarball in an empty folder
+        env:
+          TARBALL: ${{ needs.check.outputs.tarball }}
+        run: |
+          mkdir "$RUNNER_TEMP/try"
+          cd "$RUNNER_TEMP/try"
+          echo '{ "private": true }' > package.json
+          npm install --no-audit "$GITHUB_WORKSPACE/$TARBALL"
+          # Not a check: what npm audit tells someone who installs the package goes into the run's summary.
+          { echo '### npm audit for someone who installs the package'; echo '```text'; npm audit || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: start its command, and list its tools as an MCP client does
+        env:
+          IMAP_HOST: 127.0.0.1
+          IMAP_USER: nobody
+          IMAP_PASSWORD: none
+        run: |
+          command="$RUNNER_TEMP/try/node_modules/.bin/$(node -p 'Object.keys(require("./package.json").bin)[0]')"
+          timeout 60 "$command" < /dev/null 2>&1 | grep 'running on stdio'
+          IMAP_MCP_ENTRY="$command" node --test --test-timeout=120000 --import ./test/support/nodelay.js test/entry.test.js
+
+  # Has no checkout and installs nothing: the only file it handles is the tarball.
+  publish:
+    name: publish to npm
+    needs: [check, build]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Named only for a tag, so a dry run can't make GitHub create the environment.
+    environment: ${{ github.ref_type == 'tag' && 'npm' || '' }}
+    permissions:
+      id-token: write # npm's trusted publishing
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarball
+          path: release
+      # npm never takes a version twice: a run started again finds it there, and goes on only if it is this tarball.
+      - name: publish the tarball, unless npm has it already
+        env:
+          NAME: ${{ needs.check.outputs.name }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TARBALL: ${{ needs.check.outputs.tarball }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != "refs/tags/v$VERSION" ]]; then
+            echo "Not the pushed tag v$VERSION: nothing is published."
+            exit 1
+          fi
+          cd release
+          echo "$SHA256  $TARBALL" | sha256sum --check --strict -
+          status=$(curl --silent --show-error --max-time 60 --retry 3 --output published.json --write-out '%{http_code}' \
+            "https://registry.npmjs.org/${NAME/\//%2f}/$VERSION")
+          case "$status" in
+            404)
+              npm publish "./$TARBALL" --ignore-scripts --loglevel=verbose
+              ;;
+            200)
+              ours=$(node -p '"sha512-" + crypto.createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64")' "$TARBALL")
+              theirs=$(node -p 'JSON.parse(fs.readFileSync("published.json", "utf8")).dist.integrity')
+              if [[ "$ours" != "$theirs" ]]; then
+                echo "npm has another tarball as $VERSION: $theirs, not $ours."
+                exit 1
+              fi
+              echo "npm already has this tarball as $VERSION."
+              ;;
+            *)
+              echo "npm's registry answered $status, so whether $VERSION is published is unknown."
+              exit 1
+              ;;
+          esac
+
+  # Has no checkout and runs no code from the repository or its dependencies.
+  release:
+    name: attest, and make the GitHub Release
+    needs: [check, build, publish]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the release
+      id-token: write # the attestations' signatures
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarball
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-text
+          path: release
+      - name: check the files, the tag, and whether the release exists
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+          TARBALL: ${{ needs.check.outputs.tarball }}
+          TARBALL_SHA256: ${{ needs.build.outputs.sha256 }}
+          SBOM: ${{ needs.check.outputs.sbom }}
+          SBOM_SHA256: ${{ needs.check.outputs.sbom-sha256 }}
+          NOTES_SHA256: ${{ needs.check.outputs.notes-sha256 }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != "refs/tags/v$VERSION" ]]; then
+            echo "Not the pushed tag v$VERSION: no release is made."
+            exit 1
+          fi
+          cd release
+          printf '%s  %s\n' "$TARBALL_SHA256" "$TARBALL" "$SBOM_SHA256" "$SBOM" "$NOTES_SHA256" notes.md | sha256sum --check --strict -
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)
+          if [[ "$tagged" != "$COMMIT" ]]; then
+            echo "The tag v$VERSION is now on $tagged, not on $COMMIT, which this run built."
+            exit 1
+          fi
+          # "true" is a draft, which gh leaves when it is stopped half-way; "false" is a published release.
+          if draft=$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> "$RUNNER_TEMP/view.txt"); then
+            echo "draft=$draft" >> "$GITHUB_OUTPUT"
+          elif grep -q 'release not found' "$RUNNER_TEMP/view.txt"; then
+            echo "draft=none" >> "$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/view.txt"
+            exit 1
+          fi
+      - name: attest where the tarball was built
+        if: steps.state.outputs.draft != 'false'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/${{ needs.check.outputs.tarball }}
+      - name: attest the tarball's SBOM
+        if: steps.state.outputs.draft != 'false'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/${{ needs.check.outputs.tarball }}
+          sbom-path: release/${{ needs.check.outputs.sbom }}
+      - name: make the GitHub Release, or finish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TARBALL: ${{ needs.check.outputs.tarball }}
+          TARBALL_SHA256: ${{ needs.build.outputs.sha256 }}
+          SBOM: ${{ needs.check.outputs.sbom }}
+          DRAFT: ${{ steps.state.outputs.draft }}
+        run: |
+          cd release
+          case "$DRAFT" in
+            none)
+              gh release create "v$VERSION" "$TARBALL" "$SBOM" --verify-tag --title "Version $VERSION" --notes-file notes.md
+              ;;
+            true)
+              gh release upload "v$VERSION" "$TARBALL" "$SBOM" --clobber
+              gh release edit "v$VERSION" --verify-tag --title "Version $VERSION" --notes-file notes.md --draft=false
+              ;;
+            false)
+              # gh publishes a release only once both files are in it. The SBOM isn't compared: npm stamps each one.
+              gh release view "v$VERSION" --json assets --jq '.assets[] | "\(.digest) \(.name)"' > "$RUNNER_TEMP/assets.txt"
+              if ! grep -qxF "sha256:$TARBALL_SHA256 $TARBALL" "$RUNNER_TEMP/assets.txt"; then
+                echo "The release v$VERSION exists without this tarball: look at it by hand."
+                exit 1
+              fi
+              echo "The release v$VERSION exists, with this tarball."
+              ;;
+            *)
+              echo "The release's state is unknown: $DRAFT"
+              exit 1
+              ;;
+          esac
