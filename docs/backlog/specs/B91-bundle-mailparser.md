@@ -199,3 +199,11 @@ omp's run: 5 minutes, 1.25 million tokens (1.17 million cached), $0.02.
 | The README says an install may pick newer versions than the SBOM names; of `domutils` it picks an older one (Claude) | Fixed |
 
 omp's run: 9 minutes, 4.37 million tokens (4.23 million cached), $0.04.
+
+### B91 review (PR #92), step 3: fix check 1 of 0af9343
+
+Confirmed: the four findings are settled, and nothing new. 2 minutes, 0.51 million tokens (0.47 million cached), $0.01.
+
+#### Leftover nits (fix check 1)
+
+- `test/release.test.ts`, `writeSbom`: npm still gets the `npm_config_*` variables of whoever runs the test; only the `.npmrc` is left out.
