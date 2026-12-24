@@ -205,7 +205,10 @@ const uidValidityOf = (mailbox: MailboxObject | false): bigint | undefined =>
 /** list_drafts' arguments. */
 const LIST_DRAFTS_INPUT = z.object({ limit: limitProp, ...previewsProp });
 
-/** list_drafts' result. Both counts and `messages` are optional only to fit listMessages' type: it is never compact here. */
+/**
+ * list_drafts' result. `total_matches` and `messages` are in every one: they are optional only to fit listMessages'
+ * type, which has other fields in their place with has_attachment and for the compact format.
+ */
 const LIST_DRAFTS_OUTPUT = z.object({
 	folder: z.string(),
 	total_matches: z.int().optional(),
