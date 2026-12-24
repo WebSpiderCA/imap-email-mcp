@@ -207,16 +207,22 @@ Built on B62a at 628b47d, with its review fixes (c47a4d2, B70 in it) merged in. 
 
 ### B62c's record
 
-Built on B62a at 628b47d, with backlog-v3.0 (B62a, B70, B73, B74 merged) merged in. The steps above were followed as they are.
+Built on B62a at 628b47d, with backlog-v3.0 (d0de62c: B62a, B62b, B70, B73, B74) merged in. The steps above were followed as they are.
 
 - **What the code runs is as it was.** With the types taken out, each new file differs from the old one only where a type needed it:
   `?.` where the test fails without the item, a value or a table given a name so that it has a type, the folders of a layout's
   storage changed in place (`storage.INBOX.messages = …`), and two checks in `read` with their halves swapped, since after
-  `!("preview" in msg)` the compiler takes `msg` for impossible. The timing tests in `markdown` and `trim` have types only.
+  `!("preview" in msg)` the compiler takes `msg` for impossible. The timing tests in `markdown` and `trim` have types only, but for
+  the next point.
+- **One limit changed,** in a commit of its own, as it failed CI on correct code: in `markdown`, "many images in one link, or many
+  quoted attributions, are read once each" allows the attributions 40 times the other lines' time, not 8. CI's Windows measured 8.2
+  and 8.8 times, this machine 4; with the slowdown put back (`(?<!^>.*\r?\n)` out of `NOT_MARKDOWN`) it is about 330, and the test
+  fails. The images keep their 8: 1.1 times on correct code, 13 to 18 with their slowdown put back (`isBlankLink` called for
+  hidden links too), which fails at 8 each time and passed at 16.
   `trim`'s fixture (`outlook-thread.ts`) gives the same texts and messages as before.
 - **Shared types added,** in commits of their own: `ListedTool` and `JsonSchema` (`mcp.ts`: B62b's text), `LayoutStorage` and
   `LayoutFolder` (`mocks.ts`: a layout's storage as a test changes it, each folder by its name) and `fetchFilters` (`hoodiecrow.ts`).
-- **Names:** 1,145 tests in 176 suites before (backlog-v3.0 at 94b9d77) and after, 1,135 pass and 10 skip on Windows outside
+- **Names:** 1,145 tests in 176 suites before (backlog-v3.0 at d0de62c) and after, 1,135 pass and 10 skip on Windows outside
   `npm test`: the same names, nesting and outcomes.
 - **Broken code, each time caught** (three for each file):
   - `read`: a preview of 200 characters, a \Noselect folder taken for Trash, two copies that differ not flagged.
