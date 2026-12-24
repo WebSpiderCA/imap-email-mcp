@@ -129,7 +129,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 im
 ```
 
 - The npm package has the scripts too: the [plugin's README](../../plugin/README.md#data-and-credentials) shows how to get them.
-- A script replaces and removes only entries it made itself. It refuses a name that another program's entry has. On Windows, that includes an entry you made with `cmdkey`.
+- A script replaces and removes only entries it made itself. It refuses a name that another program's entry has. On Windows, that includes an entry you made with `cmdkey`. On macOS and Linux it goes by the mark, so an entry you made as above counts as its own.
 - On Windows and Linux a script can also read the password as one line from its input, for a setup without questions. Windows PowerShell 5.1 turns letters outside ASCII into `?` on the way, and the script warns when it sees a `?`. Type the password instead, or first set `$OutputEncoding = New-Object System.Text.UTF8Encoding $false`.
 
 Then set `IMAP_PASSWORD_CREDENTIAL=imap-email-mcp`, and take out `IMAP_PASSWORD`. A name can't start with `-` or hold a NUL character, and spaces around it are dropped. If yours has quotes, spaces or a backslash in it, copy the line that the script printed into your JSON file.
@@ -614,7 +614,7 @@ Each level has the ones above it too:
 **The file:**
 
 - Its folder must exist. The path is a full one.
-- On Linux and macOS it is made for your user only (mode 600). The server doesn't start when others can read or write the file, or can write to its folder or one above it.
+- On Linux and macOS it is made for your user only (mode 600). The server doesn't start when others can read or write the file, when it belongs to another user, or when others can write to its folder or one above it.
 - On Windows none of that is set or checked. Who can read the folder can read the file, so choose one in your own user folder.
 - A link, a file with another hard link, a file in an `ATTACHMENT_DIR`, and a file that another setting uses are refused.
 - At 10 MiB it is renamed to `<name>.1`, in place of the last one.
