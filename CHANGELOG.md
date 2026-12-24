@@ -45,14 +45,20 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   where the server used to guess. `IMAP_TLS`, `SMTP_SECURE`, `IMAP_TLS_REJECT_UNAUTHORIZED` and
   `SMTP_TLS_REJECT_UNAUTHORIZED` take `true`, or exactly `false`: `False`, `no` or `0` used to leave them on without a
   word. `ALLOW_SEND` and `ALLOW_PERMANENT_DELETE` take `true`, `yes`, `on` or `1`, or `false`, `no`, `off` or `0`:
-  anything else used to count as off. Ports, timeouts and the other numbers are digits only, at most 9007199254740991:
-  `0x10` and `1e3` used to be read as 16 and 1000. No value changes its meaning; the server either reads it as before or
-  doesn't start. A blank setting still counts as not set; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no
+  anything else used to count as off. Ports, timeouts and the other numbers are digits only: `0x10` and `1e3` used to be read as 16 and 1000. A port is at most
+  65535 and a timeout at most 2147483647: a longer one used to end every connection at once. No value changes its meaning; the server either reads it as before or
+  doesn't start. A blank setting counts as not set, now also a user name, a folder,
+  `EMAIL_FROM` and `SMTP_SAVE_SENT` of only spaces; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no
   longer hides a set `IMAP_AUTH_TIMEOUT`. See [How to give a
   setting](docs/reference/configuration.md#how-to-give-a-setting).
 - **`ALLOW_SEND` needs an address to send from.** With a login that isn't an address (`jsmith`), or an `EMAIL_FROM` that is
   only a name, and `ALLOW_SEND=true`, the server doesn't start, and says so: set `EMAIL_FROM` to an address, such as
   `Your Name <you@example.com>`. `send_email` used to send such an email without a sender (see Fixed).
+- **On Windows a path needs its drive.** `/mail/signature.txt` used to be taken from the drive of the folder that the client
+  started the server in, so it could be another file on another day. Write `C:/mail/signature.txt`. This holds for
+  `SIGNATURE_FILE`, `ATTACHMENT_DIR`, `IMAP_STATE_DIR` and `IMAP_ACCOUNTS_FILE`.
+- **`IMAP_STATE_DIR` can't be in the `received/` or `outbox/` of an `ATTACHMENT_DIR`,** where a saved attachment could be
+  taken for the marks. Choose another folder; the marks start anew there.
 - **On Linux and macOS an `IMAP_STATE_DIR` that doesn't exist yet can stop the server at startup.** The nearest folder
   above it that exists, and every folder above that, must be yours (or root's) and writable only by its owner. 2.3.0
   already asks that of an `IMAP_STATE_DIR` that exists, and of the accounts file. Run `chmod go-w` on the folder at
@@ -169,6 +175,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **`send_email` and `send_draft` say "unknown whether it was sent" when the sending server's answers are out of step.** A
   server that answered one command twice made an email that had arrived look refused. In 2.3.0 too.
 - **The line above a quote ("… wrote:") stays one short line,** whatever the sender wrote as a name. In 2.3.0 too.
+- **An error that ends the server is printed without passwords, and is in the log** (`fatal_error`). Node printed it by itself,
+  with whatever the mail server had answered. No such error with a password in it is known. A client that closes only the
+  server's output now ends it quietly, as one that closes its input does. In 2.3.0 too.
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.

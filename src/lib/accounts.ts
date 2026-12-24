@@ -23,6 +23,7 @@ import type {
 	FoundAccount,
 } from "../types/index.ts";
 import { ConfigError, getErrorField } from "./errors.ts";
+import { isFullPath } from "./fileNames.ts";
 import { codePointCut } from "./format.ts";
 
 /** A setting's type in an accounts file, from ACCOUNT_SETTINGS' values: `password` is never allowed in the file. */
@@ -558,7 +559,7 @@ function readAccountsFile(path: string): FileResult {
 		accounts: [],
 		problems: [problem],
 	});
-	if (!isAbsolute(path)) return fail(`${where} must be an absolute path`);
+	if (!isFullPath(path)) return fail(`${where} must be an absolute path`);
 	const writable = othersMayWrite(path);
 	if (writable) {
 		const what = writable.at ? `: the folder "${writable.at}" above it ${writable.problem}` : ` ${writable.problem}`;
@@ -749,6 +750,31 @@ export function insideAttachmentDirProblems(
 			(a) =>
 				`${setting} "${file}" is inside ${a.label ? `${a.label}'s ` : ""}ATTACHMENT_DIR "${a.attachmentDir}": keep it outside every ` +
 				"attachment folder, since a file there can be attached and mailed out",
+		);
+}
+
+/**
+ * IMAP_STATE_DIR in an account's received/ or outbox/ (3.0's audit): an attachment saved as state.json would be taken for
+ * the marks, and the marks could be mailed out. The rest of ATTACHMENT_DIR no tool reads or writes.
+ *
+ * @param stateDir IMAP_STATE_DIR; null when it isn't set.
+ * @param accounts Every account's config: its label and its ATTACHMENT_DIR (only an absolute one is compared).
+ * @return A problem for each account in whose folders it is, as written or by real path; it names no path.
+ */
+export function stateInAttachmentsProblems(stateDir: string | null, accounts: readonly AttachmentAccount[]): string[] {
+	if (!stateDir || !isAbsolute(stateDir)) return [];
+	const own = forms(stateDir);
+	return accounts
+		.filter((a): a is AccountWithDir => !!a.attachmentDir && isAbsolute(a.attachmentDir))
+		.filter((a) =>
+			["received", "outbox"].some((name) =>
+				forms(join(a.attachmentDir, name)).some((dir) => own.some((f) => within(f, dir))),
+			),
+		)
+		.map(
+			(a) =>
+				`IMAP_STATE_DIR is in the received/ or outbox/ of ${a.label ? `${a.label}'s ` : ""}ATTACHMENT_DIR, where a saved ` +
+				"attachment could take the place of the marks: choose another folder",
 		);
 }
 

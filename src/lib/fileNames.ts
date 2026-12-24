@@ -1,9 +1,12 @@
 /**
  * IMAP Email MCP Server (Enterprise Fork): the rules on names of attachment files: the safe name a sender's attachment is
- * saved under in received/, whether a name's ending runs code, and which names of outbox/ may be attached.
+ * saved under in received/, whether a name's ending runs code, and which names of outbox/ may be attached; and which
+ * paths a setting takes.
  *
  * @license MIT
  */
+
+import { isAbsolute } from "node:path";
 
 import { detectExtension } from "nodemailer/lib/mime-funcs/mime-types";
 
@@ -29,6 +32,19 @@ const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}<>:"|?*]/gu;
 
 /** A name's extension, kept when a name is cut or numbered: a final dot and 1 to 20 characters that aren't dots or spaces. */
 const EXTENSION = /\.[^.\s]{1,20}$/u;
+
+/** On Windows a path that names its drive or its network share; `/mail` and `\mail` are on the working directory's drive. */
+const WITH_DRIVE = /^(?:[A-Za-z]:|[\\/]{2})/;
+
+/**
+ * Whether a setting's path is the same place from every working directory, which a client chooses: absolute, and on Windows
+ * with its drive.
+ *
+ * @param path As the setting has it, trimmed.
+ * @return True when it is.
+ */
+export const isFullPath = (path: string): boolean =>
+	isAbsolute(path) && (process.platform !== "win32" || WITH_DRIVE.test(path));
 
 /**
  * [stem, extension] ("x.pdf" → ["x", ".pdf"]; a name that is only an extension has none).

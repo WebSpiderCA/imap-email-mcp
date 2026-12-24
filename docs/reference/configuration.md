@@ -23,8 +23,8 @@ The server reads its settings from environment variables, and only when it start
 
 - **A value that a setting doesn't take stops the server.** The message names the setting. [Troubleshooting](../guide/troubleshooting.md) has every such message.
 - **An empty setting** counts as not set.
-- **Numbers** are whole numbers in digits: `993`, not `0x3e1` or `1e3`. The most is 9007199254740991 where the table gives no other limit.
-- **Paths** are absolute. `~` isn't replaced by your home folder.
+- **Numbers** are whole numbers in digits: `993`, not `0x3e1` or `1e3`. A port is at most 65535, and a timeout at most 2147483647. The most for the others is 9007199254740991 where the table gives no other limit.
+- **Paths** are absolute, on Windows with the drive (`C:/Users/you/mail`, not `/mail`). `~` isn't replaced by your home folder.
 
 Yes-or-no settings come in three kinds. Spaces around the value don't matter, except for the `false` of the TLS ones.
 
@@ -601,12 +601,12 @@ For more, set `IMAP_LOG_FILE`. Or set `IMAP_LOG_LEVEL` to get the same lines on 
 
 Each level has the ones above it too:
 
-| Level   | What it adds                                                                                                                                                          |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `error` | `startup_failed` and `imap_connection_error`                                                                                                                          |
-| `warn`  | `login_refused`, with the mail server's reason; a `send` that failed or whose outcome isn't known; a `tool_call` that failed; and `content_logged`, the warning below |
-| `info`  | `startup`, every other `tool_call`, a `send` that was accepted, and each `delete`, with numbers. The level of the file when none is set                               |
-| `debug` | `tool_result`: how long each result was                                                                                                                               |
+| Level   | What it adds                                                                                                                                                                                                            |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `error` | `startup_failed`, `imap_connection_error`, and `fatal_error`: an error that ended the server. The file is opened once the settings and passwords are good, so a refused setting or a missing password is on stderr only |
+| `warn`  | `login_refused`, with the mail server's reason; a `send` that failed or whose outcome isn't known; a `tool_call` that failed; and `content_logged`, the warning below                                                   |
+| `info`  | `startup`, every other `tool_call`, a `send` that was accepted, and each `delete`, with numbers. The level of the file when none is set                                                                                 |
+| `debug` | `tool_result`: how long each result was                                                                                                                                                                                 |
 
 **What is never in it:** a password, in any form that the server recognises ([Login failed](../guide/troubleshooting.md#login-failed) says which), and the arguments of a tool call. A call that failed has the kind of error, such as `error="InputError"`, not its text.
 
@@ -619,5 +619,5 @@ Each level has the ones above it too:
 - On Windows none of that is set or checked. Who can read the folder can read the file, so choose one in your own user folder.
 - A link, a file with another hard link, a file in an `ATTACHMENT_DIR`, and a file that another setting uses are refused.
 - At 10 MiB it is renamed to `<name>.1`, in place of the last one.
-- Several copies of the server can write to one file.
+- Several copies of the server can write to one file. No line says which copy it is from, so give servers with different mailboxes a file each when they have the same account names (a server with one account calls it `default`).
 - When a line can't be written, stderr says so once, and the tools go on.

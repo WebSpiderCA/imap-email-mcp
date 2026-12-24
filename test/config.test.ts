@@ -8,7 +8,7 @@ import { ImapFlow } from "imapflow";
 import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { type AddressInfo, connect as connectNet, createServer as createNetServer, type Socket } from "node:net";
 import nodemailer from "nodemailer";
 import { tmpdir } from "node:os";
@@ -882,6 +882,70 @@ describe("configuration", () => {
 					const config = loadAccount({ ...base, EMAIL_FROM: "u@x.example", [name]: value });
 					assert.deepEqual([config[key], validateConfig(config)], [on, []], `${name}="${value}"`);
 				}
+		}
+	});
+
+	it("a port or a timeout that can't work stops the server (3.0's audit)", () => {
+		for (const [names, max] of [
+			[["IMAP_PORT", "SMTP_PORT"], 65535],
+			[["IMAP_CONNECTION_TIMEOUT", "IMAP_AUTH_TIMEOUT", "IMAP_SOCKET_TIMEOUT"], 2147483647],
+		] as const)
+			for (const name of names) {
+				assert.deepEqual(validateConfig(loadConfig({ ...base, [name]: String(max) })), []);
+				assert.deepEqual(validateConfig(loadConfig({ ...base, [name]: String(max + 1) })), [
+					`${name} must be at most ${max} (got "${max + 1}")`,
+				]);
+			}
+	});
+
+	it("a setting of only spaces counts as not set (3.0's audit)", () => {
+		const names = [
+			"SMTP_USER",
+			"EMAIL_FROM",
+			"SMTP_SAVE_SENT",
+			"IMAP_DRAFTS_FOLDER",
+			"IMAP_SENT_FOLDER",
+			"IMAP_TRASH_FOLDER",
+		];
+		const { logger: _, ...blank } = loadAccount({ ...base, ...Object.fromEntries(names.map((name) => [name, "  "])) });
+		const { logger: _none, ...unset } = loadAccount(base);
+		assert.deepEqual(blank, unset);
+		assert.deepEqual(validateConfig(loadConfig({ ...base, IMAP_USER: " " })), [
+			"Missing required environment variables: IMAP_USER",
+		]);
+		assert.equal(loadAccount({ ...base, IMAP_SENT_FOLDER: " Sent " }).folders.sent, " Sent ", "a name is as written");
+	});
+
+	it("IMAP_STATE_DIR is in no received/ or outbox/, by any path (3.0's audit)", (t) => {
+		const dir = mkdtempSync(join(tmpdir(), "imap-mcp-ac5-"));
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const att = join(dir, "att");
+		for (const name of ["received", "outbox"]) mkdirSync(join(att, name), { recursive: true });
+		// A junction on Windows, which needs no right.
+		symlinkSync(join(att, "received"), join(dir, "way"), "junction");
+		const problems = (state: string): string[] =>
+			validateConfig(loadConfig({ ...base, ATTACHMENT_DIR: att, IMAP_STATE_DIR: state }));
+		const refused =
+			"IMAP_STATE_DIR is in the received/ or outbox/ of ATTACHMENT_DIR, where a saved attachment could take the place of " +
+			"the marks: choose another folder";
+		for (const state of [join(att, "received"), join(att, "outbox", "state"), join(dir, "way")]) {
+			assert.deepEqual(problems(state), [refused], state);
+		}
+		for (const state of [att, join(att, "state"), join(dir, "received")]) assert.deepEqual(problems(state), [], state);
+		const lock = join(dir, "state", "state.lock");
+		mkdirSync(join(dir, "state"), { mode: 0o700 });
+		assert.deepEqual(validateConfig(loadConfig({ ...base, IMAP_STATE_DIR: join(dir, "state"), IMAP_LOG_FILE: lock })), [
+			`IMAP_LOG_FILE "${lock}" is a file IMAP_STATE_DIR uses: give the log a file of its own`,
+		]);
+	});
+
+	it("Windows: a path without its drive isn't absolute (3.0's audit)", { skip: process.platform !== "win32" }, () => {
+		for (const path of ["/mail/x", "\\mail\\x"]) {
+			const settings = { SIGNATURE_FILE: path, ATTACHMENT_DIR: path, IMAP_STATE_DIR: path, IMAP_LOG_FILE: path };
+			const problems = validateConfig(loadConfig({ ...base, ...settings }));
+			assert.equal(problems.length, 4);
+			for (const problem of problems) assert.match(problem, / must be an absolute path$/);
+			assert.match(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: path })).join(), / must be an absolute path$/);
 		}
 	});
 

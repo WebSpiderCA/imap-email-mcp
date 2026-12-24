@@ -18,10 +18,11 @@ import {
 	unlinkSync,
 	writeSync,
 } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import { othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.ts";
 import { EmailMcpError, getErrorField } from "./errors.ts";
+import { isFullPath } from "./fileNames.ts";
 
 /** The setting, as messages name it. */
 const LOG_VAR = "IMAP_LOG_FILE";
@@ -89,7 +90,7 @@ function fileProblem(st: Stats): string | null {
  */
 export function logFileProblem(path: string): string | null {
 	const where = `${LOG_VAR} "${path}"`;
-	if (!isAbsolute(path)) return `${where} must be an absolute path`;
+	if (!isFullPath(path)) return `${where} must be an absolute path`;
 	const file = resolve(path);
 	const folder = dirname(file);
 	try {

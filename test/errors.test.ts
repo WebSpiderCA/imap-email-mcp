@@ -2,8 +2,8 @@
 // password a server echoes reaches a result or stderr, with the causes printed.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
@@ -371,5 +371,57 @@ describe("a server that echoes the password (B60)", () => {
 		assert.equal(stderr.split("Caused by: Error: the server said [password]\n").length, 7, stderr);
 		assert.match(stderr, /\nCaused by: an error printed above\r?\n$/);
 		assertNoSecret(stderr, LOGINS, "stderr");
+	});
+});
+
+describe("the end of a server that runs (index.js)", () => {
+	const LOGIN = { user: "a@example.com", pass: "geheim-7781" };
+
+	/** index.js run with its input left open; `onStart` gets the process once the server runs. How it ended by itself. */
+	async function run(
+		more: Record<string, string>,
+		nodeArgs: string[],
+		onStart?: (child: ChildProcessWithoutNullStreams) => void,
+	): Promise<{ status: number | null; stderr: string }> {
+		const login = { IMAP_HOST: "127.0.0.1", IMAP_USER: LOGIN.user, IMAP_PASSWORD: LOGIN.pass };
+		const child = spawn(process.execPath, [...nodeArgs, INDEX_PATH], { env: indexEnv({ ...login, ...more }) });
+		const guard = setTimeout(() => child.kill(), 60000);
+		let stderr = "";
+		let isRunning = false;
+		child.stdin.on("error", () => {});
+		child.stderr.on("data", (data) => {
+			stderr += data;
+			if (isRunning || !/running on stdio/.test(stderr)) return;
+			isRunning = true;
+			onStart?.(child);
+		});
+		const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
+		clearTimeout(guard);
+		assert.ok(isRunning, stderr);
+		return { status, stderr };
+	}
+
+	it("an error nothing handles is printed without the password, is in the log file, and exits 1", async (t) => {
+		const dir = mkdtempSync(join(tmpdir(), "imap-mcp-end-"));
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const file = join(dir, "imap.log");
+		const support = new URL("./support/uncaught.ts", import.meta.url).href;
+		const { status, stderr } = await run({ FATAL_ECHO: LOGIN.pass, IMAP_LOG_FILE: file }, ["--import", support]);
+		assert.equal(status, 1, stderr);
+		assertNoSecret(stderr, [LOGIN], "stderr");
+		assert.match(stderr, /^Error: the server said \[password\]\n {4}at /m);
+		const log = readFileSync(file, "utf8");
+		assertNoSecret(log, [LOGIN], "the log");
+		assert.match(log, /^\S+ error fatal_error error="Error" message=<content: \d+ chars>$/m);
+	});
+
+	it("a client that closes the server's output ends it with 0, though its input is open", async () => {
+		const { status, stderr } = await run({}, [], (child) => {
+			child.stdout.destroy();
+			const params = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } };
+			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params })}\n`);
+		});
+		assert.equal(status, 0, stderr);
+		assert.doesNotMatch(stderr, /EPIPE|EOF|\n {4}at /);
 	});
 });

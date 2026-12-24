@@ -35,6 +35,7 @@ Set each one named. Every account needs `IMAP_HOST`, `IMAP_USER`, and `IMAP_PASS
 
 ```text
 <setting> must be a positive whole number (got "<value>")
+<setting> must be at most <n> (got "<value>")
 <setting> must be true or false (got "<value>")
 <setting> must be true, or exactly false (lower case, no spaces) (got "<value>")
 <setting> must be true, yes, on or 1, or false, no, off or 0 (got "<value>")
@@ -44,7 +45,7 @@ SMTP_SAVE_SENT must be auto, true or false (got "<value>")
 IMAP_LOG_LEVEL must be error, warn, info or debug (got "<value>")
 ```
 
-Correct the value, or remove the setting to get its default. A number is written in digits only: `993`, not `1e3` or `0x3e1`. The largest one is 9007199254740991, where the message names no other limit.
+Correct the value, or remove the setting to get its default. A number is written in digits only: `993`, not `1e3` or `0x3e1`. The largest port is 65535, the largest timeout 2147483647, and the largest of the others 9007199254740991, where the message names no other limit.
 
 ### `IGNORE_SENDERS` has a bad entry
 
@@ -276,6 +277,7 @@ Make the folder yourself: the server makes only `outbox/` and `received/` in it.
 ```text
 IMAP_STATE_DIR must be an absolute path
 IMAP_STATE_DIR exists and is not a directory
+IMAP_STATE_DIR is in the received/ or outbox/ of ATTACHMENT_DIR, where a saved attachment could take the place of the marks: choose another folder
 IMAP_STATE_DIR can't be checked (<code>)
 IMAP_STATE_DIR: a folder above it can't be checked (<code>)
 ```

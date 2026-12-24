@@ -21,7 +21,8 @@ import {
 } from "./lib/config.ts";
 import { DISPLAY_NAME, VERSION } from "./lib/constants.ts";
 import { resolvePasswords } from "./lib/credentials.ts";
-import { describeError } from "./lib/errors.ts";
+import { describeError, getErrorKind } from "./lib/errors.ts";
+import type { Secret } from "./lib/errors.ts";
 import { Logger } from "./lib/logger.ts";
 import { createServer, toolDefinitions } from "./lib/server.ts";
 import type { AccountConfig, Config, ToolName } from "./types/index.ts";
@@ -54,6 +55,14 @@ async function main(): Promise<void> {
 	// A client may close stderr. Each line written to it is then an 'error' event, which would end the server, even
 	// between a send the server accepted and its answer.
 	process.stderr.on("error", () => {});
+	// A closed stdout is the client gone, as a closed stdin is.
+	process.stdout.on("error", () => process.exit(0));
+	// A rejection that nothing handles comes here too. Node itself would print every field of the error.
+	process.on("uncaughtException", (err) => {
+		const text = describeError(err, loginsOf(loaded));
+		logger.write("error", "fatal_error", () => ({ ...getErrorKind(err), message: { content: text } }), text);
+		process.exit(1);
+	});
 	const config = loadConfig();
 	loaded = config;
 	logger = config.logger ?? logger;
@@ -145,7 +154,8 @@ function switchState(
 	return state.length ? `(${state.join("; ")})` : "(send and permanent delete disabled)";
 }
 
-main().catch((err: unknown) => {
-	const logins = loaded ? accountsOf(loaded).flatMap(({ imap, smtp }) => [imap, smtp]) : [];
-	stop([describeError(err, logins)]);
-});
+/** Every login of a config, whose passwords an error's text must not show; none before the settings are read. */
+const loginsOf = (config: Config | undefined): Secret[] =>
+	config ? accountsOf(config).flatMap(({ imap, smtp }) => [imap, smtp]) : [];
+
+main().catch((err: unknown) => stop([describeError(err, loginsOf(loaded))]));

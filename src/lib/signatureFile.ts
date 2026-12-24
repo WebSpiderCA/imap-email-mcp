@@ -16,10 +16,11 @@ import {
 	readSync,
 	realpathSync,
 } from "node:fs";
-import { isAbsolute, join, sep as pathSep } from "node:path";
+import { join, sep as pathSep } from "node:path";
 
 import type { AccountConfig } from "../types/index.ts";
 import { ConfigError, getErrorField } from "./errors.ts";
+import { isFullPath } from "./fileNames.ts";
 
 /**
  * What readSignature reads of an account's config (AccountConfig, made by config.ts): SIGNATURE_FILE as written, the
@@ -69,7 +70,7 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 	const file = config.signatureFile;
 	if (!file) return null;
 	const name = showPath ? `SIGNATURE_FILE "${file}"` : "SIGNATURE_FILE";
-	if (!isAbsolute(file)) throw new ConfigError(`${name} must be an absolute path`);
+	if (!isFullPath(file)) throw new ConfigError(`${name} must be an absolute path`);
 	/** The error for a file over MAX_SIGNATURE_BYTES. */
 	const tooBig = (bytes: number): ConfigError =>
 		new ConfigError(`${name} is ${bytes} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);

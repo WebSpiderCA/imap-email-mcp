@@ -25,12 +25,13 @@ import {
 	statSync,
 	unlinkSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import type { AccountConfig } from "../types/index.ts";
 import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.ts";
 import { MAX_UID } from "./constants.ts";
 import { EmailMcpError, getErrorField, InputError } from "./errors.ts";
+import { isFullPath } from "./fileNames.ts";
 import { withStateLock } from "./stateLock.ts";
 
 /**
@@ -152,7 +153,7 @@ const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
  *   `options` is null (othersMayWrite's).
  */
 export function stateDirProblem(dir: string, options?: StateDirOptions): string | null {
-	if (!isAbsolute(dir)) return `${STATE_VAR} must be an absolute path`;
+	if (!isFullPath(dir)) return `${STATE_VAR} must be an absolute path`;
 	const path = resolve(dir);
 	let st: Stats;
 	try {
