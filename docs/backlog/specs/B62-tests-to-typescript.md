@@ -373,3 +373,18 @@ before (220 and 1,139). The other rows are the review stage's own, from reading 
 | B94's spec: `startIds` isn't the lookup's alone (`findThread` uses it), and only one direction of import makes no cycle; `send` and `tools/read` import what moves | Fixed: what moves, and what it touches |
 | B93's spec doesn't say that `checkEveryMatch` needs `DATE_BATCH`, which `search.ts` uses too | Fixed: it moves as well. So do the comments in `types` |
 | B92 to B95: `docs/architecture.md` names every module in a diagram and a table | Added to what each touches. The rest of B92's spec is right |
+
+### B62d review (PR #96), step 3: fix check 1
+
+omp on 45c1dfe: confirmed, both findings fixed and no defect. 6 minutes, 75 K tokens in (2.8 M cached), 45 K out, $0.03. It found
+three slips in the specs of the refactors, recorded here; the item that builds each one corrects it in its Step 0.
+
+#### Leftover nits (fix check 1)
+
+- `docs/backlog/specs/B94-thread-lookup-class.md`, "What moves": of what moves, `thread.ts` itself needs only `fetchThreadRows`, `startIds`,
+  `THREAD_FETCH` and `MAX_THREAD_SCAN`, not `linkIds` or `THREAD_ID` (`send.ts` imports that one). Under "Touches", the module list in
+  `docs/architecture.md` is a conflict too when two of the four are built at once.
+- `docs/backlog/specs/B95-attachment-folder-class.md`, "Touches": the comments in `src/types/index.ts` that name `attachments.ts` for
+  `readOutboxFile`, `writeReceived` and the accounts file's check are missing.
+- The same spec, "Goal" and the first trap: the handlers pass the paths to `listFolderFiles`, `saveAttachment` and `checkFolder` only, the
+  other functions get them from those; `showName` is used by `readOutboxFile` and `parseAttachments`, not by `listFolderFiles`.
