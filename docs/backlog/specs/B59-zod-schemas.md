@@ -119,7 +119,7 @@ listed. Making the list takes 0.9 ms (0.01 ms before), a call that is refused 0.
 
 ### B59b: the structured results (point 4)
 
-Built on `b66-state-lock` at c915b68 on 2026-12-23 (Windows, Node 22.22.3, MCP SDK 1.32.2, zod 4.6.7).
+Built on `b66-state-lock` at 4c9e28c on 2026-12-23 (Windows, Node 22.22.3, MCP SDK 1.32.2, zod 4.6.7).
 
 **Design.**
 - A tool that returns structured results has an `output` in its `ToolSpec`: its result for one account, as a zod object
