@@ -121,3 +121,7 @@ order, and 6 differ only by the object. No import in `src/` makes a cycle. A sta
 `docs.test.ts`; without the new file in its list it passes. CodeQL's alert 7 (`js/file-system-race`, the open after the `lstat` in
 `readOutboxFile`) is a false positive for the race it names, a file changed between the two: the handle's device and file id must be the `lstat`'s.
 Dismissed with that reason.
+
+### B95 review (PR #100), step 3: fix check 1
+
+omp on b365620: confirmed, nothing new. 1 minute, 18 K tokens in (0.3 M cached), 5 K out, under $0.01. No nit is left over.
