@@ -26,52 +26,52 @@ made here; the proposals are below the table. FOUND is `FOUND-DURING-CONVERSION.
 
 | # | Recorded in | The nit | In the code now | Outcome |
 |---|---|---|---|---|
-| 1 | B27 | The spec's code span after "now reads" holds a literal U+FEFF | True | TODO: written as the escape |
+| 1 | B27 | The spec's code span after "now reads" holds a literal U+FEFF | True | Fixed |
 | 2 | B32, B58h | `4294967295` is a literal in `parseUid` | Gone: `MAX_UID` in `constants.ts` (B59b) | None |
 | 3 | B40, B58h | `errorField` in `accounts.ts` isn't verb-first; several copies of it | Gone: one `getErrorField` in `errors.ts` (B60, B66) | None |
-| 4 | B41 N1 | The comments of `MAX_NAME_CHARS` and `MAX_NAME_BYTES` leave out the " (2)" to " (1000)" added after the cap | True, in `fileNames.ts` | TODO: comment |
-| 5 | B41 N2 | `markFromInternet`: "only a null `options` rejects", but a `closeSync` that throws does too | True | TODO: comment |
+| 4 | B41 N1 | The comments of `MAX_NAME_CHARS` and `MAX_NAME_BYTES` leave out the " (2)" to " (1000)" added after the cap | True, in `fileNames.ts` | Fixed: comments |
+| 5 | B41 N2 | `markFromInternet`: "only a null `options` rejects", but a `closeSync` that throws does too | True | Fixed: comment |
 | 6 | B57 | `acrossError`'s comment says it throws for a `message` that can't be made text | Gone: it catches that (FIX-LOWS) and says so | None |
-| 7 | B57 | Type `toolSelection`'s result from `config.ts`, not by hand | To check | TODO |
+| 7 | B57 | Type `toolSelection`'s result from `config.ts`, not by hand | Gone: `config.ts` has the type, and `server.ts` infers it | None |
 | 8 | B60 | `describeOne`: a stack read before the message changed can print part of the old message among the frames | True | Left, by design: nothing tells the two apart, and the passwords are taken out all the same |
-| 9 | B61 | `logFile.ts`, `append`: a line after a cut one that makes the file rotate starts the new file with an empty line | True | TODO: with a test |
-| 10 | B61 | `logging.test`: "plain on stderr" checks only the file | True | TODO: test |
-| 11 | B61 | A comment of 121 characters in `index.ts` | True | TODO |
-| 12 | B62 | `echo.ts`, `ask`: its return type is `unknown` | True | TODO |
+| 9 | B61 | `logFile.ts`, `append`: a line after a cut one that makes the file rotate starts the new file with an empty line | True | Fixed, with a test |
+| 10 | B61 | `logging.test`: "plain on stderr" checks only the file | True | Fixed: the title says only what it checks (`tools.test` has the other) |
+| 11 | B61 | A comment of 121 characters in `index.ts` | True | Fixed, and two more |
+| 12 | B62 | `echo.ts`, `ask`: its return type is `unknown` | True | Fixed |
 | 13 | B62 | Three slips in the specs of B94 and B95 | Gone: each one's Step 0 corrects them | None |
-| 14 | B63 | `servers.sh` and `servers.ts` can choose different folders on Windows | True | TODO: `servers.ts` uses the script's chain |
-| 15 | B64 | `tls.test`: a `"boolean"` entry is accepted in any file | True | TODO: only in `accounts.ts`, with a case |
-| 16 | B64 | `config.test`, "SMTP_SECURE=true an untrusted certificate": `smtp.errors` isn't looked at | True | TODO |
-| 17 | B65 | `no-types`: what it misses with the context `any` isn't exact (config, spec) | True | TODO: comment, spec |
-| 18 | B65 | The spec's `The value.` example fails for a parameter named `value` | True | TODO: spec |
-| 19 | B65 | `read.ts`: "the folders searchAllFolders takes" | True | TODO: "searches" |
-| 20 | B65 | CHANGELOG: "complete comments" is more than is asked | True | TODO |
-| 21 | B66 | `keepCorrupt`: "a power cut can't take both" says too much for Linux (comment, spec) | True | TODO: comment, spec |
+| 14 | B63 | `servers.sh` and `servers.ts` can choose different folders on Windows | True | Fixed: `servers.ts` looks in the script's order. No test: it needs Docker |
+| 15 | B64 | `tls.test`: a `"boolean"` entry is accepted in any file | True | Fixed, with a case |
+| 16 | B64 | `config.test`, "SMTP_SECURE=true an untrusted certificate": `smtp.errors` isn't looked at | True | Fixed |
+| 17 | B65 | `no-types`: what it misses with the context `any` isn't exact (config, spec) | True | Fixed: comment, spec |
+| 18 | B65 | The spec's `The value.` example fails for a parameter named `value` | True | Fixed: spec |
+| 19 | B65 | `read.ts`: "the folders searchAllFolders takes" | True | Fixed: "searches" |
+| 20 | B65 | CHANGELOG: "complete comments" is more than is asked | True | Gone with the entry: 3.0.0 has no development notes |
+| 21 | B66 | `keepCorrupt`: "a power cut can't take both" says too much for Linux (comment, spec) | True | Fixed: comment, spec |
 | 22 | B66 | Windows: a rename of the lock that keeps failing with `EPERM` is reported as "held for all of 5 seconds" | True | Own item (below) |
-| 23 | B67, FOUND | README, CHANGELOG, a test's title: no mail server is "ever" told another account's address | True (the title is in `answered.test.ts`); `docs/architecture.md` has it right | TODO: all three |
-| 24 | B67 | Past 2,000 matches "only the newest are checked"; with `new_only` and a stored UID it is the oldest of the new | True: README, and the tools' description | TODO: README. The description is left, since the tool list doesn't change here (below) |
-| 25 | B67 | `answered.test`: "20 accounts with three addresses each"; the first has two | True | TODO: title |
-| 26 | B67 | One `all_folders` call can check up to 4,000 | True | TODO: README |
-| 27 | B67 | `more_new` is absent when the scan stops first; the README could say so | True | TODO: README |
-| 28 | B68 | README: an image whose alt text holds a link stays as typed | True | TODO: README |
-| 29 | B68 | `markdown.test`, `render`: the pattern takes `https:` with nothing after it | True | TODO |
+| 23 | B67, FOUND | README, CHANGELOG, a test's title: no mail server is "ever" told another account's address | True (the title is in `answered.test.ts`); `docs/architecture.md` has it right | Fixed: all three |
+| 24 | B67 | Past 2,000 matches "only the newest are checked"; with `new_only` and a stored UID it is the oldest of the new | True: README, and the tools' description | Fixed in the README. The description is an own item (below), since the tool list doesn't change here |
+| 25 | B67 | `answered.test`: "20 accounts with three addresses each"; the first has two | True | Fixed: title |
+| 26 | B67 | One `all_folders` call can check up to 4,000 | True | Fixed: README |
+| 27 | B67 | `more_new` is absent when the scan stops first; the README could say so | True | Fixed: README |
+| 28 | B68 | README: an image whose alt text holds a link stays as typed | True | Fixed: README |
+| 29 | B68 | `markdown.test`, `render`: the pattern takes `https:` with nothing after it | True | Fixed |
 | 30 | B68 | `markdown.test`, "in proportion": the 0.05 seconds on top hide a slowdown of the fastest sources | True | Left: without it the test fails on a slow runner by chance, and a real quadratic source is caught by the next tests |
 | 31 | B69 | The plan's close, "so merging it changes no file" | Gone: the text was rewritten | None |
-| 32 | B69 | `naming.test`: a line break inside "(Enterprise Fork)" fails it, though its comment says it is fine | True | TODO |
-| 33 | B70 | The skill: `/mcp` shows no failure when a required setting is empty | True | TODO: skill |
-| 34 | B70 | The skill: "wrong version number" can stand inside `STARTTLS … failed`, with `SMTP_SECURE=false` already | True | TODO: skill |
-| 35 | B70, FOUND | `.env.example` shows an Outlook account | True | TODO |
-| 36 | B69's review, FOUND | `.env.example` says to copy it to `.env`, which nothing reads | True | TODO, with a test |
-| 37 | B71 | `changelog-section.js`, `RULE`: an underline of one `-`, or `=` and spaces, is joined | True | TODO, with a test |
-| 38 | B71 | `RELATIVE_LINK`: a title in single quotes or parentheses leaves the link relative | True | TODO, with a test |
-| 39 | B71 | CHANGELOG: "both are attested" | True | TODO |
-| 40 | B74 | `docs.test`: the Type column of the fields several accounts add isn't compared | True | TODO |
-| 41 | B74 | `docs.test`: a bounds cell is compared by its numbers, not its words | True | TODO |
-| 42 | B91 | `release.test`, `writeSbom`: npm still gets the `npm_config_*` of whoever runs it | True | TODO |
-| 43 | FIX-LOWS | The numbers' upper limit (9007199254740991) isn't in the documents | True | TODO: README, Troubleshooting |
-| 44 | FIX-LOWS | The hard-link search's three errors don't show `SIGNATURE_FILE`'s path at startup | True | TODO: with their tests and Troubleshooting |
+| 32 | B69 | `naming.test`: a line break inside "(Enterprise Fork)" fails it, though its comment says it is fine | True | Fixed |
+| 33 | B70 | The skill: `/mcp` shows no failure when a required setting is empty | True | Fixed: skill |
+| 34 | B70 | The skill: "wrong version number" can stand inside `STARTTLS … failed`, with `SMTP_SECURE=false` already | True | Fixed: skill |
+| 35 | B70, FOUND | `.env.example` shows an Outlook account | True | Fixed: iCloud in its place; a test |
+| 36 | B69's review, FOUND | `.env.example` says to copy it to `.env`, which nothing reads | True | Fixed, with a test |
+| 37 | B71 | `changelog-section.js`, `RULE`: an underline of one `-`, or `=` and spaces, is joined | True | Fixed, with a test |
+| 38 | B71 | `RELATIVE_LINK`: a title in single quotes or parentheses leaves the link relative | True | Fixed, with a test |
+| 39 | B71 | CHANGELOG: "both are attested" | True | Fixed |
+| 40 | B74 | `docs.test`: the Type column of the fields several accounts add isn't compared | True | Fixed |
+| 41 | B74 | `docs.test`: a bounds cell is compared by its numbers, not its words | True | Fixed: whole cells |
+| 42 | B91 | `release.test`, `writeSbom`: npm still gets the `npm_config_*` of whoever runs it | True | Fixed |
+| 43 | FIX-LOWS | The numbers' upper limit (9007199254740991) isn't in the documents | True | Fixed: README, Troubleshooting, `.env.example`, CHANGELOG |
+| 44 | FIX-LOWS | The hard-link search's three errors don't show `SIGNATURE_FILE`'s path at startup | True | Fixed, with Troubleshooting and a test |
 | 45 | SWEEP-2.3 N1, N2 | The second password pass; the connection log | Gone (R2.3) | None |
-| 46 | R2.3 N1 | README: a refusal's recipients leave out own addresses and repeats ("no one but you") | Half true: own addresses are said, "no one but you" isn't | TODO: README |
+| 46 | R2.3 N1 | README: a refusal's recipients leave out own addresses and repeats ("no one but you") | Half true: own addresses are said, "no one but you" isn't | Fixed: README |
 | 47 | R2.3 N2 | README's state folder: the folders holding a symlink's steps | Gone: it says so | None |
 | 48 | R2.3 N3 | CHANGELOG 2.3.0: "Two behaviours" | Gone: "Three" | None |
 | 49 | B9 New-1 to New-5 | The attachment folder's | Gone (the 2.1 sweep, its rows 64 to 68) | None |
@@ -94,7 +94,7 @@ made here; the proposals are below the table. FOUND is `FOUND-DURING-CONVERSION.
 | 66 | FOUND, B54 | `\noselect`; `include_html` unchecked | Gone (FIX-LOWS) | None |
 | 67 | FOUND, B55 | `update_draft` loses an address group's name | True | Left, by design: nodemailer drops a structured group with its members, and a header written as text breaks the rule on recipients. Every address is kept |
 | 68 | FOUND, B56 | A draft sent twice; a call that rejects after the send | Gone (FIX-B56) | None |
-| 69 | FOUND, B57 | An unknown `account` cut in the middle of an emoji | True; `quoted` in `accounts.ts` does the same | TODO: both, with tests |
+| 69 | FOUND, B57 | An unknown `account` cut in the middle of an emoji | True; `quoted` in `accounts.ts` does the same | Fixed: both use one function that cuts between code points; a test |
 | 70 | FOUND, B57 | A thrown value without text fails a read across accounts | Gone (FIX-LOWS) | None |
 | 71 | FOUND, B58h | README's Development names `.js` modules; CHANGELOG "No module is converted yet"; test titles | Gone (B62, B72) | None |
 | 72 | B58h | `process.exit()` in `index.ts` | True | Left, by design: B61 keeps exit 0 on a closed pipe, and `stop()` must not go on to start the server |
@@ -103,20 +103,47 @@ made here; the proposals are below the table. FOUND is `FOUND-DURING-CONVERSION.
 | 75 | FOUND, B63a | A hanging test has no time limit | Gone: `--test-timeout` (B63b) | None |
 | 76 | FOUND, B64 | A certificate refused under TLS from the start names no setting | Gone (B60) | None |
 | 77 | FOUND, B71 | 5 high findings for people who install; the first publish by hand | Settled: D60 and 3.0.1; the plan's close, step 5 | None |
-| 78 | FOUND, B72 | macOS: `xattr` gets the whole environment, `IMAP_PASSWORD` included | True | TODO, with a test |
-| 79 | B72, FOUND | The documents' paths and test titles aren't checked in CI | True: `docs.test.ts` checks links and anchors | TODO: paths and titles, in `docs.test.ts` |
-| 80 | B72, FOUND | `SECURITY.md`'s versions | True | TODO |
-| 81 | B72, FOUND | `bugs` in `package.json` links to Issues, which are off | True | TODO |
-| 82 | FOUND, B69 | A version bump starts no dry run of the release | True | TODO, with a test |
+| 78 | FOUND, B72 | macOS: `xattr` gets the whole environment, `IMAP_PASSWORD` included | True | Fixed, with a test |
+| 79 | B72, FOUND | The documents' paths and test titles aren't checked in CI | True: `docs.test.ts` checks links and anchors | Fixed: paths and titles, in `docs.test.ts` (`npm test`, so on every push) |
+| 80 | B72, FOUND | `SECURITY.md`'s versions | True | Fixed |
+| 81 | B72, FOUND | `bugs` in `package.json` links to Issues, which are off | True | Fixed: it names CONTRIBUTING.md. Taken out, npm would fill in the Issues page itself |
+| 82 | FOUND, B69 | A version bump starts no dry run of the release | True | Fixed, with a test. `release-check.js` then refused an undated `[3.0.0]` in a dry run too: now only for a tag |
 | 83 | FOUND, B73b | The `claude mcp add` lines don't give the two switches as `false` | True | The next step of the close, the README's rework, as recorded there |
 | 84 | FOUND, B91 | `dom-serializer` 2.0.0 has two medium advisories npm doesn't list | To look at in 3.0.1 (B96), which replaces what brings it in | None |
-| 85 | FOUND, B92 | `npm audit` got an HTTP 400 in CI | True | TODO: below |
-| 86 | FOUND, B95 | README: a swapped `outbox/` "can't attach a file from elsewhere" | True | TODO: README, `docs/architecture.md` |
-| 87 | FOUND, B65 | `lint-staged` asks for Node 22.22.1, CONTRIBUTING says 22.18 | True | TODO: CONTRIBUTING |
-| 88 | FOUND, owner | PLAN-3.1's close doesn't name the GitHub Release | True | TODO |
+| 85 | FOUND, B92 | `npm audit` got an HTTP 400 in CI | True | Fixed (below), with a test |
+| 86 | FOUND, B95 | README: a swapped `outbox/` "can't attach a file from elsewhere" | True | Fixed: README, `docs/architecture.md` |
+| 87 | FOUND, B65 | `lint-staged` asks for Node 22.22.1, CONTRIBUTING says 22.18 | True | Fixed: CONTRIBUTING says 22.22.1, and why |
+| 88 | FOUND, owner | PLAN-3.1's close doesn't name the GitHub Release | True | Fixed |
 | 89 | B66 | What stays open: an empty `.tmp` folder; a power cut; network drives; 2.3 and older | True | By design: README and the threat model say it |
 | 90 | FIX-B56 | Recorded: another name of one server counts as another mailbox; a draft whose flag a user takes off | True | By design (that spec) |
-| 91 | B73c | The sizes in Saving tokens aren't renewed by a test | True | TODO: `npm run docs:sizes` with the version |
+| 91 | B73c | The sizes in Saving tokens aren't renewed by a test | True | Fixed: measured again with 3.0.0; no figure changed. README's own, older figures too |
+
+**Own items, proposed for 3.1** (each a few lines):
+
+- **22:** a state-folder lock that Windows keeps refusing to rename is reported as "held for all of 5 seconds". Give the system's code instead.
+  `takeLock` has to hand on why it failed, and the message is one a user sees.
+- **24:** the description of `list_emails` and `search_emails` says "only the newest are" checked. With `new_only` it is the oldest of the new
+  ones. One clause, but it changes the tool list.
+
+**`npm audit` in CI (85).** The failed job was Windows with Node 22 (run 51546742966, attempt 1), so npm 10. Its log: "400 Bad Request - POST
+.../security/audits/quick", with npm's notice "This endpoint is being retired. Use the bulk advisory endpoint instead."
+
+- npm's pages ([v11](https://docs.npmjs.com/cli/v11/commands/npm-audit), [v12](https://docs.npmjs.com/cli/v12/commands/npm-audit), read
+  2026-12-24) say that npm asks the bulk advisory endpoint since version 7, and still describe the old one as what it falls back to. npm's changelog says otherwise:
+  from 11.0.0 on it doesn't fall back ([npm/cli#7911](https://github.com/npm/cli/pull/7911)). So no npm that CI uses depends on the
+  old endpoint, and nothing breaks when it is gone; in that job the bulk endpoint had failed first, and npm 10 hides that behind the 400.
+- Tried with a stand-in registry that answers 503, 400 or no JSON: npm 10.9.8, 11.21.3 and 12.2.3 all exit with 1 ("audit endpoint returned
+  an error"), and with 0 only for a real answer without findings. A fault never passed as "no findings".
+- A finding exits with 1 too, so CI can't tell the two apart by the code. It now asks up to three times: a fault that passes doesn't fail the
+  job, a finding fails every time. `release.yml` asks once: a person reruns it.
+
+**The changelog's date.** `[3.0.0]` has none until the release pull request. `release-check.js` and `changelog-section.js` stopped at such a
+heading, in a dry run too, and a version bump now starts one. They take it now, and a pushed tag is still refused for it.
+
+**No development notes in `[3.0.0]`:** the seven bullets on tools, tests and CI are gone, since no user notices them. The TypeScript
+sources are named where the entry point is.
+
+**Not done here:** 83 (the README's rework). **For the release pull request:** the date in `[3.0.0]`, and its own number in the line of pull requests.
 
 ## Must be in it
 

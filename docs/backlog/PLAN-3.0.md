@@ -149,7 +149,7 @@ B62's spec, "The list of refactors".
 
 ## Close (after B95; the owner starts it, D36)
 
-1. **Nits sweep** `SWEEP-3.0`. Every `Leftover nits` line, the version 3.0.0, and `CHANGELOG.md`'s `[3.0.0]`.
+1. **Nits sweep** `SWEEP-3.0`: PR #103. Every `Leftover nits` line, the version 3.0.0, and `CHANGELOG.md`'s `[3.0.0]`.
    The version changes in every place at once: `package.json`, the lock file, `plugin/.claude-plugin/plugin.json` and the
    pinned package in `plugin/.mcp.json` (B70; `test/plugin.test.ts` fails when one is forgotten).
    Under Breaking: the npm name, the `dist/` entry point, the Node minimum, and the 2.3 upgrade note (AC4, ST8).
