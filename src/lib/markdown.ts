@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: a Markdown body as a message's two parts (B68): the HTML markdown-it makes, and as plain text
- * the source itself, each link as "text (url)".
+ * IMAP Email MCP Server (Enterprise Fork): a Markdown body as a message's two parts (B68): the HTML markdown-it makes,
+ * and as plain text the source itself, each link as "text (url)".
  *
  * The source may hold text copied from a stranger's mail. So raw HTML is shown as text, a link goes only to http:, https:
  * or mailto:, an image becomes a link (opening the mail loads nothing), and the HTML has no style, class or script.

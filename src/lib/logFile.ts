@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: IMAP_LOG_FILE (B61): the startup check, and appending to a file only this user can read, which
- * is renamed to `<name>.1` when it is full. Several server processes may share one file.
+ * IMAP Email MCP Server (Enterprise Fork): IMAP_LOG_FILE (B61): the startup check, and appending to a file only this
+ * user can read, which is renamed to `<name>.1` when it is full. Several server processes may share one file.
  *
  * @license MIT
  */

@@ -1,6 +1,7 @@
 /**
- * IMAP Email MCP Server: the compact listing (B24, D33): one tab-separated line per message instead of an object, for
- * list_emails' and search_emails' format: "compact". Every field is untrusted text made into one line and one column.
+ * IMAP Email MCP Server (Enterprise Fork): the compact listing (B24, D33): one tab-separated line per message instead
+ * of an object, for list_emails' and search_emails' format: "compact". Every field is untrusted text made into one line
+ * and one column.
  *
  * @license MIT
  */

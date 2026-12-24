@@ -1,5 +1,5 @@
 /**
- * IMAP Email MCP Server: the organise group's tools (B16): move_email, mark_email, delete_email.
+ * IMAP Email MCP Server (Enterprise Fork): the organise group's tools (B16): move_email, mark_email, delete_email.
  *
  * @license MIT
  */

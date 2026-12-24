@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: the tool list and the handlers, assembled from the tool groups in src/lib/tools/, and
- * createServer.
+ * IMAP Email MCP Server (Enterprise Fork): the tool list and the handlers, assembled from the tool groups in
+ * src/lib/tools/, and createServer.
  *
  * src/index.ts starts this over stdio; the tests drive it in-process.
  *
@@ -43,7 +43,7 @@ import type {
 import { MAX_ACCOUNTS } from "./accounts.ts";
 import { ATTACHMENTS_DISABLED } from "./attachments.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
-import { VERSION } from "./constants.ts";
+import { DISPLAY_NAME, VERSION } from "./constants.ts";
 import { ConfigError, describeError, getErrorField, getErrorKind, getErrorMessage, InputError } from "./errors.ts";
 import { loggerOf } from "./logger.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.ts";
@@ -631,7 +631,8 @@ export const handlers: Record<ToolName, ToolHandler> = {
  * @return The server; connect it to a transport to start it.
  */
 export function createServer(config: Config): Server {
-	const server = new Server({ name: "imap-email-mcp", version: VERSION }, { capabilities: { tools: {} } });
+	const info = { name: "imap-email-mcp", title: DISPLAY_NAME, version: VERSION };
+	const server = new Server(info, { capabilities: { tools: {} } });
 	// Each account's config, made once at startup: a handler is given the chosen account's and nothing else.
 	const accounts = accountsOf(config);
 	const several = accounts.length > 1;

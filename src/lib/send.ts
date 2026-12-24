@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: after the SMTP send: the Sent copy (SMTP_SAVE_SENT), and send_draft's envelope and re-stamped
- * headers.
+ * IMAP Email MCP Server (Enterprise Fork): after the SMTP send: the Sent copy (SMTP_SAVE_SENT), and send_draft's
+ * envelope and re-stamped headers.
  *
  * @license MIT
  */

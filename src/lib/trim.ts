@@ -1,8 +1,8 @@
 /**
- * IMAP Email MCP Server: trimmed reading (B26, D33): what every reply repeats cut from a message's plain text (the
- * quoted history, Outlook's header blocks, a signature, a mobile footer), with what was cut counted. The text is the
- * sender's, untrusted: the rules only ever cut from the one message they are given, so a message that makes itself
- * look trimmed hides only its own text.
+ * IMAP Email MCP Server (Enterprise Fork): trimmed reading (B26, D33): what every reply repeats cut from a message's
+ * plain text (the quoted history, Outlook's header blocks, a signature, a mobile footer), with what was cut counted.
+ * The text is the sender's, untrusted: the rules only ever cut from the one message they are given, so a message that
+ * makes itself look trimmed hides only its own text.
  *
  * @license MIT
  */

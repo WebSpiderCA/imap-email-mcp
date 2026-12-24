@@ -98,7 +98,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B68** | Markdown bodies rendered to text and HTML (D33; a new dependency, chosen in its Step 0) | S–M | PR #84 |
-| **B69** | The rename (D44) in D28's places. The npm name `@webspiderca/imap-email-mcp` (D48); the `bin` stays `imap-email-mcp`. README install lines and client configs follow | S | To do |
+| **B69** | The rename (D44) in D28's places. The npm name `@webspiderca/imap-email-mcp` (D48); the `bin` stays `imap-email-mcp`. README install lines and client configs follow | S | PR #85 |
 | **B70** | The Claude Code plugin (D33, D47): `.claude-plugin/plugin.json` with `userConfig` for credential *names* and hosts, never passwords; `.mcp.json` pinning the npm version; a skill with the usage rules; a "Data and credentials" section | M | To do |
 
 ### G. Release engineering
@@ -150,6 +150,10 @@ finished code.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PR, reviewed by omp.
 5. **Release**. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
    publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
+   **The README must not reach `main` before the package can be on npm** (B69): its install lines name the package, and
+   people read the README on `main`. The workflow publishes only a commit that is on `main` (B71), so there is a gap: the
+   run and its approval. Merge the release PR only when the dry run is green, and the npm organization, the trusted
+   publisher and the `npm` environment are ready; then push the tag at once and approve.
 
 ## Decisions
 
