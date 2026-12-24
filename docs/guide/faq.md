@@ -42,7 +42,7 @@ Some arguments need a setting too; the [tool reference](../reference/tools.md) m
 
 ### How do I get only what is new since the last check?
 
-Set `IMAP_STATE_DIR`. Then `list_emails` takes `new_only` and `mark_checked`. See [New mail since the last check](../../README.md#new-mail-since-the-last-check).
+Set `IMAP_STATE_DIR`. Then `list_emails` takes `new_only` and `mark_checked`. See [New mail since the last check](../reference/configuration.md#new-mail-since-the-last-check).
 
 ### How do I use fewer tokens?
 
@@ -57,7 +57,7 @@ Set `IMAP_STATE_DIR`. Then `list_emails` takes `new_only` and `mark_checked`. Se
 
 ### Does it work with my provider?
 
-It works with a mail server that takes IMAP, and SMTP for sending, with a user name and a password. Many providers want an app password instead of your main one. The server can't sign in with OAuth, so an account that allows nothing else won't work. See [Provider Settings](../../README.md#provider-settings).
+It works with a mail server that takes IMAP, and SMTP for sending, with a user name and a password. Many providers want an app password instead of your main one. The server can't sign in with OAuth, so an account that allows nothing else won't work. See [Mail providers](providers.md).
 
 ### Can I use more than one account?
 
@@ -79,7 +79,7 @@ The server connects to your IMAP server and your SMTP server, and to nothing els
 
 ### Can the assistant see my password?
 
-The server never puts your password in a tool's result, an error or its log. If a mail server repeats it in an error, [it is replaced](troubleshooting.md#login-failed). But a password written in your client's config can be read by any program that can read that file, and so by an assistant with file tools. Keep it in your system's credential store instead: see [Keeping your password out of the config](../../README.md#keeping-your-password-out-of-the-config).
+The server never puts your password in a tool's result, an error or its log. If a mail server repeats it in an error, [it is replaced](troubleshooting.md#login-failed). But a password written in your client's config can be read by any program that can read that file, and so by an assistant with file tools. Keep it in your system's credential store instead: see [Passwords](../reference/configuration.md#passwords).
 
 ### Which files does it read and write?
 
@@ -93,4 +93,4 @@ No tool takes a path. Without these settings it reads and writes none of your fi
 
 ### How do I see what it did?
 
-Set `IMAP_LOG_FILE`. The log has one line for each tool call, send and delete, without passwords, and without email content unless you turn on `IMAP_LOG_CONTENT`. See [Logging](../../README.md#logging).
+Set `IMAP_LOG_FILE`. The log has one line for each tool call, send and delete, without passwords, and without email content unless you turn on `IMAP_LOG_CONTENT`. See [Logging](../reference/configuration.md#logging).

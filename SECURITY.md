@@ -2,8 +2,8 @@
 
 This server holds your email password, reads text written by strangers and can send mail as you. The
 [threat model](docs/architecture.md#threat-model) says what it protects, from whom, which test shows it, and
-[what is not covered](docs/architecture.md#what-is-not-covered). The [README](README.md#security-best-practices) says how to
-set it up safely.
+[what is not covered](docs/architecture.md#what-is-not-covered). The
+[guide's page on security](docs/guide/security.md) says how to set it up safely.
 
 ## Supported versions
 

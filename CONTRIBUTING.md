@@ -36,8 +36,8 @@ npm test
 | `npm start`                | The server from `dist/`                                                      |
 | `npm run test:integration` | The tests against real mail servers, which must be running (below)           |
 
-`npm run dev` and `npm start` read their settings from environment variables, as the README's
-[Configuration](README.md#configuration) lists them. Without them they say what is missing and stop.
+`npm run dev` and `npm start` read their settings from environment variables, as the
+[configuration reference](docs/reference/configuration.md) lists them. Without them they say what is missing and stop.
 
 ## Before you open a pull request
 
@@ -98,9 +98,9 @@ node --test --import ./test/support/nodelay.ts test/organise.test.ts
 node --test --import ./test/support/nodelay.ts --test-name-pattern "rejects UID ranges" test/tools.test.ts
 ```
 
-`nodelay.ts` only makes the mock connections faster. A few tests are skipped on Windows, which has no file modes, and a few
+`nodelay.ts` only makes the mock connections faster: without it the tests take much longer on Linux. A few tests are skipped on Windows, which has no file modes, and a few
 others run only there. On Windows `npm test` also writes test credentials with names of their own to Credential Manager, and
-deletes them.
+deletes them. On other systems the credential store is a stand-in.
 
 To test the built server's start instead of the sources', name it in `IMAP_MCP_ENTRY` (Bash):
 
@@ -154,7 +154,9 @@ A new dependency needs a reason in the pull request.
   `B66: a lock for a state folder shared by several processes`.
 - The description says what changes for a user, why, and how you tested it.
 - A new behaviour has a test that fails without the change. Run it against the old code once, to see that it does.
-- What a user notices goes in [CHANGELOG.md](CHANGELOG.md), under `[Unreleased]`, and in the README where it describes it. Leave
+- What a user notices goes in [CHANGELOG.md](CHANGELOG.md), under `[Unreleased]`, and in the page of the
+  [guide](docs/guide/index.md) or the [reference](docs/reference/configuration.md) that describes it. The README changes only when
+  what it says does. Leave
   the version number alone.
 - No passwords, real addresses or real mail in code, tests, commits or comments.
 
@@ -170,3 +172,19 @@ A new dependency needs a reason in the pull request.
 5. A maintainer merges.
 
 For an item of a plan, its file in [`docs/backlog/specs/`](docs/backlog/specs) keeps the findings and what became of them.
+
+## How a release is made
+
+A maintainer pushes a tag such as `v1.2.3`. That runs [the release workflow](.github/workflows/release.yml), which:
+
+1. checks that the tag is the version in `package.json`, is on `main`, and has a dated section in the changelog;
+2. runs the tests, packs the package once, and installs and starts that tarball;
+3. publishes the tarball to npm after a maintainer has approved it;
+4. attests it, and makes the GitHub Release with the changelog's section as its text.
+
+A run started by hand, or by a push that changes the workflow, its scripts or `package.json`, is a dry run: it does the first two steps and
+publishes nothing. To see the text of a release:
+
+```bash
+node scripts/changelog-section.js 2.3.0 v2.3.0
+```

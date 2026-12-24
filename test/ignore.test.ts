@@ -744,7 +744,7 @@ describe("the compact format (B24)", () => {
 				Buffer.byteLength(JSON.stringify(await call(client, "list_emails", { limit: 20, ...args }), null, 2));
 			const json = await size({});
 			const compact = await size({ format: "compact" });
-			// 34% here (the README's sample: 38%); 2.3 review, CO12: the bound was 60%.
+			// 34% here (the sample in docs/guide/saving-tokens.md: 38%); 2.3 review, CO12: the bound was 60%.
 			assert.ok(compact < json * 0.4, `compact ${compact} bytes, JSON ${json}`);
 		} finally {
 			await client.close();

@@ -10,9 +10,8 @@ docs/api/
 docs/backlog/
 # The owner's coding standard, committed verbatim.
 AGENTS.md
-# The README's JSON examples are laid out by hand (compact one-line accounts, two-space indent inside numbered
-# lists); Prettier would rewrite the code blocks' content, which users copy (B27 Step 0).
-README.md
+# Its tables are laid out by hand.
+plugin/README.md
 # Local review files and notes, excluded from git in a maintainer's checkout (.git/info/exclude).
 REVIEW_FINDINGS_PR*.md
 REVIEW_PLAN_PR*.md

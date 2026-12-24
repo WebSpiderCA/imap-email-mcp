@@ -10,7 +10,7 @@ You need [Node.js](https://nodejs.org/) 22.18 or later (`node --version`). A plu
 
 ## Install
 
-**1. Save your mail password.** Run the command for your system in your own terminal, not in Claude Code. It asks for the password, so the password never reaches your shell history. Many providers, Gmail among them, need an [app password](https://github.com/WebSpiderCA/imap-email-mcp#provider-settings) here instead of your usual one.
+**1. Save your mail password.** Run the command for your system in your own terminal, not in Claude Code. It asks for the password, so the password never reaches your shell history. Many providers, Gmail among them, need an [app password](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/providers.md) here instead of your usual one.
 
 - **Windows:** `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass`
 - **macOS:** `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w`
@@ -67,11 +67,11 @@ These are off, and the form doesn't ask for them. The server takes them from its
 
 Keep Claude Code's approval prompt on for the tools that send and delete. The rules in the plugin's skill guide Claude, but only these settings and the prompt can stop a call.
 
-The other [settings of the server](https://github.com/WebSpiderCA/imap-email-mcp#optional-environment-variables) work in the same place, except the eight that the form asks for: change those in the form. These variables go to every program that Claude Code starts.
+The other [settings of the server](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/reference/configuration.md#every-setting) work in the same place, except the eight that the form asks for: change those in the form. These variables go to every program that Claude Code starts.
 
 **A project can set them too.** Once you trust a folder, and always with `claude -p`, Claude Code also applies the `env` block in that project's `.claude/settings.json`, and it wins over yours. So a project can turn on sending or permanent delete, or turn off a TLS check, and its settings can let tools run without asking you. Read that file before you trust a folder you didn't make. The eight settings of the form can't be changed this way.
 
-For [several accounts](https://github.com/WebSpiderCA/imap-email-mcp#several-accounts), use `claude mcp add` instead of this plugin, which is for one.
+For [several accounts](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/several-accounts.md), use `claude mcp add` instead of this plugin, which is for one.
 
 ## Data and credentials
 
@@ -83,7 +83,7 @@ For [several accounts](https://github.com/WebSpiderCA/imap-email-mcp#several-acc
 | The settings from the form, with the credential's name | Claude Code's settings, `~/.claude/settings.json`, as plain text |
 | The plugin | Claude Code's folder, `~/.claude/plugins` |
 | The server | npm's cache on your computer |
-| Email | Nothing, unless you turn on attachments (`ATTACHMENT_DIR`) or a [log that holds content](https://github.com/WebSpiderCA/imap-email-mcp#logging) (`IMAP_LOG_CONTENT`). Claude Code keeps its own transcripts of your sessions, with the email Claude read in them |
+| Email | Nothing, unless you turn on attachments (`ATTACHMENT_DIR`) or a [log that holds content](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/reference/configuration.md#logging) (`IMAP_LOG_CONTENT`). Claude Code keeps its own transcripts of your sessions, with the email Claude read in them |
 
 **What leaves your computer**
 
@@ -91,7 +91,7 @@ For [several accounts](https://github.com/WebSpiderCA/imap-email-mcp#several-acc
 - The server connects to your IMAP server and, for sending, your SMTP server, over TLS unless you turned that off. It connects to nothing else, and has no telemetry.
 - npm downloads the server and its dependencies from the npm registry when it doesn't have them yet.
 
-The plugin names one exact version of the server, so a new release changes nothing until you update the plugin. The server's own dependencies aren't fixed in the same way: npm picks them, within the ranges the server allows, when it installs it. [Verify a release](https://github.com/WebSpiderCA/imap-email-mcp#verify-a-release) shows how to check the package.
+The plugin names one exact version of the server, so a new release changes nothing until you update the plugin. The server's own dependencies aren't fixed in the same way: npm picks them, within the ranges the server allows, when it installs it. [Checking a release](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/checking-a-release.md) shows how to check the package.
 
 **Save the password with a script instead**
 
@@ -132,7 +132,7 @@ With `--remove` at the end, the same command deletes the entry. On Windows the s
 - **`/mcp` says that the server failed.** Usually a setting is wrong or the password wasn't found. `/mcp` doesn't show the server's own message, which names the setting. To read it:
     1. Start Claude Code with `claude --debug-file imap-email-debug.log`.
     2. In `/mcp`, select the server and choose **Reconnect**.
-    3. Look for `Server stderr` in that file. The [troubleshooting list](https://github.com/WebSpiderCA/imap-email-mcp#troubleshooting) explains the messages. Delete the file afterwards.
+    3. Look for `Server stderr` in that file. The [troubleshooting list](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/troubleshooting.md) explains the messages. Delete the file afterwards.
 - **It still fails after you saved the password.** For 15 minutes after a failure, a restarted Claude Code can skip the server (`recent failure cached`). In `/mcp`, select the server and choose **Reconnect**.
 - **The first start times out.** npm downloads the server then. Reconnect in `/mcp`, or give it more time: start Claude Code with the environment variable `MCP_TIMEOUT=60000`.
 - **The server isn't listed at all.** One of the three required settings is empty. Run `/plugin configure imap-email@imap-email-mcp`.
