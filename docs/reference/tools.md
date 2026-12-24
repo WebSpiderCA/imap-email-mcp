@@ -281,7 +281,7 @@ The result's fields:
 
 **Its numbers depend on:** `MAX_BODY_CHARS`, shown here at the default.
 
-Read one draft by UID, including its HTML body. Long bodies come in windows, as in get_email (offset for the text, html_offset for the HTML; \*\_past_end means the offset was at or past the end). Attachments are listed as in get_email (index; embedded: true for an image shown inside the HTML; without the server's message structure, mailparser's list without index or embedded). A draft over 50 MiB is refused.
+Read one draft by UID, including its HTML body. Long bodies come in windows, as in get_email (offset for the text, html_offset for the HTML; \*\_past_end means the offset was at or past the end). Attachments are listed as in get_email (index; embedded: true for an image shown inside the HTML; without the server's message structure, mailparser's list without index or embedded). A very long list is cut and html_skipped is given as in get_email. A draft over 50 MiB is refused.
 
 | Argument      | Type    | Required | Bounds          | Default | Meaning                                                                              |
 | ------------- | ------- | -------- | --------------- | ------- | ------------------------------------------------------------------------------------ |

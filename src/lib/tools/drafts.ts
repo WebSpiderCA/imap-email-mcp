@@ -342,6 +342,7 @@ export function draftTools(config: DraftToolsConfig): ToolSpec[] {
 				"(offset for the text, html_offset for the HTML; *_past_end means the offset was at or past the end). " +
 				"Attachments are listed as in get_email (index; embedded: true for an image shown inside the HTML; without " +
 				"the server's message structure, mailparser's list without index or embedded). " +
+				"A very long list is cut and html_skipped is given as in get_email. " +
 				`A draft over ${MAX_READ_MIB} is refused.`,
 			input: windowInput(GET_DRAFT_INPUT, config),
 			annotations: { readOnlyHint: true },

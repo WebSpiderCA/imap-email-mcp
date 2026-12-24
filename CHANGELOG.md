@@ -22,7 +22,9 @@ setup from starting (Breaking below): a client config that names `src/index.js`,
 setting or a state folder that the server used to accept and now refuses, saying which, and sending turned on without an address to send from. Some arguments that used to be
 guessed at or ignored are now errors, and nothing is changed then: a recipient that can't be read, `include_html`, `seen`, `flagged` and `permanent`
 with anything but `true` or `false`, and dates before 1900. Results have more in them: `structuredContent` on four
-tools, `not_updated` for one `uid` too, `disconnect` after a send, a draft's `bcc` and what became of its other text part, `html_skipped` and `has_html` for HTML that isn't in the text, and, with several accounts, `scanned` in more cases.
+tools, `not_updated` for one `uid` too, `disconnect` after a send, a draft's `bcc` and what became of its other text part,
+`html_skipped` and `has_html` for HTML that isn't in the text, `attachments_not_listed` for a very long list, and, with
+several accounts, `scanned` in more cases.
 With several accounts, `unanswered` and the check before a reply now count all your accounts' addresses as yours. Code
 that embeds the server must import from `dist/lib/` instead of `src/lib/`; type declarations are there too.
 
@@ -75,7 +77,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **Structured results** for `list_emails`, `search_emails`, `list_drafts` and `get_thread`: each has an `outputSchema` in
   the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
   `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
-  about twice the tokens on such a result. The tool list is larger, mostly for the schemas: about 34,500
+  about twice the tokens on such a result. The tool list is larger, mostly for the schemas: about 34,600
   characters with the default settings, where 2.3.0 had 28,500 (see [Saving
   tokens](docs/guide/saving-tokens.md#the-list-of-tools)).
 - **A log**, off by default. `IMAP_LOG_FILE` names a file that gets one line per tool call, send, delete, refused login
@@ -188,8 +190,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100 attachments, and each says how many it
   leaves out. In 2.3.0 too. See [Listing and
   searching](docs/reference/tool-behaviour.md#listing-and-searching).
-- **`move_email` and `delete_email` with one `uid` no longer say "nothing changed" when the connection was lost.** The
-  server may have copied or moved the email before that, so a retry could make a second copy. The error now says that its
+- **`move_email` and `delete_email` with one `uid` no longer say that nothing changed when the connection was lost**, nor
+  does `delete_email` with `permanent: true`. The server may have copied, moved or deleted the email before that, so a retry could make a second copy. The error now says that its
   state is unknown and to check both folders, as with `uids`. In 2.3.0 too.
 - **In a read across accounts, a mail server that keeps sending without ever answering no longer holds up the other
   accounts for ever.** Its account fails after 10 minutes, or after `IMAP_SOCKET_TIMEOUT` when that is longer. In 2.3.0
@@ -257,8 +259,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   reply or forwarded. Everyone who uses 2.3.0 or earlier should update, because anyone who can send you an email could do
   this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped` in `get_email`,
   `get_draft` and `get_thread`, and a line in a quote or a forward, say so, and `include_html: true` still gives the HTML.
-  Some plain texts could hold up a reply or a forward in the same way; that is fixed too. The text of ordinary mail is
-  unchanged. See [The text of an email](docs/reference/tool-behaviour.md#the-text-of-an-email).
+  Some plain texts and file names could hold the server up in the same way; that is fixed too. The text of ordinary mail
+  is unchanged. A new dependency, `htmlparser2`, checks the HTML: the parser that `mailparser` already used, so nothing
+  more is installed. See [The text of an email](docs/reference/tool-behaviour.md#the-text-of-an-email).
 - **`risky: true` marks more types of files:** those of the lists that Microsoft and the browsers' makers publish which run
   code, change settings or lead elsewhere, such as `.website`, `.webloc`, `.rdp`, `.one`, `.mobileconfig`, `.diagcab` and
   Access databases. See [Saving attachments](docs/reference/configuration.md#saving-attachments).
