@@ -15,7 +15,7 @@ cut with.
 
 ## [3.0.0]
 
-PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references) and [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) (fixes from the 3.0 audit); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
+PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references), and [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) and [#107](https://github.com/WebSpiderCA/imap-email-mcp/pull/107) (fixes from the 3.0 audit); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
 
 **Compatibility:** no tool, argument, result field or setting was renamed or removed. Four things can stop an existing
 setup from starting (Breaking below): a client config that names `src/index.js`, a Node.js older than 22.18, a

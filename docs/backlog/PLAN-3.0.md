@@ -159,7 +159,7 @@ B62's spec, "The list of refactors".
 3. **Gmail live validation** on the Workspace test account, once the owner saves its app password. It covers
    login, special-use folders, B22–B26 on Gmail, and two accounts. Every send needs the owner's OK.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PRs, reviewed by omp: reading and files
-   `R3.0a`: PR #105; sending, accounts, settings and the package `R3.0b`: PR #TBD.
+   `R3.0a`: PR #105; sending, accounts, settings and the package `R3.0b`: PR #107.
 5. **Release**. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
    publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
    npm takes no trusted publisher for a package that doesn't exist, so the owner publishes 3.0.0 by hand, from the tarball
