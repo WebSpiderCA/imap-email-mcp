@@ -203,3 +203,8 @@ opens no connection. The cost figures were measured again and are the same.
 | 1. `LIST_DRAFTS_OUTPUT`'s comment says "both counts", and there is one | Fixed: it names the two fields and why each is optional |
 | 2. `strictOutput` in `test/support/mcp.js` names the tools that read several accounts itself | Fixed: it takes them from `accountReads`, as server.ts does |
 | 3. (the reviewer's) three comment lines this PR changed run past 120 characters | Fixed: wrapped |
+
+### B59b review (PR #80), step 3
+
+Fix check 1, omp on 206caa2, 2026-12-23 20:16 to 20:18: 24,183 tokens in (470,016 more from the cache), 5,944 out, $0.01.
+**Confirmed:** the findings are addressed, nothing new found, no nit left.
