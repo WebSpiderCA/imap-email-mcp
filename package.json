@@ -1,6 +1,6 @@
 {
 	"name": "@webspiderca/imap-email-mcp",
-	"version": "2.3.0",
+	"version": "3.0.0",
 	"description": "IMAP Email MCP Server (Enterprise Fork): gives Claude Code and other MCP clients email through IMAP/SMTP. Read, search, compose, and manage emails from any IMAP provider.",
 	"type": "module",
 	"main": "dist/index.js",
@@ -51,7 +51,7 @@
 		"url": "git+https://github.com/WebSpiderCA/imap-email-mcp.git"
 	},
 	"bugs": {
-		"url": "https://github.com/WebSpiderCA/imap-email-mcp/issues"
+		"url": "https://github.com/WebSpiderCA/imap-email-mcp/blob/main/CONTRIBUTING.md"
 	},
 	"homepage": "https://github.com/WebSpiderCA/imap-email-mcp#readme",
 	"engines": {

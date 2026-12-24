@@ -2,7 +2,8 @@
 # tarball and its SBOM. npm takes this repository's OIDC token (trusted publishing), so no npm token is stored anywhere.
 #
 # Every other run is a dry run: check and build only, neither of which may write or ask for an OIDC token. A dry run starts
-# by hand, or when a push to any branch changes this file or its scripts (by hand works only once this file is on main).
+# by hand, or when a push to any branch changes this file, its scripts or package.json (by hand works only once this file
+# is on main).
 #
 # npm's trusted publisher names this file: renaming it stops publishing.
 name: Release
@@ -14,6 +15,7 @@ on:
     # GitHub doesn't apply paths to a pushed tag.
     paths:
       - .github/workflows/release.yml
+      - package.json
       - scripts/changelog-section.js
       - scripts/check-sbom.js
       - scripts/release-check.js

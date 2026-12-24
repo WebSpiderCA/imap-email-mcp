@@ -255,9 +255,11 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   [`logging.test.ts`](../test/logging.test.ts), "is made for its owner only, and appended to".
 - **They look for the password among the running programs, or put a program of their own in the way.** The credential store is
   read by a fixed program at a fixed place, not looked up in `PATH`, without a shell. The password is on no command line, and
-  no variable whose name ends in `PASSWORD` is passed on ([`credentials.ts`](../src/lib/credentials.ts)).
+  no variable whose name ends in `PASSWORD` is passed on ([`credentials.ts`](../src/lib/credentials.ts)), nor to the program that
+  marks a download on macOS.
   Tests: [`credentials.test.ts`](../test/credentials.test.ts), "Windows: powershell.exe under SystemRoot", "from a fixed folder,
-  never PATH", "the child gets no variable whose name ends in PASSWORD".
+  never PATH", "the child gets no variable whose name ends in PASSWORD"; [`attachments.test.ts`](../test/attachments.test.ts),
+  "macOS: the quarantine attribute through /usr/bin/xattr".
 - **They swap a folder or a file for a link while the server runs.** The attachment folders and the log are checked again at
   each use ([`attachmentFolder.ts`](../src/lib/attachmentFolder.ts), [`logFile.ts`](../src/lib/logFile.ts)).
   Tests: [`attachments.test.ts`](../test/attachments.test.ts), "received/ replaced by a junction after startup: nothing is saved
@@ -333,6 +335,10 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   configuration, the credential store and the mail itself.
 - **Not every folder is checked for other users.** On Linux and macOS `ATTACHMENT_DIR` and `SIGNATURE_FILE` aren't, and on
   Windows no file or folder is. Keep them all where only your user can write.
+- **A program that already runs as you can still get past the checks of the attachment folders.** If it may rename folders in
+  `ATTACHMENT_DIR` and times several swaps exactly, a file from elsewhere could be attached as if it were in `outbox/`, or a
+  download saved outside `received/`. Node has no way to open a file relative to an open folder, which would close this
+  ([`attachmentFolder.ts`](../src/lib/attachmentFolder.ts)).
 - **A state folder on a network drive isn't covered.** The lock that keeps several server processes from losing each other's
   marks works on a local disk, and only among processes that all have it: 2.3 and older don't
   ([`stateLock.ts`](../src/lib/stateLock.ts)).

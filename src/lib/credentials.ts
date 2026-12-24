@@ -230,12 +230,13 @@ function storeName(platform: NodeJS.Platform = process.platform): string {
 const DRIVE_PATH = /^[A-Za-z]:\\/;
 
 /**
- * Build the environment for the child: the caller's, without the variables childEnvDropped names.
+ * Build the environment for a program this server starts (the credential reader, and attachmentFolder.ts's xattr): the
+ * caller's, without the variables childEnvDropped names.
  *
  * @param env The caller's environment (null or undefined, from a JavaScript caller, is taken as no variables).
  * @return A new object with every other variable, in the same order; the caller's is not changed.
  */
-function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
 	for (const [k, v] of Object.entries(env || {})) {
 		if (!childEnvDropped(k)) out[k] = v;

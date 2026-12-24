@@ -155,7 +155,7 @@ findings.
 
 | Finding | Outcome |
 |---|---|
-| Low: Step 0's `no-irregular-whitespace` row says the BOM was "rewritten as the escape" but the code span held a literal U+FEFF, so it renders empty | Fixed: the code span now reads `﻿` (the PR body's same sentence fixed too). `test/ignore.test.js:627`'s literal U+FEFF is deliberate test data in a string, from the base, and stays |
+| Low: Step 0's `no-irregular-whitespace` row says the BOM was "rewritten as the escape" but the code span held a literal U+FEFF, so it renders empty | Fixed: the code span now reads `\uFEFF` (the PR body's same sentence fixed too). `test/ignore.test.js:627`'s literal U+FEFF is deliberate test data in a string, from the base, and stays |
 | Observation: package-lock.json's root `bin` corrected to `src/index.js` | No change: npm's normalisation, matches package.json |
 | Observation: lint-staged 17 needs Node >=22.22.1 while `engines` says >=22.0.0 | By design: recorded in Step 0 (hook only, lint-staged 16 the fallback) |
 | Observation: .prettierignore entries with no ESLint counterpart | By design: none can hold lintable code; both files' comments say so |

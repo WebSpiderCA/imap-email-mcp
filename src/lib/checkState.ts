@@ -404,8 +404,8 @@ function flushFile(path: string): void {
 /**
  * Keep a corrupt state.json: copy it to state.json.corrupt-<ISO time, colons replaced>, or to that name with -1, -2, …
  * when it is taken; no file is ever overwritten. It is copied, not renamed, so a process that lost the lock without
- * knowing can't move another's good file away; the new file then replaces the corrupt one, so the copy is on the disk
- * (fsync) before that: a power cut can't take both.
+ * knowing can't move another's good file away; the new file then replaces the corrupt one, so the copy's text is on the
+ * disk (fsync) before that. The folder isn't fsynced, so on Linux a power cut could still lose the copy's name.
  *
  * @param dir IMAP_STATE_DIR.
  * @param now The time in the name.

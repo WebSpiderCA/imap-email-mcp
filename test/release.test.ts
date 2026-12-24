@@ -114,8 +114,17 @@ Released 2026-02-03 on \`01234567\`.
 		assert.deepEqual(findSection(text, "1.0.0"), { date: "2026-01-02", text: "The first one.", previous: null });
 	});
 
-	it("refuses a version that is missing, has no date, is there twice, or says nothing", () => {
-		for (const version of ["2.0.0", "0.9.0", "Unreleased", "1.1", ".*"]) {
+	it("gives a version that has no date yet without one, and its text says so", () => {
+		const section = findSection(CHANGELOG, "0.9.0");
+		assert.deepEqual(section, { date: null, text: "No date.", previous: null });
+		const release = { url: URL_BASE, version: "0.9.0", commit: "0123456789abcdef", pullRequests: [] };
+		assert.equal(formatNotes(section, release), "No date.\n\nNot released yet; made from `01234567`.\n");
+	});
+
+	it("refuses a version that is missing, is there twice, or says nothing", () => {
+		const odd = CHANGELOG.replace("## [0.9.0]", "## [0.9.0] - soon");
+		assert.throws(() => findSection(odd, "0.9.0"), /has 0 headings/);
+		for (const version of ["2.0.0", "Unreleased", "1.1", ".*"]) {
 			assert.throws(() => findSection(CHANGELOG, version), /has 0 headings/, version);
 		}
 		const twice = `${CHANGELOG}\n## [1.1.0] - 2026-02-04\n\nAgain.\n`;
@@ -133,6 +142,14 @@ Released 2026-02-03 on \`01234567\`.
 	it("keeps rules, underlined headings and a code block that shows another fence", () => {
 		const text = "a\nb\n---\nc\nd\n\nTitle\n===\ne\nf\n* * *\ng\n````md\n```\nx\ny\n````\nh\ni";
 		assert.equal(joinWrapped(text), "a b\n---\nc d\n\nTitle\n===\ne f\n* * *\ng\n````md\n```\nx\ny\n````\nh i");
+	});
+
+	it("keeps a heading underlined with a single -, or with spaces after its line", () => {
+		assert.equal(joinWrapped("One\n-\na\nb\n\nTwo\n==  \nc\nd"), "One\n-\na b\n\nTwo\n==  \nc d");
+	});
+
+	it("pins a link whose title is in single quotes or parentheses", () => {
+		assert.equal(pinLinks("[a](a.md 'A \"b\"') [c](c.md (C))", "x/"), "[a](x/a.md 'A \"b\"') [c](x/c.md (C))");
 	});
 
 	it("pins a link that has a title, and leaves full addresses alone", () => {
@@ -174,6 +191,7 @@ const MANIFEST: PackageManifest = {
 describe("release-check: what stops a release (B71)", () => {
 	const good = {
 		manifest: MANIFEST,
+		date: "2026-02-03" as string | null,
 		tag: "v1.1.0",
 		repository: "Owner/some-pkg",
 		isOnMain: true,
@@ -190,6 +208,7 @@ describe("release-check: what stops a release (B71)", () => {
 		["a tag without its v", { tag: "1.1.0" }, /^The tag is/],
 		["a tag with shell characters", { tag: "v1.1.0$(id)" }, /^The tag is "v1\.1\.0\$\(id\)"/],
 		["no tag", { tag: "" }, /^The tag is ""/],
+		["a version without a date", { date: null }, /^CHANGELOG\.md gives 1\.1\.0 no date/],
 		["a commit that isn't on main", { isOnMain: false }, /not on main/],
 		["the name without its scope", withManifest({ name: "some-pkg" }), /not "@owner\/some-pkg"/],
 		["another scope", withManifest({ name: "@other/some-pkg" }), /not "@owner\/some-pkg"/],
@@ -312,6 +331,17 @@ describe("the release scripts in a repository (B71)", () => {
 		assert.match(dry.outputs ?? "", /^version=1\.1\.0$/m);
 	});
 
+	it("release-check refuses a tag whose version has no date; a dry run there only says so", (t) => {
+		t.after(() => writeFileSync(join(cwd, "CHANGELOG.md"), CHANGELOG));
+		writeFileSync(join(cwd, "CHANGELOG.md"), CHANGELOG.replace("## [1.1.0] - 2026-02-03", "## [1.1.0]"));
+		const refused = runScript(cwd, "release-check.js", [], release);
+		assert.deepEqual([refused.status, refused.outputs], [1, null]);
+		assert.match(refused.stdout, /1\.1\.0, without a date: a release\.[^]*- CHANGELOG\.md gives 1\.1\.0 no date\./);
+		const dry = runScript(cwd, "release-check.js", [], env);
+		assert.equal(dry.status, 0);
+		assert.match(dry.stdout, /a dry run[^]*- CHANGELOG\.md gives 1\.1\.0 no date\./);
+	});
+
 	it("release-check refuses, in a dry run too, a version without a section and a name that isn't one", (t) => {
 		t.after(() => writeFileSync(join(cwd, "package.json"), JSON.stringify(MANIFEST)));
 		for (const change of [{ version: "3.0.0" }, { version: "1.1.0-rc.1" }, { name: "x\nversion=9.9.9" }]) {
@@ -348,14 +378,15 @@ const scriptsOf = (text: string): string[] =>
 		(script as string).replaceAll(new RegExp(`^${indent} {2}`, "gm"), ""),
 	);
 
-/** A named step's shell script. */
-function stepScript(job: string, name: string): string {
-	const step = jobText(job)
-		.split(/\n(?= {6}- )/)
-		.find((text) => text.includes(`- name: ${name}\n`));
-	assert.ok(step, `${job} has a step "${name}"`);
+/** A named step's shell script, in a job's text. */
+function scriptOfStep(text: string, name: string): string {
+	const step = text.split(/\n(?= {6}- )/).find((text) => text.includes(`- name: ${name}\n`));
+	assert.ok(step, `a step "${name}"`);
 	return scriptsOf(`${step}\n`)[0] as string;
 }
+
+/** A named step's shell script, of a job of release.yml. */
+const stepScript = (job: string, name: string): string => scriptOfStep(jobText(job), name);
 
 /** A job's permissions, as `key: value` lines. */
 const permissionsOf = (job: string): string[] =>
@@ -371,6 +402,15 @@ function evaluator(expression: string): (github: GithubContext) => unknown {
 }
 
 describe("release.yml (B71)", () => {
+	it("starts a dry run when its own file, one of its scripts or package.json changes", () => {
+		const paths = groupOf(WORKFLOW, /\n {4}paths:\n((?: {6}- .*\n)+)/)
+			.trim()
+			.split(/\s*- /)
+			.filter(Boolean);
+		const scripts = new Set(WORKFLOW.match(/(?<=node )scripts\/[\w-]+\.js/g));
+		assert.deepEqual(paths.sort(), [".github/workflows/release.yml", "package.json", ...scripts].sort());
+	});
+
 	it("gives each job only what it needs, and a dry run's jobs nothing to write with", () => {
 		assert.deepEqual([...JOBS.keys()], ["check", "build", "publish", "release"]);
 		assert.match(WORKFLOW, /\npermissions: \{\}\n/);
@@ -430,9 +470,11 @@ const SBOM = "owner-some-pkg-1.1.0.spdx.json";
 const hash = (algorithm: string, text: string, encoding: "hex" | "base64"): string =>
 	createHash(algorithm).update(text).digest(encoding);
 
-/** This process's environment, with bash's and Node's folders first on PATH. */
+/** This process's environment without npm's settings, with bash's and Node's folders first on PATH. */
 function bashEnv(bash: string): Record<string, string | undefined> {
-	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
+	const inherited = Object.fromEntries(
+		Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH" && !/^npm_config_/i.test(key)),
+	);
 	return { ...inherited, PATH: [dirname(bash), dirname(process.execPath), process.env.PATH].join(delimiter) };
 }
 
@@ -562,6 +604,58 @@ describe("release.yml's SBOM (B91)", { skip: !BASH }, () => {
 		const { status, output } = writeSbom({ ...lock, packages: { ...lock.packages, ...swapped } });
 		assert.equal(status, 1, output);
 		assert.match(output, /Missing: typescript@[\d.]+\. Too many: imapflow@[\d.]+\./);
+	});
+});
+
+describe("ci.yml's npm audit", { skip: !BASH && "no bash found" }, () => {
+	const script = scriptOfStep(
+		readProjectFile(".github/workflows/ci.yml"),
+		"npm audit --omit=dev, asked again when the registry gives no answer",
+	);
+
+	/** What npm prints for each answer. It exits with 1 for a finding and for no answer alike. */
+	const ANSWERS = {
+		clean: "found 0 vulnerabilities",
+		finding: "1 high severity vulnerability",
+		silent: "npm error audit endpoint returned an error",
+	};
+
+	/** The step's exit code and what it printed, with an npm that gives each of `answers` in turn. */
+	const audit = (answers: (keyof typeof ANSWERS)[]): [number | null, string[]] => {
+		// The step calls npm in a subshell, so the calls are counted by the pauses between them.
+		const standIns = `
+			tries=0
+			sleep() { tries=$((tries + 1)); }
+			answers=(${answers.map((answer) => `"${ANSWERS[answer]}"`).join(" ")})
+			npm() {
+				echo "npm $*: ${"$"}{answers[tries]}" >&2
+				[[ "${"$"}{answers[tries]}" == "${ANSWERS.clean}" ]]
+			}
+		`;
+		const bash = BASH as string;
+		const { status, stdout } = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", standIns + script], {
+			env: bashEnv(bash),
+			encoding: "utf8",
+			timeout: 60000,
+			windowsHide: true,
+		});
+		return [status, stdout.trim().split("\n")];
+	};
+	const [clean, finding, silent] = Object.values(ANSWERS).map((text) => `npm audit --omit=dev: ${text}`);
+
+	it("passes at the first answer without a finding, also after a registry that didn't answer", () => {
+		assert.deepEqual(audit(["clean"]), [0, [clean]]);
+		assert.deepEqual(audit(["silent", "clean"]), [0, [silent, clean]]);
+		assert.deepEqual(audit(["silent", "silent", "clean"]), [0, [silent, silent, clean]]);
+	});
+
+	it("fails at once for a finding, also after a registry that didn't answer", () => {
+		assert.deepEqual(audit(["finding", "clean"]), [1, [finding]]);
+		assert.deepEqual(audit(["silent", "finding", "clean"]), [1, [silent, finding]]);
+	});
+
+	it("fails when the registry never answers", () => {
+		assert.deepEqual(audit(["silent", "silent", "silent"]), [1, [silent, silent, silent]]);
 	});
 });
 

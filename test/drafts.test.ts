@@ -1071,6 +1071,10 @@ describe("2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
 				assert.throws(() => readSignature({ signatureFile: sig, attachmentDir: r.dir }), {
 					message: `SIGNATURE_FILE has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
 				});
+				// At startup the operator sees which file.
+				assert.throws(() => readSignature({ signatureFile: sig, attachmentDir: r.dir }, { showPath: true }), {
+					message: `SIGNATURE_FILE "${sig}" has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
+				});
 			}
 		} finally {
 			fs.opendirSync = opendirSync;

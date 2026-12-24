@@ -16,7 +16,7 @@ export const DISPLAY_NAME = "IMAP Email MCP Server (Enterprise Fork)";
  * report it. It is package.json's version, written here so no module reads package.json at runtime; the test "VERSION
  * matches package.json" fails when the two differ.
  */
-export const VERSION = "2.3.0";
+export const VERSION = "3.0.0";
 
 /** The highest UID IMAP has, 2^32 - 1: RFC 3501's UIDs are 32-bit unsigned numbers. */
 export const MAX_UID = 4294967295;

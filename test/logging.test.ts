@@ -368,6 +368,23 @@ describe("the log file (B61)", () => {
 		assert.equal(readFileSync(path, "utf8"), "fir\nsecond\nthird\n");
 	});
 
+	it("a line after one cut short that makes the file rotate starts the new file, without an empty line", (t) => {
+		const path = join(newFolder(), "imap.log");
+		const file = new LogFile(path, 10);
+		const { writeSync } = fs;
+		const restore = (): void => {
+			fs.writeSync = writeSync;
+			syncBuiltinESMExports();
+		};
+		t.after(restore);
+		fs.writeSync = (fd, data) => writeSync(fd, (data as Buffer).subarray(0, 3));
+		syncBuiltinESMExports();
+		assert.throws(() => file.append("first"), { message: "IMAP_LOG_FILE took only part of a line" });
+		restore();
+		file.append("seventh");
+		assert.deepEqual([readFileSync(`${path}.1`, "utf8"), readFileSync(path, "utf8")], ["fir", "seventh\n"]);
+	});
+
 	it("shared by several processes loses no line when it is renamed", async (t) => {
 		const path = join(newFolder(), "imap.log");
 		const [names, count] = [["a", "b", "c", "d"], 200];
@@ -961,7 +978,7 @@ describe("what is logged of a failure (B61)", () => {
 		);
 	});
 
-	it("a connection error, plain on stderr and by its kind in the file, an echoed password taken out", async (t) => {
+	it("a connection error by its kind in the file, an echoed password taken out", async (t) => {
 		const { connect } = ImapFlow.prototype;
 		t.after(() => (ImapFlow.prototype.connect = connect));
 		ImapFlow.prototype.connect = async function () {

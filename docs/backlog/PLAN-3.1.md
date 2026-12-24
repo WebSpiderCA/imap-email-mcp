@@ -30,7 +30,7 @@ one whenever a run stops and needs the owner (D36).
 
 **Close:** like 2.2's and 2.3's (D31, D36), if the owner authorizes it for 3.1 when 3.1 starts. It is a nits sweep
 (3.1.0, CHANGELOG), an Opus audit of `main...` the stack head, the audit's fixes in their own PR, then the merge,
-the tag `v3.1.0` and the email.
+the tag `v3.1.0`, the GitHub Release and the email.
 
 **Size:** 16 items, then the sweep, the audit and its fixes. One PR and one omp review each.
 

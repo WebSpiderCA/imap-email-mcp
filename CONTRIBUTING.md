@@ -7,7 +7,8 @@ How the server is built, and what it must protect, is in [docs/architecture.md](
 
 ## Setting up
 
-You need Git and Node.js 22.18 or later. No mail account is needed.
+You need Git and Node.js 22.22.1 or later. No mail account is needed. The server itself runs on 22.18: lint-staged, which the Git
+hook below runs, asks for more.
 
 ```bash
 git clone https://github.com/WebSpiderCA/imap-email-mcp.git
@@ -53,6 +54,8 @@ npm run docs:check
 npm run docs:api
 npm audit --omit=dev
 ```
+
+`npm audit` also fails when the registry gives no answer (`audit endpoint returned an error`): run it again. CI does so by itself.
 
 After a change to a tool's description, arguments or result, run `npm run docs:tools` and commit
 [the tool reference](docs/reference/tools.md) with it. A new message that stops the server at startup, or a changed message that
@@ -107,7 +110,7 @@ IMAP_MCP_ENTRY=dist/index.js node --test --import ./test/support/nodelay.ts test
 ```
 
 **With real servers.** Two Dovecots, one with MOVE and UIDPLUS and one that lists neither, and Mailpit for SMTP run in Docker, on
-this computer only. The tests refuse any other host. You need Docker, Bash, openssl, curl and Node.js 22.19 or later:
+this computer only. The tests refuse any other host. You need Docker, Bash, openssl and curl:
 
 ```bash
 bash test/integration/servers.sh up

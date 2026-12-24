@@ -1026,6 +1026,11 @@ for (const way of ["numbered", "file"]) {
 				(await call(mcp, "list_folders", { account: "x".repeat(100) })).error,
 				`Error: Unknown account "${"x".repeat(40)}...": the accounts are work, home`,
 			);
+			// Cut between characters, never in the middle of an emoji.
+			assert.equal(
+				(await call(mcp, "list_folders", { account: `${"x".repeat(39)}📧📧` })).error,
+				`Error: Unknown account "${"x".repeat(39)}📧...": the accounts are work, home`,
+			);
 			assert.equal(
 				(await call(mcp, "list_folders", { account: "__proto__" })).error,
 				'Error: Unknown account "__proto__": the accounts are work, home',

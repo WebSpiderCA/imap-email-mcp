@@ -7,7 +7,8 @@
 #   servers.sh down   remove the servers and the folder below
 #
 # The certificate, the passwords and servers.json (which the tests read) are in IMAP_TEST_SERVERS, by default
-# imap-mcp-servers in the temporary folder (Node's: TMPDIR, TMP, TEMP, then /tmp). They are made anew by each `up` and are good for nothing else.
+# imap-mcp-servers in the temporary folder (TMPDIR, TMP, TEMP, then /tmp; servers.ts looks in the same order). They are
+# made anew by each `up` and are good for nothing else.
 set -euo pipefail
 
 # Pinned by digest, each the project's own image.

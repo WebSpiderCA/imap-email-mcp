@@ -9,10 +9,13 @@ import { detectExtension } from "nodemailer/lib/mime-funcs/mime-types";
 
 import { EmailMcpError } from "./errors.ts";
 
-/** A saved file's name: at most 150 characters (code points), and 200 bytes as UTF-8 so ext4's 255 always fit it. */
+/**
+ * A saved file's name: at most 150 characters (code points), and MAX_NAME_BYTES. The number writeReceived adds for a name
+ * that is taken, " (2)" to " (1000)", comes on top.
+ */
 export const MAX_NAME_CHARS = 150;
 
-/** A saved file's name: at most 200 bytes as UTF-8 (with MAX_NAME_CHARS), so ext4's 255-byte limit always fits it. */
+/** A saved file's name: at most 200 bytes as UTF-8 (207 with writeReceived's number), so ext4's 255 always fit it. */
 const MAX_NAME_BYTES = 200;
 
 /** The longest name in attachments, in characters (code points). */

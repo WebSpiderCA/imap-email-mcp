@@ -23,6 +23,9 @@ const FORBIDDEN = ["minVersion", "DEFAULT_MIN_VERSION", "checkServerIdentity"];
 /** The variables that turn the check off: a client's own, an account's numbered one (IMAP_1_…), and Node's. */
 const SETTING = /_TLS_REJECT_UNAUTHORIZED$/;
 
+/** The file with each setting's type (ACCOUNT_SETTINGS), where the certificate settings are "boolean". */
+const ACCOUNTS = "lib/accounts.ts";
+
 /** config.ts's list of the settings its startup check reads (FIX-LOWS), and the only statement that may use it. */
 const SETTINGS_LIST = {
 	name: "TLS_SETTINGS",
@@ -131,6 +134,7 @@ function tlsProblems(files: ReadonlyMap<string, string>): string[] {
 			if (name?.startsWith("nodemailer/lib/smtp")) report(node, "an SMTP connection made without createTransport");
 			if (FORBIDDEN.includes(name as string)) report(node, `${name} used`);
 			const typed =
+				path === ACCOUNTS &&
 				ts.isPropertyAssignment(node.parent ?? node) &&
 				(node.parent as ts.PropertyAssignment).initializer.getText(source) === '"boolean"';
 			// A node with no name is tested as "undefined", which isn't a setting.
@@ -193,6 +197,13 @@ describe("TLS certificate checking, by reading the source (B64)", () => {
 			/minVersion used/,
 		],
 		["a connection URL", SMTP, "", 'nodemailer.createTransport("smtps://h");', /createTransport without tls/],
+		[
+			"a certificate setting with a type elsewhere",
+			OTHER,
+			"",
+			'const types = { IMAP_TLS_REJECT_UNAUTHORIZED: "boolean" };',
+			/search\.ts.*IMAP_TLS_REJECT_UNAUTHORIZED used/,
+		],
 		["a second ImapFlow elsewhere", OTHER, "", "new ImapFlow({ host });", /search\.ts.*ImapFlow used outside/],
 		[
 			"a second transport elsewhere",
