@@ -28,6 +28,13 @@ cut with.
   counts as not set; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no longer hides a set `IMAP_AUTH_TIMEOUT`. See
   [Optional Environment Variables](README.md#optional-environment-variables).
 
+### Added
+
+- **Structured results** for `list_emails`, `search_emails`, `list_drafts` and `get_thread`: each has an `outputSchema` in
+  the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
+  `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
+  about twice the tokens on such a result.
+
 ### Changed
 
 - **`get_email`'s `include_html` must be `true` or `false`**, as every other flag. The text `"true"` used to work, and so
