@@ -41,7 +41,7 @@ import type {
 	ToolSpec,
 } from "../types/index.ts";
 import { MAX_ACCOUNTS } from "./accounts.ts";
-import { ATTACHMENTS_DISABLED } from "./attachments.ts";
+import { ATTACHMENTS_DISABLED } from "./attachmentFolder.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { DISPLAY_NAME, VERSION } from "./constants.ts";
 import { ConfigError, describeError, getErrorField, getErrorKind, getErrorMessage, InputError } from "./errors.ts";

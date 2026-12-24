@@ -9,9 +9,8 @@ import type { ImapFlow } from "imapflow";
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, ToolConfig, ToolSpec } from "../../types/index.ts";
+import { ATTACHMENT_SUBFOLDERS, attachmentFolders } from "../attachmentFolder.ts";
 import {
-	ATTACHMENT_SUBFOLDERS,
-	attachmentFolders,
 	checkFolder,
 	listFolderFiles,
 	MAX_DOWNLOAD_CALL_BYTES,

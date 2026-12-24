@@ -21,7 +21,7 @@ import {
 	insideAttachmentDirProblems,
 	isSamePath,
 } from "./accounts.ts";
-import { attachmentFolders, checkAttachmentDir } from "./attachments.ts";
+import { attachmentFolders, checkAttachmentDir } from "./attachmentFolder.ts";
 import { STATE_FILE, stateDirProblem } from "./checkState.ts";
 import { ownAddresses } from "./compose.ts";
 import { logFileNames, logFileProblem } from "./logFile.ts";
