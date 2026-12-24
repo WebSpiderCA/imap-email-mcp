@@ -77,6 +77,10 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B60** | A typed error hierarchy (D29): config, validation, IMAP, SMTP and "unknown whether sent" (D13) errors, with `cause` chains. Tool results unchanged | M | PR #81 |
 | **B61** | Logging (D29): structured stderr, never stdout. An optional owner-only log file. Passwords and email content redacted by one replacer; a debug setting, off by default, may log content, with a startup warning. `process.exit(0)` on pipe close kept as a recorded exception | M | PR #83 |
 | **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | B62a: PR #91; B62b: PR #93; B62c: PR #95 |
+| **B92** | Class refactor: `SentDrafts`, the drafts a process is sending, has sent, or sent with an unknown outcome (from `tools/send`), one instance for each process | S | To do |
+| **B93** | Class refactor: `MatchScan`, the messages one listing checks itself and the budget its folders share (from `search`) | S | To do |
+| **B94** | Class refactor: `HeaderThread`, one lookup of a conversation by message IDs and subject (from `thread`) | M | To do |
+| **B95** | Class refactor: `AttachmentFolder`, one account's attachment folder and the checks before every use (from `attachments`) | L | To do |
 
 ### D. Quality gates
 
@@ -127,6 +131,10 @@ before the behaviour changes (E, F), so those are tested against Dovecot too. Th
 before the release workflow (B71) and the docs (H), which use the new names. The docs are last, written against the
 finished code.
 
+B92–B95 are the class refactors B62d lists (D50 (2), D58), each its own PR after it. No two change the same module but for one import
+of B93's, so they can be built in any order; the numbers go from the smallest to the largest. What isn't on the list, and why, is in
+B62's spec, "The list of refactors".
+
 ## Gate (every item)
 
 - `npm test`: all pass, none skipped.
@@ -138,7 +146,7 @@ finished code.
   except their imports.
 - Any other PR: every new behaviour has a test that would fail without the change.
 
-## Close (after B74; the owner starts it, D36)
+## Close (after B95; the owner starts it, D36)
 
 1. **Nits sweep** `SWEEP-3.0`. Every `Leftover nits` line, the version 3.0.0, and `CHANGELOG.md`'s `[3.0.0]`.
    The version changes in every place at once: `package.json`, the lock file, `plugin/.claude-plugin/plugin.json` and the
