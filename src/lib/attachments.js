@@ -196,14 +196,19 @@ function splitExtension(name) {
   return m && m.index > 0 ? [name.slice(0, m.index), m[0]] : [name, ''];
 }
 
+/** A dot or a space, which a saved file's name neither starts nor ends with. */
+const DOT_OR_SPACE = /[.\s]/;
+
 /**
- * Leading dots and spaces, and trailing dots and spaces (which Windows drops), removed. A loop from the end, not a
- * pattern with `$`, whose time isn't in proportion to every name's length.
+ * Leading dots and spaces, and trailing dots and spaces (which Windows drops), removed. Two loops, not a pattern with `$`,
+ * whose time isn't in proportion to every name's length.
  */
 function trimName(name) {
+  let start = 0;
   let end = name.length;
-  while (end > 0 && /[.\s]/u.test(name[end - 1])) end--;
-  return name.slice(0, end).replace(/^[.\s]+/u, '');
+  while (start < end && DOT_OR_SPACE.test(name[start])) start++;
+  while (end > start && DOT_OR_SPACE.test(name[end - 1])) end--;
+  return name.slice(start, end);
 }
 
 const nameFits = (name) => Buffer.byteLength(name) <= MAX_NAME_BYTES && [...name].length <= MAX_NAME_CHARS;
@@ -226,6 +231,21 @@ function fitName(name) {
   return trimName(trimName(cut) + ext);
 }
 
+/** How much of a very long name's start and end safeFileName reads: far more than a saved name keeps. */
+const LONG_NAME_START = 1000;
+const LONG_NAME_END = 100;
+
+/**
+ * A very long filename's start and end (with its extension), of the part after the last / or \; any other as it is.
+ * Unicode normalization needs far more than twice the time for twice the length of some names.
+ */
+function readableName(filename) {
+  if (filename.length <= LONG_NAME_START + LONG_NAME_END) return filename;
+  const name = trimName(filename.slice(Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\')) + 1));
+  if (name.length <= LONG_NAME_START + LONG_NAME_END) return name;
+  return name.slice(0, LONG_NAME_START) + name.slice(-LONG_NAME_END);
+}
+
 /**
  * The name an attachment is saved under, from its filename (the sender's text, never a path): Unicode NFKC (so
  * full-width slashes, dots and colons are the ASCII ones), the part after the last / or \, without control and format
@@ -235,7 +255,7 @@ function fitName(name) {
  * The result is one plain file name: no separator, never "." or "..".
  */
 export function safeFileName(filename, index, contentType) {
-  let name = typeof filename === 'string' ? filename.normalize('NFKC') : '';
+  let name = typeof filename === 'string' ? readableName(filename).normalize('NFKC') : '';
   name = name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
   name = fitName(trimName(name.replace(UNSAFE_CHARS, '')));
   if (!name) {

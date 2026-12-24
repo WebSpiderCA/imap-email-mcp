@@ -202,6 +202,46 @@ describe('which HTML is turned into text', () => {
     }
   });
 
+  it("without any plain text, no part's words are lost, whatever tags stand in its comments or attributes", async () => {
+    const one = '<p>One</p>';
+    for (const [first, second] of [
+      [one, '<!-- <body> --><p>Two</p>'],
+      [one, "<script>var x = '<body>';</script><p>Two</p>"],
+      [one, "<a title='<body>'>Two</a>"],
+      ['<html><body>One</body>', '<p>Two</p>'],
+      ['<!-- <body> --><p>One</p>', '<html><body>Two</body></html>'],
+      ['<p>One</p><!--', '<p>Two</p>'],
+    ]) {
+      const { text, htmlSkipped } = await readMail(Buffer.from(mime('mixed', [HTML + first, HTML + second])));
+      assert.match(text, /^One\n+Two$/, second);
+      assert.equal(htmlSkipped, undefined);
+    }
+  });
+
+  it('nothing is said of an HTML part without a word in it', async () => {
+    const inner = `Content-Type: message/rfc822\r\nContent-Disposition: inline\r\n\r\nSubject: Inner\r\n${HTML}`;
+    for (const raw of [mime('mixed', [inner]), mime('mixed', [HTML]), `${HTML}<p></p>`])
+      assert.equal((await readMail(Buffer.from(raw))).htmlSkipped, undefined, raw);
+  });
+
+  it("in HTML that is too long, only what the converter doesn't read is left out", async () => {
+    const bulk = `<!-- ${'x'.repeat(MAX_HTML_CHARS)} -->`;
+    for (const part of [
+      '<a title="<style>">link</a>',
+      '<a title="<!--">link</a>',
+      '<textarea><style></textarea>',
+      '<!-->',
+      '<style/>',
+      '<style>p { a: b }</style>',
+      '<<!-- -->b>',
+    ]) {
+      const raw = mime('mixed', [`${PLAIN}Plain`, `${HTML}<p>Start</p>${bulk}${part}<p>End</p>`]);
+      const { text, htmlSkipped } = await readMail(Buffer.from(raw));
+      assert.equal(text, (await simpleParser(raw)).text, part);
+      assert.equal(htmlSkipped, undefined, part);
+    }
+  });
+
   it('no HTML is made of a very long plain text beside HTML', async () => {
     const parts = [`${PLAIN}${'x\r\n'.repeat(MAX_HTML_CHARS / 2 + 1)}`, `${HTML}<p>Two</p>`];
     const { mail, text } = await readMail(Buffer.from(mime('mixed', parts)), { html: true });
