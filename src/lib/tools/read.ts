@@ -587,7 +587,7 @@ async function listNew(
 			listing.stored === null
 				? (listing.highest as number)
 				: listing.listed.reduce((m, listed) => Math.max(m, listed), listing.stored);
-		marked = markChecked(dir, { account, server, folder: key, uidvalidity, uid });
+		marked = await markChecked(dir, { account, server, folder: key, uidvalidity, uid });
 	}
 	return {
 		folder,
