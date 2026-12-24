@@ -530,6 +530,8 @@ Draft UID <n> was sent earlier by this server and the SMTP connection failed aft
 
 The connection broke after the mail server got the message and before it answered. Look in Sent, or ask a recipient, before you send it again. If it didn't go out, send the draft from your mail client: `send_draft` refuses it until the server restarts.
 
+**When your client says that the call timed out,** it is unknown too: the client gave up before the server answered. Look in Sent first.
+
 Any other error from the mail server for sending means that nothing was sent.
 
 ### The message was sent, but something after it failed
@@ -542,7 +544,7 @@ the copy was not saved to "<folder>": the IMAP connection is not logged in
 **Don't send it again.** The result says `sent: true`. What failed is in one of its other fields:
 
 - `draft`: the draft is still in Drafts. Delete it in your mail client.
-- `sent_copy`: there is no copy in Sent.
+- `sent_copy`: there is no copy in Sent. When it says that the copy `may or may not be in Sent`, look there.
 - `answered`: the message you replied to isn't marked as answered.
 - `disconnect`: only closing the connection failed. There is nothing to do.
 

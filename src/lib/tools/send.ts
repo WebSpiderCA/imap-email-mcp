@@ -24,7 +24,7 @@ import {
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
 import { getErrorField, InputError, SendOutcomeUnknownError } from "../errors.ts";
 import { hasFlag } from "../format.ts";
-import { requireSpecialFolder, withImap } from "../imapClient.ts";
+import { requireSpecialFolder, withImap, withShortTimeout } from "../imapClient.ts";
 import { assertExists, removeOne } from "../move.ts";
 import {
 	appendSent,
@@ -152,12 +152,26 @@ const SENT_DRAFT_MESSAGES: Record<OriginalState, string> = {
 	"not-flagged": draftNotRemoved("the server refused to flag it as deleted"),
 };
 
+/**
+ * A result's sent_copy when saving it failed.
+ *
+ * @param client The connection it was being saved on.
+ * @param err The caught value.
+ * @return The failure; on a connection that is gone by then, that the copy may have been saved all the same: the server
+ *   may have had the message, whole, and only not have answered.
+ */
+const sentCopyFailed = (client: Pick<ImapFlow, "usable">, err: unknown): StepFailed =>
+	client.usable
+		? `failed: ${failureText(err)}`
+		: `failed: the connection was lost, or the IMAP server did not answer in time (${failureText(err)}), so the copy may or may not be in Sent`;
+
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =
 	" The result's accepted and rejected list the recipient addresses the SMTP server took and refused; disconnect, if " +
 	"there, says only that closing the IMAP connection failed: the message was sent." +
 	' An error saying it is "unknown whether it was sent" means the connection failed after the server had the message: ' +
-	"do not retry until the user has checked Sent (or with a recipient), or it may be sent twice.";
+	"do not retry until the user has checked Sent (or with a recipient), or it may be sent twice. The same holds for a call " +
+	"that got no answer in time (a timeout in the client): the message may have been sent.";
 
 /** The error for a sending tool while ALLOW_SEND is off. */
 export const SEND_DISABLED = {
@@ -278,7 +292,8 @@ export const sendHandlers = {
 
 		// Sent. Nothing below throws: the Sent copy and a reply's \Answered (B25) are reported next to sent: true. No IMAP
 		// connection yet: the copy is decided on the settings alone, then again on the connection that would write it; the
-		// flag goes on the original over the same connection.
+		// flag goes on the original over the same connection. Its server gets less time than usual to answer: a client that
+		// waits 60 seconds, as many do, would otherwise give up on an email that is sent, and a second call sends it again.
 		let sentCopy: SentCopyResult | null = sentCopySkipped(config);
 		let answered: EmailAnswered | undefined;
 		let disconnect: StepFailed | undefined;
@@ -286,7 +301,7 @@ export const sendHandlers = {
 		const target = mail.replyTarget;
 		if (!sentCopy || target) {
 			try {
-				await withImap(config, async (client: ImapFlow): Promise<void> => {
+				await withImap(withShortTimeout(config, info.messageSize), async (client: ImapFlow): Promise<void> => {
 					if (!sentCopy) {
 						try {
 							sentCopy =
@@ -298,7 +313,7 @@ export const sendHandlers = {
 									mail.date,
 								));
 						} catch (err) {
-							sentCopy = `failed: ${failureText(err)}`;
+							sentCopy = sentCopyFailed(client, err);
 						}
 					}
 					if (target) answered = await markAnswered(client, target);
@@ -436,7 +451,7 @@ export const sendHandlers = {
 						(await appendSent(client, config, restamp(msg.source, date, { keepBcc: true }), date));
 				} catch (err) {
 					copyFailed = true;
-					sentCopy = `failed: ${failureText(err)}`;
+					sentCopy = sentCopyFailed(client, err);
 				}
 				let draft: string;
 				let draftLeft = true; // still in Drafts, unflagged, unless removeOne says otherwise

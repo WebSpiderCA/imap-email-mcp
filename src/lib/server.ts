@@ -45,6 +45,7 @@ import { ATTACHMENTS_DISABLED } from "./attachmentFolder.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { DISPLAY_NAME, VERSION } from "./constants.ts";
 import { ConfigError, describeError, getErrorField, getErrorKind, getErrorMessage, InputError } from "./errors.ts";
+import { withShortTimeout } from "./imapClient.ts";
 import { loggerOf } from "./logger.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.ts";
 import { onlyTrue, toToolSchema } from "./tools/common.ts";
@@ -450,12 +451,9 @@ const MAX_ACCOUNT_READ_MS = 10 * 60 * 1000;
  * @return A copy with the shorter of the two timeouts as its socket timeout, and the limit (a test's own is kept).
  */
 function acrossAccounts(account: AccountConfig): AccountConfig {
-	const { connectionTimeout, socketTimeout } = account.imap;
-	const { readLimit = Math.max(MAX_ACCOUNT_READ_MS, socketTimeout) } = account.imap;
-	return {
-		...account,
-		imap: { ...account.imap, socketTimeout: Math.min(connectionTimeout, socketTimeout), readLimit },
-	};
+	const { readLimit = Math.max(MAX_ACCOUNT_READ_MS, account.imap.socketTimeout) } = account.imap;
+	const short = withShortTimeout(account);
+	return { ...short, imap: { ...short.imap, readLimit } };
 }
 
 /** The error of an account whose read threw a value with no text. */

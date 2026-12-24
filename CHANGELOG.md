@@ -147,6 +147,11 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   sent, and the error names it. `create_draft` and `update_draft` now answer with `to`, `cc` and `bcc` as saved, where
   `create_draft` repeated what was asked for and no result showed Bcc. In 2.3.0 too. See [Moving, deleting and sending
   drafts](docs/reference/tool-behaviour.md#moving-deleting-and-sending-drafts).
+- **`send_email` answers in time when the IMAP server is silent after the send.** Saving the copy in Sent waited up to 5
+  minutes, but many clients give up after 60 seconds: an email that had gone out looked like a failure, and a second try
+  sent it again. A server that stops answering then now has 15 seconds (`IMAP_CONNECTION_TIMEOUT`), and longer for a large
+  message; the result has `sent: true`, and `sent_copy` says that the copy may be missing. The tools' descriptions now say that a
+  call without an answer may have sent the email. In 2.3.0 too.
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.

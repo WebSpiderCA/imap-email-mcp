@@ -9,7 +9,7 @@ import { type FetchMessageObject, ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { SMTPServer } from "smtp-server";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer as createNetServer, type Server } from "node:net";
+import { type AddressInfo, connect, createServer as createNetServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildRaw } from "../src/lib/compose.ts";
@@ -27,6 +27,7 @@ import {
 	LAYOUTS,
 	refuse,
 	type SmtpOptions,
+	stall,
 	startImap,
 	startSmtp,
 } from "./support/mocks.ts";
@@ -1111,6 +1112,73 @@ describe("a refused SMTP login (2.3 audit, AC2)", () => {
 		} finally {
 			await mcp.close();
 			await new Promise<void>((resolve) => imap.close(resolve));
+		}
+	});
+});
+
+describe("send_email's answer when the IMAP server is slow or silent after the send", () => {
+	/** A TCP server in front of a port, whose clients' data goes on at 64 KiB every 50 ms: a slow line that works. */
+	const slowLine = async (port: number): Promise<Server> => {
+		const server = createNetServer((client) => {
+			const upstream = connect(port, "127.0.0.1");
+			upstream.pipe(client);
+			for (const socket of [client, upstream]) socket.on("error", () => {});
+			client.on("close", () => upstream.destroy());
+			client.on("data", (data) => {
+				client.pause();
+				upstream.write(data);
+				setTimeout(() => client.resume(), 50);
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		return server;
+	};
+
+	it("comes soon after a server that never takes the Sent copy, and says that the copy may be there", async (t) => {
+		const imap = await startImap("gmail", [stall(["APPEND"], { stalled: true })]);
+		t.after(() => imap.close());
+		const smtp = await startSmtp();
+		t.after(() => smtp.server.close());
+		const { port } = imap.address() as AddressInfo;
+		const mcp = await connectMcp(envFor(port, { ...sendEnv(smtp), IMAP_CONNECTION_TIMEOUT: "400" }));
+		t.after(() => mcp.close());
+		const args = { name: "send_email", arguments: { to: "a@example.com", subject: "s", body: "b" } };
+		const start = Date.now();
+		// A client that waits 10 seconds, where the usual one waits 60. IMAP_SOCKET_TIMEOUT is 5 minutes here.
+		const result = await mcp.callTool(args, undefined, { timeout: 10_000 });
+		assert.ok(Date.now() - start < 8000, `answered after ${Date.now() - start} ms`);
+		const { sent, sent_copy } = JSON.parse((result.content as [{ text: string }])[0].text) as Reply<"send_email">;
+		assert.equal(sent, true);
+		assert.match(sent_copy, /^failed: .*did not answer in time .*so the copy may or may not be in Sent$/);
+		assert.equal(smtp.received.length, 1);
+	});
+
+	it("doesn't cut off the Sent copy of a large message on a slow line that works", async (t) => {
+		const imap = await startImap("gmail");
+		t.after(() => imap.close());
+		const line = await slowLine((imap.address() as AddressInfo).port);
+		t.after(() => line.close());
+		const smtp = await startSmtp();
+		t.after(() => smtp.server.close());
+		const { port } = line.address() as AddressInfo;
+		const mcp = await connectMcp(envFor(port, { ...sendEnv(smtp), IMAP_CONNECTION_TIMEOUT: "400" }));
+		t.after(() => mcp.close());
+		const body = `${"y".repeat(70)}\n`.repeat(20_000);
+		const start = Date.now();
+		const res = await call(mcp, "send_email", { to: "a@example.com", subject: "large", body });
+		assert.equal(res.sent_copy, `saved to "${LAYOUTS.gmail.sent}"`);
+		assert.ok(Date.now() - start > 400, "the copy took longer than IMAP_CONNECTION_TIMEOUT");
+	});
+
+	it("the tools' descriptions say that a call without an answer may have sent the message", async (t) => {
+		const mcp = await connectMcp(envFor(1, { ALLOW_SEND: "true" }));
+		t.after(() => mcp.close());
+		const { tools } = await mcp.listTools();
+		for (const name of ["send_email", "send_draft"]) {
+			assert.match(
+				tools.find((tool) => tool.name === name)?.description ?? "",
+				/no answer in time .* may have been sent/,
+			);
 		}
 	});
 });
