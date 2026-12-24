@@ -4,6 +4,8 @@ dist/
 coverage/
 .run/
 package-lock.json
+# TypeDoc's pages, generated (npm run docs:api).
+docs/api/
 # Plans, specs and review records are records: reformatting their tables would rewrite history.
 docs/backlog/
 # The owner's coding standard, committed verbatim.

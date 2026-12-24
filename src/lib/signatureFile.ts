@@ -70,6 +70,7 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 	if (!file) return null;
 	const name = showPath ? `SIGNATURE_FILE "${file}"` : "SIGNATURE_FILE";
 	if (!isAbsolute(file)) throw new ConfigError(`${name} must be an absolute path`);
+	/** The error for a file over MAX_SIGNATURE_BYTES. */
 	const tooBig = (bytes: number): ConfigError =>
 		new ConfigError(`${name} is ${bytes} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
 	let data: Buffer;
@@ -130,8 +131,12 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 }
 
 /**
- * Whether two bigint stats are of one file: the same device and file id. A file system without file ids (0: FAT/exFAT,
- * some shares) gives true for any two of its files.
+ * Whether two bigint stats are of one file.
+ *
+ * @param a One file's stats.
+ * @param b The other's.
+ * @return True for the same device and file id, and so for any two files of a file system without file ids (0:
+ *   FAT/exFAT, some shares); false otherwise.
  */
 const isSameFile = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev && a.ino === b.ino;
 
@@ -173,7 +178,7 @@ function signatureInAttachmentDir(real: string, opened: BigIntStats, dir: string
 	} catch {
 		return false;
 	}
-	// Windows paths are case-insensitive; realpath gives each its real case, but they are compared without case there.
+	/** A path as compared: without case on Windows, whose paths ignore it (realpath gives each its real case). */
 	const fold = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
 	const r = fold(root);
 	const p = fold(real);

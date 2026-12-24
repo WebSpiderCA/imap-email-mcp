@@ -546,6 +546,7 @@ async function forwardedAttachments(
 	if (chosen.reduce((n, a) => n + leastSize(a), 0) > budget) throw forwardTooBig(outbox);
 	const out: ForwardedAttachment[] = [];
 	let total = 0;
+	/** The error for an attachment that can't be forwarded: why, and how to forward without the attachments. */
 	const cannot = (a: PartAttachment, why: string, cause?: unknown): InputError =>
 		new InputError(
 			`Attachment ${a.index} of UID ${uid} ${why}; give include_attachments: false to forward it without its attachments. Nothing was saved or sent.`,
@@ -730,6 +731,7 @@ function replyRecipients(
 	{ replyAll, to, cc }: ReplyRecipientsOptions,
 ): ReplyRecipients {
 	const taken = new Set(ownAddresses(config));
+	/** The recipients not taken yet, compared without case; each is taken from then on. */
 	const take = (list: Recipient[]): Recipient[] =>
 		list.filter((a) => {
 			const key = a.address.toLowerCase();
@@ -905,8 +907,9 @@ const NOT_MARKDOWN = [
  * Text as HTML, as this server writes a signature and a forwarded block: escaped, each line break as <br>, the block in a
  * <div>.
  *
- * @param text The text.
- * @return The HTML.
+ * @param text What follows the user's own words in a body, from the first NOT_MARKDOWN match: a signature, a forwarded block or a
+ *   reply's quote, or several of them; "" for none.
+ * @return The same lines as HTML.
  */
 function plainHtml(text: string): string {
 	const html = signatureHtml(lfText(text));
@@ -1091,6 +1094,7 @@ function forwardLines(fwd: ForwardBlock): string[] {
 	if (end !== -1) text = text.slice(0, end);
 	const truncated = end !== -1 || fwd.textCut === true;
 	const date = fwd.date instanceof Date ? dateValue(fwd.date) : blockLine(fwd.date);
+	/** A header's line in a list, or an empty list when it has no value. */
 	const field = (name: string, value: string | undefined): string[] => (value ? [`${name}: ${blockLine(value)}`] : []);
 	const body = [...(text ? text.split("\n") : []), ...(truncated ? ["[forwarded text truncated]"] : [])];
 	return [
@@ -1166,6 +1170,7 @@ export function mailFromArgs(
 	fwd?: ForwardContext,
 ): ComposedMail {
 	// A blank to or cc is not given (2.1.1, CO9): a reply then still gets its computed recipients.
+	/** The value, or undefined when it is only white space. */
 	const notBlank = (v: string | undefined): string | undefined =>
 		typeof v === "string" && v.trim() === "" ? undefined : v;
 	let to: Recipients | undefined = notBlank(oneLine(textArg(args, "to")));

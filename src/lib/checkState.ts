@@ -262,6 +262,7 @@ const extraKeys = (obj: JsonObject, allowed: readonly string[]): string[] =>
  *   not valid JSON".
  */
 function parseState(text: string): ParsedState {
+	/** The result for a text that isn't a state file, and why. */
 	const bad = (problem: string): ParsedState => ({ problem });
 	let json: unknown;
 	try {
@@ -355,6 +356,7 @@ export function readState(dir: string): StoredState {
 	} finally {
 		closeSync(fd);
 	}
+	/** The state for a file that can't be used: no accounts, and a warning that says why and what happens to it. */
 	const corrupt = (problem: string): StoredState => ({
 		accounts: new Map(),
 		warning:
@@ -465,6 +467,7 @@ export async function markChecked(
 	dir: string,
 	{ account, server, folder, uidvalidity, uid, now = new Date() }: MarkCheckedOptions,
 ): Promise<number> {
+	/** The error for a state that can't be written: its cause `err`, named by its code, else its message, else "error". */
 	const failed = (err: unknown): Error =>
 		new EmailMcpError(
 			`${STATE_VAR}: the state could not be written (${getErrorField(err, "code") || getErrorField(err, "message") || "error"}), so nothing was marked checked`,
@@ -492,6 +495,15 @@ export async function markChecked(
 	} catch (err) {
 		throw failed(err);
 	}
+	/**
+	 * Add the mark to the state as the file has it now, and write it. withStateLock runs this with the lock held, and again
+	 * from the start when it has to. A file that can't be used is kept as a copy first.
+	 *
+	 * @param replace Puts the new text in the state file's place.
+	 * @return The UID stored: the higher of the stored one and `uid` under the same server and UIDVALIDITY, else `uid`.
+	 *   Throws InputError when the state has no room for the account, the folder or the bytes, failed's error when the copy
+	 *   can't be made, and what readState and `replace` throw.
+	 */
 	const mark = (replace: (text: string) => void): number => {
 		const current = readState(dir);
 		const accounts = current.accounts;

@@ -185,6 +185,7 @@ const NO_ADDRESS_OBJECTS: readonly AddressObject[] = [];
  */
 function keptAddresses(value: AddressObject | AddressObject[] | null | undefined): EmailAddress[] | undefined {
 	const out: EmailAddress[] = [];
+	/** Adds a list's addresses to `out`, in order, a group's members in the group's place. */
 	const walk = (list: EmailAddress[] | null | undefined): void => {
 		for (const a of list || []) {
 			if (a.group) walk(a.group);
@@ -448,9 +449,10 @@ export const draftHandlers = {
 			// UIDs are only unique within one UIDVALIDITY: checked again before the old one is removed (CS7).
 			const validity = uidValidityOf(client.mailbox);
 			const p: ParsedMail = old._raw;
+			/** The call's text for a field, or the stored draft's when the call gives none. */
 			const pick = (key: "subject" | "body" | "html", current: string | undefined): string | undefined =>
 				textArg(args, key) ?? current;
-			// Kept recipients pass through as parsed address objects, so names are not re-quoted (keptAddresses).
+			/** The call's recipients for a header, or the stored draft's as address objects, so names are not re-quoted. */
 			const addr = (key: DraftRecipientHeader): RecipientField => oneLine(textArg(args, key)) ?? keptAddresses(p[key]);
 			const mail: UpdatedDraftMail = {
 				from: config.from,

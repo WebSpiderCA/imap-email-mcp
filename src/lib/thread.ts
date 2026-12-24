@@ -232,6 +232,7 @@ async function findThread(
 	if (!found) {
 		// D30: the message's folder, Sent and INBOX, each once (INBOX in any case).
 		const sent = await resolveSpecialFolder(client, config, "sent");
+		/** A folder's name as compared: INBOX is one folder in any case. */
 		const key = (f: string): string => (/^inbox$/i.test(f) ? "INBOX" : f);
 		const folders: string[] = [];
 		for (const f of [folder, sent, "INBOX"]) if (f && !folders.some((x) => key(x) === key(f))) folders.push(f);
@@ -366,6 +367,7 @@ async function batchTexts(
 	{ trim, budget }: TextOptions,
 ): Promise<Map<ThreadMessage, ReadText>> {
 	const read = new Map<ThreadMessage, ReadText>();
+	/** Records why a message's text couldn't be read. */
 	const failed = (c: ThreadMessage, err: unknown): Map<ThreadMessage, ReadText> =>
 		read.set(c, { text_omitted: `failed: ${getErrorMessage(err)}` });
 	for (const f of new Set(batch.map((c) => c.folder))) {
@@ -553,6 +555,7 @@ export async function newerInThread(
 	}
 	const { folder: f, uid: u, date, from, subject } = summarize(newest.msg, { folder: newest.folder });
 	const env = newest.msg.envelope || {};
+	/** The bare addresses of a header's entries, those without one left out. */
 	const addresses = (list: MessageAddressObject[] | undefined): string[] =>
 		(list || []).filter((a) => a?.address).map((a) => String(a.address));
 	const fromAddresses = addresses(env.from);
@@ -563,6 +566,7 @@ export async function newerInThread(
 	const to = (replyTo.length ? replyTo : fromAddresses).filter(
 		(a) => !taken.has(a.toLowerCase()) && taken.add(a.toLowerCase()),
 	);
+	/** Addresses as a set, in lower case, to compare two lists whatever their order and case. */
 	const lower = (list: readonly string[]): Set<string> => new Set(list.map((a) => a.toLowerCase()));
 	const [fromSet, replySet] = [lower(fromAddresses), lower(replyTo)];
 	const differs = replySet.size > 0 && (replySet.size !== fromSet.size || [...replySet].some((a) => !fromSet.has(a)));

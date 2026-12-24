@@ -127,8 +127,12 @@ const quoted = (line: string): boolean => QUOTED.test(line);
 const footer = (line: string): boolean => line.length <= MAX_FOOTER_LINE_CHARS && FOOTERS.some((re) => re.test(line));
 
 /**
- * Row `i`'s line. Defensive: every caller's loop keeps `i` within `0 <= i < rows.length`, so the row is there; one
- * past the end would throw TypeError reading `line`, as the JavaScript's `rows[i].line` did.
+ * A row's line. Defensive: every caller's loop keeps `i` within `0 <= i < rows.length`, so the row is there; one past the
+ * end would throw TypeError reading `line`, as the JavaScript's `rows[i].line` did.
+ *
+ * @param rows The text's rows.
+ * @param i Which one (0-based).
+ * @return Its text without its line ending.
  */
 const lineAt = (rows: readonly Row[], i: number): string => (rows[i] as Row).line;
 
@@ -223,6 +227,7 @@ function delimiterAbove(rows: readonly Row[], k: number): number {
  * @return The quote as `[start, end)` rows (0-based), its attribution included; null for none.
  */
 function trailingQuote(rows: readonly Row[]): QuoteSpan | null {
+	/** How many of the first `k` rows are left once the blank rows and footers at their end are passed over. */
 	const pastBlanksAndFooters = (k: number): number => {
 		while (k > 0 && (blank(lineAt(rows, k - 1)) || footer(lineAt(rows, k - 1)))) k--;
 		return k;
@@ -283,6 +288,7 @@ function trailingQuote(rows: readonly Row[]): QuoteSpan | null {
 export function trimText(text: unknown, { subject }: TrimOptions = {}): TrimResult {
 	const source = typeof text === "string" ? text : "";
 	const cut: TrimCut = { quoted: 0, header_block: 0, signature: 0, footer: 0 };
+	/** The text with nothing cut, and why it isn't trimmed. */
 	const whole = (reason: TrimSkipReason): TrimResult => ({
 		text: source,
 		cut: { quoted: 0, header_block: 0, signature: 0, footer: 0 },
@@ -292,10 +298,12 @@ export function trimText(text: unknown, { subject }: TrimOptions = {}): TrimResu
 	if (FORWARD_SUBJECT.test(String(subject ?? ""))) return whole("a forwarded message");
 	if (source.length > MAX_TRIM_CHARS) return whole("too long to trim");
 	let rows = rowsOf(source);
+	/** The row of the first forward marker, or the number of rows when there is none. */
 	const forwardAt = (list: readonly Row[]): number => {
 		const i = list.findIndex((r) => FORWARD_MARKER.test(r.line));
 		return i === -1 ? list.length : i;
 	};
+	/** Cuts the rows from `start` to before `end`, and counts their characters as `key`. */
 	const remove = (key: CutKind, start: number, end: number = rows.length): void => {
 		cut[key] += charsOf(rows.slice(start, end));
 		rows = [...rows.slice(0, start), ...rows.slice(end)];

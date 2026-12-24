@@ -57,6 +57,7 @@ function smtpTransport(config: AccountConfig, onCommand: (command: unknown) => v
 		// nodemailer tells which command it is at only in its log. Every level comes here; nothing is kept or written.
 		transactionLog: true,
 		logger: {
+			/** Passes on the lines of nodemailer's log that are what the client sends. */
 			debug: (entry: Record<string, unknown>, message: unknown): void => {
 				if (entry.tnx === "client") onCommand(message);
 			},
@@ -222,9 +223,11 @@ export async function sendMessage(config: AccountConfig, mail: SendMailOptions):
 	let handedOver = false;
 	transporter.use("stream", (m, done) => {
 		const create = m.message.createReadStream.bind(m.message);
+		/** The message's stream as nodemailer makes it, its `pipe` replaced by the one below. */
 		m.message.createReadStream = (...rest) => {
 			const stream = create(...rest);
 			const pipe = stream.pipe.bind(stream);
+			/** Notes that nodemailer starts writing the message, then pipes it as usual. */
 			stream.pipe = (dest, options) => {
 				handedOver = true;
 				return pipe(dest, options);

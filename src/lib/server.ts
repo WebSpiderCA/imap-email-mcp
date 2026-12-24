@@ -123,7 +123,7 @@ export const ACCOUNT_RESULT_LIMIT = 100;
 /**
  * Whether a tool may read several accounts in one call.
  *
- * @param name The tool's name.
+ * @param name The tool's name as the call gives it.
  * @return True for one of the MULTI_ACCOUNT_TOOLS; false otherwise.
  */
 const isMultiAccountTool = (name: string): name is MultiAccountTool => MULTI_ACCOUNT_TOOLS.includes(name);
@@ -132,7 +132,7 @@ const isMultiAccountTool = (name: string): name is MultiAccountTool => MULTI_ACC
  * Whether an object has a key of its own. For a name from outside: one every object inherits, such as "constructor" or
  * "__proto__", is not a key.
  *
- * @param object The object.
+ * @param object The object to look in.
  * @param key The name to look for.
  * @return True when the object itself has the key; false when it has none, or only inherits it.
  */
@@ -494,7 +494,7 @@ function acrossError(account: AccountConfig, err: unknown): string {
  * MAX_LIMIT, which the cap equals outside tests, so the total never passes it and no account's list is cut short (a
  * test cap below the limit lets the first account pass it).
  *
- * @param tool The tool.
+ * @param tool The tool, whose `read` is run once for each account.
  * @param chosen The accounts to read, in order (chooseAccounts').
  * @param args The call's arguments without `account` (untrusted).
  * @param options `all`, `several`, `cap` and `server`, as AcrossOptions says.
@@ -547,7 +547,7 @@ async function readAccounts(
  * download_attachment's) or anything else not an object in `result`.
  *
  * @param tool The tool's name.
- * @param name The account's name.
+ * @param name The account the data is from, by name.
  * @param data What the tool's handler or read gave.
  * @return A new object; an object's own `account` field replaces the name.
  */
@@ -641,7 +641,14 @@ export function createServer(config: Config): Server {
 		tools: toolDefinitions(config),
 	}));
 
-	/** Answers a call, filling in `facts` for the log. */
+	/**
+	 * Answer a call, filling in `facts` for the log.
+	 *
+	 * @param name The tool's name as the call gives it (untrusted).
+	 * @param args The call's arguments (untrusted); none when it isn't an object or an array.
+	 * @param facts What the log says of the call: its accounts and outcome, and what failed, are set as they are known.
+	 * @return A promise of the handler's result, or of a result with `isError` for a refusal and for what a handler throws.
+	 */
 	const answer = async (name: string, args: unknown, facts: CallFacts): Promise<CallToolResult> => {
 		const tool = listedTools(config).find((t) => t.name === name);
 		const handler: ToolHandler | null = hasOwnKey(handlers, name) ? handlers[name] : null;

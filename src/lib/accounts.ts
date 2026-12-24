@@ -488,7 +488,7 @@ export function othersMayWrite(
 		return null;
 	}
 	const checked = new Set<string>();
-	// The first problem of `start` and every folder above it (each real path checked once: its folders were too).
+	/** The first problem of `start` and every folder above it (each real path checked once: its folders were too). */
 	const chain = (start: string): WriteProblem | null => {
 		for (let p = start; !checked.has(p); p = posix.dirname(p)) {
 			checked.add(p);
@@ -543,6 +543,7 @@ export const OWNER_ONLY_ADVICE =
 function readAccountsFile(path: string): FileResult {
 	const where = `IMAP_ACCOUNTS_FILE "${path}"`;
 	const fileId: FileId = {};
+	/** The result for a file that can't be used: no accounts, and why. */
 	const fail = (problem: string): FileResult => ({
 		way: "file",
 		file: path,
@@ -665,7 +666,7 @@ export function accountProblem(account: LabelledAccount, message: string): strin
 /**
  * The path as compared: resolved, without a trailing separator, and without case where the file system ignores it.
  *
- * @param path The path.
+ * @param path The folder or file, relative or absolute.
  * @return The path resolved, in lower case on Windows and macOS.
  */
 function comparable(path: string): string {

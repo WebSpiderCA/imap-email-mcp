@@ -672,6 +672,14 @@ async function listNew(
 			rules: hidingRules(config, hiding),
 			format,
 			baseline: mark,
+			/**
+			 * Tell where the new messages start, once the folder is open. Notes in `opened` its UIDVALIDITY, its name as the
+			 * server was asked for it and, when there is no mark to go by, why.
+			 *
+			 * @param box The open folder, as imapflow describes it.
+			 * @return The last UID marked checked, or null when there is none for this folder and UIDVALIDITY. Throws ImapError
+			 *   when the server gave no UIDVALIDITY.
+			 */
 			after: (box: ReportedFolder | null | undefined): number | null => {
 				if (box?.uidValidity === undefined || box?.uidValidity === null || box?.uidValidity === false) {
 					throw new ImapError(
@@ -730,6 +738,7 @@ export const accountReads: AccountReads = {
 	list_folders(): CheckedRead<FolderEntry[]> {
 		return {
 			limit: 0,
+			/** Lists one account's folders. */
 			read: (config: AccountConfig): Promise<FolderEntry[]> =>
 				withImap(config, async (client: ImapFlow): Promise<FolderEntry[]> => {
 					const boxes = await client.list();
@@ -796,12 +805,14 @@ export const accountReads: AccountReads = {
 		if (newOnly) {
 			return {
 				limit,
+				/** Lists what is new in one account's folder since its last mark. */
 				read: (config: AccountConfig): Promise<NewMessages> =>
 					listNew(config, folder, forAccount(config), limit, { previews, mark, unanswered, hiding, format }),
 			};
 		}
 		return {
 			limit,
+			/** Lists one account's newest matches in the folder. */
 			read: (config: AccountConfig): Promise<FolderMessages> =>
 				withImap(config, async (client: ImapFlow): Promise<FolderMessages> => ({
 					folder,
@@ -853,6 +864,7 @@ export const accountReads: AccountReads = {
 		const forAccount = accountQuery(query, unanswered);
 		return {
 			limit,
+			/** Searches one account's folder, or with all_folders the folders searchAllFolders takes. */
 			read: (config: AccountConfig): Promise<SearchResult> => {
 				const q = forAccount(config);
 				// Each account's own scan budget, as a call for it alone would have.

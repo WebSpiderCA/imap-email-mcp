@@ -265,8 +265,11 @@ function headerFields(header: string): string[] {
 }
 
 /**
- * A header field's name, trimmed and in lower case: the text before its first colon when no line break comes first;
- * undefined when there is none. The group takes part in every match, so the second `?.` never ends the chain.
+ * A header field's name. The group takes part in every match, so the second `?.` never ends the chain.
+ *
+ * @param field The field, its folded lines included.
+ * @return The text before its first colon, trimmed and in lower case; undefined when there is no colon or a line break
+ *   comes first.
  */
 const fieldName = (field: string): string | undefined => /^([^:\r\n]*):/.exec(field)?.[1]?.trim().toLowerCase();
 
@@ -314,6 +317,7 @@ export function restamp(source: Buffer, date: Date, { keepBcc }: RestampOptions)
  */
 export function envelopeRecipients(parsed: RecipientHeaders): string[] {
 	const seen = new Map<string, string>();
+	/** Adds a list's addresses to `seen`, in order, a group's members in the group's place. */
 	const walk = (list: EmailAddress[] | undefined): void => {
 		for (const a of list || []) {
 			if (a.group) walk(a.group);

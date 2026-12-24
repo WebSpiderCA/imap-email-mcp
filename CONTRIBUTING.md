@@ -29,6 +29,7 @@ npm test
 | `npm run build`            | ESLint, then `dist/` built anew from `src/` with `tsc`                       |
 | `npm run docs:tools`       | Writes `docs/reference/tools.md` from the tool definitions                   |
 | `npm run docs:check`       | Whether that file is what the tool definitions give                          |
+| `npm run docs:api`         | Writes the API reference to `docs/api/`, from the comments in `src/`         |
 | `npm run docs:sizes`       | Prints the sizes that `docs/guide/saving-tokens.md` gives, measured anew     |
 | `npm run dev`              | The server from `src/`: Node runs the TypeScript itself, so nothing is built |
 | `npm start`                | The server from `dist/`                                                      |
@@ -49,6 +50,7 @@ npm run lint
 npm run typecheck
 npm run build
 npm run docs:check
+npm run docs:api
 npm audit --omit=dev
 ```
 
@@ -58,6 +60,13 @@ After a change to a tool's description, arguments or result, run `npm run docs:t
 
 CI also runs the startup tests against the built server, the tests against real mail servers, and a coverage check that fails
 below 99% of lines, 92% of branches or 99% of functions. [CodeQL](.github/workflows/codeql.yml) scans the code.
+
+`npm run lint` also checks the comments in `src/`: every class, type and method has one, and every function that is declared or is the
+value of a variable or a property, inside another function too. It describes each parameter (`@param name What`; one for a
+destructured parameter as a whole) and the result (`@return`). A small helper, whose body is one expression or at most four
+statements, may have a one-line comment without them. A function that stands anywhere else, such as a callback, needs none.
+`npm run docs:api` makes pages from the comments of what each module exports; it fails for a link that leads nowhere. CI keeps
+the pages with its run as `api-reference`.
 
 After a change in [`plugin/`](plugin), the Claude Code plugin, or in `.claude-plugin/`, which lists it, also run
 `claude plugin validate ./plugin --strict` and `claude plugin validate . --strict`. CI doesn't have that command.
