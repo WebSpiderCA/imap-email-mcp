@@ -134,17 +134,17 @@ const B6_STORAGE = {
 	}),
 };
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	const archive = layout === "gmail" ? "Archive" : "INBOX.Archive";
 	const drafts = LAYOUTS[layout].drafts;
 
 	describe(`${layout} layout: listing and search (B6)`, () => {
-		let imap;
-		let port;
-		let mcp;
-		const fetches = [];
+		let imap: MockImapServer;
+		let port: number;
+		let mcp: Client;
+		const fetches: string[] = [];
 		const recordFetches = (server) => {
-			const original = server.getCommandHandler("UID FETCH");
+			const original = server.getCommandHandler("UID FETCH") as CommandHandler;
 			server.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
 				fetches.push(String(data));
 				return original(connection, parsed, data, callback);
@@ -152,13 +152,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 		};
 		before(async () => {
 			imap = hoodiecrow({ storage: B6_STORAGE[layout](), plugins: [...LAYOUTS[layout].plugins, recordFetches] });
-			await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 			port = imap.address().port;
 			mcp = await connectMcp(envFor(port));
 		});
 		after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		});
 		const byUid = (res) => Object.fromEntries(res.messages.map((m) => [m.uid, m]));
 
@@ -475,16 +475,16 @@ const co5Message = (subject, date) => ({
 	internaldate: new Date(date),
 });
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	for (const sort of [false, true]) {
 		describe(`${layout} layout${sort ? " with SORT" : ""}: all_folders picks each folder's newest by date (B12, CO5)`, () => {
 			const L = LAYOUTS[layout];
-			let server;
-			let port;
+			let server: MockImapServer;
+			let port: number;
 			// Every UID SEARCH and UID SORT the server receives; while refuseSort is set, UID SORT is answered NO; while
 			// sortAnswer is 'silent', its untagged SORT is left out, and while it is 'junk', a UID over 2^32 - 1, a repeat
 			// of the first UID and a 0 are added to it
-			const seen = [];
+			const seen: string[] = [];
 			let refuseSort = false;
 			let sortAnswer = null;
 			before(async () => {
@@ -533,11 +533,11 @@ for (const layout of Object.keys(LAYOUTS)) {
 					}
 				};
 				server = hoodiecrow({ storage, plugins: [...L.plugins, ...(sort ? ["SORT"] : []), record] });
-				await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+				await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 				port = server.address().port;
 			});
 			after(async () => {
-				await new Promise((resolve) => server.close(resolve));
+				await new Promise<void>((resolve) => server.close(resolve));
 			});
 			/** An MCP client with `limits` (attachmentScanLimit, dateFetchLimit, sortMessageLimit) in its config. */
 			const connect = async (limits = {}) => {
@@ -837,9 +837,9 @@ describe("all_folders without SORT: candidates are searched from the oldest of t
 				co5Message("co4 moved in", "2020-01-01T12:00:00Z"),
 			],
 		};
-		const seen = [];
+		const seen: string[] = [];
 		const server = hoodiecrow({ storage, plugins: [recordCommands(["UID SEARCH"], seen)] });
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const client = await connectMcp(envFor(server.address().port));
 		try {
 			const res = await call(client, "search_emails", { all_folders: true, subject: "co4", limit: 2, previews: false });
@@ -857,7 +857,7 @@ describe("all_folders without SORT: candidates are searched from the oldest of t
 			);
 		} finally {
 			await client.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	});
 });
@@ -876,11 +876,11 @@ const b20Message = (subject, id, date, arrived = date) => ({
 	internaldate: new Date(arrived),
 });
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	describe(`${layout} layout: all_folders lists the first-arriving copy of a Message-ID (B20)`, () => {
 		const L = LAYOUTS[layout];
-		let server;
-		let mcp;
+		let server: MockImapServer;
+		let mcp: Client;
 		before(async () => {
 			const storage = L.storage();
 			const folders = (storage[""] || storage["INBOX."]).folders;
@@ -909,12 +909,12 @@ for (const layout of Object.keys(LAYOUTS)) {
 				],
 			};
 			server = hoodiecrow({ storage, plugins: L.plugins });
-			await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 			mcp = await connectMcp(envFor(server.address().port));
 		});
 		after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		});
 		const search = async (args) => {
 			const res = await call(mcp, "search_emails", { all_folders: true, previews: false, ...args });
@@ -1004,20 +1004,20 @@ describe("listing and all_folders on awkward accounts", () => {
 	/** A server with `storage` (the gmail B6 mailbox by default) and `plugins`, and an MCP client on it. */
 	const withServer = async (plugins, test, storage = B6_STORAGE.gmail()) => {
 		const server = hoodiecrow({ storage, plugins: [...LAYOUTS.gmail.plugins, ...plugins] });
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const mcp = await connectMcp(envFor(server.address().port));
 		try {
 			await test(mcp);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	};
 	/** Wraps the server's UID FETCH: `seen` gets each command's text, `items` may rewrite the requested items. */
 	const onFetch =
 		({ seen, items }) =>
 		(server) => {
-			const original = server.getCommandHandler("UID FETCH");
+			const original = server.getCommandHandler("UID FETCH") as CommandHandler;
 			server.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
 				if (seen) seen.push(String(data));
 				if (items && Array.isArray(parsed.attributes?.[1])) parsed.attributes[1] = items(parsed.attributes[1]);
@@ -1028,7 +1028,7 @@ describe("listing and all_folders on awkward accounts", () => {
 
 	it("a lost connection fails an all_folders search instead of listing the folder as failed", async () => {
 		const drop = (server) => {
-			const original = server.getCommandHandler("EXAMINE");
+			const original = server.getCommandHandler("EXAMINE") as CommandHandler;
 			server.setCommandHandler("EXAMINE", (connection, parsed, data, callback) => {
 				if (!/Archive/.test(String(data))) return original(connection, parsed, data, callback);
 				connection.socket.destroy();
@@ -1096,7 +1096,7 @@ describe("listing and all_folders on awkward accounts", () => {
 	it("some messages without a structure: they are counted in structure_unavailable, the rest are judged and listed", async () => {
 		// The server leaves BODYSTRUCTURE out of its FETCH answer for UIDs 4 (an attachment) and 2 (none) only.
 		const withoutStructure = (uids) => (server) => {
-			const original = server.getCommandHandler("UID FETCH");
+			const original = server.getCommandHandler("UID FETCH") as CommandHandler;
 			server.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
 				const send = connection.send;
 				connection.send = (response, command, p, d, message) => {
@@ -1149,7 +1149,7 @@ describe("listing and all_folders on awkward accounts", () => {
 	});
 
 	it("update_draft does not fetch the body structure it never shows", async () => {
-		const seen = [];
+		const seen: string[] = [];
 		await withServer([onFetch({ seen })], async (mcp) => {
 			const [draft] = (await call(mcp, "list_drafts", { previews: false })).messages;
 			seen.length = 0;
@@ -1183,7 +1183,7 @@ describe("listing and all_folders on awkward accounts", () => {
 		const folders = {};
 		for (let i = 1; i <= 104; i++) folders[`F${String(i).padStart(3, "0")}`] = {};
 		const server = hoodiecrow({ storage: { INBOX: {}, "": { separator: "/", folders } }, plugins: [] });
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const mcp = await connectMcp(envFor(server.address().port));
 		try {
 			const res = await call(mcp, "search_emails", { all_folders: true });
@@ -1193,7 +1193,7 @@ describe("listing and all_folders on awkward accounts", () => {
 			assert.equal(res.folder_limit_reached, true);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	});
 });
@@ -1295,9 +1295,9 @@ describe("bounded reads: get_email and a reply's quote never fetch a huge source
 				"--bb--\r\n",
 		};
 	};
-	let server;
-	let mcp;
-	const fetches = [];
+	let server: MockImapServer;
+	let mcp: Client;
+	const fetches: string[] = [];
 	// While set, the server leaves RFC822.SIZE out of its FETCH answers (it is optional to answer for a server that
 	// doesn't keep it), so only the bytes fetched tell a long message; and BODYSTRUCTURE, so a reply's quote reads the
 	// start of the source (B12, CO6: with a structure it reads the text part alone).
@@ -1313,7 +1313,7 @@ describe("bounded reads: get_email and a reply's quote never fetch a huge source
 			],
 		};
 		const recordFetch = (s) => {
-			const original = s.getCommandHandler("UID FETCH");
+			const original = s.getCommandHandler("UID FETCH") as CommandHandler;
 			s.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
 				fetches.push(String(data));
 				const send = connection.send;
@@ -1336,12 +1336,12 @@ describe("bounded reads: get_email and a reply's quote never fetch a huge source
 			});
 		};
 		server = hoodiecrow({ storage, plugins: [...LAYOUTS.gmail.plugins, recordFetch] });
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		mcp = await connectMcp(envFor(server.address().port));
 	});
 	after(async () => {
 		await mcp.close();
-		await new Promise((resolve) => server.close(resolve));
+		await new Promise<void>((resolve) => server.close(resolve));
 	});
 
 	it("get_email refuses a message over 50 MiB, fetching at most 50 MiB and a byte of it; a smaller one reads whole", async () => {
@@ -1493,9 +1493,9 @@ describe("bounded reads: get_email and a reply's quote never fetch a huge source
 
 describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 	const L = LAYOUTS.gmail;
-	let imap;
-	let port;
-	let mcp;
+	let imap: MockImapServer;
+	let port: number;
+	let mcp: Client;
 	before(async () => {
 		imap = await startImap("gmail");
 		port = imap.address().port;
@@ -1503,7 +1503,7 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 	});
 	after(async () => {
 		await mcp.close();
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 	});
 	/** Store a message with these address headers in `folder`; its UID. */
 	const store = async (folder, subject, headers) => {
@@ -1582,8 +1582,8 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 });
 
 describe("arguments and folder flags read exactly (FIX-LOWS)", () => {
-	let server;
-	let mcp;
+	let server: MockImapServer;
+	let mcp: Client;
 	before(async () => {
 		server = hoodiecrow({
 			storage: {
@@ -1599,12 +1599,12 @@ describe("arguments and folder flags read exactly (FIX-LOWS)", () => {
 			},
 			plugins: [],
 		});
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		mcp = await connectMcp(envFor(server.address().port));
 	});
 	after(async () => {
 		await mcp?.close();
-		await new Promise((resolve) => server.close(resolve));
+		await new Promise<void>((resolve) => server.close(resolve));
 	});
 
 	it("a year before 1900 is refused, in since_date and before_date: 0050 is not read as 1950", async () => {
@@ -1669,7 +1669,7 @@ describe("a server that refuses SEARCH", () => {
 		const mcp = await connectMcp(envFor(server.address().port));
 		t.after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		});
 		assert.match((await call(mcp, "list_emails")).error, /refused to search "INBOX"/);
 		assert.match((await call(mcp, "search_emails", { subject: "x" })).error, /refused to search/);
