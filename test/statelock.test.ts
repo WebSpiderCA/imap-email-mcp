@@ -486,7 +486,7 @@ describe("file steps that fail, and their order (B66)", () => {
 
 	it("a copy that can't be put on the disk fails the mark: the corrupt file stays, no copy and no lock do", async () => {
 		const dir = corruptFolder();
-		const failing = () => ({
+		const failing = (): Partial<FsCalls> => ({
 			fsyncSync: () => {
 				throw systemError("EIO");
 			},
@@ -501,7 +501,7 @@ describe("file steps that fail, and their order (B66)", () => {
 
 	it("a lock that can't be put in place, nor its folder removed: the error is the first one's", async () => {
 		const dir = stateFolder();
-		const failing = () => ({
+		const failing = (): Partial<FsCalls> => ({
 			renameSync: () => {
 				throw systemError("EXDEV");
 			},
@@ -533,7 +533,7 @@ describe("a second mark between any two file steps of a first one (B66)", () => 
 				for (; at < 200; at++) {
 					const dir = stateFolder();
 					await prepare(dir, pid);
-					const second = () => mark(dir, "second", 6);
+					const second = (): Promise<number> => mark(dir, "second", 6);
 					const { ran, results } = await interleave(
 						() => mark(dir, "first"),
 						at,
