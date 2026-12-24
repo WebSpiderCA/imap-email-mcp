@@ -385,6 +385,26 @@ describe("release.yml (B71)", () => {
 		for (const action of uses) assert.match(action, /^actions\/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
 	});
 
+	it("starts a dry run when a script changes that it runs, or that one of those imports", () => {
+		const { scripts } = JSON.parse(readProjectFile("package.json"));
+		const named = (text) => [...text.matchAll(/node (scripts\/[\w-]+\.js)/g)].map((match) => match[1]);
+		const used = new Set([...named([...scriptsOf(WORKFLOW)].join("\n")), ...named(scripts.package)]);
+		for (const [, line] of WORKFLOW.matchAll(/run: (node .*)/g)) named(line).forEach((name) => used.add(name));
+		// A Set's loop also reaches what is added while it runs.
+		for (const name of used) {
+			for (const [, file] of readProjectFile(name).matchAll(/from "\.\/([\w-]+\.js)"/g)) used.add(`scripts/${file}`);
+		}
+		assert.ok(used.size >= 5, [...used].join());
+		const paths = WORKFLOW.match(/\n {4}paths:\n((?: {6}- .*\n)+)/)[1];
+		assert.deepEqual([...paths.matchAll(/- (scripts\/.*)/g)].map((match) => match[1]).sort(), [...used].sort());
+	});
+
+	it("packs with npm run package, which changes the packed htmlparser2 (B91)", () => {
+		assert.match(JOBS.get("build"), /\n {10}npm run package\n/);
+		for (const text of [WORKFLOW, readProjectFile(".github/workflows/ci.yml")])
+			assert.doesNotMatch(text, /^ *npm pack/m);
+	});
+
 	it("has no checkout, install, cache or project script in the jobs that can publish", () => {
 		for (const job of ["publish", "release"]) {
 			assert.doesNotMatch(JOBS.get(job), /checkout@|npm (?:ci|install|run|pack)|npx|scripts\/|cache: npm/, job);
@@ -393,15 +413,61 @@ describe("release.yml (B71)", () => {
 	});
 });
 
+describe("write-sbom (B91)", () => {
+	const script = fileURLToPath(new URL("../scripts/write-sbom.js", import.meta.url));
+	const lock = JSON.parse(readProjectFile("package-lock.json"));
+
+	/** Runs the script in a folder with this project's package.json and the lock file given. */
+	function write(lockfile) {
+		const cwd = makeFolder();
+		writeFileSync(join(cwd, "package.json"), readProjectFile("package.json"));
+		writeFileSync(join(cwd, "package-lock.json"), JSON.stringify(lockfile));
+		const { status, stderr } = spawnSync(process.execPath, [script, "sbom.json"], {
+			cwd,
+			encoding: "utf8",
+			timeout: 60000,
+			windowsHide: true,
+		});
+		return { status, stderr, file: join(cwd, "sbom.json"), manifest: readFileSync(join(cwd, "package.json"), "utf8") };
+	}
+
+	it("names every package an install brings, also one that a development package needs, and says which are packed inside", () => {
+		assert.match(JOBS.get("check"), /\n {10}node scripts\/write-sbom\.js "release-text\/\$SBOM"\n/);
+		const { status, stderr, file, manifest } = write(lock);
+		assert.equal(status, 0, stderr);
+		assert.equal(manifest, readProjectFile("package.json"));
+		const [own, ...packages] = JSON.parse(readFileSync(file, "utf8")).packages;
+		assert.equal(own.name, lock.name);
+		const installed = Object.entries(lock.packages).filter(([path, { dev }]) => path && !dev);
+		const idOf = ([path, { version }]) => `${path.split("node_modules/").at(-1)}@${version}`;
+		const sbomId = ({ name, versionInfo }) => `${name}@${versionInfo}`;
+		assert.deepEqual([...new Set(packages.map(sbomId))].sort(), [...new Set(installed.map(idOf))].sort());
+		assert.ok(packages.some(({ name }) => name === "nodemailer"));
+		assert.deepEqual(
+			[...new Set(packages.filter(({ comment }) => comment?.startsWith("Packed inside")).map(sbomId))].sort(),
+			[...new Set(installed.filter(([, { inBundle }]) => inBundle).map(idOf))].sort(),
+		);
+		const changed = packages.filter(({ comment }) => /asks for domutils \^4\.1\.2, not \^3\.2\.2/.test(comment));
+		assert.deepEqual(
+			changed.map(({ name }) => name),
+			["htmlparser2"],
+		);
+	});
+
+	it("writes none when npm's differs from the lock file", () => {
+		// Marked as npm marks a development package, it isn't expected; but the server needs it, so npm lists it.
+		const packages = { ...lock.packages };
+		packages["node_modules/imapflow"] = { ...packages["node_modules/imapflow"], dev: true };
+		const { status, stderr, file } = write({ ...lock, packages });
+		assert.equal(status, 1);
+		assert.match(stderr, /The SBOM isn't what package-lock\.json installs: with imapflow@/);
+		assert.equal(existsSync(file), false);
+	});
+});
+
 const TARBALL = "owner-some-pkg-1.1.0.tgz";
 const SBOM = "owner-some-pkg-1.1.0.spdx.json";
 const hash = (algorithm, text, encoding) => createHash(algorithm).update(text).digest(encoding);
-
-/** This process's environment, with bash's and Node's folders first on PATH. */
-function bashEnv() {
-	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
-	return { ...inherited, PATH: [dirname(BASH), dirname(process.execPath), process.env.PATH].join(delimiter) };
-}
 
 /**
  * Runs a step's script as GitHub does, in a folder whose release/ holds `files`, with stand-ins for npm, curl, git and gh:
@@ -433,10 +499,12 @@ function runStep(script, env = {}, files = [TARBALL, SBOM, "notes.md"]) {
 		}
 	`;
 	writeFileSync(join(cwd, "step.sh"), `${standIns}\n${script}`);
+	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
 	const { status, stdout, stderr } = spawnSync(BASH, ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], {
 		cwd,
 		env: {
-			...bashEnv(),
+			...inherited,
+			PATH: [dirname(BASH), dirname(process.execPath), process.env.PATH].join(delimiter),
 			GITHUB_EVENT_NAME: "push",
 			GITHUB_REF: "refs/tags/v1.1.0",
 			GITHUB_REPOSITORY: "Owner/some-pkg",
@@ -513,30 +581,6 @@ describe("release.yml's steps, with stand-ins for its programs (B71)", { skip: !
 		assert.match(broken.output, /answered 503/);
 		assert.deepEqual([other.status, broken.status], [1, 1]);
 		assert.deepEqual([...same.calls, ...other.calls, ...broken.calls], []);
-	});
-
-	it("writes an SBOM with the versions of the lock file, though npm 10 and 11 refuse one with a bundled override (B91)", () => {
-		const cwd = makeFolder();
-		const files = ["package.json", "package-lock.json"];
-		for (const file of files) writeFileSync(join(cwd, file), readProjectFile(file));
-		mkdirSync(join(cwd, "temp"));
-		const script = stepScript("check", "write the SBOM and the release's text");
-		writeFileSync(join(cwd, "step.sh"), script.slice(0, script.indexOf("node scripts/changelog-section.js")));
-		const { status, stdout, stderr } = spawnSync(BASH, ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], {
-			cwd,
-			env: { ...bashEnv(), RUNNER_TEMP: "temp", SBOM },
-			encoding: "utf8",
-			timeout: 60000,
-			windowsHide: true,
-		});
-		assert.equal(status, 0, stdout + stderr);
-		const { packages } = JSON.parse(readFileSync(join(cwd, "release-text", SBOM), "utf8"));
-		const locked = JSON.parse(readProjectFile("package-lock.json")).packages["node_modules/domutils"].version;
-		assert.deepEqual(
-			packages.filter(({ name }) => name === "domutils").map(({ versionInfo }) => versionInfo),
-			[locked],
-		);
-		assert.equal(readFileSync(join(cwd, "package.json"), "utf8"), readProjectFile("package.json"));
 	});
 
 	it("says whether the release exists, once the files and the tag are right", () => {
