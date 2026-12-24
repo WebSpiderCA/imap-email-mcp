@@ -496,7 +496,7 @@ describe("the structured results (B59)", () => {
 		});
 	});
 
-	it("are the text's data, beside the text; an error and every other tool have none", async () => {
+	it("are the text's data, beside the text; an error and every other tool have none", async (t) => {
 		const port = String(imap.address().port);
 		const login = { USER: "testuser", PASSWORD: "testpass", TLS: "false", REQUIRE_TLS: "false" };
 		const account = (n, settings) =>
@@ -523,6 +523,7 @@ describe("the structured results (B59)", () => {
 		]) {
 			// Not through call(), which checks this too: this test must fail on its own.
 			const client = await connectMcp(env);
+			t.after(() => client.close());
 			const run = (name, args) => client.callTool({ name, arguments: args });
 			for (const [name, args] of calls) {
 				const { content, structuredContent, isError } = await run(name, args);
@@ -549,7 +550,6 @@ describe("the structured results (B59)", () => {
 				const { isError, structuredContent } = await run(name, { ...args, ...only });
 				assert.deepEqual([isError, structuredContent], [undefined, undefined], name);
 			}
-			await client.close();
 		}
 	});
 });
