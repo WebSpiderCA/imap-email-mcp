@@ -74,7 +74,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **FIX-B56** | A sent draft that couldn't be removed from Drafts is never sent again by the same server process; after an accepted send no call rejects (B56's findings; D37) | S | PR #74 |
 | **FIX-LOWS** | The low bugs recorded during the conversion (D37), one commit per module | M | PR #75 |
 | **B59** | Tool schemas defined once in zod (D35); the existing validators kept on top. `outputSchema` and `structuredContent` for the list and search tools (D46) | L | a: PR #76 |
-| **B60** | A typed error hierarchy (D29): config, validation, IMAP, SMTP and "unknown whether sent" (D13) errors, with `cause` chains. Tool results unchanged | M | To do |
+| **B60** | A typed error hierarchy (D29): config, validation, IMAP, SMTP and "unknown whether sent" (D13) errors, with `cause` chains. Tool results unchanged | M | PR #81 |
 | **B61** | Logging (D29): structured stderr, never stdout. An optional owner-only log file. Passwords and email content redacted by one replacer; a debug setting, off by default, may log content, with a startup warning. `process.exit(0)` on pipe close kept as a recorded exception | M | To do |
 | **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | To do |
 
