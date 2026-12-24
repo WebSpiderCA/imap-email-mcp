@@ -178,6 +178,33 @@ add that test first.
   the draft fetched without a limit. The helpers: no `structuredContent` (`call`), `nodelay` without its setting, passwords not
   taken out (`echo`), an old lock's file left (`marker`), the log's rotation (`logwriter`).
 
+### B62b's record
+
+Built on B62a at 628b47d, with its review fixes (c47a4d2, B70 in it) merged in. The steps above were followed as they are.
+
+- **What the code runs is as it was.** With the types taken out, each new file differs from the old one only where a type needed it:
+  `?.` where the test fails without the item, a table given a name so that it has a type, `loadAccount(env)` in `config` and
+  `credentials` (`loadConfig`, typed as one account's config), and the port as a number for `envFor` in `accounts` and `schemas`.
+  The timing tests in `credentials` and `statelock` have types only.
+- **Shared types added,** in commits of their own: `ListedTool` and `JsonSchema` (`mcp.ts`: a tool of the tool list, its arguments by the
+  names the handlers have; B62c has the same), `users`, `secureConnection` and `id` (`hoodiecrow.ts`), `startImap` with
+  hoodiecrow-imap's own plugins by name (`mocks.ts`), and `MarkerOptions` exported (`marker.ts`).
+- **Names:** 1,129 tests in 173 suites before and after, 1,119 pass and 10 skip on Windows outside `npm test`: the same names,
+  nesting and outcomes.
+- **Broken code, each time caught** (three for each file):
+  - `accounts`: a 21st account, a name of 41 characters, the accounts file attached once it is moved.
+  - `config`: STARTTLS not required, "proton" anywhere in the server's name, SMTP's certificate setting read from IMAP's.
+  - `credentials`: passwords left in the child's environment, any SystemRoot, a shared credential read twice.
+  - `tools`: UID ranges read as their first number, replies without In-Reply-To, a delete without UIDPLUS.
+  - `logging`: passwords not taken out, content always shown, a file with a second hard link.
+  - `errors`: nine causes, every error named alike, the SMTP server's reply passed on.
+  - `tls`: `rejectUnauthorized: false`, the setting on only when "true", a `minVersion`.
+  - `schemas`: a limit of 101, UID 0, a description lost.
+  - `statelock`: a wait of one second, a lock never stale, the corrupt file's copy not flushed.
+  - `naming`: the display name, the credentials' mark, the package's name.
+- **For the refactor of `tools/send`:** a draft in flight is claimed by its UID, then by its content. Without the first claim, `tools`'s
+  test of two calls at the same time still passes (before the conversion too), as the second refuses it; two of `send`'s fail.
+
 ### B62c's record
 
 Built on B62a at 628b47d, with backlog-v3.0 (B62a, B70, B73, B74 merged) merged in. The steps above were followed as they are.
@@ -200,7 +227,7 @@ Built on B62a at 628b47d, with backlog-v3.0 (B62a, B70, B73, B74 merged) merged 
   - `multiread`: a stalled account waited for up to the socket timeout, `accounts_failed` left out, a cap of any type.
   - `newsince`: the mark moved back, a UID that is no number stored, a refusal that doesn't say the folder is one above.
   - `markdown`: raw HTML let through, links to any address, line breaks lost.
-- **Left for B62d:** two comments in `accounts` name `multiread.test.js`.
+
 
 ## Review
 
@@ -227,3 +254,19 @@ omp on 37c5396: the fixes hold. 3 minutes, 26 K tokens in (0.6 M cached), 15 K o
 #### Leftover nits (fix check 1)
 
 - `test/support/echo.ts`, `ask`: its return type is `unknown`; a block body with `void` would say more.
+
+### B62b review (PR #93), step 1
+
+omp on b722f31 (B74 merged in): no defect, three nits. 10 minutes, 187 K tokens in (10.8 M cached), 60 K out, $0.07. The
+review stage compared each file, its types taken out, with the old one: no assertion is weaker, and a wrong argument is
+passed as it was.
+
+| Finding | Outcome |
+| --- | --- |
+| Nit: `interleave`'s `@return` in `test/statelock.test.ts` has a type's braces | Fixed. It also says when the second outcome is missing |
+| Nit: the same file, "a stale lock another process took over first": `?.` before an `equal` to `undefined` | By design: the old test's own line. Only the last round, where `second` never ran, has no second outcome |
+| Nit: `ListedTool`'s `required` is `string[]`, so a misspelt argument compiles | Fixed: `ArgName[]`. B62c has the old text of this type: take this one when it merges |
+
+### B62b review (PR #93), step 3: fix check 1
+
+omp on 37a435f: confirmed, nothing new. 1 minute, 15 K tokens in (0.3 M cached), 4 K out, under $0.01. No nit is left over.

@@ -2,14 +2,27 @@
 // the ones the validators keep; and the structured results.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { TextContent } from "@modelcontextprotocol/sdk/types.js";
 import { rmSync } from "node:fs";
 import { loadConfig } from "../src/lib/config.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { call, connectMcp, envFor } from "./support/mcp.ts";
+import type { ToolArgs, ToolDefinition, ToolName } from "../src/types/index.ts";
+import type { MockImapServer } from "./support/hoodiecrow.ts";
+import { call, connectMcp, envFor, type JsonSchema, type ListedTool } from "./support/mcp.ts";
 import { attachmentRoot, startImap } from "./support/mocks.ts";
 
+/** A JSON Schema written out here, to compare with a listed one. */
+type Schema = { [keyword: string]: unknown };
+
+/** An object's fields and their schemas. */
+type Fields = Record<string, Schema>;
+
+/** An object's fields, then the names of those it requires. */
+type FieldsAndRequired = [fields: Fields, ...required: string[]];
+
 /** Every switch that adds a tool or an argument, for one account. `dir` is any absolute path: nothing reads it here. */
-const everything = (dir) => ({
+const everything = (dir: string): Record<string, string> => ({
 	...envFor(1),
 	ALLOW_SEND: "true",
 	ALLOW_PERMANENT_DELETE: "true",
@@ -18,7 +31,7 @@ const everything = (dir) => ({
 });
 
 /** Accounts 1 to n of a numbered setup, by name, the first with every per-account switch on. */
-const numbered = (names, dir) =>
+const numbered = (names: string[], dir: string): Record<string, string> =>
 	Object.assign(
 		{
 			IMAP_STATE_DIR: dir,
@@ -39,7 +52,7 @@ const TEXT = { type: "string" };
 const FLAG = { type: "boolean" };
 const FORMAT = { type: "string", enum: ["json", "compact"] };
 const CRITERION = { type: "string", maxLength: 1000 };
-const between = (minimum, maximum) => ({ type: "integer", minimum, maximum });
+const between = (minimum: number, maximum: number): Schema => ({ type: "integer", minimum, maximum });
 const UID = between(1, 4294967295);
 const OFFSET = between(0, 1000000000);
 const LIMIT = between(1, 100);
@@ -72,7 +85,7 @@ const NEW_MESSAGE = {
 };
 
 /** Every tool's arguments without their descriptions, and those it requires, written out. */
-const SCHEMAS = {
+const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 	list_folders: [{}],
 	list_emails: [
 		{
@@ -124,7 +137,7 @@ const SCHEMAS = {
 const MESSAGE_UID = "Message UID (a single number from list_emails or search_emails)";
 const FOLDER = "Folder path as shown by list_folders (default: INBOX)";
 /** What each tool's uid and folders are said to be. Most share a text, so one that needs its own could lose it unseen. */
-const TARGETS = {
+const TARGETS: Partial<Record<ToolName, Record<string, string>>> = {
 	list_emails: { folder: FOLDER },
 	get_email: { uid: MESSAGE_UID, folder: FOLDER },
 	search_emails: { folder: "Folder to search (default: INBOX; ignored with all_folders)" },
@@ -151,14 +164,14 @@ const TARGETS = {
 };
 
 /** The listed schemas in SCHEMAS' form, each property's description (checked to be there) taken out. */
-function described(tools) {
+function described(tools: ToolDefinition[]): Record<string, FieldsAndRequired> {
 	return Object.fromEntries(
-		tools.map(({ name, inputSchema: { type, properties, required = [], ...rest } }) => {
+		tools.map(({ name, inputSchema: { type, properties, required = [], ...rest } }): [string, FieldsAndRequired] => {
 			assert.equal(type, "object", name);
 			assert.deepEqual(rest, {}, `${name}: nothing but type, properties and required`);
-			const bare = Object.entries(properties).map(([key, { description, ...prop }]) => {
+			const bare = Object.entries(properties as Fields).map(([key, { description, ...prop }]) => {
 				assert.ok(typeof description === "string" && description.length > 5, `${name}.${key} has a description`);
-				return [key, prop];
+				return [key, prop] as const;
 			});
 			return [name, [Object.fromEntries(bare), ...required]];
 		}),
@@ -166,8 +179,8 @@ function described(tools) {
 }
 
 describe("the tools' input schemas (B59)", () => {
-	let base;
-	let dir;
+	let base: string;
+	let dir: string;
 	before(() => {
 		({ base, dir } = attachmentRoot());
 	});
@@ -178,14 +191,17 @@ describe("the tools' input schemas (B59)", () => {
 	});
 
 	it("say which message and folder each tool means", () => {
-		const got = toolDefinitions(loadConfig(everything(dir))).map(({ name, inputSchema: { properties } }) => [
-			name,
-			Object.fromEntries(
-				Object.entries(properties)
-					.filter(([key]) => key === "uid" || key.endsWith("folder"))
-					.map(([key, { description }]) => [key, description]),
-			),
-		]);
+		const got = toolDefinitions(loadConfig(everything(dir))).map(
+			({ name, inputSchema: { properties } }) =>
+				[
+					name,
+					Object.fromEntries(
+						Object.entries(properties as Fields)
+							.filter(([key]) => key === "uid" || key.endsWith("folder"))
+							.map(([key, { description }]) => [key, description]),
+					),
+				] as const,
+		);
 		assert.deepEqual(Object.fromEntries(got.filter(([, targets]) => Object.keys(targets).length > 0)), TARGETS);
 	});
 
@@ -215,11 +231,11 @@ describe("the tools' input schemas (B59)", () => {
 });
 
 describe("the input schemas' bounds are the validators' (B59)", () => {
-	let imap;
-	let mcp;
-	let base;
-	let dir;
-	let tools;
+	let imap: MockImapServer;
+	let mcp: Client;
+	let base: string;
+	let dir: string;
+	let tools: ListedTool[];
 	before(async () => {
 		({ base, dir } = attachmentRoot());
 		imap = await startImap("plain");
@@ -230,16 +246,16 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 			SMTP_HOST: "127.0.0.1",
 			SMTP_PORT: "1",
 		});
-		({ tools } = await mcp.listTools());
+		tools = (await mcp.listTools()).tools as ListedTool[];
 	});
 	after(async () => {
 		await mcp.close();
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 		rmSync(base, { recursive: true, force: true });
 	});
 
 	/** What a call needs besides the argument tested. A UID's own tools get it from the test. */
-	const NEEDED = {
+	const NEEDED: Partial<Record<ToolName, ToolArgs>> = {
 		get_email: { uid: 1 },
 		get_draft: { uid: 1 },
 		download_attachment: { uid: 1 },
@@ -251,20 +267,20 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 	};
 
 	/** Whether the tool refuses the argument's value: an error that starts with the argument's name (or an entry's). */
-	async function refused(tool, key, value) {
+	async function refused(tool: ToolName, key: string, value: unknown): Promise<boolean> {
 		const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], [key]: value });
 		return new RegExp(`^Error: ${key}(\\[\\d+\\])? (\\(.*\\) )?(must|takes|is not)`, "s").test(error);
 	}
-	const takes = async (tool, key, value, shown = value) =>
+	const takes = async (tool: ToolName, key: string, value: unknown, shown = value): Promise<void> =>
 		assert.equal(await refused(tool, key, value), false, `${tool} takes ${key}: ${shown}`);
-	const refuses = async (tool, key, value, shown = value) =>
+	const refuses = async (tool: ToolName, key: string, value: unknown, shown = value): Promise<void> =>
 		assert.equal(await refused(tool, key, value), true, `${tool} refuses ${key}: ${shown}`);
 	/** Every listed argument whose schema `test` picks, as [tool, argument, schema]. */
-	const args = (test) =>
+	const args = (test: (prop: JsonSchema) => unknown): [ToolName, string, JsonSchema][] =>
 		tools.flatMap((t) =>
 			Object.entries(t.inputSchema.properties)
 				.filter(([, prop]) => test(prop))
-				.map(([key, prop]) => [t.name, key, prop]),
+				.map(([key, prop]): [ToolName, string, JsonSchema] => [t.name, key, prop]),
 		);
 
 	it("for every whole number", async () => {
@@ -301,7 +317,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	it("for every switch: neither text nor a number", async () => {
 		// These say something only next to another argument, which each refuses to do without.
-		const WITH = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
+		const WITH: Record<string, ToolArgs> = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
 		const switches = args((p) => p.type === "boolean");
 		assert.equal(switches.length, 35);
 		for (const [tool, key] of switches) {
@@ -316,8 +332,8 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		const lists = args((p) => p.type === "array");
 		assert.equal(lists.length, 6);
 		for (const [tool, key, { items, minItems = 0, maxItems }] of lists) {
-			const entry = (i) => (items.type === "integer" ? items.minimum + i : `missing-${i}.txt`);
-			const list = (n) => Array.from({ length: n }, (_, i) => entry(i));
+			const entry = (i: number): number | string => (items.type === "integer" ? items.minimum + i : `missing-${i}.txt`);
+			const list = (n: number): (number | string)[] => Array.from({ length: n }, (_, i) => entry(i));
 			await takes(tool, key, list(minItems), `${minItems} entries`);
 			if (minItems > 0) await refuses(tool, key, list(minItems - 1), `${minItems - 1} entries`);
 			await takes(tool, key, list(maxItems), `${maxItems} entries`);
@@ -345,7 +361,10 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 const NUMBER = { type: "integer" };
 const TRUE = { type: "boolean", const: true };
 const TEXTS = { type: "array", items: TEXT };
-const list = (properties, ...required) => ({ type: "array", items: { type: "object", properties, required } });
+const list = (properties: Fields, ...required: string[]): Schema => ({
+	type: "array",
+	items: { type: "object", properties, required },
+});
 const LISTED = {
 	uid: NUMBER,
 	date: TEXT,
@@ -379,7 +398,7 @@ const NEW_ONLY = {
 };
 
 /** Every result a schema describes: its fields for one account, and those that are in every result. */
-const RESULTS = {
+const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_drafts", FieldsAndRequired> = {
 	list_emails: [
 		{
 			folder: TEXT,
@@ -449,33 +468,33 @@ const RESULTS = {
 };
 
 /** A schema of RESULTS as JSON Schema writes it: no `required` when nothing is. */
-const object = (properties, required) => ({
+const object = (properties: Fields, required: string[]): Schema & { properties: Fields } => ({
 	type: "object",
 	properties,
 	...(required.length ? { required } : {}),
 });
 
 describe("the structured results (B59)", () => {
-	let imap;
-	let base;
-	let dir;
+	let imap: MockImapServer;
+	let base: string;
+	let dir: string;
 	before(async () => {
 		({ base, dir } = attachmentRoot());
 		imap = await startImap("plain");
 	});
 	after(async () => {
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 		rmSync(base, { recursive: true, force: true });
 	});
 
 	/** The outputSchemas in the tool list, by tool. */
-	const outputs = (env) =>
+	const outputs = (env: NodeJS.ProcessEnv): Record<string, unknown> =>
 		Object.fromEntries(
 			toolDefinitions(loadConfig(env))
 				.filter((t) => t.outputSchema)
 				.map((t) => [t.name, t.outputSchema]),
 		);
-	const without = (properties, keys) =>
+	const without = (properties: Fields, keys: Fields): Fields =>
 		Object.fromEntries(Object.entries(properties).filter(([key]) => !Object.hasOwn(keys, key)));
 
 	it("have the schemas written out here, on these four tools only", () => {
@@ -484,7 +503,7 @@ describe("the structured results (B59)", () => {
 		);
 		assert.deepEqual(outputs(everything(dir)), one);
 		// new_only exists only with IMAP_STATE_DIR.
-		const { list_emails: listing, ...others } = one;
+		const { list_emails: listing, ...others } = one as typeof one & { list_emails: { properties: Fields } };
 		assert.deepEqual(outputs(envFor(1)), {
 			...others,
 			list_emails: object(without(listing.properties, NEW_ONLY), []),
@@ -492,7 +511,7 @@ describe("the structured results (B59)", () => {
 	});
 
 	it("with several accounts, have account, and accounts where a call can read several", () => {
-		const across = (properties) =>
+		const across = (properties: Fields): Schema =>
 			object(
 				{
 					account: TEXT,
@@ -503,7 +522,8 @@ describe("the structured results (B59)", () => {
 				},
 				[],
 			);
-		const own = ([properties, ...required]) => object({ account: TEXT, ...properties }, ["account", ...required]);
+		const own = ([properties, ...required]: FieldsAndRequired): Schema =>
+			object({ account: TEXT, ...properties }, ["account", ...required]);
 		assert.deepEqual(outputs(numbered(["work", "home"], dir)), {
 			// unanswered may stop short of a total only with several accounts (B67).
 			list_emails: across({ ...RESULTS.list_emails[0], scanned: NUMBER, scan_limit_reached: TRUE }),
@@ -514,18 +534,19 @@ describe("the structured results (B59)", () => {
 	});
 
 	it("are the text's data, beside the text; an error and every other tool have none", async (t) => {
-		const port = String(imap.address().port);
+		const { port } = imap.address();
 		const login = { USER: "testuser", PASSWORD: "testpass", TLS: "false", REQUIRE_TLS: "false" };
-		const account = (n, settings) =>
+		const account = (n: number, settings: Record<string, string>): Record<string, string> =>
 			Object.fromEntries(Object.entries({ ...login, ...settings }).map(([key, v]) => [`IMAP_${n}_${key}`, v]));
 		const several = {
-			...account(1, { NAME: "work", HOST: "127.0.0.1", PORT: port }),
+			...account(1, { NAME: "work", HOST: "127.0.0.1", PORT: String(port) }),
 			// Nothing listens on port 1.
 			...account(2, { NAME: "down", HOST: "127.0.0.1", PORT: "1" }),
 		};
+		type Call = [name: string, args: ToolArgs];
 		const listings = ["list_emails", "search_emails"];
-		const shared = [
-			...listings.flatMap((name) => [
+		const shared: Call[] = [
+			...listings.flatMap((name): Call[] => [
 				[name, { limit: 2 }],
 				[name, { limit: 2, format: "compact" }],
 			]),
@@ -533,22 +554,25 @@ describe("the structured results (B59)", () => {
 			["list_drafts", {}],
 			["get_thread", { uid: 1, include_text: true }],
 		];
-		const across = listings.map((name) => [name, { account: "all", limit: 2 }]);
-		for (const [env, calls] of [
+		const across = listings.map((name): Call => [name, { account: "all", limit: 2 }]);
+		const setups: [env: Record<string, string>, calls: Call[]][] = [
 			[envFor(port), [...shared, ...across]],
-			[several, [...shared.map(([name, args]) => [name, { ...args, account: "work" }]), ...across]],
-		]) {
+			[several, [...shared.map(([name, args]): Call => [name, { ...args, account: "work" }]), ...across]],
+		];
+		for (const [env, calls] of setups) {
 			// Not through call(), which checks this too: this test must fail on its own.
 			const client = await connectMcp(env);
 			t.after(() => client.close());
-			const run = (name, args) => client.callTool({ name, arguments: args });
+			const run = (name: string, args: ToolArgs): ReturnType<typeof client.callTool> =>
+				client.callTool({ name, arguments: args });
 			for (const [name, args] of calls) {
-				const { content, structuredContent, isError } = await run(name, args);
+				const { structuredContent, isError, ...result } = await run(name, args);
+				const content = result.content as TextContent[];
 				const what = `${name} ${JSON.stringify(args)}`;
 				assert.equal(isError, undefined, what);
 				assert.equal(content.length, 1, what);
 				assert.ok(structuredContent, what);
-				assert.equal(content[0].text, JSON.stringify(structuredContent, null, 2), what);
+				assert.equal(content[0]?.text, JSON.stringify(structuredContent, null, 2), what);
 			}
 			const only = env === several ? { account: "work" } : {};
 			for (const [name, args] of [
@@ -556,14 +580,14 @@ describe("the structured results (B59)", () => {
 				["search_emails", { folder: "Nope" }],
 				["get_thread", { uid: 999 }],
 				["list_drafts", { limit: 0 }],
-			]) {
+			] as const) {
 				const { isError, structuredContent } = await run(name, { ...args, ...only });
 				assert.deepEqual([isError, structuredContent], [true, undefined], name);
 			}
 			for (const [name, args] of [
 				["list_folders", {}],
 				["get_email", { uid: 1 }],
-			]) {
+			] as const) {
 				const { isError, structuredContent } = await run(name, { ...args, ...only });
 				assert.deepEqual([isError, structuredContent], [undefined, undefined], name);
 			}

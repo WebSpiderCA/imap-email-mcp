@@ -1,6 +1,6 @@
 // B61: the log. What a line looks like, that no password reaches one and email content only when asked for, the log
 // file's rules, and which events are logged.
-import { after, describe, it } from "node:test";
+import { after, describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fork, spawn } from "node:child_process";
 import fs, {
@@ -24,16 +24,20 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { TextContent } from "@modelcontextprotocol/sdk/types.js";
 import { ImapFlow } from "imapflow";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
-import { getErrorKind, InputError } from "../src/lib/errors.ts";
+import { getErrorKind, InputError, type Secret } from "../src/lib/errors.ts";
 import { LogFile, logFileProblem } from "../src/lib/logFile.ts";
 import { Logger } from "../src/lib/logger.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
-import { assertNoSecret, startEchoImap, startEchoSmtp } from "./support/echo.ts";
-import { call, connectConfig, envFor, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.ts";
-import { accountImap, LAYOUTS, mime, startSmtp } from "./support/mocks.ts";
+import type { AccountConfig, Config, LogSettings, ServerConfig, ToolArgs, ToolName } from "../src/types/index.ts";
+import { assertNoSecret, type EchoLogin, startEchoImap, startEchoSmtp } from "./support/echo.ts";
+import type { MockMessage } from "./support/hoodiecrow.ts";
+import { call, connectConfig, envFor, INDEX_PATH, indexEnv, type Reply, sendEnv } from "./support/mcp.ts";
+import { type AccountImap, accountImap, type CapturingSmtp, LAYOUTS, mime, startSmtp } from "./support/mocks.ts";
 
 const POSIX = process.platform !== "win32";
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /;
@@ -44,16 +48,16 @@ after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
 
 let folders = 0;
 /** A new folder under ROOT that only this user can write. */
-function newFolder() {
+function newFolder(): string {
 	const dir = join(ROOT, `f${folders++}`);
 	mkdirSync(dir, { mode: 0o700 });
 	return dir;
 }
 
 /** `fn()` with what the logger prints collected: its lines are the result. */
-async function withStderr(fn) {
+async function withStderr(fn: () => unknown): Promise<string[]> {
 	const { error } = console;
-	const lines = [];
+	const lines: string[] = [];
 	console.error = (...args) => lines.push(args.map(String).join(" "));
 	try {
 		await fn();
@@ -64,7 +68,11 @@ async function withStderr(fn) {
 }
 
 /** The lines a logger with `settings` prints for `fn(logger)`, each without its time, which must be there. */
-async function linesOf(fn, logins = [], settings = {}) {
+async function linesOf(
+	fn: (log: Logger) => unknown,
+	logins: Secret[] = [],
+	settings: Partial<LogSettings> = {},
+): Promise<string[]> {
 	const lines = await withStderr(() =>
 		fn(new Logger(logins, { level: "debug", file: null, content: false, ...settings })),
 	);
@@ -75,7 +83,7 @@ async function linesOf(fn, logins = [], settings = {}) {
 }
 
 /** The lines of a log file, without their times. */
-const readLog = (path) =>
+const readLog = (path: string): string[] =>
 	readFileSync(path, "utf8")
 		.trimEnd()
 		.split("\n")
@@ -84,17 +92,21 @@ const readLog = (path) =>
 			return line.replace(TIME, "");
 		});
 
+/** A log line's fields. */
+type Fields = Record<string, string>;
+
 /** A log line's fields: quoted values unquoted, the rest as text. */
-const fieldsOf = (line) =>
+const fieldsOf = (line: string): Fields =>
 	Object.fromEntries(
-		[...line.matchAll(/ (\w+)=("(?:[^"\\]|\\.)*"|<[^>]*>|\S+)/g)].map(([, key, value]) => [
-			key,
-			value.startsWith('"') ? JSON.parse(value) : value,
-		]),
+		// The pattern has both groups in every match.
+		([...line.matchAll(/ (\w+)=("(?:[^"\\]|\\.)*"|<[^>]*>|\S+)/g)] as unknown as [string, string, string][]).map(
+			([, key, value]) => [key, value.startsWith('"') ? JSON.parse(value) : value],
+		),
 	);
 
 /** The lines of one event, as their fields. */
-const eventsOf = (lines, event) => lines.filter((line) => line.split(" ")[1] === event).map(fieldsOf);
+const eventsOf = (lines: string[], event: string): Fields[] =>
+	lines.filter((line) => line.split(" ")[1] === event).map(fieldsOf);
 
 describe("a log line (B61)", () => {
 	it("has the time, the level, the event and its fields, text quoted, an undefined field left out", async () => {
@@ -106,14 +118,17 @@ describe("a log line (B61)", () => {
 
 	it("is one line whatever a value holds, and a value can't end its own quotes", async () => {
 		const subject = 'Hi"\r\n2026-01-01T00:00:00.000Z level=error\u2028x\u0085\u001b[31m\u202e\u{e0001}\\';
-		const [line, ...rest] = await linesOf((log) => log.write("info", "e", () => ({ subject, last: 1 })));
+		const [line, ...rest] = (await linesOf((log) => log.write("info", "e", () => ({ subject, last: 1 })))) as [
+			string,
+			...string[],
+		];
 		assert.deepEqual(rest, []);
 		assert.match(line, /^info e subject="Hi\\"\\r\\n[\x20-\x7e]*" last=1$/, "printable ASCII only");
 		assert.deepEqual(fieldsOf(line), { subject, last: "1" });
 	});
 
 	it("shows content only with IMAP_LOG_CONTENT, else its length", async () => {
-		const write = (log) => log.write("debug", "e", () => ({ body: { content: "two\nlines" } }));
+		const write = (log: Logger): void => log.write("debug", "e", () => ({ body: { content: "two\nlines" } }));
 		assert.deepEqual(await linesOf(write), ["debug e body=<content: 9 chars>"]);
 		assert.deepEqual(await linesOf(write, [], { content: true }), ['debug e body="two\\nlines"']);
 	});
@@ -127,9 +142,9 @@ describe("a log line (B61)", () => {
 	});
 
 	it("is written at its level and the more serious ones only", async () => {
-		const all = ["error", "warn", "info", "debug"];
+		const all = ["error", "warn", "info", "debug"] as const;
 		for (const [i, level] of all.entries()) {
-			const write = (log) => all.forEach((name) => log.write(name, "e", () => ({})));
+			const write = (log: Logger): void => all.forEach((name) => log.write(name, "e", () => ({})));
 			assert.deepEqual(
 				await linesOf(write, [], { level }),
 				all.slice(0, i + 1).map((name) => `${name} e`),
@@ -138,7 +153,7 @@ describe("a log line (B61)", () => {
 	});
 
 	it("isn't printed without IMAP_LOG_LEVEL, and its fields aren't asked for; a plain message always is", async () => {
-		const unasked = () => assert.fail("asked for the fields");
+		const unasked = (): never => assert.fail("asked for the fields");
 		const lines = await withStderr(() => {
 			const log = new Logger();
 			log.write("error", "e", unasked);
@@ -179,22 +194,22 @@ const LOGINS = PASSWORDS.map((pass, i) => ({ user: `user${i}@example.com`, pass 
 describe("no password in a log line (B61)", () => {
 	/** `pass` as a line may have it: as echoed, in JSON (some writers escape every character outside ASCII that JSON
 	 * needn't), and either quoted again. */
-	const spellings = (pass) => {
-		const json = (s) => JSON.stringify(s).slice(1, -1);
+	const spellings = (pass: string): string[] => {
+		const json = (s: string): string => JSON.stringify(s).slice(1, -1);
 		const escaped = json(pass).replace(
 			/[\u00ad\u200b\u2028]/g,
 			(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
 		);
 		return [pass, json(pass), json(json(pass)), escaped, pass.replace(/["\\]/g, "\\$&")];
 	};
-	const base64 = (s) => Buffer.from(s).toString("base64");
+	const base64 = (s: string): string => Buffer.from(s).toString("base64");
 
 	it("whatever it holds, however it is written, in any field, with several accounts", async () => {
 		for (const { user, pass } of LOGINS) {
 			for (const form of [...spellings(pass), base64(pass), base64(`\0${user}\0${pass}`)]) {
 				for (const echo of [form, form.toUpperCase()]) {
 					const text = `before ${echo} after`;
-					const [line] = await linesOf(
+					const [line] = (await linesOf(
 						(log) =>
 							log.write("info", "e", () => ({
 								text,
@@ -203,9 +218,9 @@ describe("no password in a log line (B61)", () => {
 							})),
 						LOGINS,
 						{ content: true },
-					);
+					)) as [string];
 					const fields = fieldsOf(line);
-					for (const value of [fields.text, fields.body, JSON.parse(fields.result).text])
+					for (const value of [fields.text, fields.body, JSON.parse(fields.result as string).text])
 						assert.equal(value, "before [password] after", JSON.stringify(echo));
 				}
 			}
@@ -222,12 +237,12 @@ describe("no password in a log line (B61)", () => {
 	it("a password at the cut isn't split by it", async () => {
 		const pass = "cut-here-please";
 		const text = "y".repeat(100_000 - 5) + pass;
-		const [line] = await linesOf((log) => log.write("info", "e", () => ({ text })), [{ pass }]);
+		const [line] = (await linesOf((log) => log.write("info", "e", () => ({ text })), [{ pass }])) as [string];
 		assert.ok(!line.includes("cut-"), line.slice(-60));
 	});
 
 	it("a password read after the logger was made is known to it", async () => {
-		const login = { user: "u" };
+		const login: Secret = { user: "u" };
 		const [line] = await linesOf(
 			(log) => {
 				login.pass = "from-the-store";
@@ -259,7 +274,7 @@ describe("the log file (B61)", () => {
 		const path = join(dir, "imap.log");
 		const file = new LogFile(path, 250);
 		for (const n of [1, 2, 3, 4, 5]) file.append(`${n}${LINE.slice(1)}`);
-		const firsts = (name) => readFileSync(join(dir, name), "utf8").match(/^\d/gm);
+		const firsts = (name: string): string[] | null => readFileSync(join(dir, name), "utf8").match(/^\d/gm);
 		assert.deepEqual([firsts("imap.log.1"), firsts("imap.log")], [["3", "4"], ["5"]]);
 		assert.deepEqual(readdirSync(dir).sort(), ["imap.log", "imap.log.1"], "nothing else is left");
 		if (POSIX) assert.equal(statSync(path).mode & 0o777, 0o600);
@@ -339,12 +354,12 @@ describe("the log file (B61)", () => {
 		const path = join(newFolder(), "imap.log");
 		const file = new LogFile(path);
 		const { writeSync } = fs;
-		const restore = () => {
+		const restore = (): void => {
 			fs.writeSync = writeSync;
 			syncBuiltinESMExports();
 		};
 		t.after(restore);
-		fs.writeSync = (fd, data) => writeSync(fd, data.subarray(0, 3));
+		fs.writeSync = (fd, data) => writeSync(fd, (data as Buffer).subarray(0, 3));
 		syncBuiltinESMExports();
 		assert.throws(() => file.append("first"), { message: "IMAP_LOG_FILE took only part of a line" });
 		restore();
@@ -362,7 +377,7 @@ describe("the log file (B61)", () => {
 		);
 		t.after(() => children.forEach((child) => child.kill()));
 		const ended = Promise.all(children.map((child) => new Promise((resolve) => child.once("exit", resolve))));
-		const answers = () =>
+		const answers = (): Promise<unknown[]> =>
 			Promise.all(children.map((child) => new Promise((resolve) => child.once("message", resolve))));
 		assert.deepEqual(new Set(await answers()), new Set(["ready"]));
 		const done = answers();
@@ -386,14 +401,14 @@ describe("the log file (B61)", () => {
 	})();
 
 	/** The file at `path` is refused at startup, and at every line: it can be replaced while the server runs. */
-	const assertRefused = (path, problem) => {
+	const assertRefused = (path: string, problem: string): void => {
 		assert.equal(logFileProblem(path), `IMAP_LOG_FILE "${path}" ${problem}`);
 		assert.throws(() => new LogFile(path).append("x"), { message: `IMAP_LOG_FILE ${problem}` });
 	};
 
 	it("is never a folder, or a file with another hard link", () => {
 		const dir = newFolder();
-		const at = (name) => join(dir, name);
+		const at = (name: string): string => join(dir, name);
 		mkdirSync(at("folder"));
 		assertRefused(at("folder"), "is not a plain file");
 		writeFileSync(at("two"), "", { mode: 0o600 });
@@ -403,11 +418,11 @@ describe("the log file (B61)", () => {
 
 	it("is never a link, whether what it leads to exists or not", { skip: !canLink && "no right to link" }, () => {
 		const dir = newFolder();
-		const at = (name) => join(dir, name);
+		const at = (name: string): string => join(dir, name);
 		writeFileSync(at("target"), "", { mode: 0o600 });
 		symlinkSync(at("target"), at("link"));
 		symlinkSync(at("nowhere"), at("dangling"));
-		assert.match(logFileProblem(at("dangling")), /is not a plain file$/);
+		assert.match(logFileProblem(at("dangling")) as string, /is not a plain file$/);
 		assert.ok(!existsSync(at("nowhere")), "the startup check makes nothing");
 		for (const name of ["link", "dangling"]) assertRefused(at(name), "is not a plain file");
 		assert.equal(statSync(at("target")).size, 0);
@@ -433,14 +448,21 @@ describe("the log file (B61)", () => {
 		writeFileSync(path, "");
 		for (const mode of [0o640, 0o604, 0o620, 0o602]) {
 			chmodSync(path, mode);
-			assert.match(logFileProblem(path), /can be read or written by others \(chmod 600 it\)$/, mode.toString(8));
+			assert.match(
+				logFileProblem(path) as string,
+				/can be read or written by others \(chmod 600 it\)$/,
+				mode.toString(8),
+			);
 			assert.throws(() => new LogFile(path).append("x"), /can be read or written by others/);
 		}
 		chmodSync(path, 0o600);
 		assert.equal(logFileProblem(path), null);
 		chmodSync(dir, 0o770);
 		for (const name of ["imap.log", "new.log"])
-			assert.match(logFileProblem(join(dir, name)), /: the folder ".*" is writable by group or others; only your user/);
+			assert.match(
+				logFileProblem(join(dir, name)) as string,
+				/: the folder ".*" is writable by group or others; only your user/,
+			);
 		chmodSync(dir, 0o700);
 	});
 
@@ -478,7 +500,7 @@ describe("the log file (B61)", () => {
 			console.error = error;
 		}
 		assert.deepEqual(readLog(path), ["error plain", "info structured"]);
-		const settings = { level: "debug", file: null, content: false };
+		const settings: LogSettings = { level: "debug", file: null, content: false };
 		const lines = await withStderr(() =>
 			new Logger([], settings).write("info", "e", () => {
 				throw new Error("not shown");
@@ -490,7 +512,7 @@ describe("the log file (B61)", () => {
 
 describe("the log settings (B61)", () => {
 	const BASE = { IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p" };
-	const problems = (extra) => validateConfig(loadConfig({ ...BASE, ...extra }));
+	const problems = (extra: Record<string, string>): string[] => validateConfig(loadConfig({ ...BASE, ...extra }));
 
 	it("are off by default; the level is taken in any case, and a value they don't take stops the server", () => {
 		assert.deepEqual(loadConfig(BASE).log, { level: null, file: null, content: false });
@@ -510,9 +532,10 @@ describe("the log settings (B61)", () => {
 	it("are the server's: every account has them, and none may set its own", () => {
 		const dir = newFolder();
 		const numbered = { IMAP_1_NAME: "work", IMAP_1_HOST: "h", IMAP_1_USER: "u", IMAP_1_PASSWORD: "p" };
-		const config = loadConfig({ ...numbered, IMAP_LOG_LEVEL: "warn" });
-		assert.deepEqual([config.log.level, config.accounts[0].log.level], ["warn", "warn"]);
-		assert.equal(config.accounts[0].logger, config.logger);
+		const config = loadConfig({ ...numbered, IMAP_LOG_LEVEL: "warn" }) as ServerConfig;
+		const [account] = config.accounts as [AccountConfig];
+		assert.deepEqual([config.log.level, account.log.level], ["warn", "warn"]);
+		assert.equal(account.logger, config.logger);
 		// A handler is given its own account's config, which carries the logger: no other account's password is in reach.
 		const { logger } = loadConfig({ ...numbered, IMAP_1_PASSWORD: "in-no-field" });
 		assert.ok(!(inspect(logger, { depth: null, showHidden: true }) + JSON.stringify(logger)).includes("in-no-field"));
@@ -528,7 +551,7 @@ describe("the log settings (B61)", () => {
 			["IMAP_LOG_LEVEL", "debug"],
 			["IMAP_LOG_FILE", join(dir, "imap.log")],
 			["IMAP_LOG_CONTENT", true],
-		]) {
+		] as const) {
 			writeFileSync(file, JSON.stringify({ accounts: { work: { ...work, [name]: value } } }), { mode: 0o600 });
 			assert.deepEqual(validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: file })), [
 				`account "work" (IMAP_ACCOUNTS_FILE): unknown setting "${name}" (${name} is server-wide: set it once, as ${name})`,
@@ -538,7 +561,7 @@ describe("the log settings (B61)", () => {
 
 	it("the file is in no ATTACHMENT_DIR, and isn't a file another setting uses", () => {
 		const dir = newFolder();
-		const at = (name) => join(dir, name);
+		const at = (name: string): string => join(dir, name);
 		mkdirSync(at("att"));
 		mkdirSync(at("state"), { mode: 0o700 });
 		const inside = join(at("att"), "imap.log");
@@ -550,12 +573,12 @@ describe("the log settings (B61)", () => {
 			home: { IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD_CREDENTIAL: "c", ATTACHMENT_DIR: at("att") },
 		};
 		writeFileSync(at("accounts.json"), JSON.stringify({ accounts }), { mode: 0o600 });
-		const several = (file) =>
+		const several = (file: string): string[] =>
 			validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: at("accounts.json"), IMAP_LOG_FILE: file }));
 		assert.deepEqual(several(inside), [
 			`IMAP_LOG_FILE "${inside}" is inside account "home" (IMAP_ACCOUNTS_FILE)'s ATTACHMENT_DIR "${at("att")}": ${advice}`,
 		]);
-		const uses = (file, setting) => [
+		const uses = (file: string, setting: string): string[] => [
 			`IMAP_LOG_FILE "${file}" is a file ${setting} uses: give the log a file of its own`,
 		];
 		assert.deepEqual(several(at("accounts.json")), uses(at("accounts.json"), "IMAP_ACCOUNTS_FILE"));
@@ -583,17 +606,32 @@ describe("the log settings (B61)", () => {
 			ATTACHMENT_DIR: join(dir, "att"),
 			IMAP_LOG_FILE: join(dir, "way", "imap.log"),
 		});
-		assert.match(problem, /is inside ATTACHMENT_DIR/);
+		assert.match(problem as string, /is inside ATTACHMENT_DIR/);
 		assert.deepEqual(rest, []);
 	});
 });
 
 /** What email content and a call's arguments are marked with. */
 const MARK = "zebra-mark";
-const ACCOUNTS = [
+const ACCOUNTS: [work: EchoLogin & { name: string }, home: EchoLogin & { name: string }] = [
 	{ user: "work@example.com", pass: 'w "o\\rk.*$(x) [1]', name: "work" },
 	{ user: "home@example.com", pass: "home+pass|word?{2}", name: "home" },
 ];
+
+/** What the server answers to each request these tests send. */
+type RequestResults = {
+	initialize: unknown;
+	"tools/list": { tools: { name: string }[] };
+	"tools/call": { content: [TextContent]; isError?: boolean };
+};
+
+/** index.ts as a child process (startServer). */
+type ServerProcess = {
+	notify: (method: string) => void;
+	closeStderr: () => void;
+	request: <Method extends keyof RequestResults>(method: Method, params: object) => Promise<RequestResults[Method]>;
+	end: () => Promise<{ code: number | null; stdout: string; stderr: string }>;
+};
 
 /**
  * index.ts as a child process, spoken to as a client does, with everything it wrote to stdout kept.
@@ -602,21 +640,22 @@ const ACCOUNTS = [
  *   client that wants none of it does; and `end()`, which closes stdin and gives a promise of the exit code, stdout and
  *   stderr.
  */
-function startServer(settings) {
+function startServer(settings: Record<string, string>): ServerProcess {
 	const child = spawn(process.execPath, [INDEX_PATH], { env: indexEnv(settings), stdio: "pipe" });
 	const guard = setTimeout(() => child.kill(), 60_000);
 	let [stdout, stderr, id] = ["", "", 0];
-	const waiting = new Map();
+	// Each result goes to the request of its number, which knows its type.
+	const waiting = new Map<number, { resolve: (result: never) => void; reject: (err: Error) => void }>();
 	child.stdout.on("data", (data) => (stdout += data));
 	child.stderr.on("data", (data) => (stderr += data));
 	createInterface({ input: child.stdout }).on("line", (line) => {
 		const message = JSON.parse(line);
-		waiting.get(message.id)?.resolve(message.result);
+		waiting.get(message.id)?.resolve(message.result as never);
 	});
-	const closed = new Promise((resolve) => child.on("close", resolve));
+	const closed = new Promise<number | null>((resolve) => child.on("close", resolve));
 	child.stdin.on("error", () => {});
 	child.on("close", () => waiting.forEach(({ reject }) => reject(new Error("the server ended"))));
-	const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+	const send = (message: object): boolean => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 	return {
 		notify: (method) => send({ method }),
 		closeStderr: () => child.stderr.destroy(),
@@ -635,14 +674,14 @@ function startServer(settings) {
 }
 
 /** The two accounts' settings: every switch on, each with an ATTACHMENT_DIR holding a file to attach. */
-function sessionEnv(imaps, smtp) {
+function sessionEnv(imaps: AccountImap[], smtp: CapturingSmtp): Record<string, string> {
 	return Object.fromEntries(
 		ACCOUNTS.flatMap(({ name, user, pass }, i) => {
 			const dir = newFolder();
 			mkdirSync(join(dir, "outbox"));
 			writeFileSync(join(dir, "outbox", `${MARK}.txt`), MARK);
 			return Object.entries({
-				...envFor(imaps[i].port, sendEnv(smtp)),
+				...envFor((imaps[i] as AccountImap).port, sendEnv(smtp)),
 				IMAP_NAME: name,
 				IMAP_USER: user,
 				IMAP_PASSWORD: pass,
@@ -654,13 +693,13 @@ function sessionEnv(imaps, smtp) {
 }
 
 /** Calls every tool, on mail whose subject, text, HTML and file name hold MARK and both accounts' passwords. */
-async function runSession(server) {
-	const results = {};
-	const callTool = async (name, args) => {
+async function runSession(server: ServerProcess): Promise<void> {
+	const results: Record<string, unknown> = {};
+	const callTool = async <Name extends ToolName>(name: Name, args: ToolArgs): Promise<Reply<Name>> => {
 		const { content, isError } = await server.request("tools/call", { name, arguments: { account: "work", ...args } });
 		assert.ok(!isError, `${name}: ${content[0].text}`);
 		results[name] = JSON.parse(content[0].text);
-		return results[name];
+		return results[name] as Reply<Name>;
 	};
 	await server.request("initialize", {
 		protocolVersion: "2025-06-18",
@@ -694,7 +733,7 @@ async function runSession(server) {
 }
 
 /** The message every tool reads: MARK and both passwords in its subject, text, HTML and file name. */
-const markedMessage = () => {
+const markedMessage = (): MockMessage => {
 	const text = `${MARK} ${ACCOUNTS.map(({ pass }) => pass).join(" and ")}\r\n2026-01-01 level=error`;
 	return {
 		raw:
@@ -714,36 +753,36 @@ const markedMessage = () => {
 };
 
 /** The mock servers of a session: the work account's inbox has markedMessage as UID 32. */
-async function startSessionServers(t) {
+async function startSessionServers(t: TestContext): Promise<Record<string, string>> {
 	const smtp = await startSmtp();
 	const inbox = LAYOUTS.gmail.storage;
 	LAYOUTS.gmail.storage = () => {
 		const storage = inbox();
-		storage.INBOX.messages.push(markedMessage());
+		(storage.INBOX as { messages: MockMessage[] }).messages.push(markedMessage());
 		return storage;
 	};
-	let imaps;
+	let imaps: AccountImap[];
 	try {
 		imaps = await Promise.all(ACCOUNTS.map(({ user, pass }) => accountImap("gmail", user, pass)));
 	} finally {
 		LAYOUTS.gmail.storage = inbox;
 	}
 	t.after(async () => {
-		await new Promise((resolve) => smtp.server.close(resolve));
-		await Promise.all(imaps.map(({ server }) => new Promise((resolve) => server.close(resolve))));
+		await new Promise<void>((resolve) => smtp.server.close(resolve));
+		await Promise.all(imaps.map(({ server }) => new Promise<void>((resolve) => server.close(resolve))));
 	});
 	return sessionEnv(imaps, smtp);
 }
 
 describe("a whole session over stdio (B61)", () => {
 	/** The session with `settings` added; the exit, stdout and startup line are checked. */
-	async function session(t, settings) {
+	async function session(t: TestContext, settings: Record<string, string>): Promise<string[]> {
 		const server = startServer({ ...(await startSessionServers(t)), ...settings });
 		try {
 			await runSession(server);
 		} catch (err) {
 			const { stderr } = await server.end();
-			throw new Error(`the session failed: ${err.message}; stderr: ${stderr}`, { cause: err });
+			throw new Error(`the session failed: ${(err as Error).message}; stderr: ${stderr}`, { cause: err });
 		}
 		const { code, stdout, stderr } = await server.end();
 		assert.equal(code, 0, stderr);
@@ -768,12 +807,12 @@ describe("a whole session over stdio (B61)", () => {
 		assert.ok(!text.includes(MARK), text);
 		const lines = readLog(path);
 		assert.match(
-			lines[0],
+			lines[0] as string,
 			/^info startup message="IMAP Email MCP Server \(Enterprise Fork\) .* running on stdio, 2 accounts: work /,
 		);
 		const calls = eventsOf(lines, "tool_call");
 		assert.equal(calls.length, 18);
-		assert.ok(calls.slice(0, -1).every(({ outcome, ms }) => outcome === "ok" && /^\d+$/.test(ms)));
+		assert.ok(calls.slice(0, -1).every(({ outcome, ms }) => outcome === "ok" && /^\d+$/.test(ms as string)));
 		assert.deepEqual(
 			calls.slice(0, 3).map(({ tool, account }) => [tool, account]),
 			[
@@ -782,8 +821,8 @@ describe("a whole session over stdio (B61)", () => {
 				["search_emails", "work"],
 			],
 		);
-		assert.equal(calls.at(-1).tool, "unknown", "a name that is no tool's is the caller's text");
-		assert.equal(calls.at(-1).outcome, "refused");
+		assert.equal(calls.at(-1)?.tool, "unknown", "a name that is no tool's is the caller's text");
+		assert.equal(calls.at(-1)?.outcome, "refused");
 		const sent = { outcome: "accepted", accepted: "1", rejected: "0" };
 		assert.deepEqual(eventsOf(lines, "send"), [
 			{ account: "work", ...sent },
@@ -818,24 +857,24 @@ describe("a whole session over stdio (B61)", () => {
 		);
 		const results = eventsOf(lines, "tool_result");
 		assert.equal(results.length, 18);
-		assert.ok(results.every(({ result }) => /^<content: \d+ chars>$/.test(result)));
+		assert.ok(results.every(({ result }) => /^<content: \d+ chars>$/.test(result as string)));
 	});
 
 	it("with IMAP_LOG_CONTENT: the content, never a password, and a warning at startup", async (t) => {
 		const path = join(newFolder(), "imap.log");
 		const settings = { IMAP_LOG_FILE: path, IMAP_LOG_LEVEL: "debug", IMAP_LOG_CONTENT: "true" };
 		const stderr = await session(t, settings);
-		assert.match(stderr[0], /^Warning: IMAP_LOG_CONTENT is on: /);
+		assert.match(stderr[0] as string, /^Warning: IMAP_LOG_CONTENT is on: /);
 		const text = readFileSync(path, "utf8");
 		assertNoSecret(text, ACCOUNTS, "the file");
 		const lines = readLog(path);
-		assert.match(lines[0], /^warn content_logged message="Warning: IMAP_LOG_CONTENT is on: /);
+		assert.match(lines[0] as string, /^warn content_logged message="Warning: IMAP_LOG_CONTENT is on: /);
 		const [email] = eventsOf(lines, "tool_result").filter(({ tool }) => tool === "get_email");
-		const { subject, text: body, html, attachments } = JSON.parse(email.result);
+		const { subject, text: body, html, attachments } = JSON.parse(email?.result as string) as Reply<"get_email">;
 		assert.equal(subject, `${MARK} [password]`);
 		assert.equal(body.trim(), `${MARK} [password] and [password]\n2026-01-01 level=error`);
 		assert.match(html, /zebra-mark \[password\] and \[password\]/);
-		assert.equal(attachments[0].filename, `${MARK}.txt`);
+		assert.equal(attachments[0]?.filename, `${MARK}.txt`);
 		// The message's line break and its fake level made no line of their own: 1 warning, 1 startup, and each event.
 		assert.ok(lines.every((line) => /^(info|warn|debug) [a-z_]+ /.test(line)));
 	});
@@ -858,7 +897,7 @@ describe("a whole session over stdio (B61)", () => {
 
 	it(
 		"a startup that fails after the file is made says why in it too",
-		{ skip: (!POSIX || process.getuid() === 0) && "needs a folder this user can't write" },
+		{ skip: (!POSIX || process.getuid?.() === 0) && "needs a folder this user can't write" },
 		async (t) => {
 			const [dir, att] = [newFolder(), newFolder()];
 			chmodSync(att, 0o500);
@@ -867,7 +906,7 @@ describe("a whole session over stdio (B61)", () => {
 			const login = { IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD: "none-of-it" };
 			const { code, stderr } = await startServer({ ...login, IMAP_LOG_FILE: path, ATTACHMENT_DIR: att }).end();
 			assert.equal(code, 1);
-			const [failed, ...rest] = readLog(path);
+			const [failed, ...rest] = readLog(path) as [string, ...string[]];
 			assert.deepEqual([fieldsOf(failed).message, rest], [stderr.trimEnd(), []]);
 			assert.match(failed, /^error startup_failed message="ATTACHMENT_DIR/);
 		},
@@ -876,7 +915,11 @@ describe("a whole session over stdio (B61)", () => {
 
 describe("what is logged of a failure (B61)", () => {
 	/** `fn(mcp)` with the file at debug; the lines it made. `config` may be changed first. */
-	async function logged(env, fn, content = false) {
+	async function logged(
+		env: Record<string, string>,
+		fn: (mcp: Client, config: Config) => Promise<unknown>,
+		content: boolean = false,
+	): Promise<{ lines: string[]; text: string }> {
 		const path = join(newFolder(), "imap.log");
 		const config = loadConfig({
 			...env,
@@ -884,9 +927,9 @@ describe("what is logged of a failure (B61)", () => {
 			IMAP_LOG_LEVEL: "debug",
 			IMAP_LOG_CONTENT: String(content),
 		});
-		let mcp;
+		let mcp: Client;
 		await withStderr(async () => {
-			assert.equal(config.logger.openFile(), null);
+			assert.equal(config.logger?.openFile(), null);
 			mcp = await connectConfig(config);
 			try {
 				await fn(mcp, config);
@@ -897,7 +940,7 @@ describe("what is logged of a failure (B61)", () => {
 		return { lines: readLog(path), text: readFileSync(path, "utf8") };
 	}
 	const LOGIN = { user: "work@example.com", pass: 'pa"ss\\Word-1' };
-	const loginEnv = (imap, smtp) =>
+	const loginEnv = (imap: number, smtp: number): Record<string, string> =>
 		envFor(imap, { ...sendEnv({ port: smtp }), IMAP_USER: LOGIN.user, IMAP_PASSWORD: LOGIN.pass });
 	const MAIL = { to: "a@example.com", subject: MARK, body: MARK };
 
@@ -906,13 +949,16 @@ describe("what is logged of a failure (B61)", () => {
 		t.after(() => server.close());
 		const { lines, text } = await logged(loginEnv(server.port, 1), (mcp) => call(mcp, "list_folders"), true);
 		assertNoSecret(text, [LOGIN], "the file");
-		const [refused] = eventsOf(lines, "login_refused");
+		const [refused] = eventsOf(lines, "login_refused") as [Fields];
 		assert.deepEqual([refused.account, refused.protocol], ["default", "imap"]);
-		assert.match(refused.reason, /^Login failed for account "default": you said \[password\] and/);
-		const [call1] = eventsOf(lines, "tool_call");
+		assert.match(refused.reason as string, /^Login failed for account "default": you said \[password\] and/);
+		const [call1] = eventsOf(lines, "tool_call") as [Fields];
 		assert.deepEqual([call1.outcome, call1.error], ["error", "ImapError"]);
 		assert.ok(lines.some((line) => line.startsWith("warn tool_call ")));
-		assert.match(eventsOf(lines, "tool_result")[0].cause, /^ImapError: Login failed [^]*\nCaused by: Error: /);
+		assert.match(
+			eventsOf(lines, "tool_result")[0]?.cause as string,
+			/^ImapError: Login failed [^]*\nCaused by: Error: /,
+		);
 	});
 
 	it("a connection error, plain on stderr and by its kind in the file, an echoed password taken out", async (t) => {
@@ -936,13 +982,13 @@ describe("what is logged of a failure (B61)", () => {
 			["AUTH", "failed", "Error"],
 			["message", "failed", "Error"],
 			["no code", "unknown", "Error"],
-		]) {
+		] as const) {
 			const server = await startEchoSmtp(LOGIN, "PLAIN", at);
 			t.after(() => server.close());
 			const { lines, text } = await logged(loginEnv(1, server.port), (mcp) => call(mcp, "send_email", MAIL));
 			assertNoSecret(text, [LOGIN], "the file");
 			assert.ok(!text.includes(MARK));
-			const [send, ...more] = eventsOf(lines, "send");
+			const [send, ...more] = eventsOf(lines, "send") as [Fields, ...Fields[]];
 			assert.deepEqual([send.outcome, send.error, more.length], [outcome, error, 0], at);
 			assert.deepEqual(
 				eventsOf(lines, "login_refused").map(({ protocol }) => protocol),
@@ -966,7 +1012,7 @@ describe("what is logged of a failure (B61)", () => {
 
 	it("an account that fails in a read of several, by name", async (t) => {
 		const imap = await accountImap("gmail", ACCOUNTS[0].user, ACCOUNTS[0].pass);
-		t.after(() => new Promise((resolve) => imap.server.close(resolve)));
+		t.after(() => new Promise<void>((resolve) => imap.server.close(resolve)));
 		const env = Object.fromEntries(
 			ACCOUNTS.flatMap(({ name, user, pass }, i) =>
 				Object.entries({ NAME: name, HOST: "127.0.0.1", PORT: String(i ? 1 : imap.port), USER: user, PASSWORD: pass })
@@ -978,13 +1024,13 @@ describe("what is logged of a failure (B61)", () => {
 			),
 		);
 		const { lines } = await logged(env, (mcp) => call(mcp, "list_folders", { account: "all" }));
-		const [{ account, outcome, accounts_failed: failed }] = eventsOf(lines, "tool_call");
+		const [{ account, outcome, accounts_failed: failed }] = eventsOf(lines, "tool_call") as [Fields];
 		assert.deepEqual([account, outcome, failed], ["work,home", "ok", "home"]);
 	});
 
 	it("a stderr the client has closed ends nothing: every send is reported as sent", async (t) => {
 		const smtp = await startSmtp();
-		t.after(() => new Promise((resolve) => smtp.server.close(resolve)));
+		t.after(() => new Promise<void>((resolve) => smtp.server.close(resolve)));
 		const server = startServer({ ...envFor(1, sendEnv(smtp)), SMTP_SAVE_SENT: "false", IMAP_LOG_LEVEL: "debug" });
 		const clientInfo = { name: "test", version: "1" };
 		await server.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo });
@@ -998,14 +1044,15 @@ describe("what is logged of a failure (B61)", () => {
 
 	it("a log that fails changes no result: an accepted send is reported as sent", async (t) => {
 		const smtp = await startSmtp();
-		t.after(() => new Promise((resolve) => smtp.server.close(resolve)));
+		t.after(() => new Promise<void>((resolve) => smtp.server.close(resolve)));
 		const path = join(newFolder(), "imap.log");
-		const config = loadConfig({ ...envFor(1, sendEnv(smtp)), IMAP_LOG_FILE: path, SMTP_SAVE_SENT: "false" });
-		assert.equal(config.logger.openFile(), null);
+		const env = { ...envFor(1, sendEnv(smtp)), IMAP_LOG_FILE: path, SMTP_SAVE_SENT: "false" };
+		const config = loadConfig(env) as AccountConfig;
+		assert.equal(config.logger?.openFile(), null);
 		rmSync(path);
 		mkdirSync(path);
 		const mcp = await connectConfig(config);
-		let result;
+		let result!: Reply<"send_email">;
 		const stderr = await withStderr(async () => {
 			result = await call(mcp, "send_email", MAIL);
 			await sendMessage(config, { from: "me@example.com", to: "a@example.com", text: "t" });

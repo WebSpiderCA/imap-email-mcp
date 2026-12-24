@@ -76,7 +76,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B59** | Tool schemas defined once in zod (D35); the existing validators kept on top. `outputSchema` and `structuredContent` for the list and search tools (D46) | L | a: PR #76, b: PR #80 |
 | **B60** | A typed error hierarchy (D29): config, validation, IMAP, SMTP and "unknown whether sent" (D13) errors, with `cause` chains. Tool results unchanged | M | PR #81 |
 | **B61** | Logging (D29): structured stderr, never stdout. An optional owner-only log file. Passwords and email content redacted by one replacer; a debug setting, off by default, may log content, with a startup warning. `process.exit(0)` on pipe close kept as a recorded exception | M | PR #83 |
-| **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | B62a: PR #91; B62c: PR #95 |
+| **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | B62a: PR #91; B62b: PR #93; B62c: PR #95 |
 
 ### D. Quality gates
 
