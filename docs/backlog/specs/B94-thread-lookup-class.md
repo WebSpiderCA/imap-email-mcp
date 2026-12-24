@@ -89,3 +89,19 @@ imports there and in `tools/read.ts` are the only conflicts.
 - **57 breaks,** each a rule undone in a copy (`headerthread`, `thread` and `answered` run). 56 are caught, 14 of them by `headerthread` only, which no
   test guarded before. Among those: an ID with a quote in a message that was found never reaches a SEARCH, and that reaching the bound on
   messages read, or on messages kept, is told. The other is `keep` calling itself (Step 0).
+
+## Review
+
+### B94 review (PR #99), step 1
+
+omp on 714e38e (2026-12-24, 04:49:27 to 04:53:26; 57,586 tokens in, 1,404,544 from the cache, 22,407 out; $0.02): no findings. The review
+stage's own reading, line by line against the old function, found one:
+
+| Finding | Outcome |
+| ------- | ------- |
+| `headerThread.ts`, `failed` (nit): the reason the lookup keeps its own list of failures (a folder the Gmail path failed in is still searched here: R2.2, CO2) stood beside `failedHere` and was left out of the move | Fixed: the field's comment says it. No code changed |
+
+The review stage ran the build stage's comparison again, with a count of the bounds and failures. In its 12,000 random mailboxes each is reached
+but one: the bound on the searches of a folder (MAX_THREAD_SEARCHES). 3,000 more, made for long chains, wide fans and late failures, reach that
+one too (137 times); in 749 a folder failed in the second round or later. Old and new sent the same commands and gave the same result or error in
+all of them, and in the 3,000 no unsafe ID reached a SEARCH. The scripts aren't in the repository.

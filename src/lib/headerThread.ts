@@ -257,7 +257,10 @@ export class HeaderThread {
 	private readonly found: Map<string, Map<number, ThreadRow>>;
 	/** The folders a search has run in. */
 	private readonly searched: Set<string>;
-	/** The folders this lookup couldn't open or search by ID; each is left out from then on. */
+	/**
+	 * The folders this lookup couldn't open or search by ID; each is left out from then on. The caller's failures aren't in it:
+	 * a folder the Gmail path failed in (All Mail, when it refused the X-GM-THRID search) is still searched here (R2.2, CO2).
+	 */
 	private readonly failed: FolderFailure[];
 	/** Whether links were left unfollowed: a bound was reached, or an ID can't be searched for. Never false again. */
 	private incomplete: boolean;
