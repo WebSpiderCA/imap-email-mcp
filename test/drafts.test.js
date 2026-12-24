@@ -533,14 +533,16 @@ for (const layout of Object.keys(LAYOUTS)) {
 }
 
 describe("missing Drafts folder", () => {
-	it("reports it instead of guessing a folder that does not exist", async () => {
+	it("reports it instead of guessing a folder that does not exist", async (t) => {
 		const server = hoodiecrow({ storage: { INBOX: {} }, plugins: [] });
 		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const mcp = await connectMcp(envFor(server.address().port));
+		t.after(async () => {
+			await mcp.close();
+			await new Promise((resolve) => server.close(resolve));
+		});
 		const res = await call(mcp, "create_draft", { to: "a@example.com", subject: "s" });
 		assert.match(res.error, /Could not find the drafts folder.*IMAP_DRAFTS_FOLDER/);
-		await mcp.close();
-		await new Promise((resolve) => server.close(resolve));
 	});
 });
 

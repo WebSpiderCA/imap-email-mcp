@@ -655,7 +655,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			});
 		}
 
-		it("send_email (when enabled) sends, threads, and files a copy in Sent", async () => {
+		it("send_email (when enabled) sends, threads, and files a copy in Sent", async (t) => {
 			const smtp = await startSmtp();
 			const client = await connectMcp(
 				envFor(port, {
@@ -665,6 +665,10 @@ for (const layout of Object.keys(LAYOUTS)) {
 					SMTP_SECURE: "false",
 				}),
 			);
+			t.after(async () => {
+				await client.close();
+				await new Promise((resolve) => smtp.server.close(resolve));
+			});
 			const res = await call(client, "send_email", {
 				reply_to_uid: 3,
 				body: "Sent reply",
@@ -691,8 +695,6 @@ for (const layout of Object.keys(LAYOUTS)) {
 				smtp.received[1].envelope.rcptTo.map((r) => r.address),
 				["a@original.example"],
 			);
-			await client.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
 		});
 
 		describe("send_draft", () => {

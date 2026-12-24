@@ -85,8 +85,46 @@ jobs:
         env:
           IMAP_MCP_ENTRY: dist/index.js
         run: >-
-          node --test --import ./test/support/nodelay.js test/entry.test.js test/credentials.test.js test/config.test.js
+          node --test --test-timeout=120000 --import ./test/support/nodelay.js test/entry.test.js test/credentials.test.js test/config.test.js
           test/accounts.test.js test/attachments.test.js
+
+  # npm test's tests once more, measuring how much of src/ they run (B63). The floor is enforced in this job only, since
+  # the figures differ by Node version and platform. The three numbers are this job's own measured figures, rounded down.
+  coverage:
+    name: coverage of src/ (Linux, node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # As in the integration job: bash runs with pipefail, and the summary must show tests that passed.
+      - name: the tests, with the coverage floor
+        shell: bash
+        run: |
+          node --test --test-timeout=120000 --import ./test/support/nodelay.js \
+            --experimental-test-coverage --test-coverage-include='src/**/*.ts' \
+            --test-coverage-lines=99 --test-coverage-branches=93 --test-coverage-functions=99 \
+            --test-reporter=spec 'test/*.test.js' | tee "$RUNNER_TEMP/coverage.log"
+          grep -qE '^ℹ pass [1-9]' "$RUNNER_TEMP/coverage.log"
+      - name: the coverage table in the job's summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          {
+            echo '### Coverage of src/ by npm test'
+            echo '```text'
+            sed -n '/start of coverage report/,/end of coverage report/{/of coverage report/d; s/^ℹ //; p}' "$RUNNER_TEMP/coverage.log"
+            grep -E '^(ℹ )?Error: .* coverage does not meet' "$RUNNER_TEMP/coverage.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # The tools against real servers (B63): two Dovecots and Mailpit, in containers on this runner and reached on localhost
   # only. The accounts, passwords and certificate are made by servers.sh for this run; none is a repository secret.
