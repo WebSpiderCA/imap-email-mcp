@@ -27,6 +27,8 @@ npm test
 | `npm run format:check`     | Whether Prettier would change a file; `npm run format` changes it            |
 | `npm run typecheck`        | The type check of `src/` and the tests, without building                     |
 | `npm run build`            | ESLint, then `dist/` built anew from `src/` with `tsc`                       |
+| `npm run docs:tools`       | Writes `docs/reference/tools.md` from the tool definitions                   |
+| `npm run docs:check`       | Whether that file is what the tool definitions give                          |
 | `npm run dev`              | The server from `src/`: Node runs the TypeScript itself, so nothing is built |
 | `npm start`                | The server from `dist/`                                                      |
 | `npm run test:integration` | The tests against real mail servers, which must be running (below)           |
@@ -45,8 +47,13 @@ npm run format:check
 npm run lint
 npm run typecheck
 npm run build
+npm run docs:check
 npm audit --omit=dev
 ```
+
+After a change to a tool's description, arguments or result, run `npm run docs:tools` and commit
+[the tool reference](docs/reference/tools.md) with it. A new message that stops the server at startup, or a changed message that
+[Troubleshooting](docs/guide/troubleshooting.md) quotes, goes on that page as it is printed: `npm test` compares the two.
 
 CI also runs the startup tests against the built server, the tests against real mail servers, and a coverage check that fails
 below 99% of lines, 92% of branches or 99% of functions. [CodeQL](.github/workflows/codeql.yml) scans the code.
@@ -57,7 +64,7 @@ After a change in [`plugin/`](plugin), the Claude Code plugin, or in `.claude-pl
 ## The tests
 
 The tests are in [`test/`](test), split as the code is, and use Node's own test runner. They are
-TypeScript, which Node runs as it is; those still in JavaScript are being converted.
+TypeScript, which Node runs as it is. `npm test` fails for a test in JavaScript, since its pattern would leave it out.
 
 **With the mocks (`npm test`).** The tests call the tools through an MCP client in the same process, connected to a mock IMAP
 server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) and an SMTP server that keeps what it receives. No real
@@ -74,8 +81,8 @@ A change to moving, deleting, drafts or sending must hold in both.
 To run one file, or the tests whose title matches:
 
 ```bash
-node --test --import ./test/support/nodelay.ts test/organise.test.js
-node --test --import ./test/support/nodelay.ts --test-name-pattern "rejects UID ranges" test/tools.test.js
+node --test --import ./test/support/nodelay.ts test/organise.test.ts
+node --test --import ./test/support/nodelay.ts --test-name-pattern "rejects UID ranges" test/tools.test.ts
 ```
 
 `nodelay.ts` only makes the mock connections faster. A few tests are skipped on Windows, which has no file modes, and a few
@@ -124,12 +131,6 @@ Some rules keep a user's mailbox safe. A change that breaks one isn't merged:
 - A loop over what a server sends has an upper bound.
 
 A new dependency needs a reason in the pull request.
-
-`mailparser` and the packages it needs, `nodemailer` among them, are packed inside the npm package (`bundleDependencies`). npm
-ignores a dependency's `overrides`, and without the bundle an install would get a `domutils` with known vulnerabilities. So
-users get a fix to one of these packages only with a release: update them here, and release. Once `mailparser` uses an
-`htmlparser2` that asks for `domutils` 4.1.2 or later, take out `bundleDependencies`, `overrides`, and the checks of
-[`check-bundle.js`](scripts/check-bundle.js). On npm 10 and 11 `npm ls domutils` calls the version invalid; it is the right one.
 
 ## Commits and pull requests
 

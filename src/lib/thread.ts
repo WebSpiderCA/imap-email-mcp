@@ -13,10 +13,11 @@ import { fromOwner, ownAddresses, ownerAddresses } from "./compose.ts";
 import { getErrorMessage, InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
+import { SCAN_BATCH } from "./matchScan.ts";
 import { messageText } from "./message.ts";
 import { copyShape, extractMessageIds, firstId, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews } from "./messageParts.ts";
-import { arrival, LIST_FETCH, SCAN_BATCH, summarize } from "./search.ts";
+import { arrival, LIST_FETCH, summarize } from "./search.ts";
 
 /** The client fetchThreadRows FETCHes with: imapflow's, of which only fetchAll is used (fetchByUid). */
 type FetchClient = Pick<ImapFlow, "fetchAll">;

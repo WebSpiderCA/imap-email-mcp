@@ -14,15 +14,16 @@
 		"build": "npm run lint && npm run clean && tsc && node scripts/fix-dts-imports.js",
 		"clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
 		"typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
-		"test": "node --test --test-timeout=120000 --import ./test/support/nodelay.ts \"test/*.test.{js,ts}\"",
-		"test:integration": "node --test --test-concurrency=1 --test-timeout=60000 --import ./test/support/nodelay.ts \"test/integration/*.test.{js,ts}\"",
+		"test": "node --test --test-timeout=120000 --import ./test/support/nodelay.ts \"test/*.test.ts\"",
+		"test:integration": "node --test --test-concurrency=1 --test-timeout=60000 --import ./test/support/nodelay.ts \"test/integration/*.test.ts\"",
 		"lint": "eslint .",
 		"lint:fix": "eslint . --fix",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
+		"docs:tools": "node scripts/gen-tool-reference.js",
+		"docs:check": "node scripts/gen-tool-reference.js --check",
 		"prepare": "husky && npm run build",
-		"prepack": "node scripts/pack.js --check && npm run build",
-		"package": "node scripts/pack.js"
+		"prepack": "npm run build"
 	},
 	"keywords": [
 		"mcp",
@@ -92,10 +93,6 @@
 		"scripts/",
 		".env.example",
 		"CHANGELOG.md"
-	],
-	"bundleDependencies": [
-		"mailparser",
-		"nodemailer"
 	],
 	"overrides": {
 		"htmlparser2": {

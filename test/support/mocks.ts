@@ -33,6 +33,15 @@ export type Layout = {
 	odd: string;
 };
 
+/** The folders of the layouts, and those a test adds to one, by the last part of their names. */
+type FolderName = "[Gmail]" | "Sent Mail" | "All Mail" | "Drafts" | "Sent" | "Trash" | "Archive" | "Odd" | "Old";
+
+/** A folder of a layout's storage as a test changes it: each folder below it as if it were always there. */
+export type LayoutFolder = Omit<MockFolder, "folders"> & { folders: Record<FolderName, LayoutFolder> };
+
+/** A layout's storage as a test changes it: `LAYOUTS.gmail.storage() as LayoutStorage`. */
+export type LayoutStorage = Record<"INBOX" | "" | "INBOX.", LayoutFolder>;
+
 /** A mock IMAP server for one account of several (accountImap). */
 export type AccountImap = {
 	server: MockImapServer;
@@ -231,10 +240,13 @@ export const LAYOUTS: Record<LayoutName, Layout> = {
  * Starts a mock IMAP server on a free port. Its user is testuser, with testpass.
  *
  * @param layout The mailbox layout.
- * @param extraPlugins Plugins added to the layout's.
+ * @param extraPlugins Plugins added to the layout's: hoodiecrow-imap's own by name, or a test's.
  * @return A promise of the server, listening; close it at the test's end.
  */
-export async function startImap(layout: LayoutName, extraPlugins: MockPlugin[] = []): Promise<MockImapServer> {
+export async function startImap(
+	layout: LayoutName,
+	extraPlugins: (string | MockPlugin)[] = [],
+): Promise<MockImapServer> {
 	const server = hoodiecrow({
 		storage: LAYOUTS[layout].storage(),
 		plugins: [...LAYOUTS[layout].plugins, ...extraPlugins],

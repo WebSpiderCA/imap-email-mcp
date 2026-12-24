@@ -32,6 +32,8 @@ the omp and pi rule files in `.run/`.
 
 Each row says what state moves and why a class is better there. A module of pure functions stays as it is.
 
+The outcome is under "The list of refactors" below: not all of these are on it.
+
 ## Traps
 
 - Don't change an assertion to satisfy a type. A deliberately wrong argument gets a cast with a comment.
@@ -178,6 +180,124 @@ add that test first.
   the draft fetched without a limit. The helpers: no `structuredContent` (`call`), `nodelay` without its setting, passwords not
   taken out (`echo`), an old lock's file left (`marker`), the log's rotation (`logwriter`).
 
+### B62b's record
+
+Built on B62a at 628b47d, with its review fixes (c47a4d2, B70 in it) merged in. The steps above were followed as they are.
+
+- **What the code runs is as it was.** With the types taken out, each new file differs from the old one only where a type needed it:
+  `?.` where the test fails without the item, a table given a name so that it has a type, `loadAccount(env)` in `config` and
+  `credentials` (`loadConfig`, typed as one account's config), and the port as a number for `envFor` in `accounts` and `schemas`.
+  The timing tests in `credentials` and `statelock` have types only.
+- **Shared types added,** in commits of their own: `ListedTool` and `JsonSchema` (`mcp.ts`: a tool of the tool list, its arguments by the
+  names the handlers have; B62c has the same), `users`, `secureConnection` and `id` (`hoodiecrow.ts`), `startImap` with
+  hoodiecrow-imap's own plugins by name (`mocks.ts`), and `MarkerOptions` exported (`marker.ts`).
+- **Names:** 1,129 tests in 173 suites before and after, 1,119 pass and 10 skip on Windows outside `npm test`: the same names,
+  nesting and outcomes.
+- **Broken code, each time caught** (three for each file):
+  - `accounts`: a 21st account, a name of 41 characters, the accounts file attached once it is moved.
+  - `config`: STARTTLS not required, "proton" anywhere in the server's name, SMTP's certificate setting read from IMAP's.
+  - `credentials`: passwords left in the child's environment, any SystemRoot, a shared credential read twice.
+  - `tools`: UID ranges read as their first number, replies without In-Reply-To, a delete without UIDPLUS.
+  - `logging`: passwords not taken out, content always shown, a file with a second hard link.
+  - `errors`: nine causes, every error named alike, the SMTP server's reply passed on.
+  - `tls`: `rejectUnauthorized: false`, the setting on only when "true", a `minVersion`.
+  - `schemas`: a limit of 101, UID 0, a description lost.
+  - `statelock`: a wait of one second, a lock never stale, the corrupt file's copy not flushed.
+  - `naming`: the display name, the credentials' mark, the package's name.
+- **For the refactor of `tools/send`:** a draft in flight is claimed by its UID, then by its content. Without the first claim, `tools`'s
+  test of two calls at the same time still passes (before the conversion too), as the second refuses it; two of `send`'s fail.
+
+### B62c's record
+
+Built on B62a at 628b47d, with backlog-v3.0 (d0de62c: B62a, B62b, B70, B73, B74) merged in. The steps above were followed as they are.
+
+- **What the code runs is as it was.** With the types taken out, each new file differs from the old one only where a type needed it:
+  `?.` where the test fails without the item, a value or a table given a name so that it has a type, the folders of a layout's
+  storage changed in place (`storage.INBOX.messages = …`), and two checks in `read` with their halves swapped, since after
+  `!("preview" in msg)` the compiler takes `msg` for impossible. The timing tests in `markdown` and `trim` have types only, but for
+  the next point.
+- **One limit changed,** in a commit of its own, as it failed CI on correct code: in `markdown`, "many images in one link, or many
+  quoted attributions, are read once each" allows the attributions 40 times the other lines' time, not 8. CI's Windows measured 8.2
+  and 8.8 times, this machine 4; with the slowdown put back (`(?<!^>.*\r?\n)` out of `NOT_MARKDOWN`) it is about 330, and the test
+  fails. The images keep their 8: 1.1 times on correct code, 13 to 18 with their slowdown put back (`isBlankLink` called for
+  hidden links too), which fails at 8 each time and passed at 16.
+  `trim`'s fixture (`outlook-thread.ts`) gives the same texts and messages as before.
+- **Shared types added,** in commits of their own: `ListedTool` and `JsonSchema` (`mcp.ts`: B62b's text), `LayoutStorage` and
+  `LayoutFolder` (`mocks.ts`: a layout's storage as a test changes it, each folder by its name) and `fetchFilters` (`hoodiecrow.ts`).
+- **Names:** 1,145 tests in 176 suites before (backlog-v3.0 at d0de62c) and after, 1,135 pass and 10 skip on Windows outside
+  `npm test`: the same names, nesting and outcomes.
+- **Broken code, each time caught** (three for each file):
+  - `read`: a preview of 200 characters, a \Noselect folder taken for Trash, two copies that differ not flagged.
+  - `thread`: 60 messages listed, 1,000 searches a folder, `links_not_followed` left out.
+  - `trim`: a forward trimmed, an Outlook header block kept, a source fetched though its size is over the limit.
+  - `ignore`: `include_ignored` without effect, no `dup` column, a compact preview of 200 characters.
+  - `answered`: answered mail listed as unanswered, the owner's other accounts' mail too, the original not flagged.
+  - `multiread`: a stalled account waited for up to the socket timeout, `accounts_failed` left out, a cap of any type.
+  - `newsince`: the mark moved back, a UID that is no number stored, a refusal that doesn't say the folder is one above.
+  - `markdown`: raw HTML let through, links to any address, line breaks lost.
+
+### B62d's record
+
+Built on B62c at afe293a (PR #95), with backlog-v3.0 at e759fea (#95 merged) merged in. The steps above were followed as they are.
+
+- **No JavaScript test is left.** `support/mcp.js` and `mocks.js` are gone, every pattern is `*.test.ts`, and `testfiles.test.ts` fails for a
+  test in JavaScript (tried with one). `allowJs` stays in `tsconfig.test.json` only: `docs`, `dtsimports`, `naming` and `release` import
+  scripts of `scripts/`, which stay JavaScript; without it the type check has no types for them.
+- **What the code runs is as it was.** With the types taken out, each new file differs from the old one only where a type needed it:
+  `?.` where the test fails without the item, a table given a name so that it has a type, a small function that finds an item and
+  types it (`byUid`, `at`, `lastWith`), and `connectConfig` in `attachments`, a copy of `mcp.ts`'s, imported instead. Four `let` became
+  `const`, as the lint rules for TypeScript want. `messages.ts` looks each file up once instead of twice.
+- **Shared types changed,** in commits of their own: `Shown` (`mcp.ts`) reads a union of lists as one list, so `attachments[0]?.embedded`
+  compiles; `listedTool` (`mcp.ts`) finds a tool in a client's list.
+- **Names:** 1,145 tests in 176 suites before and after, 1,135 pass and 10 skip on Windows outside `npm test`: the same names,
+  nesting and outcomes. The integration tests, old and new, against a stand-in made of the mocks (no Docker used here): the
+  same 73 names and outcomes, 55 of them ok. CI runs them against the real servers.
+- **Broken code, each time caught** (three for each file; those under `integration/` against the stand-in):
+  - `attachments`: `.exe` not risky, a file with a second hard link attached, 600 files listed.
+  - `drafts`: 1,000 attachments forwarded, `reply_to_differs` left out, a signature inside ATTACHMENT_DIR read.
+  - `organise`: 300 UIDs taken, a move whose original stayed called moved, the same folder under another spelling not refused.
+  - `release`: publishing on any event, a commit that isn't on `main`, an empty changelog section.
+  - `plugin`: an older package version, a setting that reaches nothing, a tool name the server doesn't have.
+  - `docs`: a startup message changed in `src/`, a default the reference doesn't show, a one-word text taken for a message.
+  - `integrationhosts`: the SMTP host not checked, a name that only starts with `localhost`, only the first account checked.
+  - `integration/compose`: a Bcc sent, a reply's original not flagged, an attachment's bytes changed.
+  - `integration/login`: any certificate taken by IMAP, or by SMTP, and the error that doesn't say the password wasn't sent.
+  - `integration/organise`: a missing UID not named, the same folder under another spelling not refused, missing UIDs moved.
+  - `integration/read`: automated mail not hidden, `has_attachment` turned round, a mark one too low.
+  - `testfiles` (its patterns changed): test files left out of `npm test`, of `test:integration`, and of the coverage job.
+
+### The list of refactors
+
+Each module was read as it is after the conversion. A class is on the list when state is changed in several functions that must keep
+one rule together. The items are rows of `PLAN-3.0.md`, with a spec each:
+
+| Item | Class | From | The state it holds | Size |
+| ---- | ----- | ---- | ------------------ | ---- |
+| B92 | `SentDrafts` | `tools/send` | The process's drafts being sent, sent, or of unknown outcome | S |
+| B93 | `MatchScan` | `search` | What one listing may still check itself, and what it checked | S |
+| B94 | `HeaderThread` | `thread` | One lookup: the IDs kept and searched, the messages waiting, the bounds | M |
+| B95 | `AttachmentFolder` | `attachments` | The real paths found at startup, compared before every use | L |
+
+**Not on the list, though named above as candidates:**
+
+- **`imapClient`.** It holds nothing between calls: `withImap` opens a connection, runs the work and logs out, and the connection's
+  state is imapflow's own object. A class around that object would only pass its methods on, and hold no rule itself. The other
+  functions take only the methods they need (`Pick<ImapFlow, "search">`), so a test gives them a small stand-in; with a client class
+  each would need the whole. Keeping the folder list for one connection could save a LIST, but that changes behaviour and needs no
+  class.
+- **`smtpClient`.** `sendMessage` makes a transport, sends once and closes it. Its two flags (STARTTLS under way, the message handed over)
+  live in that one function. A class would be made, called once and dropped: the function under another name.
+- **`checkState`.** The functions do take `dir`, but `dir` is all there is to hold: the file is read again for every call, on purpose,
+  since other processes write it. A class would save one argument in a few calls, and invite someone to keep the entries, which would
+  lose marks.
+- **The state lock** (`stateLock`). Its state is the holder's folder, new for each try. `withStateLock` keeps it in one loop and always
+  gives it back; the lock's safety rests on a name never being used twice (B66). An object with that folder in a field could be used
+  after its lock was taken over.
+
+**The other modules:** `Logger` and `LogFile` are classes already. In the rest no state is changed by several functions that must keep a
+rule together: they stay modules of functions.
+
+
 ## Review
 
 ### B62a review (PR #91), step 1
@@ -203,3 +323,68 @@ omp on 37c5396: the fixes hold. 3 minutes, 26 K tokens in (0.6 M cached), 15 K o
 #### Leftover nits (fix check 1)
 
 - `test/support/echo.ts`, `ask`: its return type is `unknown`; a block body with `void` would say more.
+
+### B62b review (PR #93), step 1
+
+omp on b722f31 (B74 merged in): no defect, three nits. 10 minutes, 187 K tokens in (10.8 M cached), 60 K out, $0.07. The
+review stage compared each file, its types taken out, with the old one: no assertion is weaker, and a wrong argument is
+passed as it was.
+
+| Finding | Outcome |
+| --- | --- |
+| Nit: `interleave`'s `@return` in `test/statelock.test.ts` has a type's braces | Fixed. It also says when the second outcome is missing |
+| Nit: the same file, "a stale lock another process took over first": `?.` before an `equal` to `undefined` | By design: the old test's own line. Only the last round, where `second` never ran, has no second outcome |
+| Nit: `ListedTool`'s `required` is `string[]`, so a misspelt argument compiles | Fixed: `ArgName[]`. B62c has the old text of this type: take this one when it merges |
+
+### B62b review (PR #93), step 3: fix check 1
+
+omp on 37a435f: confirmed, nothing new. 1 minute, 15 K tokens in (0.3 M cached), 4 K out, under $0.01. No nit is left over.
+
+### B62c review (PR #95), step 1
+
+omp on afe293a: no defect, three nits. 5 minutes, 112 K tokens in (4.7 M cached), 31 K out, $0.03. The review stage compared
+each file, its types taken out, with the old one: no assertion is weaker, and a wrong argument is passed as it was. It also
+measured the timing test's limits: with 48 processes on 32 cores, correct code took at most 13.3 times for the attributions (limit
+40) and 1.8 for the images (limit 8), and the attributions' ratio stays 5 to 6 from 5,000 to 40,000 lines. With the slowdowns put
+back it is 306, and 16 to 18: both fail.
+
+| Finding | Outcome |
+| --- | --- |
+| Nit: `trimStorage` in `test/trim.test.ts` names the folder `Archive` itself, not by the layout's `archive` | Fixed: the old test's own lines, with a cast |
+| Nit: `test/read.test.ts`, the cast of an attachment to `{ embedded?: boolean }` has no comment | Fixed |
+| Nit: `test/newsince.test.ts`, the kept copies are typed as a list of one before their number is checked | Fixed: after it |
+
+### B62c review (PR #95), step 3: fix check 1
+
+omp on af24c7c: confirmed, nothing new. 2 minutes, 28 K tokens in (0.4 M cached), 10 K out, under $0.01. No nit is left over.
+
+### B62d review (PR #96), step 1
+
+omp on 70c0836: no defect, one minor finding and one nit. 10 minutes, 182 K tokens in (13.3 M cached), 63 K out, $0.08. The
+review stage compared each file, its types taken out, with the old one: no assertion is weaker, and a wrong argument is passed as it
+was (`organise` gives `organiseTools` `allowPermanentDelete: false` instead of nothing, which means the same). From CI's logs: the integration job ran the same 64 tests before and after, all pass, and the `dist` and coverage jobs as many as
+before (220 and 1,139). The other rows are the review stage's own, from reading the four specs against `src/`.
+
+| Finding | Outcome |
+| --- | --- |
+| Minor: `README.md`, "Development", still names the modules of `src/` as `.js` | Fixed in the three paragraphs that do |
+| Nit: `test/docs.test.ts`, `account?.description` in an `equal` that a missing value could pass (step 5 above) | Fixed: a cast. The test's count of the tools caught it already |
+| B95's spec moves functions that need name rules it leaves in `attachments.ts`: a cycle | Fixed: a trap says so, and that two uses are outside the folder's methods. It holds six paths, not five, and six functions take them |
+| B94's spec: `startIds` isn't the lookup's alone (`findThread` uses it), and only one direction of import makes no cycle; `send` and `tools/read` import what moves | Fixed: what moves, and what it touches |
+| B93's spec doesn't say that `checkEveryMatch` needs `DATE_BATCH`, which `search.ts` uses too | Fixed: it moves as well. So do the comments in `types` |
+| B92 to B95: `docs/architecture.md` names every module in a diagram and a table | Added to what each touches. The rest of B92's spec is right |
+
+### B62d review (PR #96), step 3: fix check 1
+
+omp on 45c1dfe: confirmed, both findings fixed and no defect. 6 minutes, 75 K tokens in (2.8 M cached), 45 K out, $0.03. It found
+three slips in the specs of the refactors, recorded here; the item that builds each one corrects it in its Step 0.
+
+#### Leftover nits (fix check 1)
+
+- `docs/backlog/specs/B94-thread-lookup-class.md`, "What moves": of what moves, `thread.ts` itself needs only `fetchThreadRows`, `startIds`,
+  `THREAD_FETCH` and `MAX_THREAD_SCAN`, not `linkIds` or `THREAD_ID` (`send.ts` imports that one). Under "Touches", the module list in
+  `docs/architecture.md` is a conflict too when two of the four are built at once.
+- `docs/backlog/specs/B95-attachment-folder-class.md`, "Touches": the comments in `src/types/index.ts` that name `attachments.ts` for
+  `readOutboxFile`, `writeReceived` and the accounts file's check are missing.
+- The same spec, "Goal" and the first trap: the handlers pass the paths to `listFolderFiles`, `saveAttachment` and `checkFolder` only, the
+  other functions get them from those; `showName` is used by `readOutboxFile` and `parseAttachments`, not by `listFolderFiles`.

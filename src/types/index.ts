@@ -162,12 +162,13 @@ type SmtpSettings = {
 
 /**
  * Settings only the tests set on a config, to lower a limit or watch a step; never read from the environment, so the
- * server never has them. Each is read where it applies: attachments.ts and tools/attachments.ts, search.ts, server.ts.
+ * server never has them. Each is read where it applies: attachments.ts and tools/attachments.ts, matchScan.ts, search.ts,
+ * server.ts.
  */
 type TestSettings = {
 	/** Lowers server.ts's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
 	accountResultLimit?: number;
-	/** Lowers search.ts's ATTACHMENT_SCAN_LIMIT, the most messages one call checks for has_attachment or unanswered. */
+	/** Lowers matchScan.ts's ATTACHMENT_SCAN_LIMIT, the most messages one call checks for has_attachment or unanswered. */
 	attachmentScanLimit?: number;
 	/** Lowers search.ts's DATE_FETCH_LIMIT, the most dates all_folders fetches for one folder. */
 	dateFetchLimit?: number;
@@ -261,7 +262,7 @@ export type AccountConfig = TestSettings & {
 	otherAttachmentDirs?: string[];
 	/**
 	 * Several accounts: the other accounts' addresses (each one's ownAddresses with an @, once each), so mail from them
-	 * counts as the owner's (compose.ts's ownerAddresses, search.ts's matchScan). A reply's recipients never depend on
+	 * counts as the owner's (compose.ts's ownerAddresses, matchScan.ts's matchScan). A reply's recipients never depend on
 	 * them, and they are never sent to a mail server (D55).
 	 */
 	otherOwnAddresses?: string[];

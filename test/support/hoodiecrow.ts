@@ -87,6 +87,8 @@ export type CommandHandler = (
 export type MockImapServer = EventEmitter & {
 	/** The TCP server under it. */
 	server: Server;
+	/** The users it lets in, by name. */
+	users: Record<string, { password: string }>;
 	listen: (port: number, host: string, callback: () => void) => void;
 	/** Stops listening and ends every connection; `callback` runs once they are gone. */
 	close: (callback?: () => void) => void;
@@ -97,6 +99,8 @@ export type MockImapServer = EventEmitter & {
 	getCommandHandler: (command: string) => CommandHandler | false;
 	setCommandHandler: (command: string, handler: CommandHandler) => void;
 	appendMessage: (mailbox: string, flags: string[], internaldate: Date | string, raw: string) => void;
+	/** A FETCH answers with the messages every one of these lets through. */
+	fetchFilters: ((connection: MockConnection, message: StoredMessage) => boolean)[];
 };
 
 /** A plugin of the tests' own: it changes the server as it is made, before the storage is read. */
@@ -110,6 +114,10 @@ export type MockImapOptions = {
 	plugins?: (string | MockPlugin)[];
 	/** The users it lets in; testuser with testpass by default. */
 	users?: Record<string, { password: string }>;
+	/** Whether it is in TLS from the start. */
+	secureConnection?: boolean;
+	/** What it answers ID with, for the ID plugin; NIL by default. */
+	id?: Record<string, string>;
 };
 
 const require = createRequire(import.meta.url);

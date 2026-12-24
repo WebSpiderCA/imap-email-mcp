@@ -551,6 +551,76 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		});
 	});
 
+	// The claims and the records are the process's, not one server's or one config's (B92).
+	describe("one mailbox's draft, sent through two servers in one process", () => {
+		/** `fn` with withServers' servers and the client of a second MCP server, made with the same settings. */
+		async function withSecond(
+			options: ServersOptions,
+			fn: (servers: Servers, second: Client) => Promise<void>,
+		): Promise<void> {
+			await withServers(options, async (servers) => {
+				const second = await connectMcp(envFor(servers.port, { ...sendEnv(servers.smtp), ...options.env }));
+				try {
+					await fn(servers, second);
+				} finally {
+					await second.close();
+				}
+			});
+		}
+
+		it("is refused by the second server while the first is sending it", async () => {
+			let during: Reply<"send_draft"> | undefined;
+			let again: () => Promise<Reply<"send_draft">>;
+			let isFirst = true;
+			// The SMTP server has the first one's message and has not accepted it yet.
+			const onMessage = async (): Promise<void> => {
+				if (!isFirst) return;
+				isFirst = false;
+				during = await again();
+			};
+			await withSecond({ onMessage }, async ({ mcp, smtp, uidOf }, second) => {
+				await call(mcp, "create_draft", { to: "a@example.com", subject: "two servers", body: "x" });
+				const uid = await uidOf("two servers");
+				again = () => call(second, "send_draft", { uid });
+				const res = await call(mcp, "send_draft", { uid });
+				assert.equal(res.sent, true, res.error);
+				assert.match(during?.error ?? JSON.stringify(during), IN_FLIGHT);
+				assert.equal(smtp.received.length, 1, "one message on the wire");
+			});
+		});
+
+		it("is refused by the second server once the first has sent it", async () => {
+			await withSecond({ plugins: [refuseDeleted] }, async ({ mcp, smtp, uidOf }, second) => {
+				await call(mcp, "create_draft", { to: "a@example.com", subject: "two servers", body: "x" });
+				const uid = await uidOf("two servers");
+				const res = await call(mcp, "send_draft", { uid });
+				assert.equal(res.sent, true, res.error);
+				const again = await call(second, "send_draft", { uid });
+				assert.match(again.error ?? JSON.stringify(again), SENT_BEFORE);
+				assert.equal(smtp.received.length, 1, "one message on the wire");
+			});
+		});
+
+		it("is refused by the second server when the first can't say whether it was sent", async () => {
+			const smtp = await startFailingSmtp("drop-after-data");
+			try {
+				await withSecond({ env: { SMTP_PORT: String(smtp.port) } }, async ({ mcp, uidOf }, second) => {
+					await call(mcp, "create_draft", { to: "a@example.com", subject: "two servers", body: "x" });
+					const uid = await uidOf("two servers");
+					assert.match((await call(mcp, "send_draft", { uid })).error, /unknown whether it was sent/);
+					const again = await call(second, "send_draft", { uid });
+					assert.match(
+						again.error ?? JSON.stringify(again),
+						/was sent earlier by this server .* it is not sent again\./,
+					);
+					assert.equal(smtp.state.messages, 1, "one message on the wire");
+				});
+			} finally {
+				await new Promise((resolve) => smtp.server.close(resolve));
+			}
+		});
+	});
+
 	describe("once the server has accepted the message, no call fails", () => {
 		/** A method that rejects with `value` when `when` holds for its arguments, else does what it did. */
 		const rejecting =

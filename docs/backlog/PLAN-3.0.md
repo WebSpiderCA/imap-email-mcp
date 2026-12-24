@@ -76,7 +76,11 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B59** | Tool schemas defined once in zod (D35); the existing validators kept on top. `outputSchema` and `structuredContent` for the list and search tools (D46) | L | a: PR #76, b: PR #80 |
 | **B60** | A typed error hierarchy (D29): config, validation, IMAP, SMTP and "unknown whether sent" (D13) errors, with `cause` chains. Tool results unchanged | M | PR #81 |
 | **B61** | Logging (D29): structured stderr, never stdout. An optional owner-only log file. Passwords and email content redacted by one replacer; a debug setting, off by default, may log content, with a startup warning. `process.exit(0)` on pipe close kept as a recorded exception | M | PR #83 |
-| **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | B62a: PR #91 |
+| **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | B62a: PR #91; B62b: PR #93; B62c: PR #95; B62d: PR #96 |
+| **B92** | Class refactor: `SentDrafts`, the drafts a process is sending, has sent, or sent with an unknown outcome (from `tools/send`), one instance for each process | S | PR #97 |
+| **B93** | Class refactor: `MatchScan`, the messages one listing checks itself and the budget its folders share (from `search`) | S | PR #98 |
+| **B94** | Class refactor: `HeaderThread`, one lookup of a conversation by message IDs and subject (from `thread`) | M | To do |
+| **B95** | Class refactor: `AttachmentFolder`, one account's attachment folder and the checks before every use (from `attachments`) | L | To do |
 
 ### D. Quality gates
 
@@ -106,7 +110,6 @@ Order: dependency order, leaves first, so each module's imports are already type
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B71** | The release workflow (D29, D43, D47): on a tag, build, test, `npm pack`, then publish that exact tarball with `--provenance` through npm trusted publishing (OIDC, no token). An SPDX SBOM. `actions/attest` for the tarball and the SBOM. The GitHub Release body copied from the version's CHANGELOG section. A README "Verify a release" section (`gh attestation verify`). Dry-run only until the close | M | PR #86 |
-| **B91** | `mailparser` packed inside the npm package (`bundleDependencies`, D57), so an install gets the fixed `domutils` and `npm audit` shows it nothing | S | PR #92 |
 
 The owner's part, before the close: create the `webspiderca` npm organization and add this repository's workflow as
 its trusted publisher.
@@ -116,8 +119,8 @@ its trusted publisher.
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B72** | `SECURITY.md`, `CONTRIBUTING.md`, and `docs/architecture.md`: the architecture and the threat model of the safety model | M | PR #87 |
-| **B73** | `docs/guide/`: getting started per client, providers, recipes with prompts, saving tokens (measured sizes), security (incl. the `Received` header's public IP, D33), several accounts end to end (memory per server copy measured, D33), instructions for the AI | L | To do |
-| **B74** | The tool reference generated from B59's definitions, which CI fails when stale. Troubleshooting and the FAQ moved out of the README and expanded | M | To do |
+| **B73** | `docs/guide/`: getting started per client, providers, recipes with prompts, saving tokens (measured sizes), security (incl. the `Received` header's public IP, D33), several accounts end to end (memory per server copy measured, D33), instructions for the AI | L | B73a: PR #90; B73b: PR #94 |
+| **B74** | The tool reference generated from B59's definitions, which CI fails when stale. Troubleshooting and the FAQ moved out of the README and expanded | M | PR #88 |
 
 ## Order
 
@@ -127,6 +130,10 @@ before anything else touches the code, leaves first. Refactors (C) only once eve
 before the behaviour changes (E, F), so those are tested against Dovecot too. The rename and npm name (B69) come
 before the release workflow (B71) and the docs (H), which use the new names. The docs are last, written against the
 finished code.
+
+B92–B95 are the class refactors B62d lists (D50 (2), D58), each its own PR after it. No two change the same module but for imports
+(B93 and B94 in `thread` and `tools/read`), so they can be built in any order; the numbers go from the smallest to the largest. What isn't on the list, and why, is in
+B62's spec, "The list of refactors".
 
 ## Gate (every item)
 
@@ -139,11 +146,11 @@ finished code.
   except their imports.
 - Any other PR: every new behaviour has a test that would fail without the change.
 
-## Close (after B74; the owner starts it, D36)
+## Close (after B95; the owner starts it, D36)
 
 1. **Nits sweep** `SWEEP-3.0`. Every `Leftover nits` line, the version 3.0.0, and `CHANGELOG.md`'s `[3.0.0]`.
    The version changes in every place at once: `package.json`, the lock file, `plugin/.claude-plugin/plugin.json` and the
-   pinned package in `plugin/.mcp.json` (B70; `test/plugin.test.js` fails when one is forgotten).
+   pinned package in `plugin/.mcp.json` (B70; `test/plugin.test.ts` fails when one is forgotten).
    Under Breaking: the npm name, the `dist/` entry point, the Node minimum, and the 2.3 upgrade note (AC4, ST8).
 2. **README review and rework** (D29). Checked line by line against the server. It is reordered for a new reader:
    what it is and why it is safe, then a quick start, then reference. It gains the "What makes it enterprise"
@@ -176,5 +183,4 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D54 | 2026-12-23 | The owner ("On for everyone"): the structured results of `list_emails`, `search_emails`, `list_drafts` and `get_thread` (B59b, PR #80) are on for everyone, with no setting. The measured cost: a client that passes both copies to the model spends about 1.8 times the tokens on a 20-message listing (2 times for compact), one that passes only the structured copy about 18 % fewer, and the tool list grows by about 1,140 tokens. |
 | D55 | 2026-12-23 | The owner ("Keep them private"): another account's addresses are never sent to a mail server. `unanswered` with several accounts (B67, PR #82) names only the account's own addresses in the search; mail from the owner's other accounts is left out by this server, from the From of the messages found. |
 | D56 | 2026-12-23 | The owner: three items may be built at a time ("Add a third builder"), replacing D52's two. The rest of D52 is unchanged: each item in its own worktree and its own PR, stacked so the stack still merges in order, each PR with its own omp review and fix checks. |
-| D57 | 2026-12-23 | The owner ("Fix it in this sprint in a branch"): installers get the fixed `domutils` in 3.0, by bundling `mailparser` (B91), the only way that works on npm 10, 11 and 12 (B71's spec). Users then get fixes to `mailparser`, `nodemailer` and what they need only with our releases. |
 | D58 | 2026-12-23 | The owner ("Do the cleanup here"): the class refactors that B62d lists (`AGENTS.md` step 2; D50 (2)) stay in 3.0, each its own PR after B62d; they don't move to 3.1. |

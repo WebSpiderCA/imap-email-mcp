@@ -60,6 +60,19 @@ cut with.
   from the body and keeps readable plain text beside it, each link as `text (url)`. Raw HTML is shown as text, links go only
   to `http:`, `https:` and `mailto:`, and an image becomes a link. The default, `"text"`, sends what it always has. A new
   dependency, `markdown-it`, does the rendering. See [Available Tools](README.md#available-tools), under Markdown.
+- **A [user guide](docs/guide/index.md)** in `docs/guide/`: [getting started](docs/guide/getting-started.md) with Claude Code,
+  Claude Desktop, Cursor or another client, and the settings for each [mail provider](docs/guide/providers.md), from the
+  providers' own pages. The README's provider table is corrected with it: Outlook.com and Microsoft 365 no longer take a
+  password for IMAP, so they don't work with this server, and iCloud sends through port 587. Three more pages:
+  [Security](docs/guide/security.md), with what each setting opens, what none prevents, and settings for a job that runs
+  without you; [Several accounts](docs/guide/several-accounts.md) from start to finish, with the memory measured; and
+  [Texts for the AI](docs/guide/for-the-ai.md), rules to paste into `CLAUDE.md` or a system prompt.
+- **A tool reference**, [docs/reference/tools.md](docs/reference/tools.md): every tool with its arguments, their limits and
+  defaults, the fields of its results, what it may change, and the setting each part needs. It is written from the tool
+  definitions, and CI fails when it is out of date.
+- **[Troubleshooting](docs/guide/troubleshooting.md) and an [FAQ](docs/guide/faq.md)** in `docs/guide/`. Troubleshooting
+  moved there from the README, and now has every message that stops the server at startup and the common ones after that,
+  quoted as they are printed so that a search finds them. The README keeps a pointer.
 - **Releases that can be checked.** GitHub Actions builds, tests and packs each release from its tag. The GitHub Release
   holds the tarball npm got and an SPDX list of its dependencies, and both are attested. See
   [Verify a release](README.md#verify-a-release).
@@ -96,9 +109,9 @@ cut with.
   that the password was not sent, and names `IMAP_TLS_REJECT_UNAUTHORIZED` or `SMTP_TLS_REJECT_UNAUTHORIZED` for a
   certificate you trust, as the error for STARTTLS already did. What is refused has not changed.
 - Development only: the TypeScript toolchain. `tsc` type-checks `src/` and builds `dist/` with type declarations;
-  converted `.ts` modules and not-yet-converted `.js` ones build and run together; `npm run dev` and the tests run
-  `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built
-  server. No module is converted yet, and the server's behaviour is unchanged.
+  `npm run dev` and the tests run `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI
+  type-checks, builds and tests the built server. Every module of `src/` is TypeScript now, and so is every test, checked
+  against the types of `src/`. The conversion changed nothing in what the server does.
 - Development only: each tool's arguments are defined once, in zod, and the JSON Schema a client sees and the handlers'
   argument types both come from that definition. `zod` is now a direct dependency, at the version the MCP SDK already
   installed. The tool list, every check and every message are unchanged.
@@ -157,12 +170,9 @@ cut with.
 - **This repository's `npm audit` findings of 2026-12-22 are cleared.** `hono` (through the MCP SDK) goes to 4.13.28.
   `domutils` (through `mailparser` and `htmlparser2`) goes to 4.1.2 with an `overrides` entry, since `mailparser` pins an
   `htmlparser2` that asks for the old one. The server calls none of the affected functions: `htmlparser2` calls
-  `domutils` only in its feed reader, which nothing here uses, and the `hono` flaw is in its AWS Lambda adapters.
-- **An install of this package gets the fixed `domutils` too.** npm ignores a dependency's `overrides`, so `npm audit` would
-  have shown 5 high findings to whoever installs it. `mailparser` and what it needs are now inside the package, `nodemailer`
-  among them. The package grows from 0.5 to 2.1 MB; what is installed stays the same size. Those packages now change only with
-  a release of this one, no longer with an install. `npm ls --all` and `npm sbom` in a project that has the package call
-  `domutils` invalid, because `htmlparser2` asks for the old one: that is this fix.
+  `domutils` only in its feed reader, which nothing here uses, and the `hono` flaw is in its AWS Lambda adapters. npm
+  ignores a dependency's `overrides`, so a project that installs this package still gets the old `domutils`, and its own
+  audit reports it, until `mailparser` moves.
 
 ## [2.3.0] - 2026-12-14
 
