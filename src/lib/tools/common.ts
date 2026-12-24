@@ -237,8 +237,8 @@ export const LISTED =
 
 /**
  * The reading window's parameters (get_email, get_draft), as parseWindow takes them: max_chars from MIN_CHARS to
- * MAX_CHARS_CEILING, offset and html_offset from 0 to MAX_OFFSET. max_chars has no description here: windowInput adds it, since it
- * states the config's default.
+ * MAX_CHARS_CEILING, offset and html_offset from 0 to MAX_OFFSET. max_chars has no description here: windowInput adds
+ * it, since it states the config's default.
  */
 export const windowProps = {
 	max_chars: z.int().min(MIN_CHARS).max(MAX_CHARS_CEILING).optional(),

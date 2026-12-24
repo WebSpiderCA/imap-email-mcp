@@ -317,7 +317,7 @@ function prepareAttachmentDir(dir: string): AttachmentFolders {
  * @param config The account's config: its ATTACHMENT_DIR. The folders are kept per config object, so they are found
  *   once.
  * @return The folders, as configured and as resolved at the first call. Throws InputError (ATTACHMENTS_DISABLED)
- *   when ATTACHMENT_DIR is unset, and prepareAttachmentDir's Errors at the first call.
+ *   when ATTACHMENT_DIR is unset, and prepareAttachmentDir's errors at the first call.
  */
 export function attachmentFolders(config: FolderConfig): AttachmentFolders {
 	if (!config.attachmentDir) throw new InputError(ATTACHMENTS_DISABLED);
@@ -359,7 +359,7 @@ const folderChanged = (
  * configured path, its real path is not the one found at startup, or the check fails in any other way.
  */
 export function checkFolder(folders: AttachmentFolders, sub: AttachmentSubfolder): void {
-	// unknown: a caught error's message is used as it is, as before (only requireRealFolder's Errors and Node's reach it).
+	// unknown: a caught error's message is used as it is, as before (only requireRealFolder's ConfigErrors and Node's reach it).
 	let reason: unknown;
 	let cause: unknown;
 	let root = true;
@@ -630,8 +630,8 @@ function removeCreated(fd: number, target: string, shown: string): string {
  * @param hook config.receivedHook (tests only); undefined otherwise.
  * @return The name written, or null when all MAX_NAME_TRIES names were taken. Bounded: at most MAX_NAME_TRIES tries.
  *   Throws FolderChanged as checkFolder does, or when the created file resolved to another folder or is not the file
- *   at its real path; Error "could not create|check|write received/<name> (<code or message>)" when that step failed
- *   (with the file left named, when it is); Error "unsafe file name" if the name held a separator (unreachable).
+ *   at its real path; EmailMcpError "could not create|check|write received/<name> (<code or message>)" when that step
+ *   failed (with the file left named, when it is), and "unsafe file name" if the name held a separator (unreachable).
  */
 function writeReceived(
 	folders: AttachmentFolders,
