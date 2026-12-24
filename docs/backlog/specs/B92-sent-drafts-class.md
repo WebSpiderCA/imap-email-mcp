@@ -25,6 +25,22 @@ The module makes **one instance and exports it**; `send_draft` uses that one.
 In `tools/send.ts`: the tools' definitions and handlers, the order of the steps, `SENT_DRAFT_MESSAGES`, and every text of a result.
 `send_email` never touches the class.
 
+## Step 0 (2026-12-24)
+
+Checked against `tools/send.ts` at 70c0836: the three collections and three keys are as described, and only `send_draft` touches them.
+Decided there:
+
+- **The refusals' texts move with the checks.** "Every text of a result" stays in `tools/send.ts`; the three refusals are errors, thrown by
+  the claims, and `claimContent` can only be one method without an await if it throws them itself.
+- **A claim is a value, not a state of the class.** `claimUid` gives the claim on the UID (with the mailbox's key), `claimContent` takes it and
+  gives the claim on the draft (its two keys). `release` and the records take them, so a call can only release what it was given:
+  one refused for its content has no second claim to release.
+- **The test of the class alone comes with the move,** not before it: there is no class to test until then. The tests through two servers come
+  first, and pass on the old code.
+- **`src/lib/sentDrafts.ts` is in the "Mailbox work" box** of `docs/architecture.md`: `tools/send.ts` imports it, and it imports only
+  `errors` and types.
+- **No CHANGELOG line:** nothing a reader of the release can see changes.
+
 ## Traps
 
 - **One instance for each process, not for each server.** The collections are the process's today. An instance made in
@@ -46,3 +62,16 @@ the same time; without the UID claim it still passes, but two tests of `send.tes
 ## Touches
 
 `src/lib/tools/send.ts` only, and the links to it in `docs/architecture.md`.
+
+## Record (2026-12-24)
+
+- **Tests first:** `send.test.ts`, "one mailbox's draft, sent through two servers in one process": refused by the second server while the
+  first is sending, once it has sent, and when its outcome is unknown. All three pass on the old code and fail with an instance for each server.
+- **The class alone:** `sentdrafts.test.ts`, 7 tests. No existing test changed.
+- **Not only moved or renamed:** the key claimed by UID is made in `claimUid`; `refuseInFlight` is a method and takes the UID; the two keys
+  travel as `{ content, stored }` instead of a list. The checks, their order, the texts and the moments of each record are the old ones.
+- **34 breaks,** each a safety rule undone in a copy (`sentdrafts`, `send` and `tools` run). 31 are caught. The keys' host, user and folder are
+  caught by `sentdrafts` only. The other three, none of which can be seen from outside as the code is:
+  - *The UID claimed after an await that reads nothing:* the claim is still one step. Claimed after connecting, it is caught.
+  - *"Sent" recorded only after the Sent copy, or only at the end:* no test fails. Until the call ends its two claims refuse the draft, and
+    nothing after the send throws. The early record is a second guard, for a later change to either; keep it first.
