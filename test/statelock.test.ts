@@ -389,7 +389,8 @@ type FsByName = Record<keyof FsCalls, (...args: unknown[]) => unknown>;
  * Run `first()` and, just before its `at`th call of node:fs, `second()`, whose own calls aren't counted. A mark runs up
  * to its first wait before its promise is given back, so a second mark that needn't wait is done when `first` goes on.
  *
- * @return { ran, results }: whether `first` made that many calls, and both promises' outcomes (Promise.allSettled).
+ * @return A promise of `ran`, whether `first` made that many calls, and `results`, both promises' outcomes
+ *   (Promise.allSettled); only `first`'s when `ran` is false.
  */
 async function interleave(
 	first: () => Promise<unknown>,

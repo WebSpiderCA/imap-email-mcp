@@ -230,3 +230,15 @@ omp on 37c5396: the fixes hold. 3 minutes, 26 K tokens in (0.6 M cached), 15 K o
 #### Leftover nits (fix check 1)
 
 - `test/support/echo.ts`, `ask`: its return type is `unknown`; a block body with `void` would say more.
+
+### B62b review (PR #93), step 1
+
+omp on b722f31 (B74 merged in): no defect, three nits. 10 minutes, 187 K tokens in (10.8 M cached), 60 K out, $0.07. The
+review stage compared each file, its types taken out, with the old one: no assertion is weaker, and a wrong argument is
+passed as it was.
+
+| Finding | Outcome |
+| --- | --- |
+| Nit: `interleave`'s `@return` in `test/statelock.test.ts` has a type's braces | Fixed. It also says when the second outcome is missing |
+| Nit: the same file, "a stale lock another process took over first": `?.` before an `equal` to `undefined` | By design: the old test's own line. Only the last round, where `second` never ran, has no second outcome |
+| Nit: `ListedTool`'s `required` is `string[]`, so a misspelt argument compiles | Fixed: `ArgName[]`. B62c has the old text of this type: take this one when it merges |

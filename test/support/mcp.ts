@@ -113,7 +113,7 @@ export type JsonSchema = {
  * tool has is a type error. `(await mcp.listTools()).tools as ListedTool[]`.
  */
 export type ListedTool = Omit<ToolDefinition, "inputSchema"> & {
-	inputSchema: { type: "object"; properties: Record<ArgName, JsonSchema>; required: string[] };
+	inputSchema: { type: "object"; properties: Record<ArgName, JsonSchema>; required: ArgName[] };
 };
 
 /** A tool's outputSchema, as the tool list gives it. */
