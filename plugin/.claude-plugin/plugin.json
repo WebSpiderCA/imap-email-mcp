@@ -1,0 +1,63 @@
+{
+	"name": "imap-email",
+	"displayName": "IMAP Email MCP Server (Enterprise Fork)",
+	"version": "2.3.0",
+	"description": "Read, search, draft and organise the email of any IMAP provider. The password stays in your system's credential store; sending and permanent delete are off until you turn them on.",
+	"author": {
+		"name": "WebSpiderCA",
+		"url": "https://github.com/WebSpiderCA"
+	},
+	"homepage": "https://github.com/WebSpiderCA/imap-email-mcp/tree/main/plugin",
+	"repository": "https://github.com/WebSpiderCA/imap-email-mcp",
+	"license": "MIT",
+	"keywords": ["email", "imap", "mail", "inbox", "mcp"],
+	"userConfig": {
+		"imap_host": {
+			"type": "string",
+			"title": "IMAP server",
+			"description": "Your provider's IMAP server, for example imap.gmail.com.",
+			"required": true
+		},
+		"imap_user": {
+			"type": "string",
+			"title": "Mail login",
+			"description": "The name you log in to the mail server with, usually your whole email address.",
+			"required": true
+		},
+		"imap_credential": {
+			"type": "string",
+			"title": "Name of the saved credential",
+			"description": "The name you gave the entry in your system's credential store, for example imap-email-mcp. A name, never the password itself: this value is kept in a plain settings file. The plugin's README shows how to save the entry.",
+			"required": true
+		},
+		"imap_port": {
+			"type": "number",
+			"title": "IMAP port",
+			"description": "Leave empty for 993, which most providers use.",
+			"min": 1,
+			"max": 65535
+		},
+		"smtp_host": {
+			"type": "string",
+			"title": "SMTP server",
+			"description": "Used only for sending, which is off until you turn it on. Leave empty when it is the same as the IMAP server."
+		},
+		"smtp_port": {
+			"type": "number",
+			"title": "SMTP port",
+			"description": "Used only for sending. Leave empty for 465. Port 587 (iCloud and some other providers) also needs SMTP_SECURE=false: see the plugin's README.",
+			"min": 1,
+			"max": 65535
+		},
+		"smtp_credential": {
+			"type": "string",
+			"title": "Name of the saved credential for SMTP",
+			"description": "Used only for sending. Needed when the SMTP server isn't the IMAP server; it may be the same name as above. A name, never a password."
+		},
+		"email_from": {
+			"type": "string",
+			"title": "From address",
+			"description": "For drafts and sent mail, for example Your Name <you@example.com>. Leave empty to use your mail login."
+		}
+	}
+}
