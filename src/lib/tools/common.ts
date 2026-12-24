@@ -270,12 +270,28 @@ export const windowInput = (input: z.ZodObject, config: Pick<ToolConfig, "maxBod
 		),
 	});
 
-/** A message's own fields (to, subject, body, html, cc, bcc), on create_draft, update_draft and send_email. */
+/**
+ * The body_format parameter's schema (B68), as bodyArgs takes it.
+ *
+ * @param extra Text added to the end of the description ("" by default).
+ * @return A new schema each call.
+ */
+export const bodyFormatProp = (extra: string = ""): z.ZodOptional<z.ZodEnum<{ text: "text"; markdown: "markdown" }>> =>
+	z
+		.enum(["text", "markdown"])
+		.describe(
+			'"text" (default), or "markdown": the server makes the HTML part from body (not with html; raw HTML shows as ' +
+				`text, images become links)${extra}`,
+		)
+		.optional();
+
+/** A message's own fields (to, subject, body, html, body_format, cc, bcc), on create_draft, update_draft and send_email. */
 export const composeProps = {
 	to: textProp("Recipient address(es), comma-separated"),
 	subject: textProp("Subject line"),
 	body: textProp("Plain-text body"),
 	html: textProp("HTML body (optional; sent alongside the plain text)"),
+	body_format: bodyFormatProp(),
 	cc: textProp("CC recipients, comma-separated"),
 	bcc: textProp("BCC recipients, comma-separated"),
 };

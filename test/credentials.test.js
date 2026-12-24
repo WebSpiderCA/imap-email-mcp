@@ -71,6 +71,9 @@ const SERVER_SETTINGS = [
 	"IMAP_STATE_DIR",
 	"IGNORE_SENDERS",
 	"HIDE_AUTOMATED",
+	"IMAP_LOG_LEVEL",
+	"IMAP_LOG_FILE",
+	"IMAP_LOG_CONTENT",
 ];
 /**
  * process.env without SERVER_SETTINGS or a numbered account variable (IMAP_<n>_..., B21), then `settings`: the

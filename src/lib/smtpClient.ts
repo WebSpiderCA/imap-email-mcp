@@ -14,12 +14,14 @@ import { NO_CONTENT_ACCESS } from "./constants.ts";
 import {
 	certificateAdvice,
 	getErrorField,
+	getErrorKind,
 	redactSecret,
 	SendOutcomeUnknownError,
 	serverText,
 	SmtpError,
 	TLS_CERT_ERROR,
 } from "./errors.ts";
+import { loggerOf } from "./logger.ts";
 
 /** The transporter smtpTransport makes: nodemailer's SMTP transport, whose sendMail resolves to SMTPSentMessageInfo. */
 type SmtpTransporter = Transporter<SMTPSentMessageInfo, SMTPTransportOptions>;
@@ -196,7 +198,8 @@ function smtpLoginError(config: AccountConfig, err: unknown): SmtpError {
  * Send `mail` over SMTP (smtpTransport, smtpSend) with file and URL access off, on the transport and on the message.
  * A failure after the message data was handed over is reported as "unknown whether it was sent" (D13), never as a
  * plain error that invites a retry. The transport is closed whatever happens; a close that throws changes nothing, so
- * it never makes an accepted send look failed (FIX-B56).
+ * it never makes an accepted send look failed (FIX-B56). The outcome is logged, and the
+ * logger never throws.
  *
  * @param config The account's config: its SMTP settings and name.
  * @param mail The message, as sendMail takes it (MailComposer's fields, or `raw` with an `envelope`); NO_CONTENT_ACCESS
@@ -232,13 +235,34 @@ export async function sendMessage(config: AccountConfig, mail: SendMailOptions):
 		done();
 	});
 	try {
-		return await smtpSend(config, transporter, { ...mail, ...NO_CONTENT_ACCESS }, () => upgrading);
+		const info = await smtpSend(config, transporter, { ...mail, ...NO_CONTENT_ACCESS }, () => upgrading);
+		loggerOf(config).write("info", "send", () => ({
+			account: accountName(config),
+			outcome: "accepted",
+			accepted: info.accepted.length,
+			rejected: info.rejected.length,
+		}));
+		return info;
 	} catch (err) {
-		if (isOutcomeUnknown(err, handedOver)) {
+		const isUnknown = isOutcomeUnknown(err, handedOver);
+		loggerOf(config).write("warn", "send", () => ({
+			account: accountName(config),
+			outcome: isUnknown ? "unknown" : "failed",
+			...getErrorKind(err),
+		}));
+		if (isUnknown) {
 			const reason = messageWithoutPassword(config, err) ?? String(err);
 			throw new SendOutcomeUnknownError(sendUnknown(reason), { cause: err });
 		}
-		if (getErrorField(err, "code") === "EAUTH") throw smtpLoginError(config, err);
+		if (getErrorField(err, "code") === "EAUTH") {
+			const refused = smtpLoginError(config, err);
+			loggerOf(config).write("warn", "login_refused", () => ({
+				account: accountName(config),
+				protocol: "smtp",
+				reason: refused.message,
+			}));
+			throw refused;
+		}
 		const message = messageWithoutPassword(config, err);
 		throw message === getErrorField(err, "message") ? err : new SmtpError(String(message), { cause: err });
 	} finally {

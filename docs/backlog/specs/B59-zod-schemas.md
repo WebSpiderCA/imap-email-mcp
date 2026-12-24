@@ -165,7 +165,10 @@ say which copy the model gets. The SDK's client validates, throws when the copy 
 both to its caller. Two user reports say Claude Code gives the model only the structured copy (anthropics/claude-code
 #59480 and #79944, read 2026-12-23; not tested here).
 
-**Open question** (a setting): unanswered by the owner; built as the default says, on for everyone.
+**Open question** (a setting): answered by the owner on 2026-12-23, "On for everyone" (D54): no setting, as built. The cost they
+decided on is the one above: about 1.8 times the tokens on a 20-message listing for a client that passes both copies to the
+model (2 times for compact), about 18 % fewer for one that passes only the structured copy, and about 1,140 tokens more for
+the tool list.
 
 ## Review
 

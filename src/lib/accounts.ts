@@ -11,7 +11,7 @@
 
 import type { Stats } from "node:fs";
 import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, posix, resolve as resolvePath, sep as pathSep } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, resolve as resolvePath, sep as pathSep } from "node:path";
 
 import type {
 	AccountConfig,
@@ -123,6 +123,9 @@ export const SERVER_WIDE_SETTINGS = [
 	"MAX_ATTACHMENT_BYTES",
 	"IMAP_TOOLS",
 	"IMAP_STATE_DIR",
+	"IMAP_LOG_LEVEL",
+	"IMAP_LOG_FILE",
+	"IMAP_LOG_CONTENT",
 	"IMAP_ACCOUNTS_FILE",
 ];
 
@@ -258,7 +261,7 @@ export function findAccounts(env: NodeJS.ProcessEnv, file: string | undefined): 
 			problems: [
 				`Accounts are configured more than one way: ${ways.join(" and ")}. Use one: IMAP_ACCOUNTS_FILE, the numbered ` +
 					"IMAP_<n>_ variables, or the single-account variables (the server-wide MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, " +
-					"IMAP_TOOLS and IMAP_STATE_DIR go with any of them)",
+					"IMAP_TOOLS, IMAP_STATE_DIR and IMAP_LOG_ settings go with any of them)",
 			],
 		};
 	}
@@ -531,7 +534,7 @@ export const OWNER_ONLY_ADVICE =
  * or nothing.
  *
  * @param path IMAP_ACCOUNTS_FILE, trimmed.
- * @return `file`: `file` is the path, for the check against every ATTACHMENT_DIR (accountsFileProblems), and `fileId`
+ * @return `file`: `file` is the path, for the check against every ATTACHMENT_DIR (insideAttachmentDirProblems), and `fileId`
  *   the file's device and file id as read (empty when it was refused before that), so it is never attached, even moved
  *   into an outbox/ later (attachments.ts); every account when there is no problem, else none and the problems.
  *   Throws nothing: every failure is a problem.
@@ -670,17 +673,22 @@ function comparable(path: string): string {
 }
 
 /**
- * The forms a folder is compared in: as written (resolved) and, when it exists, its real path.
+ * The forms a folder or a file is compared in: as written (resolved) and its real path; for one that doesn't exist (a
+ * new IMAP_LOG_FILE), its folder's real path with its name.
  *
- * @param dir The folder (or IMAP_ACCOUNTS_FILE).
- * @return Its comparable path, then its real path's when it can be resolved.
+ * @param path The folder or file.
+ * @return Its comparable path, then its real path's when it, or its folder, can be resolved.
  */
-function forms(dir: string): string[] {
-	const out = [comparable(dir)];
-	try {
-		out.push(comparable(realpathSync.native(dir)));
-	} catch {
-		// Missing: the account's own check reports it.
+function forms(path: string): string[] {
+	const out = [comparable(path)];
+	const { native } = realpathSync;
+	for (const real of [() => native(path), () => join(native(dirname(path)), basename(path))]) {
+		try {
+			out.push(comparable(real()));
+			break;
+		} catch {
+			// Missing: the setting's own check reports it.
+		}
 	}
 	return out;
 }
@@ -696,16 +704,33 @@ const within = (p: string, root: string): boolean =>
 	p === root || p.startsWith(root.endsWith(pathSep) ? root : root + pathSep);
 
 /**
- * IMAP_ACCOUNTS_FILE inside an account's ATTACHMENT_DIR (2.3 audit, AC3): a file there could be attached from outbox/
- * and mailed out with every account's hosts, users, credential names and switches, so startup refuses it, as it
- * refuses a SIGNATURE_FILE there. Compared as written and by real path, as crossAccountProblems compares the folders.
+ * Whether two paths name one file, as written or by real path. Two hard links are two files here.
  *
- * @param file IMAP_ACCOUNTS_FILE's path (the config's `accountsFile`); undefined when the accounts don't come from a
- *   file.
+ * @param a One path.
+ * @param b The other.
+ * @return True when they do; false otherwise.
+ */
+export function isSamePath(a: string, b: string): boolean {
+	const own = forms(a);
+	return forms(b).some((form) => own.includes(form));
+}
+
+/**
+ * IMAP_ACCOUNTS_FILE (2.3 audit, AC3) or IMAP_LOG_FILE (B61) inside an account's ATTACHMENT_DIR: a file there could be
+ * attached from outbox/ and mailed out, with every account's hosts, users, credential names and switches or with the
+ * log, so startup refuses it, as it refuses a SIGNATURE_FILE there. Compared as written and by real path, as
+ * crossAccountProblems compares the folders.
+ *
+ * @param setting The setting's name.
+ * @param file Its path; undefined or null when it isn't set.
  * @param accounts Every account's config: its label and its ATTACHMENT_DIR (only an absolute one is compared).
  * @return A problem for each account whose ATTACHMENT_DIR holds the file; none when the file is unset or relative.
  */
-export function accountsFileProblems(file: string | undefined, accounts: readonly AttachmentAccount[]): string[] {
+export function insideAttachmentDirProblems(
+	setting: "IMAP_ACCOUNTS_FILE" | "IMAP_LOG_FILE",
+	file: string | undefined | null,
+	accounts: readonly AttachmentAccount[],
+): string[] {
 	if (!file || !isAbsolute(file)) return [];
 	const own = forms(file);
 	return accounts
@@ -713,7 +738,7 @@ export function accountsFileProblems(file: string | undefined, accounts: readonl
 		.filter((a) => forms(a.attachmentDir).some((dir) => own.some((f) => within(f, dir))))
 		.map(
 			(a) =>
-				`IMAP_ACCOUNTS_FILE "${file}" is inside ${a.label}'s ATTACHMENT_DIR "${a.attachmentDir}": keep it outside every ` +
+				`${setting} "${file}" is inside ${a.label ? `${a.label}'s ` : ""}ATTACHMENT_DIR "${a.attachmentDir}": keep it outside every ` +
 				"attachment folder, since a file there can be attached and mailed out",
 		);
 }

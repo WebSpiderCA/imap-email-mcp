@@ -8,9 +8,12 @@ import type { ImapFlow } from "imapflow";
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from "../../types/index.ts";
+import { accountName } from "../config.ts";
 import { MAX_UID } from "../constants.ts";
 import { InputError } from "../errors.ts";
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
+import type { LogFields } from "../logger.ts";
+import { loggerOf } from "../logger.ts";
 import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from "../move.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import { flaggedHint, folderProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
@@ -158,6 +161,33 @@ const DELETE_EMAIL_INPUT = z.object({
 	folder: folderProp().optional(),
 	permanent: switchProp("Delete for good instead of moving to Trash (default false); one uid only, not with uids"),
 });
+
+/**
+ * Log what a delete_email call did: counts for uids, the outcome for one uid. The folder and the UIDs are the call's
+ * arguments, so they aren't in it.
+ *
+ * @param config The account's config.
+ * @param result The call's result.
+ * @return The result, as it is.
+ */
+function logDelete(config: AccountConfig, result: DeleteResult): DeleteResult {
+	loggerOf(config).write("info", "delete", (): LogFields => {
+		const account = accountName(config);
+		if ("permanent" in result) {
+			return { account, permanent: result.permanent, deleted: result.deleted, partial: "partial" in result };
+		}
+		return {
+			account,
+			permanent: false,
+			deleted: result.moved.length,
+			partial: result.partial_uids?.length ?? 0,
+			not_found: result.not_found.length,
+			failed: Object.keys(result.failed ?? {}).length,
+			not_attempted: result.not_attempted?.length ?? 0,
+		};
+	});
+	return result;
+}
 
 /**
  * The organise group's tool definitions, in this order: move_email, mark_email, delete_email. delete_email's
@@ -390,7 +420,7 @@ export const organiseHandlers = {
 			);
 		}
 		if (uids) {
-			return withImap(config, async (client: ImapFlow): Promise<DeleteManyResult> => {
+			const work = withImap(config, async (client: ImapFlow): Promise<DeleteManyResult> => {
 				const trash = await requireSpecialFolder(client, config, "trash");
 				// A move from Trash to Trash is no deletion, and the only one left would expunge: refused before anything, for
 				// any spelling of the Trash folder (R2.2, DG1, DG3). The error names no other way to delete them (DG6).
@@ -409,11 +439,12 @@ export const organiseHandlers = {
 				} = await moveMany(client, uids, folder, trash);
 				return { ...outcome, from, deleted_to: to, new_uids: newUids, source_message: sourceMessage };
 			});
+			return logDelete(config, await work);
 		}
 		if (permanent && !config.allowPermanentDelete) {
 			throw new InputError("Permanent deletion is disabled (set ALLOW_PERMANENT_DELETE=true to enable it)");
 		}
-		return withImap(config, async (client: ImapFlow): Promise<DeleteResult> => {
+		const work = withImap(config, async (client: ImapFlow): Promise<DeleteResult> => {
 			await client.mailboxOpen(folder);
 			await assertExists(client, uid, folder);
 			if (permanent) {
@@ -463,5 +494,6 @@ export const organiseHandlers = {
 				source_message: SOURCE_MESSAGES[moved.original],
 			};
 		});
+		return logDelete(config, await work);
 	},
 };

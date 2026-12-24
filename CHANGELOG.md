@@ -27,6 +27,11 @@ cut with.
   and 1000. No value changes its meaning; the server either reads it as before or doesn't start. A blank setting still
   counts as not set; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no longer hides a set `IMAP_AUTH_TIMEOUT`. See
   [Optional Environment Variables](README.md#optional-environment-variables).
+- **On Linux and macOS an `IMAP_STATE_DIR` that doesn't exist yet can stop the server at startup.** The nearest folder
+  above it that exists, and every folder above that, must be yours (or root's) and writable only by its owner, as was
+  already so for an `IMAP_STATE_DIR` that exists. Run `chmod go-w` on the folder at fault, or make the state folder
+  yourself in a place only you can write. A path through a symlink whose target is missing stops it too. See
+  [New mail since the last check](README.md#new-mail-since-the-last-check).
 
 ### Added
 
@@ -34,12 +39,28 @@ cut with.
   the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
   `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
   about twice the tokens on such a result.
+- **A log**, off by default. `IMAP_LOG_FILE` names a file that gets one line per tool call, send, delete, refused login and
+  connection error; `IMAP_LOG_LEVEL` (`error`, `warn`, `info`, `debug`) sets how much, and puts the same lines on stderr.
+  No password, no argument of a call and no email content is logged; `IMAP_LOG_CONTENT=true` lets the content in, for
+  debugging, with a warning at startup. The file is your user's only, and is renamed to `<name>.1` at 10 MiB. Without
+  these settings nothing changes on stderr. See [Logging](README.md#logging).
+- **Markdown bodies**: `body_format: "markdown"` on `create_draft`, `update_draft` and `send_email` makes a proper HTML part
+  from the body and keeps readable plain text beside it, each link as `text (url)`. Raw HTML is shown as text, links go only
+  to `http:`, `https:` and `mailto:`, and an image becomes a link. The default, `"text"`, sends what it always has. A new
+  dependency, `markdown-it`, does the rendering. See [Available Tools](README.md#available-tools), under Markdown.
 - **Releases that can be checked.** GitHub Actions builds, tests and publishes each release from its tag, and the GitHub
   Release holds the tarball and an SPDX list of its dependencies, both attested. See
   [Verify a release](README.md#verify-a-release).
 
 ### Changed
 
+- **With several accounts, mail from any of your accounts' addresses counts as yours**, in `unanswered: true` and in the
+  check that a reply goes to the newest message. A reply you sent from another of your accounts used to be listed as
+  unanswered, and used to block a reply to the message before it. Each account's mail server now gets your other accounts'
+  addresses in that search. Who a reply goes to is unchanged: `reply_all` still keeps your other address in To or Cc. With
+  one account nothing changes. See [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
+- **An `IMAP_STATE_DIR` that doesn't exist yet is checked at startup** on Linux and macOS, by the folders above it (see
+  Breaking). It used to be checked only once it existed.
 - **`get_email`'s `include_html` must be `true` or `false`**, as every other flag. The text `"true"` used to work, and so
   did `"false"`, which gave the HTML too; both are now an error.
 - **`since_date` and `before_date` take dates from 1900-01-01 on.** An earlier year is an error; `0050-01-01` used to be

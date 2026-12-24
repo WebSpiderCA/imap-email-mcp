@@ -75,7 +75,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **FIX-LOWS** | The low bugs recorded during the conversion (D37), one commit per module | M | PR #75 |
 | **B59** | Tool schemas defined once in zod (D35); the existing validators kept on top. `outputSchema` and `structuredContent` for the list and search tools (D46) | L | a: PR #76, b: PR #80 |
 | **B60** | A typed error hierarchy (D29): config, validation, IMAP, SMTP and "unknown whether sent" (D13) errors, with `cause` chains. Tool results unchanged | M | PR #81 |
-| **B61** | Logging (D29): structured stderr, never stdout. An optional owner-only log file. Passwords and email content redacted by one replacer; a debug setting, off by default, may log content, with a startup warning. `process.exit(0)` on pipe close kept as a recorded exception | M | To do |
+| **B61** | Logging (D29): structured stderr, never stdout. An optional owner-only log file. Passwords and email content redacted by one replacer; a debug setting, off by default, may log content, with a startup warning. `process.exit(0)` on pipe close kept as a recorded exception | M | PR #83 |
 | **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | To do |
 
 ### D. Quality gates
@@ -91,13 +91,13 @@ Order: dependency order, leaves first, so each module's imports are already type
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B66** | A cross-process lock for `IMAP_STATE_DIR` (ST3): two processes sharing one state folder no longer lose a first mark | M | PR #79 |
-| **B67** | Every configured account's addresses count as "own" for `unanswered` and the reply-to-latest check (RS6). A missing `IMAP_STATE_DIR`'s parents checked the way an existing folder is (review note 3) | S | To do |
+| **B67** | Every configured account's addresses count as "own" for `unanswered` and the reply-to-latest check (RS6). A missing `IMAP_STATE_DIR`'s parents checked the way an existing folder is (review note 3) | S | PR #82 |
 
 ### F. Features and the new name
 
 | Item | What | Size | Status |
 |---|---|---|---|
-| **B68** | Markdown bodies rendered to text and HTML (D33; a new dependency, chosen in its Step 0) | S–M | To do |
+| **B68** | Markdown bodies rendered to text and HTML (D33; a new dependency, chosen in its Step 0) | S–M | PR #84 |
 | **B69** | The rename (D44) in D28's places. The npm name `@webspiderca/imap-email-mcp` (D48); the `bin` stays `imap-email-mcp`. README install lines and client configs follow | S | To do |
 | **B70** | The Claude Code plugin (D33, D47): `.claude-plugin/plugin.json` with `userConfig` for credential *names* and hosts, never passwords; `.mcp.json` pinning the npm version; a skill with the usage rules; a "Data and credentials" section | M | To do |
 
@@ -163,4 +163,5 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D51 | 2026-12-16 | Claude's default (the owner may change it): `tsc` rewrites `.ts` import paths in emitted `.js` but not in `.d.ts` (found in B32: a type-only import of `../types/index.ts`, and a declaration re-export copying an importer's path). The build runs `scripts/fix-dts-imports.js` after `tsc` to rewrite them to `.js`, so the published declarations don't rely on a consumer's TypeScript resolving `.ts`; CI's check for `.ts` paths in `dist/` keeps scanning `.d.ts`. |
 | D52 | 2026-12-23 | The owner: two items may be built at a time ("if you can built 2 tasks at a time lets push finishing 3.0 as fast as possible"), replacing D35's one at a time. Each is built in its own worktree and its own PR, stacked so the stack still merges in order, and each PR still gets its own omp review and fix checks. (B55 was built, and B56 begun, by pi, a local model, as a trial on 2026-12-22; Claude reviewed both in full.) |
 | D53 | 2026-12-23 | The owner ("Stop the server"): a setting whose value isn't one it takes stops the server at startup, naming the setting and the values it takes, as FIX-LOWS (PR #75) built it; not a warning. It is a breaking change of 3.0 and in the CHANGELOG under Breaking. |
+| D54 | 2026-12-23 | The owner ("On for everyone"): the structured results of `list_emails`, `search_emails`, `list_drafts` and `get_thread` (B59b, PR #80) are on for everyone, with no setting. The measured cost: a client that passes both copies to the model spends about 1.8 times the tokens on a 20-message listing (2 times for compact), one that passes only the structured copy about 18 % fewer, and the tool list grows by about 1,140 tokens. |
 | D56 | 2026-12-23 | The owner: three items may be built at a time ("Add a third builder"), replacing D52's two. The rest of D52 is unchanged: each item in its own worktree and its own PR, stacked so the stack still merges in order, each PR with its own omp review and fix checks. |

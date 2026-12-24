@@ -26,6 +26,7 @@ import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from "./constants.ts"
 import { EncodingMismatch, InputError } from "./errors.ts";
 import { codePointCut, dateValue, formatAddresses } from "./format.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
+import { renderMarkdown } from "./markdown.ts";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.ts";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.ts";
 import { readSignature } from "./signatureFile.ts";
@@ -51,6 +52,9 @@ type OwnConfig = Pick<AccountConfig, "from"> & {
 	smtp: Pick<AccountConfig["smtp"], "user">;
 	imap: Pick<AccountConfig["imap"], "user">;
 };
+
+/** The config every address of the owner is read from: the account's own, and the other accounts' addresses. */
+type OwnerConfig = OwnConfig & Pick<AccountConfig, "otherOwnAddresses">;
 
 /** The config composeSignature reads: what readSignature takes (SIGNATURE_FILE and the attachment folders). */
 type SignatureConfig = Parameters<typeof readSignature>[0];
@@ -653,8 +657,9 @@ export async function forwardContext(
 }
 
 /**
- * The owner's own addresses, lower-case: the address in EMAIL_FROM, SMTP_USER and IMAP_USER. A computed reply never
- * goes to them. The logins are compared whole: one that isn't an address matches no recipient.
+ * The account's own addresses, lower-case: the address in EMAIL_FROM, SMTP_USER and IMAP_USER. A computed reply never
+ * goes to them. The owner's other accounts' addresses are not among them (ownerAddresses): one in a message's To or Cc
+ * may be there on purpose, so a reply_all keeps it. The logins are compared whole: one that isn't an address matches no recipient.
  *
  * @param config The account's config: EMAIL_FROM (`from`), SMTP_USER and IMAP_USER.
  * @return The addresses EMAIL_FROM holds (nodemailer's addressparser, groups flattened) and each login that isn't
@@ -672,21 +677,31 @@ export function ownAddresses(config: OwnConfig): Set<string> {
 }
 
 /**
- * The owner's own addresses that a SEARCH FROM may take (B25's unanswered): ownAddresses' entries with an @. A login
+ * Every address of the owner, lower-case (B67): the account's own (ownAddresses) and, with several accounts, the other
+ * accounts'. Only for telling the owner's mail from someone else's, never for choosing a reply's recipients.
+ *
+ * @param config The account's config, as ownAddresses reads it, and its `otherOwnAddresses` (none with one account).
+ * @return The account's own addresses first, then the others', each once.
+ */
+export const ownerAddresses = (config: OwnerConfig): Set<string> =>
+	new Set([...ownAddresses(config), ...(config.otherOwnAddresses ?? [])]);
+
+/**
+ * The owner's addresses that a SEARCH FROM may take (B25's unanswered): ownerAddresses' entries with an @. A login
  * that isn't an address ("jsmith") is left out: SEARCH FROM matches a substring, so it would hide every sender whose
  * From holds it.
  *
- * @param config The account's config, as ownAddresses reads it.
- * @return The entries with an @, in ownAddresses' order.
+ * @param config The account's config, as ownerAddresses reads it.
+ * @return The entries with an @, in ownerAddresses' order.
  */
-export const ownSearchAddresses = (config: OwnConfig): string[] =>
-	[...ownAddresses(config)].filter((a) => a.includes("@"));
+export const ownSearchAddresses = (config: OwnerConfig): string[] =>
+	[...ownerAddresses(config)].filter((a) => a.includes("@"));
 
 /**
- * Whether a fetched message is from one of the owner's addresses (ownAddresses), by its envelope's From.
+ * Whether a fetched message is from one of the owner's addresses (ownerAddresses), by its envelope's From.
  *
  * @param msg The fetched message (its envelope; untrusted).
- * @param own The owner's addresses, lower-case (ownAddresses).
+ * @param own The owner's addresses, lower-case (ownerAddresses).
  * @return true when an address of its From, trimmed and lower-case, is in `own`; false otherwise (no envelope or
  *   From too).
  */
@@ -695,11 +710,11 @@ export const fromOwner = (msg: Pick<FetchMessageObject, "envelope">, own: Readon
 
 /**
  * A reply's To and Cc. To: the original's Reply-To (or From), plus its To with replyAll; Cc: its Cc with replyAll.
- * The owner's addresses are dropped and an address appears once (To wins). An explicit to or cc replaces its computed
+ * The account's own addresses are dropped and an address appears once (To wins). An explicit to or cc replaces its computed
  * field; an explicit to's addresses are also left out of a computed Cc. When only Cc is left, its first address
  * moves to To. Computed recipients stay address objects.
  *
- * @param config The account's config, for the owner's addresses (ownAddresses).
+ * @param config The account's config, for its own addresses (ownAddresses).
  * @param reply The original's context (replyContext): its Reply-To (else From), To and Cc.
  * @param options `replyAll`, and the caller's `to` and `cc` (one line each; undefined when not given or blank).
  * @return To (the caller's text, or address objects) and Cc (the same; undefined when none). Throws InputError ("No
@@ -870,6 +885,55 @@ const lfText = (text: string | undefined): string =>
 
 /** The line a forwarded block starts with (B14). */
 const FORWARD_LINE = "---------- Forwarded message ----------";
+
+/**
+ * Where a Markdown body stops being the user's own (B68): a signature's "-- " line, a forwarded block, or a reply's quote
+ * at the end ("... wrote:" and lines that start with ">"). A body has them when it is a saved draft's, edited.
+ */
+const NOT_MARKDOWN = [
+	/^-- $/m,
+	new RegExp(`^${FORWARD_LINE}$`, "m"),
+	/^.* wrote:\r?\n(?:>.*(?:\r?\n|$))+\s*$(?![\s\S])/m,
+];
+
+/**
+ * Text as HTML, as this server writes a signature and a forwarded block: escaped, each line break as <br>, the block in a
+ * <div>.
+ *
+ * @param text The text.
+ * @return The HTML.
+ */
+function plainHtml(text: string): string {
+	const html = signatureHtml(lfText(text));
+	const block = html.search(new RegExp(`(?<=^|<br>)${FORWARD_LINE}(?=<br>|$)`));
+	return block === -1 ? html : `${html.slice(0, block)}<div>${html.slice(block)}</div>`;
+}
+
+/**
+ * The call's arguments with `body_format` applied (B68): a Markdown body becomes the text and the HTML, as if the caller had
+ * given both. What follows the user's own text in it (NOT_MARKDOWN) stays as typed, in both. The signature, a reply's quote
+ * and a forwarded block are added later, so they are never read as Markdown.
+ *
+ * @param args The call's arguments (untrusted): body_format, body and html are read.
+ * @return `args` itself unless body_format is "markdown"; then a copy with `body` and `html` set. Throws InputError when
+ *   body_format is neither "text" nor "markdown"; and with "markdown" when html is given, when body is missing or isn't
+ *   text, and as renderMarkdown throws. Reads nothing else, so it can come before any connection.
+ */
+export function bodyArgs<Args extends ToolArgs>(args: Args): Args {
+	const format = optionalString(args, "body_format");
+	if (format === undefined || format === "text") return args;
+	if (format !== "markdown") throw new InputError('body_format must be "text" or "markdown"');
+	if (optionalString(args, "html") !== undefined) {
+		throw new InputError('html can\'t be given with body_format "markdown": the HTML is made from body');
+	}
+	const body = textArg(args, "body");
+	if (body === undefined) throw new InputError('body is required with body_format "markdown"');
+	const starts = NOT_MARKDOWN.map((pattern) => body.search(pattern)).filter((start) => start !== -1);
+	const end = Math.min(body.length, ...starts);
+	const { text, html } = renderMarkdown(body.slice(0, end));
+	const rest = body.slice(end);
+	return { ...args, body: text + rest, html: [html, plainHtml(rest)].filter(Boolean).join("<br><br>") };
+}
 
 /**
  * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
