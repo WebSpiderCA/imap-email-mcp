@@ -9,7 +9,7 @@ import type { ImapFlow } from "imapflow";
 import { z } from "zod";
 
 import type { ToolArgs, ToolConfig, ToolDefinition } from "../../types/index.ts";
-import { MAX_ATTACHMENTS, MAX_OUTBOX_NAME } from "../attachments.ts";
+import { MAX_ATTACHMENTS } from "../attachments.ts";
 import type { outboxAttachments } from "../attachments.ts";
 import {
 	blockLine,
@@ -24,6 +24,7 @@ import {
 import type { forwardOptions } from "../compose.ts";
 import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB, MAX_UID } from "../constants.ts";
 import { InputError } from "../errors.ts";
+import { MAX_OUTBOX_NAME } from "../fileNames.ts";
 import { codePointCut, hasFlag } from "../format.ts";
 import { MAX_READ_MIB } from "../message.ts";
 import { PREVIEW_CHARS } from "../messageParts.ts";

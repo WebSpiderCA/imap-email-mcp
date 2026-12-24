@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import {
 	appendFileSync,
 	type BigIntStats,
+	cpSync,
 	existsSync,
 	linkSync,
 	mkdirSync,
@@ -211,7 +212,7 @@ const B9_STORAGE: Record<LayoutName, () => MockStorage> = {
 
 describe("safeFileName: an attachment filename becomes one safe name", () => {
 	it("makes every hostile name a plain file name", async () => {
-		const { safeFileName } = await import("../src/lib/attachments.ts");
+		const { safeFileName } = await import("../src/lib/fileNames.ts");
 		const once = HOSTILE.map(([name, expected, type], i) => ({
 			name,
 			i,
@@ -805,7 +806,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 		await withAttachments(b9Inbox(), [], async (mcp, r) => {
 			await call(mcp, "list_attachments"); // makes outbox/ and received/
 			const received = join(r.dir, "received");
-			// src/lib/attachments.ts imports these from node:fs; syncBuiltinESMExports carries the stand-ins over to its bindings.
+			// src/lib/attachmentFolder.ts imports these from node:fs; syncBuiltinESMExports carries the stand-ins over to its bindings.
 			const original = { writeSync: fs.writeSync, fstatSync: fs.fstatSync, realpath: fs.realpathSync.native };
 			let mode: "plain" | "foreign" | undefined;
 			let noIds = false;
@@ -2127,7 +2128,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 				],
 			);
 			assert.equal(readFileSync(received("attachment-0"), "utf8"), "MZ-EXE");
-			const { safeFileName, riskyName } = await import("../src/lib/attachments.ts");
+			const { safeFileName, riskyName } = await import("../src/lib/fileNames.ts");
 			assert.equal(safeFileName(undefined, 2, "application/x-msdownload"), "attachment-2");
 			assert.equal(safeFileName(undefined, 2, "application/x-sh"), "attachment-2");
 			assert.equal(
@@ -2165,7 +2166,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 	});
 
 	it("macOS: the quarantine attribute through /usr/bin/xattr; a failure is reported, the file still saved", async () => {
-		const { markFromInternet } = await import("../src/lib/attachments.ts");
+		const { markFromInternet } = await import("../src/lib/attachmentFolder.ts");
 		type ExecFile = NonNullable<NonNullable<AccountConfig["markOptions"]>["execFile"]>;
 		const calls: { file: string; args: readonly string[]; options: { shell?: unknown } }[] = [];
 		const exec = (fail: boolean): ExecFile =>
@@ -2204,7 +2205,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 
 	it("Windows: a mark that can't be written leaves no empty stream, and the file as it was", async () => {
 		// With platform win32 given, other systems write the same name as an ordinary file beside it.
-		const { markFromInternet } = await import("../src/lib/attachments.ts");
+		const { markFromInternet } = await import("../src/lib/attachmentFolder.ts");
 		const r = attachmentRoot();
 		roots.push(r);
 		const file = join(r.dir, "x.pdf");
@@ -2275,17 +2276,53 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		}
 	});
 
-	it("checkFolder refuses when its check fails in a way it can't name", async () => {
-		const { checkFolder } = await import("../src/lib/attachments.ts");
+	it("a folder found changed part-way stops the call: the rest isn't tried, and what was saved is listed (B95)", async () => {
+		let isNextRefused = false;
+		const { mcp, r } = await client({}, (config) =>
+			Object.defineProperty(config, "markOptions", {
+				// Read once a file is written: the next look at received/ fails, and only that one.
+				get: () => {
+					isNextRefused = true;
+					return { platform: "linux" };
+				},
+			}),
+		);
+		const original = fs.lstatSync;
+		const lstatSync = (path: string, ...rest: []): unknown => {
+			if (isNextRefused && basename(path) === "received") {
+				isNextRefused = false;
+				throw Object.assign(new Error("EIO: simulated"), { code: "EIO" });
+			}
+			return original(path, ...rest);
+		};
+		Object.assign(fs, { lstatSync });
+		syncBuiltinESMExports();
+		let res: Reply<"download_attachment">;
+		try {
+			res = await call(mcp, "download_attachment", { uid: 2 });
+		} finally {
+			Object.assign(fs, { lstatSync: original });
+			syncBuiltinESMExports();
+			await mcp.close();
+		}
+		assert.equal(at(res, 0).saved_as, "received/q1.bin");
+		const why = /^The attachment folder's received\/ is no longer the folder .* \(received can't be read \(EIO\)\)/;
+		assert.match(at(res, 1).failed, why);
+		assert.equal(at(res, 2).failed, at(res, 1).failed);
+		assert.deepEqual(readdirSync(join(r.dir, "received")), ["q1.bin"]);
+	});
+
+	it("AttachmentFolder's check refuses when it fails in a way it can't name", async () => {
+		const { AttachmentFolder } = await import("../src/lib/attachmentFolder.ts");
 		for (const thrown of [undefined, null, {}, new Error("")]) {
 			// Its other paths are never read: the first read throws.
-			const folders = {
+			const paths = {
 				get rootPath(): string {
 					throw thrown;
 				},
-			} as Parameters<typeof checkFolder>[0];
+			} as ConstructorParameters<typeof AttachmentFolder>[0];
 			assert.throws(
-				() => checkFolder(folders, "received"),
+				() => new AttachmentFolder(paths).check("received"),
 				(err) => err instanceof FolderChanged && /started with \(it could not be checked\)/.test(err.message),
 			);
 		}
@@ -2478,6 +2515,54 @@ describe("2.1.1: the attachment folder: outbox swaps, listing and paths (FS4, FS
 			});
 			assert.equal(res.error, "Error: outbox/doc.txt changed while it was being checked; nothing was saved or sent");
 			assert.equal(smtp.received.length, sent, "nothing sent");
+		} finally {
+			await mcp.close();
+		}
+	});
+
+	it("a folder above ATTACHMENT_DIR replaced by a link to a copy of it: nothing is listed, saved or attached (B95)", async () => {
+		const s = setup({ "doc.txt": "MINE" });
+		const above = join(s.r.base, "a");
+		const parked = join(s.r.base, "real");
+		const copy = join(s.r.base, "copy");
+		const mcp = await connectConfig(s.config);
+		try {
+			await call(mcp, "list_attachments"); // the folders are found first, as at startup
+			cpSync(above, copy, { recursive: true });
+			writeFileSync(join(copy, "b", "att", "outbox", "doc.txt"), "THE COPY'S");
+			renameSync(above, parked);
+			symlinkSync(copy, above, "junction");
+			const [sent, drafts, files] = [
+				smtp.received.length,
+				(await inspect(port, LAYOUTS.gmail.drafts)).length,
+				tree(s.r.base),
+			];
+			const mail = { to: "r@example.com", subject: "b95", body: "x", attachments: ["doc.txt"] };
+			for (const [tool, args, sub] of [
+				["list_attachments", {}, "outbox"],
+				["download_attachment", { uid: 1 }, "received"],
+				["create_draft", mail, "outbox"],
+				["update_draft", { uid: 1, attachments: ["doc.txt"] }, "outbox"],
+				["send_email", mail, "outbox"],
+			] as const) {
+				assert.equal(
+					(await call(mcp, tool, args)).error,
+					"Error: ATTACHMENT_DIR is no longer the folder the server started with (ATTACHMENT_DIR's real path is not the one " +
+						`found at startup), so nothing more was done with its ${sub}/. Put the real folder back at ATTACHMENT_DIR's path ` +
+						"(the server takes it again there), or fix ATTACHMENT_DIR and restart the server.",
+					tool,
+				);
+			}
+			assert.equal(smtp.received.length, sent, "nothing sent");
+			assert.equal((await inspect(port, LAYOUTS.gmail.drafts)).length, drafts, "nothing saved in the mailbox");
+			assert.deepEqual(tree(s.r.base), files, "no file made or removed");
+			rmSync(above);
+			renameSync(parked, above);
+			assert.deepEqual(
+				(await call(mcp, "list_attachments")).outbox.map((f) => f.size),
+				[4],
+				"the real folder is taken again",
+			);
 		} finally {
 			await mcp.close();
 		}

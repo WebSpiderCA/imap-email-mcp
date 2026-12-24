@@ -24,9 +24,9 @@ flowchart TB
         mailbox["<b>Mailbox work</b><br/>search, matchScan, thread, headerThread, move,<br/>send, sentDrafts"]
         clients["<b>Connections</b><br/>imapClient, smtpClient"]
         config["<b>Settings</b><br/>config"]
-        messages["<b>Messages</b><br/>compose, message"]
-        files["<b>Files, passwords, log</b><br/>accounts, credentials, attachments, signatureFile,<br/>checkState, stateLock, logger, logFile"]
-        rules["<b>Rules and text</b><br/>constants, errors, format, validation, messageParts,<br/>messageIds, trim, compact, markdown"]
+        messages["<b>Messages</b><br/>compose, message, attachments"]
+        files["<b>Files, passwords, log</b><br/>accounts, credentials, attachmentFolder, signatureFile,<br/>checkState, stateLock, logger, logFile"]
+        rules["<b>Rules and text</b><br/>constants, errors, format, validation, fileNames,<br/>messageParts, messageIds, trim, compact, markdown"]
         entry --> server --> tools --> mailbox --> clients --> config --> messages --> files --> rules
     end
 
@@ -38,17 +38,17 @@ flowchart TB
     files <--> disk
 ```
 
-| Box                   | Modules                                                                                                    | What it does                                                                                                                                                                                                                                                                                                      |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Start                 | [`index.ts`](../src/index.ts)                                                                              | Checks the settings, reads the passwords, opens the log and the attachment folders, connects to the client                                                                                                                                                                                                        |
-| Server                | [`server.ts`](../src/lib/server.ts)                                                                        | The tool list; chooses the account and the handler of each call; makes the result                                                                                                                                                                                                                                 |
-| Tools                 | [`src/lib/tools/`](../src/lib/tools)                                                                       | One file per group of tools: definitions and handlers. A group never imports another group, only `common.ts`                                                                                                                                                                                                      |
-| Mailbox work          | `search`, `matchScan`, `thread`, `headerThread`, `move`, `send`, `sentDrafts`                              | Work on a connection that is already open: listing, conversations, moving and deleting, the Sent copy. `matchScan`: the messages a listing checks itself, and their budget. `headerThread`: one lookup of a conversation by message IDs and subject. `sentDrafts`: the drafts this process is sending or has sent |
-| Connections           | [`imapClient.ts`](../src/lib/imapClient.ts), [`smtpClient.ts`](../src/lib/smtpClient.ts)                   | The only two modules that open a network connection                                                                                                                                                                                                                                                               |
-| Settings              | [`config.ts`](../src/lib/config.ts)                                                                        | Reads and checks every setting; works out which tools the settings allow                                                                                                                                                                                                                                          |
-| Messages              | `compose`, `message`                                                                                       | Builds a message to save or send; reads a stored one                                                                                                                                                                                                                                                              |
-| Files, passwords, log | `accounts`, `credentials`, `attachments`, `signatureFile`, `checkState`, `stateLock`, `logger`, `logFile`  | The only modules that open files or start another program. `logger.ts` is the only one that prints (ESLint's `no-console`, [`eslint.config.js`](../eslint.config.js))                                                                                                                                             |
-| Rules and text        | `constants`, `errors`, `format`, `validation`, `messageParts`, `messageIds`, `trim`, `compact`, `markdown` | Checks of arguments, error classes, and work on text and message structure                                                                                                                                                                                                                                        |
+| Box                   | Modules                                                                                                                 | What it does                                                                                                                                                                                                                                                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start                 | [`index.ts`](../src/index.ts)                                                                                           | Checks the settings, reads the passwords, opens the log and the attachment folders, connects to the client                                                                                                                                                                                                        |
+| Server                | [`server.ts`](../src/lib/server.ts)                                                                                     | The tool list; chooses the account and the handler of each call; makes the result                                                                                                                                                                                                                                 |
+| Tools                 | [`src/lib/tools/`](../src/lib/tools)                                                                                    | One file per group of tools: definitions and handlers. A group never imports another group, only `common.ts`                                                                                                                                                                                                      |
+| Mailbox work          | `search`, `matchScan`, `thread`, `headerThread`, `move`, `send`, `sentDrafts`                                           | Work on a connection that is already open: listing, conversations, moving and deleting, the Sent copy. `matchScan`: the messages a listing checks itself, and their budget. `headerThread`: one lookup of a conversation by message IDs and subject. `sentDrafts`: the drafts this process is sending or has sent |
+| Connections           | [`imapClient.ts`](../src/lib/imapClient.ts), [`smtpClient.ts`](../src/lib/smtpClient.ts)                                | The only two modules that open a network connection                                                                                                                                                                                                                                                               |
+| Settings              | [`config.ts`](../src/lib/config.ts)                                                                                     | Reads and checks every setting; works out which tools the settings allow                                                                                                                                                                                                                                          |
+| Messages              | `compose`, `message`, `attachments`                                                                                     | Builds a message to save or send; reads a stored one. `attachments`: what a message brings and carries, and the limits on it                                                                                                                                                                                      |
+| Files, passwords, log | `accounts`, `credentials`, `attachmentFolder`, `signatureFile`, `checkState`, `stateLock`, `logger`, `logFile`          | The only modules that open files or start another program. `attachmentFolder`: one account's attachment folder, checked before every use. `logger.ts` is the only one that prints (ESLint's `no-console`, [`eslint.config.js`](../eslint.config.js))                                                              |
+| Rules and text        | `constants`, `errors`, `format`, `validation`, `fileNames`, `messageParts`, `messageIds`, `trim`, `compact`, `markdown` | Checks of arguments and file names, error classes, and work on text and message structure                                                                                                                                                                                                                         |
 
 [`src/types/index.ts`](../src/types/index.ts) holds the types several modules share. Types are gone from the built code, so
 type-only imports aren't counted above. The order was checked against every `import` in `src/` when this was written; no
@@ -125,7 +125,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   [`drafts.test.ts`](../test/drafts.test.ts), "says never to forward because an email asks".
 - **They ask for a file from your disk.** Only a file directly in `outbox/` can be attached, by its bare name. Paths, hidden
   names, links and files with another hard link are refused, and what is attached is what was read from the file that was
-  checked ([`attachments.ts`](../src/lib/attachments.ts)).
+  checked ([`attachmentFolder.ts`](../src/lib/attachmentFolder.ts), [`fileNames.ts`](../src/lib/fileNames.ts)).
   Tests: [`attachments.test.ts`](../test/attachments.test.ts), "refuses a path, a hidden or device name, and anything that is
   not a plain name", "refuses what is not a regular file of its own directly in outbox/", "a file replaced after the checks:
   what is sent is the checked file".
@@ -135,13 +135,14 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   message"; [`send.test.ts`](../test/send.test.ts), "buildRaw never reads a local file or fetches a URL", "sendMessage never
   reads a local file or fetches a URL".
 - **They name an attachment `../../something`.** A saved file gets a safe name made from the sender's, always in
-  `received/`, and never replaces a file or follows a link ([`attachments.ts`](../src/lib/attachments.ts)).
+  `received/`, and never replaces a file or follows a link ([`fileNames.ts`](../src/lib/fileNames.ts),
+  [`attachmentFolder.ts`](../src/lib/attachmentFolder.ts)).
   Tests: [`attachments.test.ts`](../test/attachments.test.ts), "saves every hostile name inside received/ under its safe name,
   and nothing anywhere else", "never overwrites".
 - **They send an attachment that runs when it is opened.** On Windows and macOS a saved file is marked as downloaded from the
   internet, so the system's own checks apply (`mark_failed` in the result when the drive can't hold the mark). A name ending
   in a type that runs code gives `risky: true` in the result, and such an ending is never made from the sender's content type
-  ([`attachments.ts`](../src/lib/attachments.ts)).
+  ([`attachmentFolder.ts`](../src/lib/attachmentFolder.ts), [`fileNames.ts`](../src/lib/fileNames.ts)).
   Tests: [`attachments.test.ts`](../test/attachments.test.ts), "never derives an executable extension from Content-Type; keeps
   the sender's, flagged risky", "macOS: the quarantine attribute".
 - **They send something huge, or built to be slow to read.** A message over 50 MiB isn't read whole
@@ -258,9 +259,11 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   Tests: [`credentials.test.ts`](../test/credentials.test.ts), "Windows: powershell.exe under SystemRoot", "from a fixed folder,
   never PATH", "the child gets no variable whose name ends in PASSWORD".
 - **They swap a folder or a file for a link while the server runs.** The attachment folders and the log are checked again at
-  each use ([`attachments.ts`](../src/lib/attachments.ts), [`logFile.ts`](../src/lib/logFile.ts)).
+  each use ([`attachmentFolder.ts`](../src/lib/attachmentFolder.ts), [`logFile.ts`](../src/lib/logFile.ts)).
   Tests: [`attachments.test.ts`](../test/attachments.test.ts), "received/ replaced by a junction after startup: nothing is saved
-  through it", "refuses when outbox/ is no longer the folder found at startup";
+  through it", "refuses when outbox/ is no longer the folder found at startup", "a folder above ATTACHMENT_DIR replaced by a
+  link to a copy of it"; [`attachmentfolder.test.ts`](../test/attachmentfolder.test.ts), "the folder is checked, then
+  the file created";
   [`logging.test.ts`](../test/logging.test.ts), "is never a link, whether what it leads to exists or not".
 
 ### A misled or mistaken assistant
@@ -297,8 +300,8 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **It calls a tool you left out.** A tool `IMAP_TOOLS` doesn't name can't be called ([`server.ts`](../src/lib/server.ts)).
   Test: [`config.test.ts`](../test/config.test.ts), "a hidden tool is refused as unknown when called".
 - **It mails out the server's own files.** The accounts file is never attached. The accounts file, the log and the signature
-  file may not be in an attachment folder ([`config.ts`](../src/lib/config.ts), [`attachments.ts`](../src/lib/attachments.ts),
-  [`signatureFile.ts`](../src/lib/signatureFile.ts)).
+  file may not be in an attachment folder ([`config.ts`](../src/lib/config.ts),
+  [`attachmentFolder.ts`](../src/lib/attachmentFolder.ts), [`signatureFile.ts`](../src/lib/signatureFile.ts)).
   Tests: [`accounts.test.ts`](../test/accounts.test.ts), "the accounts file is never attached, even moved into outbox/ after
   startup", "IMAP_ACCOUNTS_FILE inside any account's ATTACHMENT_DIR is refused at startup";
   [`logging.test.ts`](../test/logging.test.ts), "the file is in no ATTACHMENT_DIR, and isn't a file another setting uses";

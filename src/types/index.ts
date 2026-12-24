@@ -88,7 +88,7 @@ export type FoundAccount = {
 
 /**
  * The accounts file's device and file id as it was read (fstat with bigint), so the file is never attached, even
- * moved into an outbox/ later (attachments.ts). Empty when the file was refused before it was opened.
+ * moved into an outbox/ later (attachmentFolder.ts). Empty when the file was refused before it was opened.
  */
 export type FileId = {
 	dev?: bigint;
@@ -162,8 +162,8 @@ type SmtpSettings = {
 
 /**
  * Settings only the tests set on a config, to lower a limit or watch a step; never read from the environment, so the
- * server never has them. Each is read where it applies: attachments.ts and tools/attachments.ts, matchScan.ts, search.ts,
- * server.ts.
+ * server never has them. Each is read where it applies: attachmentFolder.ts, attachments.ts and tools/attachments.ts,
+ * matchScan.ts, search.ts, server.ts.
  */
 type TestSettings = {
 	/** Lowers server.ts's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
@@ -178,11 +178,11 @@ type TestSettings = {
 	maxReceivedFiles?: number;
 	/** Lowers tools/attachments.ts's MAX_DOWNLOAD_CALL_BYTES, the most bytes one download_attachment call saves. */
 	downloadCallBytes?: number;
-	/** Runs at each step of reading a file from outbox/ (attachments.ts's readOutboxFile), with the file's name. */
+	/** Runs at each step of reading a file from outbox/ (attachmentFolder.ts's readOutboxFile), with the file's name. */
 	outboxHook?: (stage: "start" | "checked" | "resolving" | "opened", name: string) => void;
-	/** Runs once a file in received/ is created (attachments.ts's writeReceived), with the name created. */
+	/** Runs once a file in received/ is created (attachmentFolder.ts's writeReceived), with the name created. */
 	receivedHook?: (stage: "created", name: string) => void;
-	/** markFromInternet's platform and execFile (attachments.ts), to test another platform's mark. */
+	/** markFromInternet's platform and execFile (attachmentFolder.ts), to test another platform's mark. */
 	markOptions?: { platform?: NodeJS.Platform; execFile?: MarkExecFile };
 };
 
@@ -197,7 +197,7 @@ export type LogSettings = {
 };
 
 /**
- * The execFile markFromInternet (attachments.ts) calls to set macOS's quarantine attribute, as it calls it: Node's
+ * The execFile markFromInternet (attachmentFolder.ts) calls to set macOS's quarantine attribute, as it calls it: Node's
  * child_process.execFile, or a test's stand-in that takes the same call. Its result is not read.
  */
 type MarkExecFile = (

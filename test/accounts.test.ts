@@ -625,6 +625,39 @@ describe("several accounts: attachment folders and signatures (B21)", () => {
 			t.done();
 		}
 	});
+
+	it("each account has its own folder: one changed after startup is refused, also when it leads to the other's (B95)", async () => {
+		const t = tempDir();
+		const dirs = { work: join(t.dir, "work"), home: join(t.dir, "home") };
+		for (const dir of Object.values(dirs)) mkdirSync(dir);
+		const config = loadConfig({ ...numbered, IMAP_1_ATTACHMENT_DIR: dirs.work, IMAP_2_ATTACHMENT_DIR: dirs.home });
+		const [work, home] = (config as ServerConfig).accounts as [AccountConfig, AccountConfig];
+		const mcp = await connectConfig(config);
+		try {
+			assert.deepEqual([...validateConfig(config), ...prepareAttachments(config)], []);
+			for (const [name, dir] of Object.entries(dirs)) writeFileSync(join(dir, "outbox", `${name}.txt`), name);
+			const attach = (account: AccountConfig, name: string): string | undefined =>
+				outboxAttachments(account, { attachments: [name] })?.[0]?.attachment.content.toString();
+			assert.deepEqual([attach(work, "work.txt"), attach(home, "home.txt")], ["work", "home"]);
+
+			renameSync(join(dirs.work, "outbox"), join(t.dir, "parked"));
+			symlinkSync(join(dirs.home, "outbox"), join(dirs.work, "outbox"), "junction");
+			const changed =
+				/outbox\/ is no longer the folder the server started with \(outbox is a symbolic link or junction;/;
+			assert.match((await call(mcp, "list_attachments", { account: "work" })).error, changed);
+			assert.throws(() => attach(work, "home.txt"), changed);
+			const listed = await call(mcp, "list_attachments", { account: "home" });
+			assert.deepEqual(
+				listed.outbox.map((f) => f.name),
+				["home.txt"],
+				JSON.stringify(listed),
+			);
+			assert.equal(attach(home, "home.txt"), "home");
+		} finally {
+			await mcp.close();
+			t.done();
+		}
+	});
 });
 
 describe("several accounts: the accounts file's own safety (2.3 audit)", () => {

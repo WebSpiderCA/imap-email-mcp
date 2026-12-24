@@ -73,7 +73,7 @@ export class SendOutcomeUnknownError extends EmailMcpError {}
 
 /**
  * FolderChanged: a folder that is no longer the one found at startup (moved, removed, unreadable, or replaced by a
- * link or junction). attachments.ts throws it; attachments.ts and tools/attachments.ts stop the call on it.
+ * link or junction). attachmentFolder.ts throws it; attachments.ts and tools/attachments.ts stop the call on it.
  */
 export class FolderChanged extends EmailMcpError {}
 

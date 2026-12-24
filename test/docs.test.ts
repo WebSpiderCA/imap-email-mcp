@@ -21,7 +21,7 @@ import {
 	toolsFor,
 } from "../scripts/gen-tool-reference.js";
 import { ACCOUNT_SETTINGS, othersMayWrite, OWNER_ONLY_ADVICE, SERVER_WIDE_SETTINGS } from "../src/lib/accounts.ts";
-import { checkAttachmentDir } from "../src/lib/attachments.ts";
+import { checkAttachmentDir } from "../src/lib/attachmentFolder.ts";
 import { stateDirProblem } from "../src/lib/checkState.ts";
 import type { ToolDefinition } from "../src/types/index.ts";
 import { readMessages, type SourceFile } from "./support/messages.ts";
@@ -404,7 +404,7 @@ describe("the messages troubleshooting quotes (B74)", () => {
 	it("include every problem that stops the server at startup", () => {
 		// The files that check the settings, and in each how a problem is reported: thrown, added to a list, or returned by
 		// a function that gives it (or kept as `problem` first).
-		const checks = ["accounts", "attachments", "checkState", "config", "credentials", "logFile", "signatureFile"];
+		const checks = ["accounts", "attachmentFolder", "checkState", "config", "credentials", "logFile", "signatureFile"];
 		const reports = /^(?:ConfigError|fail|(?:problems|invalid)\.(?:push|unshift))$/;
 		const givers = /^(?:failureReason|(?!outbox)\w*Problems?)$/;
 		const isReported = (node: ts.Node): boolean => {
