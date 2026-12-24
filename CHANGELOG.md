@@ -44,6 +44,8 @@ cut with.
 - Development only: CodeQL scans the code on every pull request, on `main` and weekly, and a test fails if any IMAP or
   SMTP connection could skip the certificate check without `IMAP_TLS_REJECT_UNAUTHORIZED=false` or
   `SMTP_TLS_REJECT_UNAUTHORIZED=false`; no change to the server's behaviour.
+- Development only: CI also tests the server against real mail servers, two Dovecots and Mailpit in containers
+  (`npm run test:integration`), beside the mock ones; no change to the server's behaviour.
 
 ### Fixed
 
