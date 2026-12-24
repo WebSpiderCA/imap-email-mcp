@@ -26,10 +26,10 @@ import { withImap } from "../imapClient.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import {
 	ATTACHMENT_SCAN_LIMIT,
-	attachmentScanBudget,
 	hidingRules,
 	listMessages,
 	listMessagesAfter,
+	matchScan,
 	MAX_SEARCH_FOLDERS,
 	SCAN_BATCH,
 	searchAllFolders,
@@ -76,14 +76,17 @@ import {
 /** What hidingHint reads of the config: an account's own IGNORE_SENDERS, or several accounts' anyIgnoreSenders. */
 type HidingHintConfig = Pick<ToolConfig, "ignoreSenders" | "anyIgnoreSenders">;
 
+/** What unansweredHint reads of the config: whether there is more than one account. */
+type UnansweredHintConfig = Pick<ToolConfig, "severalAccounts">;
+
 /** What the tool descriptions and schemas read of MAX_BODY_CHARS. */
 type BodyCharsConfig = Pick<ToolConfig, "maxBodyChars">;
 
 /**
  * What readTools reads of the config: IMAP_STATE_DIR (a path, or whether it is set with several accounts), the ignore
- * list's two forms (hidingHint) and MAX_BODY_CHARS.
+ * list's two forms (hidingHint), whether there are several accounts and MAX_BODY_CHARS.
  */
-type ReadToolsConfig = Pick<ToolConfig, "stateDir"> & HidingHintConfig & BodyCharsConfig;
+type ReadToolsConfig = Pick<ToolConfig, "stateDir"> & HidingHintConfig & UnansweredHintConfig & BodyCharsConfig;
 
 /** What a listing hides for one call (hidingRules' options): include_ignored and hide_automated, both always given. */
 type HidingOptions = Required<NonNullable<Parameters<typeof hidingRules>[1]>>;
@@ -91,11 +94,8 @@ type HidingOptions = Required<NonNullable<Parameters<typeof hidingRules>[1]>>;
 /** The arguments list_emails and search_emails share (listingOptions): what is hidden, and the format. */
 type ListingOptions = HidingOptions & { format: ListingFormat };
 
-/** What unansweredQuery reads of an account's config: the owner's addresses. */
+/** What unansweredQuery reads of an account's config: its own addresses. */
 type OwnAddressConfig = Parameters<typeof unansweredQuery>[1];
-
-/** has_attachment's state for one account's search (search.ts's scan), shared by every folder it searches. */
-type AttachmentScan = NonNullable<NonNullable<Parameters<typeof listMessages>[4]>["scan"]>;
 
 /** include_text's options as readThread takes them: whether to trim and the characters all texts share, or undefined. */
 type ThreadText = Parameters<typeof readThread>[4]["text"];
@@ -106,8 +106,14 @@ type AfterListing = Awaited<ReturnType<typeof listMessagesAfter>>;
 /** Why no stored UID could be compared with: no entry for this folder on this server, or a changed UIDVALIDITY. */
 type NewestReason = "first_check" | "uidvalidity_changed";
 
-/** listNew's options: list_emails' previews, mark_checked, what is hidden, and the format. */
-type NewOptions = { previews: boolean; mark: boolean; hiding: HidingOptions; format: ListingFormat };
+/** listNew's options: list_emails' previews, mark_checked, unanswered, what is hidden, and the format. */
+type NewOptions = {
+	previews: boolean;
+	mark: boolean;
+	unanswered: boolean;
+	hiding: HidingOptions;
+	format: ListingFormat;
+};
 
 /**
  * The opened folder as listNew checks it: imapflow types both as always there, but a server may give no UIDVALIDITY
@@ -141,8 +147,8 @@ type NewMessages = {
 	more_new?: true;
 	marked_checked_uid?: number;
 	state_warning?: string;
-	total_matches: number;
-} & AfterListing["hidden"] &
+} & AfterListing["counts"] &
+	AfterListing["hidden"] &
 	AfterListing["shown"];
 
 /** list_emails' result: with new_only (`new_only: true`), or the folder's newest. */
@@ -227,11 +233,23 @@ const hidingHint = (config: HidingHintConfig): string =>
 	"lines, one tab-separated line per message (date in UTC; flags S seen, F flagged, A answered, D draft, @ " +
 	`attachments; preview cut at ${COMPACT_PREVIEW_CHARS} characters), each field made one line.`;
 
-/** list_emails' and search_emails' word on unanswered (B25, D33). */
-const UNANSWERED_HINT =
+/**
+ * list_emails' and search_emails' word on unanswered (B25, D33), with several accounts also on the other accounts' mail
+ * (B67), which is checked here.
+ *
+ * @param config The tool list's config.
+ * @return The sentences, with a leading space.
+ */
+const unansweredHint = (config: UnansweredHintConfig): string =>
 	" unanswered: true lists only mail without \\Answered, not a draft and not from your own addresses (matched as " +
 	"SEARCH FROM matches, a substring), in the server's search before limit. A reply sent from a client that doesn't set " +
-	"\\Answered still shows as unanswered.";
+	"\\Answered still shows as unanswered." +
+	(config.severalAccounts
+		? " Mail from your other accounts' addresses is left out too, checked here by From: when more than " +
+			`${ATTACHMENT_SCAN_LIMIT.toLocaleString("en-US")} messages would need checking, only the newest are, until limit ` +
+			"are found, and the result gives scanned instead of total_matches (scan_limit_reached: true when the check " +
+			"stopped before limit were found)."
+		: "");
 
 /** What trim cuts and never cuts (B26, D33), for get_email's description; get_thread's refers to it. */
 const TRIM_RULES =
@@ -368,6 +386,9 @@ const LISTING_OUTPUT = {
 	lines: z.array(z.string()).optional(),
 };
 
+/** What a scan that didn't check every match gives instead of total_matches. */
+const SCAN_OUTPUT = { scanned: z.int().optional(), scan_limit_reached: onlyTrue };
+
 /** list_emails' result for one account without new_only: all of it without IMAP_STATE_DIR. */
 const FOLDER_OUTPUT = z.object({
 	folder: z.string(),
@@ -396,8 +417,7 @@ const SEARCH_EMAILS_OUTPUT = z.object({
 	folders_not_scanned: z.array(z.string()).optional(),
 	folders_by_uid: z.array(z.string()).optional(),
 	total_matches: z.int().optional(),
-	scanned: z.int().optional(),
-	scan_limit_reached: onlyTrue,
+	...SCAN_OUTPUT,
 	structure_unavailable: z.int().optional(),
 	duplicates_skipped: z.int().optional(),
 	messages: z.array(FOUND_MESSAGE).optional(),
@@ -467,8 +487,8 @@ function listingOptions(args: ListingArgs): ListingOptions {
 }
 
 /**
- * The query one account searches (B25): with unanswered, the owner's addresses, every account's, are left out
- * (unansweredQuery).
+ * The query one account searches (B25): with unanswered, its own addresses are that account's (unansweredQuery), so a
+ * call across accounts leaves out each account's own mail. The other accounts' is left out by matchScan.
  *
  * @param query The search the arguments ask for, the same for every account.
  * @param unanswered Whether unanswered: true was given.
@@ -490,6 +510,7 @@ const accountQuery =
  * @return A new list each call, of the five definitions. Throws TypeError when `config` is null or undefined.
  */
 export function readTools(config: ReadToolsConfig): ToolSpec[] {
+	const emailsOutput = config.stateDir ? LIST_EMAILS_OUTPUT : FOLDER_OUTPUT;
 	return [
 		{
 			name: "list_folders",
@@ -505,11 +526,12 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				" Newest first by arrival (server UID order), not by the Date header." +
 				LISTED +
 				(config.stateDir ? NEW_ONLY_HINT : "") +
-				UNANSWERED_HINT +
+				unansweredHint(config) +
 				hidingHint(config) +
 				UNTRUSTED,
 			input: config.stateDir ? LIST_EMAILS_INPUT : LIST_EMAILS_INPUT.omit({ new_only: true, mark_checked: true }),
-			output: config.stateDir ? LIST_EMAILS_OUTPUT : FOLDER_OUTPUT,
+			// list_emails scans only with several accounts (unanswered).
+			output: config.severalAccounts ? emailsOutput.extend(SCAN_OUTPUT) : emailsOutput,
 			annotations: { readOnlyHint: true },
 		},
 		{
@@ -560,7 +582,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"checked as far as the cap goes, and is listed in folders_by_uid: older mail in it may be missing, and older " +
 				"mail moved into it may stand in for newer. Without has_attachment, a folder whose dates are too many to fetch " +
 				"is listed there too." +
-				UNANSWERED_HINT +
+				unansweredHint(config) +
 				hidingHint(config) +
 				UNTRUSTED,
 			input: SEARCH_EMAILS_INPUT,
@@ -625,7 +647,7 @@ const newOnlyDisabled = (key: string): string =>
  * @param folder The folder to list (a parsed folder name).
  * @param query This account's search, before the hiding rules.
  * @param limit The most messages listed.
- * @param options `previews`, `mark` (mark_checked), `hiding` and `format`.
+ * @param options `previews`, `mark` (mark_checked), `unanswered` (for matchScan), `hiding` and `format`.
  * @return A promise of the listing, its keys in NewMessages' order. It rejects, before connecting, as readState throws
  *   (state.json can't be read; a corrupt one is not an error but `state_warning`); as withImap and listMessagesAfter
  *   reject; with Error when the server gives no UIDVALIDITY (undefined, null or false) for the folder; and, with
@@ -636,7 +658,7 @@ async function listNew(
 	folder: string,
 	query: SearchObject,
 	limit: number,
-	{ previews, mark, hiding, format }: NewOptions,
+	{ previews, mark, unanswered, hiding, format }: NewOptions,
 ): Promise<NewMessages> {
 	// Set: list_emails refuses new_only without IMAP_STATE_DIR, which is server-wide, so every account's config has it.
 	const dir = config.stateDir as string;
@@ -649,6 +671,7 @@ async function listNew(
 	const listing = await withImap(config, (client: ImapFlow): Promise<AfterListing> =>
 		listMessagesAfter(client, folder, query, limit, {
 			previews,
+			scan: matchScan(config, { unanswered }),
 			rules: hidingRules(config, hiding),
 			format,
 			baseline: mark,
@@ -687,7 +710,7 @@ async function listNew(
 		...(listing.moreNew ? { more_new: true } : {}),
 		...(marked !== undefined ? { marked_checked_uid: marked } : {}),
 		...(state.warning ? { state_warning: state.warning } : {}),
-		total_matches: listing.total,
+		...listing.counts,
 		...listing.hidden,
 		...listing.shown,
 	};
@@ -777,7 +800,7 @@ export const accountReads: AccountReads = {
 			return {
 				limit,
 				read: (config: AccountConfig): Promise<NewMessages> =>
-					listNew(config, folder, forAccount(config), limit, { previews, mark, hiding, format }),
+					listNew(config, folder, forAccount(config), limit, { previews, mark, unanswered, hiding, format }),
 			};
 		}
 		return {
@@ -787,6 +810,7 @@ export const accountReads: AccountReads = {
 					folder,
 					...(await listMessages(client, folder, forAccount(config), limit, {
 						previews,
+						scan: matchScan(config, { unanswered }),
 						rules: hidingRules(config, hiding),
 						format,
 					})),
@@ -828,16 +852,14 @@ export const accountReads: AccountReads = {
 		const hasAttachment = optionalBool(args, "has_attachment");
 		const previews = optionalBool(args, "previews") !== false;
 		const { format, ...hiding } = listingOptions(args);
-		const forAccount = accountQuery(query, optionalBool(args, "unanswered") === true);
+		const unanswered = optionalBool(args, "unanswered") === true;
+		const forAccount = accountQuery(query, unanswered);
 		return {
 			limit,
 			read: (config: AccountConfig): Promise<SearchResult> => {
 				const q = forAccount(config);
-				// Each account's own has_attachment budget, as a call for it alone would have.
-				const scan: AttachmentScan | undefined =
-					hasAttachment === undefined
-						? undefined
-						: { want: hasAttachment, remaining: attachmentScanBudget(config), scanned: 0, capped: false, unknown: 0 };
+				// Each account's own scan budget, as a call for it alone would have.
+				const scan = matchScan(config, { want: hasAttachment, unanswered });
 				// And its own ignore list and HIDE_AUTOMATED (B24).
 				const rules = hidingRules(config, hiding);
 				// folder is undefined exactly with all_folders.
