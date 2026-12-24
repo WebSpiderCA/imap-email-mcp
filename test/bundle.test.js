@@ -88,6 +88,8 @@ describe("the packed tarball (B91)", () => {
 
 	it("holds mailparser and what it needs, and no other package", () => {
 		assert.deepEqual(bundled, mailparserTree(readJson(ROOT, "package-lock.json").packages));
+		// npm leaves a package that is only in devDependencies out of the tarball without a word.
+		assert.deepEqual(readJson(ROOT, "package.json").bundleDependencies, ["mailparser"]);
 	});
 
 	it("holds the licence of each package in it", () => {
