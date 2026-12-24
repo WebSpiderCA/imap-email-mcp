@@ -23,6 +23,7 @@ import type {
 	FoundAccount,
 } from "../types/index.ts";
 import { ConfigError, getErrorField } from "./errors.ts";
+import { codePointCut } from "./format.ts";
 
 /** A setting's type in an accounts file, from ACCOUNT_SETTINGS' values: `password` is never allowed in the file. */
 type SettingType = (typeof ACCOUNT_SETTINGS)[AccountSettingName];
@@ -175,15 +176,21 @@ const NUMBERED = /^IMAP_(\d+)_(.*)$/i;
  */
 const blank = (v: unknown): boolean => v === undefined || v === null || String(v).trim() === "";
 
+/** The most characters (code points) of a name or value that `quoted` shows. */
+const MAX_QUOTED_CHARS = 40;
+
 /**
- * A name or key from the operator's settings, quoted for a message, at most 40 characters.
+ * A name or key from a setting or a call, quoted for a message, at most 40 characters (an emoji is one, never split).
  *
  * @param s The name, key or value, as given.
  * @return Its text, cut to 40 characters then "..." when longer, as a JSON string. Throws TypeError when `String()`
  *   can't convert it.
  */
-const quoted = (s: unknown): string =>
-	JSON.stringify(String(s).length > 40 ? `${String(s).slice(0, 40)}...` : String(s));
+export function quoted(s: unknown): string {
+	const text = String(s);
+	const cut = codePointCut(text, MAX_QUOTED_CHARS);
+	return JSON.stringify(cut >= 0 ? `${text.slice(0, cut)}...` : text);
+}
 
 /**
  * Up to five variable names, then how many more.

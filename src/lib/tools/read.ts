@@ -864,7 +864,7 @@ export const accountReads: AccountReads = {
 		const forAccount = accountQuery(query, unanswered);
 		return {
 			limit,
-			/** Searches one account's folder, or with all_folders the folders searchAllFolders takes. */
+			/** Searches one account's folder, or with all_folders the folders searchAllFolders searches. */
 			read: (config: AccountConfig): Promise<SearchResult> => {
 				const q = forAccount(config);
 				// Each account's own scan budget, as a call for it alone would have.

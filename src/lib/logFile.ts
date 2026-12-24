@@ -146,22 +146,27 @@ export class LogFile {
 	 * @param line The line, without its line break.
 	 */
 	public append(line: string): void {
-		const data = Buffer.from(`${this.isLineCut ? "\n" : ""}${line}\n`, "utf8");
-		if (this.tryAppend(data, this.maxBytes)) return;
-		this.rotate(data.length);
-		if (!this.tryAppend(data, this.maxBytes * MAX_OVERSIZE))
+		if (this.tryAppend(line, this.maxBytes)) return;
+		this.rotate(this.dataFor(line, false).length);
+		if (!this.tryAppend(line, this.maxBytes * MAX_OVERSIZE))
 			throw new EmailMcpError(`${LOG_VAR} is full and can't be renamed to its name with .1`);
 	}
 
+	/** What to write for a line: its line break after it and, below one that was cut in the same file, one before it. */
+	private dataFor(line: string, isFileEmpty: boolean): Buffer {
+		return Buffer.from(`${this.isLineCut && !isFileEmpty ? "\n" : ""}${line}\n`, "utf8");
+	}
+
 	/**
-	 * Append `data` unless that would take the file over `limit`. Throws as `append` does.
+	 * Append a line unless that would take the file over `limit`. Throws as `append` does.
 	 *
-	 * @param data The line, with its line break.
+	 * @param line The line, without its line break.
 	 * @param limit The size the file may reach; one line alone may be larger.
 	 * @return False when the file is too full, nothing written.
 	 */
-	private tryAppend(data: Buffer, limit: number): boolean {
+	private tryAppend(line: string, limit: number): boolean {
 		return this.withFile((fd) => {
+			const data = this.dataFor(line, fstatSync(fd).size === 0);
 			if (this.isFull(fd, data.length, limit)) return false;
 			this.isLineCut = writeSync(fd, data) !== data.length;
 			if (this.isLineCut) throw new EmailMcpError(`${LOG_VAR} took only part of a line`);

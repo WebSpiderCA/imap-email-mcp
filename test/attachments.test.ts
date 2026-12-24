@@ -2168,7 +2168,8 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 	it("macOS: the quarantine attribute through /usr/bin/xattr; a failure is reported, the file still saved", async () => {
 		const { markFromInternet } = await import("../src/lib/attachmentFolder.ts");
 		type ExecFile = NonNullable<NonNullable<AccountConfig["markOptions"]>["execFile"]>;
-		const calls: { file: string; args: readonly string[]; options: { shell?: unknown } }[] = [];
+		const calls: { file: string; args: readonly string[]; options: { shell?: unknown; env?: NodeJS.ProcessEnv } }[] =
+			[];
 		const exec = (fail: boolean): ExecFile =>
 			((file: string, args: string[], options: object, cb: (err: (Error & { code: number }) | null) => void): void => {
 				calls.push({ file, args, options });
@@ -2185,6 +2186,24 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 			"the quarantine attribute could not be set (exit 1)",
 		);
 		assert.equal(await markFromInternet("/m/x", { platform: "linux" }), false, "no such mark on Linux");
+		// The child gets the environment without its passwords, as the credential reader's does.
+		const passwords = ["IMAP_PASSWORD", "SMTP_PASSWORD", "IMAP_1_PASSWORD", "IMAP_2_SMTP_PASSWORD"];
+		const before = { ...process.env };
+		try {
+			for (const name of [...passwords, "SWEEP_OTHER"]) process.env[name] = "secret-of-the-test";
+			await markFromInternet("/m/x", { platform: "darwin", execFile: exec(false) });
+		} finally {
+			for (const name of [...passwords, "SWEEP_OTHER"]) {
+				if (before[name] === undefined) delete process.env[name];
+				else process.env[name] = before[name];
+			}
+		}
+		const env = calls.at(-1)?.options.env;
+		assert.ok(env, "the child would get the whole environment");
+		assert.deepEqual(
+			Object.keys(env).filter((name) => env[name] === "secret-of-the-test"),
+			["SWEEP_OTHER"],
+		);
 		const { mcp, received } = await client({}, (config) => {
 			config.markOptions = { platform: "darwin", execFile: exec(true) };
 		});

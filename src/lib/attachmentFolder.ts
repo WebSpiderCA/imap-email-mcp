@@ -24,6 +24,7 @@ import {
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { execFile as nodeExecFile } from "node:child_process";
 
+import { childEnvironment } from "./credentials.ts";
 import { ConfigError, EmailMcpError, FolderChanged, getErrorField, InputError } from "./errors.ts";
 import { outboxNameProblem, showName, splitExtension } from "./fileNames.ts";
 import type { AccountConfig, FileId } from "../types/index.ts";
@@ -201,16 +202,17 @@ const folderChanged = (
 /**
  * Marks a file download_attachment saved as come from the internet (2.1.1, FS1): on Windows the Zone.Identifier
  * stream (ZoneId=3), on macOS the com.apple.quarantine attribute, set by the fixed /usr/bin/xattr through execFile (no
- * shell; Node can't set an extended attribute itself). Elsewhere there is no such mark. Resolves true when marked,
+ * shell, and none of the environment's password variables: childEnvironment; Node can't set an extended attribute
+ * itself). Elsewhere there is no such mark. Resolves true when marked,
  * false when the platform has none, or the reason it failed (a FAT/exFAT drive has no streams, say; a stream made but
- * not written is removed again); a failed mark never throws (only a null `options` rejects: see the return). `platform`
+ * not written is removed again); a failed mark never throws (what rejects is in the return). `platform`
  * and `execFile` are injectable for tests.
  *
  * @param path The saved file's path (in received/; never chosen by email content).
  * @param options `platform` (default process.platform) and `execFile` (default Node's), for tests.
  * @return A promise of true when marked, false when the platform has no such mark, or the reason it failed (with the
- *   error's code, or the exit code). It rejects with a TypeError only when `options` is null; an execFile that throws
- *   or calls back with an error gives the reason.
+ *   error's code, or the exit code). It rejects with a TypeError when `options` is null and, on Windows, with the
+ *   system's error when the stream can't be closed; an execFile that throws or calls back with an error gives the reason.
  */
 export async function markFromInternet(
 	path: string,
@@ -245,7 +247,7 @@ export async function markFromInternet(
 				execFile(
 					"/usr/bin/xattr",
 					["-w", "com.apple.quarantine", value, path],
-					{ timeout: 10000, windowsHide: true },
+					{ timeout: 10000, windowsHide: true, env: childEnvironment(process.env) },
 					(err) =>
 						resolve(
 							err

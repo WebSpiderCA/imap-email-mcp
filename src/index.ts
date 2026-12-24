@@ -26,13 +26,13 @@ import { Logger } from "./lib/logger.ts";
 import { createServer, toolDefinitions } from "./lib/server.ts";
 import type { AccountConfig, Config, ToolName } from "./types/index.ts";
 
-/** One of an account's switches: whether it is on (a path counts as on), its name in the startup line, and its tools. */
+/** One of an account's switches: whether it is on (a path counts), its name in the startup line, and its tools. */
 type AccountSwitch = [on: boolean | string | null, name: string, tools: ToolName[]];
 
 /** The settings once main has read them, for the passwords a fatal error's text must not show; undefined before. */
 let loaded: Config | undefined;
 
-/** Prints every message of this file: the config's logger once main has read the settings, plain messages only before. */
+/** Prints this file's messages: with the config's logger once main has read the settings, plain ones only before. */
 let logger = new Logger();
 
 /** The warning at startup while IMAP_LOG_CONTENT is on (D29). */
@@ -51,8 +51,8 @@ const CONTENT_WARNING =
  *   anything else thrown, connecting included.
  */
 async function main(): Promise<void> {
-	// A client may close stderr. Each line written to it is then an 'error' event, which would end the server, even between
-	// a send the server accepted and its answer.
+	// A client may close stderr. Each line written to it is then an 'error' event, which would end the server, even
+	// between a send the server accepted and its answer.
 	process.stderr.on("error", () => {});
 	const config = loadConfig();
 	loaded = config;

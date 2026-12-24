@@ -99,11 +99,11 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 			const opened = fstatSync(fd, { bigint: true });
 			const real = realPathOf(file, opened);
 			if (real === null) throw new ConfigError(`${name} was replaced while it was read; try again`);
-			if (attachmentDir && signatureInAttachmentDir(real, opened, attachmentDir)) {
+			if (attachmentDir && signatureInAttachmentDir(real, opened, attachmentDir, name)) {
 				throw new ConfigError(`${name} is inside ATTACHMENT_DIR; keep the signature outside the attachment folder`);
 			}
 			// With several accounts, no other account's ATTACHMENT_DIR either (B21): the server-wide list of every one's.
-			if (otherDirs.some((dir) => signatureInAttachmentDir(real, opened, dir))) {
+			if (otherDirs.some((dir) => signatureInAttachmentDir(real, opened, dir, name))) {
 				throw new ConfigError(
 					`${name} is inside another account's attachment folder; keep the signature outside every attachment folder`,
 				);
@@ -168,10 +168,11 @@ function realPathOf(file: string, opened: BigIntStats): string | null {
  * @param real SIGNATURE_FILE's real path.
  * @param opened The stats of the file that was read, from its handle.
  * @param dir An ATTACHMENT_DIR: the account's own or another account's.
+ * @param name SIGNATURE_FILE as an error names it: with its path only at startup.
  * @return True when the file's real path is the folder's or below it (compared without case on Windows), or
  *   hasLinkTo finds the file there; false when it is elsewhere or the folder can't be resolved. Throws as hasLinkTo.
  */
-function signatureInAttachmentDir(real: string, opened: BigIntStats, dir: string): boolean {
+function signatureInAttachmentDir(real: string, opened: BigIntStats, dir: string, name: string): boolean {
 	let root: string;
 	try {
 		root = realpathSync.native(dir);
@@ -183,7 +184,7 @@ function signatureInAttachmentDir(real: string, opened: BigIntStats, dir: string
 	const r = fold(root);
 	const p = fold(real);
 	if (p === r || p.startsWith(r.endsWith(pathSep) ? r : r + pathSep)) return true;
-	return opened.nlink > 1n && hasLinkTo(root, opened);
+	return opened.nlink > 1n && hasLinkTo(root, opened, name);
 }
 
 /**
@@ -191,14 +192,15 @@ function signatureInAttachmentDir(real: string, opened: BigIntStats, dir: string
  *
  * @param root The folder's real path.
  * @param target The file's stats.
+ * @param name SIGNATURE_FILE as an error names it (signatureInAttachmentDir's).
  * @return True when an entry is the same file; false when none is. Throws ConfigError when a folder or an entry can't
  *   be read (with the system error's code), past MAX_LINK_ENTRIES entries, and when the target's file system gives no
  *   file ids to compare: a file that can't be ruled out is never the signature.
  */
-function hasLinkTo(root: string, target: BigIntStats): boolean {
+function hasLinkTo(root: string, target: BigIntStats, name: string): boolean {
 	if (target.ino === 0n)
 		throw new ConfigError(
-			"SIGNATURE_FILE has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy",
+			`${name} has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy`,
 		);
 	const folders = [root];
 	let entries = 0;
@@ -209,7 +211,7 @@ function hasLinkTo(root: string, target: BigIntStats): boolean {
 			for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
 				if (++entries > MAX_LINK_ENTRIES)
 					throw new ConfigError(
-						"SIGNATURE_FILE has another hard link, and an attachment folder holds too many files to rule it out there: use a copy",
+						`${name} has another hard link, and an attachment folder holds too many files to rule it out there: use a copy`,
 					);
 				const path = join(folder, entry.name);
 				if (entry.isDirectory()) folders.push(path);
@@ -224,7 +226,7 @@ function hasLinkTo(root: string, target: BigIntStats): boolean {
 			const code = getErrorField(err, "code");
 			if (code)
 				throw new ConfigError(
-					`SIGNATURE_FILE has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
+					`${name} has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
 					{ cause: err },
 				);
 			throw err;

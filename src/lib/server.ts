@@ -40,7 +40,7 @@ import type {
 	ToolName,
 	ToolSpec,
 } from "../types/index.ts";
-import { MAX_ACCOUNTS } from "./accounts.ts";
+import { MAX_ACCOUNTS, quoted } from "./accounts.ts";
 import { ATTACHMENTS_DISABLED } from "./attachmentFolder.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { DISPLAY_NAME, VERSION } from "./constants.ts";
@@ -344,16 +344,13 @@ function accountRefusal(
 }
 
 /**
- * An `account` value for a message: a string JSON-quoted and cut at 40 UTF-16 code units (an emoji split there shows as
- * an escaped half), anything else by its kind.
+ * An `account` value for a message: a string as `quoted` has it, anything else by its kind.
  *
  * @param v The value given (untrusted).
  * @return The quoted text ("..." marks a cut), or `of type ` and the kind (null and array named as such).
  */
 const shownAccount = (v: unknown): string =>
-	typeof v === "string"
-		? JSON.stringify(v.length > 40 ? `${v.slice(0, 40)}...` : v)
-		: `of type ${v === null ? "null" : Array.isArray(v) ? "array" : typeof v}`;
+	typeof v === "string" ? quoted(v) : `of type ${v === null ? "null" : Array.isArray(v) ? "array" : typeof v}`;
 
 /**
  * The account a call names, and its arguments without `account`; or the refusal. With one account `account` may be

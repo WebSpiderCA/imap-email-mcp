@@ -233,9 +233,9 @@ SIGNATURE_FILE "<path>" is not UTF-8 text
 SIGNATURE_FILE "<path>" is <n> bytes; the most is 10240 (10 KB)
 SIGNATURE_FILE "<path>" is over 10240 bytes; the most is 10240 (10 KB)
 SIGNATURE_FILE "<path>" was replaced while it was read; try again
-SIGNATURE_FILE has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy
-SIGNATURE_FILE has another hard link, and an attachment folder holds too many files to rule it out there: use a copy
-SIGNATURE_FILE has another hard link, and an attachment folder can't be searched for it (<code>): use a copy
+SIGNATURE_FILE "<path>" has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy
+SIGNATURE_FILE "<path>" has another hard link, and an attachment folder holds too many files to rule it out there: use a copy
+SIGNATURE_FILE "<path>" has another hard link, and an attachment folder can't be searched for it (<code>): use a copy
 ```
 
 Correct the file or the path. The file is read again for every message, so a tool can give the same errors later, without the path:

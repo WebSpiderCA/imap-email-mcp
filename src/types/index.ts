@@ -203,7 +203,7 @@ export type LogSettings = {
 type MarkExecFile = (
 	file: string,
 	args: string[],
-	options: { timeout: number; windowsHide: boolean },
+	options: { timeout: number; windowsHide: boolean; env: NodeJS.ProcessEnv },
 	callback: (err: (Error & { code?: string | number | null }) | null) => void,
 ) => unknown;
 
