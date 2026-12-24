@@ -110,6 +110,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B71** | The release workflow (D29, D43, D47): on a tag, build, test, `npm pack`, then publish that exact tarball with `--provenance` through npm trusted publishing (OIDC, no token). An SPDX SBOM. `actions/attest` for the tarball and the SBOM. The GitHub Release body copied from the version's CHANGELOG section. A README "Verify a release" section (`gh attestation verify`). Dry-run only until the close | M | PR #86 |
+| **B91** | The SBOM lists every production package, and the release stops when it differs from the lock file. The README and CHANGELOG say what `npm audit` shows for 3.0.0. It began as `mailparser` packed inside the npm package (D57); that was built, broke npm commands for users, and was dropped (D60, the spec) | S | PR #92 |
 
 The owner's part, before the close: create the `webspiderca` npm organization and add this repository's workflow as
 its trusted publisher.
@@ -119,7 +120,7 @@ its trusted publisher.
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B72** | `SECURITY.md`, `CONTRIBUTING.md`, and `docs/architecture.md`: the architecture and the threat model of the safety model | M | PR #87 |
-| **B73** | `docs/guide/`: getting started per client, providers, recipes with prompts, saving tokens (measured sizes), security (incl. the `Received` header's public IP, D33), several accounts end to end (memory per server copy measured, D33), instructions for the AI | L | B73a: PR #90; B73b: PR #94 |
+| **B73** | `docs/guide/`: getting started per client, providers, recipes with prompts, saving tokens (measured sizes), security (incl. the `Received` header's public IP, D33), several accounts end to end (memory per server copy measured, D33), instructions for the AI | L | B73a: PR #90; B73b: PR #94; B73c: PR #101 |
 | **B74** | The tool reference generated from B59's definitions, which CI fails when stale. Troubleshooting and the FAQ moved out of the README and expanded | M | PR #88 |
 
 ## Order
@@ -183,4 +184,7 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D54 | 2026-12-23 | The owner ("On for everyone"): the structured results of `list_emails`, `search_emails`, `list_drafts` and `get_thread` (B59b, PR #80) are on for everyone, with no setting. The measured cost: a client that passes both copies to the model spends about 1.8 times the tokens on a 20-message listing (2 times for compact), one that passes only the structured copy about 18 % fewer, and the tool list grows by about 1,140 tokens. |
 | D55 | 2026-12-23 | The owner ("Keep them private"): another account's addresses are never sent to a mail server. `unanswered` with several accounts (B67, PR #82) names only the account's own addresses in the search; mail from the owner's other accounts is left out by this server, from the From of the messages found. |
 | D56 | 2026-12-23 | The owner: three items may be built at a time ("Add a third builder"), replacing D52's two. The rest of D52 is unchanged: each item in its own worktree and its own PR, stacked so the stack still merges in order, each PR with its own omp review and fix checks. |
+| D57 | 2026-12-23 | The owner ("Fix it in this sprint in a branch"): installers get the fixed `domutils` in 3.0, by bundling `mailparser` (B91). Replaced by D60. |
 | D58 | 2026-12-23 | The owner ("Do the cleanup here"): the class refactors that B62d lists (`AGENTS.md` step 2; D50 (2)) stay in 3.0, each its own PR after B62d; they don't move to 3.1. |
+| D59 | 2026-12-23 | The owner ("Go down to 1 builder"): one item is built at a time again, replacing D56's three. |
+| D60 | 2026-12-24 | The owner ("Make it a 3.0.1 release so 3.1 is just features not dependants"): `mailparser` isn't bundled in 3.0. It is replaced, or its fixed release taken, in a release of its own, 3.0.1 (`PLAN-3.0.1.md`, B96), before 3.1. Replaces D57. |

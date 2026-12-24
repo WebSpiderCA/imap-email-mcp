@@ -63,10 +63,12 @@ cut with.
 - **A [user guide](docs/guide/index.md)** in `docs/guide/`: [getting started](docs/guide/getting-started.md) with Claude Code,
   Claude Desktop, Cursor or another client, and the settings for each [mail provider](docs/guide/providers.md), from the
   providers' own pages. The README's provider table is corrected with it: Outlook.com and Microsoft 365 no longer take a
-  password for IMAP, so they don't work with this server, and iCloud sends through port 587. Three more pages:
+  password for IMAP, so they don't work with this server, and iCloud sends through port 587. Five more pages:
   [Security](docs/guide/security.md), with what each setting opens, what none prevents, and settings for a job that runs
-  without you; [Several accounts](docs/guide/several-accounts.md) from start to finish, with the memory measured; and
-  [Texts for the AI](docs/guide/for-the-ai.md), rules to paste into `CLAUDE.md` or a system prompt.
+  without you; [Several accounts](docs/guide/several-accounts.md) from start to finish, with the memory measured;
+  [Texts for the AI](docs/guide/for-the-ai.md), rules to paste into `CLAUDE.md` or a system prompt;
+  [Recipes](docs/guide/recipes.md), six jobs with their settings and prompts; and [Saving tokens](docs/guide/saving-tokens.md),
+  with measured sizes (`npm run docs:sizes` makes them again).
 - **A tool reference**, [docs/reference/tools.md](docs/reference/tools.md): every tool with its arguments, their limits and
   defaults, the fields of its results, what it may change, and the setting each part needs. It is written from the tool
   definitions, and CI fails when it is out of date.
@@ -171,8 +173,14 @@ cut with.
   `domutils` (through `mailparser` and `htmlparser2`) goes to 4.1.2 with an `overrides` entry, since `mailparser` pins an
   `htmlparser2` that asks for the old one. The server calls none of the affected functions: `htmlparser2` calls
   `domutils` only in its feed reader, which nothing here uses, and the `hono` flaw is in its AWS Lambda adapters. npm
-  ignores a dependency's `overrides`, so a project that installs this package still gets the old `domutils`, and its own
-  audit reports it, until `mailparser` moves.
+  ignores a dependency's `overrides`, so this reaches a clone of this repository only (next entry).
+- **`npm audit` shows 5 high findings where this package is installed from npm.** All five are one package, `domutils`, and
+  the four that lead to it, this one included. HTML or a feed that is nested extremely deeply can make it very slow, run out
+  of memory or fail; none of its advisories is about reading or leaking data. No test email reached that code, hostile ones
+  among them; that doesn't prove that none can. The fix is waiting on
+  [mailparser](https://github.com/nodemailer/mailparser/issues/490) and
+  [html-to-text](https://github.com/html-to-text/node-html-to-text/issues/332). 3.0.1 is planned to settle it, by taking their
+  fix or with another parser. The README says how your own project can take the fixed version now.
 
 ## [2.3.0] - 2026-12-14
 

@@ -9,7 +9,9 @@ Then, as you need them:
 
 - [Security](security.md): what each setting lets the assistant do, what no setting prevents, and how to set up a job that runs without you.
 - [Several accounts](several-accounts.md): from nothing to three mailboxes in one server.
+- [Recipes](recipes.md): a daily check, sorting, replies, forwards, attachments and a clean-up, each with a prompt to paste.
 - [Texts for the AI](for-the-ai.md): rules to paste into `CLAUDE.md` or a system prompt.
+- [Saving tokens](saving-tokens.md): what takes the most of the AI's reading, how to make it less, and what you lose by it.
 
 When something goes wrong:
 
