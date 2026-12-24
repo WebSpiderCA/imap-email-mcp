@@ -188,3 +188,18 @@ them or none, 2,112 calls, 0 differences.
 Fix check 1, omp on 4387a38, 2026-12-23 15:50 to 15:51: 9,647 tokens in (168,320 more from the cache), 3,451 out, under $0.01.
 **Confirmed:** the three observations are addressed, nothing new found, no nit left. The PRs below this one (B63a, FIX-LOWS)
 were still in review then.
+
+### B59b review (PR #80), step 1
+
+omp on c05cb23, 2026-12-23 20:08 to 20:14: 82,962 tokens in (3,519,616 more from the cache), 36,348 out, $0.03. Its verdict:
+no blocking finding, two minor observations. The reviewer's own reading of the diff found no defect. New: 2,224 calls of
+the four tools to a scripted server that gives NIL or a wrong value for most of what a FETCH returns, refuses to open or
+search some folders, and has SORT, Gmail's extension or no UIDVALIDITY. Every result passed the SDK's client, and its schema
+named every field. Over stdio, a client of MCP 2024-11-05 that never lists the tools gets the same text, and a refused switch
+opens no connection. The cost figures were measured again and are the same.
+
+| Finding | Outcome |
+|---|---|
+| 1. `LIST_DRAFTS_OUTPUT`'s comment says "both counts", and there is one | Fixed: it names the two fields and why each is optional |
+| 2. `strictOutput` in `test/support/mcp.js` names the tools that read several accounts itself | Fixed: it takes them from `accountReads`, as server.ts does |
+| 3. (the reviewer's) three comment lines this PR changed run past 120 characters | Fixed: wrapped |

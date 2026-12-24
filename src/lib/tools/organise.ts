@@ -292,9 +292,9 @@ export const organiseHandlers = {
 	 *   when the fetch gives no flags, and `not_updated` when a STORE was refused (both are tried either way). Rejects,
 	 *   in this order: with InputError as parseUidTarget throws, when folder isn't valid, when seen, then flagged, isn't
 	 *   true or false, and when neither is given ("Give seen and/or flagged"), all before connecting; then as withImap's
-	 *   connect and mailboxOpen reject. Then for uids as partitionExisting rejects (InputError when none of them is in the folder);
-	 *   for one uid with InputError when the UID isn't in the folder (assertExists), then as either STORE or the fetch
-	 *   rejects.
+	 *   connect and mailboxOpen reject. Then for uids as partitionExisting rejects (InputError when none of them is in
+	 *   the folder); for one uid with InputError when the UID isn't in the folder (assertExists), then as either STORE or
+	 *   the fetch rejects.
 	 */
 	async mark_email(config: AccountConfig, args: ArgsOf<typeof MARK_EMAIL_INPUT>): Promise<MarkResult> {
 		const { uid, uids } = parseUidTarget(args);
@@ -369,14 +369,15 @@ export const organiseHandlers = {
 	 * @param args The call's arguments (untrusted): uid or uids, folder, permanent (default false).
 	 * @return A promise of DeleteManyResult for uids; DeletedForGood or NotDeletedForGood for permanent=true;
 	 *   DeletedToTrash otherwise. Rejects, in this order: with InputError as parseUidTarget throws, when folder isn't
-	 *   valid, when permanent isn't true or false, and for uids with permanent=true ("uids are never deleted for good"), before the setting is read; all
-	 *   before connecting. For uids then: as withImap's connect rejects; with InputError when no Trash folder is found
-	 *   (requireSpecialFolder), or as its LIST rejects; with InputError when the folder is Trash by any spelling
-	 *   ("These emails are already in Trash"), before anything is opened; then as moveMany rejects. For one uid: with
-	 *   InputError for permanent=true without ALLOW_PERMANENT_DELETE, before connecting; then as connect and mailboxOpen
-	 *   reject; with InputError when the UID isn't in the folder (assertExists). With permanent=true: with InputError
-	 *   when the server lacks UIDPLUS, before any change; then as removeOne rejects. Without: as requireSpecialFolder
-	 *   rejects; with InputError when the folder is Trash ("The email is already in Trash"); then as moveOne rejects.
+	 *   valid, when permanent isn't true or false, and for uids with permanent=true ("uids are never deleted for good"),
+	 *   before the setting is read; all before connecting. For uids then: as withImap's connect rejects; with InputError
+	 *   when no Trash folder is found (requireSpecialFolder), or as its LIST rejects; with InputError when the folder is
+	 *   Trash by any spelling ("These emails are already in Trash"), before anything is opened; then as moveMany
+	 *   rejects. For one uid: with InputError for permanent=true without ALLOW_PERMANENT_DELETE, before connecting;
+	 *   then as connect and mailboxOpen reject; with InputError when the UID isn't in the folder (assertExists). With
+	 *   permanent=true: with InputError when the server lacks UIDPLUS, before any change; then as removeOne rejects.
+	 *   Without: as requireSpecialFolder rejects; with InputError when the folder is Trash ("The email is already in
+	 *   Trash"); then as moveOne rejects.
 	 */
 	async delete_email(config: AccountConfig, args: ArgsOf<typeof DELETE_EMAIL_INPUT>): Promise<DeleteResult> {
 		const { uid, uids } = parseUidTarget(args);
