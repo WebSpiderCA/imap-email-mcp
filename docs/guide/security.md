@@ -56,11 +56,27 @@ Claude Code can be told to always ask for certain tools. Put this in the file `.
 }
 ```
 
-`imap-email` in each line is the name you gave the server. If yours has another name, change it here too.
+`imap-email` in each line is the name you gave the server. If yours has another name, change it here too. With the [plugin](../../plugin/README.md) it is `plugin_imap-email_imap-email`, so the first line becomes `mcp__plugin_imap-email_imap-email__send_email`.
 
 **What you should see:** the four rules in the list that `/permissions` shows. From then on Claude Code asks before each of these tools, also when another rule allows it.
 
 This follows [Claude Code's page on permissions](https://code.claude.com/docs/en/permissions) (read 2026-12-23). For another client, look in its help for "tool approval".
+
+### A project folder can turn sending on
+
+Claude Code reads settings from the folder you start it in, too: the file `.claude/settings.json` there. Values under `env` in that file reach this server, and count for every setting that you didn't give yourself. **So a project from someone else can turn on sending or permanent delete, or turn off a check of the mail server.** Claude Code does this once you trust the folder. With `claude -p` it does it without asking.
+
+- Before you trust a folder that you didn't make, read that file, and `settings.local.json` if there is one beside it.
+- Give the server the two switches yourself, as "off". What you give it in `claude mcp add` wins over the project's file. Put this in [the line from Getting started](getting-started.md#claude-code), before the `--`:
+
+  ```text
+  -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false
+  ```
+
+- The plugin has no place for this, and the project's file wins over your own. Its README [says more](../../plugin/README.md#turn-on-sending-permanent-delete-or-attachments).
+- With an [accounts file](several-accounts.md), the server doesn't start when a project sets one of these switches. The switches in the file can't be changed from outside.
+
+This was tried with Claude Code 2.1.357. Other clients may have something similar.
 
 ## What each setting opens
 
@@ -84,10 +100,10 @@ Two notes on `ATTACHMENT_DIR`:
 
 ### Settings that give your password to more places
 
-| Setting                                       | What it opens                                                                                                   |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `IMAP_PASSWORD`, `SMTP_PASSWORD`              | The password is in plain text in your client's settings, for every program that can read that file              |
-| `SMTP_PASSWORD_CREDENTIAL` with a `SMTP_HOST` | The stored password that you name also goes to the server in `SMTP_HOST`, so check the spelling of that address |
+| Setting                                        | What it opens                                                                                                   |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `IMAP_PASSWORD`, `SMTP_PASSWORD`               | The password is in plain text in your client's settings, for every program that can read that file              |
+| `SMTP_PASSWORD_CREDENTIAL` with an `SMTP_HOST` | The stored password that you name also goes to the server in `SMTP_HOST`, so check the spelling of that address |
 
 `IMAP_PASSWORD_CREDENTIAL` keeps the password out of the settings file. It doesn't hide it from other programs that run under your name: they can read your password store too.
 
@@ -153,7 +169,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 
 2. Leave out `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`.
 3. Give the job no other way out: no browser, no commands, no other tools that send or publish. The server can't do this for you. It is a setting of your client.
-4. Don't use a mode of your client that allows everything. Allow this server's reading tools by name, and let the rest be refused. For Claude Code, see its page on [running without you](https://code.claude.com/docs/en/headless) (read 2026-12-23).
+4. Don't use a mode of your client that allows everything. Allow this server's reading tools by name, and let the rest be refused. For Claude Code, start the job in an empty folder of your own, since [a project folder can change settings](#a-project-folder-can-turn-sending-on), and see its page on [running without you](https://code.claude.com/docs/en/headless) (read 2026-12-23).
 5. Think about where the job's report goes. It can hold text from your mail, and text that a stranger wrote.
 6. Set `IMAP_LOG_FILE` to the full path of a file, in a folder that exists, if you want to see afterwards which tools the job used.
 
@@ -167,6 +183,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 
 - **Who gets it.** Read To, Cc and Bcc. A reply goes to the address that the sender chose for replies, which can differ from the one it came from. The result then has `reply_to_differs`. With `send_email` you see that after the email has gone, with a draft before.
 - **Your own other address.** `reply_all` leaves out the addresses of the account that replies. It keeps your other accounts' addresses when they are on the email, so the others see them.
+- **What the reader sees.** An email can hold its text twice, plain and formatted (HTML), and most mail programs show the formatted one. When the assistant changes only the `body` of a draft that has both, the old formatted text stays. So don't go by the text in the chat: look at the draft in your own mail program.
 - **Attachments.** A forward carries the attachments of the original, also without `ATTACHMENT_DIR`.
 - **The safest way:** let the assistant make a draft, read the draft in your own mail program, and then send it from there or have it sent with `send_draft`. That sends the draft as it was saved.
 
@@ -180,7 +197,7 @@ These do last over a restart: what `IMAP_STATE_DIR` has marked as checked, and t
 
 ## What the log holds
 
-Without `IMAP_LOG_FILE` and `IMAP_LOG_LEVEL` there is no log, only a few plain messages to your client: that the server runs, why it can't start, and connection errors.
+Without `IMAP_LOG_FILE` and `IMAP_LOG_LEVEL` there is no log, only a few plain messages to your client: that the server runs, why it can't start, and connection errors. Claude Code doesn't show you those: when the server can't start, it says only `Connection closed`. [Start the server by hand](getting-started.md#if-it-doesnt-connect) to read the reason.
 
 With `IMAP_LOG_FILE`, the file gets one line for each tool call, and one more for each email sent and each delete. For example:
 

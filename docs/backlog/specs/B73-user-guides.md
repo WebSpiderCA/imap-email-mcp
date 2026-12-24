@@ -113,7 +113,8 @@ own settings, and Cursor.
 ### B73b: security, several accounts, texts for the AI
 
 Written on 2026-12-23 on 2f1fc24 (B73a's head). Documentation, and three names in `test/docs.test.js`'s list: nothing in
-`src/` or the workflows changed.
+`src/` or the workflows changed. B74, B70 and B62a were merged in on 2026-12-24, and the pages checked against what B70's
+review (PR #89) settled.
 
 **What differs from the text above**
 
@@ -167,6 +168,12 @@ under other names, deleted afterwards.
 | The lines for a terminal | PowerShell and Git Bash, Claude Code 2.1.357 with a scratch `CLAUDE_CONFIG_DIR` | added; by hand, the line the page shows |
 | The calls in the texts for the AI | made against the mock | all taken |
 | Every setting in the code (39) | looked for on the security page | all there |
+
+**A project's `env` reaches a server added with `claude mcp add` too,** not only the plugin's (Claude Code 2.1.357, scratch
+profile, `claude -p` in a folder never trusted, whose `.claude/settings.json` sets `ALLOW_SEND` and
+`ALLOW_PERMANENT_DELETE`): the server had both, and `send_email` was in the session's tool list. With both given as `false` in
+`claude mcp add`, the server's own values held. With an accounts file the server doesn't start then. The security page says so.
+`claude mcp get` showed a server that stops at startup as `CONNECTION_CLOSED: Connection closed`, as B70 found.
 
 **Not tried:** Claude Desktop and Cursor; macOS and Linux (their password lines, `chmod`); Claude Code's `ask` rules and the
 texts for the AI in a session, which needs a signed-in client; what a real provider writes in `Received`.

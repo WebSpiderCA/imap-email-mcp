@@ -111,7 +111,7 @@ This test doesn't log in anywhere yet. That happens in [step 5](#5-try-it).
 
 The client needs only one setting now: where the file is. **Take out every other setting for the mailbox,** such as `IMAP_HOST` and `IMAP_USER`. With both, the server doesn't start.
 
-**Claude Code.** If the server is already there, remove it first with `claude mcp remove imap-email -s user`. Then, on Windows in PowerShell:
+**Claude Code.** If the server is already there, remove it first with `claude mcp remove imap-email -s user`. If you use the [plugin](../../plugin/README.md), which is for one account, remove it with `claude plugin uninstall imap-email@imap-email-mcp`. Then, on Windows in PowerShell:
 
 ```powershell
 claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=C:/Users/you/imap-accounts.json '--' npx -y "@webspiderca/imap-email-mcp"
@@ -141,6 +141,8 @@ claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.
 ```
 
 [Getting started](getting-started.md#4-add-the-server-to-your-client) says where each client keeps this file. Restart the client. Do that after every change in the accounts file too, since the server reads it only when it starts.
+
+**If it doesn't connect:** Claude Code says only that it failed, or `Connection closed`, and not why. Do the test at the end of [step 3](#3-write-the-accounts-file) again: that shows the reason. When it is fixed, choose the server in `/mcp` and then **Reconnect**, or restart the client.
 
 ## 5. Try it
 
