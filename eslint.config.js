@@ -46,6 +46,12 @@ export default [
 		},
 	},
 	{
+		// The server prints through its logger only (B61): stdout carries the protocol, and only the logger redacts.
+		files: ["src/**/*.ts"],
+		ignores: ["src/lib/logger.ts"],
+		rules: { "no-console": "error" },
+	},
+	{
 		// These match control characters on purpose: the preview turns them into spaces, and the tests check that a
 		// saved file name and an error message hold none.
 		files: ["src/lib/messageParts.ts", "test/attachments.test.js", "test/send.test.js"],

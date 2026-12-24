@@ -44,7 +44,8 @@ import { MAX_ACCOUNTS } from "./accounts.ts";
 import { ATTACHMENTS_DISABLED } from "./attachments.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { VERSION } from "./constants.ts";
-import { ConfigError, getErrorField, getErrorMessage, InputError } from "./errors.ts";
+import { ConfigError, describeError, getErrorField, getErrorKind, getErrorMessage, InputError } from "./errors.ts";
+import { loggerOf } from "./logger.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.ts";
 import { onlyTrue, toToolSchema } from "./tools/common.ts";
 import { draftHandlers, draftTools } from "./tools/drafts.ts";
@@ -87,6 +88,20 @@ type AcrossResult = { accounts: AccountEntry[]; accounts_failed?: string[]; resu
  * `several` whether there is more than one, `cap` the most messages listed in all, `server` the server's config.
  */
 type AcrossOptions = { all: readonly AccountConfig[]; several: boolean; cap: number; server: Config };
+
+/** What the log says of a call (logCall), filled in as the call is answered. */
+type CallFacts = {
+	/** The accounts chosen, by name; none for a call refused before that. */
+	accounts: string[];
+	/** The accounts whose part of a read across accounts failed. */
+	failed?: string[] | undefined;
+	/** `refused` before any handler ran, `error` when it threw. */
+	outcome: "ok" | "refused" | "error";
+	/** What was thrown. */
+	error?: unknown;
+	/** The call's result, once there is one. */
+	result?: CallToolResult;
+};
 
 /** The lists of a listing that count towards the cap: `messages`, or a compact listing's `lines` (B24). */
 type ListedMessages = { messages?: unknown; lines?: unknown } | null | undefined;
@@ -567,6 +582,32 @@ function fail(message: unknown): CallToolResult {
 	return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
 }
 
+/**
+ * Log a call: the tool, the account, how long it took and how it ended; and at `debug` its result and the errors behind
+ * a failure, as content, since both may quote an email. Its arguments are not logged, nor a name that is no tool's.
+ *
+ * @param config The server's config.
+ * @param name The tool's name as called (untrusted).
+ * @param facts What is known of the call.
+ * @param ms How long it took, in milliseconds.
+ */
+function logCall(config: Config, name: string, facts: CallFacts, ms: number): void {
+	const logger = loggerOf(config);
+	const call = { tool: hasOwnKey(handlers, name) ? name : "unknown", account: facts.accounts.join(",") || undefined };
+	logger.write(facts.outcome === "error" ? "warn" : "info", "tool_call", () => ({
+		...call,
+		ms: Math.round(ms),
+		outcome: facts.outcome,
+		accounts_failed: facts.failed?.join(","),
+		...("error" in facts ? getErrorKind(facts.error) : {}),
+	}));
+	logger.write("debug", "tool_result", () => ({
+		...call,
+		result: { content: (facts.result?.content ?? []).map((item) => (item.type === "text" ? item.text : "")).join("") },
+		cause: "error" in facts ? { content: describeError(facts.error, []) } : undefined,
+	}));
+}
+
 /** Every tool's handler, by the tool's name (each group's: tools/*.ts). createServer calls the one a call names. */
 export const handlers: Record<ToolName, ToolHandler> = {
 	...readHandlers,
@@ -584,7 +625,7 @@ export const handlers: Record<ToolName, ToolHandler> = {
  * and one IMAP_TOOLS leaves out are both "Unknown tool"; one whose setting is off is told which), an `account` the tool
  * can't take, and with several accounts a call the account's own switches don't allow. A handler is given the chosen
  * account's config and no other's. A refusal, or a handler that throws or rejects, is a result with `isError`, not a
- * protocol error.
+ * protocol error. Each call is logged (logCall).
  *
  * @param config The server's config (loadConfig's), its passwords resolved (credentials.ts).
  * @return The server; connect it to a transport to start it.
@@ -599,8 +640,8 @@ export function createServer(config: Config): Server {
 		tools: toolDefinitions(config),
 	}));
 
-	server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
-		const { name, arguments: args = {} } = request.params;
+	/** Answers a call, filling in `facts` for the log. */
+	const answer = async (name: string, args: unknown, facts: CallFacts): Promise<CallToolResult> => {
 		const tool = listedTools(config).find((t) => t.name === name);
 		const handler: ToolHandler | null = hasOwnKey(handlers, name) ? handlers[name] : null;
 		if (!handler || !tool) {
@@ -613,18 +654,21 @@ export function createServer(config: Config): Server {
 			return fail(`Unknown tool: ${name}`);
 		}
 		const structured = tool.output !== undefined;
-		const input: ToolArgs = args && typeof args === "object" ? args : {};
+		const input = (args && typeof args === "object" ? args : {}) as ToolArgs;
 		if (isMultiAccountTool(name)) {
 			const across = chooseAccounts(accounts, input);
 			if (across && "error" in across) return fail(across.error);
 			if (across) {
+				facts.accounts = across.accounts.map(accountName);
 				try {
 					const cap = accountResultCap(config);
-					return ok(
-						await readAccounts(name, across.accounts, across.args, { all: accounts, several, cap, server: config }),
-						structured,
-					);
+					const options = { all: accounts, several, cap, server: config };
+					const read = await readAccounts(name, across.accounts, across.args, options);
+					facts.failed = read.accounts_failed;
+					facts.outcome = "ok";
+					return ok(read, structured);
 				} catch (err) {
+					Object.assign(facts, { outcome: "error", error: err });
 					return fail(getErrorMessage(err));
 				}
 			}
@@ -634,13 +678,28 @@ export function createServer(config: Config): Server {
 		}
 		const chosen = chooseAccount(accounts, input);
 		if ("error" in chosen) return fail(chosen.error);
+		facts.accounts = [accountName(chosen.account)];
 		const refused = several ? accountRefusal(name, chosen.account, chosen.args, accounts) : null;
 		if (refused) return fail(refused);
 		try {
 			const result = await handler(chosen.account, chosen.args);
+			facts.outcome = "ok";
 			return ok(several ? withAccount(name, accountName(chosen.account), result) : result, structured);
 		} catch (err) {
+			Object.assign(facts, { outcome: "error", error: err });
 			return fail(getErrorMessage(err));
+		}
+	};
+
+	server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+		const { name, arguments: args = {} } = request.params;
+		const started = performance.now();
+		const facts: CallFacts = { accounts: [], outcome: "refused" };
+		try {
+			facts.result = await answer(name, args, facts);
+			return facts.result;
+		} finally {
+			logCall(config, name, facts, performance.now() - started);
 		}
 	});
 

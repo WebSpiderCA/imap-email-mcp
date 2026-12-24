@@ -22,6 +22,7 @@ import {
 import { VERSION } from "./lib/constants.ts";
 import { resolvePasswords } from "./lib/credentials.ts";
 import { describeError } from "./lib/errors.ts";
+import { Logger } from "./lib/logger.ts";
 import { createServer, toolDefinitions } from "./lib/server.ts";
 import type { AccountConfig, Config, ToolName } from "./types/index.ts";
 
@@ -31,25 +32,33 @@ type AccountSwitch = [on: boolean | string | null, name: string, tools: ToolName
 /** The settings once main has read them, for the passwords a fatal error's text must not show; undefined before. */
 let loaded: Config | undefined;
 
+/** Prints every message of this file: the config's logger once main has read the settings, plain messages only before. */
+let logger = new Logger();
+
+/** The warning at startup while IMAP_LOG_CONTENT is on (D29). */
+const CONTENT_WARNING =
+	"Warning: IMAP_LOG_CONTENT is on: with IMAP_LOG_LEVEL=debug the log holds email content (bodies, previews, " +
+	"attachment names). Turn it off when you have finished debugging.";
+
 /**
  * Starts the server on stdio from the environment's settings. The order is a rule: the settings are checked, then
- * every account's password is read, then the attachment folders are made, then the server connects, so a startup that
- * fails before the folders creates nothing. Messages go to stderr only, since stdout carries the protocol, and none
- * holds a password.
+ * every account's password is read, then the log file (IMAP_LOG_FILE) and the attachment folders are made, then the
+ * server connects, so a startup that fails on a setting or a password creates nothing. Messages go to stderr, since
+ * stdout carries the protocol, and from the moment the log file is open to it too; none holds a password.
  *
  * @return A promise that resolves once the startup line is written; the process then runs until the client closes the
  *   pipe, and exits 0. A problem with the settings, a password or a folder is printed and exits 1. It rejects with
  *   anything else thrown, connecting included.
  */
 async function main(): Promise<void> {
+	// A client may close stderr. Each line written to it is then an 'error' event, which would end the server, even between
+	// a send the server accepted and its answer.
+	process.stderr.on("error", () => {});
 	const config = loadConfig();
 	loaded = config;
+	logger = config.logger ?? logger;
 	const problems = validateConfig(config);
-	if (problems.length) {
-		for (const p of problems) console.error(p);
-		console.error("Please set these variables before starting the server.");
-		process.exit(1);
-	}
+	if (problems.length) stop([...problems, "Please set these variables before starting the server."]);
 	// IMAP_PASSWORD_CREDENTIAL / SMTP_PASSWORD_CREDENTIAL: read once, now, only once every account's settings have
 	// passed; the password stays in memory only, in its own account's config. A failure in any account stops the server
 	// (named) before any connection.
@@ -58,16 +67,15 @@ async function main(): Promise<void> {
 			await resolvePasswords(account);
 		} catch (err) {
 			// resolvePasswords rejects only with an Error.
-			console.error(accountProblem(account, (err as Error).message));
-			process.exit(1);
+			stop([accountProblem(account, (err as Error).message)]);
 		}
 	}
-	// ATTACHMENT_DIR's outbox/ and received/ are created last, so a startup that fails before this creates nothing (B12, CO12).
+	// Nothing has been made before this, so a startup that failed on a setting or a password left nothing (B12, CO12). The
+	// log file is first, so that it says why the attachment folders failed.
+	const unusable = logger.openFile();
+	if (unusable !== null) stop([unusable]);
 	const late = prepareAttachments(config);
-	if (late.length) {
-		for (const p of late) console.error(p);
-		process.exit(1);
-	}
+	if (late.length) stop(late);
 
 	const server = createServer(config);
 	await server.connect(new StdioServerTransport());
@@ -87,7 +95,19 @@ async function main(): Promise<void> {
 		? `, tools: ${selection.names.size} of ${toolDefinitions({ ...config, tools: null }).length}` +
 			(selection.notes.length ? ` (${selection.notes.join("; ")})` : "")
 		: "";
-	console.error(`IMAP Email MCP Server ${VERSION} running on stdio${accounts}${tools}`);
+	if (config.log.content) logger.write("warn", "content_logged", () => ({ message: CONTENT_WARNING }), CONTENT_WARNING);
+	const running = `IMAP Email MCP Server ${VERSION} running on stdio${accounts}${tools}`;
+	logger.write("info", "startup", () => ({ message: running }), running);
+}
+
+/**
+ * Print why the server can't start, and end the process with code 1.
+ *
+ * @param reasons The messages, a line each.
+ */
+function stop(reasons: readonly string[]): never {
+	for (const message of reasons) logger.write("error", "startup_failed", () => ({ message }), message);
+	process.exit(1);
 }
 
 /**
@@ -126,6 +146,5 @@ function switchState(
 
 main().catch((err: unknown) => {
 	const logins = loaded ? accountsOf(loaded).flatMap(({ imap, smtp }) => [imap, smtp]) : [];
-	console.error(describeError(err, logins));
-	process.exit(1);
+	stop([describeError(err, logins)]);
 });
