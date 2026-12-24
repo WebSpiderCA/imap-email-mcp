@@ -5,7 +5,8 @@
  * Several accounts (B21): with only the single-account variables, the config is today's, one account named `default`.
  * With an accounts file or numbered variables (accounts.ts finds them), it is `{ accounts: [...], ...server-wide }`:
  * each account a config of today's shape (its own settings and the server-wide ones), which is all a handler is
- * given, so no handler can read another account's settings or password.
+ * given, so no handler can read another account's settings or password. Of the other accounts it has only their
+ * attachment folders' paths and their addresses.
  *
  * @license MIT
  */
@@ -22,6 +23,7 @@ import {
 } from "./accounts.ts";
 import { attachmentFolders, checkAttachmentDir } from "./attachments.ts";
 import { STATE_FILE, stateDirProblem } from "./checkState.ts";
+import { ownAddresses } from "./compose.ts";
 import { logFileProblem } from "./logFile.ts";
 import { LOG_LEVELS, Logger } from "./logger.ts";
 import { readSignature } from "./signatureFile.ts";
@@ -264,8 +266,8 @@ const DEFAULT_ACCOUNT = "default";
  * @param env The environment: process.env by default, or a test's.
  * @return The single account's AccountConfig; or, with an accounts file, numbered variables or more than one way set,
  *   a ServerConfig: `way`, `invalid` (findAccounts' problems, then the server-wide settings'), `accounts` (each one's
- *   config with the server-wide settings, its name, label and prefix, the other accounts' ATTACHMENT_DIRs and, from a
- *   file, the file's path and id), the file's path (from a file) and the server-wide settings. Throws TypeError when
+ *   config with the server-wide settings, its name, label and prefix, the other accounts' ATTACHMENT_DIRs and addresses
+ *   and, from a file, the file's path and id), the file's path (from a file) and the server-wide settings. Throws TypeError when
  *   `env` is null, or (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is a truthy value other
  *   than text (a falsy one, such as false or 0, gives auto).
  */
@@ -293,17 +295,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		label,
 		prefix,
 	}));
-	// Each account's SIGNATURE_FILE is checked against every other account's ATTACHMENT_DIR at every compose, as against
-	// its own (readSignature): a list of paths, nothing else of the other accounts.
+	// A login that isn't an address ("jsmith") says nothing about mail in another account, so it is left out.
+	const addresses = new Map(accounts.map((a) => [a, [...ownAddresses(a)].filter((address) => address.includes("@"))]));
 	const logger = new Logger(
 		accounts.flatMap(({ imap, smtp }) => [imap, smtp]),
 		server.log,
 	);
+	// Each account's SIGNATURE_FILE is checked against every other account's ATTACHMENT_DIR at every compose, as against
+	// its own (readSignature): a list of paths, nothing else of the other accounts.
 	for (const account of accounts) {
 		account.logger = logger;
 		account.otherAttachmentDirs = accounts
 			.filter((a): a is AccountConfig & { attachmentDir: string } => a !== account && !!a.attachmentDir)
 			.map((a) => a.attachmentDir);
+		// Mail from the owner's other accounts isn't a stranger's (B67): a list of addresses, nothing else of those accounts.
+		account.otherOwnAddresses = [
+			...new Set([...addresses].flatMap(([other, list]) => (other === account ? [] : list))),
+		];
 		// The accounts file is never attached (2.3 audit, AC3): readOutboxFile refuses the file it names, and the file read
 		// at startup (its device and file id), wherever it is now. Only the file way has `file` (`in` narrows to it).
 		if ("file" in found && found.file)

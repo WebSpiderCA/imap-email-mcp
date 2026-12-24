@@ -175,7 +175,7 @@ describe("unanswered: true (B25)", () => {
 });
 
 describe("unanswered across accounts and with new_only (B25)", () => {
-	it('"all" leaves out each account\'s own addresses', async () => {
+	it('"all" leaves out every account\'s addresses in each account (B67)', async () => {
 		const work = await accountImap("gmail", "alice", `pw-${randomUUID()}`);
 		const home = await accountImap("plain", "bob", `pw-${randomUUID()}`);
 		const env = {};
@@ -200,15 +200,12 @@ describe("unanswered across accounts and with new_only (B25)", () => {
 		const mcp = await connectConfig(config);
 		try {
 			const res = await call(mcp, "list_emails", { account: "all", unanswered: true, limit: 3, previews: false });
-			const [w, h] = res.accounts;
-			assert.deepEqual(
-				w.messages.map((m) => m.subject),
-				["pending purge", "Message 29", "Message 28"],
-			);
-			assert.deepEqual(
-				h.messages.map((m) => m.subject),
-				["pending purge", "Message 30", "Message 28"],
-			);
+			for (const { messages } of res.accounts) {
+				assert.deepEqual(
+					messages.map((m) => m.subject),
+					["pending purge", "Message 28", "Message 27"],
+				);
+			}
 			const searched = await call(mcp, "search_emails", {
 				account: "all",
 				all_folders: true,
@@ -216,9 +213,12 @@ describe("unanswered across accounts and with new_only (B25)", () => {
 				limit: 50,
 				previews: false,
 			});
-			const subjects = searched.accounts.map((a) => a.messages.map((m) => m.subject));
-			assert.ok(!subjects[0].includes("Message 30") && subjects[0].includes("Message 29"), JSON.stringify(subjects[0]));
-			assert.ok(subjects[1].includes("Message 30") && !subjects[1].includes("Message 29"), JSON.stringify(subjects[1]));
+			assert.equal(searched.accounts.length, 2);
+			for (const { messages } of searched.accounts) {
+				const subjects = messages.map((m) => m.subject);
+				assert.ok(subjects.includes("Message 28"));
+				assert.ok(!subjects.includes("Message 29") && !subjects.includes("Message 30"), JSON.stringify(subjects));
+			}
 		} finally {
 			await mcp.close();
 			for (const s of [work, home]) await close(s.server);
@@ -772,6 +772,205 @@ describe("the reply check names where a reply to the newer message would go, and
 			/A reply to it would go to "frank@example\.com" \(its Reply-To, which differs from its From\)\. /,
 		);
 		assert.equal(smtp.received.length, 0);
+	});
+});
+
+describe("several accounts: mail from the owner's other accounts is the owner's (B67)", () => {
+	const PLAIN = LAYOUTS.plain;
+	const searches = [];
+	let imap;
+	let port;
+	let smtp;
+	let mcp;
+	const hour = (h) => new Date(Date.UTC(2026, 11, 14, h));
+	const msg = (id, h, from, lines = []) => ({
+		raw: [`From: ${from}`, `Subject: ${id}`, `Message-ID: <${id}@example.com>`, ...lines, "", "text", ""].join("\r\n"),
+		internaldate: hour(h),
+	});
+	const answers = (id) => `In-Reply-To: <${id}@example.com>`;
+
+	/** The numbered variables for `accounts`, each an envFor of its own; only the first is ever connected to. */
+	const numbered = (accounts) =>
+		Object.fromEntries(
+			accounts.flatMap(({ name, ...settings }, i) => [
+				[`IMAP_${i + 1}_NAME`, name],
+				...Object.entries(settings).map(([key, value]) => [`IMAP_${i + 1}_${key.replace(/^IMAP_/, "")}`, value]),
+			]),
+		);
+	const work = (extra) => ({ name: "work", ...envFor(port, { SMTP_USER: "alias@example.com", ...extra }) });
+	const home = () => ({
+		name: "home",
+		...envFor(1, { IMAP_HOST: "home.invalid", IMAP_USER: "Box@Home.example", IMAP_PASSWORD: "pw-home" }),
+		EMAIL_FROM: "My Home <me@home.example>",
+	});
+	// A login that isn't an address, and no EMAIL_FROM: this account adds nothing.
+	const side = () => {
+		const { EMAIL_FROM: _, ...settings } = envFor(1, { IMAP_HOST: "side.invalid", IMAP_USER: "jsmith" });
+		return { name: "side", ...settings };
+	};
+
+	before(async () => {
+		const storage = PLAIN.storage();
+		storage.INBOX = {
+			messages: [
+				msg("one", 1, "Alice <alice@example.com>", ["To: me@example.com"]),
+				msg("two", 2, "My Home <ME@home.example>", ["To: alice@example.com", answers("one")]),
+				msg("three", 3, "jsmith-friend@example.com"),
+				msg("four", 4, "Bob <bob@example.com>", [
+					"To: Me <me@example.com>, My Home <Me@Home.example>, carol@example.com",
+					"Cc: ALIAS@example.com, box@home.example, jsmith@example.com",
+				]),
+				msg("five", 5, "Dan <dan@example.com>", ["Reply-To: Me@Home.example, me@example.com", answers("three")]),
+				msg("six", 6, "box@HOME.example", ["To: me@example.com"]),
+			],
+		};
+		imap = hoodiecrow({ storage, plugins: [recordCommands(["UID SEARCH"], searches)] });
+		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		port = imap.address().port;
+		smtp = await startSmtp();
+		mcp = await connectMcp(numbered([work(sendEnv(smtp)), home(), side()]));
+	});
+	after(async () => {
+		await mcp?.close();
+		if (smtp) await close(smtp.server);
+		if (imap) await close(imap);
+	});
+
+	it("an account's config has the others' addresses, once each, and nothing else of them", () => {
+		const { accounts } = loadConfig(numbered([work(), home(), side(), { ...home(), name: "twin" }]));
+		assert.deepEqual(
+			accounts.map((a) => a.otherOwnAddresses),
+			[
+				["me@home.example", "box@home.example"],
+				["me@example.com", "alias@example.com", "me@home.example", "box@home.example"],
+				["me@example.com", "alias@example.com", "me@home.example", "box@home.example"],
+				["me@example.com", "alias@example.com", "me@home.example", "box@home.example"],
+			],
+		);
+		assert.doesNotMatch(JSON.stringify(accounts[0]), /home\.invalid|side\.invalid|pw-home|jsmith|My Home/);
+		assert.equal("otherOwnAddresses" in loadConfig(envFor(1)), false, "one account: nothing is added");
+	});
+
+	it("unanswered leaves out mail from the other account's addresses, and a login that isn't an address hides nothing", async () => {
+		searches.length = 0;
+		const res = await call(mcp, "list_emails", { account: "work", unanswered: true, previews: false });
+		assert.deepEqual(uids(res), [5, 4, 3, 1]);
+		assert.equal(res.total_matches, 4);
+		const froms = [...searches.join("\n").matchAll(/FROM "?([^\s")]+)/g)].map((m) => m[1]);
+		assert.deepEqual(froms, ["me@example.com", "alias@example.com", "me@home.example", "box@home.example"]);
+		const found = await call(mcp, "search_emails", {
+			account: "work",
+			unanswered: true,
+			subject: "o",
+			previews: false,
+		});
+		assert.deepEqual(uids(found), [4, 1]);
+	});
+
+	it("one account: the search names its own addresses only, as before", async () => {
+		const single = await connectMcp(envFor(port, { SMTP_USER: "alias@example.com" }));
+		try {
+			searches.length = 0;
+			const res = await call(single, "list_emails", { unanswered: true, previews: false });
+			assert.deepEqual(uids(res), [6, 5, 4, 3, 2, 1]);
+			assert.equal(searches.length, 1);
+			assert.match(
+				searches[0],
+				/^\S+ UID SEARCH UNANSWERED UNDRAFT NOT \(?OR FROM "?me@example\.com"? FROM "?alias@example\.com"?\)?\s*$/,
+			);
+			assert.match(
+				(await call(single, "create_draft", { reply_to_uid: 1, body: "x" })).error,
+				/a newer one from someone else is UID 2 in "INBOX"/,
+			);
+		} finally {
+			await single.close();
+		}
+	});
+
+	it("20 accounts with three addresses each: one search with all 60", async () => {
+		const many = Array.from({ length: 19 }, (_, i) => ({
+			name: `n${i}`,
+			...envFor(1, { IMAP_USER: `login${i}@${"d".repeat(60)}.example`, SMTP_USER: `smtp${i}@many.example` }),
+			EMAIL_FROM: `from${i}@many.example`,
+		}));
+		const client = await connectMcp(numbered([{ ...work(), IMAP_USER: "testuser" }, ...many]));
+		try {
+			searches.length = 0;
+			assert.deepEqual(
+				uids(await call(client, "list_emails", { account: "work", unanswered: true, previews: false })),
+				[6, 5, 4, 3, 2, 1],
+			);
+			assert.equal(searches.length, 1);
+			assert.equal(searches[0].match(/FROM /g).length, 2 + 19 * 3);
+		} finally {
+			await client.close();
+		}
+	});
+
+	it("a refused search's error names no address, even when the server repeats the command", async () => {
+		const echo = (server) =>
+			server.setCommandHandler("UID SEARCH", (connection, parsed, data, callback) => {
+				const text = { type: "TEXT", value: `Can't do ${String(data).trim()}` };
+				connection.send({ tag: parsed.tag, command: "NO", attributes: [text] }, "UID SEARCH", parsed, data);
+				callback();
+			});
+		const server = hoodiecrow({ storage: PLAIN.storage(), plugins: [echo] });
+		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		let client;
+		try {
+			client = await connectMcp(numbered([{ ...work(), IMAP_PORT: String(server.address().port) }, home()]));
+			for (const account of ["work", ["work"]]) {
+				const res = await call(client, "list_emails", { account, unanswered: true });
+				assert.match(JSON.stringify(res), /The server refused to search/);
+				assert.doesNotMatch(JSON.stringify(res), /home\.example/i);
+			}
+		} finally {
+			await client?.close();
+			await close(server);
+		}
+	});
+
+	/** The To and Cc addresses of the newest draft. */
+	const lastDraft = async () => {
+		const { parsed } = (await inspect(port, PLAIN.drafts)).at(-1);
+		return [parsed.to, parsed.cc].map((field) => (field?.value ?? []).map((a) => a.address));
+	};
+
+	it("a reply isn't refused because the owner wrote last from another account, and goes to the sender only", async () => {
+		const draft = await call(mcp, "create_draft", { account: "work", reply_to_uid: 1, body: "x" });
+		assert.ok(!draft.error, draft.error);
+		assert.equal(draft.reply_to_latest, "checked");
+		assert.deepEqual(await lastDraft(), [["alice@example.com"], []]);
+		const sent = await call(mcp, "send_email", { account: "work", reply_to_uid: 1, body: "x" });
+		assert.equal(sent.reply_to_latest, "checked");
+		assert.deepEqual(
+			smtp.received.at(-1).envelope.rcptTo.map((r) => r.address),
+			["alice@example.com"],
+		);
+	});
+
+	it("reply_all keeps the owner's other address in To and Cc, and leaves out only the account's own", async () => {
+		const res = await call(mcp, "create_draft", { account: "work", reply_to_uid: 4, reply_all: true, body: "x" });
+		assert.ok(!res.error, res.error);
+		assert.deepEqual(await lastDraft(), [
+			["bob@example.com", "Me@home.example", "carol@example.com"],
+			["box@home.example", "jsmith@example.com"],
+		]);
+	});
+
+	it("a reply to mail from the other account goes to it", async () => {
+		const res = await call(mcp, "create_draft", { account: "work", reply_to_uid: 6, body: "x" });
+		assert.ok(!res.error, res.error);
+		assert.deepEqual(await lastDraft(), [["box@home.example"], []]);
+	});
+
+	it("a refusal still names the other account's address as where a reply would go", async () => {
+		const res = await call(mcp, "create_draft", { account: "work", reply_to_uid: 3, body: "x" });
+		assert.match(res.error, /a newer one from someone else is UID 5 in "INBOX"/);
+		assert.match(
+			res.error,
+			/A reply to it would go to "Me@Home\.example" \(its Reply-To, which differs from its From\)\./,
+		);
 	});
 });
 

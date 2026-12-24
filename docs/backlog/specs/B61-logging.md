@@ -73,7 +73,8 @@ Checked against a5a7aad (B60's head).
 - **Content (3)** is logged by one event, `tool_result`, at `debug`: the result as the client got it and, for a failure,
   the chain of causes. So content needs `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`; the warning says so.
 - **The logger reaches the clients through the account's config** (`logger`, one for the server, made by `loadConfig`): a
-  handler is given nothing else. A config made by hand has none, and then only the plain messages are printed.
+  handler is given nothing else. Its logins are a `#` field, so no handler can read another account's password through it
+  (B67's test of what an account's config holds found that). A config made by hand has none, and then only the plain messages are printed.
 - **The file, stricter than the spec:** one that others can read is refused too (the goal says only the user can read it),
   and so is one with another hard link, or that is the accounts file, a `SIGNATURE_FILE` or `state.json` (or would
   replace one when renamed). Its folder must exist and pass `othersMayWrite`, for a new file as well.

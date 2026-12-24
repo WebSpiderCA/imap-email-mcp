@@ -77,7 +77,8 @@ function spellingsOf(pass: string): string[] {
  * its caller. The first failure is reported on stderr, the later ones aren't.
  */
 export class Logger {
-	private readonly logins: readonly Secret[];
+	/** `#`, not `private`: an account's config carries the logger, and nothing there may read another account's password. */
+	readonly #logins: readonly Secret[];
 	private readonly settings: LogSettings;
 	private readonly file: LogFile | null;
 	private isFileOpen: boolean;
@@ -91,7 +92,7 @@ export class Logger {
 	 * @param settings The three settings; without them only plain messages are printed.
 	 */
 	public constructor(logins: readonly Secret[] = [], settings: LogSettings = NO_LOG) {
-		this.logins = logins;
+		this.#logins = logins;
 		this.settings = settings;
 		this.file = settings.file === null ? null : new LogFile(settings.file);
 		this.isFileOpen = false;
@@ -172,7 +173,7 @@ export class Logger {
 
 	/** `text` with every account's passwords replaced, in every form redactSecret knows of each of spellingsOf's. */
 	private redact(text: string): string {
-		const secrets = this.logins.flatMap(({ user, pass }) =>
+		const secrets = this.#logins.flatMap(({ user, pass }) =>
 			pass ? spellingsOf(pass).map((spelling) => ({ user, pass: spelling })) : [],
 		);
 		return redactSecret(text, secrets);

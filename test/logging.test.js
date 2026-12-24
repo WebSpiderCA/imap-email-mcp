@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
 import { getErrorKind, InputError } from "../src/lib/errors.ts";
@@ -471,6 +472,9 @@ describe("the log settings (B61)", () => {
 		const config = loadConfig({ ...numbered, IMAP_LOG_LEVEL: "warn" });
 		assert.deepEqual([config.log.level, config.accounts[0].log.level], ["warn", "warn"]);
 		assert.equal(config.accounts[0].logger, config.logger);
+		// A handler is given its own account's config, which carries the logger: no other account's password is in reach.
+		const { logger } = loadConfig({ ...numbered, IMAP_1_PASSWORD: "in-no-field" });
+		assert.ok(!(inspect(logger, { depth: null, showHidden: true }) + JSON.stringify(logger)).includes("in-no-field"));
 		assert.deepEqual(validateConfig(loadConfig({ ...numbered, IMAP_1_LOG_LEVEL: "warn" })), [
 			"IMAP_1_LOG_LEVEL is not an account setting (IMAP_LOG_LEVEL is server-wide: set it once, as IMAP_LOG_LEVEL)",
 		]);

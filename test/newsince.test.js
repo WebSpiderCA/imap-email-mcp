@@ -4,6 +4,7 @@
 // server. Every test has its own temporary directory, removed in a finally, and its own mock IMAP server.
 import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs, {
 	chmodSync,
@@ -14,6 +15,7 @@ import fs, {
 	readFileSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -31,7 +33,7 @@ import {
 } from "../src/lib/checkState.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { InputError } from "../src/lib/errors.ts";
-import { call, connectConfig, connectMcp, envFor } from "./support/mcp.js";
+import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv } from "./support/mcp.js";
 import { accountImap, appendRaw, startImap, unsolicitedFetch } from "./support/mocks.js";
 
 /** A fresh temporary directory for `fn(base)`, removed afterwards whatever happens. */
@@ -289,6 +291,106 @@ describe("new mail since the last check (B23)", () => {
 			}
 		});
 	});
+
+	// B67: a folder that didn't exist yet was accepted without a look at the folders above it.
+	it("startup on Linux and macOS: a missing IMAP_STATE_DIR is refused when others can write the folders above it, naming no path", async () => {
+		await inTempDir(async (base) => {
+			const advice =
+				"only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)";
+			// base, the nearest folder that exists, stands for /home/me; above it are /home and /.
+			const asked = [];
+			const folder = (uid, mode) => ({ uid, mode: 0o40000 | mode, isDirectory: () => true });
+			const posix = (stats) => ({
+				platform: "linux",
+				uid: 1000,
+				realpath: (path) => {
+					asked.push(path);
+					return "/home/me";
+				},
+				stat: (path) => stats[path] ?? folder(0, 0o755),
+			});
+			const missing = join(base, "a", "b", "state");
+			const mine = folder(1000, 0o755);
+			for (const [stats, problem] of [
+				[{ "/home/me": mine }, null],
+				[{ "/home/me": folder(0, 0o755) }, null],
+				[{ "/home/me": folder(1000, 0o775) }, "is writable by group or others"],
+				[{ "/home/me": folder(1000, 0o757) }, "is writable by group or others"],
+				[{ "/home/me": folder(1001, 0o755) }, "is owned by another user"],
+				// The sticky bit keeps others from replacing a folder, not from making a missing one first.
+				[{ "/home/me": folder(0, 0o1777) }, "is writable by group or others"],
+				[{ "/home/me": mine, "/home": folder(0, 0o1777) }, null],
+				[{ "/home/me": mine, "/home": folder(0, 0o777) }, "is writable by group or others"],
+				[{ "/home/me": mine, "/": folder(1001, 0o755) }, "is owned by another user"],
+			]) {
+				const expected = problem && `IMAP_STATE_DIR: a folder above it ${problem}; ${advice}`;
+				for (const dir of [missing, join(base, "state")]) {
+					asked.length = 0;
+					assert.equal(stateDirProblem(dir, posix(stats)), expected);
+					assert.equal(asked[0], base, "the nearest folder that exists is the one checked");
+				}
+			}
+			const open = posix({ "/home/me": folder(1000, 0o777) });
+			assert.equal(stateDirProblem(missing, { ...open, platform: "win32" }), null, "Windows has no such modes");
+
+			// A link (on Windows a junction) to a folder that isn't there: as the folder itself, and among those above it.
+			const link = join(base, "link");
+			symlinkSync(join(base, "gone"), link, "junction");
+			const safe = posix({ "/home/me": mine });
+			assert.equal(stateDirProblem(link, safe), "IMAP_STATE_DIR can't be checked (ENOENT)");
+			assert.equal(stateDirProblem(`${link}/`, safe), "IMAP_STATE_DIR can't be checked (ENOENT)");
+			assert.equal(
+				stateDirProblem(join(link, "state"), safe),
+				"IMAP_STATE_DIR: a folder above it can't be checked (ENOENT)",
+			);
+			assert.equal(stateDirProblem(link, { ...safe, platform: "win32" }), null);
+			mkdirSync(join(base, "gone"));
+			asked.length = 0;
+			assert.equal(stateDirProblem(join(link, "state"), safe), null);
+			assert.equal(asked[0], link, "a link to a folder is checked as the path was given, so its own folder counts too");
+			assert.deepEqual(readdirSync(base).sort(), ["gone", "link"], "nothing was made");
+		});
+	});
+
+	it(
+		"startup: a missing IMAP_STATE_DIR under a folder others can write stops the server, and nothing is made",
+		{ skip: process.platform === "win32" && "Windows has no such modes" },
+		async () => {
+			await inTempDir(async (base) => {
+				const shared = join(base, "shared");
+				const own = join(shared, "own");
+				mkdirSync(own, { recursive: true });
+				const link = join(base, "link");
+				symlinkSync(own, link);
+				const start = (dir) =>
+					spawnSync(process.execPath, [INDEX_PATH], {
+						env: indexEnv(envFor(1, { IMAP_STATE_DIR: dir })),
+						input: "",
+						encoding: "utf8",
+						timeout: 30_000,
+					});
+				for (const [mode, dir] of [
+					[0o777, join(shared, "state")],
+					[0o1777, join(shared, "a", "state")],
+					[0o775, join(own, "state")],
+					[0o777, join(link, "state")],
+				]) {
+					chmodSync(shared, mode);
+					const { status, stderr } = start(dir);
+					assert.equal(status, 1, stderr);
+					assert.match(stderr, /^IMAP_STATE_DIR: a folder above it is writable by group or others; /);
+					assert.ok(!stderr.includes(base), "no path");
+				}
+				chmodSync(shared, 0o755);
+				for (const dir of [join(shared, "a", "state"), join(link, "state")]) {
+					const { status, stderr } = start(dir);
+					assert.equal(status, 0, stderr);
+					assert.match(stderr, /running on stdio/);
+				}
+				assert.deepEqual([readdirSync(shared), readdirSync(own)], [["own"], []], "the first mark makes the folder");
+			});
+		},
+	);
 
 	it("first check: the newest limit, first_check: true; mark_checked stores UIDNEXT - 1 in a file of the documented shape", async () => {
 		await withState(async ({ mcp, stateDir }) => {

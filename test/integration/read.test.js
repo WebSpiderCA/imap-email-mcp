@@ -217,6 +217,32 @@ describe("reading a Dovecot mailbox", () => {
 		assert.equal(found.total_matches, 2);
 	});
 
+	it("unanswered leaves out mail from any of 20 accounts, with 59 long addresses in one search", async () => {
+		// Each address is 250 characters, so the command is about 15 KB: longer than any real settings make it.
+		const long = (name) =>
+			`${name}@${"d".repeat(60)}.${"e".repeat(60)}.${"f".repeat(60)}.${"g".repeat(47)}.example.org`.padStart(250, "x");
+		const accounts = [accountEnv("alice")];
+		for (let n = 1; n < 20; n++) {
+			accounts.push({
+				...accountEnv("bob"),
+				IMAP_USER: long(`login${n}`),
+				SMTP_USER: long(`smtp${n}`),
+				EMAIL_FROM: n === 19 ? "Priya Nair <Priya@Example.ORG>" : long(`from${n}`),
+			});
+		}
+		const numbered = accounts.flatMap((settings, i) => [
+			[`IMAP_${i + 1}_NAME`, `n${i + 1}`],
+			...Object.entries(settings).map(([key, value]) => [`IMAP_${i + 1}_${key.replace(/^IMAP_/, "")}`, value]),
+		]);
+		const several = await connect(Object.fromEntries(numbered));
+		try {
+			const found = await call(several, "list_emails", { account: "n1", unanswered: true });
+			assert.deepEqual(subjects(found), [digest, logo, figures]);
+		} finally {
+			await several.close();
+		}
+	});
+
 	it("IGNORE_SENDERS hides a sender, and include_ignored shows it", async () => {
 		const ignoring = await connect(accountEnv("alice", { IGNORE_SENDERS: "@lists.example.org" }));
 		try {

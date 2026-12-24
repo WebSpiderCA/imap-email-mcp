@@ -208,8 +208,8 @@ type MarkExecFile = (
 
 /**
  * One account's config: what a tool handler is given, and no other account's settings or password (B21); with
- * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`). The single account's
- * config is the whole config and has none of the fields marked "several accounts". Made by config.ts (loadOne, then
+ * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`) and addresses
+ * (`otherOwnAddresses`). The single account's config is the whole config and has none of the fields marked "several accounts". Made by config.ts (loadOne, then
  * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.ts, signatureFile.ts,
  * checkState.ts, server.ts, index.ts).
  */
@@ -259,6 +259,11 @@ export type AccountConfig = TestSettings & {
 	prefix?: string | null;
 	/** Several accounts: every other account's ATTACHMENT_DIR, which this account's SIGNATURE_FILE must stay out of. */
 	otherAttachmentDirs?: string[];
+	/**
+	 * Several accounts: the other accounts' addresses (each one's ownAddresses with an @, once each), so mail from them
+	 * counts as the owner's (compose.ts's ownerAddresses). A reply's recipients never depend on them.
+	 */
+	otherOwnAddresses?: string[];
 	/** Several accounts from a file: IMAP_ACCOUNTS_FILE's path, which is never attached (2.3 audit, AC3). */
 	accountsFile?: string;
 	/** Several accounts from a file: the accounts file's device and file id as read. */
