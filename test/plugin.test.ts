@@ -203,8 +203,15 @@ describe("the plugin's skill (B70)", () => {
 		const names = tools.map(({ name }) => name);
 		for (const name of names) assert.ok(skill.includes(`\`${name}\``), name);
 		const args = tools.flatMap(({ inputSchema }) => Object.keys(inputSchema.properties));
-		// `permanent` is listed only with ALLOW_PERMANENT_DELETE; the other two are fields of get_email's result.
-		const known = new Set<string | undefined>([...names, ...args, "permanent", "text_truncated", "text_next_offset"]);
+		// `permanent` is listed only with ALLOW_PERMANENT_DELETE; the others are fields of a result.
+		const known = new Set<string | undefined>([
+			...names,
+			...args,
+			"permanent",
+			"text_truncated",
+			"text_next_offset",
+			"removed_images",
+		]);
 		const used = [...skill.matchAll(/`([a-z]+(?:_[a-z]+)+|[a-z]+(?=: (?:true|false|")))/g)].map(([, word]) => word);
 		assert.ok(used.length > 40, `${used.length} names`);
 		assert.deepEqual(

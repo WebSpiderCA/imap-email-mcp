@@ -9,6 +9,7 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
@@ -167,11 +168,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 				await call(client, "update_draft", { uid: d.uid, body: "Third" });
 				d = await draft("sig upd");
 				assert.equal(text(d), "Third\n\n-- \nDaryl Q\n<b>WebSpider</b> & co", "a new body without it gets it");
-				assert.equal(
-					d.parsed.html,
-					"<p>Second</p><br><br>-- <br>Daryl Q<br>&lt;b&gt;WebSpider&lt;/b&gt; &amp; co",
-					"the kept HTML is not signed again",
-				);
+				assert.equal(d.parsed.html, false, "the old HTML goes with the old text (D61)");
 				await call(client, "update_draft", { uid: d.uid, subject: "sig upd 2" });
 				assert.equal(
 					text(await draft("sig upd 2")),
@@ -206,7 +203,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 					const d = await draft("sig changed");
 					assert.equal(text(d), "Two\n\n-- \nDaryl Q\n<b>WebSpider</b> & co", "the old signature stays; no second one");
 					assert.equal(d.parsed.html, "<p>Two</p><br><br>-- <br>Daryl Q<br>&lt;b&gt;WebSpider&lt;/b&gt; &amp; co");
-					// A new body is signed; the kept HTML (saved unsigned) is left exactly as it was.
+					// A draft saved unsigned: a change of its subject signs neither part.
 					await call(client, "create_draft", {
 						to: "a@example.com",
 						subject: "sig kept",
@@ -214,9 +211,9 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 						html: "<p>K</p>",
 						signature: false,
 					});
-					await call(client, "update_draft", { uid: (await draft("sig kept")).uid, body: "K2" });
-					const k = await draft("sig kept");
-					assert.equal(text(k), "K2\n\n-- \nBrand New");
+					await call(client, "update_draft", { uid: (await draft("sig kept")).uid, subject: "sig kept 2" });
+					const k = await draft("sig kept 2");
+					assert.equal(text(k), "K");
 					assert.equal(k.parsed.html, "<p>K</p>", "a kept part is never signed");
 				} finally {
 					writeFileSync(sigFile, SIG);
@@ -2095,5 +2092,125 @@ describe("plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
 			await client.close();
 			await new Promise<void>((resolve) => gmail.close(resolve));
 		}
+	});
+});
+
+describe("one new part of a draft never leaves the other's old text (D61)", () => {
+	const L = LAYOUTS.gmail;
+	const REMOVED =
+		'removed: the draft is plain text now (for a formatted one, give the body again with body_format "markdown", or html)';
+	const PNG = "Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n";
+	/** A draft of another mail program: two parts, a pasted picture the HTML shows, a file it shows too, and a file. */
+	const foreign =
+		"From: me@example.com\r\nTo: a@example.com\r\nSubject: foreign\r\nMIME-Version: 1.0\r\n" +
+		'Content-Type: multipart/mixed; boundary="MM"\r\n\r\n--MM\r\nContent-Type: multipart/related; boundary="RR"\r\n\r\n' +
+		'--RR\r\nContent-Type: multipart/alternative; boundary="AA"\r\n\r\n--AA\r\nContent-Type: text/plain\r\n\r\nOLD TEXT\r\n' +
+		'--AA\r\nContent-Type: text/html\r\n\r\n<p>OLD HTML <img src="cid:pasted"><img src="cid:file"></p>\r\n--AA--\r\n' +
+		`--RR\r\nContent-Type: image/png; name="pasted.png"\r\nContent-ID: <pasted>\r\nContent-Disposition: inline; filename="pasted.png"\r\n${PNG}` +
+		`--RR\r\nContent-Type: image/png; name="file.png"\r\nContent-ID: <file>\r\nContent-Disposition: attachment; filename="file.png"\r\n${PNG}` +
+		`--RR--\r\n--MM\r\nContent-Type: image/png; name="loose.png"\r\nContent-Disposition: inline; filename="loose.png"\r\n${PNG}--MM--\r\n`;
+	let imap: MockImapServer;
+	let port: number;
+	let smtp: CapturingSmtp;
+	let dir: string;
+	let mcp: Client;
+
+	before(async () => {
+		imap = await startImap("gmail");
+		({ port } = imap.address() as AddressInfo);
+		smtp = await startSmtp();
+		dir = mkdtempSync(join(tmpdir(), "imap-mcp-d61-"));
+		writeFileSync(join(dir, "sig.txt"), "Me & co\n");
+		mcp = await connectMcp(envFor(port, { ...sendEnv(smtp), SIGNATURE_FILE: join(dir, "sig.txt") }));
+	});
+	after(async () => {
+		await mcp.close();
+		await new Promise<void>((done) => imap.close(done));
+		await new Promise<void>((done) => smtp.server.close(done));
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	const stored = async (uid: number | null): Promise<InspectedMessage> =>
+		(await inspect(port, L.drafts)).find((m) => m.uid === uid) as InspectedMessage;
+	const text = (m: InspectedMessage): string => (m.parsed.text ?? "").replace(/\n+$/, "");
+	const update = async (args: ToolArgs): Promise<Reply<"update_draft">> => {
+		const res = await call(mcp, "update_draft", { signature: false, ...args });
+		assert.ok(!res.error, res.error);
+		return res;
+	};
+
+	it("a new body on a forward takes the old text and the forwarded text out of both parts", async () => {
+		const made = await call(mcp, "create_draft", {
+			forward_uid: 5,
+			forward_folder: L.odd,
+			to: "client@example.com",
+			body: "our margin is 40%",
+			signature: false,
+		});
+		assert.match(String((await stored(made.uid)).parsed.html), /margin is 40%/, "a forward of HTML mail has HTML");
+		const res = await update({ uid: made.uid, body: "Please call me." });
+		assert.equal(res.html, REMOVED);
+		assert.equal((await call(mcp, "send_draft", { uid: res.new_uid })).sent, true);
+		const raw = String(smtp.received.at(-1)?.raw);
+		assert.match(raw, /Please call me\./);
+		assert.doesNotMatch(raw, /margin|Forwarded message|text\/html/);
+	});
+
+	it("a new body on another program's draft takes its HTML and pasted pictures out, and keeps its files", async () => {
+		await appendRaw(port, L.drafts, foreign, ["\\Draft"]);
+		const uid = (await inspect(port, L.drafts)).at(-1)?.uid;
+		const res = await update({ uid, body: "NEW" });
+		assert.equal(res.html, REMOVED);
+		assert.deepEqual(res.removed_images, [{ filename: "pasted.png", size: 8 }]);
+		assert.deepEqual(
+			res.kept_attachments.map((a) => a.filename),
+			["file.png", "loose.png"],
+		);
+		const now = await stored(res.new_uid);
+		assert.equal(text(now), "NEW");
+		assert.equal(now.parsed.html, false);
+		assert.doesNotMatch(now.raw, /OLD|pasted/);
+	});
+
+	it("new html alone has the text made from it, signed as the HTML is", async () => {
+		const args = { to: "a@example.com", subject: "price", body: "Price: 100", html: "<p>Price: 100</p>" };
+		const made = await call(mcp, "create_draft", args);
+		const res = await update({ uid: made.uid, html: "<p>Price: <b>250</b></p>", signature: true });
+		assert.equal(res.text, "replaced: made from the new html");
+		assert.equal(res.html, undefined);
+		const now = await stored(res.new_uid);
+		assert.equal(text(now), "Price: 250\n\n-- \nMe & co");
+		assert.equal(now.parsed.html, "<p>Price: <b>250</b></p><br><br>-- <br>Me &amp; co");
+	});
+
+	it("new html that has no text, or can't be turned into text, leaves the text part out", async () => {
+		for (const [html, why] of [
+			["<div></div>", "it has none"],
+			["<ul>".repeat(60) + "x", "it is nested too deeply to turn into text"],
+		] as const) {
+			const made = await call(mcp, "create_draft", { to: "a@example.com", subject: "s", body: "OLD" });
+			const res = await update({ uid: made.uid, html, signature: true });
+			assert.equal(res.text, `left out: no text could be made from the new html (${why})`);
+			const { raw } = await stored(res.new_uid);
+			assert.doesNotMatch(raw, /OLD|text\/plain/);
+			assert.match(raw, /text\/html/);
+		}
+	});
+
+	it("both parts given, a blank html, and a change of the subject alone do what they say", async () => {
+		const args = { to: "a@example.com", subject: "s", body: "one", html: "<p>one</p>", signature: false };
+		const made = await call(mcp, "create_draft", args);
+		const subject = await update({ uid: made.uid, subject: "t" });
+		assert.deepEqual([subject.text, subject.html], [undefined, undefined]);
+		assert.equal((await stored(subject.new_uid)).parsed.html, "<p>one</p>");
+		const both = await update({ uid: subject.new_uid, body: "two", html: "<p>2</p>" });
+		assert.deepEqual([both.text, both.html], [undefined, undefined]);
+		assert.equal(text(await stored(both.new_uid)), "two");
+		const blank = await update({ uid: both.new_uid, html: "" });
+		assert.equal(blank.html, REMOVED);
+		const now = await stored(blank.new_uid);
+		assert.deepEqual([text(now), now.parsed.html], ["two", false]);
+		const plain = await update({ uid: blank.new_uid, body: "three" });
+		assert.equal(plain.html, undefined, "a draft without HTML loses none");
 	});
 });

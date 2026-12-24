@@ -190,7 +190,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 
 - **Who gets it.** Read To, Cc and Bcc. A reply goes to the address that the sender chose for replies, which can differ from the one it came from. The result then has `reply_to_differs`. With `send_email` you see that after the email has gone, with a draft before.
 - **Your own other address.** `reply_all` leaves out the addresses of the account that replies. It keeps your other accounts' addresses when they are on the email, so the others see them.
-- **What the reader sees.** An email can hold its text twice, plain and formatted (HTML), and most mail programs show the formatted one. When the assistant changes only the `body` of a draft that has both, the old formatted text stays. So don't go by the text in the chat: look at the draft in your own mail program.
+- **What the reader sees.** An email can hold its text twice, plain and formatted (HTML), and most mail programs show the formatted one. When the assistant changes the text of a draft, the old text goes from both, so nothing you had taken out is sent along. But the two are written apart when the assistant gives both, so don't go by the text in the chat: look at the draft in your own mail program.
 - **Attachments.** A forward carries the attachments of the original, also without `ATTACHMENT_DIR`.
 - **The safest way:** let the assistant make a draft, read the draft in your own mail program, and then send it from there or have it sent with `send_draft`. That sends the draft as it was saved.
 

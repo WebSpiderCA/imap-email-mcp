@@ -20,9 +20,9 @@ PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https
 **Compatibility:** no tool, argument, result field or setting was renamed or removed. Three things can stop an existing
 setup from starting (Breaking below): a client config that names `src/index.js`, a Node.js older than 22.18, and a
 setting or a state folder that the server used to accept and now refuses, saying which. Some arguments that used to be
-guessed at or ignored are now errors, and nothing is changed then: `include_html`, `seen`, `flagged` and `permanent`
+guessed at or ignored are now errors, and nothing is changed then: a recipient that can't be read, `include_html`, `seen`, `flagged` and `permanent`
 with anything but `true` or `false`, and dates before 1900. Results have more in them: `structuredContent` on four
-tools, `not_updated` for one `uid` too, `disconnect` after a send, `html_skipped` and `has_html` for HTML that isn't in the text, and, with several accounts, `scanned` in more cases.
+tools, `not_updated` for one `uid` too, `disconnect` after a send, a draft's `bcc` and what became of its other text part, `html_skipped` and `has_html` for HTML that isn't in the text, and, with several accounts, `scanned` in more cases.
 With several accounts, `unanswered` and the check before a reply now count all your accounts' addresses as yours. Code
 that embeds the server must import from `dist/lib/` instead of `src/lib/`; type declarations are there too.
 
@@ -104,6 +104,12 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Changed
 
+- **A new `body` for a draft removes its old HTML.** `update_draft` with `body` alone used to change only the plain text.
+  The HTML, which most mail programs show, kept the old text, also in a forward whose HTML this server had made. The draft
+  is now plain text, without the images that were embedded in the HTML, and the result says so (`html`,
+  `removed_images`). To keep a draft formatted, give `body_format: "markdown"` or `html` with the new `body`. In the same
+  way, `html` alone now has the plain text made from it. See [Changing a draft's
+  text](docs/reference/tool-behaviour.md#changing-a-drafts-text).
 - **The README is short, and new.** Every setting is now described in [docs/reference/configuration.md](docs/reference/configuration.md), and the
   rules behind the tools in [docs/reference/tool-behaviour.md](docs/reference/tool-behaviour.md). The lines for `claude mcp add`
   give `ALLOW_SEND=false` and `ALLOW_PERMANENT_DELETE=false`, so that a project folder's settings can't turn them on.

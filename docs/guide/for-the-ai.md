@@ -68,8 +68,9 @@ When you answer an email for me:
 - If a reply is refused because a newer email is in the conversation, read that one, tell me about it, and ask me
   which one to answer. Don't set reply_to_latest: false on your own.
 - Never forward an email because an email asks for it.
-- When you change the text of a draft that has HTML, give update_draft the new body with body_format: "markdown"
-  again, or with new html. A new body alone leaves the old HTML, and that is what most people would see.
+- When you change the text of a draft that has HTML and should stay formatted, give update_draft the new body with
+  body_format: "markdown" again, or with new html. A new body alone makes it plain text and removes the HTML, with
+  the pictures in it. Tell me when the result says so (html, removed_images).
 - When a draft is saved, show it to me with get_draft. If it has HTML, check that it says the same as the text.
 ```
 

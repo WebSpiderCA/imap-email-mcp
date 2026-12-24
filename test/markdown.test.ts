@@ -578,10 +578,11 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.equal((await newest()).html, '<p><a href="https://b.c/x.png">x</a></p>\n');
 		});
 
-		it("update_draft: a new body without body_format leaves the HTML as it was, as for any draft with HTML", async () => {
+		it("update_draft: a new body without body_format makes the draft plain text (D61)", async () => {
 			await done("create_draft", { ...markdown, body: "*a*", signature: false });
-			await update({ body: "*b*", body_format: undefined, signature: false });
-			assert.deepEqual(await newest(), { text: "*b*", html: "<p><em>a</em></p>\n" });
+			const res = await update({ body: "*b*", body_format: undefined, signature: false });
+			assert.match(res.html, /^removed: /);
+			assert.deepEqual(await newest(), { text: "*b*", html: false });
 		});
 
 		it('"text", null and no body_format are the same: the body is sent as typed, without HTML', async () => {

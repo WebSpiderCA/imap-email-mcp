@@ -31,6 +31,8 @@ import { NO_CONTENT_ACCESS } from "../constants.ts";
 import { ImapError, InputError } from "../errors.ts";
 import { formatAddresses } from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.ts";
+import { textOfHtml } from "../mailText.ts";
+import type { HtmlSkipReason } from "../mailText.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
@@ -60,6 +62,7 @@ import {
 	requireDraftFlag,
 	signatureProp,
 	switchProp,
+	textProp,
 	uidProp,
 	UNTRUSTED,
 	windowInput,
@@ -106,7 +109,7 @@ type UpdatedDraftMail = {
 	headers?: MailComposerOptions["headers"];
 };
 
-/** update_draft's kept_attachments entry: a kept stored attachment's name (none when it had none) and its bytes. */
+/** update_draft's kept_attachments and removed_images entry: a stored attachment's name (none when it had none) and its bytes. */
 type KeptDraftAttachment = { filename: string | undefined; size: number };
 
 /** list_drafts' result: the Drafts folder and its listing (search.ts's listMessages). */
@@ -139,7 +142,8 @@ type CreatedDraft = {
 /**
  * update_draft's result: updated stays true whatever happened to the old draft (the new version is saved), partial:
  * true when the old one may still be in Drafts, the folder, both UIDs (new_uid null when the server gave none), what
- * became of the old one (old_draft, OLD_DRAFT_MESSAGES'), the new one's recipients as saved, attachments only with files given, and kept_attachments
+ * became of the old one (old_draft, OLD_DRAFT_MESSAGES'), the new one's recipients as saved, what became of the text or
+ * the HTML that the call didn't give (D61), attachments only with files given, and kept_attachments
  * whenever a stored attachment stayed (with files given, only the ones the new HTML still shows; with no files given,
  * all of them).
  */
@@ -151,6 +155,9 @@ type UpdatedDraft = {
 	old_uid: number;
 	old_draft: string;
 } & SavedRecipients & {
+		text?: string;
+		html?: string;
+		removed_images?: KeptDraftAttachment[];
 		attachments?: ReturnType<typeof attachedList>;
 		kept_attachments?: KeptDraftAttachment[];
 	};
@@ -171,6 +178,26 @@ const OLD_DRAFT_MESSAGES: Record<OldDraftState, string> = {
 	unknown:
 		"may still be in Drafts: the new version was saved, but removing the old one failed part-way (the connection was lost, or the server failed) (do not retry: check Drafts and delete the old draft in your mail client)",
 };
+
+/** update_draft's html when a draft that had HTML has none now (D61). */
+const HTML_REMOVED =
+	'removed: the draft is plain text now (for a formatted one, give the body again with body_format "markdown", or html)';
+
+/**
+ * update_draft's text when only html was given (D61): the old text isn't kept beside it.
+ *
+ * @param text The text made from the new HTML; "" for none.
+ * @param reason Why the HTML wasn't turned into text, when it wasn't.
+ * @return The sentence.
+ */
+const textFromHtml = (text: string, reason: HtmlSkipReason | undefined): string =>
+	text
+		? "replaced: made from the new html"
+		: `left out: no text could be made from the new html (it ${reason ? `${reason.startsWith("could") ? "" : "is "}${reason}` : "has none"})`;
+
+/** Kept or removed attachments as a result lists them. */
+const attachmentEntries = (list: ReturnType<typeof keptAttachments>): KeptDraftAttachment[] =>
+	list.map((a) => ({ filename: a.filename || undefined, size: a.content.length }));
 
 /** The empty list keptAddresses adds a header's address objects to: a typed `[]`, never changed. */
 const NO_ADDRESS_OBJECTS: readonly AddressObject[] = [];
@@ -260,9 +287,14 @@ const CREATE_DRAFT_INPUT = z.object({
 const UPDATE_DRAFT_INPUT = z.object({
 	uid: uidProp("UID of the draft to replace (from list_drafts)"),
 	...composeProps,
+	body: textProp(
+		"New plain-text body, or Markdown with body_format. It replaces the draft's whole text, a quoted or forwarded text " +
+			"too, and as plain text also its HTML, with the images embedded in that",
+	),
+	html: textProp("New HTML body; without body, the plain text is made from it"),
 	body_format: bodyFormatProp(
-		"; both parts are replaced, so an image embedded in the old HTML is no longer shown. A new body without it (or " +
-			"html) leaves a draft's old HTML as it was, so give it again for a draft made with it",
+		"; both parts are replaced, so an image embedded in the old HTML is no longer shown. Give it again with each new " +
+			"body that should stay formatted",
 	),
 	signature: switchProp(
 		"With a new body or html: append the user's signature (SIGNATURE_FILE) unless that body already holds the " +
@@ -314,7 +346,8 @@ export function draftTools(config: DraftToolsConfig): ToolSpec[] {
 		{
 			name: "update_draft",
 			description:
-				"Replace a draft. Fields you leave out keep their current values, attachments included. The new version is saved before the old one is removed. " +
+				"Replace a draft. Fields you leave out keep their current values, attachments included, except that a new plain body " +
+				"alone removes the draft's HTML and new html alone replaces the text (the result says so). The new version is saved before the old one is removed. " +
 				"Only a message flagged \\Draft (one a mail client or this server saved as a draft) can be updated. " +
 				`A draft over ${MAX_READ_MIB} is refused.` +
 				flaggedHint("updated", "an old_draft of", quotedKey(OLD_DRAFT_MESSAGES["flagged-deleted"]), "the old draft") +
@@ -432,7 +465,8 @@ export const draftHandlers = {
 	/**
 	 * update_draft: replace one draft. The stored draft is read whole and must be flagged \Draft (requireDraftFlag, 2.1.1
 	 * CS1). Fields left out keep the stored values: recipients as address objects (keptAddresses), attachments as bytes.
-	 * Only a new body or html gets the signature, unless it already has one. The new version is APPENDed while Drafts is
+	 * A new body alone removes the HTML, whoever made it, and the images embedded for it; html alone has the text made from
+	 * it (D61). Only a new body or html gets the signature, unless it already has one. The new version is APPENDed while Drafts is
 	 * still open read-only, so the server gets the flags as they are (2.2 sweep, 2.1.1's X1). Only then is Drafts opened
 	 * read-write and the old draft removed, and only when the folder's UIDVALIDITY hasn't changed (CS7). A failed APPEND
 	 * rejects and the old draft is untouched; whatever goes wrong after it is in the result (`partial`), never an error,
@@ -455,7 +489,10 @@ export const draftHandlers = {
 		const uid = parseUid(given.uid);
 		const args = bodyArgs(given);
 		const newBody = textArg(args, "body") !== undefined;
-		const newHtml = textArg(args, "html") !== undefined;
+		const html = textArg(args, "html");
+		const newHtml = html !== undefined;
+		// One part alone never leaves the other as it was: most mail programs show the HTML, some only the text (D61).
+		const made = html?.trim() && !newBody ? await textOfHtml(html) : undefined;
 		// Read whole or refused, before anything is read from the server.
 		const recipients = {
 			to: recipientsArg(args, "to"),
@@ -481,7 +518,7 @@ export const draftHandlers = {
 			const validity = uidValidityOf(client.mailbox);
 			const p: ParsedMail = old._raw;
 			/** The call's text for a field, or the stored draft's when the call gives none. */
-			const pick = (key: "subject" | "body" | "html", current: string | undefined): string | undefined =>
+			const pick = (key: "subject" | "body", current: string | undefined): string | undefined =>
 				textArg(args, key) ?? current;
 			/** The call's recipients for a header, or the stored draft's as address objects, so names are not re-quoted. */
 			const addr = (key: RecipientField): Recipients | undefined => recipients[key] ?? keptAddresses(p[key]);
@@ -492,8 +529,9 @@ export const draftHandlers = {
 				bcc: addr("bcc"),
 				replyTo: keptAddresses(p.replyTo),
 				subject: oneLine(pick("subject", p.subject || "")),
-				text: pick("body", p.text || ""),
-				html: pick("html", p.html || undefined),
+				// With html "" the HTML goes and its text stays, also when the draft had no plain text beside it.
+				text: made ? made.text || undefined : pick("body", (newHtml ? old.text : p.text) || ""),
+				html: html ?? (newBody ? undefined : p.html || undefined),
 				// The stored IDs of at most 900 bytes, as a reply writes them (R2.2, SE4)
 				inReplyTo: firstId(p.inReplyTo),
 				references: extractMessageIds(p.references).filter(replyableId).join(" ") || undefined,
@@ -512,11 +550,19 @@ export const draftHandlers = {
 				const isHtmlSigned =
 					args.body_format === "markdown" ? isTextSigned : htmlHasSignature(mail.html, signature, own.html);
 				if (newBody && !isTextSigned) mail.text = signed.text;
-				if (newHtml && !isHtmlSigned) mail.html = signed.html;
+				if (newHtml && !isHtmlSigned) {
+					mail.html = signed.html;
+					if (made?.text) mail.text = signed.text;
+				}
 			}
 			// Not given: every stored attachment is kept. Given: the files replace the draft's own, but an image the HTML
 			// (as it will be saved) still shows stays, so the body never points at nothing.
-			const stored = keptAttachments(p);
+			const isHtmlRemoved = Boolean(p.html) && !mail.html;
+			/** Whether an attachment is there only for the HTML that is removed: it goes with it, never out as a file. */
+			const isForOldHtml = (a: ReturnType<typeof keptAttachments>[number]): boolean =>
+				isHtmlRemoved && a.contentDisposition === "inline" && shownInHtml(a, p.html);
+			const removedImages = keptAttachments(p).filter(isForOldHtml);
+			const stored = keptAttachments(p).filter((a) => !isForOldHtml(a));
 			const kept = files ? stored.filter((a) => shownInHtml(a, mail.html)) : stored;
 			const parts = [...(files ? files.map((f) => f.attachment) : []), ...kept];
 			if (parts.length) mail.attachments = parts;
@@ -561,10 +607,11 @@ export const draftHandlers = {
 					? `not removed: the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)`
 					: OLD_DRAFT_MESSAGES[removed],
 				...saved,
+				...(made ? { text: textFromHtml(made.text, made.htmlSkipped) } : {}),
+				...(isHtmlRemoved ? { html: HTML_REMOVED } : {}),
+				...(removedImages.length ? { removed_images: attachmentEntries(removedImages) } : {}),
 				...(files ? { attachments: attachedList(files) } : {}),
-				...(kept.length
-					? { kept_attachments: kept.map((a) => ({ filename: a.filename || undefined, size: a.content.length })) }
-					: {}),
+				...(kept.length ? { kept_attachments: attachmentEntries(kept) } : {}),
 			};
 		});
 	},
