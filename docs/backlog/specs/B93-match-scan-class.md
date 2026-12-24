@@ -81,3 +81,14 @@ bound), `multiread.test.ts` (each account its own budget).
 - **39 breaks,** each a rule undone in a copy (`matchscan`, `answered`, `read` and `multiread` run): all are caught. Four are caught by
   `matchscan` only: the sizes of the two kinds of batch, a total's check that fails after its first 1,000 messages, and that a spent
   budget passes over no folder while the total is known.
+
+## Review
+
+### B93 review (PR #98), step 1
+
+omp on 314f081 (2026-12-24, 04:27:25 to 04:31:13; 64,867 tokens in, 1,429,248 from the cache, 18,566 out; $0.02): no findings. The review
+stage's own reading found none either.
+
+The review stage also ran the old functions and the class side by side on 9,983 random folders (a budget shared by up to 5 folders, up to 2,599
+messages in one, with and without dates, 714 with a FETCH that failed): the same UIDs, errors, FETCHes and SEARCHes in the same order, and
+the same counters after each folder. The script isn't in the repository.
