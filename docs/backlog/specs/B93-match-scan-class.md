@@ -20,7 +20,8 @@ To a new `src/lib/matchScan.ts`, a class `MatchScan`, one object for each accoun
   and say whether it is spent, noting that it stopped the scan.
 
 `matchScan` stays a function that gives a scan, or undefined when there is nothing to check: its checks may throw, a constructor's may not.
-`SCAN_BATCH` moves too; `thread.ts` and `tools/read.ts` import it.
+`SCAN_BATCH` moves too (`thread.ts` and `tools/read.ts` import it), and `ATTACHMENT_SCAN_LIMIT` (`tools/read.ts` does). So does `DATE_BATCH`:
+`checkEveryMatch` scans with it, and `arrivalTimes`, which stays in `search.ts`, then imports it.
 
 ## What stays
 
@@ -49,4 +50,5 @@ bound), `multiread.test.ts` (each account its own budget).
 
 ## Touches
 
-`src/lib/search.ts`; one import in `src/lib/tools/read.ts` and in `src/lib/thread.ts`.
+`src/lib/search.ts`; one import in `src/lib/tools/read.ts` and in `src/lib/thread.ts`; the comments in `src/types/index.ts` that name
+`search.ts` for what moved; the modules in `docs/architecture.md` (the diagram and the table).

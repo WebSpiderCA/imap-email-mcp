@@ -131,8 +131,8 @@ before the behaviour changes (E, F), so those are tested against Dovecot too. Th
 before the release workflow (B71) and the docs (H), which use the new names. The docs are last, written against the
 finished code.
 
-B92–B95 are the class refactors B62d lists (D50 (2), D58), each its own PR after it. No two change the same module but for one import
-of B93's, so they can be built in any order; the numbers go from the smallest to the largest. What isn't on the list, and why, is in
+B92–B95 are the class refactors B62d lists (D50 (2), D58), each its own PR after it. No two change the same module but for imports
+(B93 and B94 in `thread` and `tools/read`), so they can be built in any order; the numbers go from the smallest to the largest. What isn't on the list, and why, is in
 B62's spec, "The list of refactors".
 
 ## Gate (every item)

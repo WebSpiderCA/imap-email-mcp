@@ -251,7 +251,7 @@ describe("the tool reference (B74)", () => {
 		);
 		assert.equal(groups.flatMap(([names]) => names).length, several.size);
 		for (const [name, { inputSchema }] of several) {
-			assert.equal(meanings.get(name), inputSchema.properties.account?.description, name);
+			assert.equal(meanings.get(name), (inputSchema.properties.account as ArgumentSchema).description, name);
 		}
 
 		// The sentences added to a description.

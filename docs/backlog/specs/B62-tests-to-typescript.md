@@ -357,3 +357,19 @@ back it is 306, and 16 to 18: both fail.
 ### B62c review (PR #95), step 3: fix check 1
 
 omp on af24c7c: confirmed, nothing new. 2 minutes, 28 K tokens in (0.4 M cached), 10 K out, under $0.01. No nit is left over.
+
+### B62d review (PR #96), step 1
+
+omp on 70c0836: no defect, one minor finding and one nit. 10 minutes, 182 K tokens in (13.3 M cached), 63 K out, $0.08. The
+review stage compared each file, its types taken out, with the old one: no assertion is weaker, and a wrong argument is passed as it
+was (`organise` gives `organiseTools` `allowPermanentDelete: false` instead of nothing, which means the same). From CI's logs: the integration job ran the same 64 tests before and after, all pass, and the `dist` and coverage jobs as many as
+before (220 and 1,139). The other rows are the review stage's own, from reading the four specs against `src/`.
+
+| Finding | Outcome |
+| --- | --- |
+| Minor: `README.md`, "Development", still names the modules of `src/` as `.js` | Fixed in the three paragraphs that do |
+| Nit: `test/docs.test.ts`, `account?.description` in an `equal` that a missing value could pass (step 5 above) | Fixed: a cast. The test's count of the tools caught it already |
+| B95's spec moves functions that need name rules it leaves in `attachments.ts`: a cycle | Fixed: a trap says so, and that two uses are outside the folder's methods. It holds six paths, not five, and six functions take them |
+| B94's spec: `startIds` isn't the lookup's alone (`findThread` uses it), and only one direction of import makes no cycle; `send` and `tools/read` import what moves | Fixed: what moves, and what it touches |
+| B93's spec doesn't say that `checkEveryMatch` needs `DATE_BATCH`, which `search.ts` uses too | Fixed: it moves as well. So do the comments in `types` |
+| B92 to B95: `docs/architecture.md` names every module in a diagram and a table | Added to what each touches. The rest of B92's spec is right |
