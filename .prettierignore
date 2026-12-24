@@ -20,3 +20,8 @@ docs/ops/
 tools/pi-reviewer.md
 # B26's trimming corpus: its tests count characters (.gitattributes keeps it LF).
 test/fixtures/
+# For one commit: the text moved out of the README, unchanged.
+docs/reference/configuration.md
+docs/reference/tool-behaviour.md
+docs/guide/checking-a-release.md
+CONTRIBUTING.md
