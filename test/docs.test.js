@@ -30,7 +30,16 @@ const read = (path) => readFileSync(join(ROOT, path), "utf8").replaceAll("\r\n",
 
 const REFERENCE = "docs/reference/tools.md";
 const TROUBLESHOOTING = "docs/guide/troubleshooting.md";
-const GUIDES = [TROUBLESHOOTING, "docs/guide/faq.md"];
+const GUIDES = [
+	TROUBLESHOOTING,
+	"docs/guide/faq.md",
+	"docs/guide/index.md",
+	"docs/guide/getting-started.md",
+	"docs/guide/providers.md",
+	"docs/guide/security.md",
+	"docs/guide/several-accounts.md",
+	"docs/guide/for-the-ai.md",
+];
 
 /** A Markdown file's tokens, as GitHub reads tables and inline code. */
 const tokensOf = (text) => new MarkdownIt().parse(text, {});
