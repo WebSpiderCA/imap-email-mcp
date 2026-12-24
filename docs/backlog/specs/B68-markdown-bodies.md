@@ -156,3 +156,12 @@ new ones, both from the fixes. CI then showed a third.
 #### Leftover nits (fix check 1)
 
 - README, under Markdown: "An image becomes a link" doesn't say that one whose alt text holds a link stays as typed.
+
+Fix check 2 on a370750, 2026-12-23 22:07 to 22:14, 1.5 million tokens (1.4 cached), $0.02: **confirmed**. Both fixes hold, no
+defect.
+
+#### Leftover nits (fix check 2)
+
+- test/markdown.test.js, `render`: the pattern for an address also takes `https:` with nothing after it; only `mailto:` needs that.
+- test/markdown.test.js, "in proportion to its length": the 0.05 seconds allowed on top hide a slowdown of the fastest sources
+  (`*`, a backtick, `|a`), and with the clock stopped a much slower one runs long before it fails.
