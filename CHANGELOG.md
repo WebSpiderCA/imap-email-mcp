@@ -66,7 +66,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **Structured results** for `list_emails`, `search_emails`, `list_drafts` and `get_thread`: each has an `outputSchema` in
   the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
   `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
-  about twice the tokens on such a result. The tool list is larger, mostly for the schemas: about 34,100
+  about twice the tokens on such a result. The tool list is larger, mostly for the schemas: about 34,500
   characters with the default settings, where 2.3.0 had 28,500 (see [Saving
   tokens](docs/guide/saving-tokens.md#the-list-of-tools)).
 - **A log**, off by default. `IMAP_LOG_FILE` names a file that gets one line per tool call, send, delete, refused login
