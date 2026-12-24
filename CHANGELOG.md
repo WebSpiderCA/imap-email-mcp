@@ -153,9 +153,12 @@ cut with.
 - **This repository's `npm audit` findings of 2026-12-22 are cleared.** `hono` (through the MCP SDK) goes to 4.13.28.
   `domutils` (through `mailparser` and `htmlparser2`) goes to 4.1.2 with an `overrides` entry, since `mailparser` pins an
   `htmlparser2` that asks for the old one. The server calls none of the affected functions: `htmlparser2` calls
-  `domutils` only in its feed reader, which nothing here uses, and the `hono` flaw is in its AWS Lambda adapters. npm
-  ignores a dependency's `overrides`, so a project that installs this package still gets the old `domutils`, and its own
-  audit reports it, until `mailparser` moves.
+  `domutils` only in its feed reader, which nothing here uses, and the `hono` flaw is in its AWS Lambda adapters.
+- **An install of this package gets the fixed `domutils` too.** npm ignores a dependency's `overrides`, so `npm audit` would
+  have shown 5 high findings to whoever installs it. `mailparser` and what it needs are now inside the package, `nodemailer`
+  among them. The package grows from 0.5 to 2.1 MB; what is installed stays the same size. Those packages now change only with
+  a release of this one, no longer with an install. `npm ls --all` and `npm sbom` in a project that has the package call
+  `domutils` invalid, because `htmlparser2` asks for the old one: that is this fix.
 
 ## [2.3.0] - 2026-12-14
 

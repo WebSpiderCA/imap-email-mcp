@@ -121,6 +121,12 @@ Some rules keep a user's mailbox safe. A change that breaks one isn't merged:
 
 A new dependency needs a reason in the pull request.
 
+`mailparser` and the packages it needs, `nodemailer` among them, are packed inside the npm package (`bundleDependencies`). npm
+ignores a dependency's `overrides`, and without the bundle an install would get a `domutils` with known vulnerabilities. So
+users get a fix to one of these packages only with a release: update them here, and release. Once `mailparser` uses an
+`htmlparser2` that asks for `domutils` 4.1.2 or later, take out `bundleDependencies`, `overrides`, and the checks of
+[`check-bundle.js`](scripts/check-bundle.js). On npm 10 and 11 `npm ls domutils` calls the version invalid; it is the right one.
+
 ## Commits and pull requests
 
 - Work on a branch, and open the pull request against `main`, unless a plan in [`docs/backlog/`](docs/backlog) names another

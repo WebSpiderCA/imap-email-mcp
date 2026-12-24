@@ -29,9 +29,9 @@ gh release download v3.0.0 -R WebSpiderCA/imap-email-mcp
 gh attestation verify webspiderca-imap-email-mcp-3.0.0.tgz -R WebSpiderCA/imap-email-mcp --signer-workflow WebSpiderCA/imap-email-mcp/.github/workflows/release.yml --source-ref refs/tags/v3.0.0
 ```
 
-The SBOM is attested as a statement about the tarball: the same command, with `--predicate-type https://spdx.dev/Document/v2.3` added and still naming the `.tgz`, checks it. It names the versions the release was built and tested with; an install may pick newer ones. `npm pack @webspiderca/imap-email-mcp@3.0.0` downloads npm's copy, which passes the same check.
+The SBOM is attested as a statement about the tarball: the same command, with `--predicate-type https://spdx.dev/Document/v2.3` added and still naming the `.tgz`, checks it. It names the versions the release was built and tested with; an install may pick newer ones, except of `mailparser` and what it needs, which are inside the package so that you get their fixed `domutils` (`npm ls --all` calls that one invalid, and `npm sbom` stops at it). `npm pack @webspiderca/imap-email-mcp@3.0.0` downloads npm's copy, which passes the same check.
 
-In a project that has the package installed, `npm audit signatures` checks npm's signature on every package, and the provenance of those that have one. These checks say where a release was built, not that its code is safe: still review it.
+In a project that has the package installed, `npm audit signatures` checks npm's signature on every package it downloaded, and the provenance of those that have one. These checks say where a release was built, not that its code is safe: still review it.
 
 ## Quick Start
 

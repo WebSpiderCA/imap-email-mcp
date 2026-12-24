@@ -341,4 +341,5 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **Attachments aren't scanned.** `risky` goes by the end of the name only, and Linux has no mark for a downloaded file.
 - **Your mail provider sees all your mail,** as it does without this server.
 - **The packages the server uses run with the same rights as the server.** CI checks them for known vulnerabilities on every
-  push ([`ci.yml`](../.github/workflows/ci.yml)); that finds only what is known.
+  push ([`ci.yml`](../.github/workflows/ci.yml)); that finds only what is known. `mailparser`, `nodemailer` and what they need are
+  packed inside the npm package, so a fix to one of them reaches you only with a new release of this server.
