@@ -55,7 +55,7 @@ made here; the proposals are below the table. FOUND is `FOUND-DURING-CONVERSION.
 | 27 | B67 | `more_new` is absent when the scan stops first; the README could say so | True | Fixed: README |
 | 28 | B68 | README: an image whose alt text holds a link stays as typed | True | Fixed: README |
 | 29 | B68 | `markdown.test`, `render`: the pattern takes `https:` with nothing after it | True | Fixed |
-| 30 | B68 | `markdown.test`, "in proportion": the 0.05 seconds on top hide a slowdown of the fastest sources | True | Left: without it the test fails on a slow runner by chance, and a real quadratic source is caught by the next tests |
+| 30 | B68 | `markdown.test`, "in proportion": the 0.05 seconds on top hide a slowdown of the fastest sources | True | Left: without it the test would fail by chance on a slow runner. What it can hide is under 0.05 seconds for 100,000 characters |
 | 31 | B69 | The plan's close, "so merging it changes no file" | Gone: the text was rewritten | None |
 | 32 | B69 | `naming.test`: a line break inside "(Enterprise Fork)" fails it, though its comment says it is fine | True | Fixed |
 | 33 | B70 | The skill: `/mcp` shows no failure when a required setting is empty | True | Fixed: skill |
