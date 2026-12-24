@@ -1553,6 +1553,24 @@ for (const sort of [false, true]) {
 			);
 		});
 
+		it("has_attachment: a folder with at most limit matches needs no dates, and is by UID only when the budget can't check them all", async () => {
+			// Without SORT INBOX takes 3 dates and 3 checks. Of 8 that leaves A's 2 checks, of 7 one too few.
+			const folders = { INBOX: folder(3), A: folder(2, true), B: folder(1) };
+			for (const [budget, uids, byUid] of [
+				[8, "1:2", undefined],
+				[7, "2", ["A"]],
+			] as const) {
+				const { res, fetches } = await checks(folders, budget, { has_attachment: true });
+				assert.deepEqual(
+					fetches,
+					sort
+						? ["INBOX 1:3 BODYSTRUCTURE", "A 1:2 BODYSTRUCTURE", "B 1 BODYSTRUCTURE"]
+						: ["INBOX 1:3 INTERNALDATE", "INBOX 1:3 BODYSTRUCTURE", `A ${uids} BODYSTRUCTURE`],
+				);
+				assert.deepEqual([res.folders_by_uid, res.folders_not_scanned], sort ? [undefined, undefined] : [byUid, ["B"]]);
+			}
+		});
+
 		it("has_attachment: what a refused FETCH asked for is off the budget, but not counted as scanned", async () => {
 			// The FETCH refused is INBOX's of the 4 dates, or with SORT of the 4 structures. Either leaves 2 of the 6.
 			const folders = { INBOX: folder(4), A: folder(4), B: folder(1) };
