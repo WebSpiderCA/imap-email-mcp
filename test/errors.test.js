@@ -3,7 +3,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
 import * as errors from "../src/lib/errors.ts";
@@ -100,7 +99,7 @@ describe("the error classes (B60)", () => {
 	});
 
 	it("a file that can't be read keeps the system's error as the cause, and its path out of the message", () => {
-		const signatureFile = join(tmpdir(), "imap-mcp-no-such-signature.txt");
+		const signatureFile = join(import.meta.dirname, "no-such-signature.txt");
 		assert.throws(
 			() => readSignature({ signatureFile, attachmentDir: null }),
 			(err) => err instanceof errors.ConfigError && err.cause.code === "ENOENT" && !err.message.includes(signatureFile),
