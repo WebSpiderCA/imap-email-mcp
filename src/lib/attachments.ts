@@ -50,10 +50,10 @@ type FetchedAttachment = { chunks: Buffer[]; length: number };
 
 /**
  * One download_attachment call's running totals, which saveAttachment updates: the bytes saved so far (`saved`), the
- * most one call saves (`max`), and what received/ holds (`usage`: listed at the call's first attachment, then counted
- * forward).
+ * most one call saves (`max`), and what received/ held, at the call's first attachment, that this
+ * process hadn't saved (`others`).
  */
-type SaveCall = { saved: number; max: number; usage?: ReceivedUsage };
+type SaveCall = { saved: number; max: number; others?: ReceivedUsage };
 
 /** What saveAttachment reads of an account's config: the size limits, and the settings only tests set. */
 type SaveConfig = Pick<
@@ -210,9 +210,22 @@ export const leastSize = (a: SizedPart): number =>
 		: 0;
 
 /**
+ * What received/ holds now, without listing it again.
+ *
+ * @param folder The account's attachment folder.
+ * @param others What it held that this process hadn't saved, when it was listed.
+ * @return The files and bytes, with all this process has saved.
+ */
+function heldNow(folder: AttachmentFolder, others: ReceivedUsage): ReceivedUsage {
+	const own = folder.savedUsage();
+	return { files: others.files + own.files, bytes: others.bytes + own.bytes };
+}
+
+/**
  * download_attachment's result for one attachment: saved_as and size, or refused / failed with the reason. `call`
- * counts the bytes this call saved (call.saved, against call.max) and what received/ holds (call.usage: listed at the
- * call's first attachment, then counted forward, so a call lists the folder once, not twice per attachment). Refused too (2.1.1, FS2): a file that would take
+ * counts the bytes this call saved (call.saved, against call.max) and what received/ holds: the folder is listed once, at
+ * the call's first attachment (call.others: what this process didn't save itself), and every save of this process, other
+ * calls' at the same time too, is added to that. Refused too (2.1.1, FS2): a file that would take
  * received/ past MAX_RECEIVED_BYTES or MAX_RECEIVED_FILES, or this call past its byte cap. A saved file is marked as
  * from the internet (markFromInternet; mark_failed gives the reason when that failed) and, when its
  * extension runs code (riskyName), has risky: true (FS1).
@@ -243,7 +256,7 @@ export async function saveAttachment(
 	 * Why there is no room for one more file: in received/ (files, then bytes), or in what one call may save.
 	 *
 	 * @param bytes The file's size: the least it can be before it is fetched, its real one after.
-	 * @param usage What received/ holds, this call's own saves counted.
+	 * @param usage What received/ holds.
 	 * @return The reason, for the result's `refused`; null when there is room.
 	 */
 	const quota = (bytes: number, usage: ReceivedUsage): string | null => {
@@ -259,9 +272,11 @@ export async function saveAttachment(
 	};
 	let refusal: string | null;
 	try {
-		// received/ is listed once per call (call.usage), then counted forward with this call's own saves.
-		call.usage ??= folder.receivedUsage();
-		refusal = quota(leastSize(a), call.usage);
+		if (!call.others) {
+			const [held, own] = [folder.receivedUsage(), folder.savedUsage()];
+			call.others = { files: held.files - own.files, bytes: held.bytes - own.bytes };
+		}
+		refusal = quota(leastSize(a), heldNow(folder, call.others));
 	} catch (err) {
 		if (err instanceof FolderChanged) throw err;
 		return { ...entry, failed: String(getErrorField(err, "message")) };
@@ -290,8 +305,8 @@ export async function saveAttachment(
 	if (data.length > max) return { ...entry, refused: `it is over ${max} bytes; ${limit}` };
 	let saved: string | null;
 	try {
-		// Checked again with the real size, just before the write.
-		refusal = quota(data.length, call.usage);
+		// Checked again with the real size, just before the write: nothing else runs between the two.
+		refusal = quota(data.length, heldNow(folder, call.others));
 		if (refusal) return { ...entry, refused: refusal };
 		saved = folder.writeReceived(safeFileName(a.filename, a.index, a.content_type), data.chunks, config.receivedHook);
 		if (!saved) return { ...entry, failed: `${MAX_NAME_TRIES} files with this name already exist in received/` };
@@ -300,8 +315,6 @@ export async function saveAttachment(
 		return { ...entry, failed: String(getErrorField(err, "message")) };
 	}
 	call.saved += data.length;
-	call.usage.files++;
-	call.usage.bytes += data.length;
 	const mark = await folder.markReceived(saved, config.markOptions);
 	return {
 		...entry,

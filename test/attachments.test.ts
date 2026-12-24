@@ -2354,6 +2354,25 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		}
 	});
 
+	it("calls at the same time stay under MAX_RECEIVED_BYTES together (R3.0a)", async () => {
+		const { mcp, r } = await client({ MAX_RECEIVED_BYTES: "25" });
+		try {
+			const all = await Promise.all([0, 1, 2].map((index) => call(mcp, "download_attachment", { uid: 2, index })));
+			const results = all.flat();
+			assert.equal(results.filter((x) => x.saved_as).length, 2, JSON.stringify(results));
+			assert.match(
+				results.find((x) => x.refused)?.refused ?? "",
+				/^received\/ holds 20 bytes and this is 10; the most/,
+			);
+			assert.equal(readdirSync(join(r.dir, "received")).length, 2);
+			// A file taken away makes room again.
+			rmSync(join(r.dir, "received", readdirSync(join(r.dir, "received"))[0] as string));
+			assert.ok(at(await call(mcp, "download_attachment", { uid: 2, index: 0 }), 0).saved_as);
+		} finally {
+			await mcp.close();
+		}
+	});
+
 	it("MAX_RECEIVED_BYTES caps what received/ holds; a call saves at most its byte cap; and at most the file count", async () => {
 		const full = await client({ MAX_RECEIVED_BYTES: "25" });
 		try {
