@@ -70,7 +70,8 @@ Built on 2026-12-24 on b95-attachment-folder-class (#100) with backlog-v3.0 merg
 
 - **A small helper** is a function whose body is one expression, or has at most four statements at its top level. Its comment may be
   one line without tags. A comment of two lines or more names every parameter and the result, whatever the size. Four is the most
-  that a one-line comment in `src/` had, so AGENTS.md's practice sets the figure. A selector can count statements but not lines, so a
+  that a function with a one-line comment had in `src/` (but for `answer` in `server.ts`, with 12, now written out), so the
+  practice sets the figure. A selector can count statements but not lines, so a
   function with one long `try` counts as small (`withFile` in `logFile.ts`).
 - `informative-docs` fails a description that only says the name again (`@param path The path.`). It found 17.
 - **Off, since no rule fits:** that a summary starts with a verb, that a class's comment starts with its name, that a group of
@@ -100,7 +101,7 @@ The same rules would report 540 places in `test/*.test.ts` (most a named functio
   Prettier and ESLint, and not in the npm package, whose file list is unchanged).
 - Any warning fails it, a link that leads nowhere among them. `src/` has no `{@link}` today.
 - Raw HTML is off (`markdownItOptions`): with TypeDoc's default the browser takes the `<name>` of a comment for a tag, and the word
-  disappears. It was so in eight comments.
+  disappears. It was so in at least ten comments.
 - TypeDoc never shows a file's own comment when that has `@license`, as all here do, so a module's page starts with its list.
   `docs/architecture.md` says what each module is for. A type that isn't exported is named without a link.
 
