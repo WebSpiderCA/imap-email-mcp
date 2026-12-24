@@ -56,6 +56,8 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+      # docs/reference/tools.md is what the tool definitions give (B74). If not: npm run docs:tools, and commit it.
+      - run: npm run docs:check
 
   # The shipped dist/ tested, not only the sources: the tests that start the server as a child process start the
   # built dist/index.js instead (IMAP_MCP_ENTRY, read by test/support/mcp.js).

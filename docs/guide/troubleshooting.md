@@ -1,0 +1,650 @@
+# Troubleshooting
+
+Search this page for the message you see. In a message quoted here, `<...>` stands for a part that changes, such as a name or a path, and `…` at the end means that the message goes on.
+
+- A **startup message** stops the server before your MCP client can use it. The client then says that the server failed or closed the connection. The reason is on the server's stderr, which many clients keep in a log. You can also start the server in a terminal with the same settings and read it there.
+- A **tool's error** starts with `Error: ` and reaches the assistant, which should tell you.
+- To record more, see [Logging](../../README.md#logging).
+
+Your question may be in the [FAQ](faq.md) instead. Every tool and argument is in the [tool reference](../reference/tools.md).
+
+## The server doesn't start
+
+The server checks every setting first and prints one line for each problem. After them it prints:
+
+```text
+Please set these variables before starting the server.
+```
+
+A stored password, the log file and the attachment folders come after that check. A problem with one of them is printed alone.
+
+With [several accounts](../../README.md#several-accounts) a line starts with the account it is about, and names the variable as you set it: `IMAP_2_HOST`, say.
+
+The settings are described in the README, under [Configuration](../../README.md#configuration). Restart the server after a change: it reads its settings only when it starts.
+
+### A required setting is missing
+
+```text
+Missing required environment variables: <names>
+Missing required settings: <names>
+```
+
+Set each one named. Every account needs `IMAP_HOST`, `IMAP_USER`, and `IMAP_PASSWORD` or `IMAP_PASSWORD_CREDENTIAL`. The second line is for an account in an accounts file.
+
+### A setting has a value it doesn't take
+
+```text
+<setting> must be a positive whole number (got "<value>")
+<setting> must be true or false (got "<value>")
+<setting> must be true, or exactly false (lower case, no spaces) (got "<value>")
+<setting> must be true, yes, on or 1, or false, no, off or 0 (got "<value>")
+MAX_BODY_CHARS must be from 100 to 100000 (got <value>)
+MAX_ATTACHMENT_BYTES must be at most 104857600 (100 MiB) (got <value>)
+SMTP_SAVE_SENT must be auto, true or false (got "<value>")
+IMAP_LOG_LEVEL must be error, warn, info or debug (got "<value>")
+```
+
+Correct the value, or remove the setting to get its default. A number is written in digits only: `993`, not `1e3` or `0x3e1`.
+
+### `IGNORE_SENDERS` has a bad entry
+
+```text
+IGNORE_SENDERS has <n> entries; the most is 50
+IGNORE_SENDERS entry <n> is empty (two commas together, or one at the start or end)
+IGNORE_SENDERS entry <n> is over 254 characters
+IGNORE_SENDERS entry <n> holds a control character or a line break
+IGNORE_SENDERS entry <n> holds a space
+IGNORE_SENDERS entry <n> holds a quote
+IGNORE_SENDERS entry <n> starts with a backslash
+```
+
+The number is the entry's position in the list, counted from 1. See [Ignoring automated senders](../../README.md#ignoring-automated-senders).
+
+### `IMAP_TOOLS` names a tool that isn't there
+
+```text
+IMAP_TOOLS: unknown tool or group <names>. Groups: <groups>; tools: <tools>
+IMAP_TOOLS: <tool> needs ALLOW_SEND=true
+IMAP_TOOLS: <tool> needs ATTACHMENT_DIR
+IMAP_TOOLS leaves no tool to expose: name at least one
+IMAP_TOOLS leaves no tool to expose (<reason>): name at least one
+```
+
+`IMAP_TOOLS` only leaves tools out. A tool that needs another setting needs it here too. The groups are in the [tool reference](../reference/tools.md).
+
+### The accounts are set up more than one way
+
+```text
+Accounts are configured more than one way: <ways>. Use one: IMAP_ACCOUNTS_FILE, the numbered IMAP_<n>_ variables, or the single-account variables …
+```
+
+The message lists the variables it found. Keep one way and remove the variables of the others. This is an error so that a forgotten variable can't change which mailbox a tool uses.
+
+### A numbered account variable is wrong
+
+```text
+<variable>: write the numbered account variables in upper case
+<variable>: accounts are numbered 1 to 20, without a leading zero
+<variable> is not an account setting
+<variable> is not an account setting (<setting> is server-wide: set it once, as <setting>)
+IMAP_<n>_NAME is not set, but <variables> are: every numbered account needs a name
+IMAP_<n>_NAME: account name "<name>" must be 1 to 32 lower-case letters, digits, "_" or "-", starting with a letter or digit
+IMAP_<n>_NAME: account name "all" is reserved (it means every account)
+IMAP_<n>_NAME and IMAP_<n>_NAME are both "<name>": account names must be unique
+```
+
+A variable is `IMAP_<n>_` and the setting's name without its own `IMAP_`: `IMAP_HOST` becomes `IMAP_1_HOST`, and `SMTP_HOST` becomes `IMAP_1_SMTP_HOST`.
+
+### The accounts file can't be used
+
+```text
+IMAP_ACCOUNTS_FILE "<path>" must be an absolute path
+IMAP_ACCOUNTS_FILE "<path>" does not exist
+IMAP_ACCOUNTS_FILE "<path>" is not a file
+IMAP_ACCOUNTS_FILE "<path>" can't be read (<code>)
+IMAP_ACCOUNTS_FILE "<path>" is <n> bytes; the most is 1048576 (1 MiB)
+IMAP_ACCOUNTS_FILE "<path>" is over 1048576 bytes (1 MiB), the most
+```
+
+Check the path and the file.
+
+```text
+IMAP_ACCOUNTS_FILE "<path>" is writable by group or others; someone else could point its accounts at their own server: …
+IMAP_ACCOUNTS_FILE "<path>" is owned by another user; someone else could point its accounts at their own server: …
+IMAP_ACCOUNTS_FILE "<path>" can't be checked (<code>); someone else could point its accounts at their own server: …
+IMAP_ACCOUNTS_FILE "<path>": the folder "<folder>" above it is writable by group or others; someone else could …
+```
+
+Linux and macOS only. The file says which server each password goes to, so only you (or root) may own it and every folder above it, and only the owner may write them. Run `chmod go-w` on the file or the folder named, or move the file to a place only you can write.
+
+```text
+IMAP_ACCOUNTS_FILE "<path>" is not UTF-8 text
+IMAP_ACCOUNTS_FILE "<path>" is not valid JSON at line <n> column <n>
+IMAP_ACCOUNTS_FILE "<path>": the key "<key>" appears twice in one object
+IMAP_ACCOUNTS_FILE "<path>" must hold { "accounts": { "<name>": { "IMAP_HOST": "...", ... } } }
+IMAP_ACCOUNTS_FILE "<path>": unknown key "<key>" (the file holds only "accounts")
+IMAP_ACCOUNTS_FILE "<path>" lists no accounts
+IMAP_ACCOUNTS_FILE "<path>" lists <n> accounts; the most is 20
+IMAP_ACCOUNTS_FILE: account name "<name>" must be 1 to 32 lower-case letters, digits, "_" or "-", starting with a letter or digit
+account "<name>" (IMAP_ACCOUNTS_FILE) must be an object of settings (got <type>)
+account "<name>" (IMAP_ACCOUNTS_FILE): unknown setting "<key>"
+account "<name>" (IMAP_ACCOUNTS_FILE): <setting> must be a <type> (got <type>)
+account "<name>" (IMAP_ACCOUNTS_FILE): <setting> must be a positive whole number of at most <n> (got "<value>")
+account "<name>" (IMAP_ACCOUNTS_FILE): IMAP_PASSWORD is not allowed in the file (no passwords in it): set IMAP_PASSWORD_CREDENTIAL to a stored credential's name
+```
+
+Correct the file as the message says. [Several accounts](../../README.md#several-accounts) has an example, and says which settings take a string, a number, or `true` or `false`.
+
+### A file is inside an attachment folder
+
+```text
+IMAP_ACCOUNTS_FILE "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside every attachment folder, since a file there can be attached and mailed out
+IMAP_LOG_FILE "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside every attachment folder, since a file there can be attached and mailed out
+SIGNATURE_FILE "<path>" is inside ATTACHMENT_DIR; keep the signature outside the attachment folder
+SIGNATURE_FILE "<path>" is inside another account's attachment folder; keep the signature outside every attachment folder
+<account> and <account>: ATTACHMENT_DIR "<folder>" and "<folder>" are the same folder or one is inside the other: give each account a folder of its own
+```
+
+Move the file, or choose another folder for `ATTACHMENT_DIR`. With several accounts the message also says whose folder it is.
+
+### The password is set twice, or not for sending
+
+```text
+IMAP_PASSWORD and IMAP_PASSWORD_CREDENTIAL are both set: set only one
+SMTP_PASSWORD and SMTP_PASSWORD_CREDENTIAL are both set: set only one
+```
+
+Remove one of the two.
+
+```text
+SMTP_HOST "<host>" is not IMAP_HOST, so the IMAP password is not sent to it: set SMTP_PASSWORD or SMTP_PASSWORD_CREDENTIAL …
+```
+
+With `ALLOW_SEND=true`, an SMTP server under another name needs its own password setting. If it is the same password, set `SMTP_PASSWORD_CREDENTIAL` to the same name as `IMAP_PASSWORD_CREDENTIAL`.
+
+### The stored password can't be read
+
+```text
+IMAP_PASSWORD_CREDENTIAL: Could not read the credential "<name>" from <store>: <reason>. Create it with save-password.ps1 (Windows) or save-password.sh (macOS, Linux), or by hand …
+SMTP_PASSWORD_CREDENTIAL: Could not read the credential "<name>" from <store>: <reason>. Create it with save-password.ps1 (Windows) or save-password.sh (macOS, Linux), or by hand …
+```
+
+The reason after the store's name says what to do. [Keeping your password out of the config](../../README.md#keeping-your-password-out-of-the-config) says how to store a password.
+
+```text
+no Generic credential has this name
+no Keychain item has this service name and the account imap-email-mcp …
+no item has the attributes service=<this name> and application=imap-email-mcp …
+```
+
+There is no password under this name that was stored for this server. Check the spelling. On Windows it must be a Generic credential. On macOS its account must be `imap-email-mcp`; on Linux its attribute `application` must be. The Linux message is also given when the keyring can't be read.
+
+```text
+a Generic credential has this name, but its user name is not imap-email-mcp, so it was not made for this server and was not read …
+```
+
+Another program may use this name, so the server doesn't send its password to a mail server. Store yours under another name, or set the credential's user name to `imap-email-mcp`.
+
+```text
+it took longer than 30 s (is the keyring locked?)
+```
+
+Unlock the keyring and start the server again.
+
+```text
+secret-tool was not found in <paths>: install libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch)
+powershell.exe was not found
+/usr/bin/security was not found
+```
+
+The system's own command for reading a stored password is missing. On Linux install the package named.
+
+```text
+its stored value is not UTF-16 text …
+its stored value is not UTF-8 text, so it was not used
+the Keychain tool's output was not in the form expected, or the value is not UTF-8
+the stored value is too large
+Credential Manager refused the read (exit 3)
+the command was ended by <signal>
+the command failed (exit <n>)
+the command failed
+it is empty
+```
+
+Store the password again, with the script for your system or as the README says.
+
+```text
+IMAP_PASSWORD_CREDENTIAL must not start with "-" or contain a NUL character
+SMTP_PASSWORD_CREDENTIAL must not start with "-" or contain a NUL character
+```
+
+Store the password under another name.
+
+### The signature file can't be used
+
+```text
+SIGNATURE_FILE "<path>" must be an absolute path
+SIGNATURE_FILE "<path>" does not exist
+SIGNATURE_FILE "<path>" is not a file
+SIGNATURE_FILE "<path>" can't be read (<code>)
+SIGNATURE_FILE "<path>" is not UTF-8 text
+SIGNATURE_FILE "<path>" is <n> bytes; the most is 10240 (10 KB)
+SIGNATURE_FILE "<path>" is over 10240 bytes; the most is 10240 (10 KB)
+SIGNATURE_FILE "<path>" was replaced while it was read; try again
+SIGNATURE_FILE has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy
+SIGNATURE_FILE has another hard link, and an attachment folder holds too many files to rule it out there: use a copy
+SIGNATURE_FILE has another hard link, and an attachment folder can't be searched for it (<code>): use a copy
+```
+
+Correct the file or the path. The file is read again for every message, so a tool can give the same errors later, without the path:
+
+```text
+SIGNATURE_FILE does not exist. Nothing was saved or sent; fix the file and try again.
+```
+
+Nothing goes out unsigned by mistake. For a message without the signature, ask for `signature: false`.
+
+### The attachment folder can't be used
+
+```text
+ATTACHMENT_DIR "<path>" must be an absolute path
+ATTACHMENT_DIR "<path>" does not exist
+ATTACHMENT_DIR "<path>" is not a folder
+ATTACHMENT_DIR "<path>" can't be read (<code>)
+ATTACHMENT_DIR "<path>" is a symbolic link or junction; it must be a real folder
+ATTACHMENT_DIR "<path>": outbox can't be created (<code>)
+ATTACHMENT_DIR "<path>": outbox does not resolve to a folder inside ATTACHMENT_DIR
+```
+
+Make the folder yourself: the server makes only `outbox/` and `received/` in it. The messages about `outbox` can name `received` instead. Both must be real folders too.
+
+### The state folder can't be used
+
+```text
+IMAP_STATE_DIR must be an absolute path
+IMAP_STATE_DIR exists and is not a directory
+IMAP_STATE_DIR can't be checked (<code>)
+```
+
+Correct the path. The folder doesn't have to exist yet. If the path goes through a link, the link's target must exist.
+
+```text
+IMAP_STATE_DIR is writable by group or others; only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)
+IMAP_STATE_DIR is owned by another user; only your user (or root) may own it and every folder above it, …
+IMAP_STATE_DIR: a folder above it is writable by group or others; only your user (or root) may own it and every folder above it, …
+```
+
+Linux and macOS only. Someone who can write there could hide new mail from you. Run `chmod go-w` on the folder, or choose one in your home folder. A folder that doesn't exist yet can't be made in `/tmp`.
+
+### The log file can't be used
+
+```text
+IMAP_LOG_FILE "<path>" must be an absolute path
+IMAP_LOG_FILE "<path>": its folder does not exist; make it first
+IMAP_LOG_FILE "<path>": its folder is not a folder
+IMAP_LOG_FILE "<path>" can't be used (<code>)
+IMAP_LOG_FILE "<path>" is not a plain file
+IMAP_LOG_FILE "<path>" has another hard link
+IMAP_LOG_FILE "<path>" is a file <setting> uses: give the log a file of its own
+```
+
+Choose another file, in a folder that exists.
+
+```text
+IMAP_LOG_FILE "<path>" is owned by another user
+IMAP_LOG_FILE "<path>" can be read or written by others (chmod 600 it)
+IMAP_LOG_FILE "<path>": the folder "<folder>" is writable by group or others; only your user (or root) may own it …
+```
+
+Linux and macOS only. Run the `chmod` the message names, or choose a folder only you can write.
+
+```text
+IMAP_LOG_FILE can't be written (<code>)
+[imap-email-mcp] A log line was not written: <reason>. The tools go on; this is said only once.
+```
+
+The first stops the server at startup. The second is printed while it runs: the tools still work, but the log is not complete.
+
+## Connecting and logging in
+
+### Login failed
+
+```text
+Login failed for account "<account>": <the server's text>
+Login failed for account "<account>" (SMTP): <the server's text>
+Gmail needs an app password (2-step verification on); see the README
+```
+
+The mail server refused the user name or the password. `(SMTP)` means that the server for sending refused it. An account set up without a name is called `default`.
+
+- Check the user name, and use an app password where your provider has them. Gmail does, with 2-step verification on. See [Provider Settings](../../README.md#provider-settings).
+- Turn on IMAP access in your provider's settings.
+- After a new password, store it again and restart the server: it reads the password only when it starts.
+
+The message quotes the server's own text, on one line and at most 300 characters. If that text repeats your password, `[password]` stands in its place: as sent, as IMAP quotes it, or in base64, in any letter case. A part of the password, or another encoding of it, isn't recognised. The log and stderr replace the same forms.
+
+### The server doesn't offer STARTTLS
+
+```text
+The IMAP server did not offer STARTTLS, so the password was not sent. Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.
+The SMTP server did not offer STARTTLS, so neither the password nor the message was sent. Use SMTP_SECURE=true (port 465), or set SMTP_REQUIRE_TLS=false only for a trusted local server.
+```
+
+With `IMAP_TLS=false` or `SMTP_SECURE=false` the connection starts without encryption, and must be encrypted (STARTTLS) before the password goes out. This server didn't offer that, or something between you and it took the offer out.
+
+If the server takes encrypted connections from the start, use `IMAP_TLS=true` or `SMTP_SECURE=true`. With `IMAP_REQUIRE_TLS=false` or `SMTP_REQUIRE_TLS=false` the password can travel unencrypted: use them only for a local server you trust.
+
+```text
+STARTTLS with the IMAP server failed (<reason>), so the password was not sent. <advice>
+STARTTLS with the SMTP server failed (<reason>), so neither the password nor the message was sent. <advice>
+```
+
+The server offered it, but it failed for the reason in brackets. When that is about the certificate, see the next part.
+
+### The server's certificate was refused
+
+```text
+The IMAP server's certificate was refused (<reason>), so the password was not sent. If the server uses a self-signed certificate you trust …
+The SMTP server's certificate was refused (<reason>), so neither the password nor the message was sent. If the server uses a self-signed certificate you trust …
+```
+
+The certificate is self-signed, has expired, or is for another name; the reason in brackets says which. Check the host name in your settings first, then who issued the certificate.
+
+Set `IMAP_TLS_REJECT_UNAUTHORIZED=false` or `SMTP_TLS_REJECT_UNAUTHORIZED=false` only for a server whose certificate you know to be self-signed. With the check off, anyone between you and the server can read your password. For Proton Mail Bridge there is a [better way](../../README.md#proton-mail-bridge).
+
+### The connection fails or times out
+
+The message comes from the network or the mail library, so its words vary. On stderr it follows this:
+
+```text
+[imap-email-mcp] IMAP connection error: <reason>
+```
+
+- Check `IMAP_HOST` and `IMAP_PORT`.
+- Check that a firewall doesn't block the port (993 by default).
+- For a slow server, set a longer `IMAP_CONNECTION_TIMEOUT`, in milliseconds. The default is 15000.
+
+```text
+timed out: the IMAP server sent nothing for <n> s, this account's IMAP_CONNECTION_TIMEOUT, which bounds each account in a read across accounts; …
+```
+
+In a read of several accounts, one account's server went silent. The other accounts were read. Ask for this account alone, which waits longer, or raise its `IMAP_CONNECTION_TIMEOUT`.
+
+## Tools, accounts and folders
+
+### A tool is off or unknown
+
+```text
+Unknown tool: <name>
+Sending is disabled on this server (set ALLOW_SEND=true to enable it). Use create_draft instead.
+Sending is disabled on this server (set ALLOW_SEND=true to enable it). Send the draft from your mail client instead.
+Attachments are disabled on this server (set ATTACHMENT_DIR to the folder for them).
+Permanent deletion is disabled (set ALLOW_PERMANENT_DELETE=true to enable it)
+new_only needs IMAP_STATE_DIR: set it to an absolute path of a folder only your account can read, …
+```
+
+The tool or argument needs a setting. A tool that `IMAP_TOOLS` leaves out is unknown. See [why a tool isn't there](faq.md#why-is-a-tool-missing).
+
+### The account isn't named, or doesn't allow it
+
+```text
+account is required: this server has several accounts (<names>)
+Unknown account <name>: the accounts are <names>
+<tool> takes one account, not "all" or a list: only <tools> read several (the accounts are <names>)
+```
+
+Say which account you mean. Only the reading tools named take several at once.
+
+```text
+Sending is not allowed for account "<account>" (its ALLOW_SEND is off); accounts that can send: <names>. Nothing was sent.
+Permanent deletion is not allowed for account "<account>" (its ALLOW_PERMANENT_DELETE is off); accounts that allow it: <names>. Nothing was deleted.
+Attachments are not set up for account "<account>" (it has no ATTACHMENT_DIR); accounts with attachments: <names>. Nothing was done.
+```
+
+Each account has its own settings. Turn it on for this account too, if you want it there.
+
+### Drafts, Sent or Trash isn't found
+
+```text
+Could not find the drafts folder. Set IMAP_DRAFTS_FOLDER to its name (see list_folders).
+Could not find the sent folder. Set IMAP_SENT_FOLDER to its name (see list_folders).
+Could not find the trash folder. Set IMAP_TRASH_FOLDER to its name (see list_folders).
+```
+
+The server looks for the folder your mail server marks as Drafts, Sent or Trash, then for common names such as `Sent Items`. Ask for the list of folders, and set the variable to the right path.
+
+### The message isn't there
+
+```text
+No message with UID <n> in "<folder>"
+No draft with UID <n> in "<folder>"
+None of the listed UIDs is in "<folder>" (<numbers>)
+```
+
+A UID is a message's number in one folder. The message was moved or deleted, or it is in another folder. List or search again.
+
+### The email is too large
+
+```text
+UID <n> in "<folder>" is <size>; the most read whole is 52428800 bytes (50 MiB). Its attachments can still be saved one at a time with download_attachment.
+```
+
+Save its attachments, or read it in your mail client.
+
+## Moving and deleting
+
+### The original is marked as deleted, but still there
+
+```text
+flagged \Deleted in the source folder, not removed (your mail client will purge it)
+flagged \Deleted, not removed (your mail client will purge it)
+```
+
+The move, delete, update or send worked. The old message is marked as deleted, and your mail client removes it later.
+
+This happens when the mail server can't remove one message alone (it lacks UIDPLUS), or refused to. The server then only marks it: removing it another way would also remove every other message marked as deleted in that folder.
+
+- `move_email` and `delete_email` say this in `source_message`; `update_draft` says it in `old_draft`, and `send_draft` in `draft`.
+- This alone doesn't make the result `partial`: there is nothing to do.
+- `send_draft` refuses a draft marked as deleted, so it can't go out twice.
+
+### The original is still there: don't try again
+
+```text
+still in the source folder: copied, but the server refused to flag the original as deleted (do not retry)
+still in Drafts: the new version was saved, but the server refused to flag the old one (do not retry)
+still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)
+may still be in Drafts: the new version was saved, but removing the old one failed part-way …
+not removed: the UIDVALIDITY of "<folder>" changed, so UID <n> may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)
+```
+
+The copy or the new draft was saved, but the old message wasn't removed, so there may now be two. The result has `partial: true`, and with `uids` it lists the messages in `partial_uids`. Trying again makes one more. Delete the old one in your mail client.
+
+### The mail server refused a move
+
+```text
+Server refused to copy UID <n> to "<folder>"; nothing changed
+Server refused to move or copy UID <n> to "<folder>"; nothing changed
+```
+
+Check that the target folder is there, and that your account may write to it.
+
+```text
+The connection was lost while moving UID <n> to "<folder>" (its state is unknown: check both folders before retrying)
+```
+
+The message may be in either folder, or in both. The messages listed in `not_attempted` weren't touched, and can be moved again.
+
+### Permanent deletion
+
+```text
+This server lacks UIDPLUS, so permanent deletion would also purge other deleted messages. Refusing; move it to Trash instead.
+```
+
+Nothing was changed.
+
+```text
+flagged \Deleted but not removed: your mail client will purge it (do not retry)
+unchanged: the server refused to flag it as deleted
+```
+
+The email wasn't removed. After the first message it is marked as deleted, and your mail client removes it later. After the second nothing changed.
+
+```text
+The email is already in Trash ("<folder>"). Permanent deletion is disabled.
+The email is already in Trash ("<folder>"). Use permanent=true to remove it for good.
+These emails are already in Trash ("<folder>"); a delete with uids never deletes for good.
+uids are never deleted for good: permanent deletion takes one uid at a time (without permanent, uids are moved to Trash)
+```
+
+Emptying Trash is for your mail client. With `ALLOW_PERMANENT_DELETE=true` one email at a time can be deleted for good.
+
+## Drafts and sending
+
+### It is unknown whether the message was sent
+
+```text
+The SMTP connection failed after the message was handed over (<reason>), so it is unknown whether it was sent. Check the Sent folder (if your provider files sent mail itself) or with a recipient before retrying: a retry may send it twice.
+Draft UID <n> was sent earlier by this server and the SMTP connection failed after the server had it, so it is unknown whether it went out; it is not sent again. …
+```
+
+The connection broke after the mail server got the message and before it answered. Look in Sent, or ask a recipient, before you send it again. If it didn't go out, send the draft from your mail client: `send_draft` refuses it until the server restarts.
+
+Any other error from the mail server for sending means that nothing was sent.
+
+### The message was sent, but something after it failed
+
+```text
+not removed: the server refused to flag it as deleted (do not retry: it was sent; delete the draft in your mail client)
+the copy was not saved to "<folder>": the IMAP connection is not logged in
+```
+
+**Don't send it again.** The result says `sent: true`. What failed is in one of its other fields:
+
+- `draft`: the draft is still in Drafts. Delete it in your mail client.
+- `sent_copy`: there is no copy in Sent.
+- `answered`: the message you replied to isn't marked as answered.
+- `disconnect`: only closing the connection failed. There is nothing to do.
+
+```text
+Draft UID <n> was already sent by this server at <time> (the same message, by its UID or byte for byte); it is not sent again. The copy left in Drafts can be deleted.
+Draft UID <n> is flagged \Deleted (already sent, or deleted); not sending it
+Draft UID <n> is already being sent by another send_draft call; not sending it again
+```
+
+The server refuses to send the same draft twice. It forgets what it sent when it restarts, so delete the draft.
+
+### It isn't a draft
+
+```text
+UID <n> is not flagged \Draft, so it is not a draft this server (or a mail client) saved: it was not changed or sent. …
+```
+
+A received message that was moved to Drafts isn't a draft, and is never changed or sent. Make a new draft instead.
+
+### A reply isn't to the latest message
+
+```text
+UID <n> in "<folder>" is not the latest message in its conversation: a newer one from someone else is UID <n> in "<folder>". …
+```
+
+Someone else wrote after the message you are replying to. Decide which one to answer. To answer the older one, ask for `reply_to_latest: false`. See [Unanswered mail and safe replies](../../README.md#unanswered-mail-and-safe-replies).
+
+### There is no one to send it to
+
+```text
+to is required (or give reply_to_uid to reply to the sender)
+to is required with forward_uid: a forward is never addressed from the original's headers
+Draft UID <n> has no recipients (To, Cc or Bcc); nothing was sent
+No one to reply to: every address in the original's <fields> is your own (EMAIL_FROM, SMTP_USER or IMAP_USER). <advice>
+No one to reply to: the original has no address in its <fields>. <advice>
+```
+
+Name the recipient.
+
+```text
+EMAIL_FROM has no address to send from
+```
+
+Set `EMAIL_FROM` to an address, such as `Your Name <you@example.com>`.
+
+### The message is too large
+
+```text
+With its attachments the message is <n> bytes (base64 makes a file about a third larger); the most is 26214400 bytes (25 MiB). …
+Draft UID <n> is <n> bytes; send_draft sends at most 26214400 bytes (25 MiB)
+The original's attachments come to over 26214400 bytes (25 MiB), the most one message carries. Give include_attachments: false to forward it without them. …
+UID <n> has <n> attachments; a forward carries at most 100. Give include_attachments: false to forward it without them …
+```
+
+Send fewer or smaller files, or forward the text only, with `include_attachments: false`.
+
+## Attachments
+
+### A file can't be attached
+
+```text
+attachments[<n>] ("<name>") is not a file name in outbox/: <reason>. Nothing was saved or sent.
+outbox/<name> does not exist (see list_attachments); nothing was saved or sent
+outbox/<name> is a symbolic link or junction: only a real file in outbox/ can be attached; nothing was saved or sent
+outbox/<name> has <n> hard links: only a file with no other link can be attached; nothing was saved or sent
+attachments takes at most 10 files (got <n>); nothing was saved or sent
+```
+
+Only files that you put in `outbox/` can be attached, by their names alone. Copy the file there, as a real file. See [Attachments](../../README.md#attachments).
+
+### An attachment isn't saved
+
+```text
+it is about <n> bytes; the most is <n> bytes (MAX_ATTACHMENT_BYTES)
+received/ holds <n> files; the most is 10000: remove some first
+received/ holds <n> bytes and this is <n>; the most it holds is <n> bytes (MAX_RECEIVED_BYTES): remove files from received/ first
+this call saved <n> bytes already; one call saves at most 268435456 bytes: save it in another call (with index)
+not attempted: at most 100 are tried per call; save it with index
+```
+
+The other attachments are still saved. Raise the setting the message names, make room in `received/`, or save the attachment on its own.
+
+### The attachment folder changed
+
+```text
+ATTACHMENT_DIR is no longer the folder the server started with (<reason>), so nothing more was done with its outbox/. …
+The attachment folder's outbox/ is no longer the folder the server started with (<reason>), so nothing more was done with it. …
+```
+
+The folder was moved, removed or replaced while the server ran. The message can name `received/` instead. Put the real folder back at the same path, or correct `ATTACHMENT_DIR` and restart the server.
+
+## New mail since the last check
+
+### Nothing was marked checked
+
+```text
+IMAP_STATE_DIR: the state could not be written (<reason>), so nothing was marked checked
+```
+
+The next check lists the same mail again. Look at the reason: a code such as `EACCES` (no permission) or `ENOSPC` (the disk is full), or one of these:
+
+```text
+state.lock was held for all of 5 seconds
+state.lock was taken over by another process
+state.lock is not a lock this server made; look at it and remove it
+```
+
+After the first two, try again: another copy of the server was using the folder. For the last, look at what `state.lock` in the state folder is, then remove it.
+
+```text
+IMAP_STATE_DIR can't store this folder's name (at most 1000 characters, no line break or NUL), so nothing was marked checked
+IMAP_STATE_DIR holds 20 accounts, the most, so account "<account>" was not marked checked
+IMAP_STATE_DIR holds 500 folders for account "<account>", the most, so this folder was not marked checked
+mark_checked can't be used with <filters>: the mark moves to the highest UID listed, …
+```
+
+The first three are limits of the state file. For the last, mark with `new_only` alone: a filter would leave out new mail that you would then never see.
+
+### The state file is damaged
+
+```text
+IMAP_STATE_DIR: state.json <problem>, so it was treated as empty (every folder as a first check); the next mark_checked keeps it as state.json.corrupt-<time> and writes a fresh one
+```
+
+This is in the result's `state_warning`. The mail is listed as on a first check. The next mark writes a new file and keeps the damaged one beside it.

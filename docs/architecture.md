@@ -4,7 +4,8 @@ How the server is built, what happens during one tool call, and the [threat mode
 whom, and what isn't.
 
 Each claim names the file that holds it or a test that shows it. Tests are in [`test/`](../test) and are named by their
-title, or by the part of it given in quotes. The settings are described in the [README](../README.md#configuration).
+title, or by the part of it given in quotes. The settings are described in the [README](../README.md#configuration),
+and every tool, argument and result field in the [tool reference](reference/tools.md).
 
 ## The modules
 
@@ -81,7 +82,8 @@ So a start that fails on a setting or a password leaves no file behind ([`attach
    Sending uses an SMTP connection of its own ([`smtpClient.ts`](../src/lib/smtpClient.ts)), also closed after the message.
 6. **The work.** Reads open the folder read-only. Each command that changes messages names one UID.
 7. **The result** is JSON as text; for `list_emails`, `search_emails`, `list_drafts` and `get_thread` also as structured data.
-   A failure is a result marked as an error, with a message the assistant can act on. The errors behind it, which may hold a
+   A failure is a result marked as an error, with a message the assistant can act on
+   ([Troubleshooting](guide/troubleshooting.md) explains the common ones). The errors behind it, which may hold a
    server's reply or a path, aren't in it ([`errors.ts`](../src/lib/errors.ts)).
 8. **The log**, when it is on, gets a line for the call: the tool, the account, the time taken and how it ended. Never the
    arguments. A send, a delete and a refused login have lines of their own ([`logger.ts`](../src/lib/logger.ts)).
