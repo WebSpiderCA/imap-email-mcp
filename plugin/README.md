@@ -127,4 +127,4 @@ With `--remove` at the end, the same command deletes the entry. You can delete t
 - **`/mcp` says that the server failed.** Usually a setting is wrong or the password wasn't found. The [troubleshooting list](https://github.com/WebSpiderCA/imap-email-mcp#troubleshooting) has the server's messages.
 - **The first start times out.** npm downloads the server then. Reconnect in `/mcp`, or give it more time: start Claude Code with the environment variable `MCP_TIMEOUT=60000`.
 - **The server isn't listed at all.** One of the three required settings is empty. Run `/plugin configure imap-email@imap-email-mcp`.
-- **It fails only in a clone of this repository.** There, npm takes the clone for the package. Start Claude Code in another folder.
+- **It fails only in a clone of this repository.** There, npm can take the clone for the package. Start Claude Code in another folder.
