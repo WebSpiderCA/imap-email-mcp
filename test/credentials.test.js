@@ -25,6 +25,7 @@ import {
 	resolvePasswords,
 } from "../src/lib/credentials.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
+import { BASH } from "./support/bash.js";
 import { INDEX_PATH } from "./support/mcp.js";
 
 /**
@@ -937,17 +938,6 @@ describe(
 		}
 	},
 );
-
-/**
- * bash for save-password.sh: Git for Windows' on Windows (usr\\bin\\bash.exe, not the bin\\bash.exe wrapper, which puts
- * its own directories ahead of the stand-ins on PATH), /bin/bash elsewhere; null when there is none.
- */
-function findBash() {
-	if (process.platform !== "win32") return existsSync("/bin/bash") ? "/bin/bash" : null;
-	const file = join(process.env.ProgramFiles || "C:\\Program Files", "Git", "usr", "bin", "bash.exe");
-	return existsSync(file) ? file : null;
-}
-const BASH = findBash();
 
 /**
  * The secret-tool stand-in: store / lookup / clear on a JSON keyring file, like libsecret (lookup prints the first

@@ -4,6 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { findProblems, getTarballName } from "../scripts/release-check.js";
 import { DISPLAY_NAME } from "../src/lib/constants.ts";
 
 const PACKAGE = "@webspiderca/imap-email-mcp";
@@ -20,6 +21,15 @@ describe("the names", () => {
 		assert.deepEqual(pkg.bin, { "imap-email-mcp": "dist/index.js" });
 		// Without this, npm publishes a scoped package as private.
 		assert.deepEqual(pkg.publishConfig, { access: "public" });
+	});
+
+	it("the release check takes this package, and the README checks a release of it (B71)", () => {
+		const release = { tag: `v${pkg.version}`, isOnMain: true, environmentRules: ["required_reviewers"] };
+		assert.deepEqual(findProblems({ manifest: pkg, repository: "WebSpiderCA/imap-email-mcp", ...release }), []);
+		const verify = readme.slice(readme.indexOf("### Verify a release"), readme.indexOf("## Quick Start"));
+		const [, version] = verify.match(/gh release download v(\S+)/);
+		assert.ok(verify.includes(`gh attestation verify ${getTarballName({ name: pkg.name, version })} `), verify);
+		assert.ok(verify.includes(`npm pack ${PACKAGE}@${version}\``), verify);
 	});
 
 	it("the README's commands and client configs start that package", () => {
