@@ -48,8 +48,8 @@ export type Shown<T> = [T] extends [string | number | boolean | null]
 		? T
 		: ShownList<Extract<T, readonly unknown[]>> | ShownObject<Exclude<T, readonly unknown[]>>;
 
-/** Shown, for the lists of a union. */
-type ShownList<T> = T extends readonly (infer Item)[] ? Shown<Item>[] : never;
+/** Shown, for the lists of a union: one list, its items of every list's kind. */
+type ShownList<T extends readonly unknown[]> = [T] extends [never] ? never : Shown<T[number]>[];
 
 /** Shown, for the rest of a union: its objects as one, and its simple values. */
 type ShownObject<T> =
