@@ -140,7 +140,8 @@ const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
  * On Linux and macOS one that exists must be writable only by its owner, this user or root, as must every folder above
  * it (othersMayWrite; 2.3 audit, ST8): anyone else who could write it could rename a valid state.json with high marks
  * over it and silence new_only without a warning. For one that doesn't exist, the folders above it are checked
- * (missingDirProblem, B67).
+ * (missingDirProblem, B67). The path is resolved first, as the state file's path is (join), so with a `..` after a
+ * symlink too, what is checked is what will be read.
  *
  * @param dir IMAP_STATE_DIR as configured.
  * @param options For the tests, passed on to othersMayWrite: `platform`, `uid`, `realpath` and `stat`.
@@ -152,15 +153,16 @@ const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
  */
 export function stateDirProblem(dir: string, options?: StateDirOptions): string | null {
 	if (!isAbsolute(dir)) return `${STATE_VAR} must be an absolute path`;
+	const path = resolve(dir);
 	let st: Stats;
 	try {
-		st = statSync(dir);
+		st = statSync(path);
 	} catch (err) {
-		if (getErrorField(err, "code") === "ENOENT") return missingDirProblem(dir, options);
+		if (getErrorField(err, "code") === "ENOENT") return missingDirProblem(path, options);
 		return `${STATE_VAR} can't be checked (${getErrorField(err, "code") || "error"})`;
 	}
 	if (!st.isDirectory()) return `${STATE_VAR} exists and is not a directory`;
-	return writeProblem(dir, false, options);
+	return writeProblem(path, false, options);
 }
 
 /**
@@ -178,20 +180,21 @@ function writeProblem(path: string, isAbove: boolean, options: StateDirOptions):
 	return `${STATE_VAR}${where} ${writable.problem}; ${OWNER_ONLY_ADVICE}`;
 }
 
+/** The advice added while IMAP_STATE_DIR doesn't exist: `chmod go-w` is wrong for a shared folder such as /tmp. */
+const MAKE_IT_ADVICE = "it doesn't exist yet: in a shared folder such as /tmp, make it yourself first (mkdir -m 700)";
+
 /**
  * Why a missing IMAP_STATE_DIR can't be used (B67), or null: on Linux and macOS the nearest folder above it that exists,
  * and every folder above that, are checked as an existing IMAP_STATE_DIR is. Whoever may write the nearest one could
  * make the missing folder first, so there a sticky bit (/tmp) doesn't help, as it does further up. Nothing is made.
  *
- * @param dir IMAP_STATE_DIR: an absolute path that doesn't exist.
+ * @param target IMAP_STATE_DIR, resolved: an absolute path that doesn't exist.
  * @param options stateDirProblem's.
- * @return The problem, naming the setting and no path; "can't be checked (ENOENT)" when the path goes through a link to
- *   something that isn't there. Null when there is none, and always on Windows.
+ * @return The problem, naming the setting and no path, and MAKE_IT_ADVICE; "can't be checked (ENOENT)" when the path
+ *   goes through a link to something that isn't there. Null when there is none, and always on Windows.
  */
-function missingDirProblem(dir: string, options: StateDirOptions): string | null {
+function missingDirProblem(target: string, options: StateDirOptions): string | null {
 	if ((options?.platform ?? process.platform) === "win32") return null;
-	// Resolved as the state file's path is (join), so what is checked is what will be read.
-	const target = resolve(dir);
 	let nearest = target;
 	try {
 		// Ends at the root at the latest, which always exists.
@@ -202,7 +205,8 @@ function missingDirProblem(dir: string, options: StateDirOptions): string | null
 		const where = nearest === target ? "" : ": a folder above it";
 		return `${STATE_VAR}${where} can't be checked (${getErrorField(err, "code") || "error"})`;
 	}
-	return writeProblem(nearest, nearest !== target, options);
+	const problem = writeProblem(nearest, nearest !== target, options);
+	return problem && `${problem}; ${MAKE_IT_ADVICE}`;
 }
 
 /**
@@ -483,7 +487,8 @@ export async function markChecked(
 		);
 	}
 	try {
-		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		// Resolved, as stateDirProblem checked it and join reads it.
+		mkdirSync(resolve(dir), { recursive: true, mode: 0o700 });
 	} catch (err) {
 		throw failed(err);
 	}

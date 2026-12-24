@@ -505,7 +505,8 @@ describe("the structured results (B59)", () => {
 			);
 		const own = ([properties, ...required]) => object({ account: TEXT, ...properties }, ["account", ...required]);
 		assert.deepEqual(outputs(numbered(["work", "home"], dir)), {
-			list_emails: across(RESULTS.list_emails[0]),
+			// unanswered may stop short of a total only with several accounts (B67).
+			list_emails: across({ ...RESULTS.list_emails[0], scanned: NUMBER, scan_limit_reached: TRUE }),
 			search_emails: across(RESULTS.search_emails[0]),
 			get_thread: own(RESULTS.get_thread),
 			list_drafts: own(RESULTS.list_drafts),

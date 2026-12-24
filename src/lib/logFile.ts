@@ -35,6 +35,9 @@ const MAX_OVERSIZE = 2;
 /** The marker file of a process that is renaming the log, after the log's name. */
 const ROTATING_SUFFIX = ".rotating";
 
+/** The names a log takes: its own, the one it is renamed to, and the marker's. */
+export const logFileNames = (path: string): string[] => [path, `${path}.1`, `${path}${ROTATING_SUFFIX}`];
+
 /** A marker older than this, in milliseconds, was left by a process that ended while renaming. */
 const STALE_MARKER_MS = 10_000;
 
@@ -112,6 +115,8 @@ export function logFileProblem(path: string): string | null {
 export class LogFile {
 	private readonly path: string;
 	private readonly maxBytes: number;
+	/** Whether the last line was written only in part, so it has no line break (a full disk). */
+	private isLineCut: boolean;
 
 	/**
 	 * Create it; the file isn't touched.
@@ -122,6 +127,7 @@ export class LogFile {
 	public constructor(path: string, maxBytes: number = MAX_LOG_BYTES) {
 		this.path = resolve(path);
 		this.maxBytes = maxBytes;
+		this.isLineCut = false;
 	}
 
 	/**
@@ -133,13 +139,14 @@ export class LogFile {
 	}
 
 	/**
-	 * Append one line, with one write, after renaming a file it would make too large. Throws EmailMcpError naming the
-	 * setting, not the path, when the line isn't written, or not whole.
+	 * Append one line, with one write, after renaming a file it would make too large. It starts on a line of its own even
+	 * after one that was cut. Throws EmailMcpError naming the setting, not the path, when the line isn't written, or not
+	 * whole.
 	 *
 	 * @param line The line, without its line break.
 	 */
 	public append(line: string): void {
-		const data = Buffer.from(`${line}\n`, "utf8");
+		const data = Buffer.from(`${this.isLineCut ? "\n" : ""}${line}\n`, "utf8");
 		if (this.tryAppend(data, this.maxBytes)) return;
 		this.rotate(data.length);
 		if (!this.tryAppend(data, this.maxBytes * MAX_OVERSIZE))
@@ -156,7 +163,8 @@ export class LogFile {
 	private tryAppend(data: Buffer, limit: number): boolean {
 		return this.withFile((fd) => {
 			if (this.isFull(fd, data.length, limit)) return false;
-			if (writeSync(fd, data) !== data.length) throw new EmailMcpError(`${LOG_VAR} took only part of a line`);
+			this.isLineCut = writeSync(fd, data) !== data.length;
+			if (this.isLineCut) throw new EmailMcpError(`${LOG_VAR} took only part of a line`);
 			return true;
 		});
 	}
@@ -194,9 +202,10 @@ export class LogFile {
 	}
 
 	/**
-	 * Rename the file, which a line would make too large, to `<name>.1`, over the last one. Only the process that made the marker renames, and it looks at the
-	 * size again first: another may have renamed the file since, and the new one must not replace the full one. It never
-	 * throws: a file that couldn't be renamed is written on, up to MAX_OVERSIZE times its limit.
+	 * Rename the file, which a line would make too large, to `<name>.1`, over the last one. Only the process that made the
+	 * marker renames, and it looks at the size again first: another may have renamed the file since, and the new one must
+	 * not replace the full one. It never throws: a file that couldn't be renamed is written on, up to MAX_OVERSIZE times
+	 * its limit.
 	 *
 	 * @param bytes The length of the line.
 	 */
