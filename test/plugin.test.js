@@ -93,6 +93,7 @@ describe("the plugin's settings (B70)", () => {
 		]);
 		for (const [key, option] of Object.entries(options)) {
 			assert.equal(option.sensitive, undefined, key);
+			assert.ok(option.type && option.title && option.description, key);
 			if (/password/i.test(option.title + option.description))
 				assert.match(option.description, /never (a|the) password/i);
 		}
@@ -107,6 +108,18 @@ describe("the plugin's settings (B70)", () => {
 		assert.deepEqual(validateConfig(loadConfig(env)), []);
 		// Sending turned on beside the plugin works with the SMTP settings blank too.
 		assert.deepEqual(validateConfig(loadConfig({ ...env, ALLOW_SEND: "true" })), []);
+	});
+
+	it("port 587 works with SMTP_SECURE=false beside the form, and every text that names the port names it", () => {
+		const env = { ...fillIn({ ...REQUIRED, smtp_port: "587" }), ALLOW_SEND: "true", SMTP_SECURE: "false" };
+		const config = loadConfig(env);
+		assert.deepEqual(validateConfig(config), []);
+		assert.deepEqual([config.smtp.port, config.smtp.secure, config.smtp.requireTls], [587, false, true]);
+		const icloud = read("README.md").match(/^\| \*\*iCloud\*\*.*$/m)[0];
+		const skillRow = read("plugin/skills/email/SKILL.md").match(/^\| "wrong version number".*$/m)[0];
+		const [bullet] = read("plugin/README.md").match(/^- \*\*`ALLOW_SEND`\*\*.*$/m);
+		for (const text of [options.smtp_port.description, icloud, skillRow, bullet])
+			assert.match(text, /587.*SMTP_SECURE"?(=|: ")false/, text);
 	});
 
 	it("a value that isn't one the server takes still stops it (D53), the reference itself included", () => {

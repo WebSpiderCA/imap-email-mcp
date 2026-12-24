@@ -716,7 +716,7 @@ How it works:
 | **Outlook** | `outlook.office365.com` | `smtp.office365.com` | Use port 587, SMTP_SECURE=false (STARTTLS, required by default: `SMTP_REQUIRE_TLS`) |
 | **Yahoo** | `imap.mail.yahoo.com` | `smtp.mail.yahoo.com` | Generate App Password in settings |
 | **Fastmail** | `imap.fastmail.com` | `smtp.fastmail.com` | App Password from Privacy & Security |
-| **iCloud** | `imap.mail.me.com` | `smtp.mail.me.com` | [Generate App Password](https://appleid.apple.com/) |
+| **iCloud** | `imap.mail.me.com` | `smtp.mail.me.com` | [Generate App Password](https://appleid.apple.com/). Use port 587, SMTP_SECURE=false, as for Outlook |
 | **163.com** (NetEase) | `imap.163.com` | `smtp.163.com` | Turn on IMAP/SMTP in the web mail's settings and use the authorization code it gives as the password. The server refuses to open folders for a client that doesn't identify itself; this one does (see below) |
 | **Proton Mail Bridge** | `127.0.0.1` | `127.0.0.1` | Ports 1143 and 1025, `IMAP_TLS=false`, `SMTP_SECURE=false`; see [Proton Mail Bridge](#proton-mail-bridge) |
 

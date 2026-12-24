@@ -51,8 +51,8 @@ npm audit --omit=dev
 CI also runs the startup tests against the built server, the tests against real mail servers, and a coverage check that fails
 below 99% of lines, 92% of branches or 99% of functions. [CodeQL](.github/workflows/codeql.yml) scans the code.
 
-After a change in [`plugin/`](plugin), the Claude Code plugin, also run `claude plugin validate ./plugin --strict`. CI
-doesn't have that command.
+After a change in [`plugin/`](plugin), the Claude Code plugin, or in `.claude-plugin/`, which lists it, also run
+`claude plugin validate ./plugin --strict` and `claude plugin validate . --strict`. CI doesn't have that command.
 
 ## The tests
 

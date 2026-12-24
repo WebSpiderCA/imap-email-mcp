@@ -125,4 +125,26 @@ repository. Its name is `imap-email-mcp`, so one named after WebSpider stays fre
 
 ## Review
 
-(Filled in by the review stage.)
+### B70 review (PR #89), step 1
+
+omp on 739052d (B72 merged in), 2026-12-23, 8 minutes, 3.99M tokens (3.84M of them cached), $0.04: four findings, no defect.
+Claude read the whole diff, checked the facts against the documentation again and tried failing starts in a scratch profile
+(Claude Code 2.1.314); its own findings are 5 to 11.
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | The plugin README's macOS command lacks `-U`, so saving a changed password fails; no test compares that README's commands | Fixed, with `naming.test.js` now checking both READMEs |
+| 2 | CONTRIBUTING names only `plugin/` to validate, not the marketplace file | Fixed: both commands |
+| 3 | `--remove` doesn't delete an entry made with `cmdkey` on Windows, and the script doesn't replace one | Fixed: the README says so |
+| 4 | Nit: "npm doesn't publish it" would miss `.claude-plugin/` in `files`; each setting's `type`, `title` and `description` aren't tested | The first is wrong: `/plugin/` matches `.claude-plugin/` too. The second is added |
+| 5 | **Defect.** When a wrong setting or a missing password stops the server (D53), `/mcp`, `claude mcp list` and `claude mcp get` show only `CONNECTION_CLOSED: Connection closed`. The server's message is only in Claude Code's debug log, and the README and the skill sent the user to `/mcp` for it | Fixed: the README gives the steps (`--debug-file`, Reconnect, `Server stderr`), and the skill points there |
+| 6 | **Defect.** Both say to restart Claude Code after saving the password. It can skip a plugin's server for 15 minutes after a failed start (documentation, `recent failure cached`; `claude mcp list` didn't do it here) | Fixed: Reconnect in `/mcp` |
+| 7 | **Defect.** Port 587: the main README's iCloud row doesn't name it (Apple's page does), and nothing explains `wrong version number`, the error without `SMTP_SECURE=false` | Fixed: the iCloud row, the form's text, the README and the skill name the port, the setting and the error; tested. No field: whoever sends has to open the `env` block for `ALLOW_SEND` anyway, and the line is in that step |
+| 8 | **Defect.** Since B68 a draft made with Markdown keeps its old HTML when `update_draft` gets a new `body` alone. The skill didn't say so: the user would approve the text while readers see the old HTML | Fixed: a rule under Write, and a check of `html` before sending |
+| 9 | The README says in half a sentence that a project can set "these variables", not that it can turn on sending, that it wins over the user's own block, or that `claude -p` doesn't ask for trust | Fixed: a paragraph of its own. The plugin can't prevent it: the server can't tell where a variable came from |
+| 10 | `/mcp` lists the server as `plugin:imap-email:imap-email`, not `imap-email` | Fixed |
+| 11 | "Remove everything" leaves the server in npm's cache without a word | Fixed |
+
+**Checked, nothing to change:** the facts in Step 0, `/plugin configure` (documented; the form itself wasn't tried), one
+version in every file, the packed list (150 files), the skill's tools and arguments after B68. A wrong port given with `--config` is refused with a
+clear message, and none of the values in that command is saved.
