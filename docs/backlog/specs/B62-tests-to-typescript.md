@@ -178,6 +178,34 @@ add that test first.
   the draft fetched without a limit. The helpers: no `structuredContent` (`call`), `nodelay` without its setting, passwords not
   taken out (`echo`), an old lock's file left (`marker`), the log's rotation (`logwriter`).
 
+### B62b's record
+
+Built on B62a at 628b47d, with its review fixes (c47a4d2, B70 in it) merged in. The steps above were followed as they are.
+
+- **What the code runs is as it was.** With the types taken out, each new file differs from the old one only where a type needed it:
+  `?.` where the test fails without the item, a table given a name so that it has a type, `loadAccount(env)` in `config` and
+  `credentials` (`loadConfig`, typed as one account's config), and the port as a number for `envFor` in `accounts` and `schemas`.
+  The timing tests in `credentials` and `statelock` have types only.
+- **Shared types added,** in commits of their own: `ListedTool` and `JsonSchema` (`mcp.ts`: a tool of the tool list, its arguments by the
+  names the handlers have; B62c has the same), `users`, `secureConnection` and `id` (`hoodiecrow.ts`), `startImap` with
+  hoodiecrow-imap's own plugins by name (`mocks.ts`), and `MarkerOptions` exported (`marker.ts`).
+- **Names:** 1,129 tests in 173 suites before and after, 1,119 pass and 10 skip on Windows outside `npm test`: the same names,
+  nesting and outcomes.
+- **Broken code, each time caught** (three for each file):
+  - `accounts`: a 21st account, a name of 41 characters, the accounts file attached once it is moved.
+  - `config`: STARTTLS not required, "proton" anywhere in the server's name, SMTP's certificate setting read from IMAP's.
+  - `credentials`: passwords left in the child's environment, any SystemRoot, a shared credential read twice.
+  - `tools`: UID ranges read as their first number, replies without In-Reply-To, a delete without UIDPLUS.
+  - `logging`: passwords not taken out, content always shown, a file with a second hard link.
+  - `errors`: nine causes, every error named alike, the SMTP server's reply passed on.
+  - `tls`: `rejectUnauthorized: false`, the setting on only when "true", a `minVersion`.
+  - `schemas`: a limit of 101, UID 0, a description lost.
+  - `statelock`: a wait of one second, a lock never stale, the corrupt file's copy not flushed.
+  - `naming`: the display name, the credentials' mark, the package's name.
+- **Not caught, before or after:** in `tools/send`, a second call for a draft in flight is refused twice, by its UID and by its content, with
+  one message. With the first check gone, "sends a draft once when two send_draft calls for it run at the same time" still passes.
+  The refactor of `tools/send` should know it.
+
 ## Review
 
 ### B62a review (PR #91), step 1
