@@ -339,3 +339,21 @@ passed as it was.
 ### B62b review (PR #93), step 3: fix check 1
 
 omp on 37a435f: confirmed, nothing new. 1 minute, 15 K tokens in (0.3 M cached), 4 K out, under $0.01. No nit is left over.
+
+### B62c review (PR #95), step 1
+
+omp on afe293a: no defect, three nits. 5 minutes, 112 K tokens in (4.7 M cached), 31 K out, $0.03. The review stage compared
+each file, its types taken out, with the old one: no assertion is weaker, and a wrong argument is passed as it was. It also
+measured the timing test's limits: with 48 processes on 32 cores, correct code took at most 13.3 times for the attributions (limit
+40) and 1.8 for the images (limit 8), and the attributions' ratio stays 5 to 6 from 5,000 to 40,000 lines. With the slowdowns put
+back it is 306, and 16 to 18: both fail.
+
+| Finding | Outcome |
+| --- | --- |
+| Nit: `trimStorage` in `test/trim.test.ts` names the folder `Archive` itself, not by the layout's `archive` | Fixed: the old test's own lines, with a cast |
+| Nit: `test/read.test.ts`, the cast of an attachment to `{ embedded?: boolean }` has no comment | Fixed |
+| Nit: `test/newsince.test.ts`, the kept copies are typed as a list of one before their number is checked | Fixed: after it |
+
+### B62c review (PR #95), step 3: fix check 1
+
+omp on af24c7c: confirmed, nothing new. 2 minutes, 28 K tokens in (0.4 M cached), 10 K out, under $0.01. No nit is left over.

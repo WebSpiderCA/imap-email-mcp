@@ -707,10 +707,11 @@ describe("new mail since the last check (B23)", () => {
 				);
 				const marked = await call(mcp, "list_emails", { new_only: true, limit: 2, mark_checked: true });
 				assert.equal(marked.marked_checked_uid, 31, name);
-				const kept = readdirSync(stateDir).filter((f) => f.startsWith(`${STATE_FILE}.corrupt-`)) as [string];
+				const kept = readdirSync(stateDir).filter((f) => f.startsWith(`${STATE_FILE}.corrupt-`));
 				assert.equal(kept.length, 1, `${name}: kept once`);
-				assert.match(kept[0], /^state\.json\.corrupt-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z$/, name);
-				assert.equal(readFileSync(join(stateDir, kept[0]), "utf8"), original, `${name}: never changed or deleted`);
+				const [copy] = kept as [string];
+				assert.match(copy, /^state\.json\.corrupt-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z$/, name);
+				assert.equal(readFileSync(join(stateDir, copy), "utf8"), original, `${name}: never changed or deleted`);
 				assert.equal(stateOf(stateDir).accounts.default.folders.INBOX.last_uid, 31, `${name}: a fresh file`);
 				assert.equal(
 					(await call(mcp, "list_emails", { new_only: true })).state_warning,
