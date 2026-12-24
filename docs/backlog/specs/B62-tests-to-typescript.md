@@ -242,3 +242,7 @@ passed as it was.
 | Nit: `interleave`'s `@return` in `test/statelock.test.ts` has a type's braces | Fixed. It also says when the second outcome is missing |
 | Nit: the same file, "a stale lock another process took over first": `?.` before an `equal` to `undefined` | By design: the old test's own line. Only the last round, where `second` never ran, has no second outcome |
 | Nit: `ListedTool`'s `required` is `string[]`, so a misspelt argument compiles | Fixed: `ArgName[]`. B62c has the old text of this type: take this one when it merges |
+
+### B62b review (PR #93), step 3: fix check 1
+
+omp on 37a435f: confirmed, nothing new. 1 minute, 15 K tokens in (0.3 M cached), 4 K out, under $0.01. No nit is left over.
