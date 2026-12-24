@@ -656,7 +656,10 @@ describe("the compact format (B24)", () => {
 	// 2.3 audit, ST5 and ST6: format characters and wide spaces passed through, and a Date header that isn't a date was
 	// kept whole however long.
 	it("drops format characters (bidi, zero-width, BOM), makes wide spaces one space, and cuts a non-date Date at 40", () => {
-		const row = (summary: CompactRow["summary"], from = [{ name: "Eve⁦‮", address: "eve@example.com" }]) => ({
+		const row = (
+			summary: CompactRow["summary"],
+			from = [{ name: "Eve⁦‮", address: "eve@example.com" }],
+		): CompactRow => ({
 			msg: { uid: 7, envelope: { from }, flags: new Set<string>() },
 			summary,
 			preview: "pre​view  text",
