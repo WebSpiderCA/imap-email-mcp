@@ -1,0 +1,14 @@
+{
+	"name": "imap-email-mcp",
+	"description": "The Claude Code plugin of the IMAP Email MCP Server (Enterprise Fork).",
+	"owner": {
+		"name": "WebSpiderCA",
+		"url": "https://github.com/WebSpiderCA"
+	},
+	"plugins": [
+		{
+			"name": "imap-email",
+			"source": "./plugin"
+		}
+	]
+}

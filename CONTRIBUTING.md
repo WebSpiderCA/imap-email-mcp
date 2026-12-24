@@ -58,6 +58,9 @@ After a change to a tool's description, arguments or result, run `npm run docs:t
 CI also runs the startup tests against the built server, the tests against real mail servers, and a coverage check that fails
 below 99% of lines, 92% of branches or 99% of functions. [CodeQL](.github/workflows/codeql.yml) scans the code.
 
+After a change in [`plugin/`](plugin), the Claude Code plugin, or in `.claude-plugin/`, which lists it, also run
+`claude plugin validate ./plugin --strict` and `claude plugin validate . --strict`. CI doesn't have that command.
+
 ## The tests
 
 The tests are in [`test/`](test), split as the code is, and use Node's own test runner. They are JavaScript.
