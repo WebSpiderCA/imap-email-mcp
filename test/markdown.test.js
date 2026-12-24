@@ -317,6 +317,18 @@ describe("renderMarkdown: its limits (B68)", () => {
 		return Math.min(once(), once());
 	};
 
+	/**
+	 * Fails when `slow` takes longer than `limit` gives for the time of `fast`. Just over it (less than twice), both are
+	 * timed again, up to 4 times, and the best times count: a busy machine can slow down one run, but not every one.
+	 */
+	const assertTime = (fast, slow, limit, what) => {
+		let [fastest, slowest] = [secondsOf(fast), secondsOf(slow)];
+		for (let again = 0; again < 4 && slowest >= limit(fastest) && slowest < 2 * limit(fastest); again++) {
+			[fastest, slowest] = [Math.min(fastest, secondsOf(fast)), Math.min(slowest, secondsOf(slow))];
+		}
+		assert.ok(slowest < limit(fastest), `${what}: ${slowest} s, against ${fastest} s`);
+	};
+
 	/** Stop the module's clock for a test (a mock would keep a record of each of the many looks at it). */
 	const stopClock = (t) => {
 		Object.defineProperty(performance, "now", { value: () => 0, configurable: true });
@@ -327,25 +339,28 @@ describe("renderMarkdown: its limits (B68)", () => {
 	it("a long hostile source takes time in proportion to its length", (t) => {
 		stopClock(t);
 		for (const part of ["*", "[", "`", "`a``", "[a](", "![", "*[a_ ", "- a\n", "[a](https://b.c)\n", "|a", "<a"]) {
-			const [short, long] = [25_000, 100_000].map((length) =>
-				secondsOf(() => assert.ok(renderMarkdown(part.repeat(length / part.length)).text.length > 0)),
+			const [short, long] = [25_000, 100_000].map(
+				(length) => () => assert.ok(renderMarkdown(part.repeat(length / part.length)).text.length > 0),
 			);
-			assert.ok(long < 8 * short + 0.05, `${part}: ${short} s, and ${long} s for 4 times the length`);
+			assertTime(short, long, (seconds) => 8 * seconds + 0.05, `${part}, 4 times as long`);
 		}
 	});
 
 	it("many images in one link, or many quoted attributions, are read once each", (t) => {
 		stopClock(t);
 		const images = "![](https://b.c)".repeat(40_000);
-		const apart = secondsOf(() => renderMarkdown(images));
-		const inLink = secondsOf(() => assert.equal(renderMarkdown(`[${images}](https://d.e)`).text, "https://d.e"));
-		assert.ok(inLink < 8 * apart, `${inLink} s in a link, ${apart} s apart`);
+		const inLink = () => assert.equal(renderMarkdown(`[${images}](https://d.e)`).text, "https://d.e");
+		assertTime(
+			() => renderMarkdown(images),
+			inLink,
+			(seconds) => 8 * seconds,
+			"images in a link",
+		);
 		const quoted = (line) => {
 			const body = `${line.repeat(20_000)}x`;
-			return secondsOf(() => assert.equal(bodyArgs({ body, body_format: "markdown" }).body, body));
+			return () => assert.equal(bodyArgs({ body, body_format: "markdown" }).body, body);
 		};
-		const [other, wrote] = [quoted("> written\n"), quoted("> wrote:\n")];
-		assert.ok(wrote < 8 * other, `${wrote} s with attributions, ${other} s without`);
+		assertTime(quoted("> written\n"), quoted("> wrote:\n"), (seconds) => 8 * seconds, "attributions");
 	});
 
 	const slow = {

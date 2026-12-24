@@ -105,7 +105,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 
 | Item | What | Size | Status |
 |---|---|---|---|
-| **B71** | The release workflow (D29, D43, D47): on a tag, build, test, `npm pack`, then publish that exact tarball with `--provenance` through npm trusted publishing (OIDC, no token). An SPDX SBOM. `actions/attest` for the tarball and the SBOM. The GitHub Release body copied from the version's CHANGELOG section. A README "Verify a release" section (`gh attestation verify`). Dry-run only until the close | M | To do |
+| **B71** | The release workflow (D29, D43, D47): on a tag, build, test, `npm pack`, then publish that exact tarball with `--provenance` through npm trusted publishing (OIDC, no token). An SPDX SBOM. `actions/attest` for the tarball and the SBOM. The GitHub Release body copied from the version's CHANGELOG section. A README "Verify a release" section (`gh attestation verify`). Dry-run only until the close | M | PR #86 |
 
 The owner's part, before the close: create the `webspiderca` npm organization and add this repository's workflow as
 its trusted publisher.
@@ -165,3 +165,4 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D53 | 2026-12-23 | The owner ("Stop the server"): a setting whose value isn't one it takes stops the server at startup, naming the setting and the values it takes, as FIX-LOWS (PR #75) built it; not a warning. It is a breaking change of 3.0 and in the CHANGELOG under Breaking. |
 | D54 | 2026-12-23 | The owner ("On for everyone"): the structured results of `list_emails`, `search_emails`, `list_drafts` and `get_thread` (B59b, PR #80) are on for everyone, with no setting. The measured cost: a client that passes both copies to the model spends about 1.8 times the tokens on a 20-message listing (2 times for compact), one that passes only the structured copy about 18 % fewer, and the tool list grows by about 1,140 tokens. |
 | D55 | 2026-12-23 | The owner ("Keep them private"): another account's addresses are never sent to a mail server. `unanswered` with several accounts (B67, PR #82) names only the account's own addresses in the search; mail from the owner's other accounts is left out by this server, from the From of the messages found. |
+| D56 | 2026-12-23 | The owner: three items may be built at a time ("Add a third builder"), replacing D52's two. The rest of D52 is unchanged: each item in its own worktree and its own PR, stacked so the stack still merges in order, each PR with its own omp review and fix checks. |

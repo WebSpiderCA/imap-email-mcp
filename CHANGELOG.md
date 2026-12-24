@@ -49,6 +49,9 @@ cut with.
   from the body and keeps readable plain text beside it, each link as `text (url)`. Raw HTML is shown as text, links go only
   to `http:`, `https:` and `mailto:`, and an image becomes a link. The default, `"text"`, sends what it always has. A new
   dependency, `markdown-it`, does the rendering. See [Available Tools](README.md#available-tools), under Markdown.
+- **Releases that can be checked.** GitHub Actions builds, tests and packs each release from its tag. The GitHub Release
+  holds the tarball npm got and an SPDX list of its dependencies, and both are attested. See
+  [Verify a release](README.md#verify-a-release).
 
 ### Changed
 
