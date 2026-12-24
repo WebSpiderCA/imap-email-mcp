@@ -852,8 +852,8 @@ describe("the guides' links and names (B74)", () => {
 		const others = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "docs/architecture.md"];
 		const own = "https://github.com/WebSpiderCA/imap-email-mcp";
 		for (const file of [...others, "plugin/README.md", REFERENCE, CONFIGURATION, BEHAVIOUR, ...GUIDES]) {
-			// The changelog's entries up to 2.3.0 link into the README of their time, which their tags have.
-			const text = file === "CHANGELOG.md" ? (read(file).split("\n## [2.3.0]")[0] as string) : read(file);
+			// The changelog's entries up to 2.3.1 link into the README of their time, which their tags have.
+			const text = file === "CHANGELOG.md" ? (read(file).split("\n## [2.3.1]")[0] as string) : read(file);
 			const links = tokensOf(text).flatMap(({ children }) =>
 				(children ?? []).filter(({ type }) => type === "link_open").map((token) => token.attrGet("href") as string),
 			);
