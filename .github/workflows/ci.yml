@@ -90,6 +90,7 @@ jobs:
 
   # npm test's tests once more, measuring how much of src/ they run (B63). The floor is enforced in this job only, since
   # the figures differ by Node version and platform. The three numbers are this job's own measured figures, rounded down.
+  # The command is package.json's `test` with the coverage flags added: change the two together.
   coverage:
     name: coverage of src/ (Linux, node 24)
     runs-on: ubuntu-latest
@@ -118,6 +119,8 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
+          # No log: an earlier step failed, so no test ran.
+          [ -f "$RUNNER_TEMP/coverage.log" ] || exit 0
           {
             echo '### Coverage of src/ by npm test'
             echo '```text'

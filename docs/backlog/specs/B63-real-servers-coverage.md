@@ -106,9 +106,11 @@ with Node's own coverage and puts the table in the job's summary. `npm test` has
 | Branches | 92.91% | 92 | 93.25% |
 | Functions | 99.10% | 99 | 99.10% |
 
-- **The figures move a little between runs of the same code** (the cause wasn't looked for). Three runs of the CI job gave
+- **The figures move a little between runs of the same code:** V8 reports a few branches differently from run to run, in
+  `attachments.ts`, `config.ts` and `move.ts`. Three runs of the CI job gave
   lines 99.32, 99.34, 99.34; branches 92.91, 92.93, 93.01; functions 99.10 each time, as in six runs on Windows. So 93 for
-  branches would fail some runs, and 92 doesn't. Functions have the least room: one or two new untested functions fail the job.
+  branches would fail some runs, and 92 doesn't. Functions have no room: 659 of 665 run, so one
+  new untested function fails the job. Branches have room for about 33 of 3,671, lines for about 45 of 14,184.
 - **What a line counts.** Node counts every line of a file that isn't inside code that never ran, comments and types
   included. These files have long comments, so the line figure flatters; the branch figure says more.
 - **Lowest:** by branches, `checkState.ts` (78.83%), `send.ts` (85.88%), `attachments.ts` (89.32%), `signatureFile.ts`
@@ -172,3 +174,18 @@ minutes and $0.02. **Confirmed.**
 
 - `test/integration/servers.sh:23` and `servers.js:21`: on Windows, Node ignores TMPDIR and takes TEMP before TMP, so the
   two defaults differ when TMPDIR is set there or TEMP and TMP differ. `servers.js` could use the script's own chain.
+
+### B63b review (PR #78), step 1
+
+omp on cd60149: no defect; three nits. It ran in 4 and a half minutes for $0.03. The rows marked "own" are the review
+stage's own reading. The job's script was run locally with a failing test, a file that never ends, no matching file and
+figures under the floor: it failed each time. With the real files it passed (99.33, 93.14, 99.10).
+
+| Finding | Outcome |
+|---|---|
+| own, low: one more test with the hang's shape: "received/ replaced by a junction" in `attachments.test.js` had two checks between starting its mock server and its `try` | Fixed: the server closes in `t.after`, set right after it starts. With the second check made to fail, the file ran until its time limit before (30 seconds in the trial) and now ends in 1 |
+| own, nit: two tests in `tools.test.js` closed a client in their last lines. It holds nothing open, so a failure didn't hang | Fixed: `t.after` |
+| own, nit: this spec said one or two untested functions fail the job | Fixed: it is one, and the cause of the moving figures is named |
+| Nit: the coverage job repeats `npm test`'s command, and a change to one can miss the other | A comment in `ci.yml` says to change both. Node reads no option after the file pattern, so `npm test -- <flags>` can't be used |
+| Nit: `t.after` is set after both the server and the client are made, and closes both | By design: the client is made in this process and connects to nothing, and the tests' `try`/`finally` blocks have the same order. The time limit covers the rest |
+| Nit: when `npm ci` fails, the summary step fails too, on the missing log | Fixed: it ends quietly without a log |

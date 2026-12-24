@@ -555,10 +555,11 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 		}
 	});
 
-	it("received/ replaced by a junction after startup: nothing is saved through it; 1,000 taken names: nothing overwritten", async () => {
+	it("received/ replaced by a junction after startup: nothing is saved through it; 1,000 taken names: nothing overwritten", async (t) => {
 		const r = fresh();
 		const imap = hoodiecrow({ storage: B9_STORAGE.gmail(), plugins: LAYOUTS.gmail.plugins });
 		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		t.after(() => new Promise((resolve) => imap.close(resolve)));
 		const { loadConfig: load, validateConfig, prepareAttachments } = await import("../src/lib/config.ts");
 		const config = load(envFor(imap.address().port, { ATTACHMENT_DIR: r.dir }));
 		assert.deepEqual(validateConfig(config), []);
@@ -629,7 +630,6 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 			);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => imap.close(resolve));
 		}
 	});
 
