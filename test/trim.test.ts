@@ -7,7 +7,7 @@ import { MAX_TRIM_CHARS, trimText } from "../src/lib/trim.ts";
 import { MAX_THREAD_TEXT_BYTES } from "../src/lib/thread.ts";
 import { call, connectMcp, envFor } from "./support/mcp.ts";
 import { hoodiecrow, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse } from "./support/mocks.ts";
-import { outlookThreadMessages, outlookThreadOwn, outlookThreadTexts } from "./fixtures/trim/outlook-thread.js";
+import { outlookThreadMessages, outlookThreadOwn, outlookThreadTexts } from "./fixtures/trim/outlook-thread.ts";
 
 /** A corpus message's text, with LF line endings whatever the checkout did to them. */
 const corpus = (name) =>
