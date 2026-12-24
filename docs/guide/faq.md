@@ -51,7 +51,7 @@ Set `IMAP_STATE_DIR`. Then `list_emails` takes `new_only` and `mark_checked`. Se
 - `trim: true` on `get_email` cuts quoted history and signatures.
 - `get_thread` with `include_text: true` reads a whole conversation in one call.
 
-The README has measured sizes: [Fewer tools, fewer tokens](../../README.md#fewer-tools-fewer-tokens), [Compact lists](../../README.md#compact-lists) and [Reading less](../../README.md#reading-less).
+[Saving tokens](saving-tokens.md) has the measured sizes, and what you lose by each.
 
 ## Accounts and providers
 

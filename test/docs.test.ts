@@ -66,6 +66,7 @@ const read = (path: string): string => readFileSync(join(ROOT, path), "utf8").re
 
 const REFERENCE = "docs/reference/tools.md";
 const TROUBLESHOOTING = "docs/guide/troubleshooting.md";
+const SAVING_TOKENS = "docs/guide/saving-tokens.md";
 const GUIDES = [
 	TROUBLESHOOTING,
 	"docs/guide/faq.md",
@@ -75,6 +76,8 @@ const GUIDES = [
 	"docs/guide/security.md",
 	"docs/guide/several-accounts.md",
 	"docs/guide/for-the-ai.md",
+	"docs/guide/recipes.md",
+	SAVING_TOKENS,
 ];
 
 /** A Markdown file's tokens, as GitHub reads tables and inline code. */
@@ -574,6 +577,45 @@ describe("the messages troubleshooting quotes (B74)", () => {
 			const prose = (token.children as Token[]).filter(({ type }) => type === "text").map(({ content }) => content);
 			assert.doesNotMatch(prose.join(" "), /["“”]/, token.content);
 		}
+	});
+});
+
+describe("the sizes in Saving tokens (B73)", () => {
+	/** A text's lines without what differs between two runs or in the layout: each number is N, and tables aren't padded. */
+	const formOf = (text: string): string[] =>
+		text
+			.replace(/\d{4}-\d\d-\d\d|\d+(?:\.\d+)+|\d{1,3}(?:,\d{3})+|\d+/g, "N")
+			.replace(/-{3,}/g, "---")
+			.replace(/ +/g, " ")
+			.trim()
+			.split("\n");
+
+	it("have the form npm run docs:sizes prints, and each way to save does", () => {
+		const { scripts } = JSON.parse(read("package.json")) as { scripts: Record<"docs:sizes", string> };
+		const [node, ...args] = scripts["docs:sizes"].split(" ");
+		assert.equal(node, "node");
+		const run = spawnSync(process.execPath, args, { cwd: ROOT, encoding: "utf8", timeout: 60000 });
+		assert.equal(run.status, 0, run.stderr);
+		const [measured, ...tables] = run.stdout.trim().split("\n\n");
+		assert.match(measured as string, /^Version \d+\.\d+\.\d+\S*, measured on \d{4}-\d\d-\d\d\.$/);
+		assert.equal(tables.length, 3);
+		const page = formOf(read(SAVING_TOKENS)).join("\n");
+		for (const table of tables) assert.ok(page.includes(`\n\n${formOf(table).join("\n")}\n\n`), table);
+
+		// The first number of each row is what a reader compares; in the tool lists it follows the number of tools.
+		const sizes = tables.map((table, i) =>
+			table
+				.split("\n")
+				.slice(2)
+				.map((row) => Number(row.split(" | ")[i ? 1 : 2]?.replaceAll(",", ""))),
+		);
+		const [lists, listings, readings] = sizes as [number[], number[], number[]];
+		assert.ok([...lists, ...listings, ...readings].every((size) => size > 0));
+		assert.equal(Math.max(...lists), lists.at(-1), "everything on is the longest tool list");
+		const [json, noPreviews, compact, both] = listings as [number, number, number, number];
+		assert.ok(json > noPreviews && noPreviews > compact && compact > both, String(listings));
+		const [whole, trimmed, email, trimmedEmail] = readings as [number, number, number, number];
+		assert.ok(whole > trimmed && email > trimmedEmail, String(readings));
 	});
 });
 

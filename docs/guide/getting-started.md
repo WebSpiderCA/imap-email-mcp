@@ -297,6 +297,8 @@ If you see another message, search [Troubleshooting](troubleshooting.md) for it.
 
 **Sending is off.** The assistant can write a draft, which you send from your own mail program. To let it send, set `ALLOW_SEND` to `true`. It can then send email in your name to anyone, and the server doesn't ask you first, so let your client ask every time. Sending also needs the settings for your provider's sending server, which are in [Mail providers](providers.md).
 
+**Things to ask.** [Recipes](recipes.md) has prompts to paste, for example for a daily check or a reply.
+
 **More settings.** The README describes them all, for example [attachments](../../README.md#attachments) and [a signature](../../README.md#signature).
 
 **More mailboxes.** One server can serve them all: see [Several accounts](several-accounts.md).
