@@ -106,7 +106,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B71** | The release workflow (D29, D43, D47): on a tag, build, test, `npm pack`, then publish that exact tarball with `--provenance` through npm trusted publishing (OIDC, no token). An SPDX SBOM. `actions/attest` for the tarball and the SBOM. The GitHub Release body copied from the version's CHANGELOG section. A README "Verify a release" section (`gh attestation verify`). Dry-run only until the close | M | PR #86 |
-| **B91** | `mailparser` packed inside the npm package (`bundleDependencies`, D57), so an install gets the fixed `domutils` and `npm audit` shows it nothing | S | To do |
+| **B91** | `mailparser` packed inside the npm package (`bundleDependencies`, D57), so an install gets the fixed `domutils` and `npm audit` shows it nothing | S | PR #92 |
 
 The owner's part, before the close: create the `webspiderca` npm organization and add this repository's workflow as
 its trusted publisher.
