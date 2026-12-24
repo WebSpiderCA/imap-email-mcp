@@ -1653,7 +1653,7 @@ describe("arguments and folder flags read exactly (FIX-LOWS)", () => {
 });
 
 describe("a server that refuses SEARCH", () => {
-	it('reports an error instead of "no messages" or "not found"', async () => {
+	it('reports an error instead of "no messages" or "not found"', async (t) => {
 		const refuseSearch = (server) => {
 			server.setCommandHandler("UID SEARCH", (connection, parsed, data, callback) => {
 				connection.send(
@@ -1667,11 +1667,13 @@ describe("a server that refuses SEARCH", () => {
 		};
 		const server = await startImap("plain", [refuseSearch]);
 		const mcp = await connectMcp(envFor(server.address().port));
+		t.after(async () => {
+			await mcp.close();
+			await new Promise((resolve) => server.close(resolve));
+		});
 		assert.match((await call(mcp, "list_emails")).error, /refused to search "INBOX"/);
 		assert.match((await call(mcp, "search_emails", { subject: "x" })).error, /refused to search/);
 		assert.match((await call(mcp, "mark_email", { uid: 1, seen: true })).error, /refused to search/);
 		assert.match((await call(mcp, "delete_email", { uid: 1 })).error, /refused to search/);
-		await mcp.close();
-		await new Promise((resolve) => server.close(resolve));
 	});
 });

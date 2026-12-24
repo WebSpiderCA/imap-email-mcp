@@ -49,6 +49,8 @@ cut with.
   `SMTP_TLS_REJECT_UNAUTHORIZED=false`; no change to the server's behaviour.
 - Development only: CI also tests the server against real mail servers, two Dovecots and Mailpit in containers
   (`npm run test:integration`), beside the mock ones; no change to the server's behaviour.
+- Development only: a CI job measures how much of `src/` the tests run and fails when it falls below the floor, and a
+  test that hangs fails after two minutes; no change to the server's behaviour.
 
 ### Fixed
 

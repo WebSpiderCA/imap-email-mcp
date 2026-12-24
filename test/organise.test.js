@@ -580,7 +580,7 @@ describe("a namespace-prefixed server: Trash and a move's source by any spelling
 });
 
 describe("a server that refuses to flag messages \\Deleted", () => {
-	it("reports a copy that could not flag its original instead of failing after the copy", async () => {
+	it("reports a copy that could not flag its original instead of failing after the copy", async (t) => {
 		const refuseDeletedFlag = (server) => {
 			const original = server.getCommandHandler("UID STORE");
 			server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
@@ -599,6 +599,10 @@ describe("a server that refuses to flag messages \\Deleted", () => {
 		const server = await startImap("plain", [refuseDeletedFlag]);
 		const port = server.address().port;
 		const mcp = await connectMcp(envFor(port));
+		t.after(async () => {
+			await mcp.close();
+			await new Promise((resolve) => server.close(resolve));
+		});
 		const moved = await call(mcp, "move_email", { uid: 9, target_folder: LAYOUTS.plain.archive });
 		assert.ok(!moved.error, moved.error);
 		assert.equal(moved.moved, false, 'not "moved" while the original is still in the source folder');
@@ -620,13 +624,11 @@ describe("a server that refuses to flag messages \\Deleted", () => {
 		assert.equal(deleted.moved_to, LAYOUTS.plain.trash);
 		assert.ok((await inspect(port, "INBOX")).some((m) => m.uid === 8));
 		assert.ok((await inspect(port, LAYOUTS.plain.trash)).some((m) => m.parsed.subject === "Message 8"));
-		await mcp.close();
-		await new Promise((resolve) => server.close(resolve));
 	});
 });
 
 describe("a server that refuses to copy", () => {
-	it('reports "nothing changed" and changes nothing', async () => {
+	it('reports "nothing changed" and changes nothing', async (t) => {
 		const refuseUidCopy = (server) => {
 			server.setCommandHandler("UID COPY", (connection, parsed, data, callback) => {
 				connection.send(
@@ -641,6 +643,10 @@ describe("a server that refuses to copy", () => {
 		const server = await startImap("plain", [refuseUidCopy]);
 		const port = server.address().port;
 		const mcp = await connectMcp(envFor(port));
+		t.after(async () => {
+			await mcp.close();
+			await new Promise((resolve) => server.close(resolve));
+		});
 		for (const [tool, args, target] of [
 			["move_email", { uid: 9, target_folder: LAYOUTS.plain.archive }, LAYOUTS.plain.archive],
 			["delete_email", { uid: 9 }, LAYOUTS.plain.trash],
@@ -653,8 +659,6 @@ describe("a server that refuses to copy", () => {
 			);
 			assert.ok(!(await inspect(port, target)).some((m) => m.parsed.subject === "Message 9"), `${tool}: no copy`);
 		}
-		await mcp.close();
-		await new Promise((resolve) => server.close(resolve));
 	});
 });
 
