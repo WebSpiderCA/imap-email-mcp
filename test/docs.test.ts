@@ -23,7 +23,7 @@ import {
 import { ACCOUNT_SETTINGS, othersMayWrite, OWNER_ONLY_ADVICE, SERVER_WIDE_SETTINGS } from "../src/lib/accounts.ts";
 import { checkAttachmentDir } from "../src/lib/attachments.ts";
 import { stateDirProblem } from "../src/lib/checkState.ts";
-import { readMessages } from "./support/messages.js";
+import { readMessages } from "./support/messages.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(join(ROOT, path), "utf8").replaceAll("\r\n", "\n");

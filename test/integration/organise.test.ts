@@ -3,7 +3,7 @@
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { call } from "../support/mcp.ts";
-import { accountEnv, connect, contents, mail, reset, seed } from "./servers.js";
+import { accountEnv, connect, contents, mail, reset, seed } from "./servers.ts";
 
 /** INBOX before each test. `pending` is the message flagged \Deleted that was never expunged. */
 const INBOX = [

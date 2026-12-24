@@ -7,8 +7,8 @@ import { loadConfig, TOOL_GROUPS, validateConfig } from "../src/lib/config.ts";
 import { DISPLAY_NAME } from "../src/lib/constants.ts";
 import { resolvePasswords } from "../src/lib/credentials.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { connectConfig } from "./support/mcp.js";
-import { accountImap, LAYOUTS } from "./support/mocks.js";
+import { connectConfig } from "./support/mcp.ts";
+import { accountImap, LAYOUTS } from "./support/mocks.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const readJson = (path) => JSON.parse(read(path));

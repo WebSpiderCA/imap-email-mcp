@@ -1584,12 +1584,11 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	});
 
 	it("a file swapped for another between the check and the open is refused", async () => {
-		let outbox;
 		const hook = (stage, name) => {
 			if (stage === "checked" && name === "swap.txt") renameSync(join(outbox, "other.txt"), join(outbox, "swap.txt"));
 		};
 		const s = setup({ "swap.txt": "CHECKED", "other.txt": "SWAPPED IN" }, { hook });
-		outbox = s.outbox;
+		const outbox = s.outbox;
 		const mcp = await connectConfig(s.config);
 		try {
 			const sent = smtp.received.length;
@@ -1607,13 +1606,12 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	});
 
 	it("a name swapped for a link or junction between the check and the open is refused", async () => {
-		let s;
 		const hook = (stage, name) => {
 			if (stage !== "checked" || name !== "swap.txt") return;
 			rmSync(join(s.outbox, "swap.txt"));
 			symlinkSync(join(s.base, "away"), join(s.outbox, "swap.txt"), "junction");
 		};
-		s = setup({ "swap.txt": "CHECKED" }, { hook });
+		const s = setup({ "swap.txt": "CHECKED" }, { hook });
 		mkdirSync(join(s.base, "away"));
 		const mcp = await connectConfig(s.config);
 		try {
@@ -1635,7 +1633,6 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	});
 
 	it("a file replaced after the checks: what is sent is the checked file, read once, never the replacement", async () => {
-		let s;
 		let swapped = false;
 		const opened = [];
 		const hook = (stage, name) => {
@@ -1650,7 +1647,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 				if (process.platform !== "win32" || err.code !== "EPERM") throw err;
 			}
 		};
-		s = setup({ "live.txt": "CHECKED CONTENT" }, { hook });
+		const s = setup({ "live.txt": "CHECKED CONTENT" }, { hook });
 		const mcp = await connectConfig(s.config);
 		try {
 			const res = await call(mcp, "send_email", {
@@ -1677,14 +1674,13 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	});
 
 	it("a file removed between the check and the open, or changed while it is read, is refused; an empty file is attached", async () => {
-		let s;
 		let mode;
 		const hook = (stage, name) => {
 			if (mode === "remove" && stage === "checked") rmSync(join(s.outbox, name));
 			if (mode === "grow" && stage === "opened") appendFileSync(join(s.outbox, name), " AND MORE");
 			if (mode === "cut" && stage === "opened") truncateSync(join(s.outbox, name), 2);
 		};
-		s = setup({ "gone.txt": "x", "grow.txt": "GROWING", "cut.txt": "CUT ME", "empty.txt": "" }, { hook });
+		const s = setup({ "gone.txt": "x", "grow.txt": "GROWING", "cut.txt": "CUT ME", "empty.txt": "" }, { hook });
 		const mcp = await connectConfig(s.config);
 		try {
 			const sent = smtp.received.length;

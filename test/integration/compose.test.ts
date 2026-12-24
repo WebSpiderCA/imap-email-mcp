@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call } from "../support/mcp.ts";
 import { attachmentsOf } from "../support/mocks.ts";
-import { accountEnv, clearReceived, connect, contents, fromOf, mail, received, reset, seed } from "./servers.js";
+import { accountEnv, clearReceived, connect, contents, fromOf, mail, received, reset, seed } from "./servers.ts";
 
 const addresses = (field) => (field?.value ?? []).map((a) => a.address);
 

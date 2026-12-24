@@ -1,5 +1,5 @@
 // Test support: the messages the server's source can print, read from the source, to check that the documentation quotes
-// them as they are (test/docs.test.js).
+// them as they are (test/docs.test.ts).
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

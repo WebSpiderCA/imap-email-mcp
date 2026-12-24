@@ -81,7 +81,7 @@ A change to moving, deleting, drafts or sending must hold in both.
 To run one file, or the tests whose title matches:
 
 ```bash
-node --test --import ./test/support/nodelay.ts test/organise.test.js
+node --test --import ./test/support/nodelay.ts test/organise.test.ts
 node --test --import ./test/support/nodelay.ts --test-name-pattern "rejects UID ranges" test/tools.test.ts
 ```
 

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, localConfig } from "./integration/servers.js";
+import { connect, localConfig } from "./integration/servers.ts";
 
 const LOCAL = {
 	IMAP_HOST: "localhost",

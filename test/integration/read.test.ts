@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call } from "../support/mcp.ts";
-import { accountEnv, asUser, connect, contents, fromOf, mail, reset, seed } from "./servers.js";
+import { accountEnv, asUser, connect, contents, fromOf, mail, reset, seed } from "./servers.ts";
 
 const on = (day) => new Date(`2026-${day}T12:00:00Z`);
 
