@@ -1,5 +1,5 @@
 // Type-checks the tests and their helpers against src/ (B62): `tsc -p tsconfig.test.json`, part of `npm run typecheck`.
-// Nothing is built from it: Node strips the types when it runs the tests. A test still in JavaScript isn't checked.
+// Nothing is built from it: Node strips the types when it runs the tests.
 {
 	"extends": "./tsconfig.json",
 	"compilerOptions": {

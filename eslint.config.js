@@ -13,7 +13,7 @@ export default [
 		ignores: ["node_modules/", "dist/", "coverage/", ".run/", "docs/backlog/", "docs/ops/", "test/fixtures/"],
 	},
 	{
-		// The core rules for the .js files (the tests, scripts/ and this file) and for .ts; the TypeScript blocks below
+		// The core rules for the .js files (scripts/ and this file) and for .ts; the TypeScript blocks below
 		// adjust them for .ts.
 		files: ["**/*.js", ...TS],
 		languageOptions: {
@@ -54,7 +54,7 @@ export default [
 	{
 		// These match control characters on purpose: the preview turns them into spaces, and the tests check that a
 		// saved file name and an error message hold none.
-		files: ["src/lib/messageParts.ts", "test/attachments.test.{js,ts}", "test/send.test.ts"],
+		files: ["src/lib/messageParts.ts", "test/attachments.test.ts", "test/send.test.ts"],
 		rules: { "no-control-regex": "off" },
 	},
 	// Last, so it turns off every rule that Prettier's formatting would contradict.

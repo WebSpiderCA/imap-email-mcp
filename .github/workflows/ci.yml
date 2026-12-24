@@ -86,9 +86,9 @@ jobs:
       - name: the startup tests against dist/index.js
         env:
           IMAP_MCP_ENTRY: dist/index.js
-        # A test is in JavaScript or TypeScript (B62). node --test says nothing of a pattern that finds no file; ls fails.
+        # node --test says nothing of a file that isn't there; ls fails.
         run: |
-          tests=$(ls test/{entry,credentials,config,accounts,attachments}.test.[jt]s)
+          tests=$(ls test/{entry,credentials,config,accounts,attachments}.test.ts)
           node --test --test-timeout=120000 --import ./test/support/nodelay.ts $tests
 
   # npm test's tests once more, measuring how much of src/ they run (B63). The floor is enforced in this job only, since
@@ -116,7 +116,7 @@ jobs:
           node --test --test-timeout=120000 --import ./test/support/nodelay.ts \
             --experimental-test-coverage --test-coverage-include='src/**/*.ts' \
             --test-coverage-lines=99 --test-coverage-branches=92 --test-coverage-functions=99 \
-            --test-reporter=spec 'test/*.test.{js,ts}' | tee "$RUNNER_TEMP/coverage.log"
+            --test-reporter=spec 'test/*.test.ts' | tee "$RUNNER_TEMP/coverage.log"
           grep -qE '^ℹ pass [1-9]' "$RUNNER_TEMP/coverage.log"
       - name: the coverage table in the job's summary
         if: ${{ !cancelled() }}

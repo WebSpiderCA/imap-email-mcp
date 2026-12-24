@@ -109,9 +109,9 @@ cut with.
   that the password was not sent, and names `IMAP_TLS_REJECT_UNAUTHORIZED` or `SMTP_TLS_REJECT_UNAUTHORIZED` for a
   certificate you trust, as the error for STARTTLS already did. What is refused has not changed.
 - Development only: the TypeScript toolchain. `tsc` type-checks `src/` and builds `dist/` with type declarations;
-  converted `.ts` modules and not-yet-converted `.js` ones build and run together; `npm run dev` and the tests run
-  `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built
-  server. No module is converted yet, and the server's behaviour is unchanged.
+  `npm run dev` and the tests run `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI
+  type-checks, builds and tests the built server. Every module of `src/` is TypeScript now, and so is every test, checked
+  against the types of `src/`. The conversion changed nothing in what the server does.
 - Development only: each tool's arguments are defined once, in zod, and the JSON Schema a client sees and the handlers'
   argument types both come from that definition. `zod` is now a direct dependency, at the version the MCP SDK already
   installed. The tool list, every check and every message are unchanged.
