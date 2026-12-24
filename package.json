@@ -93,6 +93,9 @@
 		".env.example",
 		"CHANGELOG.md"
 	],
+	"bundleDependencies": [
+		"mailparser"
+	],
 	"overrides": {
 		"htmlparser2": {
 			"domutils": "^4.1.2"
