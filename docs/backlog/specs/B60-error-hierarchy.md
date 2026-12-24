@@ -1,0 +1,86 @@
+# B60: a typed error hierarchy
+
+**Size:** M. **Decisions:** D29, D13. Tool results unchanged.
+
+## Goal
+
+Every error the server raises on purpose has a class that says what kind it is, and keeps the error that caused it. Code
+decides by class, not by reading a message or a loose `outcomeUnknown` property. What a client sees stays word for word.
+
+## What to build
+
+1. In `src/lib/errors.ts`, a base `EmailMcpError extends Error` and under it: `ConfigError` (a setting),
+   `InputError` (exists: an argument), `ImapError`, `SmtpError`, `SendOutcomeUnknownError` (D13: the message was handed over
+   and the reply never came), and the existing `FolderChanged` and `EncodingMismatch`. Each sets `name`.
+2. Where an error is rethrown with a better message (`loginError`, `imapTlsError`, `smtpLoginError`, `sendMessage`,
+   credentials, accounts), pass the original as `cause`.
+3. `tools/send` checks `instanceof SendOutcomeUnknownError` instead of `err?.outcomeUnknown`.
+4. One shared helper that reads a field of an unknown error (`code`, `message`), replacing the three private copies in
+   credentials, attachments and checkState.
+5. At the top level, the fatal error's whole `cause` chain is printed, redacted (see Traps).
+
+## Rules
+
+- `err.message` is unchanged for every error a tool can return, and so is the order of checks.
+- Library errors that pass through unwrapped today may stay unwrapped; wrap only where the server already changes the text.
+
+## Traps
+
+- **A cause can hold a secret.** imapflow and nodemailer errors carry the server's response, which can echo the password.
+  Today's messages are redacted; the cause isn't. Print a chain only through `redactSecret` with every account's secret, and
+  never put a cause in a tool result. Printing the error object itself (`console.error(err)`) prints the cause raw.
+- `acrossError` in the server reads `err.code === "ETIMEOUT"` and the message: a wrapper must keep `code`.
+- `erasableSyntaxOnly`: no parameter properties in the constructors; declare fields and assign them.
+- `draftsOutcomeUnknown` must still be filled before the error is rethrown: a draft whose outcome is unknown must never be
+  sent again from this process.
+- Something non-Error can be thrown (a string, `null`): every catch that reads a message keeps today's text for those.
+
+## Tests
+
+- Each class: `instanceof` its base, its `name`, its `cause`.
+- The existing suite passes unchanged: that is the proof that messages didn't change.
+- A login refused by a server that echoes the password: neither the tool's result nor stderr contains it, chain included.
+- A connection dropped after DATA: `SendOutcomeUnknownError`, and the second `send_draft` is refused.
+
+## Docs
+
+None for users. TSDoc on each class: when it is thrown and what a caller may do about it.
+
+## Open questions
+
+None.
+
+## Step 0
+
+Checked against c915b68 (B66's head, with B59a, FIX-B56 and FIX-LOWS in it).
+
+- **The helper (4).** B66 had already moved `getErrorField` to `errors.ts`. The private copies left were in credentials,
+  attachments, accounts and signatureFile, and the `ErrorFields` casts in imapClient, smtpClient, server, tools/send,
+  search, thread and send. All use it now, with `getErrorMessage` for `err?.message || String(err)`. compose and move keep
+  their own cast on purpose: a thrown null must still throw there.
+- **`name`** is set once, in the base's constructor, from the class made (`new.target.name`).
+- **`SendOutcomeUnknownError` is not under `SmtpError`**: an `SmtpError` says nothing was sent.
+- **`EmailMcpError` itself** is thrown for a file or folder that fails while a tool runs (received/, state.json, its
+  lock): it is no setting and no argument, and one class for two modules' messages would tell a caller nothing more.
+- **The credential store's own error is not kept as a cause.** The spec asks for it, but execFile's message holds the
+  command's stderr, which on macOS is the password, and at that point no redaction knows the password. Two tests
+  already pin `cause === undefined`. `resolvePasswords` does keep `readCredential`'s error, which is safe.
+- **`code` is not copied to a wrapper.** Today's wrappers have none, and `acrossError` would turn a STARTTLS that timed
+  out into its own timeout text. No error with ETIMEOUT was wrapped before, and none is now. The code is on the cause.
+- **"The existing suite passes unchanged" can't hold with `name` set.** Six assertions in accounts, drafts, newsince and
+  organise match `String(err)`, which starts with the name. They now expect the class's name; the message part is as it
+  was. A tool's result never has the name.
+- **Several accounts in one text.** Replacing one password after another shows the rest of a password that holds
+  another one. `redactSecret` takes all logins and replaces the longest form first.
+- **Found while proving the secrets: a leak that was there before.** An SMTP server that echoes the password in a refusal
+  other than the login's (the greeting, EHLO, MAIL, RCPT, DATA, the message), or in an answer that is no SMTP reply, had
+  it shown in `send_email`'s and `send_draft`'s error: nodemailer's message carries the whole reply and was passed on.
+  Fixed in a commit of its own: `[password]` in its place, every other text as it was. IMAP had no such path (imapflow
+  keeps the reply beside its message).
+- **B59b** names 4294967295 (`MAX_UID` in constants.ts), so nothing was left to do for B32 here.
+- **The certificate wording** (B64's finding) is a commit of its own. test/tls.test.js needed no change: the names come
+  from `certificateAdvice`'s template, as STARTTLS's already do.
+
+## Review
+
+(Filled in by the review stage.)

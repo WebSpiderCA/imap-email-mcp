@@ -18,6 +18,7 @@ import {
 import { isAbsolute, join, sep as pathSep } from "node:path";
 
 import type { AccountConfig } from "../types/index.ts";
+import { ConfigError, getErrorField } from "./errors.ts";
 
 /**
  * What readSignature reads of an account's config (AccountConfig, made by config.ts): SIGNATURE_FILE as written, the
@@ -41,16 +42,6 @@ const MAX_LINK_ENTRIES = 50000;
 const READ_SIGNATURE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
 
 /**
- * The `code` of a value thrown while the file is opened, checked and read: Node's file system errors carry one
- * (ENOENT, EACCES, ENOTDIR), this module's own errors none. Nothing else is thrown there.
- *
- * @param err The thrown value.
- * @return Its `code` (own or inherited), or undefined when it has none or isn't an object.
- */
-const errorCode = (err: unknown): unknown =>
-	typeof err === "object" && err !== null && "code" in err ? err.code : undefined;
-
-/**
  * The signature from SIGNATURE_FILE, read now (every compose reads it, so edits apply without a restart): UTF-8,
  * a leading BOM dropped, line breaks as \n, trailing line breaks trimmed. Null when SIGNATURE_FILE is unset or the
  * file is empty. A file that is missing, unreadable, not UTF-8 or over 10 KB is an error naming SIGNATURE_FILE.
@@ -65,27 +56,27 @@ const errorCode = (err: unknown): unknown =>
  * @param options `showPath`: name the path in an error (validateConfig, at startup); false by default
  *   (composeSignature, for a tool result).
  * @return The signature text, or null when SIGNATURE_FILE is unset (null or "") or the file holds nothing once the BOM
- *   and the trailing line breaks are dropped. Throws Error naming SIGNATURE_FILE (and the path, with showPath) when
- *   the path isn't absolute, the file does not exist, can't be read (the system error's code in brackets: ENOTDIR,
+ *   and the trailing line breaks are dropped. Throws ConfigError naming SIGNATURE_FILE (and the path, with showPath)
+ *   when the path isn't absolute, the file does not exist, can't be read (the system error's code in brackets: ENOTDIR,
  *   EACCES), isn't a file (a directory or FIFO that opened), is over 10 KB, is inside ATTACHMENT_DIR or another
  *   account's attachment folder (signatureInAttachmentDir), or isn't UTF-8 text; and, with an attachment folder set,
- *   when the path no longer leads to the file that was read. Throws TypeError when `config` is
- *   null or undefined or `options` is null, and Node's TypeError when `signatureFile` is truthy but isn't a string
- *   (a falsy one, such as 0 or false, is taken as unset: null).
+ *   when the path no longer leads to the file that was read. Throws TypeError when `config` is null or undefined or
+ *   `options` is null, and Node's TypeError when `signatureFile` is truthy but isn't a string (a falsy one, such as 0
+ *   or false, is taken as unset: null).
  */
 export function readSignature(config: SignatureConfig, { showPath = false }: ReadSignatureOptions = {}): string | null {
 	const file = config.signatureFile;
 	if (!file) return null;
 	const name = showPath ? `SIGNATURE_FILE "${file}"` : "SIGNATURE_FILE";
-	if (!isAbsolute(file)) throw new Error(`${name} must be an absolute path`);
-	const tooBig = (bytes: number): Error =>
-		new Error(`${name} is ${bytes} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
+	if (!isAbsolute(file)) throw new ConfigError(`${name} must be an absolute path`);
+	const tooBig = (bytes: number): ConfigError =>
+		new ConfigError(`${name} is ${bytes} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
 	let data: Buffer;
 	let fd: number | undefined;
 	try {
 		fd = openSync(file, READ_SIGNATURE);
 		const st = fstatSync(fd);
-		if (!st.isFile()) throw new Error(`${name} is not a file`);
+		if (!st.isFile()) throw new ConfigError(`${name} is not a file`);
 		if (st.size > MAX_SIGNATURE_BYTES) throw tooBig(st.size);
 		const buf = Buffer.alloc(MAX_SIGNATURE_BYTES + 1);
 		let length = 0;
@@ -97,7 +88,7 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 		}
 		// It may have grown between the fstat and the read: one byte more than the cap is enough to know.
 		if (length > MAX_SIGNATURE_BYTES)
-			throw new Error(`${name} is over ${MAX_SIGNATURE_BYTES} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
+			throw new ConfigError(`${name} is over ${MAX_SIGNATURE_BYTES} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
 		data = buf.subarray(0, length);
 		const { attachmentDir } = config;
 		const otherDirs = config.otherAttachmentDirs || [];
@@ -105,21 +96,21 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 			// The file judged is the one that was read: a path re-pointed since then is refused, not judged by where it leads now.
 			const opened = fstatSync(fd, { bigint: true });
 			const real = realPathOf(file, opened);
-			if (real === null) throw new Error(`${name} was replaced while it was read; try again`);
+			if (real === null) throw new ConfigError(`${name} was replaced while it was read; try again`);
 			if (attachmentDir && signatureInAttachmentDir(real, opened, attachmentDir)) {
-				throw new Error(`${name} is inside ATTACHMENT_DIR; keep the signature outside the attachment folder`);
+				throw new ConfigError(`${name} is inside ATTACHMENT_DIR; keep the signature outside the attachment folder`);
 			}
 			// With several accounts, no other account's ATTACHMENT_DIR either (B21): the server-wide list of every one's.
 			if (otherDirs.some((dir) => signatureInAttachmentDir(real, opened, dir))) {
-				throw new Error(
+				throw new ConfigError(
 					`${name} is inside another account's attachment folder; keep the signature outside every attachment folder`,
 				);
 			}
 		}
 	} catch (err) {
-		const code = errorCode(err);
-		if (code === "ENOENT") throw new Error(`${name} does not exist`);
-		if (code) throw new Error(`${name} can't be read (${code})`);
+		const code = getErrorField(err, "code");
+		if (code === "ENOENT") throw new ConfigError(`${name} does not exist`, { cause: err });
+		if (code) throw new ConfigError(`${name} can't be read (${code})`, { cause: err });
 		throw err;
 	} finally {
 		if (fd !== undefined) closeSync(fd);
@@ -128,7 +119,7 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 	try {
 		text = new TextDecoder("utf-8", { fatal: true }).decode(data);
 	} catch {
-		throw new Error(`${name} is not UTF-8 text`);
+		throw new ConfigError(`${name} is not UTF-8 text`);
 	}
 	text = text
 		.replace(/^\uFEFF/, "")
@@ -157,7 +148,7 @@ function realPathOf(file: string, opened: BigIntStats): string | null {
 		const real = realpathSync.native(file);
 		return isSameFile(lstatSync(real, { bigint: true }), opened) ? real : null;
 	} catch (err) {
-		if (errorCode(err) === "ENOENT") return null;
+		if (getErrorField(err, "code") === "ENOENT") return null;
 		throw err;
 	}
 }
@@ -194,13 +185,13 @@ function signatureInAttachmentDir(real: string, opened: BigIntStats, dir: string
  *
  * @param root The folder's real path.
  * @param target The file's stats.
- * @return True when an entry is the same file; false when none is. Throws Error when a folder or an entry can't be read
- *   (with the system error's code), past MAX_LINK_ENTRIES entries, and when the target's file system gives no file ids
- *   to compare: a file that can't be ruled out is never the signature.
+ * @return True when an entry is the same file; false when none is. Throws ConfigError when a folder or an entry can't
+ *   be read (with the system error's code), past MAX_LINK_ENTRIES entries, and when the target's file system gives no
+ *   file ids to compare: a file that can't be ruled out is never the signature.
  */
 function hasLinkTo(root: string, target: BigIntStats): boolean {
 	if (target.ino === 0n)
-		throw new Error(
+		throw new ConfigError(
 			"SIGNATURE_FILE has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy",
 		);
 	const folders = [root];
@@ -211,7 +202,7 @@ function hasLinkTo(root: string, target: BigIntStats): boolean {
 			dir = opendirSync(folder);
 			for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
 				if (++entries > MAX_LINK_ENTRIES)
-					throw new Error(
+					throw new ConfigError(
 						"SIGNATURE_FILE has another hard link, and an attachment folder holds too many files to rule it out there: use a copy",
 					);
 				const path = join(folder, entry.name);
@@ -224,10 +215,11 @@ function hasLinkTo(root: string, target: BigIntStats): boolean {
 			}
 		} catch (err) {
 			// Its own text: readSignature would give the code as SIGNATURE_FILE's ("does not exist").
-			const code = errorCode(err);
+			const code = getErrorField(err, "code");
 			if (code)
-				throw new Error(
+				throw new ConfigError(
 					`SIGNATURE_FILE has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
+					{ cause: err },
 				);
 			throw err;
 		} finally {

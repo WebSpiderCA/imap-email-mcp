@@ -243,8 +243,8 @@ export const organiseHandlers = {
 	 *   connecting; then as withImap's connect rejects; then with InputError when sameFolder finds them the same folder
 	 *   on this server (its namespace prefix, case), before anything is opened, or as its LIST rejects. Then for uids as
 	 *   moveMany rejects (InputError when none of them is in the source folder); for one uid as mailboxOpen rejects,
-	 *   with InputError when the UID isn't in the source folder (assertExists), and as moveOne rejects (an Error marked
-	 *   `unchanged: true` when the server refused the copy: nothing changed).
+	 *   with InputError when the UID isn't in the source folder (assertExists), and as moveOne rejects (an ImapError
+	 *   marked `unchanged: true` when the server refused the copy: nothing changed).
 	 */
 	async move_email(config: AccountConfig, args: ArgsOf<typeof MOVE_EMAIL_INPUT>): Promise<MoveResult> {
 		const { uid, uids } = parseUidTarget(args);

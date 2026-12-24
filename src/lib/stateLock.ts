@@ -29,7 +29,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 
-import { getErrorField } from "./errors.ts";
+import { EmailMcpError, getErrorField } from "./errors.ts";
 
 /** What findHolder saw: no lock, one that is held, or a stale one and the name of its holder's folder. */
 type LockState = { kind: "free" } | { kind: "held" } | { kind: "stale"; holder: string };
@@ -63,7 +63,7 @@ const RACE_CODES = new Set<unknown>(["ENOENT", "EEXIST", "ENOTEMPTY"]);
 const WINDOWS_BUSY_CODES = new Set<unknown>(["EPERM", "EBUSY", "EACCES"]);
 
 /** A step of the lock itself that failed, with the error as `cause`; the work's own errors are never wrapped in it. */
-class LockStepError extends Error {}
+class LockStepError extends EmailMcpError {}
 
 /** A random name part: 24 hex characters. */
 const createToken = (): string => randomBytes(12).toString("hex");
@@ -97,11 +97,13 @@ function isProcessGone(pid: number): boolean {
  * name and its folder's own are more than STALE_MS from now (either way: a time in the future is a clock that was wrong).
  *
  * @param lock The path of state.lock.
- * @return What it is; "held" also when it changed while it was looked at. Throws Error when state.lock is something this
- *   module never makes (a file, a link, a folder with anything else in it): it is left alone, whatever its age.
+ * @return What it is; "held" also when it changed while it was looked at. Throws EmailMcpError when state.lock is
+ *   something this module never makes (a file, a link, a folder with anything else in it): it is left alone, whatever
+ *   its age.
  */
 function findHolder(lock: string): LockState {
-	const foreign = (): Error => new Error(`${LOCK_FOLDER} is not a lock this server made; look at it and remove it`);
+	const foreign = (): Error =>
+		new EmailMcpError(`${LOCK_FOLDER} is not a lock this server made; look at it and remove it`);
 	try {
 		if (!lstatSync(lock).isDirectory()) throw foreign();
 	} catch (err) {
@@ -250,7 +252,7 @@ export async function withStateLock<T>(
 	const deadline = performance.now() + MAX_WAIT_MS;
 	for (;;) {
 		let folder: string | null = null;
-		let cause: unknown = new Error(`${LOCK_FOLDER} was held for all of ${MAX_WAIT_MS / 1000} seconds`);
+		let cause: unknown = new EmailMcpError(`${LOCK_FOLDER} was held for all of ${MAX_WAIT_MS / 1000} seconds`);
 		try {
 			folder = runLockStep(() => takeLock(dir));
 			if (folder !== null) {
@@ -264,7 +266,7 @@ export async function withStateLock<T>(
 			if (!isBusy(err.cause)) throw createError(err.cause);
 			cause =
 				getErrorField(err.cause, "code") === "ENOENT"
-					? new Error(`${LOCK_FOLDER} was taken over by another process`)
+					? new EmailMcpError(`${LOCK_FOLDER} was taken over by another process`)
 					: err.cause;
 		} finally {
 			if (folder !== null) await releaseLock(folder);

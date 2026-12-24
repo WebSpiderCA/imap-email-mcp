@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: the error classes several modules throw or check, the certificate advice both clients give,
- * and the server's text in a refused login's error with the password taken out (both clients).
+ * IMAP Email MCP Server: the classes of the errors the server raises on purpose, reading a caught value, printing an
+ * error with its causes, the certificate advice both clients give, and taking the password out of a server's text.
  *
  * @license MIT
  */
@@ -17,23 +17,87 @@ type Secret = { user?: string | undefined; pass?: string | undefined };
 type ClientPrefix = "IMAP" | "SMTP";
 
 /**
- * InputError: a request that can't be done as asked (a bad argument, a feature the config turns off), thrown by the
- * modules and tool groups with a message the caller can act on; the tests check it with `instanceof`. Its `name` is
- * Error's, "Error".
+ * EmailMcpError: an error this server raises on purpose. Its message can be shown to the client. Its `cause`, when it
+ * has one, is the error behind it, which may hold a path or a server's reply with the password in it: it is never put
+ * in a tool's result, and printed only by describeError.
+ *
+ * The classes below say what kind of failure it is. It is thrown as itself for one that is none of them: a file or
+ * folder that can't be used while a tool runs (received/, state.json and its lock).
  */
-export class InputError extends Error {}
+export class EmailMcpError extends Error {
+	/**
+	 * Create the error, its `name` the name of the class made.
+	 *
+	 * @param message What went wrong.
+	 * @param options `cause`: the error behind it.
+	 */
+	public constructor(message: string, options?: ErrorOptions) {
+		super(message, options);
+		this.name = new.target.name;
+	}
+}
 
 /**
- * Read a field of a thrown value as `err?.code` and `err?.message` read it: Node's file system errors carry a `code`
- * (ENOENT, EEXIST, EACCES), this server's own errors only a message.
+ * ConfigError: a setting, or the file, folder or stored credential it names, can't be used. The user has to change it;
+ * calling again doesn't help.
+ */
+export class ConfigError extends EmailMcpError {}
+
+/**
+ * InputError: a request that can't be done as asked (a bad argument, a feature the config turns off), thrown by the
+ * modules and tool groups with a message the caller can act on.
+ */
+export class InputError extends EmailMcpError {}
+
+/**
+ * ImapError: the IMAP server refused what was asked (a login, a search, a copy, a save) or left out what is needed, or
+ * STARTTLS failed. An error of imapflow's that needs no other text isn't wrapped in it.
+ */
+export class ImapError extends EmailMcpError {}
+
+/**
+ * SmtpError: the SMTP server refused the login, or STARTTLS failed; nothing was sent. An error of nodemailer's that
+ * needs no other text isn't wrapped in it.
+ */
+export class SmtpError extends EmailMcpError {}
+
+/**
+ * SendOutcomeUnknownError: the message was handed to the SMTP server and no answer came (D13), so it may have been
+ * sent. Never send it again without asking the user. It isn't an SmtpError, which says nothing was sent.
+ */
+export class SendOutcomeUnknownError extends EmailMcpError {}
+
+/**
+ * FolderChanged: a folder that is no longer the one found at startup (moved, removed, unreadable, or replaced by a
+ * link or junction). attachments.ts throws it; attachments.ts and tools/attachments.ts stop the call on it.
+ */
+export class FolderChanged extends EmailMcpError {}
+
+/**
+ * EncodingMismatch: the server's part header gave another transfer encoding than its structure: what was decoded
+ * can't be trusted. attachments.ts throws it; attachments.ts and compose.ts then don't use the part.
+ */
+export class EncodingMismatch extends EmailMcpError {}
+
+/**
+ * Read a field of a caught value, which may be anything, as `err?.code` reads it.
  *
- * @param err The thrown value.
- * @param field The field to read.
+ * @param err The caught value.
+ * @param field The field to read: `code`, `message`, or another a library sets.
  * @return The field (own or inherited, a getter's result), or undefined when the value is null, undefined or a
  *   primitive.
  */
-export const getErrorField = (err: unknown, field: "code" | "message"): unknown =>
+export const getErrorField = (err: unknown, field: string): unknown =>
 	(typeof err === "object" && err !== null) || typeof err === "function" ? Reflect.get(err, field) : undefined;
+
+/**
+ * What a result says of a caught value, which may be anything.
+ *
+ * @param err The caught value.
+ * @return Its `message`, whatever its type, or the value as text when that is missing or empty. Throws TypeError when
+ *   the value then can't be made text (an object with no prototype).
+ */
+export const getErrorMessage = (err: unknown): unknown => getErrorField(err, "message") || String(err);
 
 /** The most of the server's text a refused login's error quotes, in code points. */
 const MAX_SERVER_TEXT = 300;
@@ -77,16 +141,76 @@ const oneLineForms = (forms: readonly string[]): string[] => [
 
 /**
  * `text` (a log line) with every form of the password (secretForms) replaced by `[password]`, in any letter case, as
- * sent and in its one-line spelling. `secret` is `{ user, pass }`. Keeps the rule that no password reaches a log.
+ * sent and in its one-line spelling. Keeps the rule that no password reaches a log.
  *
  * @param text What to log: any value (imapClient.ts passes an error's message, or the error itself), as `String()`
  *   writes it.
- * @param secret The login's user and password; without a password nothing is replaced.
- * @return The text with every form of the password replaced.
+ * @param secrets The login's user and password, or several logins'; one without a password replaces nothing.
+ * @return The text with every form of every password replaced, the longest first, so a password that holds another is
+ *   replaced whole.
  */
-export function redactSecret(text: unknown, secret?: Secret): string {
-	const forms = secretForms(secret);
-	return replaceForms(String(text), [...forms, ...oneLineForms(forms)]);
+export function redactSecret(text: unknown, secrets: Secret | readonly Secret[] = []): string {
+	const forms = [secrets].flat().flatMap((secret) => secretForms(secret));
+	const all = new Set([...forms, ...oneLineForms(forms)]);
+	return replaceForms(
+		String(text),
+		[...all].sort((a, b) => b.length - a.length),
+	);
+}
+
+/** The most causes describeError prints after the error itself. */
+const MAX_CAUSES = 10;
+
+/** Where a `stack`'s frames start, after its copy of the name and message. */
+const FIRST_FRAME = "\n    at ";
+
+/**
+ * One error of a chain, as describeError prints it.
+ *
+ * @param err The error, or whatever else was thrown.
+ * @return `text`: an Error's name, message and stack frames, anything else as text; and its `cause` (undefined for
+ *   none). A value that can't be read has a fixed text and no cause: printing an error never throws.
+ */
+function describeOne(err: unknown): { text: string; cause: unknown } {
+	try {
+		const cause = getErrorField(err, "cause");
+		if (!(err instanceof Error)) return { text: String(err), cause };
+		const stack = String(err.stack ?? "");
+		const frames = stack.indexOf(FIRST_FRAME);
+		return { text: `${err.name}: ${err.message}${frames < 0 ? "" : stack.slice(frames)}`, cause };
+	} catch {
+		return { text: "an error that can't be read", cause: undefined };
+	}
+}
+
+/**
+ * An error and its chain of causes as text for stderr, every password taken out (redactSecret). A cause can hold what a
+ * server answered, and a server can echo the password, so an error that may have a cause is printed only this way.
+ *
+ * @param err What was thrown: anything.
+ * @param secrets Every account's IMAP and SMTP logins.
+ * @return The error's name, message and stack frames, then each cause's after "Caused by: ", at most MAX_CAUSES of
+ *   them. A cause already printed ends the text, and so does the bound; either is said.
+ */
+export function describeError(err: unknown, secrets: readonly Secret[]): string {
+	const parts: string[] = [];
+	const seen = new Set<unknown>();
+	let next = err;
+	do {
+		if (seen.has(next)) {
+			parts.push("an error printed above");
+			break;
+		}
+		if (parts.length > MAX_CAUSES) {
+			parts.push("more errors, not printed");
+			break;
+		}
+		seen.add(next);
+		const { text, cause } = describeOne(next);
+		parts.push(text);
+		next = cause;
+	} while (next !== undefined);
+	return redactSecret(parts.join("\nCaused by: "), secrets);
 }
 
 /**
@@ -125,17 +249,3 @@ export const TLS_CERT_ERROR =
  */
 export const certificateAdvice = (prefix: ClientPrefix): string =>
 	`If the server uses a self-signed certificate you trust (a local bridge, say), set ${prefix}_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate.`;
-
-/**
- * FolderChanged: a folder that is no longer the one found at startup (moved, removed, unreadable, or replaced by a
- * link or junction). attachments.ts throws it; attachments.ts and tools/attachments.ts check it with `instanceof`.
- * Its `name` is Error's, "Error".
- */
-export class FolderChanged extends Error {}
-
-/**
- * EncodingMismatch: the server's part header gave another transfer encoding than its structure: what was decoded
- * can't be trusted. attachments.ts throws it; attachments.ts and compose.ts check it with `instanceof`. Its `name` is
- * Error's, "Error".
- */
-export class EncodingMismatch extends Error {}

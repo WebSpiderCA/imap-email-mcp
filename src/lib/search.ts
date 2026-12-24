@@ -22,6 +22,7 @@ import { searchCompiler } from "imapflow/lib/search-compiler.js";
 import type { AccountConfig, ListingFormat } from "../types/index.ts";
 import { compactList } from "./compact.ts";
 import { ownSearchAddresses } from "./compose.ts";
+import { ConfigError, getErrorMessage } from "./errors.ts";
 import { formatAddresses, hasFlag, isoDate } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
@@ -42,12 +43,6 @@ type ExecClient = {
 		options: { untagged: Record<string, (untagged: ImapResponse | undefined) => Promise<void>> },
 	): Promise<{ next: () => void }>;
 };
-
-/**
- * A caught failure's fields as searchAllFolders reads them (its `message`): imapflow rejects with Errors, but a caught
- * value is unknown, so the field is read as unknown; null and undefined have no fields.
- */
-type ErrorFields = Record<string, unknown> | null | undefined;
 
 /** A message as summarize reads it: imapflow's fetched row (LIST_FETCH's fields; thread.ts's rows carry more). */
 type ListedMessage = Pick<FetchMessageObject, "uid" | "envelope" | "flags" | "bodyStructure">;
@@ -351,13 +346,13 @@ export const ATTACHMENT_SCAN_LIMIT = 2000;
  * must be a whole number of at least 0: anything else would leave the budget NaN, and scanAttachments would never end.
  *
  * @param config The account's config (its attachmentScanLimit is read).
- * @return The budget. Throws Error ("attachmentScanLimit must be a whole number of at least 0") when
+ * @return The budget. Throws ConfigError ("attachmentScanLimit must be a whole number of at least 0") when
  *   attachmentScanLimit is set (not null or undefined) to anything but a whole number of at least 0; TypeError when
  *   `config` is null or undefined.
  */
 export function attachmentScanBudget(config: Pick<AccountConfig, "attachmentScanLimit">): number {
 	const n = config.attachmentScanLimit ?? ATTACHMENT_SCAN_LIMIT;
-	if (!Number.isInteger(n) || n < 0) throw new Error("attachmentScanLimit must be a whole number of at least 0");
+	if (!Number.isInteger(n) || n < 0) throw new ConfigError("attachmentScanLimit must be a whole number of at least 0");
 	return n;
 }
 
@@ -886,7 +881,7 @@ export async function searchAllFolders(
 			});
 		} catch (err) {
 			if (!client.usable) throw err;
-			failed.push({ folder, error: (err as ErrorFields)?.message || String(err) });
+			failed.push({ folder, error: getErrorMessage(err) });
 			continue;
 		}
 		searched.push(folder);

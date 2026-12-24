@@ -564,7 +564,7 @@ describe("several accounts: attachment folders and signatures (B21)", () => {
 			// A signature that comes to be inside another account's folder later is refused when a message is composed.
 			assert.throws(
 				() => readSignature({ ...config.accounts[0], signatureFile: inB }),
-				/^Error: SIGNATURE_FILE is inside another account's attachment folder/,
+				/^ConfigError: SIGNATURE_FILE is inside another account's attachment folder/,
 			);
 		} finally {
 			t.done();

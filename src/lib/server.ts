@@ -44,6 +44,7 @@ import { MAX_ACCOUNTS } from "./accounts.ts";
 import { ATTACHMENTS_DISABLED } from "./attachments.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { VERSION } from "./constants.ts";
+import { ConfigError, getErrorField, getErrorMessage, InputError } from "./errors.ts";
 import { attachmentHandlers, attachmentTools } from "./tools/attachments.ts";
 import { toInputSchema } from "./tools/common.ts";
 import { draftHandlers, draftTools } from "./tools/drafts.ts";
@@ -90,9 +91,6 @@ type AcrossOptions = { all: readonly AccountConfig[]; several: boolean; cap: num
 /** The lists of a listing that count towards the cap: `messages`, or a compact listing's `lines` (B24). */
 type ListedMessages = { messages?: unknown; lines?: unknown } | null | undefined;
 
-/** A caught value, for reading its `message` or `code`. It may be anything, null and undefined included. */
-type ErrorFields = { message?: unknown; code?: unknown } | null | undefined;
-
 /**
  * The tools that read several accounts in one call, given `account: "all"` or a list of names (B22, D34 4). Every
  * other tool takes one account: a UID means something only in one account's folder, and an acting tool never acts
@@ -131,11 +129,11 @@ const hasOwnKey = <T extends object>(object: T, key: PropertyKey): key is keyof 
  * must be a whole number of at least 1: NaN would make `listed + limit > cap` always false and the cap never stop.
  *
  * @param config The server's config.
- * @return The most messages the call lists in all. Throws Error when accountResultLimit is anything else.
+ * @return The most messages the call lists in all. Throws ConfigError when accountResultLimit is anything else.
  */
 function accountResultCap(config: Pick<Config, "accountResultLimit">): number {
 	const n = config.accountResultLimit ?? ACCOUNT_RESULT_LIMIT;
-	if (!Number.isInteger(n) || n < 1) throw new Error("accountResultLimit must be a whole number of at least 1");
+	if (!Number.isInteger(n) || n < 1) throw new ConfigError("accountResultLimit must be a whole number of at least 1");
 	return n;
 }
 
@@ -416,14 +414,13 @@ const NO_ERROR_TEXT = "the read failed, and the error has no text";
  *   NO_ERROR_TEXT when that can't be made text (such as an object without a prototype).
  */
 function acrossError(account: AccountConfig, err: unknown): string {
-	const failure = err as ErrorFields;
 	let message: string;
 	try {
-		message = `${failure?.message || String(err)}`;
+		message = `${getErrorMessage(err)}`;
 	} catch {
 		return NO_ERROR_TEXT;
 	}
-	if (failure?.code !== "ETIMEOUT" && !/^Socket timeout/i.test(message)) return message;
+	if (getErrorField(err, "code") !== "ETIMEOUT" && !/^Socket timeout/i.test(message)) return message;
 	const { connectionTimeout, socketTimeout } = account.imap;
 	if (!(connectionTimeout < socketTimeout)) return message;
 	return (
@@ -475,7 +472,7 @@ async function readAccounts(
 		// The account's own switches, as a call for it alone checks them (none gates a read today).
 		const refused = several ? accountRefusal(tool, account, args, all) : null;
 		try {
-			if (refused) throw new Error(refused);
+			if (refused) throw new InputError(refused);
 			const data = await read(acrossAccounts(account));
 			entries.push(withAccount(tool, name, data));
 			// A compact listing (B24) has its messages as lines.
@@ -585,7 +582,7 @@ export function createServer(config: Config): Server {
 						await readAccounts(name, across.accounts, across.args, { all: accounts, several, cap, server: config }),
 					);
 				} catch (err) {
-					return fail((err as ErrorFields)?.message || String(err));
+					return fail(getErrorMessage(err));
 				}
 			}
 		} else {
@@ -600,7 +597,7 @@ export function createServer(config: Config): Server {
 			const result = await handler(chosen.account, chosen.args);
 			return ok(several ? withAccount(name, accountName(chosen.account), result) : result);
 		} catch (err) {
-			return fail((err as ErrorFields)?.message || String(err));
+			return fail(getErrorMessage(err));
 		}
 	});
 

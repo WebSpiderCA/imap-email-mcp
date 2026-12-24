@@ -541,9 +541,10 @@ async function forwardedAttachments(
 	if (chosen.reduce((n, a) => n + leastSize(a), 0) > budget) throw forwardTooBig(outbox);
 	const out: ForwardedAttachment[] = [];
 	let total = 0;
-	const cannot = (a: PartAttachment, why: string): InputError =>
+	const cannot = (a: PartAttachment, why: string, cause?: unknown): InputError =>
 		new InputError(
 			`Attachment ${a.index} of UID ${uid} ${why}; give include_attachments: false to forward it without its attachments. Nothing was saved or sent.`,
+			{ cause },
 		);
 	for (const a of chosen) {
 		if (!PART_NUMBER.test(a.part)) throw cannot(a, `has a part number (${a.part}) that can't be fetched`);
@@ -551,7 +552,7 @@ async function forwardedAttachments(
 		try {
 			data = await fetchAttachment(client, uid, a, budget - total);
 		} catch (err) {
-			if (err instanceof EncodingMismatch) throw cannot(a, `can't be forwarded: ${err.message}`);
+			if (err instanceof EncodingMismatch) throw cannot(a, `can't be forwarded: ${err.message}`, err);
 			throw err;
 		}
 		if (!data) throw cannot(a, "came back empty from the server");
@@ -820,7 +821,9 @@ export function composeSignature(config: SignatureConfig): string | null {
 	try {
 		return readSignature(config);
 	} catch (err) {
-		throw new InputError(`${(err as ErrorFields).message}. Nothing was saved or sent; fix the file and try again.`);
+		throw new InputError(`${(err as ErrorFields).message}. Nothing was saved or sent; fix the file and try again.`, {
+			cause: err,
+		});
 	}
 }
 

@@ -21,6 +21,7 @@ import type {
 	FindAccountsResult,
 	FoundAccount,
 } from "../types/index.ts";
+import { ConfigError, getErrorField } from "./errors.ts";
 
 /** A setting's type in an accounts file, from ACCOUNT_SETTINGS' values: `password` is never allowed in the file. */
 type SettingType = (typeof ACCOUNT_SETTINGS)[AccountSettingName];
@@ -406,17 +407,6 @@ export function duplicateKey(text: string): string | null {
 }
 
 /**
- * A field of a thrown value, read as `err?.code` and `err?.message` read it: Node's file system errors carry a `code`
- * (ENOENT, EACCES), this module's own errors none, and JSON.parse's SyntaxError a `message`.
- *
- * @param err The thrown value.
- * @param field The field to read.
- * @return The field (own or inherited), or undefined when the value is null, undefined or a primitive.
- */
-const errorField = (err: unknown, field: "code" | "message"): unknown =>
-	(typeof err === "object" && err !== null) || typeof err === "function" ? Reflect.get(err, field) : undefined;
-
-/**
  * The file's bytes, read from one handle: a regular file of at most 1 MiB. It is opened read-only and never waits on
  * a FIFO, and is checked and read from that handle, so a file swapped in after the check is never read, and at most
  * 1 MiB + 1 byte is read even if it grows.
@@ -425,19 +415,20 @@ const errorField = (err: unknown, field: "code" | "message"): unknown =>
  * @param where How a message names the file (`IMAP_ACCOUNTS_FILE "<path>"`).
  * @param id Gets the file's device and file id (bigints), for the attachment check (accountsFileId), once it is known
  *   to be a file.
- * @return The file's bytes. Throws Error starting with `where` when the file does not exist, can't be read (the system
- *   error's code in brackets: EACCES, ENOTDIR), is not a file (a directory or FIFO that opened) or is over 1 MiB.
+ * @return The file's bytes. Throws ConfigError starting with `where` when the file does not exist, can't be read (the
+ *   system error's code in brackets: EACCES, ENOTDIR), is not a file (a directory or FIFO that opened) or is over 1
+ *   MiB.
  */
 function readSmallFile(path: string, where: string, id: FileId = {}): Buffer {
 	let fd: number | undefined;
 	try {
 		fd = openSync(path, READ_FILE);
 		const st = fstatSync(fd);
-		if (!st.isFile()) throw new Error(`${where} is not a file`);
+		if (!st.isFile()) throw new ConfigError(`${where} is not a file`);
 		const big = fstatSync(fd, { bigint: true });
 		Object.assign(id, { dev: big.dev, ino: big.ino });
 		if (st.size > MAX_ACCOUNTS_FILE_BYTES)
-			throw new Error(`${where} is ${st.size} bytes; the most is ${MAX_ACCOUNTS_FILE_BYTES} (1 MiB)`);
+			throw new ConfigError(`${where} is ${st.size} bytes; the most is ${MAX_ACCOUNTS_FILE_BYTES} (1 MiB)`);
 		const buf = Buffer.alloc(MAX_ACCOUNTS_FILE_BYTES + 1);
 		let length = 0;
 		// Bounded: each pass reads at least one byte into the 1 MiB + 1 byte buffer, or ends the loop.
@@ -447,12 +438,12 @@ function readSmallFile(path: string, where: string, id: FileId = {}): Buffer {
 			length += n;
 		}
 		if (length > MAX_ACCOUNTS_FILE_BYTES)
-			throw new Error(`${where} is over ${MAX_ACCOUNTS_FILE_BYTES} bytes (1 MiB), the most`);
+			throw new ConfigError(`${where} is over ${MAX_ACCOUNTS_FILE_BYTES} bytes (1 MiB), the most`);
 		return buf.subarray(0, length);
 	} catch (err) {
-		const code = errorField(err, "code");
-		if (code === "ENOENT") throw new Error(`${where} does not exist`);
-		if (code) throw new Error(`${where} can't be read (${code})`);
+		const code = getErrorField(err, "code");
+		if (code === "ENOENT") throw new ConfigError(`${where} does not exist`, { cause: err });
+		if (code) throw new ConfigError(`${where} can't be read (${code})`, { cause: err });
 		throw err;
 	} finally {
 		if (fd !== undefined) closeSync(fd);
@@ -502,7 +493,7 @@ export function othersMayWrite(
 			try {
 				st = stat(p);
 			} catch (err) {
-				return { problem: `can't be checked (${errorField(err, "code") || "error"})`, at };
+				return { problem: `can't be checked (${getErrorField(err, "code") || "error"})`, at };
 			}
 			if (st.uid !== 0 && st.uid !== uid) return { problem: "is owned by another user", at };
 			const sticky = at !== null && st.isDirectory() && (st.mode & 0o1000) !== 0;
@@ -519,7 +510,7 @@ export function othersMayWrite(
 		try {
 			p = realpath(holder);
 		} catch (err) {
-			return { problem: `can't be checked (${errorField(err, "code") || "error"})`, at: holder };
+			return { problem: `can't be checked (${getErrorField(err, "code") || "error"})`, at: holder };
 		}
 		const problem = chain(p);
 		if (problem) return problem;
@@ -571,14 +562,14 @@ function readAccountsFile(path: string): FileResult {
 		}
 	} catch (err) {
 		// readSmallFile throws Errors, each with its message.
-		return fail(String(errorField(err, "message")));
+		return fail(String(getErrorField(err, "message")));
 	}
 	let json: unknown;
 	try {
 		json = JSON.parse(text);
 	} catch (err) {
 		// Only where: the parser's message may quote the file's text.
-		const at = /at position (\d+)(?: \(line (\d+) column (\d+)\))?/.exec(String(errorField(err, "message")));
+		const at = /at position (\d+)(?: \(line (\d+) column (\d+)\))?/.exec(String(getErrorField(err, "message")));
 		const place = at ? (at[2] ? ` at line ${at[2]} column ${at[3]}` : ` at character ${at[1]}`) : "";
 		return fail(`${where} is not valid JSON${place}`);
 	}

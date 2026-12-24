@@ -25,7 +25,7 @@ import {
 	withSignature,
 } from "../compose.ts";
 import { NO_CONTENT_ACCESS } from "../constants.ts";
-import { InputError } from "../errors.ts";
+import { ImapError, InputError } from "../errors.ts";
 import { displayAddresses } from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
@@ -366,7 +366,7 @@ export const draftHandlers = {
 			const raw = await buildRaw(mail, { keepBcc: true });
 			checkMessageSize(raw, files, mail.forwardedAttachments?.length);
 			const res = await client.append(folder, raw, ["\\Draft", "\\Seen"], mail.date);
-			if (!res) throw new Error(`Server refused to save the draft in "${folder}"`);
+			if (!res) throw new ImapError(`Server refused to save the draft in "${folder}"`);
 			return {
 				created: true,
 				folder,
@@ -469,7 +469,7 @@ export const draftHandlers = {
 			// message: the old draft is left and the result is partial, not an error, since the APPEND's OK already says
 			// the new version is saved and a retry would add a third copy.
 			const res = await client.append(folder, raw, ["\\Draft", "\\Seen"], mail.date);
-			if (!res) throw new Error(`Server refused to save the new draft in "${folder}"; the old draft is unchanged`);
+			if (!res) throw new ImapError(`Server refused to save the new draft in "${folder}"; the old draft is unchanged`);
 			let writable = true;
 			try {
 				await client.mailboxOpen(folder);

@@ -19,7 +19,7 @@ import type {
 import { markChecked, readState, serverId } from "../checkState.ts";
 import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
 import { accountName } from "../config.ts";
-import { InputError } from "../errors.ts";
+import { ImapError, InputError } from "../errors.ts";
 import { hasFlag } from "../format.ts";
 import { withImap } from "../imapClient.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
@@ -564,7 +564,7 @@ async function listNew(
 			baseline: mark,
 			after: (box: ReportedFolder | null | undefined): number | null => {
 				if (box?.uidValidity === undefined || box?.uidValidity === null || box?.uidValidity === false) {
-					throw new Error(
+					throw new ImapError(
 						`The server gave no UIDVALIDITY for "${folder}", so new_only can't tell which of its messages are new`,
 					);
 				}

@@ -28,7 +28,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { execFile as nodeExecFile } from "node:child_process";
 
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "./constants.ts";
-import { EncodingMismatch, FolderChanged, InputError } from "./errors.ts";
+import { ConfigError, EmailMcpError, EncodingMismatch, FolderChanged, getErrorField, InputError } from "./errors.ts";
 import { CHARSET, decodedSize, PART_NUMBER } from "./messageParts.ts";
 import type { messageParts } from "./messageParts.ts";
 import { optionalString } from "./validation.ts";
@@ -193,18 +193,8 @@ export const ATTACHMENTS_DISABLED =
 /** The folders each config resolved, so the real paths are found once (at startup, by prepareAttachments). */
 const preparedFolders = new WeakMap<FolderConfig, AttachmentFolders>();
 
-/**
- * Read a field of a value whose type isn't known, as `value.field` reads it once `value` is an object: a caught
- * error's `code` or `message` (Node's file system errors carry both, this module's own errors only a message), or a
- * parsed header's `value`, `params` and `charset` (keptAttachments).
- *
- * @param value The value: a caught error, or a header as mailparser parsed it.
- * @param field The field to read.
- * @return The field (own or inherited, a getter's result), or undefined when the value is null, undefined or a
- *   primitive.
- */
-const getField = (value: unknown, field: string): unknown =>
-	(typeof value === "object" && value !== null) || typeof value === "function" ? Reflect.get(value, field) : undefined;
+/** A Content-Type header as mailparser parses it, of which keptAttachments reads these; the values are the sender's. */
+type ParsedType = { value?: unknown; params?: { charset?: unknown } | null } | null | undefined;
 
 /** `Number.isFinite` as a type guard, so a size that passes reads as a number: the same call, the same result. */
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
@@ -214,19 +204,21 @@ const isFiniteNumber = (value: unknown): value is number => Number.isFinite(valu
  *
  * @param path The folder's path.
  * @param label How an error names it ("ATTACHMENT_DIR", `ATTACHMENT_DIR "<dir>": outbox`, "received", ...).
- * Throws Error starting with `label` when nothing is there ("does not exist"), it can't be read (the system error's
- * code, else its message, in brackets), it is a symbolic link or junction, or it is not a folder.
+ * Throws ConfigError starting with `label` when nothing is there ("does not exist"), it can't be read (the system
+ * error's code, else its message, in brackets), it is a symbolic link or junction, or it is not a folder.
  */
 function requireRealFolder(path: string, label: string): void {
 	let st: Stats;
 	try {
 		st = lstatSync(path);
 	} catch (err) {
-		if (getField(err, "code") === "ENOENT") throw new Error(`${label} does not exist`);
-		throw new Error(`${label} can't be read (${getField(err, "code") || getField(err, "message")})`);
+		if (getErrorField(err, "code") === "ENOENT") throw new ConfigError(`${label} does not exist`, { cause: err });
+		throw new ConfigError(`${label} can't be read (${getErrorField(err, "code") || getErrorField(err, "message")})`, {
+			cause: err,
+		});
 	}
-	if (st.isSymbolicLink()) throw new Error(`${label} is a symbolic link or junction; it must be a real folder`);
-	if (!st.isDirectory()) throw new Error(`${label} is not a folder`);
+	if (st.isSymbolicLink()) throw new ConfigError(`${label} is a symbolic link or junction; it must be a real folder`);
+	if (!st.isDirectory()) throw new ConfigError(`${label} is not a folder`);
 }
 
 /**
@@ -236,14 +228,14 @@ function requireRealFolder(path: string, label: string): void {
  *
  * @param dir ATTACHMENT_DIR as configured (config.ts: validateConfig, at startup).
  * @param options `subfolders`: also check an outbox/ or received/ already there; false by default.
- * @return Its label for messages: `ATTACHMENT_DIR "<dir>"`. Throws Error starting with that label when the path isn't
- *   absolute or isn't a real folder (requireRealFolder), and, with `subfolders`, when a subfolder there isn't a real
- *   folder whose real path is directly inside ATTACHMENT_DIR's (checkSubfolder); a file system error from finding a
- *   real path is thrown as it is. Throws TypeError when `options` is null.
+ * @return Its label for messages: `ATTACHMENT_DIR "<dir>"`. Throws ConfigError starting with that label when the path
+ *   isn't absolute or isn't a real folder (requireRealFolder), and, with `subfolders`, when a subfolder there isn't a
+ *   real folder whose real path is directly inside ATTACHMENT_DIR's (checkSubfolder); a file system error from finding
+ *   a real path is thrown as it is. Throws TypeError when `options` is null.
  */
 export function checkAttachmentDir(dir: string, { subfolders = false }: CheckAttachmentDirOptions = {}): string {
 	const label = `ATTACHMENT_DIR "${dir}"`;
-	if (!isAbsolute(dir)) throw new Error(`${label} must be an absolute path`);
+	if (!isAbsolute(dir)) throw new ConfigError(`${label} must be an absolute path`);
 	requireRealFolder(dir, label);
 	if (subfolders) {
 		const root = realpathSync.native(dir);
@@ -263,7 +255,7 @@ function missing(path: string): boolean {
 		lstatSync(path);
 		return false;
 	} catch (err) {
-		return getField(err, "code") === "ENOENT";
+		return getErrorField(err, "code") === "ENOENT";
 	}
 }
 
@@ -274,7 +266,7 @@ function missing(path: string): boolean {
  * @param root ATTACHMENT_DIR's real path.
  * @param sub The subfolder: outbox or received.
  * @param label ATTACHMENT_DIR's label for messages (checkAttachmentDir's).
- * @return The subfolder's real path. Throws Error starting with `<label>: <sub>` when it isn't a real folder
+ * @return The subfolder's real path. Throws ConfigError starting with `<label>: <sub>` when it isn't a real folder
  *   (requireRealFolder) or doesn't resolve to a folder directly inside ATTACHMENT_DIR; a file system error from
  *   finding its real path is thrown as it is.
  */
@@ -283,7 +275,7 @@ function checkSubfolder(dir: string, root: string, sub: AttachmentSubfolder, lab
 	const subLabel = `${label}: ${sub}`;
 	requireRealFolder(path, subLabel);
 	const real = realpathSync.native(path);
-	if (dirname(real) !== root) throw new Error(`${subLabel} does not resolve to a folder inside ATTACHMENT_DIR`);
+	if (dirname(real) !== root) throw new ConfigError(`${subLabel} does not resolve to a folder inside ATTACHMENT_DIR`);
 	return real;
 }
 
@@ -293,8 +285,8 @@ function checkSubfolder(dir: string, root: string, sub: AttachmentSubfolder, lab
  * never created, so a typo doesn't make a new tree. Returns the paths as configured and as resolved.
  *
  * @param dir ATTACHMENT_DIR as configured.
- * @return Its folders, as configured and as resolved. Throws Error as checkAttachmentDir and checkSubfolder do, and
- *   `<label>: <sub> can't be created (<code or message>)` when a subfolder can't be made (any failure but EEXIST).
+ * @return Its folders, as configured and as resolved. Throws ConfigError as checkAttachmentDir and checkSubfolder do,
+ *   and `<label>: <sub> can't be created (<code or message>)` when a subfolder can't be made (any failure but EEXIST).
  */
 function prepareAttachmentDir(dir: string): AttachmentFolders {
 	const label = checkAttachmentDir(dir);
@@ -306,8 +298,11 @@ function prepareAttachmentDir(dir: string): AttachmentFolders {
 			// Owner-only where the platform has modes (2.1.1, FS8).
 			mkdirSync(path, { mode: 0o700 });
 		} catch (err) {
-			if (getField(err, "code") !== "EEXIST")
-				throw new Error(`${label}: ${sub} can't be created (${getField(err, "code") || getField(err, "message")})`);
+			if (getErrorField(err, "code") !== "EEXIST")
+				throw new ConfigError(
+					`${label}: ${sub} can't be created (${getErrorField(err, "code") || getErrorField(err, "message")})`,
+					{ cause: err },
+				);
 		}
 		const pathKey: `${AttachmentSubfolder}Path` = `${sub}Path`;
 		folders[pathKey] = path;
@@ -366,6 +361,7 @@ const folderChanged = (
 export function checkFolder(folders: AttachmentFolders, sub: AttachmentSubfolder): void {
 	// unknown: a caught error's message is used as it is, as before (only requireRealFolder's Errors and Node's reach it).
 	let reason: unknown;
+	let cause: unknown;
 	let root = true;
 	try {
 		requireRealFolder(folders.rootPath, "ATTACHMENT_DIR");
@@ -381,11 +377,12 @@ export function checkFolder(folders: AttachmentFolders, sub: AttachmentSubfolder
 	} catch (err) {
 		// requireRealFolder's own errors name only a label; a file-system error's message names the path, so only its
 		// code is shown (2.1.1, FS6).
-		reason = getField(err, "code")
-			? `its real path can't be found (${getField(err, "code")})`
-			: getField(err, "message") || "it could not be checked";
+		cause = err;
+		reason = getErrorField(err, "code")
+			? `its real path can't be found (${getErrorField(err, "code")})`
+			: getErrorField(err, "message") || "it could not be checked";
 	}
-	if (reason) throw new FolderChanged(folderChanged(sub, `${reason}`, { root }));
+	if (reason) throw new FolderChanged(folderChanged(sub, `${reason}`, { root }), { cause });
 }
 
 /** A Windows reserved device name, with or without an extension (COM¹ and the like are COM1 after NFKC). */
@@ -451,8 +448,8 @@ function fitName(name: string): string {
  * @param index The attachment's index (0-based, messageParts'), for the name made when nothing is left.
  * @param contentType The part's content type, for the extension of that name; never an executable type's
  *   (RISKY_EXTENSIONS), and `bin` only for application/octet-stream.
- * @return One plain file name. Throws Error ("unsafe file name") if the result were to hold a separator or NUL or be
- *   "." or ".." (unreachable: a Defensive check).
+ * @return One plain file name. Throws EmailMcpError ("unsafe file name") if the result were to hold a separator or NUL
+ *   or be "." or ".." (unreachable: a Defensive check).
  */
 export function safeFileName(filename: string | undefined, index?: number, contentType?: string): string {
 	let name = typeof filename === "string" ? filename.normalize("NFKC") : "";
@@ -465,7 +462,7 @@ export function safeFileName(filename: string | undefined, index?: number, conte
 		name = `attachment-${index}${known && !RISKY_EXTENSIONS.has(ext) ? `.${ext}` : ""}`;
 	}
 	if (RESERVED_NAME.test(name)) name = `_${name}`;
-	if (/[\\/\0]/.test(name) || name === "." || name === "..") throw new Error("unsafe file name"); // unreachable
+	if (/[\\/\0]/.test(name) || name === "." || name === "..") throw new EmailMcpError("unsafe file name"); // unreachable
 	return name;
 }
 
@@ -527,7 +524,7 @@ export async function markFromInternet(
 			fd = openSync(stream, "w", 0o600);
 			writeAll(fd, [Buffer.from(ZONE_IDENTIFIER, "latin1")]);
 		} catch (err) {
-			failed = `the Zone.Identifier mark could not be written (${getField(err, "code") || "error"})`;
+			failed = `the Zone.Identifier mark could not be written (${getErrorField(err, "code") || "error"})`;
 		} finally {
 			if (fd !== undefined) closeSync(fd);
 		}
@@ -557,7 +554,7 @@ export async function markFromInternet(
 						),
 				);
 			} catch (err) {
-				resolve(`the quarantine attribute could not be set (${getField(err, "code") || "error"})`);
+				resolve(`the quarantine attribute could not be set (${getErrorField(err, "code") || "error"})`);
 			}
 		});
 	}
@@ -598,8 +595,8 @@ function removeCreated(fd: number, target: string, shown: string): string {
 		mine = fstatSync(fd, { bigint: true });
 		there = lstatSync(target, { bigint: true });
 	} catch (err) {
-		if (getField(err, "code") === "ENOENT") return "";
-		return ` ${shown} was left: it could not be checked (${getField(err, "code") || getField(err, "message")}); remove it yourself if it is incomplete.`;
+		if (getErrorField(err, "code") === "ENOENT") return "";
+		return ` ${shown} was left: it could not be checked (${getErrorField(err, "code") || getErrorField(err, "message")}); remove it yourself if it is incomplete.`;
 	}
 	if (mine.ino === 0n) {
 		return ` ${shown} was left: this file system gives no file ids, so the server can't prove it is the file it created; remove it yourself if it is incomplete.`;
@@ -611,8 +608,8 @@ function removeCreated(fd: number, target: string, shown: string): string {
 		unlinkSync(target);
 		return "";
 	} catch (err) {
-		if (getField(err, "code") === "ENOENT") return "";
-		return ` ${shown} was left: it could not be removed (${getField(err, "code") || getField(err, "message")}); remove it yourself if it is incomplete.`;
+		if (getErrorField(err, "code") === "ENOENT") return "";
+		return ` ${shown} was left: it could not be removed (${getErrorField(err, "code") || getErrorField(err, "message")}); remove it yourself if it is incomplete.`;
 	}
 }
 
@@ -647,19 +644,22 @@ function writeReceived(
 		const candidate = n === 1 ? name : `${stem} (${n})${ext}`;
 		checkFolder(folders, "received");
 		const target = join(folders.received, candidate);
-		if (dirname(target) !== folders.received) throw new Error("unsafe file name"); // unreachable: no separator
+		if (dirname(target) !== folders.received) throw new EmailMcpError("unsafe file name"); // unreachable: no separator
 		let fd: number;
 		try {
 			fd = openSync(target, CREATE_NEW, 0o600);
 		} catch (err) {
-			let taken = getField(err, "code") === "EEXIST";
+			let taken = getErrorField(err, "code") === "EEXIST";
 			try {
 				taken ||= Boolean(lstatSync(target));
 			} catch {
 				// not there: a real failure
 			}
 			if (taken) continue;
-			throw new Error(`could not create received/${candidate} (${getField(err, "code") || getField(err, "message")})`);
+			throw new EmailMcpError(
+				`could not create received/${candidate} (${getErrorField(err, "code") || getErrorField(err, "message")})`,
+				{ cause: err },
+			);
 		}
 		hook?.("created", candidate);
 		let real: string;
@@ -668,8 +668,9 @@ function writeReceived(
 		} catch (err) {
 			const left = removeCreated(fd, target, `received/${candidate}`);
 			closeSync(fd);
-			throw new Error(
-				`could not check received/${candidate} (${getField(err, "code") || getField(err, "message")})${left ? `.${left}` : ""}`,
+			throw new EmailMcpError(
+				`could not check received/${candidate} (${getErrorField(err, "code") || getErrorField(err, "message")})${left ? `.${left}` : ""}`,
+				{ cause: err },
 			);
 		}
 		if (dirname(real) !== folders.received) {
@@ -700,8 +701,9 @@ function writeReceived(
 			// No partial file is left behind, unless the server can't prove it is the one it created (D16): then it is named.
 			const left = removeCreated(fd, target, `received/${candidate}`);
 			closeSync(fd);
-			throw new Error(
-				`could not write received/${candidate} (${getField(err, "code") || getField(err, "message")})${left ? `.${left}` : ""}`,
+			throw new EmailMcpError(
+				`could not write received/${candidate} (${getErrorField(err, "code") || getErrorField(err, "message")})${left ? `.${left}` : ""}`,
+				{ cause: err },
 			);
 		}
 		closeSync(fd);
@@ -796,7 +798,9 @@ function folderNames(folders: AttachmentFolders, sub: AttachmentSubfolder): stri
 	try {
 		return readdirSync(folders[sub]);
 	} catch (err) {
-		throw new FolderChanged(folderChanged(sub, `it can't be read (${getField(err, "code") || "error"})`));
+		throw new FolderChanged(folderChanged(sub, `it can't be read (${getErrorField(err, "code") || "error"})`), {
+			cause: err,
+		});
 	}
 }
 
@@ -914,7 +918,7 @@ export async function saveAttachment(
 		refusal = quota(leastSize(a), call.usage);
 	} catch (err) {
 		if (err instanceof FolderChanged) throw err;
-		return { ...entry, failed: String(getField(err, "message")) };
+		return { ...entry, failed: String(getErrorField(err, "message")) };
 	}
 	if (refusal) return { ...entry, refused: refusal };
 	if (clearlyOver(a, max)) {
@@ -934,7 +938,7 @@ export async function saveAttachment(
 				return { ...entry, refused: `it is about ${decoded} bytes; ${limit}` };
 			return { ...entry, failed: `not saved: ${err.message}` };
 		}
-		return { ...entry, failed: `could not be downloaded (${getField(err, "message")})` };
+		return { ...entry, failed: `could not be downloaded (${getErrorField(err, "message")})` };
 	}
 	if (!data) return { ...entry, failed: "the server returned no content for it" };
 	if (data.length > max) return { ...entry, refused: `it is over ${max} bytes; ${limit}` };
@@ -947,7 +951,7 @@ export async function saveAttachment(
 		if (!saved) return { ...entry, failed: `${MAX_NAME_TRIES} files with this name already exist in received/` };
 	} catch (err) {
 		if (err instanceof FolderChanged) throw err;
-		return { ...entry, failed: String(getField(err, "message")) };
+		return { ...entry, failed: String(getErrorField(err, "message")) };
 	}
 	call.saved += data.length;
 	call.usage.files++;
@@ -1142,15 +1146,16 @@ function readOutboxFile(
 	const path = join(folders.outbox, name);
 	if (dirname(path) !== folders.outbox) throw new InputError("unsafe file name"); // unreachable: no separator
 	const label = `outbox/${name}`;
-	const refuse = (reason: string): InputError => new InputError(`${label} ${reason}; nothing was saved or sent`);
+	const refuse = (reason: string, cause?: unknown): InputError =>
+		new InputError(`${label} ${reason}; nothing was saved or sent`, { cause });
 	const linked = "is a symbolic link or junction: only a real file in outbox/ can be attached";
 	let st: BigIntStats;
 	try {
 		st = lstatSync(path, { bigint: true });
 	} catch (err) {
-		if (getField(err, "code") === "ENOENT" || getField(err, "code") === "ENOTDIR")
-			throw refuse("does not exist (see list_attachments)");
-		throw refuse(`can't be read (${getField(err, "code") || getField(err, "message")})`);
+		if (getErrorField(err, "code") === "ENOENT" || getErrorField(err, "code") === "ENOTDIR")
+			throw refuse("does not exist (see list_attachments)", err);
+		throw refuse(`can't be read (${getErrorField(err, "code") || getErrorField(err, "message")})`, err);
 	}
 	if (st.isSymbolicLink()) throw refuse(linked);
 	if (st.isDirectory()) throw refuse("is a folder: only a file directly in outbox/ can be attached");
@@ -1160,9 +1165,9 @@ function readOutboxFile(
 	try {
 		fd = openSync(path, READ_OUTBOX);
 	} catch (err) {
-		if (getField(err, "code") === "ELOOP") throw refuse(linked);
-		if (getField(err, "code") === "ENOENT") throw refuse("does not exist (see list_attachments)");
-		throw refuse(`can't be opened (${getField(err, "code") || getField(err, "message")})`);
+		if (getErrorField(err, "code") === "ELOOP") throw refuse(linked, err);
+		if (getErrorField(err, "code") === "ENOENT") throw refuse("does not exist (see list_attachments)", err);
+		throw refuse(`can't be opened (${getErrorField(err, "code") || getErrorField(err, "message")})`, err);
 	}
 	try {
 		const fst = fstatSync(fd, { bigint: true });
@@ -1178,7 +1183,7 @@ function readOutboxFile(
 			real = realpathSync.native(path);
 			again = lstatSync(real, { bigint: true });
 		} catch (err) {
-			throw refuse(`can't be checked (${getField(err, "code") || getField(err, "message")})`);
+			throw refuse(`can't be checked (${getErrorField(err, "code") || getErrorField(err, "message")})`, err);
 		}
 		if (dirname(real) !== folders.outbox) throw refuse("resolves to a file outside outbox/");
 		if (!again.isFile() || again.dev !== fst.dev || again.ino !== fst.ino)
@@ -1296,9 +1301,9 @@ export const attachedList = (files: readonly AttachedFile[]): AttachedEntry[] =>
  */
 export function keptAttachments(parsed: Pick<ParsedMail, "attachments">): KeptAttachment[] {
 	return (parsed.attachments || []).map((a) => {
-		const declared = a.headers?.get?.("content-type");
-		const type = String(getField(declared, "value") || a.contentType || "").toLowerCase();
-		const charset = getField(getField(declared, "params"), "charset");
+		const declared = a.headers?.get?.("content-type") as ParsedType;
+		const type = String(declared?.value || a.contentType || "").toLowerCase();
+		const charset = declared?.params?.charset;
 		const filename = typeof a.filename === "string" ? a.filename.replace(/[\p{Cc}]/gu, "") : "";
 		const cid = typeof a.cid === "string" && /^[\x21-\x3b\x3d\x3f-\x7e]+$/.test(a.cid) ? a.cid : undefined;
 		return {
