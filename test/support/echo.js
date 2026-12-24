@@ -76,7 +76,7 @@ export async function startEchoImap(login, auth) {
 /**
  * An SMTP server that takes `login` with AUTH `auth` (PLAIN or LOGIN) and refuses at `at`, echoing it: "greeting", a
  * command ("EHLO", "AUTH", "MAIL", "RCPT", "DATA"), "message" (once it has it), or "no code" (an answer to the message
- * that is no SMTP reply).
+ * that is no SMTP reply). At "STARTTLS" its reply is cut off: it closes the connection before the line ends.
  */
 export function startEchoSmtp(login, auth, at) {
 	return listen((socket, onLine) => {
@@ -100,6 +100,7 @@ export function startEchoSmtp(login, auth, at) {
 				return void (--steps ? socket.write("334 UGFzc3dvcmQ6\r\n") : answer("AUTH", "235 in"));
 			}
 			const command = line.split(" ")[0].toUpperCase();
+			if (command === "STARTTLS" && command === at) return void socket.end(`454 ${echoOf(login, sent)}`);
 			if (command === "AUTH") {
 				sent.push(line);
 				if (auth === "PLAIN") return void answer("AUTH", "235 in");

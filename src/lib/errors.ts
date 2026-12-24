@@ -29,10 +29,10 @@ export class EmailMcpError extends Error {
 	 * Create the error, its `name` the name of the class made.
 	 *
 	 * @param message What went wrong.
-	 * @param options `cause`: the error behind it.
+	 * @param options `cause`: the error behind it; undefined is none (Error itself would keep an own `cause` of undefined).
 	 */
 	public constructor(message: string, options?: ErrorOptions) {
-		super(message, options);
+		super(message, options?.cause === undefined ? undefined : options);
 		this.name = new.target.name;
 	}
 }
@@ -50,14 +50,17 @@ export class ConfigError extends EmailMcpError {}
 export class InputError extends EmailMcpError {}
 
 /**
- * ImapError: the IMAP server refused what was asked (a login, a search, a copy, a save) or left out what is needed, or
- * STARTTLS failed. An error of imapflow's that needs no other text isn't wrapped in it.
+ * ImapError: the IMAP server refused what was asked (a login, a search, a copy, a save) or left out what is needed, its
+ * certificate was refused, or STARTTLS failed. What was asked wasn't done, so a caller may ask again, but the answer is
+ * likely the same until the message's advice is followed. An error of imapflow's that needs no other text isn't wrapped
+ * in it.
  */
 export class ImapError extends EmailMcpError {}
 
 /**
- * SmtpError: the SMTP server refused the login, or STARTTLS failed; nothing was sent. An error of nodemailer's that
- * needs no other text isn't wrapped in it.
+ * SmtpError: the SMTP server refused the login, its certificate was refused, STARTTLS failed, or its refusal of
+ * anything else echoed the password. Nothing was sent, so a caller may send again once the cause is dealt with. An
+ * error of nodemailer's that needs no other text isn't wrapped in it.
  */
 export class SmtpError extends EmailMcpError {}
 
@@ -79,15 +82,30 @@ export class FolderChanged extends EmailMcpError {}
  */
 export class EncodingMismatch extends EmailMcpError {}
 
+/** The fields getErrorField reads: an Error's own, and those Node, imapflow and nodemailer set on theirs. */
+type ErrorField =
+	| "message"
+	| "cause"
+	| "code"
+	| "killed"
+	| "signal"
+	| "authenticationFailed"
+	| "responseText"
+	| "tlsFailed"
+	| "command"
+	| "originalCode"
+	| "response"
+	| "responseCode";
+
 /**
  * Read a field of a caught value, which may be anything, as `err?.code` reads it.
  *
  * @param err The caught value.
- * @param field The field to read: `code`, `message`, or another a library sets.
+ * @param field The field to read.
  * @return The field (own or inherited, a getter's result), or undefined when the value is null, undefined or a
  *   primitive.
  */
-export const getErrorField = (err: unknown, field: string): unknown =>
+export const getErrorField = (err: unknown, field: ErrorField): unknown =>
 	(typeof err === "object" && err !== null) || typeof err === "function" ? Reflect.get(err, field) : undefined;
 
 /**
@@ -161,22 +179,24 @@ export function redactSecret(text: unknown, secrets: Secret | readonly Secret[] 
 /** The most causes describeError prints after the error itself. */
 const MAX_CAUSES = 10;
 
-/** Where a `stack`'s frames start, after its copy of the name and message. */
+/** Where a `stack`'s frames start, after its copy of the name and message (which can hold the same text). */
 const FIRST_FRAME = "\n    at ";
 
 /**
  * One error of a chain, as describeError prints it.
  *
  * @param err The error, or whatever else was thrown.
- * @return `text`: an Error's name, message and stack frames, anything else as text; and its `cause` (undefined for
+ * @return `text`: an Error's name, message and stack frames, anything else as getErrorMessage reads it; and its `cause` (undefined for
  *   none). A value that can't be read has a fixed text and no cause: printing an error never throws.
  */
 function describeOne(err: unknown): { text: string; cause: unknown } {
 	try {
 		const cause = getErrorField(err, "cause");
-		if (!(err instanceof Error)) return { text: String(err), cause };
+		if (!(err instanceof Error)) return { text: String(getErrorMessage(err)), cause };
 		const stack = String(err.stack ?? "");
-		const frames = stack.indexOf(FIRST_FRAME);
+		// A message changed since the error was made (nodemailer adds the reply) isn't in the stack: looked for from its start.
+		const at = stack.indexOf(err.message);
+		const frames = stack.indexOf(FIRST_FRAME, at < 0 ? 0 : at + err.message.length);
 		return { text: `${err.name}: ${err.message}${frames < 0 ? "" : stack.slice(frames)}`, cause };
 	} catch {
 		return { text: "an error that can't be read", cause: undefined };

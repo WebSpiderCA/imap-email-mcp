@@ -87,10 +87,12 @@ function messageWithoutPassword(config: AccountConfig, err: unknown): unknown {
  * sendMail, with a certificate refused under TLS from the start (SMTP_SECURE) reported with certificateAdvice, and a
  * failed required STARTTLS reported naming the setting: ETLS (which nodemailer raises only while
  * upgrading, before AUTH and DATA), a refused certificate, which nodemailer passes on as ESOCKET with the code in
- * originalCode, or any failure while STARTTLS is the last command sent (text that isn't TLS, a reset, a timeout). The
- * server's reply and the library's reason carry no credential. Any other error is passed on as it is.
+ * originalCode, or any failure while STARTTLS is the last command sent (text that isn't TLS, a reset, a timeout, a
+ * reply cut off by the close, whose text the message then has: messageWithoutPassword). Any other error is passed on as
+ * it is.
  *
- * @param config The account's config, for whether TLS is from the start and whether STARTTLS is required.
+ * @param config The account's config, for whether TLS is from the start, whether STARTTLS is required, and the password
+ *   no message may show.
  * @param transporter The account's transport (smtpTransport).
  * @param mail The message, as sendMail takes it.
  * @param isUpgrading Whether STARTTLS is the last command sent, so no AUTH or DATA has been. False when that isn't
@@ -101,11 +103,12 @@ function messageWithoutPassword(config: AccountConfig, err: unknown): unknown {
  *   required and sendMail rejects with ETLS, with ESOCKET on CONN whose `originalCode` is one of Node's certificate
  *   codes (TLS_CERT_ERROR), or with any error while isUpgrading, it rejects with an SmtpError, that error its cause,
  *   saying neither the password nor the message was sent: that the server did not offer STARTTLS, with SMTP_TLS_ADVICE
- *   (ETLS on STARTTLS with the server's reply, a non-empty text); else that STARTTLS failed, with the error's `message`
- *   and certificateAdvice for a certificate code, else SMTP_TLS_ADVICE. Otherwise it rejects with sendMail's error as
- *   it is. Rejects with TypeError when sendMail's error has `code` ESOCKET, `command` CONN and an `originalCode` that
- *   can't be made text (an object with no prototype), STARTTLS required or not; or, for the "STARTTLS failed" error,
- *   when its `message` can't be made text (a symbol, an object with no prototype). nodemailer's errors never are.
+ *   (ETLS on STARTTLS with the server's reply, a non-empty text); else that STARTTLS failed, with
+ *   messageWithoutPassword's message and certificateAdvice for a certificate code, else SMTP_TLS_ADVICE. Otherwise it
+ *   rejects with sendMail's error as it is. Rejects with TypeError when sendMail's error has `code` ESOCKET, `command`
+ *   CONN and an `originalCode` that can't be made text (an object with no prototype), STARTTLS required or not; or, for
+ *   the "STARTTLS failed" error, when its `message` can't be made text (a symbol, an object with no prototype).
+ *   nodemailer's errors never are.
  */
 async function smtpSend(
 	config: AccountConfig,
@@ -133,7 +136,7 @@ async function smtpSend(
 		throw new SmtpError(
 			refused
 				? `The SMTP server did not offer STARTTLS, so neither the password nor the message was sent. ${SMTP_TLS_ADVICE}`
-				: `STARTTLS with the SMTP server failed (${`${getErrorField(err, "message")}`.trim()}), so neither the password nor the message was sent. ${certificate ? certificateAdvice("SMTP") : SMTP_TLS_ADVICE}`,
+				: `STARTTLS with the SMTP server failed (${`${messageWithoutPassword(config, err)}`.trim()}), so neither the password nor the message was sent. ${certificate ? certificateAdvice("SMTP") : SMTP_TLS_ADVICE}`,
 			{ cause: err },
 		);
 	}

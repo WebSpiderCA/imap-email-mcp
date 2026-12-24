@@ -59,8 +59,8 @@ type SignatureConfig = Parameters<typeof readSignature>[0];
 type ComposeConfig = OwnConfig & SignatureConfig;
 
 /**
- * A caught error's fields as composeSignature reads them: readSignature throws Errors, but a caught value is unknown,
- * so each field is read as unknown.
+ * A caught error's fields as composeSignature reads them: readSignature throws ConfigErrors, but a caught value is
+ * unknown, so each field is read as unknown.
  */
 type ErrorFields = Record<string, unknown>;
 

@@ -361,8 +361,8 @@ export const draftHandlers = {
 	 *   reply's switches and UID (draftFromArgs) and the message's own fields and signature (mailFromArgs).
 	 * @return A promise of CreatedDraft; its `uid` is null when the server didn't give the new UID. Rejects, before
 	 *   connecting, as forwardOptions and outboxAttachments throw; then, in this order, as withImap, draftFromArgs,
-	 *   requireSpecialFolder (no Drafts folder), buildRaw, checkMessageSize and the APPEND reject, and with Error when
-	 *   the APPEND gives no result. After a refused APPEND nothing was saved; when the connection is lost during it, the
+	 *   requireSpecialFolder (no Drafts folder), buildRaw, checkMessageSize and the APPEND reject, and with ImapError
+	 *   when the APPEND gives no result. After a refused APPEND nothing was saved; when the connection is lost during it, the
 	 *   draft may have been.
 	 */
 	async create_draft(config: AccountConfig, args: ArgsOf<typeof CREATE_DRAFT_INPUT>): Promise<CreatedDraft> {
@@ -409,8 +409,8 @@ export const draftHandlers = {
 	 *   and as outboxAttachments and composeSignature throw; then as withImap, requireSpecialFolder (no Drafts folder) and
 	 *   readMessage reject (over MAX_READ_BYTES: InputError); with InputError when there is no such draft, when it isn't
 	 *   flagged \Draft, or for a subject, to, cc or bcc that isn't text; as buildRaw and checkMessageSize reject; and as the
-	 *   APPEND rejects, or with Error when it gives no result. When the connection is lost during the APPEND, the new
-	 *   version may have been saved.
+	 *   APPEND rejects, or with ImapError when it gives no result. When the connection is lost during the APPEND, the
+	 *   new version may have been saved.
 	 */
 	async update_draft(config: AccountConfig, args: ArgsOf<typeof UPDATE_DRAFT_INPUT>): Promise<UpdatedDraft> {
 		const uid = parseUid(args.uid);

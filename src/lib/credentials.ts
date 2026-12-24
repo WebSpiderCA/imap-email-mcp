@@ -459,7 +459,7 @@ export function readCredential(
  *
  * @param config One account's config (AccountConfig), changed in place: its `imap.pass` and `smtp.pass` are set.
  * @param options `read` (readCredential by default) reads one credential by name; a name both IMAP and SMTP give is
- *   read once. It rejects with an Error, as readCredential does.
+ *   read once. It rejects with a ConfigError, as readCredential does.
  * @return A promise that resolves to the same config once its passwords are in. It rejects with a ConfigError
  *   (`IMAP_PASSWORD_CREDENTIAL: <read's message>` or `SMTP_PASSWORD_CREDENTIAL: …`, read's error its cause) when a read
  *   fails, and with TypeError when `config` (or its `imap` or `smtp`) is null or undefined or `options` is null.
@@ -473,7 +473,7 @@ export async function resolvePasswords<T extends PasswordConfig>(
 		if (!cache.has(name)) {
 			cache.set(
 				name,
-				// read rejects with an Error (its contract above); the reason is read as it always was.
+				// read rejects with a ConfigError (its contract above); the reason is read as it always was.
 				read(name).catch((err: Error) => {
 					throw new ConfigError(`${variable}: ${err.message}`, { cause: err });
 				}),

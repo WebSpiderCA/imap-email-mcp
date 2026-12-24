@@ -100,4 +100,20 @@ Base ca3996a (B59b, merged in) against this branch, on the mock servers:
 
 ## Review
 
-(Filled in by the review stage.)
+### B60 review (PR #81), step 1
+
+omp on a5a7aad: 17 minutes, 126 turns, 140,638 tokens in, 132,018 out, 17,985,408 cached, $0.11. No defect; four low findings
+and four notes. The last two rows are the review stage's own.
+
+| Finding | Outcome |
+|---|---|
+| 1. Comments still name `Error` where a class is thrown; `ImapError` and `SmtpError` don't say what a caller may do | Fixed, in those named and two more; both classes say it |
+| 2. An optional `cause` that isn't given makes an own `cause: undefined` | Fixed in `EmailMcpError`'s constructor, for every class. Test |
+| 3. `describeOne` prints part of a message twice when a line of it looks like a stack frame | Fixed: the frames are looked for after the message. Test |
+| 4. The missing-file test names a fixed path in the source tree | Fixed: a folder of its own, made and removed |
+| Note: `getErrorField` takes any string, so a misspelled field compiles | Fixed: a union of the fields read |
+| Note: a thrown object that is no `Error` prints as `[object Object]` | Fixed: its message, as `getErrorMessage` reads it. Test |
+| Note: a password that is a word of nodemailer's own text stays there | By design: that text isn't the server's and shows nothing of the password |
+| Note: the base has moved by two commits | Merged once the fixes are confirmed |
+| **Defect**: with STARTTLS required, a STARTTLS reply that the close cuts off (`454 <password>`, no line end) is in nodemailer's message, and `smtpSend`'s wrapper passed it on whole | Fixed: `messageWithoutPassword` there too. Test |
+| Whose passwords are taken out of a result: only those of the login the connection sent, not the account's other one or another account's | By design: a server can echo only what it was sent. stderr's chain takes out all of them |
