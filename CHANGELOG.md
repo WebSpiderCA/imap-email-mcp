@@ -163,6 +163,12 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   result says so (`sent_before`). A draft that is being sent can't be changed meanwhile. In 2.3.0 too.
 - **`update_draft` says when it changes the sender.** A draft saved by a mail program from another of your addresses gets
   `EMAIL_FROM`, as before, and the result now has `from_changed`. In 2.3.0 too.
+- **`send_draft` leaves out a mail program's own notes in the draft.** Thunderbird and Outlook write headers into a draft for
+  themselves, such as `Fcc`, `X-Identity-Key` and `X-Unsent`, and one can name your account at your mail server. They no
+  longer go out, nor into the copy in Sent. In 2.3.0 too.
+- **`send_email` and `send_draft` say "unknown whether it was sent" when the sending server's answers are out of step.** A
+  server that answered one command twice made an email that had arrived look refused. In 2.3.0 too.
+- **The line above a quote ("… wrote:") stays one short line,** whatever the sender wrote as a name. In 2.3.0 too.
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.

@@ -628,7 +628,13 @@ body takes over 5 seconds to read as Markdown: shorten it, or send it as "text".
 body's links have over 10000000 characters of addresses and titles in all: one long reference is used too often. Nothing was saved or sent.
 ```
 
-Shorten or simplify the body, or send it as plain text. An ordinary mail doesn't come near these limits.
+```text
+body has a table row with more cells than the table's header, so "<text>" would be left out of the HTML. …
+```
+
+Give the table's header as many cells as its longest row. A `|` that belongs to the text is written `\|`.
+
+For the others, shorten or simplify the body, or send it as plain text. An ordinary mail doesn't come near these limits.
 
 ### The message is too large
 

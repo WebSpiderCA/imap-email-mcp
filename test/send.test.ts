@@ -33,7 +33,7 @@ import {
 } from "./support/mocks.ts";
 
 /** How startFailingSmtp's server fails. */
-type SmtpFailure = "drop-after-data" | "drop-before-data" | "refuse-rcpt";
+type SmtpFailure = "drop-after-data" | "drop-before-data" | "refuse-rcpt" | "answer-twice" | "refuse-message";
 
 /** startFailingSmtp's server, and what it has seen. */
 type FailingSmtp = { server: Server; state: { messages: number; commands: string[] }; port: number };
@@ -44,7 +44,8 @@ type Method = (this: ImapFlow, ...args: unknown[]) => unknown;
 /**
  * A bare SMTP server for the failures smtp-server can't stage: 'drop-after-data' reads the whole message (through the
  * final ".") and drops the connection without a reply; 'drop-before-data' drops it on DATA; 'refuse-rcpt' answers
- * RCPT TO with 550. `messages` counts the whole messages that arrived.
+ * RCPT TO with 550; 'answer-twice' answers MAIL FROM twice, so each later reply is read as the next command's;
+ * 'refuse-message' refuses the whole message with 451. `messages` counts the whole messages that arrived.
  */
 async function startFailingSmtp(fail: SmtpFailure): Promise<FailingSmtp> {
 	const state: FailingSmtp["state"] = { messages: 0, commands: [] };
@@ -63,7 +64,7 @@ async function startFailingSmtp(fail: SmtpFailure): Promise<FailingSmtp> {
 					inData = false;
 					state.messages++;
 					if (fail === "drop-after-data") return void socket.destroy();
-					socket.write("250 OK\r\n");
+					socket.write(fail === "refuse-message" ? "451 Try later\r\n" : "250 OK\r\n");
 					continue;
 				}
 				const i = buf.indexOf("\r\n");
@@ -73,6 +74,7 @@ async function startFailingSmtp(fail: SmtpFailure): Promise<FailingSmtp> {
 				buf = buf.slice(i + 2);
 				state.commands.push(verb);
 				if (verb === "EHLO" || verb === "HELO") socket.write("250 test\r\n");
+				else if (verb === "MAIL") socket.write("250 OK\r\n".repeat(fail === "answer-twice" ? 2 : 1));
 				else if (verb === "RCPT") socket.write(fail === "refuse-rcpt" ? "550 No such user\r\n" : "250 OK\r\n");
 				else if (verb === "DATA") {
 					if (fail === "drop-before-data") return void socket.destroy();
@@ -241,6 +243,22 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			patch.mock.restore();
 		}
 	}
+
+	it("send_draft leaves a mail program's notes out of the message and of the Sent copy", async () => {
+		await withServers({}, async ({ mcp, smtp, port, uidOf }) => {
+			const notes =
+				"FCC: imap://me%40example.com@imap.example.com/Sent\r\nX-Identity-Key: id1\r\nX-Account-Key: account1\r\n" +
+				"X-Mozilla-Draft-Info: internal/draft; vcard=0;\r\n receipt=0\r\nx-unsent: 1\r\n";
+			const kept = "X-Priority: 1\r\nX-Mailer: Thunderbird\r\n";
+			await appendRaw(port, drafts, notes + kept + rawDraft("notes"), ["\\Draft"]);
+			assert.equal((await call(mcp, "send_draft", { uid: await uidOf("notes") })).sent, true);
+			const copy = (await inspect(port, LAYOUTS.gmail.sent)).find((m) => m.parsed.subject === "notes");
+			for (const raw of [smtp.received.at(-1)?.raw, copy?.raw]) {
+				assert.doesNotMatch(String(raw), /fcc|-key|mozilla|receipt=0|unsent/i);
+				assert.match(String(raw), /^X-Priority: 1\r?\nX-Mailer: Thunderbird\r?$/m);
+			}
+		});
+	});
 
 	it("update_draft doesn't give a sent draft a new life: refused without a change, and said with one", async () => {
 		await withServers({ plugins: [refuseDeleted] }, async ({ mcp, smtp, port, uidOf }) => {
@@ -925,6 +943,19 @@ describe("SMTP failure after the message was handed over (D13)", () => {
 				!(await inspect(port, LAYOUTS.gmail.sent)).some((m) => /^d13 /.test(String(m.parsed.subject))),
 				"no Sent copy",
 			);
+		});
+	});
+
+	it("replies out of step are unknown too, and a refused message is not", async () => {
+		const message = { to: "a@example.com", subject: "d13 step", body: "x" };
+		await through("answer-twice", async (mcp, smtp) => {
+			assert.match((await call(mcp, "send_email", message)).error, UNKNOWN);
+			// The client has its (wrong) answer before the server has read the message.
+			for (let i = 0; i < 100 && !smtp.state.messages; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.equal(smtp.state.messages, 1, "the whole message reached the server");
+		});
+		await through("refuse-message", async (mcp) => {
+			assert.match((await call(mcp, "send_email", message)).error, /^Error: Message failed: 451 Try later$/);
 		});
 	});
 

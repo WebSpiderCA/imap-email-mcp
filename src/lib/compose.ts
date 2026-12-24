@@ -24,7 +24,7 @@ import type { outboxAttachments } from "./attachments.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from "./constants.ts";
 import { EncodingMismatch, InputError } from "./errors.ts";
 import { riskyName, safeFileName } from "./fileNames.ts";
-import { codePointCut, dateValue, formatAddresses, withoutFinalBreaks } from "./format.ts";
+import { codePointCut, dateValue, formatAddresses, shortText, withoutFinalBreaks } from "./format.ts";
 import { MAX_HTML_CHARS, readMail } from "./mailText.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -793,6 +793,9 @@ const escapeHtml = (s: string): string =>
 /** The line a quote or a forwarded block has where the original's HTML was left out of its text (readMail). */
 const HTML_SKIPPED_LINE = "[the original is HTML that could not be turned into text]";
 
+/** The most characters (code points) of the sender's name, or address, above a quote. */
+const MAX_SENDER_CHARS = 200;
+
 /**
  * The quoted original, as text and (for a reply with HTML) HTML. Untrusted text, copied as data: the original's HTML
  * is never used, only its plain text, escaped. Null when the original has no text, unless its source was cut
@@ -811,8 +814,11 @@ function quoteOriginal(reply: Pick<ReplyContext, "text" | "textCut" | "htmlSkipp
 	const end = codePointCut(text, MAX_QUOTE_CHARS);
 	if (end !== -1) text = text.slice(0, end);
 	const truncated = end !== -1 || reply.textCut === true;
-	const who = oneLine(reply.from?.name) || reply.from?.address || "the sender";
-	const attribution = reply.date ? `On ${dateValue(reply.date)}, ${who} wrote:` : `${who} wrote:`;
+	// The sender's text on the user's own lines: as in a forwarded block, and no longer than a name is.
+	const who = [reply.from?.name, reply.from?.address]
+		.map((text) => shortText(blockLine(text).trim(), MAX_SENDER_CHARS))
+		.find(Boolean);
+	const attribution = `${reply.date ? `On ${dateValue(reply.date)}, ` : ""}${who ?? "the sender"} wrote:`;
 	const lines = text ? text.split("\n") : [];
 	if (reply.htmlSkipped) lines.push(HTML_SKIPPED_LINE);
 	if (truncated) lines.push("[quoted text truncated]");

@@ -131,6 +131,7 @@ With `body_format: "markdown"`, `create_draft`, `update_draft` and `send_email` 
 - **A link** goes only to an `http:`, `https:` or `mailto:` address. Another one is left as text, and so is an address that stands alone without `<` and `>`.
 - **An image** becomes a link with its description, so opening the email loads nothing. One whose description has a link in it stays as typed.
 - **Your signature, a quote and a forwarded text are never read as Markdown.** So the body stays as typed from the first line that is `-- ` or `---------- Forwarded message ----------` on, and in a quote at its very end (`… wrote:`, then lines with `>`). That is so wherever such a line comes from: a lone `-- ` in a code block too.
+- **What only the plain text has:** a line that defines a link's address, `[1]: https://example.com "Title"`, when no link uses it. Nothing else is left out: a table row with text in more cells than the header is refused.
 - **It has limits:** 1,000,000 characters (what stays as typed isn't counted), lists and quotes nested 99 levels deep (a list counts as two), and 5 seconds to read, which only a text built to be slow needs. Over one, nothing is saved or sent.
 
 **Changing a draft made with Markdown.** Give `body_format: "markdown"` again with each new `body`. Without it, the draft becomes plain text.
@@ -180,6 +181,6 @@ Each email is changed on its own, so the result has the outcome of each UID:
 
 **`update_draft`** changes only an email that is marked as a draft. What you leave out stays: recipients, Reply-To and attachments too. Not so the sender: a draft that you began in your mail program from another address gets `EMAIL_FROM`, and `from_changed` says so. Its importance and a request for a read receipt go too. The new version is saved before the old one is removed.
 
-**`send_draft`** sends only an email that is marked as a draft, exactly as it was saved, and then removes it from Drafts. Only the date changes, and Bcc isn't shown to the others.
+**`send_draft`** sends only an email that is marked as a draft, exactly as it was saved, and then removes it from Drafts. Only the date changes, and Bcc isn't shown to the others. The notes that a mail program writes into a draft for itself are left out: `Fcc`, `X-Mozilla-…`, `X-Identity-Key`, `X-Account-Key` and `X-Unsent`.
 
 **After a send,** `accepted` and `rejected` list the addresses that the sending server took and refused.

@@ -221,7 +221,7 @@ export function sendTools(config: SendToolsConfig): ToolSpec[] {
 			description:
 				"Send a saved draft immediately over SMTP, exactly as saved, then remove it from Drafts. This cannot be " +
 				"undone: send only a draft the user has reviewed and asked to send. The recipients are the draft's To, Cc " +
-				"and Bcc (Bcc is left out of the headers sent); only the Date changes, to the send time. Only a message flagged " +
+				"and Bcc (Bcc is left out of the headers sent, and so are a mail program's own notes, such as Fcc and X-Mozilla-*); only the Date changes, to the send time. Only a message flagged " +
 				'\\Draft is sent: anything else in the Drafts folder is refused. A draft whose earlier send_draft ended "unknown ' +
 				'whether it was sent", or that was sent but is still in Drafts, is refused from then on (until the server ' +
 				"restarts). A draft flagged " +
@@ -349,7 +349,7 @@ export const sendHandlers = {
 	/**
 	 * send_draft: send a saved draft over SMTP as it is saved, then save a copy in Sent, remove the draft from Drafts and,
 	 * when it is a reply, flag its original \Answered. Only its Date changes, to the send time; its Bcc is left out of what
-	 * is sent and kept in the Sent copy (restamp).
+	 * is sent and kept in the Sent copy, and a mail program's own notes are in neither (restamp).
 	 *
 	 * Against a second send (sentDrafts): the draft is claimed by its UID before the first await, so a call made meanwhile
 	 * is refused before it reads anything, and by its content right before the send, so it is refused under another UID too

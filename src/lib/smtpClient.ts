@@ -161,16 +161,17 @@ const sendUnknown = (reason: unknown): string =>
 /**
  * Whether an SMTP error leaves it unknown whether the message was sent: the message data was handed over (nodemailer
  * pipes it only after the server's 354 to DATA) and the server never answered it (a timeout or a dropped connection:
- * no reply code). A reply refusing the message, a failure before DATA, or our own message stream failing (ESTREAM:
+ * no reply code), or answered with a code that refuses nothing: its replies are out of step then, and the one to the message
+ * hasn't been read. A reply refusing the message (4xx or 5xx), a failure before DATA, or our own message stream failing (ESTREAM:
  * the data never ended) means it was not sent.
  *
  * @param err What the send rejected with.
  * @param handedOver Whether nodemailer started writing the message data.
- * @return True when `handedOver` is true, the error's `responseCode` is not a number and its `code` is not ESTREAM
+ * @return True when `handedOver` is true, the error's `responseCode` is not a number of 400 or more and its `code` is not ESTREAM
  *   (an error of null or undefined too); false otherwise.
  */
 const isOutcomeUnknown = (err: unknown, handedOver: boolean): boolean =>
-	handedOver && typeof getErrorField(err, "responseCode") !== "number" && getErrorField(err, "code") !== "ESTREAM";
+	handedOver && !(Number(getErrorField(err, "responseCode")) >= 400) && getErrorField(err, "code") !== "ESTREAM";
 
 /**
  * A refused SMTP login (nodemailer's EAUTH, before any message data is sent) as `Login failed for account "<name>"
@@ -205,7 +206,7 @@ function smtpLoginError(config: AccountConfig, err: unknown): SmtpError {
  * @param mail The message, as sendMail takes it (MailComposer's fields, or `raw` with an `envelope`); NO_CONTENT_ACCESS
  *   is spread over it, so a part given as a path or URL is refused, never read or fetched.
  * @return A promise that resolves to the server's acceptance (sendMail's result: its `messageId` among them). It
- *   rejects, when nodemailer had started writing the message data and the error has no numeric `responseCode` and
+ *   rejects, when nodemailer had started writing the message data and the error has no `responseCode` of 400 or more and
  *   isn't ESTREAM, with a SendOutcomeUnknownError (sendUnknown's message, with the error's `message`, or the error as
  *   text when that is null or undefined), that error its cause; else, for EAUTH, with smtpLoginError's error; else
  *   with smtpSend's error (the STARTTLS errors, or nodemailer's: a refused part's ESTREAM, its

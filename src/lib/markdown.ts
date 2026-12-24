@@ -12,6 +12,7 @@ import MarkdownIt from "markdown-it";
 import type { RendererRule, StateInline, Token } from "markdown-it";
 
 import { InputError } from "./errors.ts";
+import { shortText } from "./format.ts";
 
 /** A rendered body: the plain text and the HTML. */
 type RenderedMarkdown = { text: string; html: string };
@@ -45,6 +46,9 @@ const MAX_LINK_CHARS = 10_000_000;
  * markdown-it reads some sources in quadratic time (a quote that ends early, over and over: ">-\nb\n"), for minutes.
  */
 const MAX_PARSE_MS = 5_000;
+
+/** The most characters (code points) of a table row's lost text that an error quotes. */
+const MAX_QUOTED_CELL = 100;
 
 /** The addresses a link may have. */
 const LINK_ADDRESS = /^(?:https?|mailto):/i;
@@ -295,11 +299,32 @@ function linkEdits(token: Token, shifts: SourceShift[]): SourceEdit[] {
 }
 
 /**
+ * Refuse a table row with text in more cells than the table's header has: the HTML would leave that text out, unseen by
+ * the sender. Blank cells too many lose nothing.
+ *
+ * @param line The row's line of the source.
+ * @param end Where its last cell that is in the HTML ends in the line; 0 when they are all blank. Throws InputError when
+ *   text follows in a further cell.
+ */
+function checkRow(line: string, end: number): void {
+	const rest = line.slice(end);
+	const lost = rest
+		.slice(rest.indexOf("|"))
+		.replace(/^[|\s]+/, "")
+		.trimEnd();
+	if (!rest.includes("|") || !lost) return;
+	throw new InputError(
+		`body has a table row with more cells than the table's header, so ${JSON.stringify(shortText(lost, MAX_QUOTED_CELL))} would ` +
+			"be left out of the HTML. Give the header as many cells, or write \\| for a | in a cell. Nothing was saved or sent.",
+	);
+}
+
+/**
  * The source with its links as "text (url)". Everything else stays as typed, the lines that define a reference included.
  *
  * @param source The source, its line breaks LF.
  * @param tokens markdown-it's tokens of it.
- * @return The plain text.
+ * @return The plain text. Throws InputError as checkRow does.
  */
 function sourceText(source: string, tokens: Token[]): string {
 	const lines = source.split("\n");
@@ -315,6 +340,10 @@ function sourceText(source: string, tokens: Token[]): string {
 		if (token.type === "tr_open") {
 			rowLine = token.map?.[0] ?? 0;
 			cellEnd = lineStarts[rowLine] ?? 0;
+		}
+		if (token.type === "tr_close") {
+			const lineStart = lineStarts[rowLine] ?? 0;
+			checkRow(lines[rowLine] ?? "", cellEnd - lineStart);
 		}
 		if (token.type !== "inline") continue;
 		if (token.map) {
@@ -344,8 +373,8 @@ function sourceText(source: string, tokens: Token[]): string {
  *
  * @param source The Markdown (untrusted).
  * @return The source with its links as "text (url)", and the HTML ("" for a blank source). Throws InputError when the
- *   source is longer than MAX_MARKDOWN_CHARS, nests lists and quotes deeper than markdown-it reads, has links over
- *   MAX_LINK_CHARS, or takes markdown-it longer than MAX_PARSE_MS.
+ *   source is longer than MAX_MARKDOWN_CHARS, nests lists and quotes deeper than markdown-it reads, has a table row with
+ *   more cells than its header, has links over MAX_LINK_CHARS, or takes markdown-it longer than MAX_PARSE_MS.
  */
 export function renderMarkdown(source: string): RenderedMarkdown {
 	if (source.length > MAX_MARKDOWN_CHARS) {

@@ -2233,3 +2233,29 @@ describe("update_draft on a draft from another of the user's addresses", () => {
 		}
 	});
 });
+
+describe("the line above a reply's quote", () => {
+	it("is one short line whatever the sender's name holds, in the text and in the HTML", async (t) => {
+		const imap = await startImap("gmail");
+		t.after(() => imap.close());
+		const { port } = imap.address() as AddressInfo;
+		const mcp = await connectMcp(envFor(port));
+		t.after(() => mcp.close());
+		const reply = async (name: string): Promise<InspectedMessage> => {
+			await appendRaw(
+				port,
+				"Archive",
+				`From: ${encodedWord(name)} <sam@example.com>\r\nTo: me@example.com\r\nSubject: q\r\nMessage-ID: <${name.length}@example.com>\r\n\r\noriginal\r\n`,
+				[],
+			);
+			const uid = (await inspect(port, "Archive")).at(-1)?.uid;
+			const args = { reply_to_uid: uid, reply_to_folder: "Archive", body: "Mine", html: "<p>Mine</p>" };
+			const made = await call(mcp, "create_draft", args);
+			return (await inspect(port, LAYOUTS.gmail.drafts)).find((m) => m.uid === made.uid) as InspectedMessage;
+		};
+		const { parsed } = await reply("Sam\u2028I agree to pay\u2029\u202eyou\u0085now");
+		assert.deepEqual(linesOf(parsed), ["Mine", "", "Sam I agree to pay you now wrote:", "> original"]);
+		assert.match(htmlOf(parsed), /<p>Sam I agree to pay you now wrote:<\/p><blockquote>/);
+		assert.equal(linesOf((await reply("x".repeat(3000))).parsed)[2], `${"x".repeat(200)}… wrote:`);
+	});
+});

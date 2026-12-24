@@ -274,7 +274,14 @@ function headerFields(header: string): string[] {
 const fieldName = (field: string): string | undefined => /^([^:\r\n]*):/.exec(field)?.[1]?.trim().toLowerCase();
 
 /**
- * The stored draft as send_draft sends or files it: the Date field set to `date` (added first if there was none)
+ * The header fields a mail program writes into a draft for itself, by their names in lower case: Thunderbird's folder for
+ * the copy, account and identity keys and editing state, and Outlook's mark of a draft. Fcc can hold the login and the IMAP
+ * host. The programs leave them out when they send the draft themselves.
+ */
+const PROGRAM_NOTES = /^(?:fcc|x-identity-key|x-account-key|x-unsent|x-mozilla-.*)$/;
+
+/**
+ * The stored draft as send_draft sends or files it, without PROGRAM_NOTES' fields: the Date field set to `date` (added first if there was none)
  * and, unless keepBcc, every Bcc field removed with its folded lines. Every other header and the body are the
  * stored bytes.
  *
@@ -293,6 +300,7 @@ export function restamp(source: Buffer, date: Date, { keepBcc }: RestampOptions)
 	let dated = false;
 	for (const field of headerFields(header)) {
 		const name = fieldName(field);
+		if (name !== undefined && PROGRAM_NOTES.test(name)) continue;
 		if (name === "bcc" && !keepBcc) continue;
 		if (name === "date") {
 			if (!dated) out.push(`Date: ${dateValue(date)}${/\r?\n$/.exec(field)?.[0] ?? ""}`);
