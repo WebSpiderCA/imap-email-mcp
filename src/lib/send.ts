@@ -13,10 +13,10 @@ import type { AccountConfig } from "../types/index.ts";
 import type { replyContext } from "./compose.ts";
 import { getErrorMessage, ImapError, InputError } from "./errors.ts";
 import { dateValue } from "./format.ts";
+import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
-import { THREAD_ID } from "./thread.ts";
 import { parseUid } from "./validation.ts";
 
 /** The client markAnswered flags with: imapflow's, of which mailboxOpen, search (searchUids) and messageFlagsAdd are used. */

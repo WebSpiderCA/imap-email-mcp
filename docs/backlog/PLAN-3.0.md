@@ -79,7 +79,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | B62a: PR #91; B62b: PR #93; B62c: PR #95; B62d: PR #96 |
 | **B92** | Class refactor: `SentDrafts`, the drafts a process is sending, has sent, or sent with an unknown outcome (from `tools/send`), one instance for each process | S | PR #97 |
 | **B93** | Class refactor: `MatchScan`, the messages one listing checks itself and the budget its folders share (from `search`) | S | PR #98 |
-| **B94** | Class refactor: `HeaderThread`, one lookup of a conversation by message IDs and subject (from `thread`) | M | To do |
+| **B94** | Class refactor: `HeaderThread`, one lookup of a conversation by message IDs and subject (from `thread`) | M | PR #99 |
 | **B95** | Class refactor: `AttachmentFolder`, one account's attachment folder and the checks before every use (from `attachments`) | L | To do |
 
 ### D. Quality gates
