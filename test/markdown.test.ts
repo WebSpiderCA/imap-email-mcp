@@ -319,6 +319,42 @@ describe("renderMarkdown: its limits (B68)", () => {
 		}
 	});
 
+	it("nothing is left out unseen: a table row with text in more cells than the header is refused", () => {
+		const table = (row: string, mark = ""): string =>
+			["| item | price |", "| --- | --- |", row, ""].map((l) => mark + l).join("\n");
+		const message =
+			/^body has a table row with more cells than the table's header, so "(.*)" would be left out of the HTML\./;
+		for (const [row, lost] of [
+			["| a | 10 | not incl. tax |", "not incl. tax |"],
+			["a | 10 | x", "x"],
+			["|  |  | x | y |", "x | y |"],
+			["| a |  | x |", "x |"],
+			["| a \\| b | 10 | x |", "x |"],
+			["| [a](https://b.c) | 10 | x |", "x |"],
+		] as const) {
+			for (const mark of ["", "> ", "- "]) {
+				const source = mark === "- " ? table(row, "  ").replace("  ", mark) : table(row, mark);
+				assert.throws(
+					() => renderMarkdown(source),
+					(err: Error) => err.name === "InputError" && err.message.match(message)?.[1] === lost,
+					source,
+				);
+			}
+		}
+		for (const row of [
+			"| a | 10 |",
+			"| a | 10 | |",
+			"a | 10",
+			"| a |",
+			"|  |  |",
+			"| | | |",
+			"| a \\| b | \\| |",
+			"| `x` | 10 |  ",
+		]) {
+			for (const mark of ["", "> "]) assert.match(render(table(row, mark)).html, /<table>/, row);
+		}
+	});
+
 	it("a source over MAX_MARKDOWN_CHARS is refused", () => {
 		assert.equal(renderMarkdown("a".repeat(MAX_MARKDOWN_CHARS)).text.length, MAX_MARKDOWN_CHARS);
 		assert.throws(() => renderMarkdown("a".repeat(MAX_MARKDOWN_CHARS + 1)), {
@@ -578,10 +614,11 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.equal((await newest()).html, '<p><a href="https://b.c/x.png">x</a></p>\n');
 		});
 
-		it("update_draft: a new body without body_format leaves the HTML as it was, as for any draft with HTML", async () => {
+		it("update_draft: a new body without body_format makes the draft plain text (D61)", async () => {
 			await done("create_draft", { ...markdown, body: "*a*", signature: false });
-			await update({ body: "*b*", body_format: undefined, signature: false });
-			assert.deepEqual(await newest(), { text: "*b*", html: "<p><em>a</em></p>\n" });
+			const res = await update({ body: "*b*", body_format: undefined, signature: false });
+			assert.match(res.html, /^removed: /);
+			assert.deepEqual(await newest(), { text: "*b*", html: false });
 		});
 
 		it('"text", null and no body_format are the same: the body is sent as typed, without HTML', async () => {

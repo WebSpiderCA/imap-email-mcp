@@ -12,6 +12,7 @@ import { simpleParser } from "mailparser";
 import type { AddressObject, Headers, ParsedMail, SimpleParserOptions } from "mailparser";
 
 import { getErrorMessage, InputError } from "./errors.ts";
+import { withoutFinalBreaks } from "./format.ts";
 
 /**
  * The most HTML, in characters over all of a message's HTML parts, that is turned into text. The converter runs without
@@ -99,6 +100,18 @@ export function isNestedTooDeep(html: string, message: { work: number } = { work
 	parser.end(html);
 	if (!isTooDeep) message.work = work;
 	return isTooDeep;
+}
+
+/**
+ * Make the plain text of HTML that a call gives, with readMail's limits.
+ *
+ * @param html What the call gives as html.
+ * @return A promise of the text without its last line breaks, "" when the HTML has none; and `htmlSkipped` when it wasn't
+ *   turned into text.
+ */
+export async function textOfHtml(html: string): Promise<Pick<MailText, "text" | "htmlSkipped">> {
+	const { text, htmlSkipped } = await readMail(Buffer.from(`Content-Type: text/html; charset=utf-8\r\n\r\n${html}`));
+	return { text: withoutFinalBreaks(text), htmlSkipped };
 }
 
 /** The elements of which the converter reads nothing. */

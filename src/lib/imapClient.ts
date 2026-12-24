@@ -146,6 +146,24 @@ async function withinLimit<T>(client: Pick<ImapFlow, "close">, work: Promise<T>,
 	}
 }
 
+/** The slowest line, in bytes per ms, on which withShortTimeout lets an upload finish: 512 KiB (about 4 Mbit) a second. */
+const SLOWEST_UPLOAD = (512 * 1024) / 1000;
+
+/**
+ * An account's config for a connection that must not hold up what is waiting for it: a server that stops answering ends it
+ * after IMAP_CONNECTION_TIMEOUT (15 s by default), not after IMAP_SOCKET_TIMEOUT (5 minutes).
+ *
+ * @param account The account's config, which is not changed.
+ * @param upload How many bytes one command uploads (0 by default). imapflow writes them at once, which can count as
+ *   silence until the last one is out, so the timeout is longer by the time they take on a slow line.
+ * @return A copy with the shorter of the two timeouts as its socket timeout.
+ */
+export function withShortTimeout(account: AccountConfig, upload: number = 0): AccountConfig {
+	const { connectionTimeout, socketTimeout } = account.imap;
+	const short = connectionTimeout + Math.ceil(upload / SLOWEST_UPLOAD);
+	return { ...account, imap: { ...account.imap, socketTimeout: Math.min(short, socketTimeout) } };
+}
+
 /**
  * Connect to the account's IMAP server, run `fn` with the client, and log out whatever `fn` does. TLS from the start
  * with IMAP_TLS; else, with IMAP_REQUIRE_TLS, the login only after STARTTLS (imapTlsError reports a refusal), and

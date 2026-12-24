@@ -159,7 +159,7 @@ B62's spec, "The list of refactors".
 3. **Gmail live validation** on the Workspace test account, once the owner saves its app password. It covers
    login, special-use folders, B22–B26 on Gmail, and two accounts. Every send needs the owner's OK.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PRs, reviewed by omp: reading and files
-   `R3.0a`: PR #105.
+   `R3.0a`: PR #105; sending, accounts, settings and the package `R3.0b`: PR #107.
 5. **Release**. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
    publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
    npm takes no trusted publisher for a package that doesn't exist, so the owner publishes 3.0.0 by hand, from the tarball
@@ -189,3 +189,4 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D58 | 2026-12-23 | The owner ("Do the cleanup here"): the class refactors that B62d lists (`AGENTS.md` step 2; D50 (2)) stay in 3.0, each its own PR after B62d; they don't move to 3.1. |
 | D59 | 2026-12-23 | The owner ("Go down to 1 builder"): one item is built at a time again, replacing D56's three. |
 | D60 | 2026-12-24 | The owner ("Make it a 3.0.1 release so 3.1 is just features not dependants"): `mailparser` isn't bundled in 3.0. It is replaced, or its fixed release taken, in a release of its own, 3.0.1 (`PLAN-3.0.1.md`, B96), before 3.1. Replaces D57. |
+| D61 | 2026-12-24 | The owner ("Drop old HTML"): a new `body` for a draft, without `html` or `body_format: "markdown"`, removes the draft's HTML, whoever made it. Claude's defaults with it: `html` alone gets the plain text made from it; the images embedded in the removed HTML go with it, since they were part of the text the user replaced, and attached files stay; the result says each of these. |

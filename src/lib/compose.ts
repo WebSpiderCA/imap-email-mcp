@@ -24,12 +24,15 @@ import type { outboxAttachments } from "./attachments.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from "./constants.ts";
 import { EncodingMismatch, InputError } from "./errors.ts";
 import { riskyName, safeFileName } from "./fileNames.ts";
-import { codePointCut, dateValue, formatAddresses, withoutFinalBreaks } from "./format.ts";
+import { openFolder } from "./folderCommands.ts";
+import { codePointCut, dateValue, formatAddresses, shortText, withoutFinalBreaks } from "./format.ts";
 import { MAX_HTML_CHARS, readMail } from "./mailText.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.ts";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.ts";
+import { flatRecipients, recipientsArg } from "./recipients.ts";
+import type { Recipient, Recipients } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from "./validation.ts";
 
@@ -68,15 +71,6 @@ type ComposeConfig = OwnConfig & SignatureConfig;
  * unknown, so each field is read as unknown.
  */
 type ErrorFields = Record<string, unknown>;
-
-/**
- * One structured recipient, from an envelope or parsed from the caller's own text: the display name ("" when none) is
- * untrusted text, never re-parsed as an address.
- */
-type Recipient = { name: string; address: string };
-
-/** A message's To or Cc: the caller's own text as given (nodemailer parses it), or structured recipients. */
-type Recipients = string | Recipient[];
 
 /**
  * The text a reply quotes or a forward carries (quotedText), whether it was cut, and whether HTML that belongs in it was
@@ -154,7 +148,7 @@ type ForwardBlock = Pick<
 type ReplyRecipients = { to: Recipients; cc: Recipients | undefined };
 
 /** replyRecipients' options: reply_all, and the caller's to and cc (undefined when not given). */
-type ReplyRecipientsOptions = { replyAll: boolean; to: string | undefined; cc: string | undefined };
+type ReplyRecipientsOptions = { replyAll: boolean; to: Recipients | undefined; cc: Recipients | undefined };
 
 /** A message body: the text and the HTML (undefined when there is none). */
 type MessageBody = { text: string | undefined; html: string | undefined };
@@ -194,7 +188,7 @@ type ComposedMail = {
 	from: string | undefined;
 	to: Recipients;
 	cc: Recipients | undefined;
-	bcc: string | undefined;
+	bcc: Recipients | undefined;
 	subject: string;
 	text: string | undefined;
 	html: string | undefined;
@@ -394,7 +388,7 @@ export async function replyContext(
 	uid: number,
 	{ quote }: ReplyContextOptions,
 ): Promise<ReplyContext> {
-	const box = await client.mailboxOpen(folder, { readOnly: true });
+	const box = await openFolder(client, folder, { readOnly: true });
 	const query: FetchQueryObject = {
 		uid: true,
 		envelope: true,
@@ -459,7 +453,7 @@ export function oneMessageId(value: unknown): string | undefined {
  *   whether to carry the attachments (unless include_attachments is false). Throws InputError when include_attachments
  *   isn't a boolean; when it or forward_folder is given without forward_uid; when reply_to_uid, reply_to_folder,
  *   reply_all, quote_original or reply_to_latest is given with it; when forward_uid or forward_folder isn't valid; and
- *   when to is missing, blank or not text.
+ *   when to is missing or blank, and as recipientsArg throws.
  */
 export function forwardOptions(args: ToolArgs): ForwardOptions | null {
 	const given = args.forward_uid !== undefined && args.forward_uid !== null;
@@ -478,8 +472,7 @@ export function forwardOptions(args: ToolArgs): ForwardOptions | null {
 	}
 	const uid = parseUid(args.forward_uid, "forward_uid");
 	const folder = parseFolder(args.forward_folder, "INBOX", "forward_folder");
-	const to = textArg(args, "to");
-	if (to === undefined || to.trim() === "") {
+	if (!recipientsArg(args, "to")?.length) {
 		throw new InputError("to is required with forward_uid: a forward is never addressed from the original's headers");
 	}
 	return { uid, folder, attachments: include !== false };
@@ -633,7 +626,7 @@ export async function forwardContext(
 	uid: number,
 	{ attachments, budget, outbox }: ForwardContextOptions,
 ): Promise<ForwardContext> {
-	await client.mailboxOpen(folder, { readOnly: true });
+	await openFolder(client, folder, { readOnly: true });
 	const msg = await client.fetchOne(
 		String(uid),
 		{ uid: true, size: true, envelope: true, bodyStructure: true },
@@ -741,10 +734,9 @@ export const fromOwner = (msg: Pick<FetchMessageObject, "envelope">, own: Readon
  *
  * @param config The account's config, for its own addresses (ownAddresses).
  * @param reply The original's context (replyContext): its Reply-To (else From), To and Cc.
- * @param options `replyAll`, and the caller's `to` and `cc` (one line each; undefined when not given or blank).
- * @return To (the caller's text, or address objects) and Cc (the same; undefined when none). Throws InputError ("No
- *   one to reply to") when no address is left: every computed address is the owner's (or there is none) and no cc
- *   was given, or the cc given has no address.
+ * @param options `replyAll`, and the caller's `to` and `cc` (undefined when not given or blank).
+ * @return To and Cc (undefined when none). Throws InputError ("No one to reply to") when no address is left: every
+ *   computed address is the owner's (or there is none) and no cc was given, or the cc given has no address.
  */
 function replyRecipients(
 	config: OwnConfig,
@@ -760,20 +752,20 @@ function replyRecipients(
 			taken.add(key);
 			return true;
 		});
-	if (to !== undefined) {
-		// The caller's own argument, parsed as nodemailer will parse it: never text from the original.
-		for (const a of addressparser(to, { flatten: true })) if (a.address) taken.add(a.address.toLowerCase());
-	}
-	const toList = to === undefined ? take([...reply.replyTo, ...(replyAll ? reply.to : [])]) : to;
-	const ccList = cc === undefined ? (replyAll ? take(reply.cc) : []) : cc;
-	if (Array.isArray(toList) && !toList.length && typeof ccList !== "string") {
-		if (!Array.isArray(ccList) || !ccList.length) {
+	for (const a of flatRecipients(to ?? [])) taken.add(a.address.toLowerCase());
+	const toList = to ?? take([...reply.replyTo, ...(replyAll ? reply.to : [])]);
+	const ccList = cc ?? (replyAll ? take(reply.cc) : []);
+	if (!toList.length) {
+		// The first address of the Cc, computed or the caller's own, moves to To (2.1.1, CO9).
+		const [first, ...others] = flatRecipients(ccList);
+		if (!first) {
+			if (cc !== undefined) throw new InputError("No one to reply to: cc has no address. Give to.");
 			const fields = replyAll ? "Reply-To/From, To and Cc" : "Reply-To/From";
 			const offered = [...reply.replyTo, ...(replyAll ? [...reply.to, ...reply.cc] : [])];
 			// Without reply_all, the original's To or Cc may still have someone else to reply to (B12, B3 N4: D19).
 			const own = ownAddresses(config);
-			const others = !replyAll && [...reply.to, ...reply.cc].some((a) => !own.has(a.address.toLowerCase()));
-			const advice = others
+			const hasOthers = !replyAll && [...reply.to, ...reply.cc].some((a) => !own.has(a.address.toLowerCase()));
+			const advice = hasOthers
 				? "Give to, or give reply_all: true to reply to the original's other recipients."
 				: "Give to.";
 			throw new InputError(
@@ -782,18 +774,9 @@ function replyRecipients(
 					: `No one to reply to: the original has no address in its ${fields}. ${advice}`,
 			);
 		}
-		return { to: ccList.slice(0, 1), cc: ccList.length > 1 ? ccList.slice(1) : undefined };
+		return { to: [first], cc: others.length ? others : undefined };
 	}
-	if (Array.isArray(toList) && !toList.length) {
-		// Only an explicit cc (the caller's own text, parsed as nodemailer parses it): its first address moves to To, as a
-		// computed Cc's does (2.1.1, CO9). It is text here: the branch above returned or threw for a list.
-		const given = addressparser(ccList as string, { flatten: true })
-			.filter((a) => a.address)
-			.map((a) => ({ name: a.name || "", address: a.address }));
-		if (!given.length) throw new InputError("No one to reply to: cc has no address. Give to.");
-		return { to: given.slice(0, 1), cc: given.length > 1 ? given.slice(1) : undefined };
-	}
-	return { to: toList, cc: Array.isArray(ccList) && !ccList.length ? undefined : ccList };
+	return { to: toList, cc: ccList.length ? ccList : undefined };
 }
 
 /**
@@ -810,6 +793,9 @@ const escapeHtml = (s: string): string =>
 
 /** The line a quote or a forwarded block has where the original's HTML was left out of its text (readMail). */
 const HTML_SKIPPED_LINE = "[the original is HTML that could not be turned into text]";
+
+/** The most characters (code points) of the sender's name, or address, above a quote. */
+const MAX_SENDER_CHARS = 200;
 
 /**
  * The quoted original, as text and (for a reply with HTML) HTML. Untrusted text, copied as data: the original's HTML
@@ -829,8 +815,11 @@ function quoteOriginal(reply: Pick<ReplyContext, "text" | "textCut" | "htmlSkipp
 	const end = codePointCut(text, MAX_QUOTE_CHARS);
 	if (end !== -1) text = text.slice(0, end);
 	const truncated = end !== -1 || reply.textCut === true;
-	const who = oneLine(reply.from?.name) || reply.from?.address || "the sender";
-	const attribution = reply.date ? `On ${dateValue(reply.date)}, ${who} wrote:` : `${who} wrote:`;
+	// The sender's text on the user's own lines: as in a forwarded block, and no longer than a name is.
+	const who = [reply.from?.name, reply.from?.address]
+		.map((text) => shortText(blockLine(text).trim(), MAX_SENDER_CHARS))
+		.find(Boolean);
+	const attribution = `${reply.date ? `On ${dateValue(reply.date)}, ` : ""}${who ?? "the sender"} wrote:`;
 	const lines = text ? text.split("\n") : [];
 	if (reply.htmlSkipped) lines.push(HTML_SKIPPED_LINE);
 	if (truncated) lines.push("[quoted text truncated]");
@@ -1181,11 +1170,12 @@ export function attachFiles(mail: ComposedMail, files: OutboxFiles): ComposedMai
  * @param reply The reply's context, or undefined for a message that isn't a reply.
  * @param options `replyAll` (replyOptions').
  * @param fwd The forward's context, or undefined.
- * @return The message: to, cc, bcc and subject each on one line (oneLine), the body with the signature and then the
- *   quote or the forwarded block, the date now, NO_CONTENT_ACCESS; `forwardedAttachments` for a forward with
- *   include_attachments, `replyToDiffers` for a computed reply whose Reply-To isn't its From. Throws InputError when
- *   to (or, for a reply, every computed address) or the subject is missing, when an argument read isn't text, and as
- *   replyRecipients, signatureOption and composeSignature throw. Reads and sends nothing.
+ * @return The message: its recipients (recipientsArg's, or a reply's computed ones), the subject on one line (oneLine),
+ *   the body with the signature and then the quote or the forwarded block, the date now, NO_CONTENT_ACCESS;
+ *   `forwardedAttachments` for a forward with include_attachments, `replyToDiffers` for a computed reply whose Reply-To
+ *   isn't its From. Throws InputError when to (or, for a reply, every computed address) or the subject is missing, when an
+ *   argument read isn't text, and as recipientsArg, replyRecipients, signatureOption and composeSignature throw. Reads and
+ *   sends nothing.
  */
 export function mailFromArgs(
 	config: ComposeConfig,
@@ -1195,14 +1185,17 @@ export function mailFromArgs(
 	fwd?: ForwardContext,
 ): ComposedMail {
 	// A blank to or cc is not given (2.1.1, CO9): a reply then still gets its computed recipients.
-	/** The value, or undefined when it is only white space. */
-	const notBlank = (v: string | undefined): string | undefined =>
-		typeof v === "string" && v.trim() === "" ? undefined : v;
-	let to: Recipients | undefined = notBlank(oneLine(textArg(args, "to")));
-	let cc: Recipients | undefined = notBlank(oneLine(textArg(args, "cc")));
+	/** The argument's recipients, or undefined when there are none. */
+	const given = (field: "to" | "cc" | "bcc"): Recipients | undefined => {
+		const list = recipientsArg(args, field);
+		return list?.length ? list : undefined;
+	};
+	let to = given("to");
+	let cc = given("cc");
+	const bcc = given("bcc");
 	const explicitTo = to !== undefined;
 	if (reply) ({ to, cc } = replyRecipients(config, reply, { replyAll, to, cc }));
-	if (!to || (Array.isArray(to) && !to.length)) {
+	if (!to) {
 		throw new InputError("to is required (or give reply_to_uid to reply to the sender)");
 	}
 	let subject = oneLine(textArg(args, "subject"));
@@ -1220,7 +1213,7 @@ export function mailFromArgs(
 		from: config.from,
 		to,
 		cc,
-		bcc: oneLine(textArg(args, "bcc")),
+		bcc,
 		subject,
 		text,
 		html,

@@ -59,6 +59,7 @@ import {
 	type LayoutName,
 	LAYOUTS,
 	mime,
+	recordCommands,
 	startImap,
 	startSmtp,
 } from "./support/mocks.ts";
@@ -283,6 +284,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 		let mcp: Client;
 		let root: Root;
 		const fetches: string[] = [];
+		const opened: string[] = [];
 		const recordFetches = (server: MockImapServer): void => {
 			const original = server.getCommandHandler("UID FETCH") as CommandHandler;
 			server.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
@@ -293,7 +295,10 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 		const received = (name: string): string => join(root.dir, "received", name);
 		before(async () => {
 			root = attachmentRoot();
-			imap = hoodiecrow({ storage: B9_STORAGE[layout](), plugins: [...LAYOUTS[layout].plugins, recordFetches] });
+			imap = hoodiecrow({
+				storage: B9_STORAGE[layout](),
+				plugins: [...LAYOUTS[layout].plugins, recordFetches, recordCommands(["SELECT", "EXAMINE"], opened)],
+			});
 			await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 			port = imap.address().port;
 			mcp = await connectMcp(envFor(port, { ATTACHMENT_DIR: root.dir, MAX_ATTACHMENT_BYTES: "2000" }));
@@ -462,8 +467,12 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 		});
 
 		it("marks nothing read: the folder is examined and every part fetched with BODY.PEEK", async () => {
-			fetches.length = 0;
+			fetches.length = opened.length = 0;
 			await call(mcp, "download_attachment", { uid: 1, index: 0 });
+			assert.deepEqual(
+				opened.map((c) => c.split(" ")[1]),
+				["EXAMINE"],
+			);
 			assert.ok(
 				fetches.some((d) => /BODY\.PEEK\[2\]/i.test(d)),
 				fetches.join("\n"),

@@ -15,15 +15,16 @@ cut with.
 
 ## [3.0.0]
 
-PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references) and [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) (fixes from the 3.0 audit); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
+PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references), [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) and [#107](https://github.com/WebSpiderCA/imap-email-mcp/pull/107) (fixes from the 3.0 audit), and [#108](https://github.com/WebSpiderCA/imap-email-mcp/pull/108) (2.3.1's changelog); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
 
-**Compatibility:** no tool, argument, result field or setting was renamed or removed. Three things can stop an existing
-setup from starting (Breaking below): a client config that names `src/index.js`, a Node.js older than 22.18, and a
-setting or a state folder that the server used to accept and now refuses, saying which. Some arguments that used to be
-guessed at or ignored are now errors, and nothing is changed then: `include_html`, `seen`, `flagged` and `permanent`
+**Compatibility:** no tool, argument, result field or setting was renamed or removed. Four things can stop an existing
+setup from starting (Breaking below): a client config that names `src/index.js`, a Node.js older than 22.18, a
+setting or a state folder that the server used to accept and now refuses, saying which, and sending turned on without an address to send from. Some arguments that used to be
+guessed at or ignored are now errors, and nothing is changed then: a recipient that can't be read, `include_html`, `seen`, `flagged` and `permanent`
 with anything but `true` or `false`, and dates before 1900. Results have more in them: `structuredContent` on four
-tools, `not_updated` for one `uid` too, `disconnect` after a send, `html_skipped` and `has_html` for HTML that isn't in the text, `attachments_not_listed`
-for a very long list, and, with several accounts, `scanned` in more cases.
+tools, `not_updated` for one `uid` too, `disconnect` after a send, a draft's `bcc` and what became of its other text part,
+`html_skipped` and `has_html` for HTML that isn't in the text, `attachments_not_listed` for a very long list, and, with
+several accounts, `scanned` in more cases.
 With several accounts, `unanswered` and the check before a reply now count all your accounts' addresses as yours. Code
 that embeds the server must import from `dist/lib/` instead of `src/lib/`; type declarations are there too.
 
@@ -33,8 +34,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   `imap-email-mcp`, which on npm is the original project. MCP clients can start it with
   `npx -y @webspiderca/imap-email-mcp` (see [Quick start](README.md#quick-start)). If you run a clone, the new name
   changes nothing for you. If your client runs `npx -y github:WebSpiderCA/imap-email-mcp`, change it to the npm package:
-  the GitHub form still works, but it now downloads the development tools and builds the server before the first start,
-  which can take longer than a client waits. The command is still `imap-email-mcp`, and saved passwords, settings and
+  the GitHub form still works with npm 10 and 11, but it now downloads the development tools and builds the server before
+  the first start, which can take longer than a client waits. npm 12 refuses packages from Git (`EALLOWGIT`). The command is still `imap-email-mcp`, and saved passwords, settings and
   state files keep working.
 - **The entry point is now `dist/index.js`**, built by `npm install` (or `npm run build`) from `src/`, which is TypeScript
   now; the move itself changed nothing in what the server does. An MCP client config that runs
@@ -46,11 +47,20 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   where the server used to guess. `IMAP_TLS`, `SMTP_SECURE`, `IMAP_TLS_REJECT_UNAUTHORIZED` and
   `SMTP_TLS_REJECT_UNAUTHORIZED` take `true`, or exactly `false`: `False`, `no` or `0` used to leave them on without a
   word. `ALLOW_SEND` and `ALLOW_PERMANENT_DELETE` take `true`, `yes`, `on` or `1`, or `false`, `no`, `off` or `0`:
-  anything else used to count as off. Ports, timeouts and the other numbers are digits only, at most 9007199254740991:
-  `0x10` and `1e3` used to be read as 16 and 1000. No value changes its meaning; the server either reads it as before or
-  doesn't start. A blank setting still counts as not set; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no
+  anything else used to count as off. Ports, timeouts and the other numbers are digits only: `0x10` and `1e3` used to be read as 16 and 1000. A port is at most
+  65535 and a timeout at most 2147483647: a longer one used to end every connection at once. No value changes its meaning; the server either reads it as before or
+  doesn't start. A blank setting counts as not set, now also a user name, a folder,
+  `EMAIL_FROM` and `SMTP_SAVE_SENT` of only spaces; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no
   longer hides a set `IMAP_AUTH_TIMEOUT`. See [How to give a
   setting](docs/reference/configuration.md#how-to-give-a-setting).
+- **`ALLOW_SEND` needs an address to send from.** With a login that isn't an address (`jsmith`), or an `EMAIL_FROM` that is
+  only a name, and `ALLOW_SEND=true`, the server doesn't start, and says so: set `EMAIL_FROM` to an address, such as
+  `Your Name <you@example.com>`. `send_email` used to send such an email without a sender (see Fixed).
+- **On Windows a path needs its drive.** `/mail/signature.txt` used to be taken from the drive of the folder that the client
+  started the server in, so it could be another file on another day. Write `C:/mail/signature.txt`. This holds for
+  `SIGNATURE_FILE`, `ATTACHMENT_DIR`, `IMAP_STATE_DIR` and `IMAP_ACCOUNTS_FILE`.
+- **`IMAP_STATE_DIR` can't be in the `received/` or `outbox/` of an `ATTACHMENT_DIR`,** where a saved attachment could be
+  taken for the marks. Choose another folder; the marks start anew there.
 - **On Linux and macOS an `IMAP_STATE_DIR` that doesn't exist yet can stop the server at startup.** The nearest folder
   above it that exists, and every folder above that, must be yours (or root's) and writable only by its owner. 2.3.0
   already asks that of an `IMAP_STATE_DIR` that exists, and of the accounts file. Run `chmod go-w` on the folder at
@@ -105,6 +115,12 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Changed
 
+- **A new `body` for a draft removes its old HTML.** `update_draft` with `body` alone used to change only the plain text.
+  The HTML, which most mail programs show, kept the old text, also in a forward whose HTML this server had made. The draft
+  is now plain text, without the images that were embedded in the HTML, and the result says so (`html`,
+  `removed_images`). To keep a draft formatted, give `body_format: "markdown"` or `html` with the new `body`. In the same
+  way, `html` alone now has the plain text made from it. See [Changing a draft's
+  text](docs/reference/tool-behaviour.md#changing-a-drafts-text).
 - **The README is short, and new.** Every setting is now described in [docs/reference/configuration.md](docs/reference/configuration.md), and the
   rules behind the tools in [docs/reference/tool-behaviour.md](docs/reference/tool-behaviour.md). The lines for `claude mcp add`
   give `ALLOW_SEND=false` and `ALLOW_PERMANENT_DELETE=false`, so that a project folder's settings can't turn them on.
@@ -136,6 +152,37 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Fixed
 
+- **A recipient that can't be read is refused, not left out.** In `to`, `cc` and `bcc`, two addresses with only a space or a
+  line break between them, or a name without an address, were dropped, and the email went to the others with `sent: true`.
+  A line break now separates addresses as a comma does. Anything else that can't be read stops the call: nothing is saved or
+  sent, and the error names it. `create_draft` and `update_draft` now answer with `to`, `cc` and `bcc` as saved, where
+  `create_draft` repeated what was asked for and no result showed Bcc. A draft that a mail program saved with such a
+  recipient isn't sent either, and `update_draft` asks for that field again. In 2.3.0 too. See [Moving, deleting and sending
+  drafts](docs/reference/tool-behaviour.md#moving-deleting-and-sending-drafts).
+- **`send_email` answers in time when the IMAP server is silent after the send.** Saving the copy in Sent waited up to 5
+  minutes, but many clients give up after 60 seconds: an email that had gone out looked like a failure, and a second try
+  sent it again. A server that stops answering then now has 15 seconds (`IMAP_CONNECTION_TIMEOUT`), and longer for a large
+  message; the result has `sent: true`, and `sent_copy` says that the copy may be missing. The tools' descriptions now say that a
+  call without an answer may have sent the email. In 2.3.0 too.
+- **`send_email` no longer sends an email without a sender.** With a login that isn't an address and no `EMAIL_FROM`, it sent
+  the email without a From and said `sent: true`; the reader saw no sender, and no refusal could come back. It is now
+  refused, as `send_draft` always did. `create_draft` and `update_draft` say `no_from` when the draft has no sender. In 2.3.0 too.
+- **`update_draft` no longer makes a sent draft look unsent.** For a draft that was sent, or may have been, and is still in
+  Drafts, a call that changes nothing is refused: it made a new draft that `send_draft` sent again. With a change, the
+  result says so (`sent_before`). A draft that is being sent can't be changed meanwhile. In 2.3.0 too.
+- **`update_draft` says when it changes the sender.** A draft saved by a mail program from another of your addresses gets
+  `EMAIL_FROM`, as before, and the result now has `from_changed`. In 2.3.0 too.
+- **`send_draft` leaves out a mail program's own notes in the draft.** Thunderbird and Outlook write headers into a draft for
+  themselves, such as `Fcc`, `X-Identity-Key` and `X-Unsent`, and one can name your account at your mail server. They no
+  longer go out, nor into the copy in Sent. In 2.3.0 too.
+- **`send_email` and `send_draft` say "unknown whether it was sent" when the sending server's answers are out of step.** A
+  server that answered one command twice made an email that had arrived look refused. In 2.3.0 too.
+- **The line above a quote ("… wrote:") stays one short line,** whatever the sender wrote as a name. In 2.3.0 too.
+- **An error that ends the server is printed without passwords, and is in the log** (`fatal_error`). Node printed it by itself,
+  with whatever the mail server had answered. No such error with a password in it is known. A client that closes only the
+  server's output now ends it quietly, as one that closes its input does. In 2.3.0 too.
+- **A folder that doesn't exist, and a mail server that refuses to save an email, are named in the error.** It was only
+  `Command failed`. In 2.3.0 too. See [Troubleshooting](docs/guide/troubleshooting.md#a-folder-cant-be-opened).
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too;
@@ -170,7 +217,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   the same moment, the later one could write over the earlier one, and the next check then passed over mail or listed it
   again. A mark now takes a lock in the folder (`state.lock`), waiting for it at most 5 seconds, and fails, saying
   nothing was marked, when it can't have it. On Windows a mark also waits while another program has `state.json` open,
-  where it used to fail at once. Every process must be this version, and network drives aren't covered. See [New mail
+  where it used to fail at once. Two servers that give different mailboxes the same account name, as servers with one
+  account each do (`default`), no longer replace each other's marks, which made the next check a first one and passed over
+  new mail. An account that you move to another mail server starts anew, as before. The file's format is unchanged. Every process must be this version, and network drives aren't covered. See [New mail
   since the last check](docs/reference/configuration.md#new-mail-since-the-last-check). In 2.3.0 too.
 - **`get_email` and `get_draft` show every recipient when a message repeats its To, Cc or Bcc header.** Such a field was
   left out of the result, so a sender could hide recipients from the reader by writing the header twice. The addresses
@@ -204,6 +253,10 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Security
 
+- **The documents say that with `npx` the project folder decides too which program is started as the server,** and what to look
+  for before you trust a folder. They recommend an installed copy, started by its full path, for jobs that nobody watches.
+  The Claude Code plugin makes npm look in the plugin's own folder instead. See [A project folder can replace the
+  server](docs/guide/security.md#a-project-folder-can-replace-the-server).
 - **An email with HTML built for it could make the server stop answering, or end it,** when the email was read, quoted in a
   reply or forwarded. Fixed in 2.3.1 as well: everyone who uses 2.3.0 or earlier should update, because anyone who can send
   you an email could do this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped` in `get_email`,

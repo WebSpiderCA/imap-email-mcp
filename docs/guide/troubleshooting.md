@@ -35,6 +35,7 @@ Set each one named. Every account needs `IMAP_HOST`, `IMAP_USER`, and `IMAP_PASS
 
 ```text
 <setting> must be a positive whole number (got "<value>")
+<setting> must be at most <n> (got "<value>")
 <setting> must be true or false (got "<value>")
 <setting> must be true, or exactly false (lower case, no spaces) (got "<value>")
 <setting> must be true, yes, on or 1, or false, no, off or 0 (got "<value>")
@@ -44,7 +45,7 @@ SMTP_SAVE_SENT must be auto, true or false (got "<value>")
 IMAP_LOG_LEVEL must be error, warn, info or debug (got "<value>")
 ```
 
-Correct the value, or remove the setting to get its default. A number is written in digits only: `993`, not `1e3` or `0x3e1`. The largest one is 9007199254740991, where the message names no other limit.
+Correct the value, or remove the setting to get its default. A number is written in digits only: `993`, not `1e3` or `0x3e1`. The largest port is 65535, the largest timeout 2147483647, and the largest of the others 9007199254740991, where the message names no other limit.
 
 ### `IGNORE_SENDERS` has a bad entry
 
@@ -164,6 +165,14 @@ SMTP_HOST "<host>" is not IMAP_HOST, so the IMAP password is not sent to it: set
 
 With `ALLOW_SEND=true`, an SMTP server under another name needs its own password setting. If it is the same password, set `SMTP_PASSWORD_CREDENTIAL` to the same name as `IMAP_PASSWORD_CREDENTIAL`.
 
+### There is no address to send from
+
+```text
+EMAIL_FROM must hold an address while ALLOW_SEND is on, such as Your Name <you@example.com> …
+```
+
+Your login isn't an address, or `EMAIL_FROM` is only a name. Set `EMAIL_FROM` to your name and address.
+
 ### The stored password can't be read
 
 ```text
@@ -238,7 +247,7 @@ SIGNATURE_FILE "<path>" has another hard link, and an attachment folder holds to
 SIGNATURE_FILE "<path>" has another hard link, and an attachment folder can't be searched for it (<code>): use a copy
 ```
 
-Correct the file or the path. The file is read again for every message, so a tool can give the same errors later, without the path:
+Correct the file or the path, on Windows with its drive, such as `C:/mail/signature.txt`. The file is read again for every message, so a tool can give the same errors later, without the path:
 
 ```text
 SIGNATURE_FILE does not exist. Nothing was saved or sent; fix the file and try again.
@@ -268,11 +277,12 @@ Make the folder yourself: the server makes only `outbox/` and `received/` in it.
 ```text
 IMAP_STATE_DIR must be an absolute path
 IMAP_STATE_DIR exists and is not a directory
+IMAP_STATE_DIR is in the received/ or outbox/ of ATTACHMENT_DIR, where a saved attachment could take the place of the marks: choose another folder
 IMAP_STATE_DIR can't be checked (<code>)
 IMAP_STATE_DIR: a folder above it can't be checked (<code>)
 ```
 
-Correct the path. The folder doesn't have to exist yet. If the path goes through a link, the link's target must exist.
+Correct the path, on Windows with its drive, such as `C:/mail/state`. The folder doesn't have to exist yet. If the path goes through a link, the link's target must exist.
 
 ```text
 IMAP_STATE_DIR is writable by group or others; only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)
@@ -415,6 +425,14 @@ Attachments are not set up for account "<account>" (it has no ATTACHMENT_DIR); a
 
 Each account has its own settings. Turn it on for this account too, if you want it there.
 
+### A folder can't be opened
+
+```text
+Could not open the folder "<folder>": the mail server refused. Check its name (list_folders has them all)
+```
+
+Usually there is no folder of that name. Ask for the list of folders, and use a path as it stands there. A name in the list with `selectable: false` only holds other folders.
+
 ### Drafts, Sent or Trash isn't found
 
 ```text
@@ -530,6 +548,8 @@ Draft UID <n> was sent earlier by this server and the SMTP connection failed aft
 
 The connection broke after the mail server got the message and before it answered. Look in Sent, or ask a recipient, before you send it again. If it didn't go out, send the draft from your mail client: `send_draft` refuses it until the server restarts.
 
+**When your client says that the call timed out,** it is unknown too: the client gave up before the server answered. Look in Sent first.
+
 Any other error from the mail server for sending means that nothing was sent.
 
 ### The message was sent, but something after it failed
@@ -542,7 +562,7 @@ the copy was not saved to "<folder>": the IMAP connection is not logged in
 **Don't send it again.** The result says `sent: true`. What failed is in one of its other fields:
 
 - `draft`: the draft is still in Drafts. Delete it in your mail client.
-- `sent_copy`: there is no copy in Sent.
+- `sent_copy`: there is no copy in Sent. When it says that the copy `may or may not be in Sent`, look there.
 - `answered`: the message you replied to isn't marked as answered.
 - `disconnect`: only closing the connection failed. There is nothing to do.
 
@@ -550,9 +570,24 @@ the copy was not saved to "<folder>": the IMAP connection is not logged in
 Draft UID <n> was already sent by this server at <time> (the same message, by its UID or byte for byte); it is not sent again. The copy left in Drafts can be deleted.
 Draft UID <n> is flagged \Deleted (already sent, or deleted); not sending it
 Draft UID <n> is already being sent by another send_draft call; not sending it again
+Draft UID <n> is already being sent by another send_draft call; not changing it
+Draft UID <n> is being replaced by another update_draft call; nothing was sent or changed. That call's result has the new UID
+Draft UID <n> was already sent by this server at <time>. No change was given, so it was not saved again as a draft that could be sent
+Draft UID <n> may have gone out already: when this server sent it, the connection failed before the answer. No change was given, …
+Draft UID <n> is flagged \Deleted: it was sent, replaced or deleted already. No change was given, …
 ```
 
-The server refuses to send the same draft twice. It forgets what it sent when it restarts, so delete the draft.
+The server refuses to send the same draft twice. It forgets what it sent when it restarts, so delete the draft. A draft that you change can be sent as a new email: `sent_before` in the result of `update_draft` says that the old version was sent, or may have been.
+
+### The draft, or the copy in Sent, isn't saved
+
+```text
+Server refused to save the draft in "<folder>"
+Server refused to save the new draft in "<folder>"; the old draft is unchanged
+the mail server refused to save the copy in "<folder>"
+```
+
+They end in `the mailbox is full` when the mail server says so, or in `it is larger than the server takes`: then leave out an attachment, or send a link to it. Otherwise look whether the folder is there, and whether the mailbox has room. The third stands in `sent_copy`: that email was sent.
 
 ### It isn't a draft
 
@@ -569,6 +604,20 @@ UID <n> in "<folder>" is not the latest message in its conversation: a newer one
 ```
 
 Someone else wrote after the message you are replying to. Decide which one to answer. To answer the older one, ask for `reply_to_latest: false`. See [Unanswered mail and safe replies](../reference/configuration.md#a-reply-to-an-email-that-isnt-the-newest).
+
+### A recipient can't be read
+
+```text
+<to, cc or bcc>: "<entry>" can't be read as a recipient, so nothing was saved or sent. …
+```
+
+The entry is a name without an address, or has two addresses without a comma between them. Separate addresses with commas, or give each its own line. A double quote (`"`) that isn't closed, or stands in the middle of a name, can be the reason too.
+
+```text
+Draft UID <n> has "<entry>" in <to, cc or bcc>, which can't be read as a recipient; …
+```
+
+The draft was saved like that, often because you were still typing a name in your mail program. Correct it there, or have the assistant give the draft all addresses of that field again.
 
 ### There is no one to send it to
 
@@ -605,7 +654,13 @@ body takes over 5 seconds to read as Markdown: shorten it, or send it as "text".
 body's links have over 10000000 characters of addresses and titles in all: one long reference is used too often. Nothing was saved or sent.
 ```
 
-Shorten or simplify the body, or send it as plain text. An ordinary mail doesn't come near these limits.
+```text
+body has a table row with more cells than the table's header, so "<text>" would be left out of the HTML. …
+```
+
+Give the table's header as many cells as its longest row. A `|` that belongs to the text is written `\|`.
+
+For the others, shorten or simplify the body, or send it as plain text. An ordinary mail doesn't come near these limits.
 
 ### The message is too large
 
@@ -673,12 +728,12 @@ After the first two, try again: another copy of the server was using the folder.
 
 ```text
 IMAP_STATE_DIR can't store this folder's name (at most 1000 characters, no line break or NUL), so nothing was marked checked
-IMAP_STATE_DIR holds 20 accounts, the most, so account "<account>" was not marked checked
+IMAP_STATE_DIR holds the marks of 20 mailboxes, the most, so account "<account>" was not marked checked
 IMAP_STATE_DIR holds 500 folders for account "<account>", the most, so this folder was not marked checked
 mark_checked can't be used with <filters>: the mark moves to the highest UID listed, …
 ```
 
-The first three are limits of the state file. For the last, mark with `new_only` alone: a filter would leave out new mail that you would then never see.
+The first three are limits of the state file. Give the server another `IMAP_STATE_DIR` when it is full of mailboxes that other servers use. For the last, mark with `new_only` alone: a filter would leave out new mail that you would then never see.
 
 ### The state file is damaged
 

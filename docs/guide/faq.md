@@ -65,7 +65,7 @@ Yes, up to 20 in one server, each with its own password and its own settings for
 
 ### Can two MCP clients use it at once?
 
-Yes. Each client starts its own copy of the server. The copies can share `IMAP_STATE_DIR`, on one computer, and `IMAP_LOG_FILE`.
+Yes. Each client starts its own copy of the server. The copies can share `IMAP_STATE_DIR`, on one computer, also when each has another mailbox. They can share `IMAP_LOG_FILE` too, but its lines don't say which copy they are from.
 
 ### Why is every sent message in Sent twice?
 

@@ -11,6 +11,7 @@ import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from
 import { accountName } from "../config.ts";
 import { MAX_UID } from "../constants.ts";
 import { ImapError, InputError } from "../errors.ts";
+import { openFolder } from "../folderCommands.ts";
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
 import type { LogFields } from "../logger.ts";
 import { loggerOf } from "../logger.ts";
@@ -294,7 +295,7 @@ export const organiseHandlers = {
 				);
 			}
 			if (uids) return moveMany(client, uids, source, target);
-			await client.mailboxOpen(source);
+			await openFolder(client, source);
 			await assertExists(client, uid, source);
 			const moved = await moveOne(client, uid, target);
 			const partial = moved.original === "not-flagged";
@@ -340,7 +341,7 @@ export const organiseHandlers = {
 		if (flagged === true) add.push("\\Flagged");
 		if (flagged === false) remove.push("\\Flagged");
 		return withImap(config, async (client: ImapFlow): Promise<MarkResult> => {
-			await client.mailboxOpen(folder);
+			await openFolder(client, folder);
 			if (uids) {
 				const { present, notFound } = await partitionExisting(client, uids, folder);
 				const updated: number[] = [];
@@ -446,7 +447,7 @@ export const organiseHandlers = {
 			throw new InputError("Permanent deletion is disabled (set ALLOW_PERMANENT_DELETE=true to enable it)");
 		}
 		const work = withImap(config, async (client: ImapFlow): Promise<DeleteResult> => {
-			await client.mailboxOpen(folder);
+			await openFolder(client, folder);
 			await assertExists(client, uid, folder);
 			if (permanent) {
 				if (!hasCap(client, "UIDPLUS")) {

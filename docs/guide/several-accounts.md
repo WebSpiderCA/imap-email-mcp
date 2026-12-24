@@ -218,6 +218,8 @@ You could also add this server to your client several times, each with one accou
 - **your client should ask for one account and not for another.** A client's "always allow" is usually for a tool of a server, whichever account the assistant names.
 - **a mistake in one must not stop the others.** One wrong setting, or one password that isn't in the store, stops the whole server.
 
+Such servers can share one `IMAP_STATE_DIR`: each mailbox keeps its own marks there.
+
 ### Memory
 
 Measured with ten accounts, as the memory that the programs use for themselves:

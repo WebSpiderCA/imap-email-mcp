@@ -9,6 +9,7 @@
 import type { FetchMessageObject, FetchQueryObject, ImapFlow, SearchObject } from "imapflow";
 
 import { getErrorMessage } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
 import { searchUids } from "./imapClient.ts";
 import { SCAN_BATCH } from "./matchScan.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
@@ -333,7 +334,7 @@ export class HeaderThread {
 		if (!subject) return;
 		for (const folder of this.folders) {
 			try {
-				await this.client.mailboxOpen(folder, { readOnly: true });
+				await openFolder(this.client, folder, { readOnly: true });
 			} catch (err) {
 				this.fail(folder, err);
 				continue;
@@ -384,7 +385,7 @@ export class HeaderThread {
 			for (const folder of this.folders) {
 				if (this.failed.some((f) => f.folder === folder)) continue;
 				try {
-					await this.client.mailboxOpen(folder, { readOnly: true });
+					await openFolder(this.client, folder, { readOnly: true });
 					await this.keepLinked(folder, await this.searchIds(folder, pending));
 				} catch (err) {
 					this.fail(folder, err);

@@ -10,7 +10,7 @@ import { connect, localConfig } from "./integration/servers.ts";
 
 const LOCAL = {
 	IMAP_HOST: "localhost",
-	IMAP_USER: "u",
+	IMAP_USER: "u@localhost",
 	IMAP_PASSWORD: "p",
 	SMTP_HOST: "localhost",
 	SMTP_PASSWORD: "p",

@@ -23,8 +23,9 @@ import {
 } from "../compose.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
 import { getErrorField, InputError, SendOutcomeUnknownError } from "../errors.ts";
+import { openFolder } from "../folderCommands.ts";
 import { hasFlag } from "../format.ts";
-import { requireSpecialFolder, withImap } from "../imapClient.ts";
+import { requireSpecialFolder, withImap, withShortTimeout } from "../imapClient.ts";
 import { assertExists, removeOne } from "../move.ts";
 import {
 	appendSent,
@@ -32,6 +33,7 @@ import {
 	envelopeSender,
 	markAnswered,
 	markAnsweredById,
+	refuseNameless,
 	restamp,
 	sentCopySkipped,
 	splitHeaders,
@@ -152,12 +154,26 @@ const SENT_DRAFT_MESSAGES: Record<OriginalState, string> = {
 	"not-flagged": draftNotRemoved("the server refused to flag it as deleted"),
 };
 
+/**
+ * A result's sent_copy when saving it failed.
+ *
+ * @param client The connection it was being saved on.
+ * @param err The caught value.
+ * @return The failure; on a connection that is gone by then, that the copy may have been saved all the same: the server
+ *   may have had the message, whole, and only not have answered.
+ */
+const sentCopyFailed = (client: Pick<ImapFlow, "usable">, err: unknown): StepFailed =>
+	client.usable
+		? `failed: ${failureText(err)}`
+		: `failed: the connection was lost, or the IMAP server did not answer in time (${failureText(err)}), so the copy may or may not be in Sent`;
+
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =
 	" The result's accepted and rejected list the recipient addresses the SMTP server took and refused; disconnect, if " +
 	"there, says only that closing the IMAP connection failed: the message was sent." +
 	' An error saying it is "unknown whether it was sent" means the connection failed after the server had the message: ' +
-	"do not retry until the user has checked Sent (or with a recipient), or it may be sent twice.";
+	"do not retry until the user has checked Sent (or with a recipient), or it may be sent twice. The same holds for a call " +
+	"that got no answer in time (a timeout in the client): the message may have been sent.";
 
 /** The error for a sending tool while ALLOW_SEND is off. */
 export const SEND_DISABLED = {
@@ -207,7 +223,7 @@ export function sendTools(config: SendToolsConfig): ToolSpec[] {
 			description:
 				"Send a saved draft immediately over SMTP, exactly as saved, then remove it from Drafts. This cannot be " +
 				"undone: send only a draft the user has reviewed and asked to send. The recipients are the draft's To, Cc " +
-				"and Bcc (Bcc is left out of the headers sent); only the Date changes, to the send time. Only a message flagged " +
+				"and Bcc (Bcc is left out of the headers sent, and so are a mail program's own notes, such as Fcc and X-Mozilla-*); only the Date changes, to the send time. Only a message flagged " +
 				'\\Draft is sent: anything else in the Drafts folder is refused. A draft whose earlier send_draft ended "unknown ' +
 				'whether it was sent", or that was sent but is still in Drafts, is refused from then on (until the server ' +
 				"restarts). A draft flagged " +
@@ -250,8 +266,8 @@ export const sendHandlers = {
 	 * @param given The call's arguments (untrusted). A Markdown body (bodyArgs), a forward's (forwardOptions, which also
 	 *   needs a `to`) and attachments (outboxAttachments) are checked first, before any connection; so are the others of a
 	 *   new message (replyOptions, mailFromArgs). For a reply or a forward the others are checked after connecting (draftFromArgs).
-	 * @return A promise of SendEmailResult. Rejects, nothing sent, in this order: with InputError when sending is off or
-	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST); as bodyArgs, forwardOptions and outboxAttachments throw; for a
+	 * @return A promise of SendEmailResult. Rejects, nothing sent, in this order: with InputError when sending is off,
+	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST) or EMAIL_FROM has no address; as bodyArgs, forwardOptions and outboxAttachments throw; for a
 	 *   reply or a forward, as withImap and draftFromArgs reject; for a new message, as replyOptions and mailFromArgs throw; as
 	 *   buildRaw rejects and checkMessageSize throws. Then rejects as sendMessage does when the send fails: with "unknown
 	 *   whether it was sent" (D13) when the connection failed after the server had the message.
@@ -259,6 +275,8 @@ export const sendHandlers = {
 	async send_email(config: AccountConfig, given: ArgsOf<typeof SEND_EMAIL_INPUT>): Promise<SendEmailResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_email);
 		if (!config.smtp.host) throw new InputError("SMTP_HOST is not configured");
+		// As send_draft: without an address the email would go out without a From, and no refusal could come back.
+		envelopeSender(config);
 		const args = bodyArgs(given);
 		const forward = forwardOptions(args);
 		// Read once, only now that sending is allowed: the message sent and its Sent copy are built from these bytes.
@@ -278,7 +296,8 @@ export const sendHandlers = {
 
 		// Sent. Nothing below throws: the Sent copy and a reply's \Answered (B25) are reported next to sent: true. No IMAP
 		// connection yet: the copy is decided on the settings alone, then again on the connection that would write it; the
-		// flag goes on the original over the same connection.
+		// flag goes on the original over the same connection. Its server gets less time than usual to answer: a client that
+		// waits 60 seconds, as many do, would otherwise give up on an email that is sent, and a second call sends it again.
 		let sentCopy: SentCopyResult | null = sentCopySkipped(config);
 		let answered: EmailAnswered | undefined;
 		let disconnect: StepFailed | undefined;
@@ -286,7 +305,7 @@ export const sendHandlers = {
 		const target = mail.replyTarget;
 		if (!sentCopy || target) {
 			try {
-				await withImap(config, async (client: ImapFlow): Promise<void> => {
+				await withImap(withShortTimeout(config, info.messageSize), async (client: ImapFlow): Promise<void> => {
 					if (!sentCopy) {
 						try {
 							sentCopy =
@@ -298,7 +317,7 @@ export const sendHandlers = {
 									mail.date,
 								));
 						} catch (err) {
-							sentCopy = `failed: ${failureText(err)}`;
+							sentCopy = sentCopyFailed(client, err);
 						}
 					}
 					if (target) answered = await markAnswered(client, target);
@@ -332,7 +351,7 @@ export const sendHandlers = {
 	/**
 	 * send_draft: send a saved draft over SMTP as it is saved, then save a copy in Sent, remove the draft from Drafts and,
 	 * when it is a reply, flag its original \Answered. Only its Date changes, to the send time; its Bcc is left out of what
-	 * is sent and kept in the Sent copy (restamp).
+	 * is sent and kept in the Sent copy, and a mail program's own notes are in neither (restamp).
 	 *
 	 * Against a second send (sentDrafts): the draft is claimed by its UID before the first await, so a call made meanwhile
 	 * is refused before it reads anything, and by its content right before the send, so it is refused under another UID too
@@ -377,7 +396,7 @@ export const sendHandlers = {
 			return await withImap(config, async (client: ImapFlow): Promise<SendDraftResult> => {
 				const folder = await requireSpecialFolder(client, config, "drafts");
 				// Read-only for the fetch: nothing about the draft changes unless the send succeeds.
-				const box = await client.mailboxOpen(folder, { readOnly: true });
+				const box = await openFolder(client, folder, { readOnly: true });
 				await assertExists(client, uid, folder);
 				const meta = await client.fetchOne(String(uid), { uid: true, size: true, flags: true }, { uid: true });
 				if (!meta) throw new InputError(`No draft with UID ${uid} in "${folder}"`);
@@ -403,6 +422,7 @@ export const sendHandlers = {
 
 				// Recipients from the parsed headers (address objects, never display text); the body isn't needed.
 				const parsed = await simpleParser(Buffer.from(`${splitHeaders(msg.source).header}\r\n\r\n`, "latin1"));
+				refuseNameless(parsed, uid, ["to", "cc", "bcc"], "nothing was sent");
 				const to = envelopeRecipients(parsed);
 				if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
 
@@ -436,12 +456,12 @@ export const sendHandlers = {
 						(await appendSent(client, config, restamp(msg.source, date, { keepBcc: true }), date));
 				} catch (err) {
 					copyFailed = true;
-					sentCopy = `failed: ${failureText(err)}`;
+					sentCopy = sentCopyFailed(client, err);
 				}
 				let draft: string;
 				let draftLeft = true; // still in Drafts, unflagged, unless removeOne says otherwise
 				try {
-					const reopened = await client.mailboxOpen(folder);
+					const reopened = await openFolder(client, folder);
 					// UIDs are only unique within one UIDVALIDITY: after a change, this UID may name another message.
 					if (String(reopened.uidValidity) === String(box.uidValidity)) {
 						const state = await removeOne(client, uid);

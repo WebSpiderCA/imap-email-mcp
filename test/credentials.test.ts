@@ -604,7 +604,7 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 
 	it("the IMAP password never goes to another SMTP host: with sending on, that is a startup problem (CR10)", async () => {
 		const read = async (name: string): Promise<string> => `pw-of-${name}`;
-		const other = { IMAP_HOST: "imap.example.com", IMAP_USER: "u", SMTP_HOST: "smtp.attacker.example" };
+		const other = { IMAP_HOST: "imap.example.com", IMAP_USER: "u@example.com", SMTP_HOST: "smtp.attacker.example" };
 		const problem =
 			'SMTP_HOST "smtp.attacker.example" is not IMAP_HOST, so the IMAP password is not sent to it: set SMTP_PASSWORD or SMTP_PASSWORD_CREDENTIAL (it may name the same credential as IMAP_PASSWORD_CREDENTIAL), or leave SMTP_HOST unset to send through IMAP_HOST';
 		for (const pw of [{ IMAP_PASSWORD: "imap-secret" }, { IMAP_PASSWORD_CREDENTIAL: "mail" }]) {
@@ -632,7 +632,7 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 		for (const host of [undefined, "IMAP.Example.com", " imap.example.com "]) {
 			const env = {
 				IMAP_HOST: "imap.example.com",
-				IMAP_USER: "u",
+				IMAP_USER: "u@example.com",
 				IMAP_PASSWORD_CREDENTIAL: "mail",
 				ALLOW_SEND: "true",
 				...(host ? { SMTP_HOST: host } : {}),
@@ -644,7 +644,7 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 	});
 
 	it("a blank SMTP_HOST, SMTP_PASSWORD or IMAP_PASSWORD is unset; a password is otherwise used as written", () => {
-		const env = { IMAP_HOST: "imap.example.com", IMAP_USER: "u", IMAP_PASSWORD: "lit", ALLOW_SEND: "true" };
+		const env = { IMAP_HOST: "imap.example.com", IMAP_USER: "u@example.com", IMAP_PASSWORD: "lit", ALLOW_SEND: "true" };
 		// A blank SMTP_HOST is IMAP_HOST: no problem, and SMTP uses the IMAP password.
 		const blankHost = loadAccount({ ...env, SMTP_HOST: "  " });
 		assert.deepEqual(validateConfig(blankHost), []);

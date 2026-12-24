@@ -121,7 +121,7 @@ With `forward_uid`, and `forward_folder` when it isn't in `INBOX`, `create_draft
 
 **The conversation.** A forward starts a new one. The original's Message-ID is kept in the header X-Forwarded-Message-Id, so that `get_thread` can link the two. The people who get the forward see that header, and an ID can name the sender's mail server. Don't forward an email if that must stay private.
 
-`update_draft` on a forward keeps its attachments and that header. A new `body` replaces the whole text, the forwarded part too. Reading the original doesn't mark it as read.
+`update_draft` on a forward keeps its attachments and that header. A new `body` replaces the whole text, the forwarded part too, in the plain text and in the HTML (see [Changing a draft's text](#changing-a-drafts-text)). Reading the original doesn't mark it as read.
 
 ## Markdown
 
@@ -131,12 +131,27 @@ With `body_format: "markdown"`, `create_draft`, `update_draft` and `send_email` 
 - **A link** goes only to an `http:`, `https:` or `mailto:` address. Another one is left as text, and so is an address that stands alone without `<` and `>`.
 - **An image** becomes a link with its description, so opening the email loads nothing. One whose description has a link in it stays as typed.
 - **Your signature, a quote and a forwarded text are never read as Markdown.** So the body stays as typed from the first line that is `-- ` or `---------- Forwarded message ----------` on, and in a quote at its very end (`… wrote:`, then lines with `>`). That is so wherever such a line comes from: a lone `-- ` in a code block too.
+- **What only the plain text has:** a line that defines a link's address, `[1]: https://example.com "Title"`, when no link uses it. Nothing else is left out: a table row with text in more cells than the header is refused.
 - **It has limits:** 1,000,000 characters (what stays as typed isn't counted), lists and quotes nested 99 levels deep (a list counts as two), and 5 seconds to read, which only a text built to be slow needs. Over one, nothing is saved or sent.
 
-**Changing a draft made with Markdown.** Give `body_format: "markdown"` again with each new `body`. Without it, only the plain text changes, and most mail programs show the HTML, which is still the old one.
+**Changing a draft made with Markdown.** Give `body_format: "markdown"` again with each new `body`. Without it, the draft becomes plain text.
 
 - With it, both parts are replaced. An image in the old HTML is then no longer shown, but stays attached unless you give `attachments`.
 - `get_draft` gives the plain text, in which the links are no longer Markdown. Write them again to keep them as links.
+
+## Changing a draft's text
+
+An email can hold its text twice, as plain text and as HTML, and most mail programs show the HTML. So `update_draft` never leaves the old text in one part beside the new text in the other:
+
+| You give                              | The draft then has                                                            | The result says                                 |
+| ------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------- |
+| `body` alone                          | Only the new plain text. The HTML is removed, whichever program made it       | `html: "removed: …"`, when there was HTML       |
+| `body` with `body_format: "markdown"` | The new text and the HTML made from it                                        |                                                 |
+| `html` alone                          | The new HTML, and plain text made from it. The result says when there is none | `text: "replaced: …"`, or `text: "left out: …"` |
+| `body` and `html`                     | Both, as you gave them                                                        |                                                 |
+| Neither                               | Both, as they were                                                            |                                                 |
+
+**The images embedded in the old HTML go with it** when it is removed, since they were part of the text that you replaced, and `removed_images` lists them. A file that was attached stays, also when the HTML showed it.
 
 ## Many emails at once
 
@@ -162,8 +177,10 @@ Each email is changed on its own, so the result has the outcome of each UID:
 
 **Removing one email** never removes another. When the mail server can't remove a single email (it lacks UIDPLUS), the server only marks the old one as deleted, and a permanent delete is refused. [Troubleshooting](../guide/troubleshooting.md) explains the messages.
 
-**`update_draft`** changes only an email that is marked as a draft. What you leave out stays: recipients, Reply-To and attachments too. The new version is saved before the old one is removed.
+**Recipients are read whole, or refused.** In `to`, `cc` and `bcc`, separate addresses with commas or give each its own line. When one can't be read, nothing is saved or sent, and the error names it: a name without an address (`Bob`), or two addresses with only a space between them. Put a name that holds an address in double quotes: `"ann@example.com" <ann@example.org>`. `create_draft` and `update_draft` answer with the draft's `to`, `cc` and `bcc` as they were saved, which is who `send_draft` sends it to. A draft from your mail program can hold a recipient that can't be read too, such as a name that you were still typing: `send_draft` refuses it, and `update_draft` too until that field is given again.
 
-**`send_draft`** sends only an email that is marked as a draft, exactly as it was saved, and then removes it from Drafts. Only the date changes, and Bcc isn't shown to the others.
+**`update_draft`** changes only an email that is marked as a draft. What you leave out stays: recipients, Reply-To and attachments too. Not so the sender: a draft that you began in your mail program from another address gets `EMAIL_FROM`, and `from_changed` says so. Its importance and a request for a read receipt go too. The new version is saved before the old one is removed.
+
+**`send_draft`** sends only an email that is marked as a draft, exactly as it was saved, and then removes it from Drafts. Only the date changes, and Bcc isn't shown to the others. The notes that a mail program writes into a draft for itself are left out: `Fcc`, `X-Mozilla-…`, `X-Identity-Key`, `X-Account-Key` and `X-Unsent`.
 
 **After a send,** `accepted` and `rejected` list the addresses that the sending server took and refused.

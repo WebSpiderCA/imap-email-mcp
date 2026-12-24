@@ -10,6 +10,7 @@ import { simpleParser } from "mailparser";
 import type { AddressObject, ParsedMail } from "mailparser";
 
 import { InputError } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from "./format.ts";
 import type { HtmlSkipReason } from "./mailText.ts";
 import { readMail } from "./mailText.ts";
@@ -91,8 +92,9 @@ type MessageHead = {
 
 /**
  * What readMessage gives after the headers, in this order: the text's window, the trimmed text's fields, why the HTML
- * isn't in the text when it should be (`html_skipped`), the HTML's window (or `has_html` when it isn't asked for), the attachment list (with `structure`) and `_raw`, mailparser's whole
- * result, for update_draft's own use (publicMessage strips it before a result is returned).
+ * isn't in the text when it should be (`html_skipped`), the HTML's window (or `has_html` when it isn't asked for), the attachment list (with `structure`), and `_raw`, mailparser's whole
+ * result, and `_source`, the message's bytes, for update_draft's own use (publicMessage strips both before a result is
+ * returned).
  */
 type MessageBody = { text: string } & WindowFields<"text"> &
 	Partial<TrimFields> & { html?: string } & WindowFields<"html"> & {
@@ -101,13 +103,14 @@ type MessageBody = { text: string } & WindowFields<"text"> &
 		attachments?: ReturnType<typeof attachmentList>;
 		attachments_not_listed?: number;
 		_raw: ParsedMail;
+		_source: Buffer;
 	};
 
 /** A message read whole (readMessage's result). */
 type ReadMessage = MessageHead & MessageBody;
 
-/** A message read whole as a tool returns it: without `_raw` (publicMessage's result). */
-type PublicMessage = Omit<ReadMessage, "_raw">;
+/** A message read whole as a tool returns it: without `_raw` and `_source` (publicMessage's result). */
+type PublicMessage = Omit<ReadMessage, "_raw" | "_source">;
 
 /**
  * Give a window of `text` from `offset`, at most `max` characters.
@@ -267,7 +270,7 @@ export const htmlSkippedHint = (reason: HtmlSkipReason): string =>
  * @param uid The message's UID: one UID, as parseUid validated it.
  * @param options The windows' size and offsets, and what is read (ReadOptions).
  * @return A promise that resolves to the message (its headers, the text's window, the HTML's or `has_html`, the
- *   attachments with `structure`, and `_raw`, for publicMessage to strip), or to null when the server gives no such
+ *   attachments with `structure`, and `_raw` and `_source`, for publicMessage to strip), or to null when the server gives no such
  *   message or no source for it. It rejects with InputError when the message is over MAX_READ_BYTES (by the server's
  *   size or by the bytes fetched); with imapflow's error when the folder can't be opened (it doesn't exist, the
  *   connection is lost) or the FETCH fails; as readMail rejects for a source it can't parse; and with TypeError when
@@ -287,7 +290,7 @@ export async function readMessage(
 		trim = false,
 	}: ReadOptions,
 ): Promise<ReadMessage | null> {
-	await client.mailboxOpen(folder, { readOnly: true });
+	await openFolder(client, folder, { readOnly: true });
 	// The body structure is for the attachment list; a caller that doesn't show it (update_draft) passes structure: false.
 	// At most MAX_READ_BYTES + 1 bytes of the source are fetched, in the same FETCH as its size, so a huge message is
 	// refused without being held whole.
@@ -343,17 +346,19 @@ export async function readMessage(
 		out.attachments = all.slice(0, MAX_LISTED_ATTACHMENTS) as typeof all;
 		if (all.length > MAX_LISTED_ATTACHMENTS) out.attachments_not_listed = all.length - MAX_LISTED_ATTACHMENTS;
 	}
-	out._raw = parsed; // internal use only; stripped before returning to the client
-	// addWindow set `text`, and `_raw` is set just above; tsc doesn't follow either through the mutations.
+	// Internal use only; stripped before returning to the client.
+	out._raw = parsed;
+	out._source = msg.source;
+	// addWindow set `text`, and the other two are set just above; tsc doesn't follow either through the mutations.
 	return out as ReadMessage;
 }
 
 /**
- * Give a message read whole as a tool returns it: without `_raw`, mailparser's result, which is for internal use only.
+ * Give a message read whole as a tool returns it: without `_raw` and `_source`, which are for internal use only.
  * @param m The message, as readMessage gave it.
- * @return Every field but `_raw`, in the same order. Throws TypeError when `m` is null or undefined.
+ * @return Every other field, in the same order. Throws TypeError when `m` is null or undefined.
  */
 export function publicMessage(m: ReadMessage): PublicMessage {
-	const { _raw, ...rest } = m;
+	const { _raw, _source, ...rest } = m;
 	return rest;
 }

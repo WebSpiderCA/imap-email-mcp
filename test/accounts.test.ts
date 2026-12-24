@@ -94,7 +94,7 @@ describe("several accounts: the settings (B21)", () => {
 	});
 
 	it("the single-account variables make the config they always did, with no accounts list", () => {
-		const config = loadConfig({ IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p", ALLOW_SEND: "true" });
+		const config = loadConfig({ IMAP_HOST: "h", IMAP_USER: "u@x.example", IMAP_PASSWORD: "p", ALLOW_SEND: "true" });
 		assert.equal(config.accounts, undefined);
 		assert.equal(config.imap.host, "h");
 		assert.equal(config.allowSend, true);
@@ -105,6 +105,7 @@ describe("several accounts: the settings (B21)", () => {
 		const config = loadConfig({
 			...numbered,
 			IMAP_1_ALLOW_SEND: "true",
+			IMAP_1_EMAIL_FROM: "w@work.example",
 			IMAP_1_PORT: "1993",
 			IMAP_2_ATTACHMENT_DIR: "",
 			MAX_BODY_CHARS: "500",
@@ -231,6 +232,7 @@ describe("several accounts: the settings (B21)", () => {
 				IMAP_2_PORT: "x",
 				IMAP_2_SMTP_HOST: "smtp.other",
 				IMAP_2_ALLOW_SEND: "true",
+				IMAP_2_EMAIL_FROM: "h@home.example",
 			}),
 		);
 		assert.deepEqual(problems, [
@@ -324,7 +326,14 @@ describe("several accounts: the accounts file (B21)", () => {
 		withFile(
 			{
 				accounts: {
-					work: { ...fileAccount, IMAP_PORT: 1993, IMAP_TLS: false, ALLOW_SEND: true, SMTP_SAVE_SENT: "false" },
+					work: {
+						...fileAccount,
+						IMAP_PORT: 1993,
+						IMAP_TLS: false,
+						ALLOW_SEND: true,
+						SMTP_SAVE_SENT: "false",
+						EMAIL_FROM: "u@x.example",
+					},
 					home: { ...fileAccount, IMAP_USER: "h" },
 				},
 			},
@@ -503,7 +512,14 @@ describe("several accounts: the tool list (B21)", () => {
 			),
 		);
 		assert.deepEqual(
-			validateConfig(loadConfig({ ...numbered, IMAP_2_ALLOW_SEND: "true", IMAP_TOOLS: "send_email" })),
+			validateConfig(
+				loadConfig({
+					...numbered,
+					IMAP_2_ALLOW_SEND: "true",
+					IMAP_2_EMAIL_FROM: "h@x.example",
+					IMAP_TOOLS: "send_email",
+				}),
+			),
 			[],
 		);
 	});
@@ -1292,7 +1308,12 @@ describe("startup with several accounts (B21, index.js)", () => {
 		const t = tempDir();
 		try {
 			const started = await startIndex({
-				...account(1, "work", { IMAP_1_PASSWORD: "testpass", IMAP_1_ALLOW_SEND: "true", IMAP_1_ATTACHMENT_DIR: t.dir }),
+				...account(1, "work", {
+					IMAP_1_PASSWORD: "testpass",
+					IMAP_1_ALLOW_SEND: "true",
+					IMAP_1_EMAIL_FROM: "w@x.example",
+					IMAP_1_ATTACHMENT_DIR: t.dir,
+				}),
 				...account(2, "home", { IMAP_2_PASSWORD: "testpass" }),
 			});
 			assert.equal(started.code, 0, started.stderr);

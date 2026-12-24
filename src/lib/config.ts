@@ -20,13 +20,16 @@ import {
 	findAccounts,
 	insideAttachmentDirProblems,
 	isSamePath,
+	stateInAttachmentsProblems,
 } from "./accounts.ts";
 import { attachmentFolders, checkAttachmentDir } from "./attachmentFolder.ts";
 import { STATE_FILE, stateDirProblem } from "./checkState.ts";
 import { ownAddresses } from "./compose.ts";
 import { logFileNames, logFileProblem } from "./logFile.ts";
 import { LOG_LEVELS, Logger } from "./logger.ts";
+import { senderAddress } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
+import { LOCK_FOLDER } from "./stateLock.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
 
 /** A kind of password that can be set twice (as a password and as a credential name): IMAP's or SMTP's. */
@@ -131,6 +134,12 @@ function envTrueFalse(env: NodeJS.ProcessEnv, name: string, fallback: boolean, i
 	return fallback;
 }
 
+/** The highest port there is. */
+const MAX_PORT = 65535;
+
+/** The longest a Node timer takes, in ms (about 24.8 days): with a longer one it fires at once. */
+const MAX_TIMEOUT = 2147483647;
+
 /**
  * A positive whole number from the environment; anything else is reported by validateConfig.
  *
@@ -138,11 +147,17 @@ function envTrueFalse(env: NodeJS.ProcessEnv, name: string, fallback: boolean, i
  * @param name The variable.
  * @param fallback The result when the variable is unset, null or blank, or not a positive whole number.
  * @param invalid The settings that were not valid: a line naming the variable and its value as written is added when
- *   it is not a positive whole number written in digits (trimmed), at most Number.MAX_SAFE_INTEGER: 1e3, 0x10, 1.5, 0
- *   and -1 are not.
+ *   it is not a positive whole number written in digits (trimmed): 1e3, 0x10, 1.5, 0 and -1 are not; or is over `max`.
+ * @param max The largest number it takes (Number.MAX_SAFE_INTEGER by default).
  * @return The number; else the fallback. Throws TypeError when the value can't be made text (outside its type).
  */
-function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number, invalid: string[]): number {
+function envInt(
+	env: NodeJS.ProcessEnv,
+	name: string,
+	fallback: number,
+	invalid: string[],
+	max: number = Number.MAX_SAFE_INTEGER,
+): number {
 	const raw = env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
 	const text = String(raw).trim();
@@ -151,18 +166,22 @@ function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number, invalid:
 		invalid.push(`${name} must be a positive whole number (got "${raw}")`);
 		return fallback;
 	}
+	if (n > max) {
+		invalid.push(`${name} must be at most ${max} (got "${raw}")`);
+		return fallback;
+	}
 	return n;
 }
 
 /**
- * A password from the environment, as written (never trimmed); blank (empty or only white space) is unset.
+ * A text from the environment, such as a password, as written (never trimmed); blank (empty or only white space) is unset.
  *
  * @param env The environment (or one account's settings).
  * @param name The variable.
- * @return The password as written; undefined when unset, null or blank. Throws TypeError when the value can't be made
+ * @return The text as written; undefined when unset, null or blank. Throws TypeError when the value can't be made
  *   text (outside its type).
  */
-function envPassword(env: NodeJS.ProcessEnv, name: string): string | undefined {
+function envText(env: NodeJS.ProcessEnv, name: string): string | undefined {
 	const raw = env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === "") return undefined;
 	return raw;
@@ -411,10 +430,11 @@ export function toolView(config: Config): ToolConfig {
  */
 function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 	const invalid: string[] = [];
-	const imapUser = env.IMAP_USER;
+	const imapUser = envText(env, "IMAP_USER");
+	const smtpUser = envText(env, "SMTP_USER");
 	// A password is used as written, but one that is blank (only white space) is unset, as a blank credential name is.
-	const imapPass = envPassword(env, "IMAP_PASSWORD");
-	const smtpPass = envPassword(env, "SMTP_PASSWORD");
+	const imapPass = envText(env, "IMAP_PASSWORD");
+	const smtpPass = envText(env, "SMTP_PASSWORD");
 	// A stored credential's name, read by index.ts at startup (credentials.ts) when the password itself isn't set.
 	const imapCredential = envName(env, "IMAP_PASSWORD_CREDENTIAL");
 	const smtpCredential = envName(env, "SMTP_PASSWORD_CREDENTIAL");
@@ -438,7 +458,7 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 		].filter((kind): kind is PasswordKind => Boolean(kind)),
 		imap: {
 			host: imapHost,
-			port: envInt(env, "IMAP_PORT", 993, invalid),
+			port: envInt(env, "IMAP_PORT", 993, invalid, MAX_PORT),
 			secure: env.IMAP_TLS !== "false",
 			user: imapUser,
 			pass: imapPass,
@@ -446,14 +466,14 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 			rejectUnauthorized: env.IMAP_TLS_REJECT_UNAUTHORIZED !== "false",
 			// With IMAP_TLS=false: log in only after STARTTLS has upgraded the connection.
 			requireTls: envTrueFalse(env, "IMAP_REQUIRE_TLS", true, invalid),
-			connectionTimeout: envInt(env, connectionTimeoutVar, 15000, invalid),
-			socketTimeout: envInt(env, "IMAP_SOCKET_TIMEOUT", 300000, invalid),
+			connectionTimeout: envInt(env, connectionTimeoutVar, 15000, invalid, MAX_TIMEOUT),
+			socketTimeout: envInt(env, "IMAP_SOCKET_TIMEOUT", 300000, invalid, MAX_TIMEOUT),
 		},
 		smtp: {
 			host: smtpHost,
-			port: envInt(env, "SMTP_PORT", 465, invalid),
+			port: envInt(env, "SMTP_PORT", 465, invalid, MAX_PORT),
 			secure: env.SMTP_SECURE !== "false",
-			user: env.SMTP_USER || imapUser,
+			user: smtpUser ?? imapUser,
 			// SMTP falls back to the IMAP password, unless it names its own credential or is another host (validateConfig
 			// then stops the server when sending is on); resolvePasswords fills in the rest.
 			pass: smtpPass || (smtpCredential || !sameHost ? undefined : imapPass),
@@ -464,14 +484,14 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 			// With SMTP_SECURE=false: authenticate and send only after STARTTLS has upgraded the connection.
 			requireTls: envTrueFalse(env, "SMTP_REQUIRE_TLS", true, invalid),
 		},
-		from: env.EMAIL_FROM || env.SMTP_USER || imapUser,
+		from: envText(env, "EMAIL_FROM") ?? smtpUser ?? imapUser,
 		allowSend: envSwitch(env, "ALLOW_SEND", invalid),
 		allowPermanentDelete: envSwitch(env, "ALLOW_PERMANENT_DELETE", invalid),
-		saveSent: (env.SMTP_SAVE_SENT || "auto").trim().toLowerCase(),
+		saveSent: (envName(env, "SMTP_SAVE_SENT") ?? "auto").toLowerCase(),
 		folders: {
-			drafts: env.IMAP_DRAFTS_FOLDER || null,
-			sent: env.IMAP_SENT_FOLDER || null,
-			trash: env.IMAP_TRASH_FOLDER || null,
+			drafts: envText(env, "IMAP_DRAFTS_FOLDER") ?? null,
+			sent: envText(env, "IMAP_SENT_FOLDER") ?? null,
+			trash: envText(env, "IMAP_TRASH_FOLDER") ?? null,
 		},
 		maxBodyChars: envInt(env, "MAX_BODY_CHARS", 20000, invalid),
 		// The operator's setting, as written: it must be an absolute path (2.1.1, CR7), so the client's working directory
@@ -663,7 +683,7 @@ export function validateConfig(config: Config): string[] {
  * @param options `account` and `server`: which checks run; both by default.
  * @return The problems: the missing IMAP_HOST, IMAP_USER and password; a password set twice; a credential name starting
  *   with "-" or holding NUL; `invalid`; IMAP_TOOLS' problems; MAX_BODY_CHARS outside MIN_CHARS to MAX_CHARS_CEILING;
- *   SMTP_SAVE_SENT not auto, true or false; sending to another SMTP host without its own password; SIGNATURE_FILE's
+ *   SMTP_SAVE_SENT not auto, true or false; sending to another SMTP host without its own password, or without an address to send from; SIGNATURE_FILE's
  *   error; MAX_ATTACHMENT_BYTES over 100 MiB; IMAP_STATE_DIR's problem; IMAP_LOG_FILE's (logProblems);
  *   ATTACHMENT_DIR's error. Throws as validateConfig does, and TypeError when `options` is null.
  */
@@ -710,6 +730,13 @@ function configProblems(config: Config, { account = true, server = true }: Probl
 					"to send through IMAP_HOST",
 			);
 		}
+		// Without a login there is no sender either, which is reported as missing already.
+		if (config.allowSend && config.imap.user && !senderAddress(config.from)) {
+			problems.push(
+				"EMAIL_FROM must hold an address while ALLOW_SEND is on, such as Your Name <you@example.com> (when it isn't set, the " +
+					"sender is SMTP_USER or IMAP_USER, which must then be an address)",
+			);
+		}
 		if (config.signatureFile) {
 			try {
 				readSignature(config, { showPath: true });
@@ -727,7 +754,7 @@ function configProblems(config: Config, { account = true, server = true }: Probl
 	if (server && config.stateDir) {
 		// Only checked: the folder is created on the first mark_checked (B23), so a startup that fails makes nothing.
 		const problem = stateDirProblem(config.stateDir);
-		if (problem) problems.push(problem);
+		problems.push(...(problem ? [problem] : stateInAttachmentsProblems(config.stateDir, accountsOf(config))));
 	}
 	if (server) problems.push(...logProblems(config));
 	if (account && !config.accounts && config.attachmentDir) {
@@ -760,7 +787,10 @@ function logProblems(config: Config): string[] {
 	const taken: [setting: string, path: string | null | undefined][] = [
 		["IMAP_ACCOUNTS_FILE", config.accountsFile],
 		...accounts.map((a): [string, string | null] => ["SIGNATURE_FILE", a.signatureFile]),
-		["IMAP_STATE_DIR", config.stateDir && join(config.stateDir, STATE_FILE)],
+		...[STATE_FILE, LOCK_FOLDER].map((name): [string, string | null] => [
+			"IMAP_STATE_DIR",
+			config.stateDir && join(config.stateDir, name),
+		]),
 	];
 	const clash = taken.find(([, path]) => path && logFileNames(file).some((name) => isSamePath(name, path)));
 	return [

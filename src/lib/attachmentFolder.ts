@@ -21,12 +21,12 @@ import {
 	unlinkSync,
 	writeSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { execFile as nodeExecFile } from "node:child_process";
 
 import { childEnvironment } from "./credentials.ts";
 import { ConfigError, EmailMcpError, FolderChanged, getErrorField, InputError } from "./errors.ts";
-import { outboxNameProblem, showName, splitExtension } from "./fileNames.ts";
+import { outboxNameProblem, pathProblem, showName, splitExtension } from "./fileNames.ts";
 import type { AccountConfig, FileId } from "../types/index.ts";
 
 /** One of ATTACHMENT_DIR's two folders, from ATTACHMENT_SUBFOLDERS: `outbox` or `received`. */
@@ -134,7 +134,8 @@ function requireRealFolder(path: string, label: string): void {
  */
 export function checkAttachmentDir(dir: string, { subfolders = false }: CheckAttachmentDirOptions = {}): string {
 	const label = `ATTACHMENT_DIR "${dir}"`;
-	if (!isAbsolute(dir)) throw new ConfigError(`${label} must be an absolute path`);
+	const badPath = pathProblem(dir);
+	if (badPath) throw new ConfigError(`${label} ${badPath}`);
 	requireRealFolder(dir, label);
 	if (subfolders) {
 		const root = realpathSync.native(dir);

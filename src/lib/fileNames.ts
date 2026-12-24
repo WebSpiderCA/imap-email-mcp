@@ -1,9 +1,12 @@
 /**
  * IMAP Email MCP Server (Enterprise Fork): the rules on names of attachment files: the safe name a sender's attachment is
- * saved under in received/, whether a name's ending runs code, and which names of outbox/ may be attached.
+ * saved under in received/, whether a name's ending runs code, and which names of outbox/ may be attached; and which
+ * paths a setting takes.
  *
  * @license MIT
  */
+
+import { isAbsolute } from "node:path";
 
 import { detectExtension } from "nodemailer/lib/mime-funcs/mime-types";
 
@@ -29,6 +32,22 @@ const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}<>:"|?*]/gu;
 
 /** A name's extension, kept when a name is cut or numbered: a final dot and 1 to 20 characters that aren't dots or spaces. */
 const EXTENSION = /\.[^.\s]{1,20}$/u;
+
+/** On Windows a path that names its drive or its network share; `/mail` and `\mail` are on the working directory's drive. */
+const WITH_DRIVE = /^(?:[A-Za-z]:|[\\/]{2})/;
+
+/**
+ * Why a setting's path isn't the same place from every working directory, which a client chooses: it must be absolute, and
+ * on Windows have its drive.
+ *
+ * @param path As the setting has it, trimmed.
+ * @return What it must be, to follow the setting's name; null when it is.
+ */
+export function pathProblem(path: string): string | null {
+	if (!isAbsolute(path)) return "must be an absolute path";
+	if (process.platform !== "win32" || WITH_DRIVE.test(path)) return null;
+	return "must be an absolute path with its drive, such as C:/mail";
+}
 
 /**
  * [stem, extension] ("x.pdf" → ["x", ".pdf"]; a name that is only an extension has none).

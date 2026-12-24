@@ -9,11 +9,11 @@ import { type FetchMessageObject, ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { SMTPServer } from "smtp-server";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer as createNetServer, type Server } from "node:net";
+import { type AddressInfo, connect, createServer as createNetServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildRaw } from "../src/lib/compose.ts";
-import { loadConfig } from "../src/lib/config.ts";
+import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
 import type { AccountConfig } from "../src/types/index.ts";
 import type { CommandHandler, MockImapServer, MockPlugin, StoredMessage } from "./support/hoodiecrow.ts";
@@ -27,12 +27,13 @@ import {
 	LAYOUTS,
 	refuse,
 	type SmtpOptions,
+	stall,
 	startImap,
 	startSmtp,
 } from "./support/mocks.ts";
 
 /** How startFailingSmtp's server fails. */
-type SmtpFailure = "drop-after-data" | "drop-before-data" | "refuse-rcpt";
+type SmtpFailure = "drop-after-data" | "drop-before-data" | "refuse-rcpt" | "answer-twice" | "refuse-message";
 
 /** startFailingSmtp's server, and what it has seen. */
 type FailingSmtp = { server: Server; state: { messages: number; commands: string[] }; port: number };
@@ -43,7 +44,8 @@ type Method = (this: ImapFlow, ...args: unknown[]) => unknown;
 /**
  * A bare SMTP server for the failures smtp-server can't stage: 'drop-after-data' reads the whole message (through the
  * final ".") and drops the connection without a reply; 'drop-before-data' drops it on DATA; 'refuse-rcpt' answers
- * RCPT TO with 550. `messages` counts the whole messages that arrived.
+ * RCPT TO with 550; 'answer-twice' answers MAIL FROM twice, so each later reply is read as the next command's;
+ * 'refuse-message' refuses the whole message with 451. `messages` counts the whole messages that arrived.
  */
 async function startFailingSmtp(fail: SmtpFailure): Promise<FailingSmtp> {
 	const state: FailingSmtp["state"] = { messages: 0, commands: [] };
@@ -62,7 +64,7 @@ async function startFailingSmtp(fail: SmtpFailure): Promise<FailingSmtp> {
 					inData = false;
 					state.messages++;
 					if (fail === "drop-after-data") return void socket.destroy();
-					socket.write("250 OK\r\n");
+					socket.write(fail === "refuse-message" ? "451 Try later\r\n" : "250 OK\r\n");
 					continue;
 				}
 				const i = buf.indexOf("\r\n");
@@ -72,6 +74,7 @@ async function startFailingSmtp(fail: SmtpFailure): Promise<FailingSmtp> {
 				buf = buf.slice(i + 2);
 				state.commands.push(verb);
 				if (verb === "EHLO" || verb === "HELO") socket.write("250 test\r\n");
+				else if (verb === "MAIL") socket.write("250 OK\r\n".repeat(fail === "answer-twice" ? 2 : 1));
 				else if (verb === "RCPT") socket.write(fail === "refuse-rcpt" ? "550 No such user\r\n" : "250 OK\r\n");
 				else if (verb === "DATA") {
 					if (fail === "drop-before-data") return void socket.destroy();
@@ -241,6 +244,83 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		}
 	}
 
+	it("send_draft leaves a mail program's notes out of the message and of the Sent copy", async () => {
+		await withServers({}, async ({ mcp, smtp, port, uidOf }) => {
+			const notes =
+				"FCC: imap://me%40example.com@imap.example.com/Sent\r\nX-Identity-Key: id1\r\nX-Account-Key: account1\r\n" +
+				"X-Mozilla-Draft-Info: internal/draft; vcard=0;\r\n receipt=0\r\nx-unsent: 1\r\n";
+			const kept = "X-Priority: 1\r\nX-Mailer: Thunderbird\r\n";
+			await appendRaw(port, drafts, notes + kept + rawDraft("notes"), ["\\Draft"]);
+			assert.equal((await call(mcp, "send_draft", { uid: await uidOf("notes") })).sent, true);
+			const copy = (await inspect(port, LAYOUTS.gmail.sent)).find((m) => m.parsed.subject === "notes");
+			for (const raw of [smtp.received.at(-1)?.raw, copy?.raw]) {
+				assert.doesNotMatch(String(raw), /fcc|-key|mozilla|receipt=0|unsent/i);
+				assert.match(String(raw), /^X-Priority: 1\r?\nX-Mailer: Thunderbird\r?$/m);
+			}
+		});
+	});
+
+	it("update_draft doesn't give a sent draft a new life: refused without a change, and said with one", async () => {
+		await withServers({ plugins: [refuseDeleted] }, async ({ mcp, smtp, port, uidOf }) => {
+			await call(mcp, "create_draft", { to: "a@example.com", subject: "sent", body: "x" });
+			const uid = await uidOf("sent");
+			assert.equal((await call(mcp, "send_draft", { uid })).sent, true);
+			const sent = /Draft UID \d+ was already sent by this server at [^ ]+Z\. /;
+			const before = (await inspect(port, drafts)).length;
+			for (const nothing of [{}, { subject: null }, { signature: true, body_format: "text" }]) {
+				assert.match((await call(mcp, "update_draft", { uid, ...nothing })).error, sent);
+			}
+			assert.equal((await inspect(port, drafts)).length, before, "no new draft");
+			const changed = await call(mcp, "update_draft", { uid, body: "y" });
+			assert.match(changed.sent_before, sent);
+			assert.match(changed.sent_before, /Sending the new version sends a second email$/);
+			assert.equal(smtp.received.length, 1);
+		});
+	});
+
+	it("update_draft says it too for a draft whose send ended unknown, and for one flagged \\Deleted", async (t) => {
+		const imap = await startImap("gmail");
+		t.after(() => imap.close());
+		const smtp = await startFailingSmtp("drop-after-data");
+		t.after(() => smtp.server.close());
+		const { port } = imap.address() as AddressInfo;
+		const mcp = await connectMcp(envFor(port, sendEnv(smtp)));
+		t.after(() => mcp.close());
+		const { uid } = await call(mcp, "create_draft", { to: "a@example.com", subject: "s", body: "b" });
+		assert.match((await call(mcp, "send_draft", { uid })).error, /unknown whether it was sent/);
+		const maybe = /Draft UID \d+ may have gone out already: /;
+		assert.match((await call(mcp, "update_draft", { uid })).error, maybe);
+		assert.match((await call(mcp, "update_draft", { uid, subject: "t" })).sent_before, maybe);
+		await appendRaw(port, drafts, rawDraft("gone"), ["\\Draft", "\\Deleted"]);
+		const gone = (await inspect(port, drafts)).find((m) => m.parsed.subject === "gone")?.uid;
+		const deleted = /Draft UID \d+ is flagged \\Deleted: it was sent, replaced or deleted already/;
+		assert.match((await call(mcp, "update_draft", { uid: gone })).error, deleted);
+		assert.match((await call(mcp, "update_draft", { uid: gone, subject: "back" })).sent_before, deleted);
+	});
+
+	it("a draft can't be changed while it is sent, nor sent while it is changed", async () => {
+		let update: Reply<"update_draft"> | undefined;
+		let during: (() => Promise<unknown>) | undefined;
+		await withServers({ onMessage: () => during?.() }, async ({ mcp, smtp, port }) => {
+			const message = { to: "a@example.com", subject: "race", body: "x" };
+			const { uid } = await call(mcp, "create_draft", message);
+			during = async (): Promise<void> => void (update = await call(mcp, "update_draft", { uid, subject: "race 2" }));
+			assert.equal((await call(mcp, "send_draft", { uid })).draft, "removed");
+			assert.match(String(update?.error), /already being sent by another send_draft call; not changing it$/);
+			assert.deepEqual(await inspect(port, drafts), [], "no copy of the sent draft is left");
+			during = undefined;
+			const second = await call(mcp, "create_draft", message);
+			const [changed, send] = await Promise.all([
+				call(mcp, "update_draft", { uid: second.uid, body: "y" }),
+				call(mcp, "send_draft", { uid: second.uid }),
+			]);
+			assert.equal(changed.updated, true, changed.error);
+			assert.match(send.error, /being replaced by another update_draft call; nothing was sent or changed/);
+			assert.equal(smtp.received.length, 1);
+			assert.equal((await call(mcp, "send_draft", { uid: changed.new_uid })).sent, true, "the claims are released");
+		});
+	});
+
 	for (const [why, options] of Object.entries<ServersOptions>({
 		"the server refused to flag it": { plugins: [refuseDeleted] },
 		"Drafts could not be reopened": { plugins: [refuse("SELECT", (data) => /Drafts/.test(data))] },
@@ -279,6 +359,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			assert.notEqual(renumbered, old);
 			assert.equal(await uidOf("second"), old, "the old UID names the other draft now");
 			assert.match((await call(mcp, "send_draft", { uid: renumbered })).error, SENT_BEFORE);
+			assert.match((await call(mcp, "update_draft", { uid: renumbered })).error, /was already sent by this server at /);
 			const other = await call(mcp, "send_draft", { uid: old });
 			assert.equal(other.sent, true, other.error);
 			assert.deepEqual(
@@ -345,6 +426,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 					(await call(mcp, "send_draft", { uid: renumbered })).error,
 					new RegExp(`^Error: Draft UID ${renumbered} was sent earlier by this server .* it is not sent again\\.`),
 				);
+				assert.match((await call(mcp, "update_draft", { uid: renumbered })).error, /may have gone out already: /);
 				assert.equal(smtp.state.messages, 1, "not sent twice");
 				assert.match((await call(mcp, "send_draft", { uid: old })).error, /unknown whether it was sent/, "tried");
 				assert.equal(smtp.state.messages, 2);
@@ -866,6 +948,19 @@ describe("SMTP failure after the message was handed over (D13)", () => {
 		});
 	});
 
+	it("replies out of step are unknown too, and a refused message is not", async () => {
+		const message = { to: "a@example.com", subject: "d13 step", body: "x" };
+		await through("answer-twice", async (mcp, smtp) => {
+			assert.match((await call(mcp, "send_email", message)).error, UNKNOWN);
+			// The client has its (wrong) answer before the server has read the message.
+			for (let i = 0; i < 100 && !smtp.state.messages; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.equal(smtp.state.messages, 1, "the whole message reached the server");
+		});
+		await through("refuse-message", async (mcp) => {
+			assert.match((await call(mcp, "send_email", message)).error, /^Error: Message failed: 451 Try later$/);
+		});
+	});
+
 	it("a refusal before DATA, or a connection dropped on DATA, stays a plain error (nothing was handed over)", async () => {
 		for (const fail of ["refuse-rcpt", "drop-before-data"] as const) {
 			await through(fail, async (mcp, smtp) => {
@@ -1111,6 +1206,108 @@ describe("a refused SMTP login (2.3 audit, AC2)", () => {
 		} finally {
 			await mcp.close();
 			await new Promise<void>((resolve) => imap.close(resolve));
+		}
+	});
+});
+
+describe("send_email's answer when the IMAP server is slow or silent after the send", () => {
+	/** A TCP server in front of a port, whose clients' data goes on at 64 KiB every 50 ms: a slow line that works. */
+	const slowLine = async (port: number): Promise<Server> => {
+		const server = createNetServer((client) => {
+			const upstream = connect(port, "127.0.0.1");
+			upstream.pipe(client);
+			for (const socket of [client, upstream]) socket.on("error", () => {});
+			client.on("close", () => upstream.destroy());
+			client.on("data", (data) => {
+				client.pause();
+				upstream.write(data);
+				setTimeout(() => client.resume(), 50);
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		return server;
+	};
+
+	it("comes soon after a server that never takes the Sent copy, and says that the copy may be there", async (t) => {
+		const imap = await startImap("gmail", [stall(["APPEND"], { stalled: true })]);
+		t.after(() => imap.close());
+		const smtp = await startSmtp();
+		t.after(() => smtp.server.close());
+		const { port } = imap.address() as AddressInfo;
+		const mcp = await connectMcp(envFor(port, { ...sendEnv(smtp), IMAP_CONNECTION_TIMEOUT: "400" }));
+		t.after(() => mcp.close());
+		const args = { name: "send_email", arguments: { to: "a@example.com", subject: "s", body: "b" } };
+		const start = Date.now();
+		// A client that waits 10 seconds, where the usual one waits 60. IMAP_SOCKET_TIMEOUT is 5 minutes here.
+		const result = await mcp.callTool(args, undefined, { timeout: 10_000 });
+		assert.ok(Date.now() - start < 8000, `answered after ${Date.now() - start} ms`);
+		const { sent, sent_copy } = JSON.parse((result.content as [{ text: string }])[0].text) as Reply<"send_email">;
+		assert.equal(sent, true);
+		assert.match(sent_copy, /^failed: .*did not answer in time .*so the copy may or may not be in Sent$/);
+		assert.equal(smtp.received.length, 1);
+	});
+
+	it("doesn't cut off the Sent copy of a large message on a slow line that works", async (t) => {
+		const imap = await startImap("gmail");
+		t.after(() => imap.close());
+		const line = await slowLine((imap.address() as AddressInfo).port);
+		t.after(() => line.close());
+		const smtp = await startSmtp();
+		t.after(() => smtp.server.close());
+		const { port } = line.address() as AddressInfo;
+		const mcp = await connectMcp(envFor(port, { ...sendEnv(smtp), IMAP_CONNECTION_TIMEOUT: "400" }));
+		t.after(() => mcp.close());
+		const body = `${"y".repeat(70)}\n`.repeat(20_000);
+		const start = Date.now();
+		const res = await call(mcp, "send_email", { to: "a@example.com", subject: "large", body });
+		assert.equal(res.sent_copy, `saved to "${LAYOUTS.gmail.sent}"`);
+		assert.ok(Date.now() - start > 400, "the copy took longer than IMAP_CONNECTION_TIMEOUT");
+	});
+
+	it("the tools' descriptions say that a call without an answer may have sent the message", async (t) => {
+		const mcp = await connectMcp(envFor(1, { ALLOW_SEND: "true" }));
+		t.after(() => mcp.close());
+		const { tools } = await mcp.listTools();
+		for (const name of ["send_email", "send_draft"]) {
+			assert.match(
+				tools.find((tool) => tool.name === name)?.description ?? "",
+				/no answer in time .* may have been sent/,
+			);
+		}
+	});
+});
+
+describe("no address to send from: EMAIL_FROM without one, or a login that isn't an address", () => {
+	it("send_email and send_draft are refused before any connection, and a draft says that it has no sender", async (t) => {
+		const imap = await startImap("gmail");
+		t.after(() => imap.close());
+		const smtp = await startSmtp();
+		t.after(() => smtp.server.close());
+		let connections = 0;
+		smtp.server.server.on("connection", () => connections++);
+		const { port } = imap.address() as AddressInfo;
+		// The login is testuser.
+		const { EMAIL_FROM: _, ...login } = envFor(port, sendEnv(smtp));
+		const message = { to: "a@example.com", subject: "s", body: "b" };
+		for (const env of [login, { ...login, EMAIL_FROM: "Jane Doe" }]) {
+			const mcp = await connectMcp(env);
+			t.after(() => mcp.close());
+			const none = "Error: EMAIL_FROM has no address to send from";
+			assert.equal((await call(mcp, "send_email", message)).error, none);
+			const draft = await call(mcp, "create_draft", message);
+			assert.match(draft.no_from, /^the draft has no sender: EMAIL_FROM /);
+			const updated = await call(mcp, "update_draft", { uid: draft.uid, subject: "t" });
+			assert.match(updated.no_from, /^the draft has no sender: EMAIL_FROM /);
+			assert.equal((await call(mcp, "send_draft", { uid: updated.new_uid })).error, none);
+			assert.match(validateConfig(loadConfig(env)).join(), /^EMAIL_FROM must hold an address while ALLOW_SEND is on, /);
+			assert.deepEqual(validateConfig(loadConfig({ ...env, ALLOW_SEND: "false" })), [], "reading needs none");
+		}
+		assert.equal(connections, 0);
+		for (const change of [{ EMAIL_FROM: "Jane <jane@example.com>" }, { SMTP_USER: "jane@example.com" }]) {
+			assert.deepEqual(validateConfig(loadConfig({ ...login, ...change })), []);
+			const mcp = await connectMcp({ ...login, ...change });
+			t.after(() => mcp.close());
+			assert.equal((await call(mcp, "create_draft", message)).no_from, undefined);
 		}
 	});
 });

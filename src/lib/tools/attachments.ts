@@ -20,6 +20,7 @@ import {
 } from "../attachments.ts";
 import { FolderChanged, InputError } from "../errors.ts";
 import { MAX_NAME_CHARS } from "../fileNames.ts";
+import { openFolder } from "../folderCommands.ts";
 import { shortFilename } from "../format.ts";
 import { withImap } from "../imapClient.ts";
 import { messageParts, notAttachment } from "../messageParts.ts";
@@ -207,7 +208,7 @@ export const attachmentHandlers = {
 		attachmentFolder.check("received");
 		return withImap(config, async (client: ImapFlow): Promise<SaveResult[]> => {
 			// Read-only (EXAMINE), and every part is fetched with BODY.PEEK: nothing is marked read.
-			await client.mailboxOpen(folder, { readOnly: true });
+			await openFolder(client, folder, { readOnly: true });
 			const msg = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
 			if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
 			if (!msg.bodyStructure) {

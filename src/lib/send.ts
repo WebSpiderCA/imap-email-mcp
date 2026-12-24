@@ -7,17 +7,22 @@
 
 import type { ImapFlow } from "imapflow";
 import type { AddressObject, EmailAddress, ParsedMail } from "mailparser";
-import addressparser from "nodemailer/lib/addressparser";
 
 import type { AccountConfig } from "../types/index.ts";
 import type { replyContext } from "./compose.ts";
 import { getErrorMessage, ImapError, InputError } from "./errors.ts";
-import { dateValue } from "./format.ts";
+import { openFolder, saveMessage } from "./folderCommands.ts";
+import { dateValue, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
+import { senderAddress } from "./recipients.ts";
+import type { RecipientField } from "./recipients.ts";
 import { parseUid } from "./validation.ts";
+
+/** The most characters (code points) of a stored recipient that a refusal quotes. */
+const MAX_QUOTED_NAME = 200;
 
 /** The client markAnswered flags with: imapflow's, of which mailboxOpen, search (searchUids) and messageFlagsAdd are used. */
 type AnsweredClient = Pick<ImapFlow, "mailboxOpen" | "search" | "messageFlagsAdd">;
@@ -77,7 +82,7 @@ type RecipientHeaders = Pick<ParsedMail, "to" | "cc" | "bcc">;
 export async function markAnswered(client: AnsweredClient, target: ReplyTarget): Promise<AnsweredStatus> {
 	try {
 		const uid = parseUid(target.uid);
-		const box = await client.mailboxOpen(target.folder);
+		const box = await openFolder(client, target.folder);
 		if (target.uidValidity !== undefined && String(box?.uidValidity) !== String(target.uidValidity)) {
 			return `failed: the UIDVALIDITY of "${target.folder}" changed, so UID ${uid} may now be another message`;
 		}
@@ -133,7 +138,7 @@ export async function markAnsweredById(
 	if (!id || !THREAD_ID.test(id))
 		return "not set: the draft's In-Reply-To is not a Message-ID that can be searched for";
 	try {
-		await client.mailboxOpen("INBOX");
+		await openFolder(client, "INBOX");
 		const uids = (await searchUids(client, { header: { "message-id": id } }, "INBOX")).sort((a, b) => a - b);
 		if (uids.length > MAX_ANSWERED_MATCHES) {
 			return `not set: more than ${MAX_ANSWERED_MATCHES} messages in INBOX have a Message-ID containing that ID, too many to check`;
@@ -223,7 +228,8 @@ export async function appendSent(
 	date: Date,
 ): Promise<`saved to "${string}"`> {
 	const sent = await requireSpecialFolder(client, config, "sent");
-	if (!(await client.append(sent, raw, ["\\Seen"], date)))
+	const copy = { raw, flags: ["\\Seen"], date };
+	if (!(await saveMessage(client, sent, copy, `the mail server refused to save the copy in "${sent}"`)))
 		throw new ImapError(`the copy was not saved to "${sent}": the IMAP connection is not logged in`);
 	return `saved to "${sent}"`;
 }
@@ -274,7 +280,14 @@ function headerFields(header: string): string[] {
 const fieldName = (field: string): string | undefined => /^([^:\r\n]*):/.exec(field)?.[1]?.trim().toLowerCase();
 
 /**
- * The stored draft as send_draft sends or files it: the Date field set to `date` (added first if there was none)
+ * The header fields a mail program writes into a draft for itself, by their names in lower case: Thunderbird's folder for
+ * the copy, account and identity keys and editing state, and Outlook's mark of a draft. Fcc can hold the login and the IMAP
+ * host. The programs leave them out when they send the draft themselves.
+ */
+const PROGRAM_NOTES = /^(?:fcc|x-identity-key|x-account-key|x-unsent|x-mozilla-.*)$/;
+
+/**
+ * The stored draft as send_draft sends or files it, without PROGRAM_NOTES' fields: the Date field set to `date` (added first if there was none)
  * and, unless keepBcc, every Bcc field removed with its folded lines. Every other header and the body are the
  * stored bytes.
  *
@@ -293,6 +306,7 @@ export function restamp(source: Buffer, date: Date, { keepBcc }: RestampOptions)
 	let dated = false;
 	for (const field of headerFields(header)) {
 		const name = fieldName(field);
+		if (name !== undefined && PROGRAM_NOTES.test(name)) continue;
 		if (name === "bcc" && !keepBcc) continue;
 		if (name === "date") {
 			if (!dated) out.push(`Date: ${dateValue(date)}${/\r?\n$/.exec(field)?.[0] ?? ""}`);
@@ -331,6 +345,32 @@ export function envelopeRecipients(parsed: RecipientHeaders): string[] {
 }
 
 /**
+ * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
+ * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
+ *
+ * @param parsed The draft as mailparser parsed its headers.
+ * @param uid The draft's UID, for the error.
+ * @param fields The headers to check.
+ * @param outcome How the error goes on, such as "nothing was sent".
+ */
+export function refuseNameless(
+	parsed: RecipientHeaders,
+	uid: number,
+	fields: readonly RecipientField[],
+	outcome: string,
+): void {
+	for (const field of fields) {
+		const entries = ([] as AddressObject[]).concat(parsed[field] || []).flatMap((obj) => obj.value);
+		const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
+		if (!nameless) continue;
+		throw new InputError(
+			`Draft UID ${uid} has ${JSON.stringify(shortText(nameless.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
+				`recipient; ${outcome}. Give update_draft ${field} again, with every recipient's address`,
+		);
+	}
+}
+
+/**
  * The envelope sender: the address in EMAIL_FROM (never a display name).
  *
  * @param config The account's config, for EMAIL_FROM (`from`).
@@ -339,7 +379,7 @@ export function envelopeRecipients(parsed: RecipientHeaders): string[] {
  *   is null or undefined.
  */
 export function envelopeSender(config: Pick<AccountConfig, "from">): string {
-	const first = addressparser(config.from || "", { flatten: true }).find((a) => a.address);
-	if (!first) throw new InputError("EMAIL_FROM has no address to send from");
-	return first.address;
+	const address = senderAddress(config.from);
+	if (!address) throw new InputError("EMAIL_FROM has no address to send from");
+	return address;
 }

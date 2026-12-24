@@ -19,11 +19,11 @@ import type {
 	ReceivedUsage,
 } from "./attachmentFolder.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "./constants.ts";
-import { EncodingMismatch, FolderChanged, getErrorField, InputError } from "./errors.ts";
+import { EncodingMismatch, FolderChanged, getErrorField, ImapError, InputError } from "./errors.ts";
 import { shortFilename } from "./format.ts";
 import { outboxNameProblem, riskyName, safeFileName, showName } from "./fileNames.ts";
-import { CHARSET, decodedSize, PART_NUMBER } from "./messageParts.ts";
-import type { messageParts } from "./messageParts.ts";
+import { MAX_READ_BYTES } from "./message.ts";
+import { CHARSET, decodedSize, messageParts, PART_NUMBER } from "./messageParts.ts";
 import { optionalString } from "./validation.ts";
 import type { AccountConfig, ToolArgs } from "../types/index.ts";
 
@@ -41,6 +41,9 @@ type SavePart = Pick<PartAttachment, "index" | "filename" | "content_type"> & Fe
 
 /** The client fetchAttachment downloads with: imapflow's, of which only download is used. */
 type DownloadClient = Pick<ImapFlow, "download">;
+
+/** What filesInText uses of the connection. */
+type FilesClient = Pick<ImapFlow, "download" | "fetchOne">;
 
 /** The transfer encoding a part's bytes need decoding from (decodingOf). */
 type TransferDecoding = "base64" | "quoted-printable" | "none";
@@ -469,7 +472,8 @@ export const attachedList = (files: readonly AttachedFile[]): AttachedEntry[] =>
  * A stored draft's attachments (mailparser's), for update_draft to keep: the stored bytes, never a file. The filename
  * loses any control character; the type is the one the part declares (mailparser guesses one from the filename for
  * application/octet-stream), with its charset, and one that isn't a bare type/subtype becomes application/octet-stream;
- * a Content-ID is kept only as printable characters without <>, so an embedded image stays embedded. MailComposer
+ * a Content-ID is kept only as printable characters without <>, so an embedded image stays embedded; one that says no
+ * disposition, as Outlook writes it, is inline as messageParts reads it (mailparser calls it an attachment). MailComposer
  * encodes them.
  *
  * @param parsed The stored draft as mailparser parsed it (email content: its names and types are data).
@@ -482,6 +486,8 @@ export function keptAttachments(parsed: Pick<ParsedMail, "attachments">): KeptAt
 		const charset = declared?.params?.charset;
 		const filename = typeof a.filename === "string" ? a.filename.replace(/[\p{Cc}]/gu, "") : "";
 		const cid = typeof a.cid === "string" && /^[\x21-\x3b\x3d\x3f-\x7e]+$/.test(a.cid) ? a.cid : undefined;
+		const isEmbedded =
+			a.related && cid !== undefined && type.startsWith("image/") && !a.headers?.has?.("content-disposition");
 		return {
 			...(filename ? { filename } : { filename: false }),
 			content: a.content,
@@ -490,8 +496,38 @@ export function keptAttachments(parsed: Pick<ParsedMail, "attachments">): KeptAt
 				: typeof charset === "string" && CHARSET.test(charset)
 					? `${type}; charset=${charset}`
 					: type,
-			contentDisposition: a.contentDisposition === "inline" ? "inline" : "attachment",
+			contentDisposition: a.contentDisposition === "inline" || isEmbedded ? "inline" : "attachment",
 			...(cid ? { cid } : {}),
 		};
 	});
+}
+
+/**
+ * The text files of a stored draft that mailparser reads as part of its text, so that keptAttachments lacks them: a
+ * text/plain or text/html part with a filename that isn't marked attachment. A new text would lose them. In a draft
+ * whose only text is such a part, that part is the text.
+ *
+ * @param client The connection, with the draft's folder open.
+ * @param uid The draft's UID (already a single validated UID).
+ * @return A promise of the files, as attachments for update_draft to keep. It rejects with ImapError when the server
+ *   doesn't give one, as fetchAttachment does, and with imapflow's error when a FETCH fails.
+ */
+export async function filesInText(client: FilesClient, uid: number): Promise<KeptAttachment[]> {
+	const msg = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+	const { text, html, attachments } = messageParts((msg && msg.bodyStructure) || undefined);
+	if (!text && !html) return [];
+	const files: KeptAttachment[] = [];
+	for (const a of attachments) {
+		if (!a.filename || !/^text\/(?:plain|html)$/.test(a.content_type)) continue;
+		if (a.disposition !== undefined && a.disposition !== "inline") continue;
+		const data = PART_NUMBER.test(a.part) ? await fetchAttachment(client, uid, a, MAX_READ_BYTES) : null;
+		if (!data) throw new ImapError(`The server didn't give attachment ${a.index} of the draft; the draft is unchanged`);
+		files.push({
+			filename: a.filename.replace(/[\p{Cc}]/gu, "") || false,
+			content: Buffer.concat(data.chunks, data.length),
+			contentType: a.charset ? `${a.content_type}; charset=${a.charset}` : a.content_type,
+			contentDisposition: "attachment",
+		});
+	}
+	return files;
 }

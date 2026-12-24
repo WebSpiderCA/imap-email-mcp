@@ -9,6 +9,7 @@ import type { ImapFlow } from "imapflow";
 
 import type { BulkMoveResult } from "../types/index.ts";
 import { ImapError, InputError } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
 
@@ -218,7 +219,7 @@ export async function moveMany(
 	source: string,
 	target: string,
 ): Promise<BulkMoveResult> {
-	await client.mailboxOpen(source);
+	await openFolder(client, source);
 	const { present, notFound } = await partitionExisting(client, uids, source);
 	const moved: number[] = [];
 	const partialUids: number[] = [];

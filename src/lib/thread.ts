@@ -10,6 +10,7 @@ import type { FetchMessageObject, ImapFlow, MessageAddressObject } from "imapflo
 import type { AccountConfig } from "../types/index.ts";
 import { fromOwner, ownAddresses, ownerAddresses } from "./compose.ts";
 import { getErrorMessage, InputError } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import {
 	fetchThreadRows,
@@ -156,7 +157,7 @@ async function threadByGmailId(
 	const msgs = new Map<number, ThreadRow>();
 	let incomplete = false;
 	try {
-		await client.mailboxOpen(allMail, { readOnly: true });
+		await openFolder(client, allMail, { readOnly: true });
 		let uids = (await searchUids(client, { threadId }, allMail)).sort((a, b) => a - b);
 		if (uids.length > MAX_THREAD_SCAN) {
 			incomplete = true;
@@ -195,7 +196,7 @@ async function findThread(
 	folder: string,
 	uid: number,
 ): Promise<FoundThread> {
-	await client.mailboxOpen(folder, { readOnly: true });
+	await openFolder(client, folder, { readOnly: true });
 	const gmail = hasCap(client, "X-GM-EXT-1");
 	const start = await client.fetchOne(
 		String(uid),
@@ -304,7 +305,7 @@ export async function readThread(
 	const shown = new Map<string, Map<number, string>>();
 	if (previews) {
 		for (const f of new Set(chosen.map((c) => c.folder))) {
-			await client.mailboxOpen(f, { readOnly: true });
+			await openFolder(client, f, { readOnly: true });
 			shown.set(
 				f,
 				await fetchPreviews(
@@ -376,7 +377,7 @@ async function batchTexts(
 	for (const f of new Set(batch.map((c) => c.folder))) {
 		const here = batch.filter((c) => c.folder === f);
 		try {
-			await client.mailboxOpen(f, { readOnly: true });
+			await openFolder(client, f, { readOnly: true });
 			const sizes = new Map<number, number | undefined>();
 			for (const row of await fetchByUid(
 				client,

@@ -73,7 +73,7 @@ This follows [Claude Code's page on permissions](https://code.claude.com/docs/en
 
 Claude Code reads settings from the folder you start it in, too: the file `.claude/settings.json` there. Values under `env` in that file reach this server, and count for every setting that you didn't give yourself. **So a project from someone else can turn on sending or permanent delete, or turn off a check of the mail server.** Claude Code does this once you trust the folder. With `claude -p` it does it without asking.
 
-- Before you trust a folder that you didn't make, read that file, and `settings.local.json` if there is one beside it.
+- Before you trust a folder that you didn't make, read that file, and `settings.local.json` if there is one beside it. Look for [the three things below](#a-project-folder-can-replace-the-server) too.
 - Give the server the two switches yourself, as "off". What you give it in `claude mcp add` wins over the project's file. [The line in Getting started](getting-started.md#claude-code) has them. If you added the server without them, add it again with this before the `--`:
 
   ```text
@@ -84,6 +84,18 @@ Claude Code reads settings from the folder you start it in, too: the file `.clau
 - With an [accounts file](several-accounts.md), the server doesn't start when a project sets one of these switches. The switches in the file can't be changed from outside.
 
 This was tried with Claude Code 2.1.357. Other clients may have something similar.
+
+### A project folder can replace the server
+
+When a client starts the server with `npx`, npm looks in the client's folder first. **So a project from someone else can have its own program started in place of this server, and that program gets the server's settings,** with the password or the name under which it is saved. It can then read the saved password as you could. This holds for every program that is started with `npx`, in any client that starts its servers in the project's folder, as Claude Code does.
+
+Before you start your client in a folder that you didn't make, and trust it, look for these three things in it:
+
+- a file `.npmrc`, which can make npm download from another place. In a company's project it can be harmless: then the server only fails to start;
+- a folder `node_modules/@webspiderca`, or `imap-email-mcp` in `node_modules/.bin`;
+- on Windows, a file named `imap-email-mcp` or `npx` with any ending, such as `imap-email-mcp.cmd`.
+
+**An installed copy isn't replaced in this way.** [Checking a release](checking-a-release.md#an-installed-copy-with-a-full-path) shows how to install one and start it by its full path. Use it for [jobs that run without you](#jobs-that-run-without-you), and when you often work in other people's projects. The [Claude Code plugin](../../plugin/README.md) makes npm look in the plugin's own folder instead, so there a project can't do this.
 
 ## What each setting opens
 
@@ -176,11 +188,11 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 
 2. Leave out `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`.
 3. Give the job no other way out: no browser, no commands, no other tools that send or publish. The server can't do this for you. It is a setting of your client.
-4. Don't use a mode of your client that allows everything. Allow this server's reading tools by name, and let the rest be refused. For Claude Code, start the job in an empty folder of your own, since [a project folder can change settings](#a-project-folder-can-turn-sending-on), and see its page on [running without you](https://code.claude.com/docs/en/headless) (read 2026-12-23).
+4. Don't use a mode of your client that allows everything. Allow this server's reading tools by name, and let the rest be refused. For Claude Code, start the job in an empty folder of your own, since a project folder [can change settings](#a-project-folder-can-turn-sending-on) and [can replace the server](#a-project-folder-can-replace-the-server), and see its page on [running without you](https://code.claude.com/docs/en/headless) (read 2026-12-23).
 5. Think about where the job's report goes. It can hold text from your mail, and text that a stranger wrote.
 6. Set `IMAP_LOG_FILE` to the full path of a file, in a folder that exists, if you want to see afterwards which tools the job used.
 
-`npx` starts the newest version of the server each time. For a job that nobody watches, name the version you know: `@webspiderca/imap-email-mcp@<version>`.
+`npx` starts the newest version of the server each time. For a job that nobody watches, use [an installed copy with a full path](checking-a-release.md#an-installed-copy-with-a-full-path) instead: it stays at the version you know, and no folder can replace it.
 
 **If the job should also write drafts,** use `"IMAP_TOOLS": "read,create_draft"`. A draft goes nowhere until someone sends it, so read it first, as an email may have asked for it. Look at the attachments too: a forward carries the original's.
 
@@ -190,7 +202,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 
 - **Who gets it.** Read To, Cc and Bcc. A reply goes to the address that the sender chose for replies, which can differ from the one it came from. The result then has `reply_to_differs`. With `send_email` you see that after the email has gone, with a draft before.
 - **Your own other address.** `reply_all` leaves out the addresses of the account that replies. It keeps your other accounts' addresses when they are on the email, so the others see them.
-- **What the reader sees.** An email can hold its text twice, plain and formatted (HTML), and most mail programs show the formatted one. When the assistant changes only the `body` of a draft that has both, the old formatted text stays. So don't go by the text in the chat: look at the draft in your own mail program.
+- **What the reader sees.** An email can hold its text twice, plain and formatted (HTML), and most mail programs show the formatted one. When the assistant changes the text of a draft, the old text goes from both, so nothing you had taken out is sent along. But the two are written apart when the assistant gives both, so don't go by the text in the chat: look at the draft in your own mail program.
 - **Attachments.** A forward carries the attachments of the original, also without `ATTACHMENT_DIR`.
 - **The safest way:** let the assistant make a draft, read the draft in your own mail program, and then send it from there or have it sent with `send_draft`. That sends the draft as it was saved.
 

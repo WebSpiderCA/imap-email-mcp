@@ -23,8 +23,8 @@ The server reads its settings from environment variables, and only when it start
 
 - **A value that a setting doesn't take stops the server.** The message names the setting. [Troubleshooting](../guide/troubleshooting.md) has every such message.
 - **An empty setting** counts as not set.
-- **Numbers** are whole numbers in digits: `993`, not `0x3e1` or `1e3`. The most is 9007199254740991 where the table gives no other limit.
-- **Paths** are absolute. `~` isn't replaced by your home folder.
+- **Numbers** are whole numbers in digits: `993`, not `0x3e1` or `1e3`. A port is at most 65535, and a timeout at most 2147483647. The most for the others is 9007199254740991 where the table gives no other limit.
+- **Paths** are absolute, on Windows with the drive (`C:/Users/you/mail`, not `/mail`). `~` isn't replaced by your home folder.
 
 Yes-or-no settings come in three kinds. Spaces around the value don't matter, except for the `false` of the TLS ones.
 
@@ -63,20 +63,20 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 
 ### Writing and sending
 
-| Setting                        | Default                         | What it is                                                                                                                          |
-| ------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_SEND`                   | `false`                         | Adds `send_email` and `send_draft`                                                                                                  |
-| `EMAIL_FROM`                   | `SMTP_USER` or `IMAP_USER`      | The sender of what the assistant writes, such as `Your Name <you@example.com>`                                                      |
-| `SMTP_HOST`                    | `IMAP_HOST`                     | The name of your sending server                                                                                                     |
-| `SMTP_PORT`                    | `465`                           | Its port                                                                                                                            |
-| `SMTP_SECURE`                  | `true`                          | Encrypt from the start. `false`: switch to encryption with STARTTLS, as port 587 needs                                              |
-| `SMTP_REQUIRE_TLS`             | `true`                          | With `SMTP_SECURE=false`: log in and send only once STARTTLS has worked. `false` allows plain text: only for a trusted local server |
-| `SMTP_TLS_REJECT_UNAUTHORIZED` | `true`                          | Check the sending server's certificate, as for IMAP                                                                                 |
-| `SMTP_USER`                    | `IMAP_USER`                     | The user name there                                                                                                                 |
-| `SMTP_PASSWORD`                | [see below](#the-smtp-password) | The password there. Not together with the next one                                                                                  |
-| `SMTP_PASSWORD_CREDENTIAL`     | none                            | The name of a [stored password](#passwords), instead of the password itself. It may be the same name as for IMAP                    |
-| `SMTP_SAVE_SENT`               | `auto`                          | Whether to put a copy of sent mail in Sent: `true`, `false`, or [`auto`](#the-copy-in-sent)                                         |
-| `SIGNATURE_FILE`               | none                            | A text file with [your signature](#signature)                                                                                       |
+| Setting                        | Default                         | What it is                                                                                                                                      |
+| ------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALLOW_SEND`                   | `false`                         | Adds `send_email` and `send_draft`                                                                                                              |
+| `EMAIL_FROM`                   | `SMTP_USER` or `IMAP_USER`      | The sender of what the assistant writes, such as `Your Name <you@example.com>`. Set it when your login isn't an address: `ALLOW_SEND` needs one |
+| `SMTP_HOST`                    | `IMAP_HOST`                     | The name of your sending server                                                                                                                 |
+| `SMTP_PORT`                    | `465`                           | Its port                                                                                                                                        |
+| `SMTP_SECURE`                  | `true`                          | Encrypt from the start. `false`: switch to encryption with STARTTLS, as port 587 needs                                                          |
+| `SMTP_REQUIRE_TLS`             | `true`                          | With `SMTP_SECURE=false`: log in and send only once STARTTLS has worked. `false` allows plain text: only for a trusted local server             |
+| `SMTP_TLS_REJECT_UNAUTHORIZED` | `true`                          | Check the sending server's certificate, as for IMAP                                                                                             |
+| `SMTP_USER`                    | `IMAP_USER`                     | The user name there                                                                                                                             |
+| `SMTP_PASSWORD`                | [see below](#the-smtp-password) | The password there. Not together with the next one                                                                                              |
+| `SMTP_PASSWORD_CREDENTIAL`     | none                            | The name of a [stored password](#passwords), instead of the password itself. It may be the same name as for IMAP                                |
+| `SMTP_SAVE_SENT`               | `auto`                          | Whether to put a copy of sent mail in Sent: `true`, `false`, or [`auto`](#the-copy-in-sent)                                                     |
+| `SIGNATURE_FILE`               | none                            | A text file with [your signature](#signature)                                                                                                   |
 
 ### What the assistant may do
 
@@ -339,13 +339,13 @@ Only the emails that were asked for are listed and marked, also when the mail se
 
 ### The file with the marks
 
-It is `state.json` in that folder. For each account and folder it has the highest UID marked, the folder's UIDVALIDITY, and when it was marked. For each account it also has a 16-character hash of the host, port and user. It has no password, no address and nothing from an email. Nothing is stored or changed on the mail server.
+It is `state.json` in that folder. For each account and folder it has the highest UID marked, the folder's UIDVALIDITY, and when it was marked. For each account it also has a 16-character hash of the host, port and user, and a second mailbox under the same name has that hash in its own name. It has no password, no address and nothing from an email. Nothing is stored or changed on the mail server.
 
 - **Only you can read it on Linux and macOS** (mode 0600, and 0700 for a folder that the server makes). On Windows the folder decides, so choose one in your own user folder.
 - **On Linux and macOS the server doesn't start** when the folder, or one above it, can be written by others or belongs to another user, as for [the accounts file](#several-accounts). Someone who can write there could hide new mail from you with high marks. For a folder that doesn't exist yet, the nearest one above it that does is checked in the same way, and that one may not be shared, not even `/tmp`: make the folder yourself first (`mkdir -m 700`), or choose one in your home folder. A link on the way that leads nowhere is refused too.
-- **Its limits** are 20 accounts, 500 folders for each and 1 MiB. A mark past one of them is refused. Accounts you no longer have stay in it. A folder whose name has over 1,000 characters, a line break or a NUL character can be listed but not marked.
+- **Its limits** are 20 mailboxes, 500 folders for each and 1 MiB. A mark past one of them is refused. Mailboxes you no longer use stay in it, also when an account moved to another server. A folder whose name has over 1,000 characters, a line break or a NUL character can be listed but not marked.
 
-**Several copies of the server can share the folder,** such as two clients on one computer. All must be version 3.0 or later. A mark takes a lock, the folder `state.lock`, reads the file, adds its own entry and puts the new file in place of the old. So no copy loses another's mark, and none sees half a file.
+**Several copies of the server can share the folder,** such as two clients on one computer, with the same mailbox or with different ones: each mailbox has its own marks, also when two servers give their accounts the same name. All must be version 3.0 or later. A mark takes a lock, the folder `state.lock`, reads the file, adds its own entry and puts the new file in place of the old. So no copy loses another's mark, and none sees half a file.
 
 - A mark waits at most 5 seconds for the lock. Then it fails, and the next check lists the same emails again.
 - The lock of a program that has ended, or one that is over 30 seconds old, is taken over.
@@ -601,12 +601,12 @@ For more, set `IMAP_LOG_FILE`. Or set `IMAP_LOG_LEVEL` to get the same lines on 
 
 Each level has the ones above it too:
 
-| Level   | What it adds                                                                                                                                                          |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `error` | `startup_failed` and `imap_connection_error`                                                                                                                          |
-| `warn`  | `login_refused`, with the mail server's reason; a `send` that failed or whose outcome isn't known; a `tool_call` that failed; and `content_logged`, the warning below |
-| `info`  | `startup`, every other `tool_call`, a `send` that was accepted, and each `delete`, with numbers. The level of the file when none is set                               |
-| `debug` | `tool_result`: how long each result was                                                                                                                               |
+| Level   | What it adds                                                                                                                                                                                                            |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `error` | `startup_failed`, `imap_connection_error`, and `fatal_error`: an error that ended the server. The file is opened once the settings and passwords are good, so a refused setting or a missing password is on stderr only |
+| `warn`  | `login_refused`, with the mail server's reason; a `send` that failed or whose outcome isn't known; a `tool_call` that failed; and `content_logged`, the warning below                                                   |
+| `info`  | `startup`, every other `tool_call`, a `send` that was accepted, and each `delete`, with numbers. The level of the file when none is set                                                                                 |
+| `debug` | `tool_result`: how long each result was                                                                                                                                                                                 |
 
 **What is never in it:** a password, in any form that the server recognises ([Login failed](../guide/troubleshooting.md#login-failed) says which), and the arguments of a tool call. A call that failed has the kind of error, such as `error="InputError"`, not its text.
 
@@ -619,5 +619,5 @@ Each level has the ones above it too:
 - On Windows none of that is set or checked. Who can read the folder can read the file, so choose one in your own user folder.
 - A link, a file with another hard link, a file in an `ATTACHMENT_DIR`, and a file that another setting uses are refused.
 - At 10 MiB it is renamed to `<name>.1`, in place of the last one.
-- Several copies of the server can write to one file.
+- Several copies of the server can write to one file. No line says which copy it is from, so give servers with different mailboxes a file each when they have the same account names (a server with one account calls it `default`).
 - When a line can't be written, stderr says so once, and the tools go on.
