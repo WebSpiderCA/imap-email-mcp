@@ -614,8 +614,9 @@ for (const layout of Object.keys(LAYOUTS)) {
 				assert.match((await call(mcp, "delete_email", { uid: 13, permanent: true })).error, /disabled/);
 			});
 
-			it("permanent delete, when enabled, removes only that message", async () => {
+			it("permanent delete, when enabled, removes only that message", async (t) => {
 				const client = await connectMcp(envFor(port, { ALLOW_PERMANENT_DELETE: "true" }));
+				t.after(() => client.close());
 				const res = await call(client, "delete_email", { uid: 13, permanent: true });
 				assert.equal(res.permanent, true);
 				assert.equal(res.deleted, true);
@@ -625,10 +626,9 @@ for (const layout of Object.keys(LAYOUTS)) {
 					inbox.some((m) => m.parsed.subject === "pending purge"),
 					"other \\Deleted message survives",
 				);
-				await client.close();
 			});
 		} else {
-			it("without MOVE/UIDPLUS, move and delete copy and only flag the original (no purge)", async () => {
+			it("without MOVE/UIDPLUS, move and delete copy and only flag the original (no purge)", async (t) => {
 				const moved = await call(mcp, "move_email", { uid: 9, target_folder: L.archive });
 				assert.equal(moved.moved, true, "flagged \\Deleted is a completed move on these servers");
 				assert.equal(moved.partial, undefined);
@@ -649,8 +649,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 				assert.ok((await inspect(port, L.archive)).some((m) => m.parsed.subject === "Message 9"));
 				assert.ok((await inspect(port, L.trash)).some((m) => m.parsed.subject === "Message 11"));
 				const client = await connectMcp(envFor(port, { ALLOW_PERMANENT_DELETE: "true" }));
+				t.after(() => client.close());
 				assert.match((await call(client, "delete_email", { uid: 13, permanent: true })).error, /lacks UIDPLUS/);
-				await client.close();
 				assert.equal((await inspect(port, "INBOX")).length, 31);
 			});
 		}
