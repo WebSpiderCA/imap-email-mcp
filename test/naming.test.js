@@ -1,6 +1,6 @@
 // The names (B69, D28, D48): the npm package's, which the README's configs start, and the one people see. What keeps the
 // old name on purpose is checked where it is used: the credential marker (credentials.test.js), the handshake's name
-// (entry.test.js) and the IMAP ID (config.test.js).
+// (entry.test.ts) and the IMAP ID (config.test.js).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -53,8 +53,10 @@ describe("the names", () => {
 		for (const { command, args } of servers) assert.deepEqual([command, ...args], ["npx", "-y", PACKAGE]);
 	});
 
-	it("the README's by-hand commands save a password where the server looks for it, under the name the config gives", () => {
+	it("the READMEs' by-hand commands save a password where the server looks for it, under the name the config gives", () => {
 		const [, name] = readme.match(/-e IMAP_PASSWORD_CREDENTIAL=(\S+)/);
+		const pluginReadme = read("plugin/README.md");
+		assert.equal(pluginReadme.match(/--config imap_credential=(\S+)/)[1], name);
 		const commands = {
 			windows: /`cmdkey \/generic:(\S+) \/user:(\S+) \/pass`/g,
 			macos: /`security add-generic-password -U -s (\S+) -a (\S+) -w`/g,
@@ -68,6 +70,8 @@ describe("the names", () => {
 				[name, MARKER],
 			];
 			assert.deepEqual(saved, expected, system);
+			const savedForPlugin = [...pluginReadme.matchAll(command)].map(([, ...stored]) => stored);
+			assert.deepEqual(savedForPlugin, [[name, MARKER]], `${system}, the plugin's README`);
 		}
 	});
 

@@ -132,7 +132,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **They ask for a message body that is a path or a URL.** Every text argument must be text, and the mail library's reading of
   files and URLs is off ([`validation.ts`](../src/lib/validation.ts), [`constants.ts`](../src/lib/constants.ts)).
   Tests: [`tools.test.js`](../test/tools.test.js), "refuses a non-text body or html, so no local file or URL can be read into a
-  message"; [`send.test.js`](../test/send.test.js), "buildRaw never reads a local file or fetches a URL", "sendMessage never
+  message"; [`send.test.ts`](../test/send.test.ts), "buildRaw never reads a local file or fetches a URL", "sendMessage never
   reads a local file or fetches a URL".
 - **They name an attachment `../../something`.** A saved file gets a safe name made from the sender's, always in
   `received/`, and never replaces a file or follows a link ([`attachments.ts`](../src/lib/attachments.ts)).
@@ -224,7 +224,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **It renumbers a folder during a call, so a UID now names another message.** After a send and after an update, nothing is
   removed or flagged when the folder's UIDVALIDITY changed ([`tools/send.ts`](../src/lib/tools/send.ts),
   [`tools/drafts.ts`](../src/lib/tools/drafts.ts), [`send.ts`](../src/lib/send.ts)).
-  Tests: [`send.test.js`](../test/send.test.js), "does not remove a UID whose folder changed UIDVALIDITY during the send";
+  Tests: [`send.test.ts`](../test/send.test.ts), "does not remove a UID whose folder changed UIDVALIDITY during the send";
   [`drafts.test.js`](../test/drafts.test.js), "update_draft does not remove the old UID when Drafts changed UIDVALIDITY";
   [`answered.test.js`](../test/answered.test.js), "flags nothing when the folder's UIDVALIDITY changed during the send".
 - **It refuses part of a change, or drops the connection.** The result says what became of each message: done,
@@ -284,7 +284,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   message, what fails afterwards is in the result beside `sent: true` ([`tools/send.ts`](../src/lib/tools/send.ts),
   [`smtpClient.ts`](../src/lib/smtpClient.ts)).
   Tests: [`tools.test.js`](../test/tools.test.js), "sends a draft once when two send_draft calls for it run at the same time";
-  [`send.test.js`](../test/send.test.js), "refuses a second send when the draft stayed because", "is refused from then on",
+  [`send.test.ts`](../test/send.test.ts), "refuses a second send when the draft stayed because", "is refused from then on",
   "send_draft and send_email report a connection that fails to log out and then to close".
 - **It acts on the wrong account.** With several accounts every call must name its account, and one tool call changes one
   account only ([`server.ts`](../src/lib/server.ts)).

@@ -31,9 +31,9 @@ import { getErrorKind, InputError } from "../src/lib/errors.ts";
 import { LogFile, logFileProblem } from "../src/lib/logFile.ts";
 import { Logger } from "../src/lib/logger.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
-import { assertNoSecret, startEchoImap, startEchoSmtp } from "./support/echo.js";
-import { call, connectConfig, envFor, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.js";
-import { accountImap, LAYOUTS, mime, startSmtp } from "./support/mocks.js";
+import { assertNoSecret, startEchoImap, startEchoSmtp } from "./support/echo.ts";
+import { call, connectConfig, envFor, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.ts";
+import { accountImap, LAYOUTS, mime, startSmtp } from "./support/mocks.ts";
 
 const POSIX = process.platform !== "win32";
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /;
@@ -358,7 +358,7 @@ describe("the log file (B61)", () => {
 		const [names, count] = [["a", "b", "c", "d"], 200];
 		// 4 x 200 lines of about 87 bytes: over the limit once, never twice, so .1 and the file hold them all.
 		const children = names.map((name) =>
-			fork(fileURLToPath(new URL("./support/logwriter.js", import.meta.url)), [path, "45000", name, String(count)]),
+			fork(fileURLToPath(new URL("./support/logwriter.ts", import.meta.url)), [path, "45000", name, String(count)]),
 		);
 		t.after(() => children.forEach((child) => child.kill()));
 		const ended = Promise.all(children.map((child) => new Promise((resolve) => child.once("exit", resolve))));

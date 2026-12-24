@@ -7,7 +7,7 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { organiseTools } from "../src/lib/tools/organise.ts";
 import { parseUidTarget } from "../src/lib/validation.ts";
-import { assertQuotesValue, call, connectMcp, envFor } from "./support/mcp.js";
+import { assertQuotesValue, call, connectMcp, envFor } from "./support/mcp.ts";
 import {
 	hoodiecrow,
 	inbox,
@@ -17,7 +17,7 @@ import {
 	recordCommands,
 	refuse,
 	startImap,
-} from "./support/mocks.js";
+} from "./support/mocks.ts";
 
 /** Each of the recorded mutating commands `sent` names exactly one UID, and that UID is in `allowed`. */
 function assertOneUidPerCommand(sent, allowed) {

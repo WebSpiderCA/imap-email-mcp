@@ -1,0 +1,205 @@
+# B62: the tests in TypeScript, then the list of class refactors
+
+**Size:** L (the plan says M, but it is about 17,000 lines in 17 test files and three helpers): split as below.
+**Decision:** D50. Behaviour and assertions unchanged.
+
+## Goal
+
+The tests are type-checked against the typed server, so a wrong test fails to compile. Then the plan gets one row per
+class refactor (`AGENTS.md`, "Converting JavaScript", step 2), which can only be listed once every module is typed.
+
+## What to build
+
+One PR each, stacked, renamed first in a commit of its own as every conversion was:
+
+| Part | Files                                                                                                                                                                |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B62a | `tsconfig.test.json` (extends the main one, `noEmit`, includes `test/` and `src/`), `test/support/*`, `entry`, `dtsimports`, `send`; the scripts, CI and lint set-up |
+| B62b | `accounts`, `config`, `credentials`, `tools`                                                                                                                         |
+| B62c | `read`, `thread`, `trim`, `ignore`, `answered`, `multiread`, `newsince`                                                                                              |
+| B62d | `attachments`, `drafts`, `organise`; `allowJs` goes from `tsconfig.json`; the list of refactors                                                                      |
+
+Update every place that names a test file: `package.json`'s `test` script, the preload's path, `ci.yml`'s `dist` job, and
+the omp and pi rule files in `.run/`.
+
+## The class refactors to list (B62d; Claude's candidates, to check against the code then)
+
+- `tools/send`: the drafts in flight and those with an unknown outcome → one class holding both sets.
+- `attachments`: the prepared folders and their checks → a class for one account's attachment folder.
+- `checkState`: the functions that all take `dir` → a store class (B66's lock belongs in it).
+- `imapClient`, `smtpClient`: client classes that wrap the connection and hold no rules.
+- `thread`: the state of one search passed between functions → a class for one lookup.
+
+Each row says what state moves and why a class is better there. A module of pure functions stays as it is.
+
+## Traps
+
+- Don't change an assertion to satisfy a type. A deliberately wrong argument gets a cast with a comment.
+- The type stripper runs the tests, so only erasable syntax; the helpers' imports name `.ts`.
+- hoodiecrow-imap has no types: a small declaration for what the helpers use, not `any` everywhere.
+- Tests that read a source file by its path, or start `src/index`: `git grep` for the string paths.
+
+## Proof
+
+The list of test names (`--test-reporter=tap`) before and after is identical, with the same counts of pass and skip. For
+three tests per file, break the code they cover and show they still fail. The `dist` job still runs the same tests.
+
+## Open questions
+
+None. The class refactors are in 3.0 (D58, the owner, 2026-12-23: "Do the cleanup here"), each its own PR after B62d.
+
+## Step 0
+
+Checked by B62a's build against backlog-v3.0 at f183acd, then 64909a1 (B72 merged).
+
+### What changed from the design
+
+- **More tests than the table says.** Its files are 17; there are 26 now, and `test/integration/`. The parts below replace it.
+- **`allowJs` is already gone** from `tsconfig.json` (B58). `tsconfig.test.json` has it, for the scripts a test imports
+  (`scripts/*.js` stay JavaScript: their types are inferred). It stays there after B62d.
+- **`test/tsconfig.json`** only extends `tsconfig.test.json`: ESLint's project service and editors look for that name.
+- **`npm run typecheck`** checks `src/` as it is built, then `src/` and the tests' `.ts` files. A test in JavaScript isn't
+  type-checked, but runs and is linted as before.
+- **Both languages run.** The patterns are `test/*.test.{js,ts}` and `test/integration/*.test.{js,ts}`; the `dist` job lists its
+  five with `ls …[jt]s`, which fails when one is missing (`node --test` says nothing of a pattern that finds no file).
+  So B62b and B62c change none of `package.json`, the workflows and `eslint.config.js`.
+- **No test is left out unseen:** `test/testfiles.test.ts` fails when a file in `test/` named `*.test.*` matches neither script's
+  pattern, or when the coverage job's pattern isn't `npm test`'s.
+- **`test/support/mcp.js` and `mocks.js`** re-export the `.ts` files, for B70's `plugin.test.js`, written before the rename.
+  Nothing else may import them. B62d removes them.
+- **hoodiecrow-imap's types** are in `test/support/hoodiecrow.ts`, not a `.d.ts`: `skipLibCheck` would leave a `.d.ts` unchecked.
+- **`call` is typed by the tool's name**, from the handlers' own result types: a misspelt field, or one the tool doesn't
+  have, doesn't compile. Every field is typed as if it were there (`Shown`), since whether it is there is what the tests assert.
+- **The Node minimum** (22.18.0) has type stripping on by default. The `test` job runs the tests on Node 22 (its latest), 24 and
+  26, `dist` and the integration job on 24, as before. The compiler refuses syntax that can't be stripped
+  (`erasableSyntaxOnly`). No new dependency.
+- **Coverage** counts `src/**/*.ts` only, so no test counts. The floors are as they were.
+- **The rule files in `.run/`** are outside git: whoever starts the next review updates the test paths in them.
+
+### The parts
+
+Bytes with LF line endings, at f183acd (`plugin`, `docs` and `messages` at their branches' heads).
+
+| Part | Files (KB)                                                                                                                                                                                                                                        | About  |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| B62a | `entry` (2), `dtsimports` (5), `send` (42), `support/`: `bash` (1), `echo` (5), `fatal` (1), `logwriter` (1), `marker` (2), `mcp` (10), `mocks` (14), `nodelay` (1)                                                                                           | 84 KB  |
+| B62b | `accounts` (53), `config` (62), `credentials` (49), `tools` (50), `logging` (44), `errors` (16), `tls` (14), `schemas` (21), `statelock` (24), `naming` (5)                                                                                         | 337 KB |
+| B62c | `read` (70), `thread` (48), `trim` (35) with `fixtures/trim/outlook-thread.js` (4), `ignore` (31), `answered` (61), `multiread` (26), `newsince` (54), `markdown` (26)                                                                              | 353 KB |
+| B62d | `attachments` (106), `drafts` (90), `organise` (51), `release` (25), `integration/`: `compose` (13), `login` (4), `organise` (6), `read` (15), `servers` (8), with `integrationhosts` (3); `plugin` (10, B70), `docs` (15) and `support/messages` (13, B74), and B91's test | 359 KB |
+
+`fixtures/trim/*.txt`, `integration/servers.sh` and `integration/dovecot/` stay as they are. A test that merges later is B62d's.
+
+### How to convert a file (B62b, c, d)
+
+1. **Before anything:** `npm ci`, then the names before:
+   `node --test --test-timeout=120000 --import ./test/support/nodelay.ts --test-reporter=tap "test/*.test.{js,ts}" > .run/tmp/before.tap`
+2. **Rename in a commit of its own:** `git mv` each file, and change every import and string path that names it
+   (`git grep -n "<name>\.test\.js"`). Known ones: `config` names its own path in a test; comments in `accounts`, `credentials`,
+   `naming`, `tls`, `support/mcp.ts` and `src/lib/config.ts` name `config`, `credentials`, `multiread` and `tls`;
+   `trim` imports its fixture; `integrationhosts` and `integration/` import `integration/servers`. `"errors.test.js"` in `errors`
+   is a test's data: it stays.
+3. **The guides' links** (B74's test checks that each leads to a file): run this after the rename. It changes only the
+   names of tests that are `.ts` now, so after a merge conflict in these files take the base's side and run it again:
+
+   ```bash
+   for t in $(git ls-files 'test/*.test.ts' | sed 's#^test/##; s#\.ts$##'); do
+     T=$t perl -pi -e 's#(?<![\w/-]|integration/)((?:\.\./)?(?:test/)?)\Q$ENV{T}\E\.js\b#$1$ENV{T}.ts#g' docs/architecture.md CONTRIBUTING.md README.md
+   done
+   ```
+
+4. **Add the types** in the next commit, until `npm run typecheck` is clean. Use the shared types, and add none that one
+   of these files has:
+   - `support/mcp.ts`: `Reply<"send_draft">` (what `call` gives), `AcrossReply` (with `account: "all"` or a list). The name must
+     be known to the compiler: `for (const tool of ["list_emails", "search_emails"] as const)`.
+   - `support/mocks.ts`: `LayoutName`, `Layout`, `AccountImap`, `CapturingSmtp`, `SmtpOptions`, `InspectedMessage`,
+     `UnsolicitedState`.
+   - `support/hoodiecrow.ts`: `MockImapServer`, `MockPlugin`, `MockStorage`, `MockFolder`, `MockMessage` (to start with),
+     `StoredMessage` (in a running server), `CommandHandler`, `MockConnection`, `MockCommand`, `MockResponse`.
+   - `support/echo.ts`: `EchoLogin`, `EchoServer`, `EchoStage`. The SDK's `Client`, and `src/types/index.ts`.
+
+   A shared type that lacks something: add it, in a commit of its own, as the other parts may need it too.
+
+5. **The usual errors,** and the answer to each (most are in `send.test.ts`):
+   - `for (const layout of Object.keys(LAYOUTS))`: `Object.keys(LAYOUTS) as LayoutName[]`.
+   - `new Promise((resolve) => server.close(resolve))`: `new Promise<void>`, but not for a `node:net` server's own `close`.
+   - `server.address().port` of a `node:net` or SMTP server: `(server.address() as AddressInfo).port`.
+   - `loadConfig(env)` where one account's config is wanted: `loadConfig(env) as AccountConfig`.
+   - `getCommandHandler(…)`: `as CommandHandler` for a command the server has.
+   - A variable set in a callback and read after it: `let during!: Reply<"send_draft">`.
+   - An item that may be missing (`find`, `at`, `[0]`): `?.` only where the test fails without it. Never in an assertion that
+     a missing value would pass (`!`, `doesNotMatch`, `notEqual`, equal to `undefined`), nor before one that expects an
+     error: there `as InspectedMessage` (or the item's type), so it still throws.
+   - A deliberately wrong argument to a typed function: a cast, with a comment that says so. `call`'s arguments need none.
+   - No `any`, and no `@ts-expect-error`. A function with a name gets its parameter and return types; a callback only what
+     the compiler can't infer. A function that returns a function has a return type too. Step 6 has a check for it.
+6. **Check:** `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`. Then the names after, as in 1; this prints
+   nothing when they and their outcomes are the same (for a file under `integration/`, compare the integration job's log):
+
+   ```bash
+   names() { sed -nE 's/^( *)(not ok|ok) [0-9]+ - (.*)$/\1\2 \3/p' "$1" | sort; }
+   diff <(names .run/tmp/before.tap) <(names .run/tmp/after.tap)
+   ```
+
+   The return types (neither `typecheck` nor `lint` asks for them); this prints nothing when each function has one:
+
+   ```bash
+   cat > .run/tmp/returns.config.js <<'E'
+   import base from "../../eslint.config.js";
+   const options = { allowExpressions: true, allowHigherOrderFunctions: false };
+   const rules = { "@typescript-eslint/explicit-function-return-type": ["error", options] };
+   export default [...base, { files: ["**/*.ts"], rules }];
+   E
+   npx eslint -c .run/tmp/returns.config.js "test/**/*.ts"
+   ```
+
+   Then break the code three tests of each file cover, in a copy, and see them fail:
+   `mkdir -p .run/tmp/mut && git archive HEAD | tar -x -C .run/tmp/mut`.
+
+**B62d, last,** once B62b and B62c are merged: remove `support/mcp.js` and `mocks.js` (and correct what imports them), make the
+patterns `*.test.ts` (`package.json`, `ci.yml`'s `dist` and `coverage` jobs, `eslint.config.js`), and the sentences on JavaScript tests
+in `CONTRIBUTING.md`, `README.md` and `tsconfig.test.json`. `testfiles.test.ts` then fails for a test still in JavaScript, also one
+that another branch brings. Then the list of refactors.
+
+### For the refactor of `tools/send`
+
+Its sets of drafts are the process's, not a server's, and no test in `send.test.ts` sends one mailbox's draft through two servers
+in one process: a class made in `createServer` would pass them all and still protect less. Keep one instance per process, or
+add that test first.
+
+### Proof (B62a)
+
+- **Names:** 1,114 tests in 168 suites before and after, 1,104 pass and 10 skip on Windows (outside `npm test`, which runs 1 of
+  the 10): the same names, nesting and outcomes. The `dist` job's five files against `dist/index.js`: 226, 223 pass and 3 skip, the same.
+- **`dist/` and the package:** the same 140 files with the same content; `npm pack` lists the same 150.
+- **Coverage** on Windows: 99.5% of lines, 94.0% of branches, 99.3% of functions, as before (the branches of `credentials.ts` and
+  `logFile.ts` differ by a point or two from run to run, on the old tests too).
+- **Broken code, each time caught:** `entry`: the startup line, the server's title, a tool left out of the list. `dtsimports`:
+  `.d.ts` paths rewritten, no entry limit, imports not rewritten. `send`: sent drafts not remembered, file and URL access allowed,
+  the draft fetched without a limit. The helpers: no `structuredContent` (`call`), `nodelay` without its setting, passwords not
+  taken out (`echo`), an old lock's file left (`marker`), the log's rotation (`logwriter`).
+
+## Review
+
+### B62a review (PR #91), step 1
+
+omp on 628b47d: no defect, one nit. 8 minutes, 111 K tokens in (6.7 M cached), 57 K out, $0.05. The last three rows are the
+review stage's own.
+
+| Finding | Outcome |
+| --- | --- |
+| Nit: eight named functions in `test/send.test.ts` have no return type (`AGENTS.md`; step 5 above) | Fixed |
+| The same in `test/support/echo.ts` (`refuse`, `ask`), which omp missed | Fixed. Neither lint nor the type check asks for it, so step 6 above now has a check |
+| A test file that matches no pattern (`x.test.mts`, `test/support/y.test.ts`; after B62d, any `.test.js`) isn't run, and nothing says so | Fixed: `test/testfiles.test.ts`. It fails for each of the three |
+| B70 (#89) merged meanwhile | Merged in. `plugin.test.js` is run and linted, and is in B62d's row |
+
+### B62a review (PR #91), step 3: fix check 1
+
+omp on 37c5396: the fixes hold. 3 minutes, 26 K tokens in (0.6 M cached), 15 K out, $0.01.
+
+| Finding | Outcome |
+| --- | --- |
+| Step 6's check for return types passes a function that returns a function | Fixed as a defect, since B62b to d rely on it: `allowHigherOrderFunctions: false`. On the first version of `send.test.ts` it now finds all eight, not five; on `test/` and `src/` as they are, none |
+
+#### Leftover nits (fix check 1)
+
+- `test/support/echo.ts`, `ask`: its return type is `unknown`; a block body with `void` would say more.
