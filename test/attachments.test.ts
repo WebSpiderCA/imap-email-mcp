@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import {
 	appendFileSync,
 	type BigIntStats,
+	cpSync,
 	existsSync,
 	linkSync,
 	mkdirSync,
@@ -2478,6 +2479,54 @@ describe("2.1.1: the attachment folder: outbox swaps, listing and paths (FS4, FS
 			});
 			assert.equal(res.error, "Error: outbox/doc.txt changed while it was being checked; nothing was saved or sent");
 			assert.equal(smtp.received.length, sent, "nothing sent");
+		} finally {
+			await mcp.close();
+		}
+	});
+
+	it("a folder above ATTACHMENT_DIR replaced by a link to a copy of it: nothing is listed, saved or attached (B95)", async () => {
+		const s = setup({ "doc.txt": "MINE" });
+		const above = join(s.r.base, "a");
+		const parked = join(s.r.base, "real");
+		const copy = join(s.r.base, "copy");
+		const mcp = await connectConfig(s.config);
+		try {
+			await call(mcp, "list_attachments"); // the folders are found first, as at startup
+			cpSync(above, copy, { recursive: true });
+			writeFileSync(join(copy, "b", "att", "outbox", "doc.txt"), "THE COPY'S");
+			renameSync(above, parked);
+			symlinkSync(copy, above, "junction");
+			const [sent, drafts, files] = [
+				smtp.received.length,
+				(await inspect(port, LAYOUTS.gmail.drafts)).length,
+				tree(s.r.base),
+			];
+			const mail = { to: "r@example.com", subject: "b95", body: "x", attachments: ["doc.txt"] };
+			for (const [tool, args, sub] of [
+				["list_attachments", {}, "outbox"],
+				["download_attachment", { uid: 1 }, "received"],
+				["create_draft", mail, "outbox"],
+				["update_draft", { uid: 1, attachments: ["doc.txt"] }, "outbox"],
+				["send_email", mail, "outbox"],
+			] as const) {
+				assert.equal(
+					(await call(mcp, tool, args)).error,
+					"Error: ATTACHMENT_DIR is no longer the folder the server started with (ATTACHMENT_DIR's real path is not the one " +
+						`found at startup), so nothing more was done with its ${sub}/. Put the real folder back at ATTACHMENT_DIR's path ` +
+						"(the server takes it again there), or fix ATTACHMENT_DIR and restart the server.",
+					tool,
+				);
+			}
+			assert.equal(smtp.received.length, sent, "nothing sent");
+			assert.equal((await inspect(port, LAYOUTS.gmail.drafts)).length, drafts, "nothing saved in the mailbox");
+			assert.deepEqual(tree(s.r.base), files, "no file made or removed");
+			rmSync(above);
+			renameSync(parked, above);
+			assert.deepEqual(
+				(await call(mcp, "list_attachments")).outbox.map((f) => f.size),
+				[4],
+				"the real folder is taken again",
+			);
 		} finally {
 			await mcp.close();
 		}
