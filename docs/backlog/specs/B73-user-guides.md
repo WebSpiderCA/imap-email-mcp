@@ -110,6 +110,67 @@ own settings, and Cursor.
   takes the folder for the package. The guide says to use another folder.
 - The README's Development section still names the `.js` files of before 3.0's conversion.
 
+### B73b: security, several accounts, texts for the AI
+
+Written on 2026-12-23 on 2f1fc24 (B73a's head). Documentation, and three names in `test/docs.test.js`'s list: nothing in
+`src/` or the workflows changed.
+
+**What differs from the text above**
+
+- **The memory script isn't in `scripts/`.** It is about 110 lines and needs the tests' mocks, and `scripts/` ships in the
+  package. The method is below and on the page.
+- **Several accounts uses an accounts file,** not numbered variables: the client's config then holds one setting, in every
+  client. The page names the other way and links the README.
+- **The security page groups the settings** by what they open, and names the ones that open nothing, so that none is missing.
+
+**Where the outside facts come from** (read 2026-12-23)
+
+| Fact | Page |
+|---|---|
+| Claude Code's rules for a server's tools, `ask` before `allow` | <https://code.claude.com/docs/en/permissions> |
+| Where `CLAUDE.md` is read, and that it isn't enforced | <https://code.claude.com/docs/en/memory> |
+| A run without a person | <https://code.claude.com/docs/en/headless> |
+| The address and the name in `Received` | <https://www.rfc-editor.org/rfc/rfc5321#section-4.4>: "SHOULD contain both" |
+
+The name the server gives is nodemailer's default: seen with a listening socket, `EHLO my-laptop.local` for a computer of
+that name, and `EHLO [127.0.0.1]` for a name without a dot.
+
+**The memory** was measured on Windows 11 Pro for Workstations (build 26300), Core i9-13900K, 64 GB, Node.js 22.22.3, npm
+10.9.8. Ten mailboxes of the tests' mock (`accountImap`, layout `plain`) in one process; the servers started by the MCP SDK's
+client over stdio, as numbered accounts, all at once. After `tools/list` and three seconds: "started". After `list_emails`
+with `account: "all"` and `limit: 10` in each server and three more seconds: "used". Each figure is the sum of
+`PrivatePageCount` (`Win32_Process`) over the servers and everything they had started, in MiB. A child counts only when it is
+younger than its parent, since Windows uses process IDs again: a first series without that rule had two figures that were
+wrong. `node` is `node dist/index.js`; `npx` is `npx -y --package <packed tarball> imap-email-mcp`.
+
+| Setup | `node`, started | `node`, used | `npx`, started | `npx`, used |
+|---|---|---|---|---|
+| 1 server, 1 account | 80, 78, 80, 80, 79, 81 | 82, 80, 82, 79, 83, 82 | 206, 205, 206 | 174, 211, 211 |
+| 1 server, 10 accounts | 81, 80, 80, 80, 80, 81 | 85, 54, 85, 84, 85, 84 | 209, 209, 225 | 180, 179, 230 |
+| 10 servers, 1 account each | 796, 790, 796, 792, 792, 792 | 520, 808, 814, 544, 805, 546 | 2214, 2225, 2206 | 2257, 2267, 1743 |
+
+A server process has about 80 MiB, and about 50 once Node.js has collected its garbage: hence the two groups. Through `npx`
+on Windows there are also two `cmd` and npx's own `node` (75 to 128 MiB) for each server.
+
+**Proof.** As in B73a, a small registry on this machine served the packed tarball, and the stored passwords were scratch ones
+under other names, deleted afterwards.
+
+| What | How | Result |
+|---|---|---|
+| The three `cmdkey` lines | run, with the password on the line instead of at the prompt | the server read all three |
+| The accounts file and the client's JSON | read from the page, started by the MCP SDK's client | 12 tools, and the startup line the page shows |
+| The same on three mock mailboxes | `list_folders` and `list_emails` for all accounts | three answers; with a wrong user for `work`, its error and the other two |
+| What the page says is refused | no `account`; `create_draft` with `"all"`; `IMAP_HOST` beside the file; a password in the file; a password not in the store | refused, or no start |
+| Step 6 | the page's `work` part put in the file | 14 tools; `home` refused, `work` sends, twice when asked twice |
+| The job's config | started | the 5 tools on the page; `delete_email` and `create_draft` are unknown; 5 as well with a file that allows sending |
+| The log | a session with sends and a delete; then with `IMAP_LOG_CONTENT` | no recipient, subject or text; then the text, in the file and on stderr |
+| The lines for a terminal | PowerShell and Git Bash, Claude Code 2.1.357 with a scratch `CLAUDE_CONFIG_DIR` | added; by hand, the line the page shows |
+| The calls in the texts for the AI | made against the mock | all taken |
+| Every setting in the code (39) | looked for on the security page | all there |
+
+**Not tried:** Claude Desktop and Cursor; macOS and Linux (their password lines, `chmod`); Claude Code's `ask` rules and the
+texts for the AI in a session, which needs a signed-in client; what a real provider writes in `Received`.
+
 ## Review
 
 (Filled in by the review stage.)

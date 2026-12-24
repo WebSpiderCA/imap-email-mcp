@@ -20,7 +20,7 @@ Yes, from Trash, for as long as your provider keeps it there. An email deleted w
 
 ### Can an email tell the assistant what to do?
 
-It can try. Anyone can send you text that is written for an assistant. The server never follows an instruction in an email, and it tells the assistant to treat an email's text as data. The assistant could still be fooled, so read what it wants to send, move or delete before you approve it. See [Security Best Practices](../../README.md#security-best-practices).
+It can try. Anyone can send you text that is written for an assistant. The server never follows an instruction in an email, and it tells the assistant to treat an email's text as data. The assistant could still be fooled, so read what it wants to send, move or delete before you approve it. See [Security](security.md#emails-that-give-orders).
 
 ### Why is a tool missing?
 
@@ -61,7 +61,7 @@ It works with a mail server that takes IMAP, and SMTP for sending, with a user n
 
 ### Can I use more than one account?
 
-Yes, up to 20 in one server, each with its own password and its own settings for sending and deleting. See [Several accounts](../../README.md#several-accounts).
+Yes, up to 20 in one server, each with its own password and its own settings for sending and deleting. [Several accounts](several-accounts.md) shows how, step by step.
 
 ### Can two MCP clients use it at once?
 

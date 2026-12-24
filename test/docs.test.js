@@ -33,6 +33,9 @@ const GUIDES = [
 	"docs/guide/index.md",
 	"docs/guide/getting-started.md",
 	"docs/guide/providers.md",
+	"docs/guide/security.md",
+	"docs/guide/several-accounts.md",
+	"docs/guide/for-the-ai.md",
 ];
 
 /** A Markdown file's tokens, as GitHub reads tables and inline code. */
