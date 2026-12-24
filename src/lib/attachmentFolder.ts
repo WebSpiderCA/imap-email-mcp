@@ -56,7 +56,7 @@ type MarkOptions = NonNullable<AccountConfig["markOptions"]>;
 /** One file as list_attachments lists it: its name, its size in bytes and when it was modified (ISO 8601). */
 type ListedFile = { name: string; size: number; modified: string };
 
-/** listFolderFiles' result: how many files there are, how many outbox/ names were left out, and the files listed. */
+/** AttachmentFolder.listFiles' result: how many files there are, how many outbox/ names were left out, and the files listed. */
 type FolderListing = { total: number; skipped: number; files: ListedFile[] };
 
 /** What received/ holds: its regular files' count and bytes. */

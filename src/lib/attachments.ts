@@ -1,6 +1,7 @@
 /**
- * IMAP Email MCP Server (Enterprise Fork): the attachment folder (ATTACHMENT_DIR, D3): received/ (download_attachment's
- * saves, safe names, Mark-of-the-Web) and outbox/ (the files a message attaches, B10).
+ * IMAP Email MCP Server (Enterprise Fork): the attachments a message brings and carries (D3): fetching one and saving it
+ * in received/ within the limits (download_attachment), the files of outbox/ a message attaches (B10), and the ones a
+ * stored draft keeps. What is done on disk is attachmentFolder.ts's.
  *
  * @license MIT
  */
@@ -471,17 +472,4 @@ export function keptAttachments(parsed: Pick<ParsedMail, "attachments">): KeptAt
 			...(cid ? { cid } : {}),
 		};
 	});
-}
-
-/** AttachmentFolder's check. */
-export function checkFolder(folder: AttachmentFolder, sub: "outbox" | "received"): void {
-	folder.check(sub);
-}
-
-/** AttachmentFolder's list. */
-export function listFolderFiles(
-	folder: AttachmentFolder,
-	sub: "outbox" | "received",
-): ReturnType<AttachmentFolder["listFiles"]> {
-	return folder.listFiles(sub);
 }

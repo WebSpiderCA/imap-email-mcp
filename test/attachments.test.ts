@@ -806,7 +806,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 		await withAttachments(b9Inbox(), [], async (mcp, r) => {
 			await call(mcp, "list_attachments"); // makes outbox/ and received/
 			const received = join(r.dir, "received");
-			// src/lib/attachments.ts imports these from node:fs; syncBuiltinESMExports carries the stand-ins over to its bindings.
+			// src/lib/attachmentFolder.ts imports these from node:fs; syncBuiltinESMExports carries the stand-ins over to its bindings.
 			const original = { writeSync: fs.writeSync, fstatSync: fs.fstatSync, realpath: fs.realpathSync.native };
 			let mode: "plain" | "foreign" | undefined;
 			let noIds = false;

@@ -10,9 +10,8 @@ import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { ATTACHMENT_SUBFOLDERS, attachmentFolders, MAX_LISTED_FILES } from "../attachmentFolder.ts";
+import type { AttachmentFolder } from "../attachmentFolder.ts";
 import {
-	checkFolder,
-	listFolderFiles,
 	MAX_DOWNLOAD_CALL_BYTES,
 	MAX_PART_INDEX,
 	MAX_RECEIVED_FILES,
@@ -39,14 +38,14 @@ type AttachmentToolsConfig = Pick<
 /** One of ATTACHMENT_DIR's two folders, from ATTACHMENT_SUBFOLDERS: `outbox` or `received`. */
 type AttachmentSubfolder = (typeof ATTACHMENT_SUBFOLDERS)[number];
 
-/** The files listFolderFiles lists for one folder: name, size in bytes and modified, newest first. */
-type ListedFiles = ReturnType<typeof listFolderFiles>["files"];
+/** The files AttachmentFolder.listFiles lists for one folder: name, size in bytes and modified, newest first. */
+type ListedFiles = ReturnType<AttachmentFolder["listFiles"]>["files"];
 
 /**
  * list_attachments' result. For each folder: its files, at most MAX_LISTED_FILES; `<folder>_total` and
  * `<folder>_truncated` (true) only when it has more; and `<folder>_not_attachable`, how many files were left out because
- * they can never be attached, only when there are any (listFolderFiles counts them in outbox/ only, so received/ never
- * has it). The outbox keys come first, each folder's in that order.
+ * they can never be attached, only when there are any (listFiles counts them in outbox/ only, so received/ never has
+ * it). The outbox keys come first, each folder's in that order.
  */
 type AttachmentsListing = Record<AttachmentSubfolder, ListedFiles> & {
 	[Key in `${AttachmentSubfolder}_total` | `${AttachmentSubfolder}_not_attachable`]?: number;
@@ -161,11 +160,11 @@ export const attachmentHandlers = {
 	 *   read (nothing is listed then, not even the other folder).
 	 */
 	async list_attachments(config: AccountConfig): Promise<AttachmentsListing> {
-		const folders = attachmentFolders(config);
+		const attachmentFolder = attachmentFolders(config);
 		// The loop below sets both folders' lists before the object is returned (or it throws).
 		const out = {} as AttachmentsListing;
 		for (const sub of ATTACHMENT_SUBFOLDERS) {
-			const { total, skipped, files } = listFolderFiles(folders, sub);
+			const { total, skipped, files } = attachmentFolder.listFiles(sub);
 			out[sub] = files;
 			if (total > files.length) Object.assign(out, { [`${sub}_total`]: total, [`${sub}_truncated`]: true });
 			if (skipped) {
@@ -202,12 +201,12 @@ export const attachmentHandlers = {
 		config: AccountConfig,
 		args: ArgsOf<typeof DOWNLOAD_ATTACHMENT_INPUT>,
 	): Promise<SaveResult[]> {
-		const folders = attachmentFolders(config);
+		const attachmentFolder = attachmentFolders(config);
 		const uid = parseUid(args.uid);
 		const folder = parseFolder(args.folder, "INBOX");
 		const given = args.index !== undefined && args.index !== null;
 		const index = given ? parseWholeNumber(args.index, "index", 0, MAX_PART_INDEX) : undefined;
-		checkFolder(folders, "received");
+		attachmentFolder.check("received");
 		return withImap(config, async (client: ImapFlow): Promise<SaveResult[]> => {
 			// Read-only (EXAMINE), and every part is fetched with BODY.PEEK: nothing is marked read.
 			await client.mailboxOpen(folder, { readOnly: true });
@@ -251,7 +250,7 @@ export const attachmentHandlers = {
 					});
 				else {
 					try {
-						results.push(await saveAttachment(client, config, folders, uid, a, call));
+						results.push(await saveAttachment(client, config, attachmentFolder, uid, a, call));
 					} catch (err) {
 						if (err instanceof FolderChanged) stopped = err.message;
 						results.push({ ...entry, failed: stopped ?? unexpectedFailure(err) });
