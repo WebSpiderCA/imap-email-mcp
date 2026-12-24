@@ -21,7 +21,7 @@ flowchart TB
         entry["<b>Start</b><br/>index"]
         server["<b>Server</b><br/>server"]
         tools["<b>Tools</b><br/>read, drafts, organise, attachments, send, common"]
-        mailbox["<b>Mailbox work</b><br/>search, thread, move, send"]
+        mailbox["<b>Mailbox work</b><br/>search, thread, move, send, sentDrafts"]
         clients["<b>Connections</b><br/>imapClient, smtpClient"]
         config["<b>Settings</b><br/>config"]
         messages["<b>Messages</b><br/>compose, message"]
@@ -43,7 +43,7 @@ flowchart TB
 | Start                 | [`index.ts`](../src/index.ts)                                                                              | Checks the settings, reads the passwords, opens the log and the attachment folders, connects to the client                                                            |
 | Server                | [`server.ts`](../src/lib/server.ts)                                                                        | The tool list; chooses the account and the handler of each call; makes the result                                                                                     |
 | Tools                 | [`src/lib/tools/`](../src/lib/tools)                                                                       | One file per group of tools: definitions and handlers. A group never imports another group, only `common.ts`                                                          |
-| Mailbox work          | `search`, `thread`, `move`, `send`                                                                         | Work on a connection that is already open: listing, conversations, moving and deleting, the Sent copy                                                                 |
+| Mailbox work          | `search`, `thread`, `move`, `send`, `sentDrafts`                                                           | Work on a connection that is already open: listing, conversations, moving and deleting, the Sent copy. `sentDrafts`: the drafts this process is sending or has sent   |
 | Connections           | [`imapClient.ts`](../src/lib/imapClient.ts), [`smtpClient.ts`](../src/lib/smtpClient.ts)                   | The only two modules that open a network connection                                                                                                                   |
 | Settings              | [`config.ts`](../src/lib/config.ts)                                                                        | Reads and checks every setting; works out which tools the settings allow                                                                                              |
 | Messages              | `compose`, `message`                                                                                       | Builds a message to save or send; reads a stored one                                                                                                                  |
@@ -279,13 +279,15 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   they will be sent, and names that differ only in case count as one unless the mail server lists both
   ([`imapClient.ts`](../src/lib/imapClient.ts), `sameFolder`).
   Test: [`organise.test.ts`](../test/organise.test.ts), "refused by name with and without the prefix, and in another case".
-- **It sends a draft twice, or repeats a send that looks failed.** A draft being sent, already sent, or whose outcome is unknown is refused. When the connection
+- **It sends a draft twice, or repeats a send that looks failed.** A draft being sent, already sent, or whose outcome is unknown is refused
+  ([`sentDrafts.ts`](../src/lib/sentDrafts.ts), one record for the whole process). When the connection
   drops after the message was handed over, the error says that it may have gone out. Once the SMTP server has accepted a
   message, what fails afterwards is in the result beside `sent: true` ([`tools/send.ts`](../src/lib/tools/send.ts),
   [`smtpClient.ts`](../src/lib/smtpClient.ts)).
   Tests: [`tools.test.ts`](../test/tools.test.ts), "sends a draft once when two send_draft calls for it run at the same time";
   [`send.test.ts`](../test/send.test.ts), "refuses a second send when the draft stayed because", "is refused from then on",
-  "send_draft and send_email report a connection that fails to log out and then to close".
+  "is refused by the second server while the first is sending it",
+  "send_draft and send_email report a connection that fails to log out and then to close"; [`sentdrafts.test.ts`](../test/sentdrafts.test.ts).
 - **It acts on the wrong account.** With several accounts every call must name its account, and one tool call changes one
   account only ([`server.ts`](../src/lib/server.ts)).
   Tests: [`accounts.test.ts`](../test/accounts.test.ts), "account missing, unknown or not a string is refused, listing the
