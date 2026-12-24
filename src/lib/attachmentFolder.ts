@@ -361,8 +361,8 @@ function isAccountsFile(config: Pick<AccountConfig, "accountsFile" | "accountsFi
 /**
  * AttachmentFolder: one account's attachment folder, as it was found at startup. attachmentFolders gives an account's.
  *
- * It holds the real paths found then, and nothing gives them out or takes a path: a caller names outbox/ or received/, or
- * a file in one of them. Whatever lists the folder or opens a file in it checks first that the folder is still the one
+ * It holds the real paths found then, and no method gives them out or takes a path: a caller names outbox/ or received/,
+ * or a file in one of them. Whatever lists the folder or opens a file in it checks first that the folder is still the one
  * found (check).
  */
 export class AttachmentFolder {
@@ -566,10 +566,12 @@ export class AttachmentFolder {
 	 *
 	 * @param name The name writeReceived returned.
 	 * @param options config.markOptions (tests only); undefined otherwise.
-	 * @return markFromInternet's promise.
+	 * @return markFromInternet's promise. Throws EmailMcpError "unsafe file name" if the name held a separator (unreachable).
 	 */
 	public markReceived(name: string, options: MarkOptions | undefined): Promise<boolean | string> {
-		return markFromInternet(join(this.paths.received, name), options);
+		const target = join(this.paths.received, name);
+		if (dirname(target) !== this.paths.received) throw new EmailMcpError("unsafe file name"); // unreachable: no separator
+		return markFromInternet(target, options);
 	}
 
 	/**

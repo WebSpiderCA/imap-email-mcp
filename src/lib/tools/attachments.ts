@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { ATTACHMENT_SUBFOLDERS, attachmentFolders, MAX_LISTED_FILES } from "../attachmentFolder.ts";
-import type { AttachmentFolder } from "../attachmentFolder.ts";
+import type { AttachmentFolder, AttachmentSubfolder } from "../attachmentFolder.ts";
 import {
 	MAX_DOWNLOAD_CALL_BYTES,
 	MAX_PART_INDEX,
@@ -34,9 +34,6 @@ type AttachmentToolsConfig = Pick<
 	ToolConfig,
 	"maxAttachmentBytes" | "maxReceivedBytes" | "receivedLimit" | "downloadCallBytes"
 >;
-
-/** One of ATTACHMENT_DIR's two folders, from ATTACHMENT_SUBFOLDERS: `outbox` or `received`. */
-type AttachmentSubfolder = (typeof ATTACHMENT_SUBFOLDERS)[number];
 
 /** The files AttachmentFolder.listFiles lists for one folder: name, size in bytes and modified, newest first. */
 type ListedFiles = ReturnType<AttachmentFolder["listFiles"]>["files"];
