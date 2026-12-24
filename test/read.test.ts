@@ -281,6 +281,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.equal(csv.attachments[0]?.content_type, "text/csv");
 			assert.equal(csv.text.trim(), "The numbers", "the csv is not the body");
 			assert.equal((await call(mcp, "get_email", { uid: 5 })).attachments[0]?.filename, "x.pdf");
+			// Typed as if `embedded` were always true; a cast and not `?.`, so that a missing attachment still fails.
 			const photo = (await call(mcp, "get_email", { uid: 3 })).attachments[0] as object as { embedded?: boolean };
 			assert.equal(photo.embedded, undefined, "inline, but not embedded");
 		});

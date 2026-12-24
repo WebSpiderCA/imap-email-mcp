@@ -466,9 +466,13 @@ const GUTTERS_NEWEST = {
 
 function trimStorage(layout: LayoutName): LayoutStorage {
 	const storage = LAYOUTS[layout].storage() as LayoutStorage;
-	const root = layout === "gmail" ? "" : "INBOX.";
+	const path = LAYOUTS[layout].archive;
+	const [root, name] = (layout === "gmail" ? ["", path] : ["INBOX.", path.slice("INBOX.".length)]) as [
+		"" | "INBOX.",
+		"Archive",
+	];
 	// UIDs 1-19 as ARCHIVE lists them, then the long conversation's even messages (UIDs 20-30), then UIDs 31-32
-	storage[root].folders.Archive.messages = [
+	storage[root].folders[name].messages = [
 		...ARCHIVE,
 		...LONG.filter((_, i) => i % 2 === 0),
 		GUTTERS_OLDEST,
