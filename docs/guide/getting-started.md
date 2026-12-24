@@ -37,6 +37,8 @@ Please set these variables before starting the server.
 
 That is the right answer here. The server runs, and it has no settings yet.
 
+If PowerShell says that running scripts is disabled, add `.cmd` to the first word of the line: `npx.cmd` here, and `claude.cmd` later on. In a client's settings, `npx` stays as it is.
+
 If you see that `imap-email-mcp` isn't recognized or wasn't found, you are probably in a folder with a copy (a clone) of this project's code. Go to another folder and try again. The same goes for your client: don't start it in that folder.
 
 ## 2. Get your mail settings
@@ -119,7 +121,7 @@ claude mcp remove imap-email -s user
 
 ### Claude Desktop
 
-1. Open the **Claude** menu in the system's menu bar, not the settings inside the window. Choose **Settings**, then **Developer**, then **Edit Config**. This opens the settings file, **claude_desktop_config.json**, or shows you where it is.
+1. Open **Settings** from the app's own **Claude** menu (on a Mac, in the bar at the top of the screen), not the settings of your Claude account. Choose **Developer**, then **Edit Config**. This opens the settings file, **claude_desktop_config.json**.
 2. If the file is empty or holds only `{}`, replace all of it with this:
 
    <!-- prettier-ignore -->
@@ -281,7 +283,7 @@ Press Ctrl+C to stop it. The settings are then right, and the problem is in the 
 
 - Compare the settings in the client with the ones you just used, letter by letter.
 - If you installed Node.js while the client was open, quit the client completely and start it again.
-- On Linux, the client may start the server without the variable that leads to your password store. The message is then that the password can't be read, though it can be when you start the server by hand. Run the line below, and add the variable and the value it prints to the client's `env`.
+- On Linux, the client may start the server without the variable that leads to your password store. The message is then that the password wasn't found, though it is when you start the server by hand. Run the line below, and add the variable and the value it prints to the client's `env`.
 
 ```bash
 echo "$DBUS_SESSION_BUS_ADDRESS"

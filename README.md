@@ -35,6 +35,8 @@ In a project that has the package installed, `npm audit signatures` checks npm's
 
 ## Quick Start
 
+New to MCP servers? The [user guide](docs/guide/index.md) goes through this step by step, with the settings for each mail provider and what to do when something doesn't work.
+
 Requires Node.js 22.18 or later (`node --version`). There is nothing to install first: your MCP client starts the server from npm with this command, as the examples below set up.
 
 ```bash
@@ -151,7 +153,7 @@ Add to your config file:
 - **Delete** - Move one or many to Trash (permanent deletion only when enabled, one message at a time)
 - **Attachments** - Optional (`ATTACHMENT_DIR`): save an email's attachments into one folder you chose, never overwriting anything, and attach files to drafts and sent mail only from that folder's `outbox/`, by name; no tool takes a path. A forward (`forward_uid`) also carries the forwarded message's own attachments, from the mailbox, with or without `ATTACHMENT_DIR`
 - **Send** - Optional (`ALLOW_SEND=true`): send a new email, or send a draft you reviewed exactly as saved; copies sent mail to your Sent folder
-- **Multi-provider support** - Gmail, Outlook, Yahoo, Fastmail, 163.com, Proton Mail Bridge, Dovecot/cPanel hosts and any standard IMAP provider; Drafts/Sent/Trash are found by their SPECIAL-USE flags
+- **Multi-provider support** - Gmail, Yahoo, Fastmail, iCloud, 163.com, Proton Mail Bridge, Dovecot/cPanel hosts and any IMAP provider that takes a password (Outlook.com and Microsoft 365 [no longer do](docs/guide/providers.md#outlookcom-and-microsoft-365)); Drafts/Sent/Trash are found by their SPECIAL-USE flags
 
 ## Configuration
 
@@ -681,7 +683,7 @@ go on.
      ```bash
      ./scripts/save-password.sh imap-email-mcp
      ```
-2. In the MCP client's config, replace `IMAP_PASSWORD=...` with `IMAP_PASSWORD_CREDENTIAL=imap-email-mcp`. For a name with spaces, quotes, a backslash or a control character, copy the JSON line the script printed into the client's JSON config as it is (it is already escaped); in a shell command such as `claude mcp add -e`, quote the name for that shell. For a separate SMTP password, save a second one and set `SMTP_PASSWORD_CREDENTIAL`; otherwise SMTP uses the IMAP password, but only when `SMTP_HOST` is unset or the same host as `IMAP_HOST`. For a provider with its own SMTP host (Gmail, Outlook, Yahoo, ...) set `SMTP_PASSWORD_CREDENTIAL` to the same name.
+2. In the MCP client's config, replace `IMAP_PASSWORD=...` with `IMAP_PASSWORD_CREDENTIAL=imap-email-mcp`. For a name with spaces, quotes, a backslash or a control character, copy the JSON line the script printed into the client's JSON config as it is (it is already escaped); in a shell command such as `claude mcp add -e`, quote the name for that shell. For a separate SMTP password, save a second one and set `SMTP_PASSWORD_CREDENTIAL`; otherwise SMTP uses the IMAP password, but only when `SMTP_HOST` is unset or the same host as `IMAP_HOST`. For a provider with its own SMTP host (Gmail, Fastmail, Yahoo, ...) set `SMTP_PASSWORD_CREDENTIAL` to the same name.
 3. To delete it: the same command with `--remove`. Without a clone: `cmdkey /delete:imap-email-mcp` (Windows), `security delete-generic-password -s imap-email-mcp -a imap-email-mcp` (macOS) or `secret-tool clear service imap-email-mcp application imap-email-mcp` (Linux).
 
 How it works:
@@ -701,17 +703,19 @@ How it works:
 
 ### Provider Settings
 
+[Mail providers](docs/guide/providers.md) in the user guide has each provider's settings in full, with the links to its own pages.
+
 | Provider | IMAP_HOST | SMTP_HOST | Notes |
 |----------|-----------|-----------|-------|
 | **Gmail** | `imap.gmail.com` | `smtp.gmail.com` | [Create App Password](https://myaccount.google.com/apppasswords) |
-| **Outlook** | `outlook.office365.com` | `smtp.office365.com` | Use port 587, SMTP_SECURE=false (STARTTLS, required by default: `SMTP_REQUIRE_TLS`) |
+| **Outlook.com, Microsoft 365** | | | Doesn't work: Microsoft takes no password for IMAP any more, only OAuth 2.0, which this server doesn't have ([why](docs/guide/providers.md#outlookcom-and-microsoft-365)) |
 | **Yahoo** | `imap.mail.yahoo.com` | `smtp.mail.yahoo.com` | Generate App Password in settings |
 | **Fastmail** | `imap.fastmail.com` | `smtp.fastmail.com` | App Password from Privacy & Security |
-| **iCloud** | `imap.mail.me.com` | `smtp.mail.me.com` | [Generate App Password](https://appleid.apple.com/) |
+| **iCloud** | `imap.mail.me.com` | `smtp.mail.me.com` | [Generate App Password](https://account.apple.com/). For sending: `SMTP_PORT=587`, `SMTP_SECURE=false` (STARTTLS, required by default: `SMTP_REQUIRE_TLS`) |
 | **163.com** (NetEase) | `imap.163.com` | `smtp.163.com` | Turn on IMAP/SMTP in the web mail's settings and use the authorization code it gives as the password. The server refuses to open folders for a client that doesn't identify itself; this one does (see below) |
 | **Proton Mail Bridge** | `127.0.0.1` | `127.0.0.1` | Ports 1143 and 1025, `IMAP_TLS=false`, `SMTP_SECURE=false`; see [Proton Mail Bridge](#proton-mail-bridge) |
 
-Where `SMTP_HOST` is another host than `IMAP_HOST` (every row but Proton Mail Bridge), sending (`ALLOW_SEND=true`) needs `SMTP_PASSWORD` or `SMTP_PASSWORD_CREDENTIAL` (the same credential name as `IMAP_PASSWORD_CREDENTIAL` is fine): the IMAP password is never sent to another host on its own.
+Where `SMTP_HOST` is another host than `IMAP_HOST` (every row with hosts but Proton Mail Bridge), sending (`ALLOW_SEND=true`) needs `SMTP_PASSWORD` or `SMTP_PASSWORD_CREDENTIAL` (the same credential name as `IMAP_PASSWORD_CREDENTIAL` is fine): the IMAP password is never sent to another host on its own.
 
 When the IMAP server advertises `ID` (RFC 2971), the client identifies itself as `imap-email-mcp` and its version, and sends nothing else (no vendor, operating system, user or host). The server's own ID is used only to recognise Proton Mail Bridge for `SMTP_SAVE_SENT=auto` (an ID name that starts with "proton", in any case, after any leading spaces); it is never shown to the assistant.
 
