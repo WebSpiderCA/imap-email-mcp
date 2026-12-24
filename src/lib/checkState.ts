@@ -48,7 +48,7 @@ type FolderState = { uidvalidity: string; last_uid: number; checked_at: string }
 /** One account's entry: the mailbox it is for (serverId's 16 hex characters) and its folders by name. */
 type AccountState = { server: string; folders: Map<string, FolderState> };
 
-/** The accounts' entries by account name: Maps, so an account or folder named `__proto__` is only a key. */
+/** The accounts' entries by stateKey's keys: Maps, so an account or folder named `__proto__` is only a key. */
 type StateAccounts = Map<string, AccountState>;
 
 /** readState's result: the entries, and `warning` (only when the file is corrupt; the entries are then empty). */
@@ -223,6 +223,43 @@ export function serverId(config: ServerIdConfig): string {
 		String(config.imap.user ?? ""),
 	];
 	return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+}
+
+/** How much of an account's name a key made of the name and the mailbox has, so that it is an ACCOUNT_NAME too (32 at most). */
+const KEY_NAME_CHARS = 15;
+
+/**
+ * The key of an account's entry. It is the account's name, unless that key has another mailbox's entry: servers with one
+ * account each all call it `default`, and may share IMAP_STATE_DIR (3.0's audit). Then it is a key made of the name and the
+ * mailbox, so neither takes the other's place. The format is unchanged: such a key is a valid account name.
+ *
+ * @param accounts The state's entries.
+ * @param account The account's name.
+ * @param server serverId of the account's config.
+ * @return The key of the entry for this mailbox, or the one to add it under.
+ */
+function stateKey(accounts: StateAccounts, account: string, server: string): string {
+	const named = accounts.get(account);
+	if (named?.server === server) return account;
+	const second = `${account.slice(0, KEY_NAME_CHARS)}-${server}`;
+	return named || accounts.get(second)?.server === server ? second : account;
+}
+
+/**
+ * Find what is stored for an account's mailbox.
+ *
+ * @param accounts The state's entries (readState's).
+ * @param account The account's name.
+ * @param server serverId of the account's config.
+ * @return The mailbox's folders by name; undefined when nothing is stored for it, whatever is stored under the name.
+ */
+export function findFolders(
+	accounts: StateAccounts,
+	account: string,
+	server: string,
+): ReadonlyMap<string, FolderState> | undefined {
+	const entry = accounts.get(stateKey(accounts, account, server));
+	return entry?.server === server ? entry.folders : undefined;
 }
 
 /**
@@ -445,8 +482,8 @@ function removeCopy(path: string): void {
 /**
  * mark_checked: this account's entry for `folder` set to `uid` under `uidvalidity`, and the UID stored returned. The
  * file is re-read first and merged: for the same server and UIDVALIDITY the larger UID is kept, so the stored UID
- * never moves backward, and every other entry (accounts no longer configured too) is kept as it is. An entry for
- * another server is replaced whole. Refused, nothing written, past MAX_ACCOUNTS accounts, MAX_STATE_FOLDERS folders or
+ * never moves backward, and every other entry (accounts no longer configured too, and another mailbox's under the same
+ * name: stateKey) is kept as it is. Refused, nothing written, past MAX_ACCOUNTS mailboxes, MAX_STATE_FOLDERS folders or
  * MAX_STATE_BYTES; a file or folder that can't be written fails naming IMAP_STATE_DIR, saying nothing was marked.
  * The folder name, UID and UIDVALIDITY (the server's answers) are checked before anything is made; IMAP_STATE_DIR is
  * then made if missing (owner-only, 0700). From the re-read to the write it holds the lock (withStateLock), waiting for
@@ -457,7 +494,7 @@ function removeCopy(path: string): void {
  * @param options The entry: `account`, `server` (serverId), `folder`, `uidvalidity` and `uid`; `now` for the tests.
  * @return A promise of the UID stored: `uid`, or the stored one when it is larger under the same server and
  *   UIDVALIDITY. It rejects with InputError, nothing made, for a folder name the file can't hold or a UID or
- *   UIDVALIDITY it can't hold; InputError, nothing written, for a new account past MAX_ACCOUNTS, a new folder past
+ *   UIDVALIDITY it can't hold; InputError, nothing written, for a new mailbox past MAX_ACCOUNTS, a new folder past
  *   MAX_STATE_FOLDERS, or a file that would pass MAX_STATE_BYTES; EmailMcpError "IMAP_STATE_DIR: the state could not be
  *   written (CODE, else the message, else "error"), so nothing was marked checked" when IMAP_STATE_DIR can't be made,
  *   the lock had, the corrupt file kept or the new one written; readState's Errors as they are; RangeError when `now`
@@ -507,11 +544,12 @@ export async function markChecked(
 	const mark = (replace: (text: string) => void): number => {
 		const current = readState(dir);
 		const accounts = current.accounts;
-		let entry = accounts.get(account);
+		const key = stateKey(accounts, account, server);
+		let entry = accounts.get(key);
 		if (!entry || entry.server !== server) {
 			if (!entry && accounts.size >= MAX_ACCOUNTS) {
 				throw new InputError(
-					`${STATE_VAR} holds ${MAX_ACCOUNTS} accounts, the most, so account "${account}" was not marked checked`,
+					`${STATE_VAR} holds the marks of ${MAX_ACCOUNTS} mailboxes, the most, so account "${account}" was not marked checked`,
 				);
 			}
 			entry = { server, folders: new Map() };
@@ -524,7 +562,7 @@ export async function markChecked(
 		}
 		const lastUid = old && old.uidvalidity === uidvalidity ? Math.max(old.last_uid, uid) : uid;
 		entry.folders.set(folder, { uidvalidity, last_uid: lastUid, checked_at: now.toISOString() });
-		accounts.set(account, entry);
+		accounts.set(key, entry);
 		const text = serialize(accounts);
 		if (Buffer.byteLength(text) > MAX_STATE_BYTES) {
 			throw new InputError(

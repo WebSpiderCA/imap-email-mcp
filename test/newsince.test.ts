@@ -36,7 +36,16 @@ import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { InputError } from "../src/lib/errors.ts";
 import type { AccountConfig, ServerConfig } from "../src/types/index.ts";
 import type { CommandHandler, MockPlugin } from "./support/hoodiecrow.ts";
-import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv, type ListedTool } from "./support/mcp.ts";
+import {
+	call,
+	connectConfig,
+	connectMcp,
+	envFor,
+	INDEX_PATH,
+	indexEnv,
+	type ListedTool,
+	type Reply,
+} from "./support/mcp.ts";
 import {
 	accountImap,
 	type AccountImap,
@@ -635,7 +644,7 @@ describe("new mail since the last check (B23)", () => {
 		);
 	});
 
-	it("a changed UIDVALIDITY: uidvalidity_changed, re-baselined on mark; another server is a first check, its entry replaced", async () => {
+	it("a changed UIDVALIDITY: uidvalidity_changed, re-baselined on mark; another server is a first check, its entry kept", async () => {
 		await withState(async ({ mcp, stateDir, env }) => {
 			const server = serverId(loadConfig(env) as AccountConfig);
 			writeState(stateDir, {
@@ -663,9 +672,12 @@ describe("new mail since the last check (B23)", () => {
 			assert.equal(other.first_check, true);
 			assert.equal(other.stored_uid, undefined);
 			assert.deepEqual(uids(other), [31, 30, 29], "not compared with the other mailbox's 30");
-			const replaced = stateOf(stateDir).accounts.default;
-			assert.equal(replaced.server, server);
-			assert.deepEqual(Object.keys(replaced.folders), ["INBOX"], "the other mailbox's entries are gone");
+			const { accounts } = stateOf(stateDir) as { accounts: Record<string, AccountEntry | undefined> };
+			assert.deepEqual(accounts.default?.folders.INBOX, inboxEntry(30), "the other mailbox's entry is kept");
+			const own = accounts[`default-${server}`];
+			assert.deepEqual([own?.server, Object.keys(own?.folders ?? {})], [server, ["INBOX"]]);
+			const again = await call(mcp, "list_emails", { new_only: true });
+			assert.deepEqual([again.first_check, again.stored_uid, again.total_matches], [undefined, 31, 0]);
 		});
 	});
 
@@ -922,7 +934,7 @@ describe("new mail since the last check (B23)", () => {
 			const twenty = readFileSync(join(dir, STATE_FILE), "utf8");
 			await refused(
 				() => mark("a20"),
-				/^IMAP_STATE_DIR holds 20 accounts, the most, so account "a20" was not marked checked$/,
+				/^IMAP_STATE_DIR holds the marks of 20 mailboxes, the most, so account "a20" was not marked checked$/,
 			);
 			assert.equal(readFileSync(join(dir, STATE_FILE), "utf8"), twenty);
 			assert.equal(await mark("a0"), 5);
@@ -1233,5 +1245,39 @@ describe("new mail since the last check: what the server sends and what a mark m
 			},
 			{ extra: { IGNORE_SENDERS: "noreply@" } },
 		);
+	});
+
+	// Three servers with one mailbox each: a client that has an entry for each calls every one of their accounts "default".
+	it("servers with different mailboxes and the same account name share a state folder, and lose no mark", async (t) => {
+		await inTempDir(async (base) => {
+			const stateDir = join(base, "state");
+			const check = async (mcp: Client): Promise<Reply<"list_emails">> =>
+				call(mcp, "list_emails", { new_only: true, mark_checked: true, limit: 5, previews: false });
+			const servers: { imap: AccountImap; mcp: Client }[] = [];
+			t.after(() => Promise.all(servers.map(({ mcp, imap }) => mcp.close().finally(() => imap.server.close()))));
+			for (const user of ["a@example.com", "b@example.com", "c@example.com"]) {
+				const imap = await accountImap("gmail", user, "pw");
+				const login = { IMAP_USER: user, IMAP_PASSWORD: "pw", IMAP_STATE_DIR: stateDir };
+				servers.push({ imap, mcp: await connectMcp(envFor(imap.port, login)) });
+			}
+			for (const { mcp } of servers) assert.equal((await check(mcp)).first_check, true);
+			for (const { imap } of servers) for (let i = 0; i < 7; i++) await append(imap.port, `new ${i}`);
+			// In turns, as clients do: the oldest 5 of the 7 new ones, then the last 2.
+			for (const expected of [[36, 35, 34, 33, 32], [38, 37], []]) {
+				for (const { mcp } of servers) {
+					const res = await check(mcp);
+					assert.deepEqual([res.first_check, uids(res)], [undefined, expected]);
+				}
+			}
+			const { accounts } = stateOf(stateDir) as { accounts: Record<string, AccountEntry> };
+			for (const [name, { server }] of Object.entries(accounts)) {
+				assert.match(name, /^[a-z0-9][a-z0-9_-]{0,31}$/, "a name that 2.3.0 reads");
+				assert.ok(name === "default" || name === `default-${server}`, name);
+			}
+			// The first mailbox's entry removed by hand: the others still find theirs.
+			delete accounts.default;
+			writeState(stateDir, { version: 1, accounts });
+			assert.equal((await check((servers[1] as (typeof servers)[number]).mcp)).stored_uid, 38);
+		});
 	});
 });

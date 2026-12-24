@@ -185,7 +185,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   the same moment, the later one could write over the earlier one, and the next check then passed over mail or listed it
   again. A mark now takes a lock in the folder (`state.lock`), waiting for it at most 5 seconds, and fails, saying
   nothing was marked, when it can't have it. On Windows a mark also waits while another program has `state.json` open,
-  where it used to fail at once. Every process must be this version, and network drives aren't covered. See [New mail
+  where it used to fail at once. Two servers that give different mailboxes the same account name, as servers with one
+  account each do (`default`), no longer replace each other's marks, which made the next check a first one and passed over
+  new mail. An account that you move to another mail server starts anew, as before. The file's format is unchanged. Every process must be this version, and network drives aren't covered. See [New mail
   since the last check](docs/reference/configuration.md#new-mail-since-the-last-check). In 2.3.0 too.
 - **`get_email` and `get_draft` show every recipient when a message repeats its To, Cc or Bcc header.** Such a field was
   left out of the result, so a sender could hide recipients from the reader by writing the header twice. The addresses

@@ -683,12 +683,12 @@ After the first two, try again: another copy of the server was using the folder.
 
 ```text
 IMAP_STATE_DIR can't store this folder's name (at most 1000 characters, no line break or NUL), so nothing was marked checked
-IMAP_STATE_DIR holds 20 accounts, the most, so account "<account>" was not marked checked
+IMAP_STATE_DIR holds the marks of 20 mailboxes, the most, so account "<account>" was not marked checked
 IMAP_STATE_DIR holds 500 folders for account "<account>", the most, so this folder was not marked checked
 mark_checked can't be used with <filters>: the mark moves to the highest UID listed, …
 ```
 
-The first three are limits of the state file. For the last, mark with `new_only` alone: a filter would leave out new mail that you would then never see.
+The first three are limits of the state file. Give the server another `IMAP_STATE_DIR` when it is full of mailboxes that other servers use. For the last, mark with `new_only` alone: a filter would leave out new mail that you would then never see.
 
 ### The state file is damaged
 

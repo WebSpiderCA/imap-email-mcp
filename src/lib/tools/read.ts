@@ -18,7 +18,7 @@ import type {
 	ToolConfig,
 	ToolSpec,
 } from "../../types/index.ts";
-import { markChecked, readState, serverId } from "../checkState.ts";
+import { findFolders, markChecked, readState, serverId } from "../checkState.ts";
 import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
 import { accountName } from "../config.ts";
 import { ImapError, InputError } from "../errors.ts";
@@ -667,7 +667,7 @@ async function listNew(
 	const account = accountName(config);
 	const server = serverId(config);
 	const state = readState(dir);
-	const entry = state.accounts.get(account);
+	const folders = findFolders(state.accounts, account, server);
 	// Set by `after` below, which listMessagesAfter calls before it resolves.
 	const opened: FolderCheck = { reason: null, uidvalidity: "", key: "" };
 	const listing = await withImap(config, (client: ImapFlow): Promise<AfterListing> =>
@@ -694,7 +694,7 @@ async function listNew(
 				opened.uidvalidity = String(box.uidValidity);
 				// The folder as the server was asked for it (INBOX in any case is INBOX), so one folder has one entry.
 				opened.key = typeof box.path === "string" && box.path ? box.path : folder;
-				const stored = entry && entry.server === server ? entry.folders.get(opened.key) : undefined;
+				const stored = folders?.get(opened.key);
 				if (!stored) opened.reason = "first_check";
 				else if (stored.uidvalidity !== opened.uidvalidity) opened.reason = "uidvalidity_changed";
 				else return stored.last_uid;

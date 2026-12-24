@@ -339,13 +339,13 @@ Only the emails that were asked for are listed and marked, also when the mail se
 
 ### The file with the marks
 
-It is `state.json` in that folder. For each account and folder it has the highest UID marked, the folder's UIDVALIDITY, and when it was marked. For each account it also has a 16-character hash of the host, port and user. It has no password, no address and nothing from an email. Nothing is stored or changed on the mail server.
+It is `state.json` in that folder. For each account and folder it has the highest UID marked, the folder's UIDVALIDITY, and when it was marked. For each account it also has a 16-character hash of the host, port and user, and a second mailbox under the same name has that hash in its own name. It has no password, no address and nothing from an email. Nothing is stored or changed on the mail server.
 
 - **Only you can read it on Linux and macOS** (mode 0600, and 0700 for a folder that the server makes). On Windows the folder decides, so choose one in your own user folder.
 - **On Linux and macOS the server doesn't start** when the folder, or one above it, can be written by others or belongs to another user, as for [the accounts file](#several-accounts). Someone who can write there could hide new mail from you with high marks. For a folder that doesn't exist yet, the nearest one above it that does is checked in the same way, and that one may not be shared, not even `/tmp`: make the folder yourself first (`mkdir -m 700`), or choose one in your home folder. A link on the way that leads nowhere is refused too.
-- **Its limits** are 20 accounts, 500 folders for each and 1 MiB. A mark past one of them is refused. Accounts you no longer have stay in it. A folder whose name has over 1,000 characters, a line break or a NUL character can be listed but not marked.
+- **Its limits** are 20 mailboxes, 500 folders for each and 1 MiB. A mark past one of them is refused. Mailboxes you no longer use stay in it, also when an account moved to another server. A folder whose name has over 1,000 characters, a line break or a NUL character can be listed but not marked.
 
-**Several copies of the server can share the folder,** such as two clients on one computer. All must be version 3.0 or later. A mark takes a lock, the folder `state.lock`, reads the file, adds its own entry and puts the new file in place of the old. So no copy loses another's mark, and none sees half a file.
+**Several copies of the server can share the folder,** such as two clients on one computer, with the same mailbox or with different ones: each mailbox has its own marks, also when two servers give their accounts the same name. All must be version 3.0 or later. A mark takes a lock, the folder `state.lock`, reads the file, adds its own entry and puts the new file in place of the old. So no copy loses another's mark, and none sees half a file.
 
 - A mark waits at most 5 seconds for the lock. Then it fails, and the next check lists the same emails again.
 - The lock of a program that has ended, or one that is over 30 seconds old, is taken over.
