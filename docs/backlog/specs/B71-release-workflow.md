@@ -235,6 +235,18 @@ tarball the same integrity as its file has. The registry answers 200 and 404 for
 --retry` prints one status only. The README's `gh attestation verify` line, with `--signer-workflow` and `--source-ref`, passes on
 a release of `cli/cli` and fails with another ref.
 
+### B71 review (PR #86), fix check 1
+
+omp on f0d00ab, 21:47 to 21:53: 40,122 tokens in, 37,089 out, 937,856 from its cache, $0.02. **Confirmed:** every finding is
+addressed, and the fixes bring no new defect. The dry run 51511977400 on that commit is green, and its artifacts could be
+downloaded while it still ran, as the first publish needs.
+
+#### Leftover nits (fix check 1)
+
+- `scripts/changelog-section.js`, `RULE`: a heading underlined with a single `-`, or with `=` and spaces after it, is still joined.
+- `scripts/changelog-section.js`, `RELATIVE_LINK`: a title in single quotes or parentheses leaves its link relative.
+- `CHANGELOG.md`, "both are attested": the SBOM is a statement about the tarball, as the README says, not a subject of its own.
+
 ### Would an `npm-shrinkwrap.json` in the package fix the 5 high findings? (an experiment; the owner decides)
 
 Tried on 2026-12-23 with this branch's tarball, installed in an empty folder and run with `npx`, from a stand-in registry on this
