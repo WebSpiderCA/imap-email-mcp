@@ -148,3 +148,15 @@ Claude read the whole diff, checked the facts against the documentation again an
 **Checked, nothing to change:** the facts in Step 0, `/plugin configure` (documented; the form itself wasn't tried), one
 version in every file, the packed list (150 files), the skill's tools and arguments after B68. A wrong port given with `--config` is refused with a
 clear message, and none of the values in that command is saved.
+
+### B70 review (PR #89), fix check 1
+
+omp on 8690629, 2026-12-23, 9 minutes, 3.41M tokens (3.27M of them cached), $0.04: **confirmed**, all fixed, no defect. (A
+first attempt had an empty prompt by mistake and was stopped after seconds.)
+
+#### Leftover nits (fix check 1)
+
+- `plugin/skills/email/SKILL.md`, the row "No `imap-email` tools at all": `/mcp` doesn't show a failure when a required setting is
+  empty; the server then isn't listed at all. The plugin's README has both cases.
+- `plugin/skills/email/SKILL.md`, the row "wrong version number": the same text can stand inside `STARTTLS with the SMTP server
+  failed (...)`, when `SMTP_SECURE` is `false` already. The server's own advice in that message applies then.
