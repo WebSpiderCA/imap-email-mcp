@@ -32,6 +32,8 @@ the omp and pi rule files in `.run/`.
 
 Each row says what state moves and why a class is better there. A module of pure functions stays as it is.
 
+The outcome is under "The list of refactors" below: not all of these are on it.
+
 ## Traps
 
 - Don't change an assertion to satisfy a type. A deliberately wrong argument gets a cast with a comment.
@@ -234,6 +236,67 @@ Built on B62a at 628b47d, with backlog-v3.0 (d0de62c: B62a, B62b, B70, B73, B74)
   - `newsince`: the mark moved back, a UID that is no number stored, a refusal that doesn't say the folder is one above.
   - `markdown`: raw HTML let through, links to any address, line breaks lost.
 
+### B62d's record
+
+Built on B62c at afe293a (PR #95), with backlog-v3.0 at e759fea (#95 merged) merged in. The steps above were followed as they are.
+
+- **No JavaScript test is left.** `support/mcp.js` and `mocks.js` are gone, every pattern is `*.test.ts`, and `testfiles.test.ts` fails for a
+  test in JavaScript (tried with one). `allowJs` stays in `tsconfig.test.json` only: `docs`, `dtsimports`, `naming` and `release` import
+  scripts of `scripts/`, which stay JavaScript; without it the type check has no types for them.
+- **What the code runs is as it was.** With the types taken out, each new file differs from the old one only where a type needed it:
+  `?.` where the test fails without the item, a table given a name so that it has a type, a small function that finds an item and
+  types it (`byUid`, `at`, `lastWith`), and `connectConfig` in `attachments`, a copy of `mcp.ts`'s, imported instead. Four `let` became
+  `const`, as the lint rules for TypeScript want. `messages.ts` looks each file up once instead of twice.
+- **Shared types changed,** in commits of their own: `Shown` (`mcp.ts`) reads a union of lists as one list, so `attachments[0]?.embedded`
+  compiles; `listedTool` (`mcp.ts`) finds a tool in a client's list.
+- **Names:** 1,145 tests in 176 suites before and after, 1,135 pass and 10 skip on Windows outside `npm test`: the same names,
+  nesting and outcomes. The integration tests, old and new, against a stand-in made of the mocks (no Docker used here): the
+  same 73 names and outcomes, 55 of them ok. CI runs them against the real servers.
+- **Broken code, each time caught** (three for each file; those under `integration/` against the stand-in):
+  - `attachments`: `.exe` not risky, a file with a second hard link attached, 600 files listed.
+  - `drafts`: 1,000 attachments forwarded, `reply_to_differs` left out, a signature inside ATTACHMENT_DIR read.
+  - `organise`: 300 UIDs taken, a move whose original stayed called moved, the same folder under another spelling not refused.
+  - `release`: publishing on any event, a commit that isn't on `main`, an empty changelog section.
+  - `plugin`: an older package version, a setting that reaches nothing, a tool name the server doesn't have.
+  - `docs`: a startup message changed in `src/`, a default the reference doesn't show, a one-word text taken for a message.
+  - `integrationhosts`: the SMTP host not checked, a name that only starts with `localhost`, only the first account checked.
+  - `integration/compose`: a Bcc sent, a reply's original not flagged, an attachment's bytes changed.
+  - `integration/login`: any certificate taken by IMAP, or by SMTP, and the error that doesn't say the password wasn't sent.
+  - `integration/organise`: a missing UID not named, the same folder under another spelling not refused, missing UIDs moved.
+  - `integration/read`: automated mail not hidden, `has_attachment` turned round, a mark one too low.
+  - `testfiles` (its patterns changed): test files left out of `npm test`, of `test:integration`, and of the coverage job.
+
+### The list of refactors
+
+Each module was read as it is after the conversion. A class is on the list when state is changed in several functions that must keep
+one rule together. The items are rows of `PLAN-3.0.md`, with a spec each:
+
+| Item | Class | From | The state it holds | Size |
+| ---- | ----- | ---- | ------------------ | ---- |
+| B92 | `SentDrafts` | `tools/send` | The process's drafts being sent, sent, or of unknown outcome | S |
+| B93 | `MatchScan` | `search` | What one listing may still check itself, and what it checked | S |
+| B94 | `HeaderThread` | `thread` | One lookup: the IDs kept and searched, the messages waiting, the bounds | M |
+| B95 | `AttachmentFolder` | `attachments` | The real paths found at startup, compared before every use | L |
+
+**Not on the list, though named above as candidates:**
+
+- **`imapClient`.** It holds nothing between calls: `withImap` opens a connection, runs the work and logs out, and the connection's
+  state is imapflow's own object. A class around that object would only pass its methods on, and hold no rule itself. The other
+  functions take only the methods they need (`Pick<ImapFlow, "search">`), so a test gives them a small stand-in; with a client class
+  each would need the whole. Keeping the folder list for one connection could save a LIST, but that changes behaviour and needs no
+  class.
+- **`smtpClient`.** `sendMessage` makes a transport, sends once and closes it. Its two flags (STARTTLS under way, the message handed over)
+  live in that one function. A class would be made, called once and dropped: the function under another name.
+- **`checkState`.** The functions do take `dir`, but `dir` is all there is to hold: the file is read again for every call, on purpose,
+  since other processes write it. A class would save one argument in a few calls, and invite someone to keep the entries, which would
+  lose marks.
+- **The state lock** (`stateLock`). Its state is the holder's folder, new for each try. `withStateLock` keeps it in one loop and always
+  gives it back; the lock's safety rests on a name never being used twice (B66). An object with that folder in a field could be used
+  after its lock was taken over.
+
+**The other modules:** `Logger` and `LogFile` are classes already. In the rest no state is changed by several functions that must keep a
+rule together: they stay modules of functions.
+
 
 ## Review
 
@@ -294,3 +357,34 @@ back it is 306, and 16 to 18: both fail.
 ### B62c review (PR #95), step 3: fix check 1
 
 omp on af24c7c: confirmed, nothing new. 2 minutes, 28 K tokens in (0.4 M cached), 10 K out, under $0.01. No nit is left over.
+
+### B62d review (PR #96), step 1
+
+omp on 70c0836: no defect, one minor finding and one nit. 10 minutes, 182 K tokens in (13.3 M cached), 63 K out, $0.08. The
+review stage compared each file, its types taken out, with the old one: no assertion is weaker, and a wrong argument is passed as it
+was (`organise` gives `organiseTools` `allowPermanentDelete: false` instead of nothing, which means the same). From CI's logs: the integration job ran the same 64 tests before and after, all pass, and the `dist` and coverage jobs as many as
+before (220 and 1,139). The other rows are the review stage's own, from reading the four specs against `src/`.
+
+| Finding | Outcome |
+| --- | --- |
+| Minor: `README.md`, "Development", still names the modules of `src/` as `.js` | Fixed in the three paragraphs that do |
+| Nit: `test/docs.test.ts`, `account?.description` in an `equal` that a missing value could pass (step 5 above) | Fixed: a cast. The test's count of the tools caught it already |
+| B95's spec moves functions that need name rules it leaves in `attachments.ts`: a cycle | Fixed: a trap says so, and that two uses are outside the folder's methods. It holds six paths, not five, and six functions take them |
+| B94's spec: `startIds` isn't the lookup's alone (`findThread` uses it), and only one direction of import makes no cycle; `send` and `tools/read` import what moves | Fixed: what moves, and what it touches |
+| B93's spec doesn't say that `checkEveryMatch` needs `DATE_BATCH`, which `search.ts` uses too | Fixed: it moves as well. So do the comments in `types` |
+| B92 to B95: `docs/architecture.md` names every module in a diagram and a table | Added to what each touches. The rest of B92's spec is right |
+
+### B62d review (PR #96), step 3: fix check 1
+
+omp on 45c1dfe: confirmed, both findings fixed and no defect. 6 minutes, 75 K tokens in (2.8 M cached), 45 K out, $0.03. It found
+three slips in the specs of the refactors, recorded here; the item that builds each one corrects it in its Step 0.
+
+#### Leftover nits (fix check 1)
+
+- `docs/backlog/specs/B94-thread-lookup-class.md`, "What moves": of what moves, `thread.ts` itself needs only `fetchThreadRows`, `startIds`,
+  `THREAD_FETCH` and `MAX_THREAD_SCAN`, not `linkIds` or `THREAD_ID` (`send.ts` imports that one). Under "Touches", the module list in
+  `docs/architecture.md` is a conflict too when two of the four are built at once.
+- `docs/backlog/specs/B95-attachment-folder-class.md`, "Touches": the comments in `src/types/index.ts` that name `attachments.ts` for
+  `readOutboxFile`, `writeReceived` and the accounts file's check are missing.
+- The same spec, "Goal" and the first trap: the handlers pass the paths to `listFolderFiles`, `saveAttachment` and `checkFolder` only, the
+  other functions get them from those; `showName` is used by `readOutboxFile` and `parseAttachments`, not by `listFolderFiles`.

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, localConfig } from "./integration/servers.js";
+import type { AccountConfig } from "../src/types/index.ts";
+import { connect, localConfig } from "./integration/servers.ts";
 
 const LOCAL = {
 	IMAP_HOST: "localhost",
@@ -17,19 +18,25 @@ const LOCAL = {
 };
 const REFUSED = /connect to localhost only/;
 
+/** localConfig for one account's settings. */
+const localAccount = (env: Record<string, string>): AccountConfig => localConfig(env) as AccountConfig;
+
+/** A change to LOCAL that is refused, and what it is. */
+const REFUSED_CHANGES: [string, Record<string, string>][] = [
+	["another IMAP host", { IMAP_HOST: "imap.example.com" }],
+	["another SMTP host", { SMTP_HOST: "smtp.example.com" }],
+	["a name that only starts like it", { IMAP_HOST: "localhost.example.com" }],
+	["an address of the local network", { SMTP_HOST: "192.168.1.10" }],
+	["no host", { IMAP_HOST: "" }],
+];
+
 describe("the integration tests connect to this machine only (B63)", () => {
 	it("takes localhost and 127.0.0.1", () => {
-		assert.equal(localConfig(LOCAL).imap.host, "localhost");
-		assert.equal(localConfig({ ...LOCAL, IMAP_HOST: "127.0.0.1" }).imap.host, "127.0.0.1");
+		assert.equal(localAccount(LOCAL).imap.host, "localhost");
+		assert.equal(localAccount({ ...LOCAL, IMAP_HOST: "127.0.0.1" }).imap.host, "127.0.0.1");
 	});
 
-	for (const [what, change] of [
-		["another IMAP host", { IMAP_HOST: "imap.example.com" }],
-		["another SMTP host", { SMTP_HOST: "smtp.example.com" }],
-		["a name that only starts like it", { IMAP_HOST: "localhost.example.com" }],
-		["an address of the local network", { SMTP_HOST: "192.168.1.10" }],
-		["no host", { IMAP_HOST: "" }],
-	]) {
+	for (const [what, change] of REFUSED_CHANGES) {
 		it(`refuses ${what}`, () => {
 			assert.throws(() => localConfig({ ...LOCAL, ...change }), REFUSED);
 			assert.throws(() => connect({ ...LOCAL, ...change }), REFUSED);
@@ -52,7 +59,7 @@ describe("the integration tests connect to this machine only (B63)", () => {
 			() => localConfig({ ...numbered, IMAP_2_HOST: "localhost", IMAP_2_SMTP_HOST: "smtp.example.com" }),
 			REFUSED,
 		);
-		assert.equal(localConfig({ ...numbered, IMAP_2_HOST: "localhost" }).accounts.length, 2);
+		assert.equal(localConfig({ ...numbered, IMAP_2_HOST: "localhost" }).accounts?.length, 2);
 		const dir = mkdtempSync(join(tmpdir(), "imap-mcp-b63-"));
 		try {
 			const file = join(dir, "accounts.json");

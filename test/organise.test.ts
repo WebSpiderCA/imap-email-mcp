@@ -3,15 +3,20 @@
 // and a capturing SMTP server (smtp-server). Two IMAP layouts are covered:
 //   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { organiseTools } from "../src/lib/tools/organise.ts";
 import { parseUidTarget } from "../src/lib/validation.ts";
-import { assertQuotesValue, call, connectMcp, envFor } from "./support/mcp.ts";
+import type { ToolArgs } from "../src/types/index.ts";
+import type { CommandHandler, MockImapServer, MockMessage, MockPlugin } from "./support/hoodiecrow.ts";
+import { assertQuotesValue, call, connectMcp, envFor, listedTool, type ListedTool, type Reply } from "./support/mcp.ts";
 import {
 	hoodiecrow,
 	inbox,
 	inspect,
+	type InspectedMessage,
+	type LayoutName,
 	LAYOUTS,
 	MUTATING_COMMANDS,
 	recordCommands,
@@ -19,28 +24,35 @@ import {
 	startImap,
 } from "./support/mocks.ts";
 
+/** The message with a UID, one the mailbox has. */
+const byUid = (messages: readonly InspectedMessage[], uid: number): InspectedMessage =>
+	messages.find((m) => m.uid === uid) as InspectedMessage;
+
+/** What a bulk result says of one UID, in its source_message or its failed. */
+const textFor = (texts: unknown, uid: number): string => (texts as Record<number, string>)[uid] as string;
+
 /** Each of the recorded mutating commands `sent` names exactly one UID, and that UID is in `allowed`. */
-function assertOneUidPerCommand(sent, allowed) {
+function assertOneUidPerCommand(sent: string[], allowed: number[]): void {
 	assert.ok(sent.length, "some command was recorded");
 	for (const line of sent) {
 		// The tools always send the UID form ({ uid: true }); a bare STORE/MOVE/COPY/EXPUNGE is a failure here
 		const m = /^\S+ UID (?:STORE|MOVE|COPY|EXPUNGE) (\S+)/i.exec(line);
 		assert.ok(m, `recognised: ${line}`);
-		assert.match(m[1], /^\d+$/, `one UID, no set or range: ${line}`);
+		assert.match(m[1] ?? "", /^\d+$/, `one UID, no set or range: ${line}`);
 		assert.ok(allowed.includes(Number(m[1])), `UID ${m[1]} was listed: ${line}`);
 	}
 }
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	describe(`${layout} layout: bulk mark and move (B7)`, () => {
 		const L = LAYOUTS[layout];
-		let imap;
-		let port;
-		let mcp;
+		let imap: MockImapServer;
+		let port: number;
+		let mcp: Client;
 		// Every mutating command the server receives, as sent: proves each names one UID
-		const mutations = [];
+		const mutations: string[] = [];
 		// Every SEARCH the server receives: the bulk form's existence check is one command for the whole list
-		const searches = [];
+		const searches: string[] = [];
 		before(async () => {
 			imap = await startImap(layout, [
 				recordCommands(MUTATING_COMMANDS, mutations),
@@ -51,12 +63,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 		after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		});
-		const flagsOf = async (folder) =>
+		const flagsOf = async (folder: string): Promise<Record<string, string[]>> =>
 			Object.fromEntries((await inspect(port, folder)).map((m) => [m.uid, m.flags.sort()]));
 		/** Each mutating command recorded since `from` names exactly one UID, and that UID is in `allowed`. */
-		const assertOneUidEach = (from, allowed) => assertOneUidPerCommand(mutations.slice(from), allowed);
+		const assertOneUidEach = (from: number, allowed: number[]): void =>
+			assertOneUidPerCommand(mutations.slice(from), allowed);
 
 		it("marks 5 listed UIDs in one call: 2 missing are not_found, the rest updated, neighbours untouched", async () => {
 			const before = await flagsOf("INBOX");
@@ -99,7 +112,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const many = Array.from({ length: 201 }, (_, i) => i + 1);
 			// Strings, 0 and lists over 200 break the schema (items: integer, minimum: 1; maxItems: 200): only a client that
 			// skips schema validation, like this one, sends them, and the server must still refuse them
-			const cases = [
+			const cases: [ToolArgs, RegExp][] = [
 				[{ uid: 3, uids: [5] }, /Give uid or uids, not both/],
 				[{}, /Give uid \(one message\) or uids/],
 				[{ uids: many }, /uids must have 1 to 200 entries \(got 201\)/],
@@ -154,9 +167,9 @@ for (const layout of Object.keys(LAYOUTS)) {
 			]);
 			const inbox = await inspect(port, "INBOX");
 			if (layout === "gmail") {
-				assert.deepEqual(Object.values(res.source_message), Array(5).fill("removed"));
-				assert.deepEqual(Object.keys(res.new_uids).map(Number), [13, 15, 17, 19, 21]);
-				for (const [old, fresh] of Object.entries(res.new_uids)) {
+				assert.deepEqual(Object.values(res.source_message as Record<number, string>), Array(5).fill("removed"));
+				assert.deepEqual(Object.keys(res.new_uids as object).map(Number), [13, 15, 17, 19, 21]);
+				for (const [old, fresh] of Object.entries(res.new_uids as Record<number, number>)) {
 					assert.equal(archive.find((m) => m.uid === fresh)?.parsed.subject, `Message ${old}`, `new_uids[${old}]`);
 				}
 				assert.equal(inbox.length, inboxBefore.length - 5);
@@ -164,13 +177,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 			} else {
 				assert.equal(res.new_uids, null, "no COPYUID without UIDPLUS");
 				assert.deepEqual(Object.keys(res.source_message).map(Number), [13, 15, 17, 19, 21]);
-				for (const message of Object.values(res.source_message))
+				for (const message of Object.values(res.source_message as Record<number, string>))
 					assert.match(message, /^flagged \\Deleted in the source folder/);
 				assert.equal(inbox.length, inboxBefore.length, "nothing expunged");
-				for (const uid of [13, 15, 17, 19, 21]) assert.ok(inbox.find((m) => m.uid === uid).flags.includes("\\Deleted"));
+				for (const uid of [13, 15, 17, 19, 21]) assert.ok(byUid(inbox, uid).flags.includes("\\Deleted"));
 			}
 			for (const m of inbox.filter((msg) => ![13, 15, 17, 19, 21].includes(msg.uid))) {
-				const was = inboxBefore.find((b) => b.uid === m.uid);
+				const was = byUid(inboxBefore, m.uid);
 				assert.deepEqual(m.flags.sort(), was.flags.sort(), `UID ${m.uid} keeps its flags`);
 			}
 			assert.ok(
@@ -189,8 +202,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 
 		it("the schemas and descriptions state the bulk form", async () => {
-			const { tools } = await mcp.listTools();
-			const tool = (name) => tools.find((t) => t.name === name);
+			const tools = (await mcp.listTools()).tools as ListedTool[];
+			const tool = (name: string): ListedTool => tools.find((t) => t.name === name) as ListedTool;
 			for (const name of ["mark_email", "move_email"]) {
 				const { properties, required = [] } = tool(name).inputSchema;
 				assert.deepEqual(
@@ -239,12 +252,12 @@ for (const layout of Object.keys(LAYOUTS)) {
 
 	describe(`${layout} layout: bulk delete to Trash (B13, D20)`, () => {
 		const L = LAYOUTS[layout];
-		let imap;
-		let port;
-		let mcp;
-		let permanentMcp;
+		let imap: MockImapServer;
+		let port: number;
+		let mcp: Client;
+		let permanentMcp: Client;
 		// Every mutating command the server receives, as sent: proves each names one UID and that refusals send none
-		const mutations = [];
+		const mutations: string[] = [];
 		before(async () => {
 			imap = await startImap(layout, [recordCommands(MUTATING_COMMANDS, mutations)]);
 			port = imap.address().port;
@@ -254,11 +267,12 @@ for (const layout of Object.keys(LAYOUTS)) {
 		after(async () => {
 			await mcp.close();
 			await permanentMcp.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		});
 		/** Every message of INBOX and Trash as [uid, flags], to show a refused call changed nothing. */
-		const snapshot = async () => {
-			const of = async (folder) => (await inspect(port, folder)).map((m) => [m.uid, m.flags.sort()]);
+		const snapshot = async (): Promise<Record<"inbox" | "trash", [number, string[]][]>> => {
+			const of = async (folder: string): Promise<[number, string[]][]> =>
+				(await inspect(port, folder)).map((m) => [m.uid, m.flags.sort()]);
 			return { inbox: await of("INBOX"), trash: await of(L.trash) };
 		};
 
@@ -274,8 +288,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const inbox = await inspect(port, "INBOX");
 			if (layout === "gmail") {
 				assert.deepEqual(res.source_message, { 3: "removed", 5: "removed", 7: "removed" });
-				assert.deepEqual(Object.keys(res.new_uids).map(Number), [3, 5, 7]);
-				for (const [old, fresh] of Object.entries(res.new_uids)) {
+				assert.deepEqual(Object.keys(res.new_uids as object).map(Number), [3, 5, 7]);
+				for (const [old, fresh] of Object.entries(res.new_uids as Record<number, number>)) {
 					assert.equal(trash.find((m) => m.uid === fresh)?.parsed.subject, `Message ${old}`, `new_uids[${old}]`);
 				}
 				assert.equal(inbox.length, inboxBefore.length - 3);
@@ -283,15 +297,14 @@ for (const layout of Object.keys(LAYOUTS)) {
 			} else {
 				assert.equal(res.new_uids, null, "no COPYUID without UIDPLUS");
 				assert.deepEqual(Object.keys(res.source_message).map(Number), [3, 5, 7]);
-				for (const message of Object.values(res.source_message))
+				for (const message of Object.values(res.source_message as Record<number, string>))
 					assert.match(message, /^flagged \\Deleted in the source folder/);
 				assert.equal(inbox.length, inboxBefore.length, "nothing expunged");
-				for (const uid of [3, 5, 7])
-					assert.ok(inbox.find((m) => m.uid === uid).flags.includes("\\Deleted"), `UID ${uid}`);
+				for (const uid of [3, 5, 7]) assert.ok(byUid(inbox, uid).flags.includes("\\Deleted"), `UID ${uid}`);
 				assert.ok(!mutations.slice(from).some((line) => /EXPUNGE/i.test(line)), "no EXPUNGE without UIDPLUS");
 			}
 			for (const m of inbox.filter((msg) => ![3, 5, 7].includes(msg.uid))) {
-				const was = inboxBefore.find((b) => b.uid === m.uid);
+				const was = byUid(inboxBefore, m.uid);
 				assert.deepEqual(m.flags.sort(), was.flags.sort(), `UID ${m.uid} keeps its folder and flags`);
 			}
 			assert.ok(
@@ -309,7 +322,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			for (const [name, client] of [
 				["default", mcp],
 				["ALLOW_PERMANENT_DELETE", permanentMcp],
-			]) {
+			] as const) {
 				for (const args of [
 					{ uids: [9, 11], permanent: true },
 					{ uids: [9], permanent: true },
@@ -333,7 +346,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 						["mark_email", { seen: true, flagged: bad }, "flagged"],
 						["mark_email", { seen: bad }, "seen"],
 						["delete_email", { permanent: bad }, "permanent"],
-					]) {
+					] as const) {
 						for (const client of [mcp, permanentMcp]) {
 							const { error } = await call(client, tool, { ...target, ...args });
 							assert.equal(error, `Error: ${key} must be true or false`, `${tool} ${JSON.stringify(args)}`);
@@ -373,7 +386,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const many = Array.from({ length: 201 }, (_, i) => i + 1);
 			// Strings, 0 and lists over 200 break the schema: only a client that skips schema validation, like this one,
 			// sends them, and the server must still refuse them
-			const cases = [
+			const cases: [ToolArgs, RegExp][] = [
 				[{ uid: 9, uids: [11] }, /^Error: Give uid or uids, not both$/],
 				[{}, /^Error: Give uid \(one message\) or uids/],
 				[{ uids: many }, /uids must have 1 to 200 entries \(got 201\)/],
@@ -399,7 +412,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 
 		it("the schema and description state the bulk form, and that permanent takes one uid", async () => {
 			for (const client of [mcp, permanentMcp]) {
-				const tool = (await client.listTools()).tools.find((t) => t.name === "delete_email");
+				const tool = await listedTool(client, "delete_email");
 				const { properties, required = [] } = tool.inputSchema;
 				assert.deepEqual(
 					[properties.uids.type, properties.uids.items, properties.uids.minItems, properties.uids.maxItems],
@@ -417,11 +430,11 @@ for (const layout of Object.keys(LAYOUTS)) {
 					/uids in the Trash folder itself \(by any spelling of its name\) are refused: a delete with uids never deletes for good/,
 				);
 			}
-			const permanent = (await permanentMcp.listTools()).tools.find((t) => t.name === "delete_email");
+			const permanent = await listedTool(permanentMcp, "delete_email");
 			assert.match(permanent.description, /permanent=true takes one uid only: with uids it is refused/);
 			assert.match(permanent.inputSchema.properties.permanent.description, /one uid only, not with uids/);
 			for (const client of [mcp, permanentMcp]) {
-				const { description } = (await client.listTools()).tools.find((t) => t.name === "delete_email");
+				const { description } = await listedTool(client, "delete_email");
 				assert.match(description, /For one uid: deleted: true with a source_message of/);
 				assert.match(description, /If the result has partial: true, deleted \(one uid\) is false/);
 			}
@@ -449,7 +462,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			for (const [client, uid] of [
 				[mcp, 1],
 				[permanentMcp, 2],
-			]) {
+			] as const) {
 				const res = await call(client, "delete_email", { uids: [uid], permanent: false, folder: L.odd });
 				assert.ok(!res.error, res.error);
 				assert.deepEqual([res.moved, res.from, res.deleted_to, res.permanent], [[uid], L.odd, L.trash, undefined]);
@@ -461,7 +474,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			for (const uid of [1, 2]) {
 				const m = odd.find((msg) => msg.uid === uid);
 				assert.ok(
-					layout === "gmail" ? !m : m.flags.includes("\\Deleted"),
+					layout === "gmail" ? !m : m?.flags.includes("\\Deleted"),
 					`Odd's UID ${uid} moved, or flagged without UIDPLUS`,
 				);
 			}
@@ -479,7 +492,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.equal((await call(mcp, "delete_email", { uids: [998], folder: L.trash })).error, already);
 			assert.equal(mutations.length, from, "no STORE, MOVE, COPY or EXPUNGE was sent");
 			const noTrash = hoodiecrow({ storage: { INBOX: inbox() }, plugins: LAYOUTS[layout].plugins });
-			await new Promise((resolve) => noTrash.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => noTrash.listen(0, "127.0.0.1", resolve));
 			const client = await connectMcp(envFor(noTrash.address().port));
 			try {
 				const before = (await inspect(noTrash.address().port, "INBOX")).map((m) => [m.uid, m.flags.sort()]);
@@ -497,7 +510,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				);
 			} finally {
 				await client.close();
-				await new Promise((resolve) => noTrash.close(resolve));
+				await new Promise<void>((resolve) => noTrash.close(resolve));
 			}
 		});
 	});
@@ -508,7 +521,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 // (INBOX.trash) and "INBOX.TRASH" too. Every spelling of Trash is refused by delete_email (bulk and single), and move_email's same-folder check sees
 // through it, before any command that changes a message; a real folder that differs only in case is still another one.
 describe("a namespace-prefixed server: Trash and a move's source by any spelling (R2.2, DG1, DG3)", () => {
-	const msgs = (tag) =>
+	const msgs = (tag: string): MockMessage[] =>
 		Array.from({ length: 3 }, (_, i) => ({
 			raw: `Subject: ${tag} ${i + 1}\r\nMessage-ID: <${tag}-${i + 1}@example.com>\r\n\r\nbody\r\n`,
 		}));
@@ -526,14 +539,14 @@ describe("a namespace-prefixed server: Trash and a move's source by any spelling
 					},
 				},
 			};
-			const mutations = [];
+			const mutations: string[] = [];
 			const server = hoodiecrow({ storage, plugins: [...plugins, recordCommands(MUTATING_COMMANDS, mutations)] });
-			await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 			const port = server.address().port;
 			// Trash found by its name (INBOX.Trash, as list_folders shows it), and Trash set without the prefix
 			const found = await connectMcp(envFor(port, { ALLOW_PERMANENT_DELETE: "true" }));
 			const named = await connectMcp(envFor(port, { IMAP_TRASH_FOLDER: "Trash" }));
-			const subjects = async (folder) =>
+			const subjects = async (folder: string): Promise<string[]> =>
 				(await inspect(port, folder)).map(
 					(m) => `${m.uid} ${m.parsed.subject}${m.flags.includes("\\Deleted") ? " [D]" : ""}`,
 				);
@@ -545,7 +558,7 @@ describe("a namespace-prefixed server: Trash and a move's source by any spelling
 					[found, "INBOX.Trash", "trash"],
 					[named, "Trash", "INBOX.Trash"],
 					[named, "Trash", "Trash"],
-				]) {
+				] as const) {
 					const res = await call(client, "delete_email", { uids: [1, 2], folder });
 					assert.equal(
 						res.error,
@@ -556,7 +569,7 @@ describe("a namespace-prefixed server: Trash and a move's source by any spelling
 				for (const [client, folder] of [
 					[found, "Trash"],
 					[named, "INBOX.Trash"],
-				]) {
+				] as const) {
 					assert.match(
 						(await call(client, "delete_email", { uid: 3, folder })).error ?? "",
 						/^Error: The email is already in Trash /,
@@ -599,7 +612,7 @@ describe("a namespace-prefixed server: Trash and a move's source by any spelling
 			} finally {
 				await found.close();
 				await named.close();
-				await new Promise((resolve) => server.close(resolve));
+				await new Promise<void>((resolve) => server.close(resolve));
 			}
 		});
 	}
@@ -607,8 +620,8 @@ describe("a namespace-prefixed server: Trash and a move's source by any spelling
 
 describe("a server that refuses to flag messages \\Deleted", () => {
 	it("reports a copy that could not flag its original instead of failing after the copy", async (t) => {
-		const refuseDeletedFlag = (server) => {
-			const original = server.getCommandHandler("UID STORE");
+		const refuseDeletedFlag = (server: MockImapServer): void => {
+			const original = server.getCommandHandler("UID STORE") as CommandHandler;
 			server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
 				if (/\\Deleted/i.test(data)) {
 					connection.send(
@@ -627,18 +640,18 @@ describe("a server that refuses to flag messages \\Deleted", () => {
 		const mcp = await connectMcp(envFor(port));
 		t.after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		});
 		const moved = await call(mcp, "move_email", { uid: 9, target_folder: LAYOUTS.plain.archive });
 		assert.ok(!moved.error, moved.error);
 		assert.equal(moved.moved, false, 'not "moved" while the original is still in the source folder');
 		assert.equal(moved.partial, true);
-		assert.match(moved.source_message, /still in the source folder.*do not retry/);
-		assert.ok(!(await inspect(port, "INBOX")).find((m) => m.uid === 9).flags.includes("\\Deleted"));
+		assert.match(moved.source_message as string, /still in the source folder.*do not retry/);
+		assert.ok(!byUid(await inspect(port, "INBOX"), 9).flags.includes("\\Deleted"));
 		assert.ok((await inspect(port, LAYOUTS.plain.archive)).some((m) => m.parsed.subject === "Message 9"));
 		await call(mcp, "create_draft", { to: "a@example.com", subject: "keep me", body: "one" });
 		const draft = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "keep me");
-		const updated = await call(mcp, "update_draft", { uid: draft.uid, body: "two" });
+		const updated = await call(mcp, "update_draft", { uid: draft?.uid, body: "two" });
 		assert.ok(!updated.error, updated.error);
 		assert.equal(updated.updated, true, "the new version was saved");
 		assert.equal(updated.partial, true);
@@ -655,7 +668,7 @@ describe("a server that refuses to flag messages \\Deleted", () => {
 
 describe("a server that refuses to copy", () => {
 	it('reports "nothing changed" and changes nothing', async (t) => {
-		const refuseUidCopy = (server) => {
+		const refuseUidCopy = (server: MockImapServer): void => {
 			server.setCommandHandler("UID COPY", (connection, parsed, data, callback) => {
 				connection.send(
 					{ tag: parsed.tag, command: "NO", attributes: [{ type: "TEXT", value: "No" }] },
@@ -671,25 +684,27 @@ describe("a server that refuses to copy", () => {
 		const mcp = await connectMcp(envFor(port));
 		t.after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		});
 		for (const [tool, args, target] of [
 			["move_email", { uid: 9, target_folder: LAYOUTS.plain.archive }, LAYOUTS.plain.archive],
 			["delete_email", { uid: 9 }, LAYOUTS.plain.trash],
-		]) {
+		] as const) {
 			const res = await call(mcp, tool, args);
 			assert.match(res.error, /Server refused to copy UID 9 to ".*"; nothing changed/, tool);
-			assert.ok(
-				!(await inspect(port, "INBOX")).find((m) => m.uid === 9).flags.includes("\\Deleted"),
-				`${tool}: original not flagged`,
-			);
+			assert.ok(!byUid(await inspect(port, "INBOX"), 9).flags.includes("\\Deleted"), `${tool}: original not flagged`);
 			assert.ok(!(await inspect(port, target)).some((m) => m.parsed.subject === "Message 9"), `${tool}: no copy`);
 		}
 	});
 });
 
 describe("servers that refuse part of a move", () => {
-	const withServer = async (layout, plugins, run, env = {}) => {
+	const withServer = async (
+		layout: LayoutName,
+		plugins: (string | MockPlugin)[],
+		run: (mcp: Client, port: number) => Promise<void>,
+		env: Record<string, string> = {},
+	): Promise<void> => {
 		const server = await startImap(layout, plugins);
 		const port = server.address().port;
 		const mcp = await connectMcp(envFor(port, env));
@@ -697,7 +712,7 @@ describe("servers that refuse part of a move", () => {
 			await run(mcp, port);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	};
 
@@ -735,15 +750,15 @@ describe("servers that refuse part of a move", () => {
 			const moved = await call(mcp, "move_email", { uid: 9, target_folder: LAYOUTS.plain.archive });
 			assert.ok(!moved.error, moved.error);
 			assert.equal(moved.moved, true);
-			assert.match(moved.source_message, /flagged \\Deleted in the source folder, not removed/);
-			assert.ok((await inspect(port, "INBOX")).find((m) => m.uid === 9).flags.includes("\\Deleted"));
+			assert.match(moved.source_message as string, /flagged \\Deleted in the source folder, not removed/);
+			assert.ok(byUid(await inspect(port, "INBOX"), 9).flags.includes("\\Deleted"));
 			assert.equal(
 				(await inspect(port, LAYOUTS.plain.archive)).filter((m) => m.parsed.subject === "Message 9").length,
 				1,
 			);
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "keep me", body: "one" });
 			const draft = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "keep me");
-			const updated = await call(mcp, "update_draft", { uid: draft.uid, body: "two" });
+			const updated = await call(mcp, "update_draft", { uid: draft?.uid, body: "two" });
 			assert.ok(!updated.error, updated.error);
 			assert.equal(updated.updated, true);
 			assert.match(updated.old_draft, /flagged \\Deleted, not removed/);
@@ -762,10 +777,10 @@ describe("servers that refuse part of a move", () => {
 			const moved = await call(mcp, "move_email", { uid: 9, target_folder: LAYOUTS.plain.archive });
 			assert.ok(!moved.error, moved.error);
 			assert.deepEqual([moved.moved, moved.partial], [true, undefined]);
-			assert.match(moved.source_message, /^flagged \\Deleted in the source folder, not removed/);
+			assert.match(moved.source_message as string, /^flagged \\Deleted in the source folder, not removed/);
 			await assertQuotesValue(mcp, "move_email", "source_message", moved.source_message);
 			const inbox = await inspect(port, "INBOX");
-			assert.ok(inbox.find((m) => m.uid === 9).flags.includes("\\Deleted"), "flagged, not expunged");
+			assert.ok(byUid(inbox, 9).flags.includes("\\Deleted"), "flagged, not expunged");
 			assert.ok(
 				inbox.some((m) => m.parsed.subject === "pending purge"),
 				"other \\Deleted message survives",
@@ -786,9 +801,9 @@ describe("servers that refuse part of a move", () => {
 				const res = await call(mcp, "delete_email", { uid: 13, permanent: true });
 				assert.ok(!res.error, res.error);
 				assert.deepEqual([res.deleted, res.partial, res.permanent], [false, true, true]);
-				assert.match(res.source_message, /flagged \\Deleted but not removed.*do not retry/);
+				assert.match(res.source_message as string, /flagged \\Deleted but not removed.*do not retry/);
 				const inbox = await inspect(port, "INBOX");
-				assert.ok(inbox.find((m) => m.uid === 13).flags.includes("\\Deleted"), "still there, flagged");
+				assert.ok(byUid(inbox, 13).flags.includes("\\Deleted"), "still there, flagged");
 				assert.ok(
 					inbox.some((m) => m.parsed.subject === "pending purge"),
 					"other \\Deleted message survives",
@@ -804,9 +819,9 @@ describe("servers that refuse part of a move", () => {
 				assert.ok(!res.error, res.error);
 				assert.equal(res.deleted, false);
 				assert.equal(res.partial, undefined, "nothing changed, so not partial");
-				assert.match(res.source_message, /unchanged/);
+				assert.match(res.source_message as string, /unchanged/);
 				const inbox = await inspect(port, "INBOX");
-				assert.ok(!inbox.find((m) => m.uid === 13).flags.includes("\\Deleted"), "still there, unflagged");
+				assert.ok(!byUid(inbox, 13).flags.includes("\\Deleted"), "still there, unflagged");
 				assert.ok(
 					inbox.some((m) => m.parsed.subject === "pending purge"),
 					"other \\Deleted message survives",
@@ -829,7 +844,11 @@ it("parseUidTarget refuses a list with a hole: every place in it is checked, not
 });
 
 describe("bulk mark and move on servers that refuse or drop part of it (B7)", () => {
-	const withServer = async (layout, plugins, run) => {
+	const withServer = async (
+		layout: LayoutName,
+		plugins: (string | MockPlugin)[],
+		run: (mcp: Client, port: number) => Promise<void>,
+	): Promise<void> => {
 		const server = await startImap(layout, plugins);
 		const port = server.address().port;
 		const mcp = await connectMcp(envFor(port));
@@ -837,11 +856,11 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			await run(mcp, port);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	};
 	const forUid =
-		(uid, also = /./) =>
+		(uid: number, also = /./): ((data: string) => boolean) =>
 		(data) =>
 			new RegExp(`^\\S+ UID \\S+ ${uid} `).test(data) && also.test(data);
 	/**
@@ -849,9 +868,9 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 	 * gets the text of each command it dropped on.
 	 */
 	const dropOn =
-		(command, when, dropped = []) =>
+		(command: string, when: (data: string) => boolean, dropped: string[] = []): MockPlugin =>
 		(server) => {
-			const original = server.getCommandHandler(command);
+			const original = server.getCommandHandler(command) as CommandHandler;
 			assert.equal(typeof original, "function", `the mock server has a ${command} handler to wrap`);
 			server.setCommandHandler(command, (connection, parsed, data, callback) => {
 				if (when(String(data))) {
@@ -864,7 +883,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 		};
 
 	/** move_email's and delete_email's reason for a UID whose move the lost connection cut short. */
-	const lostWhileMoving = (uid, folder) =>
+	const lostWhileMoving = (uid: number, folder: string): string =>
 		`The connection was lost while moving UID ${uid} to "${folder}" (its state is unknown: check both folders before retrying)`;
 
 	it('a refused \\Deleted flag makes only that UID partial, with "do not retry"', async () => {
@@ -872,10 +891,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			const res = await call(mcp, "move_email", { uids: [13, 15, 17], target_folder: LAYOUTS.plain.archive });
 			assert.ok(!res.error, res.error);
 			assert.deepEqual([res.moved, res.partial, res.partial_uids, res.failed], [[13, 17], true, [15], undefined]);
-			assert.match(res.source_message[15], /^still in the source folder: copied.*\(do not retry\)$/);
-			assert.match(res.source_message[13], /^flagged \\Deleted in the source folder/);
+			assert.match(textFor(res.source_message, 15), /^still in the source folder: copied.*\(do not retry\)$/);
+			assert.match(textFor(res.source_message, 13), /^flagged \\Deleted in the source folder/);
 			const inbox = await inspect(port, "INBOX");
-			assert.ok(!inbox.find((m) => m.uid === 15).flags.includes("\\Deleted"), "UID 15 is still there, unflagged");
+			assert.ok(!byUid(inbox, 15).flags.includes("\\Deleted"), "UID 15 is still there, unflagged");
 			assert.equal((await inspect(port, LAYOUTS.plain.archive)).length, 3, "all three copied");
 		});
 	});
@@ -886,9 +905,9 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			assert.ok(!res.error, res.error);
 			assert.deepEqual([res.moved, res.partial, res.not_attempted], [[13, 17], undefined, undefined]);
 			assert.deepEqual(Object.keys(res.failed), ["15"]);
-			assert.match(res.failed[15], /^Server refused to copy UID 15 to "INBOX\.Archive"; nothing changed$/);
-			assert.equal(res.source_message[15], undefined);
-			assert.ok(!(await inspect(port, "INBOX")).find((m) => m.uid === 15).flags.includes("\\Deleted"));
+			assert.match(textFor(res.failed, 15), /^Server refused to copy UID 15 to "INBOX\.Archive"; nothing changed$/);
+			assert.equal(textFor(res.source_message, 15), undefined);
+			assert.ok(!byUid(await inspect(port, "INBOX"), 15).flags.includes("\\Deleted"));
 			assert.deepEqual((await inspect(port, LAYOUTS.plain.archive)).map((m) => m.parsed.subject).sort(), [
 				"Message 13",
 				"Message 17",
@@ -902,7 +921,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			assert.ok(!res.error, res.error);
 			assert.deepEqual([res.moved, res.not_attempted], [[13], [17, 19]]);
 			assert.deepEqual(Object.keys(res.failed), ["15"]);
-			assert.equal(res.failed[15], lostWhileMoving(15, "Archive"));
+			assert.equal(textFor(res.failed, 15), lostWhileMoving(15, "Archive"));
 			const inbox = await inspect(port, "INBOX");
 			for (const uid of [15, 17, 19])
 				assert.ok(
@@ -925,7 +944,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 				[res.moved, res.partial, res.partial_uids, res.not_attempted, res.failed],
 				[[], true, [13], [15, 17], undefined],
 			);
-			assert.match(res.source_message[13], /\(do not retry\)$/);
+			assert.match(textFor(res.source_message, 13), /\(do not retry\)$/);
 			assert.deepEqual(
 				(await inspect(port, LAYOUTS.plain.archive)).map((m) => m.parsed.subject),
 				["Message 13"],
@@ -939,17 +958,16 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			assert.ok(!res.error, res.error);
 			assert.deepEqual([res.moved, res.not_attempted], [[13], [17]]);
 			assert.deepEqual(Object.keys(res.failed), ["15"]);
-			assert.equal(res.failed[15], lostWhileMoving(15, "INBOX.Archive"));
+			assert.equal(textFor(res.failed, 15), lostWhileMoving(15, "INBOX.Archive"));
 			const inbox = await inspect(port, "INBOX");
-			for (const uid of [15, 17])
-				assert.ok(!inbox.find((m) => m.uid === uid).flags.includes("\\Deleted"), `UID ${uid} untouched`);
+			for (const uid of [15, 17]) assert.ok(!byUid(inbox, uid).flags.includes("\\Deleted"), `UID ${uid} untouched`);
 		});
 	});
 
 	for (const [layout, command] of [
 		["gmail", "UID MOVE"],
 		["plain", "UID COPY"],
-	]) {
+	] as const) {
 		it(`${layout}: a bulk delete_email cut short by a lost connection reports failed and not_attempted as move_email does (B13)`, async () => {
 			const { trash } = LAYOUTS[layout];
 			await withServer(layout, [dropOn(command, forUid(15))], async (mcp, port) => {
@@ -987,10 +1005,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 				"source_message",
 			]);
 			assert.deepEqual([res.moved, res.partial, res.partial_uids, res.deleted_to], [[13, 17, 19], true, [15], trash]);
-			assert.match(res.source_message[15], /^still in the source folder: copied.*\(do not retry\)$/);
-			assert.match(res.source_message[13], /^flagged \\Deleted in the source folder/);
+			assert.match(textFor(res.source_message, 15), /^still in the source folder: copied.*\(do not retry\)$/);
+			assert.match(textFor(res.source_message, 13), /^flagged \\Deleted in the source folder/);
 			assert.ok(
-				!(await inspect(port, "INBOX")).find((m) => m.uid === 15).flags.includes("\\Deleted"),
+				!byUid(await inspect(port, "INBOX"), 15).flags.includes("\\Deleted"),
 				"UID 15 is still there, unflagged",
 			);
 			assert.equal((await inspect(port, trash)).length, 4, "all four copied");
@@ -1004,7 +1022,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			assert.deepEqual([res.updated, res.not_updated, res.not_attempted, res.not_found], [[3], [5], [7, 9], []]);
 			const inbox = await inspect(port, "INBOX");
 			assert.deepEqual(
-				[3, 5, 7, 9].map((uid) => inbox.find((m) => m.uid === uid).flags.includes("\\Flagged")),
+				[3, 5, 7, 9].map((uid) => byUid(inbox, uid).flags.includes("\\Flagged")),
 				[true, false, false, false],
 			);
 		});
@@ -1012,14 +1030,18 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 
 	it("a connection lost on the first of two changes stops the mark: the second one throws, the outcomes are kept", async () => {
 		// The add on 5 gets no answer; the removal then meets a closed connection and throws, inside the same UID
-		const dropped = [];
+		const dropped: string[] = [];
 		await withServer("gmail", [dropOn("UID STORE", forUid(5, /\+FLAGS/i), dropped)], async (mcp, port) => {
 			const res = await call(mcp, "mark_email", { uids: [3, 5, 7], seen: true, flagged: false });
 			assert.ok(!res.error, res.error);
 			assert.equal(dropped.length, 1);
-			assert.match(dropped[0], /^\S+ UID STORE 5 \+FLAGS/i, "the drop was on the add, the first of the two changes");
+			assert.match(
+				dropped[0] ?? "",
+				/^\S+ UID STORE 5 \+FLAGS/i,
+				"the drop was on the add, the first of the two changes",
+			);
 			assert.deepEqual([res.updated, res.not_updated, res.not_attempted], [[3], [5], [7]]);
-			assert.ok((await inspect(port, "INBOX")).find((m) => m.uid === 3).flags.includes("\\Seen"), "UID 3 was marked");
+			assert.ok(byUid(await inspect(port, "INBOX"), 3).flags.includes("\\Seen"), "UID 3 was marked");
 		});
 	});
 
@@ -1040,7 +1062,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			assert.deepEqual([res.updated, res.not_updated, res.not_attempted], [[3, 7], [5], undefined]);
 			const inbox = await inspect(port, "INBOX");
 			assert.deepEqual(
-				inbox.find((m) => m.uid === 5).flags.filter((f) => /Seen|Flagged/.test(f)),
+				byUid(inbox, 5).flags.filter((f) => /Seen|Flagged/.test(f)),
 				[],
 				"UID 5: \\Flagged removed, \\Seen refused",
 			);
@@ -1054,7 +1076,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			assert.deepEqual([res.updated, res.not_updated, res.not_found], [[3, 7], [5], []]);
 			const inbox = await inspect(port, "INBOX");
 			assert.deepEqual(
-				[3, 5, 7].map((uid) => inbox.find((m) => m.uid === uid).flags.includes("\\Flagged")),
+				[3, 5, 7].map((uid) => byUid(inbox, uid).flags.includes("\\Flagged")),
 				[true, false, true],
 			);
 		});
@@ -1062,18 +1084,19 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 
 	it("one uid: a refused STORE gives not_updated, with the flags as they are and the other change made", async () => {
 		await withServer("gmail", [refuse("UID STORE", forUid(5, /\+FLAGS.*\\Seen/i))], async (mcp, port) => {
-			const mark = (args) => call(mcp, "mark_email", { uid: 5, ...args });
+			const mark = (args: ToolArgs): Promise<Reply<"mark_email">> => call(mcp, "mark_email", { uid: 5, ...args });
 			assert.deepEqual(await mark({ flagged: true }), { uid: 5, folder: "INBOX", flags: ["\\Flagged"] });
 			const res = await mark({ seen: true, flagged: false });
 			assert.deepEqual(res, { uid: 5, folder: "INBOX", flags: [], not_updated: [5] });
-			assert.deepEqual((await inspect(port, "INBOX")).find((m) => m.uid === 5).flags, []);
+			assert.deepEqual(byUid(await inspect(port, "INBOX"), 5).flags, []);
 		});
 		await withServer("gmail", [refuse("UID STORE", forUid(5, /-FLAGS/i))], async (mcp) => {
 			const res = await call(mcp, "mark_email", { uid: 5, seen: true, flagged: false });
 			assert.deepEqual(res, { uid: 5, folder: "INBOX", flags: ["\\Seen"], not_updated: [5] }, "a refused removal too");
 		});
 		assert.match(
-			organiseTools({}).find((t) => t.name === "mark_email").description,
+			// No setting changes mark_email's text.
+			organiseTools({ allowPermanentDelete: false }).find((t) => t.name === "mark_email")?.description ?? "",
 			/With uid the result has the email's flags as they are now, and not_updated/,
 		);
 	});

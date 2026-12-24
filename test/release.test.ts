@@ -13,13 +13,28 @@ import { findSection, formatNotes, joinWrapped, parsePullRequests, pinLinks } fr
 import { findProblems, getTarballName, needsApproval } from "../scripts/release-check.js";
 import { BASH } from "./support/bash.ts";
 
-const readProjectFile = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
+/** package.json, as far as the release check reads it. */
+type PackageManifest = {
+	name: string;
+	version: string;
+	publishConfig?: { access: string } | undefined;
+	repository: { type?: string; url: string };
+};
+
+/** What release.yml's expressions read of GitHub's `github`. */
+type GithubContext = { event_name: string; ref_type: string; ref?: string; ref_name?: string };
+
+/** What a step's script did (runStep). */
+type StepResult = { status: number | null; output: string; calls: string[]; outputs: string[] };
+
+const readProjectFile = (path: string): string =>
+	readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const URL_BASE = "https://github.com/Owner/some-pkg";
 
 /** A folder of the test's own, removed after the file's tests. */
 const folder = mkdtempSync(join(tmpdir(), "release-test-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
-const makeFolder = () => mkdtempSync(join(folder, "t-"));
+const makeFolder = (): string => mkdtempSync(join(folder, "t-"));
 
 const CHANGELOG = `# Changelog
 
@@ -149,7 +164,7 @@ Released 2026-02-03 on \`01234567\`.
 	});
 });
 
-const MANIFEST = {
+const MANIFEST: PackageManifest = {
 	name: "@owner/some-pkg",
 	version: "1.1.0",
 	publishConfig: { access: "public" },
@@ -167,8 +182,10 @@ describe("release-check: what stops a release (B71)", () => {
 
 	it("lets the right tag through", () => assert.deepEqual(findProblems(good), []));
 
-	const withManifest = (changes) => ({ manifest: { ...MANIFEST, ...changes } });
-	for (const [what, change, reason] of [
+	const withManifest = (changes: Partial<PackageManifest>): { manifest: PackageManifest } => ({
+		manifest: { ...MANIFEST, ...changes },
+	});
+	const refused: [string, Partial<typeof good>, RegExp][] = [
 		["another version's tag", { tag: "v1.1.1" }, /^The tag is "v1\.1\.1"/],
 		["a tag without its v", { tag: "1.1.0" }, /^The tag is/],
 		["a tag with shell characters", { tag: "v1.1.0$(id)" }, /^The tag is "v1\.1\.0\$\(id\)"/],
@@ -180,11 +197,12 @@ describe("release-check: what stops a release (B71)", () => {
 		["restricted access", withManifest({ publishConfig: { access: "restricted" } }), /publishConfig/],
 		["another repository", withManifest({ repository: { url: "git+https://github.com/x/y.git" } }), /repository\.url/],
 		["an environment that asks nobody", { isApprovalNeeded: false }, /environment npm/],
-	]) {
+	];
+	for (const [what, change, reason] of refused) {
 		it(`refuses ${what}`, () => {
 			const problems = findProblems({ ...good, ...change });
 			assert.equal(problems.length, 1, problems.join("\n"));
-			assert.match(problems[0], reason);
+			assert.match(problems[0] ?? "", reason);
 		});
 	}
 
@@ -213,14 +231,19 @@ describe("release-check: what stops a release (B71)", () => {
 });
 
 /** Runs git in a folder, with an identity and without the developer's own settings. */
-function git(cwd, ...args) {
+function git(cwd: string, ...args: string[]): string {
 	const identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
 	const env = { ...process.env, GIT_CONFIG_GLOBAL: join(folder, "none"), GIT_CONFIG_NOSYSTEM: "1" };
 	return execFileSync("git", [...identity, ...args], { cwd, env, encoding: "utf8" }).trim();
 }
 
 /** Runs a script of scripts/ in a folder; `outputs` is what it wrote to GITHUB_OUTPUT (null: nothing). */
-function runScript(cwd, name, args, env = {}) {
+function runScript(
+	cwd: string,
+	name: string,
+	args: string[],
+	env: Record<string, string> = {},
+): { status: number | null; stdout: string; stderr: string; outputs: string | null } {
 	const outputs = join(makeFolder(), "outputs");
 	const script = fileURLToPath(new URL(`../scripts/${name}`, import.meta.url));
 	const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], {
@@ -286,7 +309,7 @@ describe("the release scripts in a repository (B71)", () => {
 		const dry = runScript(cwd, "release-check.js", [], env);
 		assert.equal(dry.status, 0);
 		assert.match(dry.stdout, /a dry run[^]*- The commit is not on main\./);
-		assert.match(dry.outputs, /^version=1\.1\.0$/m);
+		assert.match(dry.outputs ?? "", /^version=1\.1\.0$/m);
 	});
 
 	it("release-check refuses, in a dry run too, a version without a section and a name that isn't one", (t) => {
@@ -302,40 +325,49 @@ describe("the release scripts in a repository (B71)", () => {
 const WORKFLOW = readProjectFile(".github/workflows/release.yml");
 
 /** Each job's text in the workflow, by its id. */
-const JOBS = new Map(
+const JOBS = new Map<string | undefined, string>(
 	WORKFLOW.slice(WORKFLOW.indexOf("\njobs:\n"))
 		.split(/\n(?= {2}[a-z]+:\n)/)
 		.slice(1)
 		.map((text) => [text.trim().split(":")[0], text]),
 );
 
+/** A job's text; throws when the workflow has no such job. */
+function jobText(job: string): string {
+	const text = JOBS.get(job);
+	assert.ok(text, `release.yml has a job "${job}"`);
+	return text;
+}
+
+/** A pattern's first group in a text that matches it. */
+const groupOf = (text: string, pattern: RegExp): string => (text.match(pattern) as RegExpMatchArray)[1] as string;
+
 /** The shell scripts of a text's `run: |` blocks. */
-const scriptsOf = (text) =>
+const scriptsOf = (text: string): string[] =>
 	[...text.matchAll(/^( +)run: \|\n((?:\1 {2}.*\n|\n)+)/gm)].map(([, indent, script]) =>
-		script.replaceAll(new RegExp(`^${indent} {2}`, "gm"), ""),
+		(script as string).replaceAll(new RegExp(`^${indent} {2}`, "gm"), ""),
 	);
 
 /** A named step's shell script. */
-function stepScript(job, name) {
-	const step = JOBS.get(job)
+function stepScript(job: string, name: string): string {
+	const step = jobText(job)
 		.split(/\n(?= {6}- )/)
 		.find((text) => text.includes(`- name: ${name}\n`));
 	assert.ok(step, `${job} has a step "${name}"`);
-	return scriptsOf(`${step}\n`)[0];
+	return scriptsOf(`${step}\n`)[0] as string;
 }
 
 /** A job's permissions, as `key: value` lines. */
-const permissionsOf = (job) =>
-	JOBS.get(job)
-		.match(/\n {4}permissions:\n((?: {6}.*\n)+)/)[1]
+const permissionsOf = (job: string): string[] =>
+	groupOf(jobText(job), /\n {4}permissions:\n((?: {6}.*\n)+)/)
 		.trim()
 		.split("\n")
 		.map((line) => line.replace(/#.*/, "").trim());
 
 /** A GitHub expression as a function of `github`: ==, &&, || and startsWith mean the same in JavaScript for these strings. */
-function evaluator(expression) {
+function evaluator(expression: string): (github: GithubContext) => unknown {
 	const evaluate = new Function("github", "startsWith", `return ${expression}`);
-	return (github) => evaluate(github, (text, start) => text.startsWith(start));
+	return (github): unknown => evaluate(github, (text: string, start: string) => text.startsWith(start));
 }
 
 describe("release.yml (B71)", () => {
@@ -351,7 +383,7 @@ describe("release.yml (B71)", () => {
 	it("publishes and releases only for a pushed tag that starts with v", () => {
 		const push = { event_name: "push", ref_type: "tag", ref: "refs/tags/v1.1.0" };
 		for (const job of ["publish", "release"]) {
-			const evaluate = evaluator(JOBS.get(job).match(/\n {4}if: (.*)\n/)[1]);
+			const evaluate = evaluator(groupOf(jobText(job), /\n {4}if: (.*)\n/));
 			assert.equal(evaluate(push), true, job);
 			for (const change of [
 				{ event_name: "workflow_dispatch" },
@@ -366,12 +398,12 @@ describe("release.yml (B71)", () => {
 	});
 
 	it("takes a tag's name, and the npm environment, only for a pushed tag", () => {
-		const tag = evaluator(WORKFLOW.match(/RELEASE_TAG: \$\{\{ (.*) \}\}/)[1]);
+		const tag = evaluator(groupOf(WORKFLOW, /RELEASE_TAG: \$\{\{ (.*) \}\}/));
 		const push = { event_name: "push", ref_type: "tag", ref_name: "v1.1.0" };
 		assert.equal(tag(push), "v1.1.0");
 		assert.equal(tag({ ...push, event_name: "workflow_dispatch" }), "");
 		assert.equal(tag({ ...push, ref_type: "branch" }), "");
-		const environment = evaluator(JOBS.get("publish").match(/\n {4}environment: \$\{\{ (.*) \}\}/)[1]);
+		const environment = evaluator(groupOf(jobText("publish"), /\n {4}environment: \$\{\{ (.*) \}\}/));
 		assert.deepEqual([environment(push), environment({ ...push, ref_type: "branch" })], ["npm", ""]);
 	});
 
@@ -382,12 +414,12 @@ describe("release.yml (B71)", () => {
 		for (const [line] of WORKFLOW.matchAll(/run: [^|].*/g)) assert.doesNotMatch(line, /\$\{\{/);
 		const uses = [...WORKFLOW.matchAll(/uses: (.*)/g)].map((match) => match[1]);
 		assert.ok(uses.length >= 10);
-		for (const action of uses) assert.match(action, /^actions\/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+		for (const action of uses) assert.match(action ?? "", /^actions\/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
 	});
 
 	it("has no checkout, install, cache or project script in the jobs that can publish", () => {
 		for (const job of ["publish", "release"]) {
-			assert.doesNotMatch(JOBS.get(job), /checkout@|npm (?:ci|install|run|pack)|npx|scripts\/|cache: npm/, job);
+			assert.doesNotMatch(jobText(job), /checkout@|npm (?:ci|install|run|pack)|npx|scripts\/|cache: npm/, job);
 		}
 		assert.doesNotMatch(WORKFLOW, /cache: npm/);
 	});
@@ -395,14 +427,19 @@ describe("release.yml (B71)", () => {
 
 const TARBALL = "owner-some-pkg-1.1.0.tgz";
 const SBOM = "owner-some-pkg-1.1.0.spdx.json";
-const hash = (algorithm, text, encoding) => createHash(algorithm).update(text).digest(encoding);
+const hash = (algorithm: string, text: string, encoding: "hex" | "base64"): string =>
+	createHash(algorithm).update(text).digest(encoding);
 
 /**
  * Runs a step's script as GitHub does, in a folder whose release/ holds `files`, with stand-ins for npm, curl, git and gh:
  * each call of npm and gh goes to calls.txt, gh answers from GH_DRAFTS (one line per release of the tag, or "broken"), curl
  * only for the version's own address, and git gives the annotated tag's two lines, the second from TAGGED.
  */
-function runStep(script, env = {}, files = [TARBALL, SBOM, "notes.md"]) {
+function runStep(
+	script: string,
+	env: Record<string, string> = {},
+	files: string[] = [TARBALL, SBOM, "notes.md"],
+): StepResult {
 	const cwd = makeFolder();
 	mkdirSync(join(cwd, "release"));
 	for (const file of files) writeFileSync(join(cwd, "release", file), `the ${file}`);
@@ -428,11 +465,13 @@ function runStep(script, env = {}, files = [TARBALL, SBOM, "notes.md"]) {
 	`;
 	writeFileSync(join(cwd, "step.sh"), `${standIns}\n${script}`);
 	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
-	const { status, stdout, stderr } = spawnSync(BASH, ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], {
+	// Every test that gets here is skipped when there is no bash.
+	const bash = BASH as string;
+	const { status, stdout, stderr } = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], {
 		cwd,
 		env: {
 			...inherited,
-			PATH: [dirname(BASH), dirname(process.execPath), process.env.PATH].join(delimiter),
+			PATH: [dirname(bash), dirname(process.execPath), process.env.PATH].join(delimiter),
 			GITHUB_EVENT_NAME: "push",
 			GITHUB_REF: "refs/tags/v1.1.0",
 			GITHUB_REPOSITORY: "Owner/some-pkg",
@@ -454,12 +493,13 @@ function runStep(script, env = {}, files = [TARBALL, SBOM, "notes.md"]) {
 		timeout: 60000,
 		windowsHide: true,
 	});
-	const read = (file) => (existsSync(join(cwd, file)) ? readFileSync(join(cwd, file), "utf8").trim().split("\n") : []);
+	const read = (file: string): string[] =>
+		existsSync(join(cwd, file)) ? readFileSync(join(cwd, file), "utf8").trim().split("\n") : [];
 	return { status, output: stdout + stderr, calls: read("calls.txt"), outputs: read("outputs.txt") };
 }
 
 /** Runs that aren't the pushed tag v1.1.0. */
-const OTHER_RUNS = [
+const OTHER_RUNS: Record<string, string>[] = [
 	{ GITHUB_EVENT_NAME: "workflow_dispatch" },
 	{ GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/1/merge" },
 	{ GITHUB_REF: "refs/heads/v1.1.0" },
@@ -470,8 +510,10 @@ describe("release.yml's steps, with stand-ins for its programs (B71)", { skip: !
 	const publish = stepScript("publish", "publish the tarball, unless npm has it already");
 	const check = stepScript("release", "check the files, the tag, and whether the release exists");
 	const make = stepScript("release", "make the GitHub Release, or finish it");
-	const runPublish = (env, files = [TARBALL]) => runStep(publish, env, files);
-	const integrity = (text) => JSON.stringify({ dist: { integrity: `sha512-${hash("sha512", text, "base64")}` } });
+	const runPublish = (env: Record<string, string>, files: string[] = [TARBALL]): StepResult =>
+		runStep(publish, env, files);
+	const integrity = (text: string): string =>
+		JSON.stringify({ dist: { integrity: `sha512-${hash("sha512", text, "base64")}` } });
 
 	it("publishes the tarball when npm doesn't have the version", () => {
 		const { status, output, calls } = runPublish({ REGISTRY_STATUS: "404", REGISTRY_BODY: '"Not Found"' });
@@ -512,12 +554,13 @@ describe("release.yml's steps, with stand-ins for its programs (B71)", { skip: !
 	});
 
 	it("says whether the release exists, once the files and the tag are right", () => {
-		for (const [drafts, draft] of [
+		const answers: [string, string][] = [
 			["", "none"],
 			["true", "true"],
 			["false", "false"],
 			["true\nfalse", "false"],
-		]) {
+		];
+		for (const [drafts, draft] of answers) {
 			const { status, output, outputs, calls } = runStep(check, { GH_DRAFTS: drafts });
 			assert.equal(status, 0, output);
 			assert.deepEqual(outputs, [`draft=${draft}`]);
@@ -554,6 +597,6 @@ describe("release.yml's steps, with stand-ins for its programs (B71)", { skip: !
 		const other = runStep(make, { DRAFT: "false", ASSETS: `sha256:0 ${TARBALL}` });
 		assert.equal(other.status, 1);
 		assert.equal(runStep(make, { DRAFT: "" }).status, 1);
-		for (const { calls } of [done, other]) assert.ok(calls.length === 1 && calls[0].startsWith("gh release view"));
+		for (const { calls } of [done, other]) assert.ok(calls.length === 1 && calls[0]?.startsWith("gh release view"));
 	});
 });

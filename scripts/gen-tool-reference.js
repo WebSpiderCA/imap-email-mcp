@@ -23,7 +23,7 @@ const REFERENCE = fileURLToPath(new URL("../docs/reference/tools.md", import.met
 
 /**
  * The settings that add a tool, an argument, a result field or a sentence, each with a value that turns it on (the
- * folders are only names: nothing opens them). test/docs.test.js checks that these are all of them.
+ * folders are only names: nothing opens them). test/docs.test.ts checks that these are all of them.
  */
 export const SWITCHES = {
 	ALLOW_SEND: "true",

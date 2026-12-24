@@ -1,4 +1,6 @@
 // Drafts, sending, replies and attachments against a real Dovecot and Mailpit (B63), and two accounts at once.
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { AddressObject } from "mailparser";
 import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,14 +8,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call } from "../support/mcp.ts";
 import { attachmentsOf } from "../support/mocks.ts";
-import { accountEnv, clearReceived, connect, contents, fromOf, mail, received, reset, seed } from "./servers.js";
+import {
+	accountEnv,
+	clearReceived,
+	connect,
+	contents,
+	fromOf,
+	mail,
+	received,
+	reset,
+	seed,
+	type UserName,
+} from "./servers.ts";
 
-const addresses = (field) => (field?.value ?? []).map((a) => a.address);
+/** An address header's addresses; none without the header. mailparser gives a list only for a header given twice. */
+const addresses = (field: AddressObject | AddressObject[] | undefined): (string | undefined)[] =>
+	((field as AddressObject | undefined)?.value ?? []).map((a) => a.address);
 
 /** The one element of `list`. */
-function only(list, what) {
+function only<T>(list: readonly T[], what: string): T {
 	assert.equal(list.length, 1, `one ${what}, not ${list.length}`);
-	return list[0];
+	return list[0] as T;
 }
 
 /**
@@ -21,12 +36,12 @@ function only(list, what) {
  * above everything it was given (internal/smtpd/main.go), then Return-Path: that line, exactly, shows `address` was a
  * recipient, and no other Bcc may follow.
  */
-function assertBccHidden(raw, address) {
+function assertBccHidden(raw: string, address: string): void {
 	assert.ok(
 		raw.startsWith(`Bcc: ${address}\r\nReturn-Path: `),
 		`Mailpit's own Bcc line comes first: ${raw.slice(0, 200)}`,
 	);
-	assert.equal(raw.match(/^bcc\s*:/gim).length, 1, "the message sent had no Bcc header");
+	assert.equal(raw.match(/^bcc\s*:/gim)?.length, 1, "the message sent had no Bcc header");
 	assert.equal(raw.split(address).length, 2, "nor the address anywhere else");
 	assert.ok(!raw.includes("Hidden Reader"), "nor the name");
 }
@@ -34,7 +49,7 @@ function assertBccHidden(raw, address) {
 const BCC = "Hidden Reader <hidden@example.org>";
 
 describe("drafts and sending through Dovecot and Mailpit", () => {
-	let mcp;
+	let mcp: Client;
 
 	before(async () => {
 		mcp = await connect(accountEnv("alice"));
@@ -67,7 +82,7 @@ describe("drafts and sending through Dovecot and Mailpit", () => {
 		assert.equal(second.uid, updated.new_uid);
 		assert.deepEqual(second.flags, ["\\Draft", "\\Seen"]);
 		assert.equal(second.parsed.subject, "Visite à Zürich");
-		assert.equal(second.parsed.text.trim(), "Second version");
+		assert.equal(second.parsed.text?.trim(), "Second version");
 		assert.deepEqual(addresses(second.parsed.bcc), ["hidden@example.org"]);
 		assert.deepEqual(await received(), [], "nothing is sent before send_draft");
 
@@ -83,7 +98,7 @@ describe("drafts and sending through Dovecot and Mailpit", () => {
 		const arrived = only(await received(), "message received");
 		assert.equal(arrived.login, "alice");
 		assert.equal(arrived.parsed.subject, "Visite à Zürich");
-		assert.equal(arrived.parsed.text.trim(), "Second version");
+		assert.equal(arrived.parsed.text?.trim(), "Second version");
 		assert.equal(arrived.parsed.messageId, sent.message_id);
 		assertBccHidden(arrived.raw, "hidden@example.org");
 		const copy = only(await contents("alice", "Sent"), "Sent copy");
@@ -97,19 +112,19 @@ describe("drafts and sending through Dovecot and Mailpit", () => {
 		assert.equal(sent.sent, true, JSON.stringify(sent));
 		assert.deepEqual(sent.accepted, ["sam@example.net", "hidden@example.org"]);
 		const arrived = only(await received(), "message received");
-		assert.equal(arrived.parsed.from.text, '"Alice Example" <alice@example.com>');
+		assert.equal(arrived.parsed.from?.text, '"Alice Example" <alice@example.com>');
 		assertBccHidden(arrived.raw, "hidden@example.org");
 		assert.deepEqual(addresses(only(await contents("alice", "Sent"), "Sent copy").parsed.bcc), ["hidden@example.org"]);
 	});
 
 	/** The conversation the reply tests answer: a question, and a message flagged \Deleted that must stay as it is. */
-	const question = () =>
+	const question = (): Promise<number[]> =>
 		seed("alice", [
 			{ raw: mail({ id: "question", subject: "Lunch?", body: "Are you free?" }), flags: ["\\Flagged"] },
 			{ raw: mail({ id: "pending", subject: "Pending" }), flags: ["\\Deleted"] },
 		]);
 	const ANSWERED = [["\\Answered", "\\Flagged"], ["\\Deleted"]];
-	const inboxFlags = async () => (await contents("alice", "INBOX")).map((m) => m.flags);
+	const inboxFlags = async (): Promise<string[][]> => (await contents("alice", "INBOX")).map((m) => m.flags);
 
 	it("a sent reply threads and sets \\Answered on its original only", async () => {
 		const [uid] = await question();
@@ -120,7 +135,7 @@ describe("drafts and sending through Dovecot and Mailpit", () => {
 		assert.deepEqual(addresses(parsed.to), ["sam@example.net"]);
 		assert.equal(parsed.subject, "Re: Lunch?");
 		assert.equal(parsed.inReplyTo, "<question@example.net>");
-		assert.match(parsed.text, /^Yes\s[\s\S]*^> Are you free\?/m);
+		assert.match(parsed.text ?? "", /^Yes\s[\s\S]*^> Are you free\?/m);
 		assert.deepEqual(await inboxFlags(), ANSWERED);
 	});
 
@@ -169,8 +184,8 @@ describe("attachments through Dovecot and Mailpit", () => {
 	// Every byte value, so an encoding mistake anywhere shows.
 	const BYTES = Buffer.from(Array.from({ length: 1024 }, (_, i) => i % 256));
 	const NAME = "Prüfung 1.bin";
-	let base;
-	let mcp;
+	let base: string;
+	let mcp: Client;
 
 	before(async () => {
 		base = mkdtempSync(join(tmpdir(), "imap-mcp-b63-"));
@@ -241,10 +256,10 @@ describe("attachments through Dovecot and Mailpit", () => {
 });
 
 describe("two accounts on one Dovecot", () => {
-	let mcp;
+	let mcp: Client;
 
 	/** accountEnv's settings as account `n`'s numbered variables. */
-	const numbered = (n, name, env) => ({
+	const numbered = (n: number, name: string, env: Record<string, string>): Record<string, string> => ({
 		[`IMAP_${n}_NAME`]: name,
 		...Object.fromEntries(Object.entries(env).map(([key, value]) => [`IMAP_${n}_${key.replace(/^IMAP_/, "")}`, value])),
 	});
@@ -281,23 +296,24 @@ describe("two accounts on one Dovecot", () => {
 			assert.equal(sent.sent, true, JSON.stringify(sent));
 		}
 		assert.deepEqual(
-			(await received()).map((m) => [m.login, m.parsed.from.value[0].address, m.parsed.subject]),
+			(await received()).map((m) => [m.login, m.parsed.from?.value[0]?.address, m.parsed.subject]),
 			[
 				["alice", "alice@example.com", "From work"],
 				["bob", "bob@example.com", "From home"],
 			],
 		);
-		for (const [user, subject] of [
+		const copies: [UserName, string][] = [
 			["alice", "From work"],
 			["bob", "From home"],
-		]) {
+		];
+		for (const [user, subject] of copies) {
 			assert.equal(only(await contents(user, "Sent"), `Sent copy of ${fromOf(user)}`).parsed.subject, subject);
 		}
 	});
 
 	it("deleting in one account leaves the other alone", async () => {
 		const { accounts } = await call(mcp, "list_emails", { account: ["home"] });
-		const res = await call(mcp, "delete_email", { account: "home", uid: accounts[0].messages[0].uid });
+		const res = await call(mcp, "delete_email", { account: "home", uid: accounts[0]?.messages[0]?.uid });
 		assert.equal(res.deleted, true, JSON.stringify(res));
 		assert.deepEqual(await contents("bob", "INBOX"), []);
 		assert.equal((await contents("alice", "INBOX")).length, 1);

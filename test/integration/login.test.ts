@@ -5,12 +5,12 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { call, INDEX_PATH, indexEnv } from "../support/mcp.ts";
-import { accountEnv, CERTIFICATE, clearReceived, connect, contents, localConfig, received, reset } from "./servers.js";
+import { accountEnv, CERTIFICATE, clearReceived, connect, contents, localConfig, received, reset } from "./servers.ts";
 
 const MESSAGE = { to: "sam@example.net", subject: "Hello", body: "Hi" };
 
 /** `fn(client)` on the server started with `env` in this process. */
-async function withServer(env, fn) {
+async function withServer<T>(env: NodeJS.ProcessEnv, fn: (client: Client) => Promise<T>): Promise<T> {
 	const client = await connect(env);
 	try {
 		return await fn(client);
@@ -23,7 +23,11 @@ async function withServer(env, fn) {
  * `fn(client)` on the server started as a program of its own, as an MCP client starts it. Unlike this process it
  * doesn't trust the servers' certificate, unless `trusted` gives it to Node as a user would.
  */
-async function withProgram(env, trusted, fn) {
+async function withProgram<T>(
+	env: Record<string, string>,
+	trusted: boolean,
+	fn: (client: Client) => Promise<T>,
+): Promise<T> {
 	localConfig(env); // refuses any host but this machine
 	const settings = indexEnv(env);
 	delete settings.NODE_EXTRA_CA_CERTS;

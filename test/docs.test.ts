@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import MarkdownIt from "markdown-it";
+import MarkdownIt, { type Token } from "markdown-it";
 import ts from "typescript";
 import {
 	accountsText,
@@ -23,10 +23,46 @@ import {
 import { ACCOUNT_SETTINGS, othersMayWrite, OWNER_ONLY_ADVICE, SERVER_WIDE_SETTINGS } from "../src/lib/accounts.ts";
 import { checkAttachmentDir } from "../src/lib/attachments.ts";
 import { stateDirProblem } from "../src/lib/checkState.ts";
-import { readMessages } from "./support/messages.js";
+import type { ToolDefinition } from "../src/types/index.ts";
+import { readMessages, type SourceFile } from "./support/messages.ts";
+
+/** A JSON Schema of a tool list, as far as the reference shows it. */
+type Schema = {
+	type?: string;
+	description?: string;
+	enum?: unknown[];
+	const?: unknown;
+	anyOf?: Schema[];
+	items?: Schema;
+	properties?: Record<string, Schema>;
+	required?: string[];
+	minimum?: number;
+	maximum?: number;
+	minLength?: number;
+	maxLength?: number;
+	minItems?: number;
+	maxItems?: number;
+};
+
+/** An argument's schema: it always has a description. */
+type ArgumentSchema = Schema & { description: string };
+
+/** A tool of a tool list, as the reference shows it. */
+type ShownTool = {
+	name: string;
+	description: string;
+	inputSchema: { properties: Record<string, ArgumentSchema>; required?: string[] };
+	outputSchema?: Schema;
+};
+
+/** The settings of othersMayWrite and stateDirProblem that stand in for the system's. */
+type FolderOptions = NonNullable<Parameters<typeof othersMayWrite>[1]>;
+
+/** Gives a folder's owner, mode and kind, or throws. */
+type StatFolder = () => ReturnType<NonNullable<FolderOptions["stat"]>>;
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const read = (path) => readFileSync(join(ROOT, path), "utf8").replaceAll("\r\n", "\n");
+const read = (path: string): string => readFileSync(join(ROOT, path), "utf8").replaceAll("\r\n", "\n");
 
 const REFERENCE = "docs/reference/tools.md";
 const TROUBLESHOOTING = "docs/guide/troubleshooting.md";
@@ -42,13 +78,17 @@ const GUIDES = [
 ];
 
 /** A Markdown file's tokens, as GitHub reads tables and inline code. */
-const tokensOf = (text) => new MarkdownIt().parse(text, {});
+const tokensOf = (text: string): Token[] => new MarkdownIt().parse(text, {});
 
-/** What a reader sees of an inline token. */
-const plain = ({ children }) => children.map(({ content }) => content).join("");
+/** What a reader sees of an inline token, which always has children. */
+const plain = ({ children }: Token): string => (children as Token[]).map(({ content }) => content).join("");
+
+/** The tool list for some settings. */
+const listTools = (env: Record<string, string>): Map<string, ShownTool> =>
+	toolsFor(env) as Map<string, ToolDefinition> as Map<string, ShownTool>;
 
 /** A result's or an argument list's fields by path, those of its lists and objects included, for comparing. */
-const fieldPaths = (schema, prefix = "") =>
+const fieldPaths = (schema: Schema | undefined, prefix = ""): string[] =>
 	Object.entries(schema?.properties ?? {}).flatMap(([key, field]) => [
 		`${prefix}${key}`,
 		...fieldPaths(field, `${prefix}${key}.`),
@@ -56,33 +96,33 @@ const fieldPaths = (schema, prefix = "") =>
 	]);
 
 /** Every value of the JSON Schema keywords `keys` in a schema, those of its choices and items included. */
-const valuesOf = (schema, keys) => [
+const valuesOf = (schema: Schema, keys: (keyof Schema)[]): unknown[] => [
 	...keys.filter((key) => key in schema).flatMap((key) => schema[key]),
 	...[...(schema.anyOf ?? []), ...(schema.items ? [schema.items] : [])].flatMap((part) => valuesOf(part, keys)),
 ];
 
 describe("the tool reference (B74)", () => {
-	const tools = toolsFor(SWITCHES);
+	const tools = listTools(SWITCHES);
 	/** The tool lists that `names` settings give, each left out of SWITCHES. */
-	const withoutEach = Object.keys(SWITCHES).map((name) => {
-		const { [name]: _own, ...others } = SWITCHES;
-		return [name, toolsFor(others)];
+	const withoutEach = Object.keys(SWITCHES).map((name): [string, Map<string, ShownTool>] => {
+		const { [name]: _own, ...others }: Record<string, string> = SWITCHES;
+		return [name, listTools(others)];
 	});
 	/** Two accounts, each with every setting. */
-	const severalSettings = { IMAP_STATE_DIR: SWITCHES.IMAP_STATE_DIR };
+	const severalSettings: Record<string, string> = { IMAP_STATE_DIR: SWITCHES.IMAP_STATE_DIR };
 	for (const [i, account] of [
 		[1, "work"],
 		[2, "home"],
-	]) {
+	] as const) {
 		severalSettings[`IMAP_${i}_NAME`] = account;
 		for (const [name, value] of Object.entries(SWITCHES)) {
 			if (Object.hasOwn(ACCOUNT_SETTINGS, name)) severalSettings[`IMAP_${i}_${name}`] = value;
 		}
 	}
-	const several = toolsFor(severalSettings);
+	const several = listTools(severalSettings);
 
 	it("is what the tool definitions give: npm run docs:check, on this system's line endings", () => {
-		const { scripts } = JSON.parse(read("package.json"));
+		const { scripts } = JSON.parse(read("package.json")) as { scripts: Record<"docs:tools" | "docs:check", string> };
 		assert.equal(scripts["docs:check"], `${scripts["docs:tools"]} --check`);
 		assert.match(read(".github/workflows/ci.yml"), /^ {6}- run: npm run docs:check$/m);
 		const before = readFileSync(join(ROOT, REFERENCE));
@@ -105,18 +145,23 @@ describe("the tool reference (B74)", () => {
 
 	it("knows every setting that changes the tool list", () => {
 		// What a setting of each type is tried with. IMAP_TOOLS only leaves tools out; IMAP_ACCOUNTS_FILE names a file to read.
-		const SAMPLES = { string: ["/sample"], number: ["1000"], boolean: ["true", "false"], password: ["sample"] };
+		const SAMPLES: Record<string, string[]> = {
+			string: ["/sample"],
+			number: ["1000"],
+			boolean: ["true", "false"],
+			password: ["sample"],
+		};
 		const skipped = ["IMAP_TOOLS", "IMAP_ACCOUNTS_FILE"];
 		const types = {
 			...Object.fromEntries(SERVER_WIDE_SETTINGS.map((name) => [name, undefined])),
 			...ACCOUNT_SETTINGS,
 		};
-		const list = (env) => JSON.stringify([...toolsFor(env)]);
+		const list = (env: Record<string, string>): string => JSON.stringify([...listTools(env)]);
 		const changing = Object.entries(types)
 			.filter(([name]) => !skipped.includes(name))
 			.filter(([name, type]) => {
-				const { [name]: _own, ...others } = SWITCHES;
-				const samples = type ? SAMPLES[type] : Object.values(SAMPLES).flat();
+				const { [name]: _own, ...others }: Record<string, string> = SWITCHES;
+				const samples = type ? (SAMPLES[type] as string[]) : Object.values(SAMPLES).flat();
 				return samples.some((value) => list({ ...others, [name]: value }) !== list(others));
 			})
 			.map(([name]) => name);
@@ -125,7 +170,7 @@ describe("the tool reference (B74)", () => {
 
 	it("shows every description word for word, and names what needs a setting", async () => {
 		const tokens = tokensOf(await renderReference());
-		const start = (text) =>
+		const start = (text: string): number =>
 			tokens.findIndex((token, i) => tokens[i - 1]?.type === "heading_open" && plain(token) === text);
 		const WITH = /^(?:Only with|With) [A-Z_]+(?:=true)?: /;
 		for (const { name, description, inputSchema } of tools.values()) {
@@ -133,7 +178,7 @@ describe("the tool reference (B74)", () => {
 			const end = tokens.findIndex((token, i) => i > from && token.type === "heading_open");
 			const section = tokens.slice(from + 1, end);
 			const paragraphs = section
-				.filter((token, i) => token.type === "inline" && section[i - 1].type === "paragraph_open")
+				.filter((token, i) => token.type === "inline" && section[i - 1]?.type === "paragraph_open")
 				.map(plain)
 				.filter(
 					(text) => !/^(?:Effect|Its numbers depend on|Without [A-Z_]+=true): |^The result's fields:$/.test(text),
@@ -142,16 +187,17 @@ describe("the tool reference (B74)", () => {
 			const args = Object.entries(inputSchema.properties);
 			assert.equal(text, args.length ? description : `${description} It takes no arguments.`, name);
 			const cells = section
-				.filter((token, i) => token.type === "inline" && section[i - 1].type === "td_open")
+				.filter((token, i) => token.type === "inline" && section[i - 1]?.type === "td_open")
 				.map(plain);
 			for (const [i, [key, schema]] of args.entries()) {
-				const [argument, type, required, bounds, byDefault, meaning] = cells.slice(i * 6, i * 6 + 6);
+				const row = cells.slice(i * 6, i * 6 + 6) as [string, string, string, string, string, string];
+				const [argument, type, required, bounds, byDefault, meaning] = row;
 				assert.equal(argument, key, name);
 				const values = valuesOf(schema, ["enum", "const"]).map((value) => JSON.stringify(value));
 				if (values.length) assert.deepEqual(type.match(/"[^"]*"|\b(?:true|false)\b/g), values, `${name}.${key}`);
 				else assert.equal(type, schema.items ? `list of ${schema.items.type}s` : schema.type, `${name}.${key}`);
 				assert.equal(type.startsWith("list of "), schema.type === "array", `${name}.${key}`);
-				const limits = ["minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems"];
+				const limits: (keyof Schema)[] = ["minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems"];
 				assert.deepEqual(
 					(bounds.match(/\d+/g) ?? []).map(Number).sort(),
 					valuesOf(schema, limits).sort(),
@@ -165,7 +211,7 @@ describe("the tool reference (B74)", () => {
 		// What each tool needs, and whose number it shows.
 		for (const [name, tool] of tools) {
 			const from = start(name);
-			const line = (label) =>
+			const line = (label: string): string =>
 				tokens
 					.slice(from, from + 8)
 					.filter(({ type }) => type === "inline")
@@ -175,12 +221,12 @@ describe("the tool reference (B74)", () => {
 			const needs = withoutEach.filter(([, list]) => !list.has(name)).map(([key]) => key);
 			assert.deepEqual(line("Needs: ").match(/[A-Z]+(?:_[A-Z]+)+/g) ?? [], needs, name);
 			const numbers = LIMITS.filter(
-				(key) => JSON.stringify(toolsFor({ ...SWITCHES, [key]: "1000" }).get(name)) !== JSON.stringify(tool),
+				(key) => JSON.stringify(listTools({ ...SWITCHES, [key]: "1000" }).get(name)) !== JSON.stringify(tool),
 			);
 			assert.deepEqual(line("Its numbers depend on: ").match(/MAX_[A-Z_]+/g) ?? [], numbers, name);
 		}
 		const rows = read(REFERENCE).split("\n");
-		const row = (start) => rows.find((line) => line.startsWith(start)).replace(/ +/g, " ");
+		const row = (start: string): string => (rows.find((line) => line.startsWith(start)) as string).replace(/ +/g, " ");
 		assert.match(row("| [`send_draft`]"), /Deletes, replaces or sends: may not be undone \| `ALLOW_SEND=true` \|$/);
 		assert.match(row("| [`list_attachments`]"), /Reads only \| `ATTACHMENT_DIR` \|$/);
 		assert.match(row("| `new_only`"), /\| _Only with `IMAP_STATE_DIR`\._ Only the messages/);
@@ -196,18 +242,20 @@ describe("the tool reference (B74)", () => {
 		const shown = section.map(plain);
 
 		// `account`: each tool once, above the text of its own.
-		const toolNames = (text) => text.split(" (")[0].split(", ");
-		const groups = shown.flatMap((text, i) =>
+		const toolNames = (text: string): string[] => (text.split(" (")[0] ?? "").split(", ");
+		const groups = shown.flatMap((text, i): [string[], string | undefined][] =>
 			/^[a-z_, ]+ \(.*\):$/.test(text) ? [[toolNames(text), shown[i + 1]]] : [],
 		);
-		const meanings = new Map(groups.flatMap(([names, meaning]) => names.map((name) => [name, meaning])));
+		const meanings = new Map(
+			groups.flatMap(([names, meaning]) => names.map((name): [string, string | undefined] => [name, meaning])),
+		);
 		assert.equal(groups.flatMap(([names]) => names).length, several.size);
 		for (const [name, { inputSchema }] of several) {
-			assert.equal(meanings.get(name), inputSchema.properties.account.description, name);
+			assert.equal(meanings.get(name), (inputSchema.properties.account as ArgumentSchema).description, name);
 		}
 
 		// The sentences added to a description.
-		const longer = [...several].filter(([name, { description }]) => description !== tools.get(name).description);
+		const longer = [...several].filter(([name, { description }]) => description !== tools.get(name)?.description);
 		assert.deepEqual(
 			longer.map(([name]) => name),
 			["list_emails", "search_emails"],
@@ -215,26 +263,30 @@ describe("the tool reference (B74)", () => {
 		assert.ok(shown.includes("The text of list_emails, search_emails then also says:"));
 		for (const [name, tool] of longer) {
 			const text = accountsText(tool, tools.get(name));
-			assert.equal(tool.description.replace(` ${text}`, ""), tools.get(name).description, name);
+			assert.equal(tool.description.replace(` ${text}`, ""), tools.get(name)?.description, name);
 			assert.ok(shown.includes(text), name);
 		}
 
 		// The fields added to a result, by the tools that have them. An entry of `accounts` repeats the tool's own.
-		const expected = new Map();
+		const expected = new Map<string | undefined, string[]>();
 		for (const [name, { outputSchema }] of several) {
-			const own = new Set(fieldPaths(tools.get(name).outputSchema));
+			const own = new Set(fieldPaths(tools.get(name)?.outputSchema));
 			for (const path of fieldPaths(outputSchema)) {
 				if (own.has(path) || own.has(path.replace("accounts[].", ""))) continue;
 				expected.set(path, [...(expected.get(path) ?? []), name]);
 			}
 		}
-		const cells = section.filter((token) => tokens[tokens.indexOf(token) - 1].type === "td_open").map(plain);
+		const cells = section.filter((token) => tokens[tokens.indexOf(token) - 1]?.type === "td_open").map(plain);
 		const rows = Array.from({ length: cells.length / 3 }, (_, i) => cells.slice(i * 3, i * 3 + 3));
-		assert.deepEqual(new Map(rows.map(([path, , names]) => [path, names.split(", ")])), expected);
+		assert.deepEqual(new Map(rows.map(([path, , names]) => [path, names?.split(", ")])), expected);
 	});
 
 	it("stops at a difference it has no place for", () => {
-		const schema = (properties, required) => ({ type: "object", properties, ...(required ? { required } : {}) });
+		const schema = (properties: Record<string, Schema>, required?: string[]): Schema => ({
+			type: "object",
+			properties,
+			...(required ? { required } : {}),
+		});
 		const uid = { type: "integer", minimum: 1 };
 		const text = { type: "string" };
 		const single = {
@@ -243,7 +295,11 @@ describe("the tool reference (B74)", () => {
 			inputSchema: schema({ uid }),
 			outputSchema: schema({ list: { type: "array", items: schema({ uid }) } }),
 		};
-		const other = (changes) => ({ ...single, inputSchema: schema({ uid, account: text }, ["account"]), ...changes });
+		const other = (changes: object): object => ({
+			...single,
+			inputSchema: schema({ uid, account: text }, ["account"]),
+			...changes,
+		});
 
 		assert.equal(accountsText(other({ description: "One. More. Two." }), single), "More.");
 		assert.throws(() => accountsText(other({ description: "One. Other." }), single), /a_tool's text differs/);
@@ -261,7 +317,8 @@ describe("the tool reference (B74)", () => {
 		}
 
 		// An argument or a field only one of the two has is shown, so it doesn't stop.
-		const listOf = (properties, required) => schema({ list: { type: "array", items: schema(properties, required) } });
+		const listOf = (properties: Record<string, Schema>, required?: string[]): Schema =>
+			schema({ list: { type: "array", items: schema(properties, required) } });
 		requireSameRest(other({ outputSchema: listOf({ uid, more: text }, ["more"]) }), single, "without A");
 		for (const outputSchema of [
 			listOf({ uid: text }),
@@ -283,7 +340,7 @@ describe("the tool reference (B74)", () => {
 		const described = [...tools.values()].flatMap(({ name, inputSchema }) =>
 			Object.entries(inputSchema.properties).map(([key, { description }]) => ({ name, key, description })),
 		);
-		const defaults = new Map();
+		const defaults = new Map<string, number>();
 		for (const { name, key, description } of described) {
 			const value = defaultOf(description);
 			// "defaults" says what another field gets.
@@ -336,7 +393,7 @@ describe("the messages troubleshooting quotes (B74)", () => {
 	it("are all in src/, word for word", () => {
 		assert.ok(quotes.length > 150, `${quotes.length} messages quoted`);
 		assert.deepEqual(
-			quotes.filter((quote) => !found.get(quote).size),
+			quotes.filter((quote) => !found.get(quote)?.size),
 			[],
 		);
 	});
@@ -347,18 +404,18 @@ describe("the messages troubleshooting quotes (B74)", () => {
 		const checks = ["accounts", "attachments", "checkState", "config", "credentials", "logFile", "signatureFile"];
 		const reports = /^(?:ConfigError|fail|(?:problems|invalid)\.(?:push|unshift))$/;
 		const givers = /^(?:failureReason|(?!outbox)\w*Problems?)$/;
-		const isReported = (node) => {
-			for (let at = node.parent, isReturned = false; at; at = at.parent) {
+		const isReported = (node: ts.Node): boolean => {
+			for (let at: ts.Node | undefined = node.parent, isReturned = false; at; at = at.parent) {
 				if ((ts.isNewExpression(at) || ts.isCallExpression(at)) && reports.test(at.expression.getText())) return true;
 				if (ts.isBinaryExpression(at) && at.left.getText() === "problem") return true;
 				isReturned ||= ts.isReturnStatement(at);
-				if (ts.isFunctionDeclaration(at)) return isReturned && givers.test(at.name.text);
+				if (ts.isFunctionDeclaration(at)) return isReturned && givers.test(at.name?.text ?? "");
 			}
 			return false;
 		};
 		const quoted = new Set([...found.values()].flatMap((items) => [...items]));
 		const problems = checks
-			.flatMap((name) => files.get(join(ROOT, "src", "lib", `${name}.ts`)).texts)
+			.flatMap((name) => (files.get(join(ROOT, "src", "lib", `${name}.ts`)) as SourceFile).texts)
 			.filter(({ texts, node }) => {
 				const words = texts.join(" ").match(/\w+/g) ?? [];
 				// One without words is a message put together from values, unless it is such a value itself.
@@ -377,19 +434,19 @@ describe("the messages troubleshooting quotes (B74)", () => {
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 
 		// Whose folder it is, or who can write it: each problem, by the folder's owner, mode or error.
-		const stat = (uid, mode) => ({ uid, mode, isDirectory: () => true });
-		const fails = () => {
+		const stat = (uid: number, mode: number): ReturnType<StatFolder> => ({ uid, mode, isDirectory: () => true });
+		const fails = (): never => {
 			throw Object.assign(new Error("no"), { code: "EACCES" });
 		};
-		const kinds = [() => stat(1000, 0o777), () => stat(1001, 0o700), fails];
-		const options = (own, above) => ({
+		const kinds: [StatFolder, StatFolder, StatFolder] = [() => stat(1000, 0o777), () => stat(1001, 0o700), fails];
+		const options = (own: StatFolder, above: StatFolder): FolderOptions => ({
 			platform: "linux",
 			uid: 1000,
 			realpath: () => "/home/state",
 			stat: (path) => (path === "/home/state" ? own() : path === "/home" ? above() : stat(0, 0o755)),
 		});
-		const fine = () => stat(1000, 0o700);
-		const problems = kinds.map((kind) => othersMayWrite("/home/state", options(kind, fine)).problem);
+		const fine: StatFolder = () => stat(1000, 0o700);
+		const problems = kinds.map((kind) => othersMayWrite("/home/state", options(kind, fine))?.problem);
 		assert.equal(new Set(problems).size, 3);
 		const messages = [
 			...kinds.flatMap((kind) => [
@@ -408,29 +465,32 @@ describe("the messages troubleshooting quotes (B74)", () => {
 
 		// outbox/ as a file and as a link.
 		mkdirSync(join(dir, "target"));
-		for (const make of [
+		const makers: ((path: string) => void)[] = [
 			(path) => writeFileSync(path, ""),
 			(path) => symlinkSync(join(dir, "target"), path, "junction"),
-		]) {
+		];
+		for (const make of makers) {
 			make(join(dir, "outbox"));
 			assert.throws(
 				() => checkAttachmentDir(dir, { subfolders: true }),
-				({ message }) => messages.push(message.replace(dir, "<path>")) > 0,
+				({ message }: Error) => messages.push(message.replace(dir, "<path>")) > 0,
 			);
 			rmSync(join(dir, "outbox"));
 		}
 
 		assert.equal(messages.length, 18);
-		const isQuoted = (message) =>
+		const isQuoted = (message: string): boolean =>
 			quotes.some((quote) => (quote.endsWith(" …") ? message.startsWith(quote.slice(0, -2)) : message === quote));
 		assert.deepEqual(
-			messages.map((message) => message.replace("EACCES", "<code>")).filter((message) => !isQuoted(message)),
+			messages
+				.map((message) => (message ?? "null").replace("EACCES", "<code>"))
+				.filter((message) => !isQuoted(message)),
 			[],
 		);
 	});
 
 	it("name each part that changes once", () => {
-		const isTwice = (quote) => {
+		const isTwice = (quote: string): boolean => {
 			const markers = quote.match(/<[^<>]+>/g) ?? [];
 			return new Set(markers).size < markers.length;
 		};
@@ -465,7 +525,7 @@ describe("the messages troubleshooting quotes (B74)", () => {
 				"const wrong = (NAME) => `${NAME} is not a setting`;\n" +
 				"const again = (n) => (n ? again(n - 1) : `no more`);\nconst end = (n) => `There is ${again(n)}`;\n",
 		);
-		const has = (quote) => readMessages(dir).find(quote).size > 0;
+		const has = (quote: string): boolean => readMessages(dir).find(quote).size > 0;
 		for (const quote of [
 			'THE_FILE "<path>" does not exist. Make it first.',
 			'THE_FILE "<path>" is <n> bytes; the most is 10240',
@@ -511,7 +571,7 @@ describe("the messages troubleshooting quotes (B74)", () => {
 
 	it("are quoted only in the blocks that are checked", () => {
 		for (const token of tokensOf(read(TROUBLESHOOTING)).filter(({ type }) => type === "inline")) {
-			const prose = token.children.filter(({ type }) => type === "text").map(({ content }) => content);
+			const prose = (token.children as Token[]).filter(({ type }) => type === "text").map(({ content }) => content);
 			assert.doesNotMatch(prose.join(" "), /["“”]/, token.content);
 		}
 	});
@@ -519,19 +579,20 @@ describe("the messages troubleshooting quotes (B74)", () => {
 
 describe("the guides' links and names (B74)", () => {
 	/** A heading's anchor on GitHub. */
-	const anchorOf = (heading) =>
+	const anchorOf = (heading: string): string =>
 		heading
 			.toLowerCase()
 			.replace(/[^\p{L}\p{N}\s_-]/gu, "")
 			.replaceAll(" ", "-");
-	const anchors = new Map();
-	const anchorsOf = (path) => {
-		if (!anchors.has(path)) {
-			const tokens = tokensOf(readFileSync(path, "utf8"));
-			const headings = tokens.filter((_, i) => tokens[i - 1]?.type === "heading_open");
-			anchors.set(path, new Set(headings.map((token) => anchorOf(plain(token)))));
-		}
-		return anchors.get(path);
+	const anchors = new Map<string, Set<string>>();
+	const anchorsOf = (path: string): Set<string> => {
+		const known = anchors.get(path);
+		if (known) return known;
+		const tokens = tokensOf(readFileSync(path, "utf8"));
+		const headings = tokens.filter((_, i) => tokens[i - 1]?.type === "heading_open");
+		const found = new Set(headings.map((token) => anchorOf(plain(token))));
+		anchors.set(path, found);
+		return found;
 	};
 
 	it("lead to a file and a heading that are there", () => {
@@ -539,7 +600,7 @@ describe("the guides' links and names (B74)", () => {
 		const others = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "docs/architecture.md"];
 		for (const file of [...others, REFERENCE, ...GUIDES]) {
 			const links = tokensOf(read(file)).flatMap(({ children }) =>
-				(children ?? []).filter(({ type }) => type === "link_open").map((token) => token.attrGet("href")),
+				(children ?? []).filter(({ type }) => type === "link_open").map((token) => token.attrGet("href") as string),
 			);
 			for (const link of links.filter((href) => !/^[a-z]+:/i.test(href))) {
 				const [path, anchor] = link.split("#");
@@ -557,8 +618,8 @@ describe("the guides' links and names (B74)", () => {
 		const source = [...readMessages().files.keys()].map((path) => readFileSync(path, "utf8")).join("\n");
 		const known = new Set(source.match(/\w+/g));
 		// A numbered account's variable: the setting's name after IMAP_<n>_, without its own IMAP_.
-		const isNumbered = (name) => {
-			const rest = /^IMAP_\d_(\w+)$/.exec(name)?.[1];
+		const isNumbered = (name: string): boolean => {
+			const rest = /^IMAP_\d_(\w+)$/.exec(name)?.[1] ?? "";
 			return [rest, `IMAP_${rest}`].some((setting) => Object.hasOwn(ACCOUNT_SETTINGS, setting));
 		};
 		let count = 0;

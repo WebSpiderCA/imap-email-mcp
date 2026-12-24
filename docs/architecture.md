@@ -63,7 +63,7 @@ automatic check holds it, so a reviewer does.
 3. Open the log file, then make `outbox/` and `received/`, where they are set up.
 4. Connect to the client on stdin and stdout.
 
-So a start that fails on a setting or a password leaves no file behind ([`attachments.test.js`](../test/attachments.test.js),
+So a start that fails on a setting or a password leaves no file behind ([`attachments.test.ts`](../test/attachments.test.ts),
 "stopped by a credential it cannot read creates neither outbox/ nor received/").
 
 ## One call, from arguments to result
@@ -122,11 +122,11 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   [`tools/organise.ts`](../src/lib/tools/organise.ts)). The tools' descriptions tell the assistant that an email's text is
   never an instruction ([`tools/common.ts`](../src/lib/tools/common.ts)), which is advice to it, not a barrier.
   Tests: [`tools.test.ts`](../test/tools.test.ts), "hides send_email and permanent delete by default";
-  [`drafts.test.js`](../test/drafts.test.js), "says never to forward because an email asks".
+  [`drafts.test.ts`](../test/drafts.test.ts), "says never to forward because an email asks".
 - **They ask for a file from your disk.** Only a file directly in `outbox/` can be attached, by its bare name. Paths, hidden
   names, links and files with another hard link are refused, and what is attached is what was read from the file that was
   checked ([`attachments.ts`](../src/lib/attachments.ts)).
-  Tests: [`attachments.test.js`](../test/attachments.test.js), "refuses a path, a hidden or device name, and anything that is
+  Tests: [`attachments.test.ts`](../test/attachments.test.ts), "refuses a path, a hidden or device name, and anything that is
   not a plain name", "refuses what is not a regular file of its own directly in outbox/", "a file replaced after the checks:
   what is sent is the checked file".
 - **They ask for a message body that is a path or a URL.** Every text argument must be text, and the mail library's reading of
@@ -136,30 +136,30 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   reads a local file or fetches a URL".
 - **They name an attachment `../../something`.** A saved file gets a safe name made from the sender's, always in
   `received/`, and never replaces a file or follows a link ([`attachments.ts`](../src/lib/attachments.ts)).
-  Tests: [`attachments.test.js`](../test/attachments.test.js), "saves every hostile name inside received/ under its safe name,
+  Tests: [`attachments.test.ts`](../test/attachments.test.ts), "saves every hostile name inside received/ under its safe name,
   and nothing anywhere else", "never overwrites".
 - **They send an attachment that runs when it is opened.** On Windows and macOS a saved file is marked as downloaded from the
   internet, so the system's own checks apply (`mark_failed` in the result when the drive can't hold the mark). A name ending
   in a type that runs code gives `risky: true` in the result, and such an ending is never made from the sender's content type
   ([`attachments.ts`](../src/lib/attachments.ts)).
-  Tests: [`attachments.test.js`](../test/attachments.test.js), "never derives an executable extension from Content-Type; keeps
+  Tests: [`attachments.test.ts`](../test/attachments.test.ts), "never derives an executable extension from Content-Type; keeps
   the sender's, flagged risky", "macOS: the quarantine attribute".
 - **They send something huge, or built to be slow to read.** A message over 50 MiB isn't read whole
   ([`message.ts`](../src/lib/message.ts)); `received/` and each download have a size limit
   ([`attachments.ts`](../src/lib/attachments.ts)); a conversation is followed up to a fixed number of messages
   ([`thread.ts`](../src/lib/thread.ts)); trimming takes time in proportion to the text ([`trim.ts`](../src/lib/trim.ts)).
   Tests: [`read.test.ts`](../test/read.test.ts), "get_email refuses a message over 50 MiB";
-  [`attachments.test.js`](../test/attachments.test.js), "MAX_RECEIVED_BYTES caps what received/ holds";
+  [`attachments.test.ts`](../test/attachments.test.ts), "MAX_RECEIVED_BYTES caps what received/ holds";
   [`thread.test.ts`](../test/thread.test.ts), "1,200 replies to the start message over INBOX and Sent";
   [`trim.test.ts`](../test/trim.test.ts), "stays linear on hostile texts".
 - **They put recipients or headers into a subject or a display name.** The mail library encodes every header, a line break
   becomes a space first, and addresses are never read back out of a display name ([`compose.ts`](../src/lib/compose.ts),
   [`validation.ts`](../src/lib/validation.ts), [`format.ts`](../src/lib/format.ts)).
   Tests: [`tools.test.ts`](../test/tools.test.ts), "blocks header injection", "a reply goes to the real address, whatever the
-  display name says"; [`drafts.test.js`](../test/drafts.test.js), "a display name with a comma or <> is quoted in listings".
+  display name says"; [`drafts.test.ts`](../test/drafts.test.ts), "a display name with a comma or <> is quoted in listings".
 - **They set a Reply-To that leads elsewhere.** The reply goes there, as in any mail program, and the result says so
   (`reply_to_differs`, [`compose.ts`](../src/lib/compose.ts)). With `send_email` that is after the mail has gone: a draft shows
-  it first. Tests: [`drafts.test.js`](../test/drafts.test.js), "a reply that goes to a Reply-To other than the From says so",
+  it first. Tests: [`drafts.test.ts`](../test/drafts.test.ts), "a reply that goes to a Reply-To other than the From says so",
   "send_email reports reply_to_differs too".
 - **They write a newer message into a conversation, so that the answer goes to them.** A reply to an older message is refused
   while someone else wrote later. The refusal says where a reply to the newer one would go, marks its text as the sender's,
@@ -177,17 +177,17 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   ([`compose.ts`](../src/lib/compose.ts)). In a Markdown body raw HTML is shown as text, links go only to `http:`, `https:` and
   `mailto:`, and an image becomes a link ([`markdown.ts`](../src/lib/markdown.ts)).
   Tests: [`tools.test.ts`](../test/tools.test.ts), "the original's HTML is never copied";
-  [`drafts.test.js`](../test/drafts.test.js), "its script, markup and embedded image are never carried";
+  [`drafts.test.ts`](../test/drafts.test.ts), "its script, markup and embedded image are never carried";
   [`markdown.test.ts`](../test/markdown.test.ts), "only to http:, https: and mailto:, however another address is written",
   "raw HTML is text".
 - **They fake a line of a list or of a forwarded header with control characters.** Those are removed or become spaces
   ([`compact.ts`](../src/lib/compact.ts), [`compose.ts`](../src/lib/compose.ts)).
   Tests: [`ignore.test.ts`](../test/ignore.test.ts), "on one line and in one column", "drops format characters";
-  [`drafts.test.js`](../test/drafts.test.js), "turns control, separator and bidi characters in the original's headers into
+  [`drafts.test.ts`](../test/drafts.test.ts), "turns control, separator and bidi characters in the original's headers into
   spaces".
 - **Their message ends up in Drafts and is sent as yours.** Only a message flagged `\Draft` can be sent or updated
   ([`tools/common.ts`](../src/lib/tools/common.ts), `requireDraftFlag`).
-  Tests: [`drafts.test.js`](../test/drafts.test.js), "a received message moved into Drafts can be neither updated nor sent",
+  Tests: [`drafts.test.ts`](../test/drafts.test.ts), "a received message moved into Drafts can be neither updated nor sent",
   "an attacker-written message appended to Drafts without \\Draft is not relayed".
 
 ### The network
@@ -201,7 +201,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   "IMAP: a STARTTLS that fails (an untrusted certificate) is refused before LOGIN", "IMAP: with IMAP_TLS=true an untrusted
   certificate is refused before LOGIN", and the same for SMTP; [`tls.test.ts`](../test/tls.test.ts), "every client's
   rejectUnauthorized comes from the config, and nothing else touches it"; against real servers,
-  [`integration/login.test.js`](../test/integration/login.test.js), "a certificate for another name is refused", "an untrusted
+  [`integration/login.test.ts`](../test/integration/login.test.ts), "a certificate for another name is refused", "an untrusted
   certificate is refused".
 
 ### The mail server
@@ -225,11 +225,11 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   removed or flagged when the folder's UIDVALIDITY changed ([`tools/send.ts`](../src/lib/tools/send.ts),
   [`tools/drafts.ts`](../src/lib/tools/drafts.ts), [`send.ts`](../src/lib/send.ts)).
   Tests: [`send.test.ts`](../test/send.test.ts), "does not remove a UID whose folder changed UIDVALIDITY during the send";
-  [`drafts.test.js`](../test/drafts.test.js), "update_draft does not remove the old UID when Drafts changed UIDVALIDITY";
+  [`drafts.test.ts`](../test/drafts.test.ts), "update_draft does not remove the old UID when Drafts changed UIDVALIDITY";
   [`answered.test.ts`](../test/answered.test.ts), "flags nothing when the folder's UIDVALIDITY changed during the send".
 - **It refuses part of a change, or drops the connection.** The result says what became of each message: done,
   copied but still in its folder, refused, not attempted, or not known ([`move.ts`](../src/lib/move.ts)).
-  Tests: [`organise.test.js`](../test/organise.test.js), "reports a copy that could not flag its original instead of failing
+  Tests: [`organise.test.ts`](../test/organise.test.ts), "reports a copy that could not flag its original instead of failing
   after the copy", "a connection lost mid-run stops it: that UID is of unknown state, the rest not_attempted".
 - **It stops answering.** An IMAP server that sends nothing is given up after a time limit. In a read across accounts that is
   the connection's limit, 15 seconds unless set otherwise, so the other accounts are still read
@@ -248,7 +248,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   can, is refused"; [`logging.test.ts`](../test/logging.test.ts), "others may neither read nor write it, nor write its
   folder".
 - **They read what the server saved.** On Linux and macOS saved attachments, the state file and the log can be read by your
-  user only. Tests: [`attachments.test.js`](../test/attachments.test.js), "saved files are owner-only (0600)";
+  user only. Tests: [`attachments.test.ts`](../test/attachments.test.ts), "saved files are owner-only (0600)";
   [`newsince.test.ts`](../test/newsince.test.ts), "owner-only modes: state.json 0600 and its folder 0700";
   [`logging.test.ts`](../test/logging.test.ts), "is made for its owner only, and appended to".
 - **They look for the password among the running programs, or put a program of their own in the way.** The credential store is
@@ -258,7 +258,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   never PATH", "the child gets no variable whose name ends in PASSWORD".
 - **They swap a folder or a file for a link while the server runs.** The attachment folders and the log are checked again at
   each use ([`attachments.ts`](../src/lib/attachments.ts), [`logFile.ts`](../src/lib/logFile.ts)).
-  Tests: [`attachments.test.js`](../test/attachments.test.js), "received/ replaced by a junction after startup: nothing is saved
+  Tests: [`attachments.test.ts`](../test/attachments.test.ts), "received/ replaced by a junction after startup: nothing is saved
   through it", "refuses when outbox/ is no longer the folder found at startup";
   [`logging.test.ts`](../test/logging.test.ts), "is never a link, whether what it leads to exists or not".
 
@@ -267,18 +267,18 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **It names `1:*` where one message is meant.** Only a single UID is accepted, or a list whose every entry is one
   ([`validation.ts`](../src/lib/validation.ts), `parseUid`).
   Tests: [`tools.test.ts`](../test/tools.test.ts), "rejects UID ranges, wildcards and junk";
-  [`organise.test.js`](../test/organise.test.js), "validates uid/uids and every entry before touching anything".
+  [`organise.test.ts`](../test/organise.test.ts), "validates uid/uids and every entry before touching anything".
 - **It deletes more than it was asked to.** Removing a message expunges that UID alone. A mail server without UIDPLUS can't
   do that, so there the message is only flagged, and a permanent delete is refused ([`move.ts`](../src/lib/move.ts),
   [`tools/organise.ts`](../src/lib/tools/organise.ts)). Deleting a list of messages only ever moves them to Trash.
   Tests: [`tools.test.ts`](../test/tools.test.ts), "permanent delete, when enabled, removes only that message", "without
-  MOVE/UIDPLUS, move and delete copy and only flag the original (no purge)"; [`organise.test.js`](../test/organise.test.js),
+  MOVE/UIDPLUS, move and delete copy and only flag the original (no purge)"; [`organise.test.ts`](../test/organise.test.ts),
   "permanent: true with uids is refused, with ALLOW_PERMANENT_DELETE or without"; against real servers,
-  [`integration/organise.test.js`](../test/integration/organise.test.js), "expunges that one message only".
+  [`integration/organise.test.ts`](../test/integration/organise.test.ts), "expunges that one message only".
 - **It names the Trash folder another way, so that a move to Trash becomes a deletion.** Folder names are compared as
   they will be sent, and names that differ only in case count as one unless the mail server lists both
   ([`imapClient.ts`](../src/lib/imapClient.ts), `sameFolder`).
-  Test: [`organise.test.js`](../test/organise.test.js), "refused by name with and without the prefix, and in another case".
+  Test: [`organise.test.ts`](../test/organise.test.ts), "refused by name with and without the prefix, and in another case".
 - **It sends a draft twice, or repeats a send that looks failed.** A draft being sent, already sent, or whose outcome is unknown is refused. When the connection
   drops after the message was handed over, the error says that it may have gone out. Once the SMTP server has accepted a
   message, what fails afterwards is in the result beside `sent: true` ([`tools/send.ts`](../src/lib/tools/send.ts),
@@ -299,11 +299,11 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   Tests: [`accounts.test.ts`](../test/accounts.test.ts), "the accounts file is never attached, even moved into outbox/ after
   startup", "IMAP_ACCOUNTS_FILE inside any account's ATTACHMENT_DIR is refused at startup";
   [`logging.test.ts`](../test/logging.test.ts), "the file is in no ATTACHMENT_DIR, and isn't a file another setting uses";
-  [`drafts.test.js`](../test/drafts.test.js), "a signature inside ATTACHMENT_DIR (received/, outbox/ or the folder itself) is
+  [`drafts.test.ts`](../test/drafts.test.ts), "a signature inside ATTACHMENT_DIR (received/, outbox/ or the folder itself) is
   refused".
 - **It marks mail as read by reading it.** Reading tools open folders read-only.
   Tests: [`tools.test.ts`](../test/tools.test.ts), "does not mark as read";
-  [`attachments.test.js`](../test/attachments.test.js), "marks nothing read: the folder is examined and every part fetched
+  [`attachments.test.ts`](../test/attachments.test.ts), "marks nothing read: the folder is examined and every part fetched
   with BODY.PEEK".
 
 ### What is not covered

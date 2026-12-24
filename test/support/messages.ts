@@ -1,9 +1,40 @@
 // Test support: the messages the server's source can print, read from the source, to check that the documentation quotes
-// them as they are (test/docs.test.js).
+// them as they are (test/docs.test.ts).
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+
+/** A string expression of the source: its fixed texts, and between each two a gap, the value put in there at run time. */
+type SourceText = { texts: string[]; gaps: ts.Expression[] };
+
+/** A string of the source with where it is: its syntax node and its file. */
+export type SourceString = SourceText & { node: ts.Node; path: string };
+
+/** What each name declared in one scope is: a `const`'s expression; null for a parameter or a variable. */
+type ScopeNames = Map<string, ts.Expression | null>;
+
+/** A name imported from this source: its file, and its name there. */
+type ImportedName = { path: string; name: string };
+
+/** One source file's messages (readSource). */
+export type SourceFile = {
+	path: string;
+	texts: SourceString[];
+	scopes: Map<ts.Node, ScopeNames>;
+	names: Map<string, ImportedName>;
+	imports: string[];
+	top: ScopeNames;
+};
+
+/** What a name stands for: an expression, and the file it is in. */
+type FoundConst = { node: ts.Expression; path: string };
+
+/** What only constants make: a number, or the strings it can be. */
+type ConstValue = number | SourceString[];
+
+/** What can fill a gap of a file's strings: the fixed strings by their text, and those with gaps. */
+type Fillers = { fixed: Map<string, SourceString>; gapped: SourceString[] };
 
 const SRC = fileURLToPath(new URL("../../src", import.meta.url));
 
@@ -23,16 +54,16 @@ const VALUE = new RegExp(`^(?:${MARKER.source}|"${MARKER.source}")$`);
 const MIN_WORDS = 2;
 
 /** How many words the source's string has of its own. */
-const countWords = ({ texts }) => texts.join(" ").match(/[\p{L}\p{N}_]+/gu)?.length ?? 0;
+const countWords = ({ texts }: SourceText): number => texts.join(" ").match(/[\p{L}\p{N}_]+/gu)?.length ?? 0;
 
 /** Whether a string of the source (textsOf's) has no text of its own but spaces. */
-const isBlank = ({ texts }) => texts.join("").trim() === "";
+const isBlank = ({ texts }: SourceText): boolean => texts.join("").trim() === "";
 
 /**
  * Every place in `text` where `part` starts, first to last. With `isCut`, also where only its beginning is there and
  * the text then ends.
  */
-function* placesOf(part, text, isCut) {
+function* placesOf(part: string, text: string, isCut: boolean): Generator<number, void> {
 	for (let at = text.indexOf(part); at >= 0; at = at < text.length ? text.indexOf(part, at + 1) : -1) yield at;
 	if (!isCut) return;
 	for (let at = Math.max(0, text.length - part.length + 1); at <= text.length; at++) {
@@ -44,7 +75,7 @@ function* placesOf(part, text, isCut) {
  * A string expression as its fixed texts, with one gap (a value put in at run time) between each two: `"a" + b + "c"`
  * and `a${b}c` are both `texts` ["a", "c"] and `gaps` [b]. Null for an expression that isn't a string.
  */
-function textsOf(node) {
+function textsOf(node: ts.Node): SourceText | null {
 	if (ts.isParenthesizedExpression(node)) return textsOf(node.expression);
 	if (ts.isStringLiteralLike(node)) return { texts: [node.text], gaps: [] };
 	if (ts.isTemplateExpression(node)) {
@@ -64,7 +95,7 @@ function textsOf(node) {
 }
 
 /** The arithmetic a constant is made with. */
-const ARITHMETIC = {
+const ARITHMETIC: Partial<Record<ts.SyntaxKind, (a: number, b: number) => number>> = {
 	[ts.SyntaxKind.AsteriskToken]: (a, b) => a * b,
 	[ts.SyntaxKind.SlashToken]: (a, b) => a / b,
 	[ts.SyntaxKind.MinusToken]: (a, b) => a - b,
@@ -72,7 +103,7 @@ const ARITHMETIC = {
 };
 
 /** The function, block or file a declaration is in. */
-function scopeOf(node) {
+function scopeOf(node: ts.Node): ts.Node {
 	let at = node.parent;
 	while (!ts.isFunctionLike(at) && !ts.isBlock(at) && !ts.isSourceFile(at)) at = at.parent;
 	return at;
@@ -88,15 +119,26 @@ function scopeOf(node) {
  *   imported from this source, as its file and its name there; `imports`, the files of this source it imports from,
  *   itself first; `top`, the file's own scope of `scopes`.
  */
-function readSource(path) {
+function readSource(path: string): SourceFile {
 	const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
-	const file = { path, texts: [], scopes: new Map(), names: new Map(), imports: [path] };
-	const visit = (node, isInside) => {
+	const file: SourceFile = {
+		path,
+		texts: [],
+		scopes: new Map(),
+		names: new Map(),
+		imports: [path],
+		top: new Map(),
+	};
+	const visit = (node: ts.Node, isInside: boolean): void => {
 		if (ts.isImportDeclaration(node)) {
-			if (!node.moduleSpecifier.text.startsWith(".")) return;
-			const from = join(dirname(path), node.moduleSpecifier.text);
+			// The parser takes any expression there; the source has only strings.
+			const { text } = node.moduleSpecifier as ts.StringLiteral;
+			if (!text.startsWith(".")) return;
+			const from = join(dirname(path), text);
 			file.imports.push(from);
-			for (const { name, propertyName } of node.importClause?.namedBindings?.elements ?? []) {
+			// `import * as name` has no elements.
+			const bindings = node.importClause?.namedBindings as Partial<ts.NamedImports> | undefined;
+			for (const { name, propertyName } of bindings?.elements ?? []) {
 				file.names.set(name.text, { path: from, name: (propertyName ?? name).text });
 			}
 			return;
@@ -104,9 +146,10 @@ function readSource(path) {
 		const isVariable = ts.isVariableDeclaration(node);
 		if ((isVariable || ts.isParameter(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name)) {
 			const scope = scopeOf(node);
-			if (!file.scopes.has(scope)) file.scopes.set(scope, new Map());
+			const names: ScopeNames = file.scopes.get(scope) ?? new Map();
+			file.scopes.set(scope, names);
 			const isConst = isVariable && node.initializer && node.parent.flags & ts.NodeFlags.Const;
-			file.scopes.get(scope).set(node.name.text, isConst ? node.initializer : null);
+			names.set(node.name.text, isConst ? node.initializer : null);
 		}
 		const texts = textsOf(node);
 		if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name)) {
@@ -114,7 +157,8 @@ function readSource(path) {
 		}
 		// A string inside a longer one is only a part of it, unless it is a value put into it.
 		if (texts && !isInside) file.texts.push({ ...texts, node, path });
-		const isPart = (child) => texts !== null && (ts.isParenthesizedExpression(child) || textsOf(child) !== null);
+		const isPart = (child: ts.Node): boolean =>
+			texts !== null && (ts.isParenthesizedExpression(child) || textsOf(child) !== null);
 		ts.forEachChild(node, (child) => visit(child, isPart(child)));
 	};
 	visit(source, false);
@@ -129,22 +173,28 @@ function readSource(path) {
  * @return `find(quote)`: a Set of the strings of the source that make the quoted message, wherever it is made (the
  *   message's own and those put into it); empty when there is none. And `files`, readSource's result by path.
  */
-export function readMessages(dir = SRC) {
+export function readMessages(dir = SRC): {
+	files: Map<string, SourceFile>;
+	find: (quote: string) => Set<SourceString>;
+} {
 	const files = new Map(
-		readdirSync(dir, { recursive: true })
+		readdirSync(dir, { recursive: true, encoding: "utf8" })
 			.filter((name) => name.endsWith(".ts"))
 			.map((name) => join(dir, name))
-			.map((path) => [path, readSource(path)]),
+			.map((path): [string, SourceFile] => [path, readSource(path)]),
 	);
 
 	/** By file: what can fill a gap of its strings. Fixed strings are found by their text, those with gaps one by one. */
 	const near = new Map(
-		[...files].map(([path, { imports }]) => {
+		[...files].map(([path, { imports }]): [string, Fillers] => {
 			const usable = imports.flatMap((name) => files.get(name)?.texts ?? []).filter((item) => !isBlank(item));
 			return [
 				path,
 				{
-					fixed: new Map(usable.filter(({ texts }) => texts.length === 1).map((item) => [item.texts[0], item])),
+					// One with a single text has that one.
+					fixed: new Map(
+						usable.filter(({ texts }) => texts.length === 1).map((item) => [item.texts[0] as string, item]),
+					),
 					gapped: usable.filter(({ texts }) => texts.length > 1),
 				},
 			];
@@ -155,25 +205,26 @@ export function readMessages(dir = SRC) {
 	 * What a name stands for where it is used: the expression of its `const`, in this file or the one it is imported from,
 	 * with that file's path. Null for anything else, such as a parameter.
 	 */
-	const constOf = (name, path) => {
-		const { scopes, names } = files.get(path);
-		for (let at = name.parent; at; at = at.parent) {
+	const constOf = (name: ts.Identifier, path: string): FoundConst | null => {
+		// Only the files' own paths are looked up, here and below.
+		const { scopes, names } = files.get(path) as SourceFile;
+		for (let at: ts.Node | undefined = name.parent; at; at = at.parent) {
 			const node = scopes.get(at)?.get(name.text);
 			if (node !== undefined) return node && { node, path };
 		}
 		const from = names.get(name.text);
 		const node = from && files.get(from.path)?.top.get(from.name);
-		return node ? { node, path: from.path } : null;
+		return from && node ? { node, path: from.path } : null;
 	};
 
 	/** The functions valueOf is in at the moment. */
-	const opened = new Set();
+	const opened = new Set<ts.Node>();
 
 	/**
 	 * What an expression is when only constants make it: a number, or a list of the strings (as textsOf's) it can be, more
 	 * than one for a choice. Null when anything else has a part in it, such as a parameter.
 	 */
-	const valueOf = (node, path) => {
+	const valueOf = (node: ts.Node, path: string): ConstValue | null => {
 		if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return valueOf(node.expression, path);
 		if (ts.isNumericLiteral(node)) return Number(node.text);
 		const texts = textsOf(node);
@@ -187,7 +238,7 @@ export function readMessages(dir = SRC) {
 			const found = constOf(node.expression, path);
 			const body = found && ts.isArrowFunction(found.node) && !ts.isBlock(found.node.body) ? found.node.body : null;
 			// One that calls itself has no fixed value.
-			if (!body || opened.has(body)) return null;
+			if (!found || !body || opened.has(body)) return null;
 			opened.add(body);
 			const value = valueOf(body, found.path);
 			opened.delete(body);
@@ -216,7 +267,7 @@ export function readMessages(dir = SRC) {
 	);
 
 	/** fill's results for a gap of any value, by the file and the value: one is looked up in the same files again and again. */
-	const filled = new Map();
+	const filled = new Map<string, SourceString[] | null>();
 
 	/**
 	 * The strings that a gap's value is made of: none for a marker or a constant's number, else those of the string that
@@ -226,7 +277,7 @@ export function readMessages(dir = SRC) {
 	 * marker only where that differs from case to case. Any other gap takes nothing at all, a marker, or a string or a
 	 * constant's number of the file `path` or of one it imports.
 	 */
-	const fill = (value, gap, path, isCut = false) => {
+	const fill = (value: string, gap: ts.Expression, path: string, isCut = false): SourceString[] | null => {
 		const known = valueOf(gap, path);
 		if (typeof known === "number") {
 			return (isCut ? String(known).startsWith(value) : String(known) === value) ? [] : null;
@@ -240,30 +291,34 @@ export function readMessages(dir = SRC) {
 			}
 			return null;
 		}
-		if (value === "" || VALUE.test(value) || numbers.get(path).has(value)) return [];
+		if (value === "" || VALUE.test(value) || numbers.get(path)?.has(value)) return [];
 		const key = `${path}\n${isCut}\n${value}`;
-		if (!filled.has(key)) {
-			// toUpperCase() is how the source makes `DRAFTS` of `drafts`.
-			const upper = /^[A-Z]+$/.test(value) ? firstMatch(value.toLowerCase(), path, isCut) : null;
-			filled.set(key, firstMatch(value, path, isCut) ?? upper);
-		}
-		return filled.get(key);
+		const earlier = filled.get(key);
+		if (earlier !== undefined) return earlier;
+		// toUpperCase() is how the source makes `DRAFTS` of `drafts`.
+		const upper = /^[A-Z]+$/.test(value) ? firstMatch(value.toLowerCase(), path, isCut) : null;
+		const found = firstMatch(value, path, isCut) ?? upper;
+		filled.set(key, found);
+		return found;
 	};
 
 	/** The strings that make `text` out of `item`, a string of the source: itself, then those that fill its gaps. Null when
 	 * they don't. With `isCut` the text may stop anywhere. */
-	const matches = (text, item, isCut) => {
+	const matches = (text: string, item: SourceString, isCut: boolean): SourceString[] | null => {
 		const { texts, gaps, path } = item;
 		// Only to save time: most strings end here.
-		if (!isCut && !(text.endsWith(texts.at(-1)) && texts.every((part) => text.includes(part)))) return null;
+		if (!isCut && !(text.endsWith(texts.at(-1) as string) && texts.every((part) => text.includes(part)))) return null;
 		// A gap that holds the whole text says nothing, and would go round for ever.
-		const fillGap = (value, i, isLast = false) => (value === text ? null : fill(value, gaps[i], path, isLast));
-		const from = (rest, i) => {
-			if (isCut && texts[i].startsWith(rest)) return [];
-			if (!rest.startsWith(texts[i])) return null;
-			const after = rest.slice(texts[i].length);
+		const fillGap = (value: string, i: number, isLast = false): SourceString[] | null =>
+			value === text ? null : fill(value, gaps[i] as ts.Expression, path, isLast);
+		const from = (rest: string, i: number): SourceString[] | null => {
+			// `i` counts the texts, so there is one.
+			const part = texts[i] as string;
+			if (isCut && part.startsWith(rest)) return [];
+			if (!rest.startsWith(part)) return null;
+			const after = rest.slice(part.length);
 			if (i === texts.length - 1) return after === "" ? [] : null;
-			for (const at of placesOf(texts[i + 1], after, isCut)) {
+			for (const at of placesOf(texts[i + 1] as string, after, isCut)) {
 				const value = fillGap(after.slice(0, at), i);
 				const tail = value && from(after.slice(at), i + 1);
 				if (tail) return [...value, ...tail];
@@ -279,9 +334,10 @@ export function readMessages(dir = SRC) {
 	 * The first match for a gap's value among the strings that can fill it. Those with no text of their own but spaces
 	 * are not among them: they make anything.
 	 */
-	const firstMatch = (value, path, isCut) => {
-		const { fixed, gapped } = near.get(path);
-		if (!isCut && fixed.has(value)) return [fixed.get(value)];
+	const firstMatch = (value: string, path: string, isCut: boolean): SourceString[] | null => {
+		const { fixed, gapped } = near.get(path) as Fillers;
+		const same = fixed.get(value);
+		if (!isCut && same) return [same];
 		for (const item of isCut ? [...fixed.values(), ...gapped] : gapped) {
 			const found = matches(value, item, isCut);
 			if (found) return found;
@@ -289,7 +345,7 @@ export function readMessages(dir = SRC) {
 		return null;
 	};
 
-	const find = (quote) => {
+	const find = (quote: string): Set<SourceString> => {
 		const isCut = quote.endsWith(" …");
 		const text = isCut ? quote.slice(0, -2) : quote;
 		const found = [...files.values()]

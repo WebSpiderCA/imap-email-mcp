@@ -1,5 +1,7 @@
 // The Claude Code plugin (B70): plugin/ and the marketplace file that lists it. What `claude plugin validate` checks is
 // not repeated here. A setting the user leaves blank reaches the server as an empty string (B70's Step 0).
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { TextContent } from "@modelcontextprotocol/sdk/types.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -7,23 +9,49 @@ import { loadConfig, TOOL_GROUPS, validateConfig } from "../src/lib/config.ts";
 import { DISPLAY_NAME } from "../src/lib/constants.ts";
 import { resolvePasswords } from "../src/lib/credentials.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { connectConfig } from "./support/mcp.js";
-import { accountImap, LAYOUTS } from "./support/mocks.js";
+import type { AccountConfig } from "../src/types/index.ts";
+import { connectConfig, type ListedTool } from "./support/mcp.ts";
+import { type AccountImap, accountImap, LAYOUTS } from "./support/mocks.ts";
 
-const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const readJson = (path) => JSON.parse(read(path));
+/** package.json, as far as these tests read it. */
+type Package = { name: string; version: string; files: string[] };
 
-const pkg = readJson("package.json");
-const manifest = readJson("plugin/.claude-plugin/plugin.json");
-const marketplace = readJson(".claude-plugin/marketplace.json");
-const { mcpServers } = readJson("plugin/.mcp.json");
+/** A setting plugin.json asks the user for. */
+type PluginOption = { type: string; title: string; description: string; required?: boolean; sensitive?: boolean };
+
+/** plugin.json: the plugin. */
+type Manifest = { name: string; displayName: string; version: string; userConfig: Record<string, PluginOption> };
+
+/** marketplace.json: the marketplace, which lists one plugin. */
+type Marketplace = {
+	name: string;
+	description: string;
+	plugins: [{ name: string; source: string; version?: string }];
+};
+
+/** .mcp.json: the server the plugin starts, and its environment. */
+type McpFile = { mcpServers: { "imap-email": { command: string; args: string[]; env: Record<string, string> } } };
+
+const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const readJson = (path: string): unknown => JSON.parse(read(path));
+
+/** The first match of a pattern in a text that has one. */
+const matchOf = (text: string, pattern: RegExp): string => (text.match(pattern) as RegExpMatchArray)[0];
+
+/** loadConfig for one account's settings. */
+const loadAccount = (env: NodeJS.ProcessEnv): AccountConfig => loadConfig(env) as AccountConfig;
+
+const pkg = readJson("package.json") as Package;
+const manifest = readJson("plugin/.claude-plugin/plugin.json") as Manifest;
+const marketplace = readJson(".claude-plugin/marketplace.json") as Marketplace;
+const { mcpServers } = readJson("plugin/.mcp.json") as McpFile;
 const server = mcpServers["imap-email"];
 const options = manifest.userConfig;
 
 const REFERENCE = /\$\{user_config\.(\w+)\}/g;
 
 /** The server's environment with the settings filled in as Claude Code does it: one that isn't set gives "". */
-const fillIn = (values) =>
+const fillIn = (values: Record<string, string>): Record<string, string> =>
 	Object.fromEntries(
 		Object.entries(server.env).map(([name, text]) => [name, text.replace(REFERENCE, (_, key) => values[key] ?? "")]),
 	);
@@ -31,7 +59,7 @@ const fillIn = (values) =>
 const REQUIRED = { imap_host: "imap.example.com", imap_user: "me@example.com", imap_credential: "my-mail" };
 
 /** A config without its logger, which is made anew each time. */
-const settingsOf = (env) => ({ ...loadConfig(env), logger: undefined });
+const settingsOf = (env: Record<string, string>): object => ({ ...loadConfig(env), logger: undefined });
 
 describe("the plugin's files (B70)", () => {
 	it("the plugin, the package it starts and package.json have one version", () => {
@@ -54,9 +82,9 @@ describe("the plugin's files (B70)", () => {
 			assert.ok(text.includes("/plugin marketplace add WebSpiderCA/imap-email-mcp"));
 			assert.ok(text.includes(`/plugin install ${id}`));
 		}
-		const [command] = pluginReadme.match(new RegExp(`claude plugin install ${id} .*`));
+		const command = matchOf(pluginReadme, new RegExp(`claude plugin install ${id} .*`));
 		const given = [...command.matchAll(/--config (\w+)=/g)].map(([, key]) => key);
-		const required = Object.keys(options).filter((key) => options[key].required);
+		const required = Object.keys(options).filter((key) => options[key]?.required);
 		assert.deepEqual(required, Object.keys(REQUIRED));
 		assert.deepEqual(given, required);
 	});
@@ -73,9 +101,9 @@ describe("the plugin's settings (B70)", () => {
 	it("each one reaches the server, and the server is given nothing else", () => {
 		assert.deepEqual(Object.keys(mcpServers), ["imap-email"]);
 		const used = Object.values(server.env).map((text) => {
-			const [[whole, key]] = [...text.matchAll(REFERENCE)];
-			assert.equal(text, whole);
-			return key;
+			const [match] = [...text.matchAll(REFERENCE)];
+			assert.equal(text, match?.[0]);
+			return match?.[1];
 		});
 		assert.deepEqual(used.sort(), Object.keys(options).sort());
 	});
@@ -112,13 +140,13 @@ describe("the plugin's settings (B70)", () => {
 
 	it("port 587 works with SMTP_SECURE=false beside the form, and every text that names the port names it", () => {
 		const env = { ...fillIn({ ...REQUIRED, smtp_port: "587" }), ALLOW_SEND: "true", SMTP_SECURE: "false" };
-		const config = loadConfig(env);
+		const config = loadAccount(env);
 		assert.deepEqual(validateConfig(config), []);
 		assert.deepEqual([config.smtp.port, config.smtp.secure, config.smtp.requireTls], [587, false, true]);
-		const icloud = read("README.md").match(/^\| \*\*iCloud\*\*.*$/m)[0];
-		const skillRow = read("plugin/skills/email/SKILL.md").match(/^\| "wrong version number".*$/m)[0];
-		const [bullet] = read("plugin/README.md").match(/^- \*\*`ALLOW_SEND`\*\*.*$/m);
-		for (const text of [options.smtp_port.description, icloud, skillRow, bullet])
+		const icloud = matchOf(read("README.md"), /^\| \*\*iCloud\*\*.*$/m);
+		const skillRow = matchOf(read("plugin/skills/email/SKILL.md"), /^\| "wrong version number".*$/m);
+		const bullet = matchOf(read("plugin/README.md"), /^- \*\*`ALLOW_SEND`\*\*.*$/m);
+		for (const text of [options.smtp_port?.description ?? "", icloud, skillRow, bullet])
 			assert.match(text, /587.*SMTP_SECURE"?(=|: ")false/, text);
 	});
 
@@ -131,14 +159,14 @@ describe("the plugin's settings (B70)", () => {
 });
 
 describe("the plugin's server against a mailbox (B70)", () => {
-	let imap;
-	let client;
+	let imap: AccountImap;
+	let client: Client;
 
 	before(async () => {
 		imap = await accountImap("gmail", "me@example.com", "fake-pass");
 		const env = fillIn({ ...REQUIRED, imap_host: "127.0.0.1", imap_port: String(imap.port) });
 		// The mock has no TLS. Like ALLOW_SEND, these come from the environment the server inherits.
-		const config = loadConfig({ ...env, IMAP_TLS: "false", IMAP_REQUIRE_TLS: "false" });
+		const config = loadAccount({ ...env, IMAP_TLS: "false", IMAP_REQUIRE_TLS: "false" });
 		assert.deepEqual(validateConfig(config), []);
 		await resolvePasswords(config, {
 			read: async (name) => {
@@ -151,15 +179,16 @@ describe("the plugin's server against a mailbox (B70)", () => {
 
 	after(async () => {
 		await client?.close();
-		if (imap) await new Promise((resolve) => imap.server.close(resolve));
+		if (imap) await new Promise<void>((resolve) => imap.server.close(resolve));
 	});
 
 	it("lists the default tools, and list_folders answers", async () => {
 		const names = (await client.listTools()).tools.map(({ name }) => name);
 		assert.deepEqual(names.sort(), [...TOOL_GROUPS.read, ...TOOL_GROUPS.organise, ...TOOL_GROUPS.drafts].sort());
 		const result = await client.callTool({ name: "list_folders", arguments: {} });
-		assert.ok(!result.isError, result.content[0].text);
-		const paths = JSON.parse(result.content[0].text).map(({ path }) => path);
+		const { text } = (result.content as [TextContent])[0];
+		assert.ok(!result.isError, text);
+		const paths = (JSON.parse(text) as { path: string }[]).map(({ path }) => path);
 		assert.ok(paths.includes("INBOX") && paths.includes(LAYOUTS.gmail.drafts), paths.join(", "));
 	});
 });
@@ -168,14 +197,14 @@ describe("the plugin's skill (B70)", () => {
 	const skill = read("plugin/skills/email/SKILL.md").replaceAll("\r\n", "\n");
 	const tools = toolDefinitions(
 		loadConfig({ IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p", ALLOW_SEND: "true", ATTACHMENT_DIR: "/att" }),
-	);
+	) as ListedTool[];
 
 	it("names every tool, and no tool or argument the server doesn't have", () => {
 		const names = tools.map(({ name }) => name);
 		for (const name of names) assert.ok(skill.includes(`\`${name}\``), name);
 		const args = tools.flatMap(({ inputSchema }) => Object.keys(inputSchema.properties));
 		// `permanent` is listed only with ALLOW_PERMANENT_DELETE; the other two are fields of get_email's result.
-		const known = new Set([...names, ...args, "permanent", "text_truncated", "text_next_offset"]);
+		const known = new Set<string | undefined>([...names, ...args, "permanent", "text_truncated", "text_next_offset"]);
 		const used = [...skill.matchAll(/`([a-z]+(?:_[a-z]+)+|[a-z]+(?=: (?:true|false|")))/g)].map(([, word]) => word);
 		assert.ok(used.length > 40, `${used.length} names`);
 		assert.deepEqual(
@@ -191,14 +220,14 @@ describe("the plugin's skill (B70)", () => {
 			.join("\n");
 		const rows = skill.split("\n").filter((line) => line.startsWith("| "));
 		const quoted = rows
-			.flatMap((row) => [...row.split(" | ")[0].matchAll(/`([^`]+ [^`]+)`/g)])
-			.map(([, text]) => text.replace(/ ?"?…"?$/, ""));
+			.flatMap((row) => [...(row.split(" | ")[0] ?? "").matchAll(/`([^`]+ [^`]+)`/g)])
+			.map(([, text]) => (text as string).replace(/ ?"?…"?$/, ""));
 		assert.ok(quoted.length >= 7, quoted.join(", "));
 		for (const text of quoted) assert.ok(source.includes(text), text);
 	});
 
 	it("states the limits as the server has them", () => {
-		const { limit } = tools.find(({ name }) => name === "list_emails").inputSchema.properties;
+		const { limit } = (tools.find(({ name }) => name === "list_emails") as ListedTool).inputSchema.properties;
 		assert.match(limit.description, /default 20/);
 		assert.ok(skill.includes(`return 20 messages unless you give \`limit\` (${limit.minimum} to ${limit.maximum})`));
 	});

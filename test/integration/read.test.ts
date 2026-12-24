@@ -1,17 +1,31 @@
 // The read tools against a real Dovecot (B63): folders, listing, every search criterion, all_folders, threads and
 // new_only. The dates are in the messages' INTERNALDATE, noon UTC, so no time zone moves one to another day.
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { call } from "../support/mcp.ts";
-import { accountEnv, asUser, connect, contents, fromOf, mail, reset, seed } from "./servers.js";
+import type { ToolArgs } from "../../src/types/index.ts";
+import { call, type Reply } from "../support/mcp.ts";
+import {
+	accountEnv,
+	asUser,
+	connect,
+	contents,
+	type DovecotName,
+	fromOf,
+	mail,
+	reset,
+	seed,
+	type SeedMessage,
+} from "./servers.ts";
 
-const on = (day) => new Date(`2026-${day}T12:00:00Z`);
+/** Noon UTC on a day of 2026, given as MM-DD. */
+const on = (day: string): Date => new Date(`2026-${day}T12:00:00Z`);
 
 /** A listing's subjects, in its order. */
-const subjects = (listing) => {
+const subjects = (listing: Pick<Reply<"search_emails">, "messages">): string[] => {
 	assert.ok(listing.messages, `a listing, not ${JSON.stringify(listing)}`);
 	return listing.messages.map((m) => m.subject);
 };
@@ -56,7 +70,7 @@ const LOGO = mail({
 });
 
 /** The mailbox most of these tests read, in UID order within each folder. */
-const MAILBOX = [
+const MAILBOX: SeedMessage[] = [
 	{ raw: FIGURES, date: on("03-01") },
 	{
 		raw: mail({
@@ -107,11 +121,35 @@ const [figures, menu, logo, digest, note] = [
 	'He said "lunch"',
 	"Weekly digest",
 	"Note to Sam",
+] as const;
+
+/** A search's arguments, and the subjects it finds, in order. */
+const SEARCHES: [ToolArgs, string[]][] = [
+	[{ subject: "figures" }, [figures]],
+	[{ subject: "café" }, [menu]],
+	[{ subject: 'said "lunch"' }, [logo]],
+	[{ from: "priya" }, [menu]],
+	[{ to: "team@example.com" }, [menu]],
+	[{ body: "unicorn" }, [menu]],
+	[{ body: "zebra" }, []], // in a header only
+	[{ text: "zebra" }, [logo]],
+	[{ since_date: "2026-03-10" }, [note, digest, logo]],
+	[{ before_date: "2026-03-05" }, [figures]],
+	[{ since_date: "2026-03-05", before_date: "2026-03-12" }, [logo, menu]],
+	[{ unseen_only: true }, [digest, logo, figures]],
+	[{ flagged: true }, [logo]],
+	[{ flagged: false }, [note, digest, menu, figures]],
+	[{ has_attachment: true }, [figures]],
+	[{ has_attachment: false }, [note, digest, logo, menu]],
+	[{ unanswered: true }, [digest, logo, menu, figures]],
+	[{ hide_automated: true }, [note, logo, menu, figures]],
+	[{ from: "sam@", subject: "figures", unseen_only: true }, [figures]],
+	[{ subject: "no such subject" }, []],
 ];
 
 describe("reading a Dovecot mailbox", () => {
-	let mcp;
-	let uids;
+	let mcp: Client;
+	let uids: number[];
 
 	before(async () => {
 		await reset("alice");
@@ -123,7 +161,7 @@ describe("reading a Dovecot mailbox", () => {
 
 	it("the two Dovecots list the capabilities these tests are about", async () => {
 		const names = ["UIDPLUS", "MOVE", "SPECIAL-USE", "SORT", "IMAP4rev2"];
-		const listed = (server) =>
+		const listed = (server: DovecotName): Promise<string[]> =>
 			asUser("alice", server, async (client) => names.filter((name) => client.capabilities.has(name)));
 		assert.deepEqual(await listed("full"), ["UIDPLUS", "MOVE", "SPECIAL-USE", "SORT"]);
 		assert.deepEqual(await listed("basic"), ["SORT"]);
@@ -172,7 +210,7 @@ describe("reading a Dovecot mailbox", () => {
 		]);
 		const embedded = await call(mcp, "get_email", { uid: uids[2], include_html: true });
 		assert.match(embedded.html, /See the logo/);
-		assert.equal(embedded.attachments[0].embedded, true);
+		assert.equal(embedded.attachments[0]?.embedded, true);
 		assert.deepEqual(
 			(await contents("alice", "INBOX")).map((m) => m.flags),
 			[[], ["\\Seen"], ["\\Flagged"], [], ["\\Seen"]],
@@ -180,28 +218,7 @@ describe("reading a Dovecot mailbox", () => {
 		);
 	});
 
-	for (const [args, expected] of [
-		[{ subject: "figures" }, [figures]],
-		[{ subject: "café" }, [menu]],
-		[{ subject: 'said "lunch"' }, [logo]],
-		[{ from: "priya" }, [menu]],
-		[{ to: "team@example.com" }, [menu]],
-		[{ body: "unicorn" }, [menu]],
-		[{ body: "zebra" }, []], // in a header only
-		[{ text: "zebra" }, [logo]],
-		[{ since_date: "2026-03-10" }, [note, digest, logo]],
-		[{ before_date: "2026-03-05" }, [figures]],
-		[{ since_date: "2026-03-05", before_date: "2026-03-12" }, [logo, menu]],
-		[{ unseen_only: true }, [digest, logo, figures]],
-		[{ flagged: true }, [logo]],
-		[{ flagged: false }, [note, digest, menu, figures]],
-		[{ has_attachment: true }, [figures]],
-		[{ has_attachment: false }, [note, digest, logo, menu]],
-		[{ unanswered: true }, [digest, logo, menu, figures]],
-		[{ hide_automated: true }, [note, logo, menu, figures]],
-		[{ from: "sam@", subject: "figures", unseen_only: true }, [figures]],
-		[{ subject: "no such subject" }, []],
-	]) {
+	for (const [args, expected] of SEARCHES) {
 		it(`search_emails ${JSON.stringify(args)}`, async () => {
 			const found = await call(mcp, "search_emails", args);
 			assert.deepEqual(subjects(found), expected);
@@ -257,7 +274,7 @@ describe("reading a Dovecot mailbox", () => {
 		const found = await call(mcp, "search_emails", { all_folders: true, limit: 5 });
 		assert.deepEqual([...found.folders_searched].sort(), ["Archive", "Drafts", "INBOX", "Projects", "Sent"]);
 		assert.deepEqual(subjects(found), [note, digest, logo, "Project plan", menu]);
-		assert.equal(found.messages[3].folder, "Projects");
+		assert.equal(found.messages[3]?.folder, "Projects");
 		assert.equal(found.folders_failed, undefined);
 		assert.equal(found.folders_by_uid, undefined);
 	});
@@ -265,7 +282,7 @@ describe("reading a Dovecot mailbox", () => {
 	it("all_folders lists a message in two folders once", async () => {
 		const found = await call(mcp, "search_emails", { all_folders: true, subject: "figures" });
 		assert.deepEqual(subjects(found), [figures]);
-		assert.equal(found.messages[0].folder, "INBOX", "the copy that arrived first");
+		assert.equal(found.messages[0]?.folder, "INBOX", "the copy that arrived first");
 		assert.equal(found.duplicates_skipped, 1);
 		assert.equal(found.total_matches, 2);
 	});
@@ -283,8 +300,8 @@ describe("reading a Dovecot mailbox", () => {
 });
 
 describe("a conversation on Dovecot", () => {
-	let mcp;
-	let uids;
+	let mcp: Client;
+	let uids: number[];
 
 	before(async () => {
 		await reset("alice");
@@ -354,10 +371,14 @@ describe("a conversation on Dovecot", () => {
 });
 
 describe("new_only on Dovecot", () => {
-	let base;
-	let mcp;
-	const letter = (n, folder) => ({ folder, raw: mail({ id: `letter${n}`, subject: `Letter ${n}` }) });
-	const news = (args = {}) => call(mcp, "list_emails", { new_only: true, ...args });
+	let base: string;
+	let mcp: Client;
+	const letter = (n: number, folder?: string): SeedMessage => ({
+		folder,
+		raw: mail({ id: `letter${n}`, subject: `Letter ${n}` }),
+	});
+	const news = (args: ToolArgs = {}): Promise<Reply<"list_emails">> =>
+		call(mcp, "list_emails", { new_only: true, ...args });
 
 	before(async () => {
 		await reset("alice");
@@ -393,7 +414,7 @@ describe("new_only on Dovecot", () => {
 	});
 
 	it("a folder made again under the same name (another UIDVALIDITY) is not taken for the old one", async () => {
-		const remake = (first) =>
+		const remake = (first: boolean): Promise<string> =>
 			asUser("alice", "full", async (client) => {
 				if (!first) await client.mailboxDelete("Letters");
 				await client.mailboxCreate("Letters");

@@ -48,8 +48,8 @@ export type Shown<T> = [T] extends [string | number | boolean | null]
 		? T
 		: ShownList<Extract<T, readonly unknown[]>> | ShownObject<Exclude<T, readonly unknown[]>>;
 
-/** Shown, for the lists of a union. */
-type ShownList<T> = T extends readonly (infer Item)[] ? Shown<Item>[] : never;
+/** Shown, for the lists of a union: one list, its items of every list's kind. */
+type ShownList<T extends readonly unknown[]> = [T] extends [never] ? never : Shown<T[number]>[];
 
 /** Shown, for the rest of a union: its objects as one, and its simple values. */
 type ShownObject<T> =
@@ -115,6 +115,18 @@ export type JsonSchema = {
 export type ListedTool = Omit<ToolDefinition, "inputSchema"> & {
 	inputSchema: { type: "object"; properties: Record<ArgName, JsonSchema>; required: ArgName[] };
 };
+
+/**
+ * Finds a tool in a client's tool list.
+ *
+ * @param client The client.
+ * @param name The tool's name, one the list has.
+ * @return A promise of the tool, typed as the tests read it.
+ */
+export async function listedTool(client: Client, name: ToolName): Promise<ListedTool> {
+	const { tools } = await client.listTools();
+	return tools.find((tool) => tool.name === name) as ListedTool;
+}
 
 /** A tool's outputSchema, as the tool list gives it. */
 type OutputSchema = NonNullable<Tool["outputSchema"]>;

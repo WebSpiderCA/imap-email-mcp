@@ -64,7 +64,7 @@ After a change in [`plugin/`](plugin), the Claude Code plugin, or in `.claude-pl
 ## The tests
 
 The tests are in [`test/`](test), split as the code is, and use Node's own test runner. They are
-TypeScript, which Node runs as it is; those still in JavaScript are being converted.
+TypeScript, which Node runs as it is. `npm test` fails for a test in JavaScript, since its pattern would leave it out.
 
 **With the mocks (`npm test`).** The tests call the tools through an MCP client in the same process, connected to a mock IMAP
 server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) and an SMTP server that keeps what it receives. No real
@@ -81,7 +81,7 @@ A change to moving, deleting, drafts or sending must hold in both.
 To run one file, or the tests whose title matches:
 
 ```bash
-node --test --import ./test/support/nodelay.ts test/organise.test.js
+node --test --import ./test/support/nodelay.ts test/organise.test.ts
 node --test --import ./test/support/nodelay.ts --test-name-pattern "rejects UID ranges" test/tools.test.ts
 ```
 
