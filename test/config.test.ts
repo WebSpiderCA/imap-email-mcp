@@ -3,12 +3,13 @@
 // and a capturing SMTP server (smtp-server). Two IMAP layouts are covered:
 //   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { ImapFlow } from "imapflow";
 import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { connect as connectNet, createServer as createNetServer } from "node:net";
+import { type AddressInfo, connect as connectNet, createServer as createNetServer, type Socket } from "node:net";
 import nodemailer from "nodemailer";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,11 +18,44 @@ import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from "../src/l
 import { VERSION } from "../src/lib/constants.ts";
 import { sentCopySkipped, SERVER_ID_NAME_CHARS } from "../src/lib/send.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { call, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS, showArg } from "./support/mcp.ts";
-import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.ts";
+import type { AccountConfig } from "../src/types/index.ts";
+import type {
+	CommandHandler,
+	MockConnection,
+	MockImapOptions,
+	MockImapServer,
+	MockPlugin,
+} from "./support/hoodiecrow.ts";
+import {
+	call,
+	connectMcp,
+	envFor,
+	INDEX_PATH,
+	indexEnv,
+	type ListedTool,
+	type Reply,
+	SERVER_SETTINGS,
+	showArg,
+} from "./support/mcp.ts";
+import {
+	attachmentRoot,
+	type CapturingSmtp,
+	hoodiecrow,
+	inspect,
+	LAYOUTS,
+	type SmtpOptions,
+	startImap,
+	startSmtp,
+} from "./support/mocks.ts";
+
+/** Settings, as environment variables. */
+type Settings = Record<string, string>;
+
+/** loadConfig on the variables of one account, which makes that account's config. */
+const loadAccount = (env: NodeJS.ProcessEnv): AccountConfig => loadConfig(env) as AccountConfig;
 
 /** The variables src/lib/config.ts reads from the environment, from its source. */
-const settingsRead = () =>
+const settingsRead = (): (string | undefined)[] =>
 	[
 		...new Set(
 			[
@@ -70,9 +104,9 @@ describe("the no-delay preload (B18, D40)", () => {
 	const underNpmTest = process.env.npm_lifecycle_event === "test";
 	// Node keeps a socket's setNoDelay setting under an internal symbol (Node 22, 24 and 26 in CI); undefined if a
 	// release drops it, which fails the second test rather than passing it.
-	const noDelayOf = (socket) => {
+	const noDelayOf = (socket: Socket): unknown => {
 		const key = Object.getOwnPropertySymbols(socket).find((s) => s.description === "kSetNoDelay");
-		return key ? socket[key] : undefined;
+		return key ? (socket as unknown as Record<symbol, unknown>)[key] : undefined;
 	};
 
 	it(
@@ -90,15 +124,15 @@ describe("the no-delay preload (B18, D40)", () => {
 		"npm test turns off Nagle's algorithm on both ends of a loopback connection",
 		{ skip: !loaded && "run without npm test's --import" },
 		async () => {
-			let accepted;
+			let accepted: unknown;
 			const server = createNetServer((socket) => {
 				accepted = noDelayOf(socket);
 				socket.end();
 			});
-			await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 			try {
-				const client = connectNet(server.address().port, "127.0.0.1");
-				await new Promise((resolve, reject) => client.once("connect", resolve).once("error", reject));
+				const client = connectNet((server.address() as AddressInfo).port, "127.0.0.1");
+				await new Promise<void>((resolve, reject) => client.once("connect", resolve).once("error", reject));
 				const dialled = noDelayOf(client);
 				await new Promise((resolve) => client.once("close", resolve).resume());
 				assert.equal(dialled, true, "the client socket (as imapflow and nodemailer open theirs)");
@@ -123,21 +157,25 @@ describe("version", () => {
 
 describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	/** env without envFor's IMAP_REQUIRE_TLS/SMTP_REQUIRE_TLS (so both are at their default, true), plus `set`. */
-	const tlsEnv = (env, set = {}) => {
+	const tlsEnv = (env: Settings, set: Settings = {}): Settings => {
 		const { IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS, ...rest } = env;
 		return { ...rest, ...set };
 	};
+	/** A LOGIN or AUTHENTICATE, and whether the connection was encrypted then. */
+	type Login = { command: string; secure: boolean };
 	/** A hoodiecrow plugin recording each LOGIN/AUTHENTICATE and whether the connection was encrypted then. */
-	const recordLogins = (logins) => (server) => {
-		for (const command of ["LOGIN", "AUTHENTICATE"]) {
-			const original = server.getCommandHandler(command);
-			if (!original) continue;
-			server.setCommandHandler(command, (connection, parsed, data, callback) => {
-				logins.push({ command, secure: connection.secureConnection });
-				return original(connection, parsed, data, callback);
-			});
-		}
-	};
+	const recordLogins =
+		(logins: Login[]): MockPlugin =>
+		(server) => {
+			for (const command of ["LOGIN", "AUTHENTICATE"]) {
+				const original = server.getCommandHandler(command);
+				if (!original) continue;
+				server.setCommandHandler(command, (connection, parsed, data, callback) => {
+					logins.push({ command, secure: connection.secureConnection });
+					return original(connection, parsed, data, callback);
+				});
+			}
+		};
 	const IMAP_REFUSED =
 		"Error: The IMAP server did not offer STARTTLS, so the password was not sent. Use IMAP_TLS=true (port 993), or " +
 		"set IMAP_REQUIRE_TLS=false only for a trusted local server.";
@@ -145,18 +183,22 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		"Error: The SMTP server did not offer STARTTLS, so neither the password nor the message was sent. Use " +
 		"SMTP_SECURE=true (port 465), or set SMTP_REQUIRE_TLS=false only for a trusted local server.";
 
-	async function withImapServer(plugins, fn, options = {}) {
-		const logins = [];
+	async function withImapServer(
+		plugins: (string | MockPlugin)[],
+		fn: (port: number, logins: Login[]) => Promise<void>,
+		options: MockImapOptions = {},
+	): Promise<void> {
+		const logins: Login[] = [];
 		const server = hoodiecrow({
 			storage: LAYOUTS.plain.storage(),
 			plugins: [...plugins, recordLogins(logins)],
 			...options,
 		});
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		try {
 			await fn(server.address().port, logins);
 		} finally {
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	}
 
@@ -260,7 +302,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	});
 
 	/** The SMTP tests' env: SMTP_REQUIRE_TLS at its default unless `set` names it; IMAP (the plain mock) stays off. */
-	const smtpEnv = (imapPort, smtpPort, set = {}) =>
+	const smtpEnv = (imapPort: number, smtpPort: number, set: Settings = {}): Settings =>
 		tlsEnv(
 			envFor(imapPort, {
 				ALLOW_SEND: "true",
@@ -271,7 +313,11 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			{ IMAP_REQUIRE_TLS: "false", ...set },
 		);
 
-	async function sendWith(smtpOptions, set, check) {
+	async function sendWith(
+		smtpOptions: SmtpOptions,
+		set: Settings,
+		check: (res: Reply<"send_email">, smtp: CapturingSmtp) => void,
+	): Promise<void> {
 		const imap = await startImap("plain");
 		const smtp = await startSmtp(smtpOptions);
 		const mcp = await connectMcp(smtpEnv(imap.address().port, smtp.port, set));
@@ -279,8 +325,8 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			await check(await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" }), smtp);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	}
 	it("SMTP: a server without STARTTLS is refused by default, before AUTH, and nothing is sent", async () => {
@@ -307,8 +353,8 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			assert.ok(left && !left.flags.includes("\\Deleted"), "the draft is untouched");
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 
@@ -338,9 +384,12 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	});
 
 	/** Sends through a server that answers STARTTLS's 220 and then does `onHello` to the client's TLS hello. */
-	async function sendToBrokenTls(onHello, check) {
+	async function sendToBrokenTls(
+		onHello: (socket: Socket) => unknown,
+		check: (res: Reply<"send_email">) => void,
+	): Promise<void> {
 		const imap = await startImap("plain");
-		const commands = [];
+		const commands: string[] = [];
 		const server = createNetServer((socket) => {
 			let isUpgrading = false;
 			socket.on("error", () => {});
@@ -353,15 +402,15 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 				socket.write(isUpgrading ? "220 go ahead\r\n" : "250-test\r\n250-AUTH PLAIN\r\n250 STARTTLS\r\n");
 			});
 		});
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const mcp = await connectMcp(smtpEnv(imap.address().port, server.address().port));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const mcp = await connectMcp(smtpEnv(imap.address().port, (server.address() as AddressInfo).port));
 		try {
 			check(await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" }));
-			assert.deepEqual([commands.length, /^EHLO /.test(commands[0]), commands[1]], [2, true, "STARTTLS"]);
+			assert.deepEqual([commands.length, /^EHLO /.test(commands[0] as string), commands[1]], [2, true, "STARTTLS"]);
 		} finally {
 			await mcp.close();
 			await new Promise((resolve) => server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	}
 
@@ -388,7 +437,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	});
 
 	/** Sends through a server whose TLS breaks once it has the password; `res` is send_email's result. */
-	async function breakAfterAuth(check) {
+	async function breakAfterAuth(check: (res: Reply<"send_email">) => void): Promise<void> {
 		const imap = await startImap("plain");
 		const smtp = await startSmtp({ starttls: true });
 		smtp.server.on("error", () => {}); // the client's TLS alert, which would otherwise end the test process
@@ -400,9 +449,9 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			upstream.on("data", (chunk) => client.write(smtp.auths.length ? "250 not TLS any more\r\n" : chunk));
 			client.on("close", () => upstream.destroy());
 		});
-		await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
 		const mcp = await connectMcp(
-			smtpEnv(imap.address().port, proxy.address().port, { SMTP_TLS_REJECT_UNAUTHORIZED: "false" }),
+			smtpEnv(imap.address().port, (proxy.address() as AddressInfo).port, { SMTP_TLS_REJECT_UNAUTHORIZED: "false" }),
 		);
 		try {
 			const res = await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" });
@@ -412,8 +461,8 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		} finally {
 			await mcp.close();
 			await new Promise((resolve) => proxy.close(resolve));
-			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	}
 
@@ -425,15 +474,22 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	});
 
 	it("SMTP: nor does it when nodemailer's log says nothing, or something else (another version of it)", async () => {
+		type Log = (entry: object, message: string) => void;
+		type TransportOptions = Exclude<Parameters<typeof nodemailer.createTransport>[0], string | undefined>;
 		const create = nodemailer.createTransport;
-		const nothing = () => {};
-		for (const relog of [
+		const nothing = (): void => {};
+		const relogs: ((debug: Log) => Log)[] = [
 			() => nothing,
 			(debug) => (entry, message) => debug(entry, `> ${message}`),
 			(debug) => (entry, message) => debug({ ...entry, tnx: "smtp" }, message),
-		]) {
-			mock.method(nodemailer, "createTransport", (options) =>
-				create({ ...options, logger: { debug: relog(options.logger.debug ?? options.logger.info) } }),
+		];
+		for (const relog of relogs) {
+			// The logger smtpClient.ts gives: nodemailer calls whichever of its functions there are.
+			mock.method(nodemailer, "createTransport", (options: { logger: { debug: Log; info: Log } }) =>
+				create({
+					...options,
+					logger: { debug: relog(options.logger.debug ?? options.logger.info) },
+				} as unknown as TransportOptions),
 			);
 			try {
 				await breakAfterAuth((res) => {
@@ -462,7 +518,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	it("SMTP: a connection that never reached STARTTLS keeps its own error", async () => {
 		const imap = await startImap("plain");
 		const closed = await startSmtp();
-		await new Promise((resolve) => closed.server.close(resolve)); // nothing listens on this port now
+		await new Promise<void>((resolve) => closed.server.close(resolve)); // nothing listens on this port now
 		const mcp = await connectMcp(smtpEnv(imap.address().port, closed.port));
 		try {
 			const res = await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" });
@@ -472,7 +528,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			assert.doesNotMatch(res.error, /testpass/);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 
@@ -495,8 +551,8 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 
 	it("the certificate is checked unless *_TLS_REJECT_UNAUTHORIZED is false, each setting for its own server", () => {
 		const base = { IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p" };
-		const checked = (set) => {
-			const { imap, smtp } = loadConfig({ ...base, ...set });
+		const checked = (set: Settings): [imap: boolean, smtp: boolean] => {
+			const { imap, smtp } = loadAccount({ ...base, ...set });
 			return [imap.rejectUnauthorized, smtp.rejectUnauthorized];
 		};
 		assert.deepEqual(checked({}), [true, true]);
@@ -514,11 +570,15 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	it("both default to true; values other than true/false are a startup problem", async () => {
 		const { loadConfig: load, validateConfig } = await import("../src/lib/config.ts");
 		const base = { IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p" };
-		const cfg = load(base);
+		const cfg = load(base) as AccountConfig;
 		assert.equal(cfg.imap.requireTls, true);
 		assert.equal(cfg.smtp.requireTls, true);
-		assert.equal(load({ ...base, IMAP_REQUIRE_TLS: " " }).imap.requireTls, true, "blank is the default");
-		const off = load({ ...base, IMAP_REQUIRE_TLS: "False", SMTP_REQUIRE_TLS: " FALSE " });
+		assert.equal(
+			(load({ ...base, IMAP_REQUIRE_TLS: " " }) as AccountConfig).imap.requireTls,
+			true,
+			"blank is the default",
+		);
+		const off = load({ ...base, IMAP_REQUIRE_TLS: "False", SMTP_REQUIRE_TLS: " FALSE " }) as AccountConfig;
 		assert.deepEqual([off.imap.requireTls, off.smtp.requireTls], [false, false]);
 		assert.deepEqual(validateConfig(off), []);
 		assert.deepEqual(validateConfig(load({ ...base, IMAP_REQUIRE_TLS: "TRUE", SMTP_REQUIRE_TLS: "true" })), []);
@@ -556,7 +616,7 @@ describe("configuration", () => {
 		const { loadConfig: load } = await import("../src/lib/config.ts");
 		const { toolDefinitions } = await import("../src/lib/server.ts");
 		const tools = toolDefinitions(load({ ...base, ALLOW_PERMANENT_DELETE: "true", ALLOW_SEND: "true" }));
-		const tool = (name) => tools.find((t) => t.name === name);
+		const tool = (name: string): ListedTool => tools.find((t) => t.name === name) as ListedTool;
 		for (const name of ["get_email", "get_draft"]) {
 			const maxChars = tool(name).inputSchema.properties.max_chars;
 			assert.deepEqual([maxChars.minimum, maxChars.maximum], [100, 100000], `${name}: the bounds the code enforces`);
@@ -633,15 +693,20 @@ describe("configuration", () => {
 			/already holds the block this server writes \("-- " then the current signature, or the draft's own block as saved\).*any other "-- " line is your text/,
 		);
 		const offTools = toolDefinitions(load(base));
-		assert.doesNotMatch(offTools.find((t) => t.name === "delete_email").description, /With permanent=true/);
+		assert.doesNotMatch(
+			(offTools.find((t) => t.name === "delete_email") as ListedTool).description,
+			/With permanent=true/,
+		);
 	});
 
 	it("counts MOVE and UIDPLUS as present on an IMAP4rev2-only server (RFC 9051 Appendix E)", async () => {
 		const { hasCap } = await import("../src/lib/imapClient.ts");
-		const session = (caps, enabled = []) => ({
-			capabilities: new Map(caps.map((c) => [c, true])),
-			enabled: new Set(enabled),
-		});
+		// All that hasCap reads of a client.
+		const session = (caps: string[], enabled: string[] = []): ImapFlow =>
+			({
+				capabilities: new Map(caps.map((c) => [c, true])),
+				enabled: new Set(enabled),
+			}) as ImapFlow;
 		for (const name of ["MOVE", "UIDPLUS"]) {
 			assert.equal(hasCap(session(["IMAP4rev2"]), name), true, `${name}: folded into rev2`);
 			assert.equal(hasCap(session(["IMAP4rev1", "IMAP4rev2"], ["IMAP4REV2"]), name), true, `${name}: rev2 enabled`);
@@ -650,7 +715,7 @@ describe("configuration", () => {
 			assert.equal(hasCap(session(["IMAP4rev1", name]), name), true, `${name}: listed`);
 		}
 		assert.equal(hasCap(session(["IMAP4rev2"]), "X-NOT-FOLDED"), false);
-		assert.equal(hasCap({}, "MOVE"), false, "no capabilities yet");
+		assert.equal(hasCap({} as ImapFlow, "MOVE"), false, "no capabilities yet");
 	});
 
 	it("your own addresses for replies: EMAIL_FROM's address, SMTP_USER and IMAP_USER, lower-case", async () => {
@@ -663,7 +728,11 @@ describe("configuration", () => {
 			SMTP_USER: "Login@Example.com",
 			EMAIL_FROM: '"Me, Really" <Me@Example.com>',
 		};
-		assert.deepEqual([...ownAddresses(load(env))].sort(), ["box@example.com", "login@example.com", "me@example.com"]);
+		assert.deepEqual([...ownAddresses(load(env) as AccountConfig)].sort(), [
+			"box@example.com",
+			"login@example.com",
+			"me@example.com",
+		]);
 	});
 
 	it("EMAIL_FROM with a second @ after the mailbox names no address (nodemailer 10.6.7, B18)", async () => {
@@ -671,12 +740,12 @@ describe("configuration", () => {
 		const { ownAddresses } = await import("../src/lib/compose.ts");
 		const env = { IMAP_HOST: "h", IMAP_PASSWORD: "p", IMAP_USER: "box@example.com" };
 		assert.deepEqual(
-			[...ownAddresses(load({ ...env, EMAIL_FROM: "me@evil.example\u00a0@example.com" }))],
+			[...ownAddresses(load({ ...env, EMAIL_FROM: "me@evil.example\u00a0@example.com" }) as AccountConfig)],
 			["box@example.com"],
 			"the mailbox before the second @ is not taken",
 		);
 		assert.deepEqual(
-			[...ownAddresses(load({ ...env, EMAIL_FROM: '"Team @ Acme" <team@example.com>' }))].sort(),
+			[...ownAddresses(load({ ...env, EMAIL_FROM: '"Team @ Acme" <team@example.com>' }) as AccountConfig)].sort(),
 			["box@example.com", "team@example.com"],
 			"an @ in a quoted display name still leaves the address",
 		);
@@ -687,7 +756,7 @@ describe("configuration", () => {
 		const { toolDefinitions } = await import("../src/lib/server.ts");
 		const tools = toolDefinitions(load({ ...base, ALLOW_SEND: "true" }));
 		for (const name of ["create_draft", "send_email"]) {
-			const props = tools.find((t) => t.name === name).inputSchema.properties;
+			const props = (tools.find((t) => t.name === name) as ListedTool).inputSchema.properties;
 			assert.equal(props.reply_all.type, "boolean", name);
 			assert.equal(props.quote_original.type, "boolean", name);
 			assert.match(props.quote_original.description, /at most 50,000 characters.*Default true/);
@@ -698,17 +767,17 @@ describe("configuration", () => {
 		const { loadConfig: load, validateConfig } = await import("../src/lib/config.ts");
 		const dir = mkdtempSync(join(tmpdir(), "imap-mcp-sigcfg-"));
 		try {
-			const file = (name, data) => {
+			const file = (name: string, data: string | Buffer): string => {
 				const f = join(dir, name);
 				writeFileSync(f, data);
 				return f;
 			};
-			const check = (path) => validateConfig(load({ ...base, SIGNATURE_FILE: path }));
+			const check = (path: string): string[] => validateConfig(load({ ...base, SIGNATURE_FILE: path }));
 			assert.deepEqual(validateConfig(load({ ...base, SIGNATURE_FILE: "  " })), [], "blank is unset");
-			assert.equal(load(base).signatureFile, null);
+			assert.equal((load(base) as AccountConfig).signatureFile, null);
 			// 2.1.1 (CR7): a relative path is refused, never resolved against the client's working directory.
 			assert.equal(
-				load({ ...base, SIGNATURE_FILE: " sig.txt " }).signatureFile,
+				(load({ ...base, SIGNATURE_FILE: " sig.txt " }) as AccountConfig).signatureFile,
 				"sig.txt",
 				"kept as written (trimmed)",
 			);
@@ -743,20 +812,25 @@ describe("configuration", () => {
 		const { toolDefinitions } = await import("../src/lib/server.ts");
 		const tools = toolDefinitions(load({ ...base, ALLOW_SEND: "true" }));
 		for (const name of ["create_draft", "update_draft", "send_email"]) {
-			const prop = tools.find((t) => t.name === name).inputSchema.properties.signature;
+			const prop = (tools.find((t) => t.name === name) as ListedTool).inputSchema.properties.signature;
 			assert.equal(prop?.type, "boolean", name);
 			assert.match(prop.description, /SIGNATURE_FILE.*Default true; false leaves it out/, name);
 		}
 		assert.equal(
-			tools.find((t) => t.name === "send_draft").inputSchema.properties.signature,
+			(tools.find((t) => t.name === "send_draft") as ListedTool).inputSchema.properties.signature,
 			undefined,
 			"send_draft sends as stored",
 		);
 	});
 
 	it("a TLS setting that is neither true nor exactly false stops the server, and is never read as false", () => {
-		for (const name of ["IMAP_TLS", "SMTP_SECURE", "IMAP_TLS_REJECT_UNAUTHORIZED", "SMTP_TLS_REJECT_UNAUTHORIZED"]) {
-			const isOn = (config) =>
+		for (const name of [
+			"IMAP_TLS",
+			"SMTP_SECURE",
+			"IMAP_TLS_REJECT_UNAUTHORIZED",
+			"SMTP_TLS_REJECT_UNAUTHORIZED",
+		] as const) {
+			const isOn = (config: AccountConfig): boolean =>
 				({
 					IMAP_TLS: config.imap.secure,
 					SMTP_SECURE: config.smtp.secure,
@@ -764,7 +838,7 @@ describe("configuration", () => {
 					SMTP_TLS_REJECT_UNAUTHORIZED: config.smtp.rejectUnauthorized,
 				})[name];
 			for (const value of ["False", " false", "FALSE", "no", "0", "off", "ture"]) {
-				const config = loadConfig({ ...base, [name]: value });
+				const config = loadAccount({ ...base, [name]: value });
 				assert.deepEqual(validateConfig(config), [
 					`${name} must be true, or exactly false (lower case, no spaces) (got "${value}")`,
 				]);
@@ -776,8 +850,8 @@ describe("configuration", () => {
 				["true", true],
 				[" TRUE ", true],
 				["false", false],
-			]) {
-				const config = loadConfig({ ...base, [name]: value });
+			] as const) {
+				const config = loadAccount({ ...base, [name]: value });
 				assert.deepEqual(validateConfig(config), [], `${name}="${value}"`);
 				assert.equal(isOn(config), on, `${name}="${value}"`);
 			}
@@ -788,9 +862,9 @@ describe("configuration", () => {
 		for (const [name, key] of [
 			["ALLOW_SEND", "allowSend"],
 			["ALLOW_PERMANENT_DELETE", "allowPermanentDelete"],
-		]) {
+		] as const) {
 			for (const value of ["ture", "enabled", "2", "y"]) {
-				const config = loadConfig({ ...base, [name]: value });
+				const config = loadAccount({ ...base, [name]: value });
 				assert.deepEqual(validateConfig(config), [
 					`${name} must be true, yes, on or 1, or false, no, off or 0 (got "${value}")`,
 				]);
@@ -799,9 +873,9 @@ describe("configuration", () => {
 			for (const [values, on] of [
 				[["true", "YES", " on ", "1"], true],
 				[["false", "No", " off ", "0", "", " "], false],
-			])
+			] as const)
 				for (const value of values) {
-					const config = loadConfig({ ...base, [name]: value });
+					const config = loadAccount({ ...base, [name]: value });
 					assert.deepEqual([config[key], validateConfig(config)], [on, []], `${name}="${value}"`);
 				}
 		}
@@ -812,7 +886,7 @@ describe("configuration", () => {
 			assert.deepEqual(validateConfig(loadConfig({ ...base, IMAP_PORT: value })), [
 				`IMAP_PORT must be a positive whole number (got "${value}")`,
 			]);
-		const config = loadConfig({ ...base, IMAP_PORT: " 1143 ", SMTP_PORT: "0025" });
+		const config = loadAccount({ ...base, IMAP_PORT: " 1143 ", SMTP_PORT: "0025" });
 		assert.deepEqual([config.imap.port, config.smtp.port, validateConfig(config)], [1143, 25, []]);
 	});
 
@@ -834,49 +908,62 @@ describe("configuration", () => {
 	it("a blank IMAP_CONNECTION_TIMEOUT is not set, so IMAP_AUTH_TIMEOUT counts", () => {
 		for (const blank of ["", " "])
 			assert.equal(
-				loadConfig({ ...base, IMAP_AUTH_TIMEOUT: "7000", IMAP_CONNECTION_TIMEOUT: blank }).imap.connectionTimeout,
+				loadAccount({ ...base, IMAP_AUTH_TIMEOUT: "7000", IMAP_CONNECTION_TIMEOUT: blank }).imap.connectionTimeout,
 				7000,
 			);
-		assert.equal(loadConfig({ ...base, IMAP_CONNECTION_TIMEOUT: " " }).imap.connectionTimeout, 15000);
+		assert.equal(loadAccount({ ...base, IMAP_CONNECTION_TIMEOUT: " " }).imap.connectionTimeout, 15000);
 	});
 
 	it("IMAP_CONNECTION_TIMEOUT wins over the old IMAP_AUTH_TIMEOUT name", async () => {
 		const { loadConfig: load } = await import("../src/lib/config.ts");
-		assert.equal(load({ ...base, IMAP_AUTH_TIMEOUT: "7000" }).imap.connectionTimeout, 7000);
+		assert.equal((load({ ...base, IMAP_AUTH_TIMEOUT: "7000" }) as AccountConfig).imap.connectionTimeout, 7000);
 		assert.equal(
-			load({ ...base, IMAP_AUTH_TIMEOUT: "7000", IMAP_CONNECTION_TIMEOUT: "9000" }).imap.connectionTimeout,
+			(load({ ...base, IMAP_AUTH_TIMEOUT: "7000", IMAP_CONNECTION_TIMEOUT: "9000" }) as AccountConfig).imap
+				.connectionTimeout,
 			9000,
 		);
 	});
 });
 
 describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
+	/** An ID command's field list: names and values in turn; null for NIL. */
+	type IdList = (string | null)[] | null;
+	/** A connection with the mark recordIds and requireId put on it once it has sent ID. */
+	type MarkedConnection = MockConnection & { sentId?: boolean };
+
 	/** A hoodiecrow plugin recording the field list of each ID command the server receives (null for NIL). */
-	const recordIds = (ids) => (server) => {
-		const original = server.getCommandHandler("ID");
-		server.setCommandHandler("ID", (connection, parsed, data, callback) => {
-			const list = parsed.attributes?.[0];
-			ids.push(Array.isArray(list) ? list.map((a) => a?.value ?? null) : null);
-			connection.sentId = true;
-			if (original) return original(connection, parsed, data, callback);
-			connection.send(
-				{ tag: parsed.tag, command: "OK", attributes: [{ type: "TEXT", value: "ID completed" }] },
-				"ID",
-				parsed,
-				data,
-			);
-			return callback();
-		});
-	};
+	const recordIds =
+		(ids: IdList[]): MockPlugin =>
+		(server) => {
+			const original = server.getCommandHandler("ID");
+			server.setCommandHandler("ID", (connection: MarkedConnection, parsed, data, callback) => {
+				const list = parsed.attributes?.[0];
+				ids.push(Array.isArray(list) ? list.map((a) => a?.value ?? null) : null);
+				connection.sentId = true;
+				if (original) return original(connection, parsed, data, callback);
+				connection.send(
+					{ tag: parsed.tag, command: "OK", attributes: [{ type: "TEXT", value: "ID completed" }] },
+					"ID",
+					parsed,
+					data,
+				);
+				return callback();
+			});
+		};
 
 	/** A gmail-layout server with `plugins` and hoodiecrow `options` (its `id` is the server's ID), and an SMTP server. */
-	async function withServers(plugins, options, fn, env = {}) {
+	async function withServers(
+		plugins: (string | MockPlugin)[],
+		options: MockImapOptions,
+		fn: (mcp: Client, port: number, smtp: CapturingSmtp) => Promise<void>,
+		env: Settings = {},
+	): Promise<void> {
 		const imap = hoodiecrow({
 			storage: LAYOUTS.gmail.storage(),
 			plugins: [...LAYOUTS.gmail.plugins, ...plugins],
 			...options,
 		});
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		const port = imap.address().port;
 		const smtp = await startSmtp();
 		// SMTP_SAVE_SENT is left at its default, auto; the SMTP host (127.0.0.1) is none of the providers that file sent mail.
@@ -893,19 +980,19 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 			await fn(mcp, port, smtp);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	}
 
 	/** An ID field list as an object, checking each field appears once (the list is pairs, in no set order). */
-	const idFields = (list) => {
+	const idFields = (list: IdList): Record<string, unknown> => {
 		assert.ok(
 			Array.isArray(list) && list.length % 2 === 0,
 			`an ID field list is name/value pairs, got ${JSON.stringify(list)}`,
 		);
-		const pairs = [];
-		for (let i = 0; i < list.length; i += 2) pairs.push([list[i], list[i + 1]]);
+		const pairs: [name: string, value: unknown][] = [];
+		for (let i = 0; i < list.length; i += 2) pairs.push([list[i] as string, list[i + 1]]);
 		const fields = Object.fromEntries(pairs);
 		assert.equal(Object.keys(fields).length, pairs.length, `no field twice: ${JSON.stringify(list)}`);
 		return fields;
@@ -916,19 +1003,19 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 	 * It notes the ID itself (wrapping the server's ID handler, when it has one), so it needs no other plugin.
 	 */
 	const requireId =
-		(...commands) =>
+		(...commands: string[]): MockPlugin =>
 		(server) => {
 			const id = server.getCommandHandler("ID");
 			if (id) {
-				server.setCommandHandler("ID", (connection, parsed, data, callback) => {
+				server.setCommandHandler("ID", (connection: MarkedConnection, parsed, data, callback) => {
 					connection.sentId = true;
 					return id(connection, parsed, data, callback);
 				});
 			}
 			for (const command of commands) {
-				const original = server.getCommandHandler(command);
+				const original = server.getCommandHandler(command) as CommandHandler;
 				assert.equal(typeof original, "function", `the mock server has a ${command} handler to wrap`);
-				server.setCommandHandler(command, (connection, parsed, data, callback) => {
+				server.setCommandHandler(command, (connection: MarkedConnection, parsed, data, callback) => {
 					if (connection.sentId) return original(connection, parsed, data, callback);
 					connection.send(
 						{
@@ -947,7 +1034,7 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 
 	it("a server advertising ID receives exactly the name and the version, before any folder is opened", async () => {
 		const { VERSION } = await import("../src/lib/constants.ts");
-		const ids = [];
+		const ids: IdList[] = [];
 		// Every command the four tools send that opens or lists anything is refused before ID: LIST (list_folders,
 		// and the Drafts lookup), SELECT and EXAMINE (list_emails, list_drafts), APPEND (create_draft).
 		await withServers(
@@ -972,7 +1059,7 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 			storage: LAYOUTS.gmail.storage(),
 			plugins: [...LAYOUTS.gmail.plugins, requireId("SELECT", "LIST")],
 		});
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		const client = new ImapFlow({
 			host: "127.0.0.1",
 			port: imap.address().port,
@@ -986,12 +1073,12 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 			await assert.rejects(client.list(), "LIST is refused too");
 		} finally {
 			await client.logout().catch(() => {});
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 
 	it("a server without ID gets no ID command", async () => {
-		const ids = [];
+		const ids: IdList[] = [];
 		await withServers([recordIds(ids)], {}, async (mcp) => {
 			const res = await call(mcp, "list_folders");
 			assert.ok(!res.error, res.error);
@@ -1001,7 +1088,9 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 
 	const PROTON = { id: { name: "Proton Mail Bridge", version: "3.0.0-marker" } };
 	const SKIPPED = "skipped (provider files sent mail itself)";
-	const sentSubjects = async (port) => (await inspect(port, LAYOUTS.gmail.sent)).map((m) => m.parsed.subject);
+	const sentSubjects = async (port: number): Promise<string[]> =>
+		// Every message these tests send has one.
+		(await inspect(port, LAYOUTS.gmail.sent)).map((m) => m.parsed.subject as string);
 
 	it("SMTP_SAVE_SENT=auto skips the Sent copy for a server whose ID is Proton Mail Bridge, and shows no server ID", async () => {
 		await withServers(["ID"], PROTON, async (mcp, port, smtp) => {
@@ -1010,7 +1099,7 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 			assert.equal(res.sent_copy, SKIPPED);
 			assert.equal(smtp.received.length, 1);
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "draft via bridge", body: "x" });
-			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "draft via bridge").uid;
+			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "draft via bridge")?.uid;
 			const sent = await call(mcp, "send_draft", { uid });
 			assert.equal(sent.sent, true, sent.error);
 			assert.equal(sent.sent_copy, SKIPPED);
@@ -1029,7 +1118,7 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 			const res = await call(mcp, "send_email", { to: "a@example.com", subject: "via dovecot", body: "x" });
 			assert.equal(res.sent_copy, `saved to "${LAYOUTS.gmail.sent}"`);
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "draft via dovecot", body: "x" });
-			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "draft via dovecot").uid;
+			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "draft via dovecot")?.uid;
 			assert.equal((await call(mcp, "send_draft", { uid })).sent_copy, `saved to "${LAYOUTS.gmail.sent}"`);
 			assert.deepEqual((await sentSubjects(port)).filter((s) => /dovecot/.test(s)).sort(), [
 				"draft via dovecot",
@@ -1050,7 +1139,7 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 	it("the Proton match (D17): a one-field ID (sent again after LOGIN), any case, at the start after trimming, within the bound", async () => {
 		// "proton" just fits in the first SERVER_ID_NAME_CHARS characters after the spaces, then just doesn't.
 		const fits = SERVER_ID_NAME_CHARS - "proton".length;
-		const cases = [
+		const cases: { id?: Record<string, string>; skipped: boolean; twice?: boolean }[] = [
 			{ id: { name: "Proton Mail Bridge" }, skipped: true, twice: true },
 			{ id: { name: "PROTONMAIL BRIDGE", version: "1" }, skipped: true },
 			{ id: { name: "  proton mail bridge  ", version: "1" }, skipped: true },
@@ -1062,7 +1151,7 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 			{ skipped: false }, // ID advertised, answered NIL: serverInfo is {}
 		];
 		for (const [i, c] of cases.entries()) {
-			const ids = [];
+			const ids: IdList[] = [];
 			await withServers(["ID", recordIds(ids)], c.id ? { id: c.id } : {}, async (mcp) => {
 				const res = await call(mcp, "send_email", { to: "a@example.com", subject: `match ${i}`, body: "x" });
 				assert.equal(res.sent, true, res.error);
@@ -1081,13 +1170,14 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 				const res = await call(mcp, "send_email", { to: "a@example.com", subject: "off", body: "x" });
 				assert.equal(res.sent_copy, "skipped (SMTP_SAVE_SENT=false)");
 				await call(mcp, "create_draft", { to: "a@example.com", subject: "draft off", body: "x" });
-				const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "draft off").uid;
+				const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "draft off")?.uid;
 				assert.equal((await call(mcp, "send_draft", { uid })).sent_copy, "skipped (SMTP_SAVE_SENT=false)");
 			},
 			{ SMTP_SAVE_SENT: "false" },
 		);
 		// The SMTP host can't be Gmail's in a test that sends, so the decision is checked on its own.
-		const config = (env) => loadConfig({ IMAP_HOST: "imap.example.com", IMAP_USER: "u", IMAP_PASSWORD: "p", ...env });
+		const config = (env: Settings): AccountConfig =>
+			loadAccount({ IMAP_HOST: "imap.example.com", IMAP_USER: "u", IMAP_PASSWORD: "p", ...env });
 		const proton = { serverInfo: { name: "Proton Mail Bridge" } };
 		assert.equal(sentCopySkipped(config({ SMTP_HOST: "smtp.gmail.com" })), SKIPPED);
 		assert.equal(sentCopySkipped(config({ SMTP_HOST: "smtp.office365.com" })), SKIPPED);
@@ -1097,7 +1187,9 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 		assert.equal(sentCopySkipped(config({}), proton), SKIPPED);
 		assert.equal(sentCopySkipped(config({})), null);
 		assert.equal(sentCopySkipped(config({}), { serverInfo: null }), null);
-		assert.equal(sentCopySkipped(config({}), { serverInfo: { name: ["proton"] } }), null);
+		// A name that isn't text, on purpose: it is the server's own.
+		const listed = { name: ["proton"] as unknown as string };
+		assert.equal(sentCopySkipped(config({}), { serverInfo: listed }), null);
 		assert.equal(
 			sentCopySkipped(config({}), { serverInfo: { name: "Not Proton" } }),
 			null,
@@ -1109,17 +1201,17 @@ describe("provider compatibility: IMAP ID and Proton Mail Bridge (B11)", () => {
 
 describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 	const base = { IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p" };
-	const names = (env) => toolDefinitions(loadConfig({ ...base, ...env })).map((t) => t.name);
-	const problems = (env) => validateConfig(loadConfig({ ...base, ...env }));
-	let imap;
-	let port;
-	const roots = [];
+	const names = (env: Settings): string[] => toolDefinitions(loadConfig({ ...base, ...env })).map((t) => t.name);
+	const problems = (env: Settings): string[] => validateConfig(loadConfig({ ...base, ...env }));
+	let imap: MockImapServer;
+	let port: number;
+	const roots: ReturnType<typeof attachmentRoot>[] = [];
 	before(async () => {
 		imap = await startImap("gmail");
 		port = imap.address().port;
 	});
 	after(async () => {
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 		for (const r of roots) rmSync(r.base, { recursive: true, force: true });
 	});
 
@@ -1188,7 +1280,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			"search_emails",
 			"get_thread",
 		]);
-		assert.deepEqual(toolSelection(loadConfig({ ...base, IMAP_TOOLS: "read,send,attachments" })).notes, [
+		assert.deepEqual(toolSelection(loadConfig({ ...base, IMAP_TOOLS: "read,send,attachments" }))?.notes, [
 			"send adds no tool without ALLOW_SEND=true",
 			"attachments adds no tool without ATTACHMENT_DIR",
 		]);
@@ -1220,7 +1312,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 	});
 
 	it("an unknown name stops the server with the valid names and groups; so does a list that leaves no tool", () => {
-		const [unknown, ...rest] = problems({ IMAP_TOOLS: "read, nope ,__proto__,constructor" });
+		const [unknown, ...rest] = problems({ IMAP_TOOLS: "read, nope ,__proto__,constructor" }) as [string, ...string[]];
 		assert.deepEqual(rest, []);
 		assert.match(
 			unknown,
@@ -1252,7 +1344,10 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			tools.map((t) => t.name),
 			["move_email", "mark_email", "delete_email"],
 		);
-		assert.equal(tools.find((t) => t.name === "delete_email").inputSchema.properties.permanent.type, "boolean");
+		assert.equal(
+			(tools.find((t) => t.name === "delete_email") as ListedTool).inputSchema.properties.permanent.type,
+			"boolean",
+		);
 	});
 
 	it("every tool is in exactly one group", () => {
@@ -1286,7 +1381,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 	});
 
 	/** index.ts run with `extra`; resolves with its exit code and stderr once it has started (stdin then closed) or stopped. */
-	async function startIndex(extra) {
+	async function startIndex(extra: Settings): Promise<{ code: number | null; stderr: string }> {
 		const env = indexEnv({ IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD: "p", ...extra });
 		const child = spawn(process.execPath, [INDEX_PATH], {
 			env,
@@ -1298,7 +1393,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			if (/running on stdio/.test(stderr)) child.stdin.end();
 		});
 		const guard = setTimeout(() => child.kill(), 60000);
-		const code = await new Promise((resolve) => child.on("exit", resolve));
+		const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
 		clearTimeout(guard);
 		return { code, stderr };
 	}
@@ -1347,12 +1442,12 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 describe("2.2 sweep: IMAP_HOST is trimmed like SMTP_HOST (2.1.1 X5)", () => {
 	const base = { IMAP_USER: "u", IMAP_PASSWORD: "p" };
 	it("spaces around IMAP_HOST are dropped, for IMAP and for SMTP when SMTP_HOST is unset", () => {
-		const config = loadConfig({ ...base, IMAP_HOST: "  imap.example.com\t" });
+		const config = loadAccount({ ...base, IMAP_HOST: "  imap.example.com\t" });
 		assert.equal(config.imap.host, "imap.example.com");
 		assert.equal(config.smtp.host, "imap.example.com");
 		assert.equal(config.smtp.sharesImapPassword, true);
 		assert.equal(
-			loadConfig({ ...base, IMAP_HOST: " imap.example.com ", SMTP_HOST: "IMAP.example.com" }).smtp.sharesImapPassword,
+			loadAccount({ ...base, IMAP_HOST: " imap.example.com ", SMTP_HOST: "IMAP.example.com" }).smtp.sharesImapPassword,
 			true,
 		);
 	});
