@@ -25,15 +25,29 @@ const displayName = (name: string): string => {
 };
 
 /**
- * An address list as one line: `Name <address>` for an address with a display name (written by displayName, so it
- * reads as one name), the bare address otherwise, joined with ", ".
+ * One entry of an address list: `Name <address>`, the bare address when it has no name, or the bare name when it has no
+ * address (a group: imapflow gives its name as an entry with an empty address). A bare name with an `@` is written as an
+ * empty group (`"name@example.com":;`): alone, even quoted, nodemailer would read it as an address when the list is
+ * given back as to or cc.
+ *
+ * @param entry The entry (its name is untrusted text, written by displayName so it reads as one name).
+ * @return The entry as text; "" when it has neither a name nor an address.
+ */
+function formatAddress({ name, address }: Address): string {
+	if (!name) return address ?? "";
+	if (address) return `${displayName(name)} <${address}>`;
+	return name.includes("@") ? `${displayName(name)}:;` : displayName(name);
+}
+
+/**
+ * An address list as one line: each entry as formatAddress writes it, joined with ", ".
  *
  * @param list The addresses, as imapflow's envelope or compose.ts gives them.
  * @return The list as text, or `undefined` when there is no list or it is empty.
  */
 export function formatAddresses(list: readonly Address[] | null | undefined): string | undefined {
 	if (!list || !list.length) return undefined;
-	return list.map((a) => (a.name ? `${displayName(a.name)} <${a.address}>` : a.address)).join(", ");
+	return list.map(formatAddress).join(", ");
 }
 
 /**

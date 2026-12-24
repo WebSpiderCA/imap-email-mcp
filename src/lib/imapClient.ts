@@ -16,6 +16,7 @@ import type { AccountConfig } from "../types/index.ts";
 import { accountName } from "./config.ts";
 import { VERSION } from "./constants.ts";
 import { certificateAdvice, InputError, redactSecret, serverText, TLS_CERT_ERROR } from "./errors.ts";
+import { hasFlag } from "./format.ts";
 
 /**
  * A failed connect as imapTlsError and loginError read it. imapflow rejects with an Error carrying the ImapFlowError
@@ -176,11 +177,11 @@ export type SpecialFolder = keyof typeof SPECIAL;
  * @param client The connected client; LIST is sent only when no override is set.
  * @param config The account's config, for its folder overrides.
  * @param kind The role.
- * @return The override when it is set (truthy); else the path of the first selectable folder listed (no \Noselect)
- *   with the role's SPECIAL-USE flag, as listed (an empty path too: requireSpecialFolder refuses it); else of the
- *   selectable folder whose name is one of the role's common names in any case, the one with the fewest path parts
- *   first (a top-level folder, then one directly under INBOX), in the listed order among equals; null when no name
- *   matches (or the first name match's path is empty). Rejects with LIST's error.
+ * @return The override when it is set (truthy); else the path of the first selectable folder listed (no \Noselect, in
+ *   any letter case) with the role's SPECIAL-USE flag, as listed (an empty path too: requireSpecialFolder refuses it);
+ *   else of the selectable folder whose name is one of the role's common names in any case, the one with the fewest
+ *   path parts first (a top-level folder, then one directly under INBOX), in the listed order among equals; null when
+ *   no name matches (or the first name match's path is empty). Rejects with LIST's error.
  */
 export async function resolveSpecialFolder(
 	client: Pick<ImapFlow, "list">,
@@ -188,7 +189,7 @@ export async function resolveSpecialFolder(
 	kind: SpecialFolder,
 ): Promise<string | null> {
 	if (config.folders[kind]) return config.folders[kind];
-	const boxes = (await client.list()).filter((b) => !b.flags?.has("\\Noselect"));
+	const boxes = (await client.list()).filter((b) => !hasFlag(b.flags, "\\Noselect"));
 	const byUse = boxes.find((b) => b.specialUse === SPECIAL[kind].use);
 	if (byUse) return byUse.path;
 	const byName = boxes.filter((b) => SPECIAL[kind].names.includes(String(b.name).toLowerCase()));
@@ -263,15 +264,15 @@ export function hasCap(client: ImapFlow, name: string): boolean {
  * @param client The connected client, with `folder` open.
  * @param query The search, as imapflow takes it.
  * @param folder The open folder's name, for the error.
- * @return The UIDs found (empty for no matches); undefined, imapflow's result passed on, when no folder is open.
- *   Rejects with an Error naming the folder when the server refuses the search, and with imapflow's error otherwise.
+ * @return The UIDs found (empty for no matches). Rejects with an Error naming the folder when the server refuses the
+ *   search (imapflow's false) or no folder is open (its undefined), and with imapflow's error otherwise.
  */
 export async function searchUids(
 	client: Pick<ImapFlow, "search">,
 	query: SearchObject,
 	folder: string,
-): Promise<number[] | undefined> {
+): Promise<number[]> {
 	const uids = await client.search(query, { uid: true });
-	if (uids === false) throw new Error(`The server refused to search "${folder}"`);
+	if (!uids) throw new Error(`The server refused to search "${folder}"`);
 	return uids;
 }

@@ -4,11 +4,12 @@
 //   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
 import { ImapFlow } from "imapflow";
-import { describe, it, before, after } from "node:test";
+import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect as connectNet, createServer as createNetServer } from "node:net";
+import nodemailer from "nodemailer";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -333,6 +334,115 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		});
 	});
 
+	/** Sends through a server that answers STARTTLS's 220 and then does `onHello` to the client's TLS hello. */
+	async function sendToBrokenTls(onHello, check) {
+		const imap = await startImap("plain");
+		const commands = [];
+		const server = createNetServer((socket) => {
+			let isUpgrading = false;
+			socket.on("error", () => {});
+			socket.write("220 test ESMTP\r\n");
+			socket.on("data", (chunk) => {
+				if (isUpgrading) return onHello(socket);
+				const command = String(chunk).trim();
+				commands.push(command);
+				isUpgrading = command === "STARTTLS";
+				socket.write(isUpgrading ? "220 go ahead\r\n" : "250-test\r\n250-AUTH PLAIN\r\n250 STARTTLS\r\n");
+			});
+		});
+		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const mcp = await connectMcp(smtpEnv(imap.address().port, server.address().port));
+		try {
+			check(await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" }));
+			assert.deepEqual([commands.length, /^EHLO /.test(commands[0]), commands[1]], [2, true, "STARTTLS"]);
+		} finally {
+			await mcp.close();
+			await new Promise((resolve) => server.close(resolve));
+			await new Promise((resolve) => imap.close(resolve));
+		}
+	}
+
+	it("SMTP: a STARTTLS answered with something other than TLS says neither the password nor the message was sent", async () => {
+		await sendToBrokenTls(
+			(socket) => socket.write("500 what was that?\r\n"),
+			(res) =>
+				assert.match(
+					res.error,
+					/^Error: STARTTLS with the SMTP server failed \(.*wrong version number.*\S\), so neither the password nor the message was sent\. Use SMTP_SECURE=true \(port 465\), or set SMTP_REQUIRE_TLS=false only for a trusted local server\.$/,
+				),
+		);
+	});
+
+	it("SMTP: a connection reset during the STARTTLS handshake says so too", async () => {
+		await sendToBrokenTls(
+			(socket) => socket.resetAndDestroy(),
+			(res) =>
+				assert.match(
+					res.error,
+					/^Error: STARTTLS with the SMTP server failed \(.+\), so neither the password nor the message was sent\. Use SMTP_SECURE=true/,
+				),
+		);
+	});
+
+	/** Sends through a server whose TLS breaks once it has the password; `res` is send_email's result. */
+	async function breakAfterAuth(check) {
+		const imap = await startImap("plain");
+		const smtp = await startSmtp({ starttls: true });
+		smtp.server.on("error", () => {}); // the client's TLS alert, which would otherwise end the test process
+		// Between the two: once the server has seen AUTH, its answer is replaced with text that is not TLS.
+		const proxy = createNetServer((client) => {
+			const upstream = connectNet(smtp.port, "127.0.0.1");
+			for (const socket of [client, upstream]) socket.on("error", () => {});
+			client.pipe(upstream);
+			upstream.on("data", (chunk) => client.write(smtp.auths.length ? "250 not TLS any more\r\n" : chunk));
+			client.on("close", () => upstream.destroy());
+		});
+		await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+		const mcp = await connectMcp(
+			smtpEnv(imap.address().port, proxy.address().port, { SMTP_TLS_REJECT_UNAUTHORIZED: "false" }),
+		);
+		try {
+			const res = await call(mcp, "send_email", { to: "friend@example.com", subject: "tls", body: "hello" });
+			assert.equal(smtp.auths.length, 1, "the password was sent");
+			assert.equal(smtp.received.length, 0);
+			check(res);
+		} finally {
+			await mcp.close();
+			await new Promise((resolve) => proxy.close(resolve));
+			await new Promise((resolve) => smtp.server.close(resolve));
+			await new Promise((resolve) => imap.close(resolve));
+		}
+	}
+
+	it("SMTP: a TLS failure after the upgrade, once the password was sent, never says it was not", async () => {
+		await breakAfterAuth((res) => {
+			assert.match(res.error, /SSL routines/, "a TLS failure, as before the upgrade");
+			assert.doesNotMatch(res.error, /STARTTLS|password/);
+		});
+	});
+
+	it("SMTP: nor does it when nodemailer's log says nothing, or something else (another version of it)", async () => {
+		const create = nodemailer.createTransport;
+		const nothing = () => {};
+		for (const relog of [
+			() => nothing,
+			(debug) => (entry, message) => debug(entry, `> ${message}`),
+			(debug) => (entry, message) => debug({ ...entry, tnx: "smtp" }, message),
+		]) {
+			mock.method(nodemailer, "createTransport", (options) =>
+				create({ ...options, logger: { debug: relog(options.logger.debug ?? options.logger.info) } }),
+			);
+			try {
+				await breakAfterAuth((res) => {
+					assert.match(res.error, /SSL routines/);
+					assert.doesNotMatch(res.error, /STARTTLS|password/);
+				});
+			} finally {
+				mock.restoreAll();
+			}
+		}
+	});
+
 	it("SMTP: with SMTP_SECURE=true an untrusted certificate is refused before AUTH, and nothing is sent", async () => {
 		await sendWith({ secure: true }, { SMTP_SECURE: "true" }, (res, smtp) => {
 			// smtp-server's built-in certificate is self-signed and has expired: either may be named, with advice after it
@@ -636,6 +746,92 @@ describe("configuration", () => {
 			undefined,
 			"send_draft sends as stored",
 		);
+	});
+
+	it("a TLS setting that is neither true nor exactly false stops the server, and is never read as false", () => {
+		for (const name of ["IMAP_TLS", "SMTP_SECURE", "IMAP_TLS_REJECT_UNAUTHORIZED", "SMTP_TLS_REJECT_UNAUTHORIZED"]) {
+			const isOn = (config) =>
+				({
+					IMAP_TLS: config.imap.secure,
+					SMTP_SECURE: config.smtp.secure,
+					IMAP_TLS_REJECT_UNAUTHORIZED: config.imap.rejectUnauthorized,
+					SMTP_TLS_REJECT_UNAUTHORIZED: config.smtp.rejectUnauthorized,
+				})[name];
+			for (const value of ["False", " false", "FALSE", "no", "0", "off", "ture"]) {
+				const config = loadConfig({ ...base, [name]: value });
+				assert.deepEqual(validateConfig(config), [
+					`${name} must be true, or exactly false (lower case, no spaces) (got "${value}")`,
+				]);
+				assert.equal(isOn(config), true, `${name}=${value}`);
+			}
+			for (const [value, on] of [
+				["", true],
+				[" ", true],
+				["true", true],
+				[" TRUE ", true],
+				["false", false],
+			]) {
+				const config = loadConfig({ ...base, [name]: value });
+				assert.deepEqual(validateConfig(config), [], `${name}="${value}"`);
+				assert.equal(isOn(config), on, `${name}="${value}"`);
+			}
+		}
+	});
+
+	it("ALLOW_SEND and ALLOW_PERMANENT_DELETE: a value that is neither on nor off stops the server", () => {
+		for (const [name, key] of [
+			["ALLOW_SEND", "allowSend"],
+			["ALLOW_PERMANENT_DELETE", "allowPermanentDelete"],
+		]) {
+			for (const value of ["ture", "enabled", "2", "y"]) {
+				const config = loadConfig({ ...base, [name]: value });
+				assert.deepEqual(validateConfig(config), [
+					`${name} must be true, yes, on or 1, or false, no, off or 0 (got "${value}")`,
+				]);
+				assert.equal(config[key], false);
+			}
+			for (const [values, on] of [
+				[["true", "YES", " on ", "1"], true],
+				[["false", "No", " off ", "0", "", " "], false],
+			])
+				for (const value of values) {
+					const config = loadConfig({ ...base, [name]: value });
+					assert.deepEqual([config[key], validateConfig(config)], [on, []], `${name}="${value}"`);
+				}
+		}
+	});
+
+	it("a number is digits only: 0x10, 1e3, 1.0 and +5 stop the server, as does one too large to be exact", () => {
+		for (const value of ["0x10", "1e3", "1.0", "+5", "0b1", "1 000", "9".repeat(16), "9".repeat(400)])
+			assert.deepEqual(validateConfig(loadConfig({ ...base, IMAP_PORT: value })), [
+				`IMAP_PORT must be a positive whole number (got "${value}")`,
+			]);
+		const config = loadConfig({ ...base, IMAP_PORT: " 1143 ", SMTP_PORT: "0025" });
+		assert.deepEqual([config.imap.port, config.smtp.port, validateConfig(config)], [1143, 25, []]);
+	});
+
+	it("a loose value in an account's numbered variable is reported under that variable's name", () => {
+		const config = loadConfig({
+			IMAP_1_NAME: "work",
+			IMAP_1_HOST: "h",
+			IMAP_1_USER: "u",
+			IMAP_1_PASSWORD: "p",
+			IMAP_1_TLS: "False",
+			IMAP_1_ALLOW_SEND: "maybe",
+		});
+		assert.deepEqual(validateConfig(config), [
+			'account "work" (IMAP_1_*): IMAP_1_TLS must be true, or exactly false (lower case, no spaces) (got "False")',
+			'account "work" (IMAP_1_*): IMAP_1_ALLOW_SEND must be true, yes, on or 1, or false, no, off or 0 (got "maybe")',
+		]);
+	});
+
+	it("a blank IMAP_CONNECTION_TIMEOUT is not set, so IMAP_AUTH_TIMEOUT counts", () => {
+		for (const blank of ["", " "])
+			assert.equal(
+				loadConfig({ ...base, IMAP_AUTH_TIMEOUT: "7000", IMAP_CONNECTION_TIMEOUT: blank }).imap.connectionTimeout,
+				7000,
+			);
+		assert.equal(loadConfig({ ...base, IMAP_CONNECTION_TIMEOUT: " " }).imap.connectionTimeout, 15000);
 	});
 
 	it("IMAP_CONNECTION_TIMEOUT wins over the old IMAP_AUTH_TIMEOUT name", async () => {

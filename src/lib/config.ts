@@ -54,18 +54,50 @@ const MAX_ATTACHMENT_CEILING = 100 * 1024 * 1024;
 const DEFAULT_RECEIVED_BYTES = 1024 * 1024 * 1024;
 
 /**
- * A switch from the environment (ALLOW_SEND, ALLOW_PERMANENT_DELETE): 1, true, yes or on (any case, trimmed) is true,
- * anything else false; a value that is neither is not reported.
+ * A switch from the environment, off by default (ALLOW_SEND, ALLOW_PERMANENT_DELETE): true, yes, on or 1 turns it on;
+ * false, no, off or 0 leaves it off (any case, trimmed); anything else is reported by validateConfig.
  *
- * @param value The variable's value.
- * @param fallback The result when the value is unset, null or blank.
- * @return True for 1, true, yes or on; the fallback when unset, null or blank; else false. Throws TypeError when the
- *   value can't be made text (outside its type: an object with no prototype; a symbol is made text, so false).
+ * @param env The environment (or one account's settings).
+ * @param name The variable.
+ * @param invalid The settings that were not valid: a line naming the variable, the values it takes and its value as
+ *   written is added when it is none of them.
+ * @return True for true, yes, on or 1; else false. Throws TypeError when the value can't be made text (outside its
+ *   type).
  */
-function envBool(value: string | undefined, fallback: boolean): boolean {
-	if (value === undefined || value === null || String(value).trim() === "") return fallback;
-	return /^(1|true|yes|on)$/i.test(String(value).trim());
+function envSwitch(env: NodeJS.ProcessEnv, name: string, invalid: string[]): boolean {
+	const raw = env[name];
+	if (raw === undefined || raw === null || String(raw).trim() === "") return false;
+	const v = String(raw).trim();
+	if (/^(1|true|yes|on)$/i.test(v)) return true;
+	if (!/^(0|false|no|off)$/i.test(v))
+		invalid.push(`${name} must be true, yes, on or 1, or false, no, off or 0 (got "${raw}")`);
+	return false;
 }
+
+/**
+ * Report a TLS setting that only the exact text `false` turns off (IMAP_TLS, SMTP_SECURE, *_TLS_REJECT_UNAUTHORIZED)
+ * when it is neither that, `true` (any case, trimmed) nor blank. `False` is reported, not taken as `false`: until 3.0
+ * it left the protection on, and an upgrade must not turn it off without a word.
+ *
+ * @param env The environment (or one account's settings).
+ * @param name The variable.
+ * @param invalid The settings that were not valid: a line naming the variable, the values it takes and its value as
+ *   written is added. Throws TypeError when the value can't be made text (outside its type).
+ */
+function checkTlsSetting(env: NodeJS.ProcessEnv, name: string, invalid: string[]): void {
+	const raw = env[name];
+	if (raw === undefined || raw === null || raw === "false") return;
+	if (["", "true"].includes(String(raw).trim().toLowerCase())) return;
+	invalid.push(`${name} must be true, or exactly false (lower case, no spaces) (got "${raw}")`);
+}
+
+/** The settings checkTlsSetting checks. test/tls.test.js lets this list be read by loadOne's one loop, nowhere else. */
+const TLS_SETTINGS = [
+	"IMAP_TLS",
+	"SMTP_SECURE",
+	"IMAP_TLS_REJECT_UNAUTHORIZED",
+	"SMTP_TLS_REJECT_UNAUTHORIZED",
+] as const;
 
 /**
  * true or false (any case) from the environment, blank for the default; anything else is reported by validateConfig.
@@ -94,14 +126,16 @@ function envTrueFalse(env: NodeJS.ProcessEnv, name: string, fallback: boolean, i
  * @param name The variable.
  * @param fallback The result when the variable is unset, null or blank, or not a positive whole number.
  * @param invalid The settings that were not valid: a line naming the variable and its value as written is added when
- *   it is not a positive whole number (Number's reading of the trimmed text: 1e3 and 0x10 pass; 1.5, 0 and -1 don't).
+ *   it is not a positive whole number written in digits (trimmed), at most Number.MAX_SAFE_INTEGER: 1e3, 0x10, 1.5, 0
+ *   and -1 are not.
  * @return The number; else the fallback. Throws TypeError when the value can't be made text (outside its type).
  */
 function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number, invalid: string[]): number {
 	const raw = env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
-	const n = Number(String(raw).trim());
-	if (!Number.isInteger(n) || n < 1) {
+	const text = String(raw).trim();
+	const n = Number(text);
+	if (!/^\d+$/.test(text) || !Number.isSafeInteger(n) || n < 1) {
 		invalid.push(`${name} must be a positive whole number (got "${raw}")`);
 		return fallback;
 	}
@@ -335,9 +369,10 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 	const smtpHost = smtpHostSet || imapHost;
 	// SMTP may use the IMAP password only when it is the IMAP host (2.1.1, CR10): SMTP_HOST unset, or the same name.
 	const sameHost = !smtpHostSet || smtpHostSet.toLowerCase() === String(imapHost ?? "").toLowerCase();
-	// IMAP_AUTH_TIMEOUT is the 1.x name, kept as a fallback.
+	// IMAP_AUTH_TIMEOUT is the 1.x name, kept as a fallback (a blank IMAP_CONNECTION_TIMEOUT is unset).
 	const connectionTimeoutVar =
-		env.IMAP_CONNECTION_TIMEOUT !== undefined ? "IMAP_CONNECTION_TIMEOUT" : "IMAP_AUTH_TIMEOUT";
+		envName(env, "IMAP_CONNECTION_TIMEOUT") !== null ? "IMAP_CONNECTION_TIMEOUT" : "IMAP_AUTH_TIMEOUT";
+	for (const name of TLS_SETTINGS) checkTlsSetting(env, name, invalid);
 	return {
 		invalid,
 		// Both a password and a credential name set: reported by validateConfig as ambiguous.
@@ -374,8 +409,8 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 			requireTls: envTrueFalse(env, "SMTP_REQUIRE_TLS", true, invalid),
 		},
 		from: env.EMAIL_FROM || env.SMTP_USER || imapUser,
-		allowSend: envBool(env.ALLOW_SEND, false),
-		allowPermanentDelete: envBool(env.ALLOW_PERMANENT_DELETE, false),
+		allowSend: envSwitch(env, "ALLOW_SEND", invalid),
+		allowPermanentDelete: envSwitch(env, "ALLOW_PERMANENT_DELETE", invalid),
 		saveSent: (env.SMTP_SAVE_SENT || "auto").trim().toLowerCase(),
 		folders: {
 			drafts: env.IMAP_DRAFTS_FOLDER || null,

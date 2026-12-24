@@ -62,8 +62,12 @@ type MarkManyResult = {
 	flags_removed: MarkFlag[];
 };
 
-/** mark_email's result for one uid: the message's flags as fetched after the change ([] when the fetch finds none). */
-type MarkOneResult = { uid: number; folder: string; flags: string[] };
+/**
+ * mark_email's result for one uid: the message's flags as fetched after the change ([] when the fetch finds none), and,
+ * only when the server refused a change, `not_updated` with the UID, as MarkManyResult has it (the other change may
+ * have been made: `flags` shows it).
+ */
+type MarkOneResult = { uid: number; folder: string; flags: string[]; not_updated?: number[] };
 
 /** mark_email's result: MarkManyResult for uids, MarkOneResult for one uid. */
 type MarkResult = MarkManyResult | MarkOneResult;
@@ -177,7 +181,8 @@ export function organiseTools(config: OrganiseConfig): ToolDefinition[] {
 				"any, not_updated (the server refused a change for those, or the connection was lost during it; the other " +
 				"change may have been made; marking them again is safe) and not_attempted (the connection was lost before " +
 				"those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the " +
-				"updated UIDs.",
+				"updated UIDs. With uid the result has the email's flags as they are now, and not_updated as above when the " +
+				"server refused a change.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -296,12 +301,13 @@ export const organiseHandlers = {
 	 *
 	 * @param config The account's config.
 	 * @param args The call's arguments (untrusted): uid or uids, folder, and seen and/or flagged (only a boolean counts).
-	 * @return A promise of MarkManyResult for uids; for one uid, MarkOneResult: the flags fetched after the change (a
-	 *   refused STORE isn't reported apart; the flags show it), [] when the fetch gives no flags. Rejects, in this
-	 *   order: with InputError as parseUidTarget throws, when folder isn't valid, and when neither seen nor flagged is a
-	 *   boolean ("Give seen and/or flagged"), all before connecting; then as withImap's connect and mailboxOpen reject.
-	 *   Then for uids as partitionExisting rejects (InputError when none of them is in the folder); for one uid with
-	 *   InputError when the UID isn't in the folder (assertExists), then as either STORE or the fetch rejects.
+	 * @return A promise of MarkManyResult for uids; for one uid, MarkOneResult: the flags fetched after the change, []
+	 *   when the fetch gives no flags, and `not_updated` when a STORE was refused (both are tried either way). Rejects,
+	 *   in this order: with InputError as parseUidTarget throws, when folder isn't valid, and when neither seen nor
+	 *   flagged is a boolean ("Give seen and/or flagged"), all before connecting; then as withImap's connect and
+	 *   mailboxOpen reject. Then for uids as partitionExisting rejects (InputError when none of them is in the folder);
+	 *   for one uid with InputError when the UID isn't in the folder (assertExists), then as either STORE or the fetch
+	 *   rejects.
 	 */
 	async mark_email(config: AccountConfig, args: ToolArgs): Promise<MarkResult> {
 		const { uid, uids } = parseUidTarget(args);
@@ -354,11 +360,13 @@ export const organiseHandlers = {
 				};
 			}
 			await assertExists(client, uid, folder);
-			if (add.length) await client.messageFlagsAdd(String(uid), add, { uid: true });
-			if (remove.length) await client.messageFlagsRemove(String(uid), remove, { uid: true });
+			// Both are tried even when the first is refused (imapflow's false), as with uids.
+			const added = !add.length || (await client.messageFlagsAdd(String(uid), add, { uid: true }));
+			const removed = !remove.length || (await client.messageFlagsRemove(String(uid), remove, { uid: true }));
 			const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
 			// fetchOne gives false for no message, so `&&` rather than `?.`: the same result for every value it can give
-			return { uid, folder, flags: msg && msg.flags ? [...msg.flags] : [] };
+			const flags = msg && msg.flags ? [...msg.flags] : [];
+			return { uid, folder, flags, ...(added && removed ? {} : { not_updated: [uid] }) };
 		});
 	},
 

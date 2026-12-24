@@ -365,7 +365,47 @@ describe("credential store: reading the output and the failures (B8)", () => {
 			assert.equal(await read(`${SECRET}\r\n`), `${SECRET}\r\n`, platform);
 			assert.equal(await read(SECRET), SECRET, platform);
 			assert.equal(await read("\n"), "\n", `${platform}: a newline alone is a value, not empty`);
+			assert.equal(await read("\ufeffpäss\u{1F600}"), "\ufeffpäss\u{1F600}", `${platform}: UTF-8, a BOM kept`);
 		}
+	});
+
+	it("Linux: a stored value that is not UTF-8 is refused, never sent with characters replaced", async () => {
+		for (const bytes of [[0x70, 0xe4, 0x73], [0xff], [0x61, 0xc3], [0xed, 0xa0, 0x80]]) {
+			const e = await rejection(
+				readCredential("n", { platform: "linux", env: {}, execFile: fakeExec([null, Buffer.from(bytes)]) }),
+			);
+			assert.match(
+				e.message,
+				/^Could not read the credential "n" from the Secret Service keyring: its stored value is not UTF-8 text, so it was not used\. /,
+			);
+			assert.equal(e.cause, undefined);
+		}
+	});
+
+	it("only execFile's own timeout is called one: a command ended by a signal names the signal", async () => {
+		const reason = async (fields) =>
+			(
+				await rejection(
+					readCredential("n", {
+						platform: "linux",
+						env: {},
+						execFile: fakeExec([Object.assign(new Error("x"), fields), ""]),
+					}),
+				)
+			).message;
+		assert.match(await reason({ killed: true, signal: "SIGTERM", code: null }), /it took longer than 30 s/);
+		assert.match(
+			await reason({ killed: false, signal: "SIGKILL", code: null }),
+			/: the command was ended by SIGKILL\. /,
+		);
+		// What execFile itself sets: killed after its timeout, not when something else ends the command.
+		const run = (options, end) =>
+			new Promise((resolve) => {
+				const child = execFile(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], options, resolve);
+				if (end) child.once("spawn", () => process.kill(child.pid, "SIGKILL"));
+			});
+		assert.equal((await run({ timeout: 300 })).killed, true);
+		assert.equal((await run({ timeout: 15000 }, true)).killed, false);
 	});
 
 	it("a non-zero exit, a timeout, a missing tool or an empty value is an error naming the credential, never the value", async () => {

@@ -361,7 +361,7 @@ const folderChanged = (
  * @param folders The folders found at startup (attachmentFolders).
  * @param sub The subfolder to check.
  * Throws FolderChanged (folderChanged's message) when ATTACHMENT_DIR or `sub` is no longer a real folder at its
- * configured path, or its real path is not the one found at startup.
+ * configured path, its real path is not the one found at startup, or the check fails in any other way.
  */
 export function checkFolder(folders: AttachmentFolders, sub: AttachmentSubfolder): void {
 	// unknown: a caught error's message is used as it is, as before (only requireRealFolder's Errors and Node's reach it).
@@ -383,7 +383,7 @@ export function checkFolder(folders: AttachmentFolders, sub: AttachmentSubfolder
 		// code is shown (2.1.1, FS6).
 		reason = getField(err, "code")
 			? `its real path can't be found (${getField(err, "code")})`
-			: getField(err, "message");
+			: getField(err, "message") || "it could not be checked";
 	}
 	if (reason) throw new FolderChanged(folderChanged(sub, `${reason}`, { root }));
 }
@@ -505,8 +505,9 @@ const ZONE_IDENTIFIER = "[ZoneTransfer]\r\nZoneId=3\r\n";
  * Marks a file download_attachment saved as come from the internet (2.1.1, FS1): on Windows the Zone.Identifier
  * stream (ZoneId=3), on macOS the com.apple.quarantine attribute, set by the fixed /usr/bin/xattr through execFile (no
  * shell; Node can't set an extended attribute itself). Elsewhere there is no such mark. Resolves true when marked,
- * false when the platform has none, or the reason it failed (a FAT/exFAT drive has no streams, say); a failed mark
- * never throws (only a null `options` rejects: see the return). `platform` and `execFile` are injectable for tests.
+ * false when the platform has none, or the reason it failed (a FAT/exFAT drive has no streams, say; a stream made but
+ * not written is removed again); a failed mark never throws (only a null `options` rejects: see the return). `platform`
+ * and `execFile` are injectable for tests.
  *
  * @param path The saved file's path (in received/; never chosen by email content).
  * @param options `platform` (default process.platform) and `execFile` (default Node's), for tests.
@@ -519,16 +520,25 @@ export async function markFromInternet(
 	{ platform = process.platform, execFile = nodeExecFile }: MarkOptions = {},
 ): Promise<boolean | string> {
 	if (platform === "win32") {
+		const stream = `${path}:Zone.Identifier`;
 		let fd: number | undefined;
+		let failed: string | undefined;
 		try {
-			fd = openSync(`${path}:Zone.Identifier`, "w", 0o600);
+			fd = openSync(stream, "w", 0o600);
 			writeAll(fd, [Buffer.from(ZONE_IDENTIFIER, "latin1")]);
-			return true;
 		} catch (err) {
-			return `the Zone.Identifier mark could not be written (${getField(err, "code") || "error"})`;
+			failed = `the Zone.Identifier mark could not be written (${getField(err, "code") || "error"})`;
 		} finally {
 			if (fd !== undefined) closeSync(fd);
 		}
+		if (failed === undefined) return true;
+		try {
+			// Only the stream: the file it is on stays.
+			if (fd !== undefined) unlinkSync(stream);
+		} catch {
+			// The stream stays, empty or part-written; the result says the mark failed either way.
+		}
+		return failed;
 	}
 	if (platform === "darwin") {
 		// flags 0081 (downloaded; the user hasn't opened it yet), the time in hex seconds, the agent's name.

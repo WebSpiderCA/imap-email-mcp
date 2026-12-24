@@ -4,8 +4,18 @@
  * @license MIT
  */
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { isAbsolute, sep as pathSep } from "node:path";
+import type { BigIntStats, Dir } from "node:fs";
+import {
+	closeSync,
+	constants as fsConstants,
+	fstatSync,
+	lstatSync,
+	opendirSync,
+	openSync,
+	readSync,
+	realpathSync,
+} from "node:fs";
+import { isAbsolute, join, sep as pathSep } from "node:path";
 
 import type { AccountConfig } from "../types/index.ts";
 
@@ -23,6 +33,9 @@ type ReadSignatureOptions = { showPath?: boolean | undefined };
 
 /** The largest SIGNATURE_FILE: 10 KB (10,240 bytes). */
 const MAX_SIGNATURE_BYTES = 10 * 1024;
+
+/** The most entries of one attachment folder searched for a hard link to SIGNATURE_FILE: five times received/'s cap. */
+const MAX_LINK_ENTRIES = 50000;
 
 /** SIGNATURE_FILE is opened read-only and never waits on a FIFO (where the platform has O_NONBLOCK). */
 const READ_SIGNATURE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
@@ -55,7 +68,8 @@ const errorCode = (err: unknown): unknown =>
  *   and the trailing line breaks are dropped. Throws Error naming SIGNATURE_FILE (and the path, with showPath) when
  *   the path isn't absolute, the file does not exist, can't be read (the system error's code in brackets: ENOTDIR,
  *   EACCES), isn't a file (a directory or FIFO that opened), is over 10 KB, is inside ATTACHMENT_DIR or another
- *   account's attachment folder (their real paths compared), or isn't UTF-8 text. Throws TypeError when `config` is
+ *   account's attachment folder (signatureInAttachmentDir), or isn't UTF-8 text; and, with an attachment folder set,
+ *   when the path no longer leads to the file that was read. Throws TypeError when `config` is
  *   null or undefined or `options` is null, and Node's TypeError when `signatureFile` is truthy but isn't a string
  *   (a falsy one, such as 0 or false, is taken as unset: null).
  */
@@ -85,14 +99,22 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 		if (length > MAX_SIGNATURE_BYTES)
 			throw new Error(`${name} is over ${MAX_SIGNATURE_BYTES} bytes; the most is ${MAX_SIGNATURE_BYTES} (10 KB)`);
 		data = buf.subarray(0, length);
-		if (config.attachmentDir && signatureInAttachmentDir(file, config.attachmentDir)) {
-			throw new Error(`${name} is inside ATTACHMENT_DIR; keep the signature outside the attachment folder`);
-		}
-		// With several accounts, no other account's ATTACHMENT_DIR either (B21): the server-wide list of every one's.
-		if ((config.otherAttachmentDirs || []).some((dir) => signatureInAttachmentDir(file, dir))) {
-			throw new Error(
-				`${name} is inside another account's attachment folder; keep the signature outside every attachment folder`,
-			);
+		const { attachmentDir } = config;
+		const otherDirs = config.otherAttachmentDirs || [];
+		if (attachmentDir || otherDirs.length) {
+			// The file judged is the one that was read: a path re-pointed since then is refused, not judged by where it leads now.
+			const opened = fstatSync(fd, { bigint: true });
+			const real = realPathOf(file, opened);
+			if (real === null) throw new Error(`${name} was replaced while it was read; try again`);
+			if (attachmentDir && signatureInAttachmentDir(real, opened, attachmentDir)) {
+				throw new Error(`${name} is inside ATTACHMENT_DIR; keep the signature outside the attachment folder`);
+			}
+			// With several accounts, no other account's ATTACHMENT_DIR either (B21): the server-wide list of every one's.
+			if (otherDirs.some((dir) => signatureInAttachmentDir(real, opened, dir))) {
+				throw new Error(
+					`${name} is inside another account's attachment folder; keep the signature outside every attachment folder`,
+				);
+			}
 		}
 	} catch (err) {
 		const code = errorCode(err);
@@ -116,18 +138,43 @@ export function readSignature(config: SignatureConfig, { showPath = false }: Rea
 }
 
 /**
- * Whether the signature file's real path is ATTACHMENT_DIR's real path or inside it (any depth: outbox/, received/
- * or another folder there). An ATTACHMENT_DIR that can't be resolved (missing: validateConfig reports it) holds
- * nothing. Both paths are resolved through every symlink, so a link outside the folder to a file in it is inside, and
- * a link in it to a file outside is not.
+ * Whether two bigint stats are of one file: the same device and file id. A file system without file ids (0: FAT/exFAT,
+ * some shares) gives true for any two of its files.
+ */
+const isSameFile = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev && a.ino === b.ino;
+
+/**
+ * SIGNATURE_FILE's real path, when it still leads to the file that was read. On a file system without file ids that
+ * can't be told (isSameFile), so there the path is judged by where it leads now.
  *
  * @param file SIGNATURE_FILE's path (absolute: readSignature has checked it).
- * @param dir An ATTACHMENT_DIR: the account's own or another account's.
- * @return True when the file's real path is the folder's or below it (compared without case on Windows); false when
- *   it is elsewhere or the folder can't be resolved. Throws the file system's error (ENOENT, say) when the file's own
- *   real path can't be resolved, which readSignature reports as it reports a failed read.
+ * @param opened The stats of the file that was read, from its handle.
+ * @return The real path; null when it leads to another file or to none. Throws the file system's error when the path
+ *   can't be followed for another reason (EACCES, say).
  */
-function signatureInAttachmentDir(file: string, dir: string): boolean {
+function realPathOf(file: string, opened: BigIntStats): string | null {
+	try {
+		const real = realpathSync.native(file);
+		return isSameFile(lstatSync(real, { bigint: true }), opened) ? real : null;
+	} catch (err) {
+		if (errorCode(err) === "ENOENT") return null;
+		throw err;
+	}
+}
+
+/**
+ * Whether the signature file is in ATTACHMENT_DIR (any depth: outbox/, received/ or another folder there): its real
+ * path is there, or it has other hard links and one of them is there. An ATTACHMENT_DIR that can't be resolved
+ * (missing: validateConfig reports it) holds nothing. Both paths are resolved through every symlink, so a link outside
+ * the folder to a file in it is inside, and a link in it to a file outside is not.
+ *
+ * @param real SIGNATURE_FILE's real path.
+ * @param opened The stats of the file that was read, from its handle.
+ * @param dir An ATTACHMENT_DIR: the account's own or another account's.
+ * @return True when the file's real path is the folder's or below it (compared without case on Windows), or
+ *   hasLinkTo finds the file there; false when it is elsewhere or the folder can't be resolved. Throws as hasLinkTo.
+ */
+function signatureInAttachmentDir(real: string, opened: BigIntStats, dir: string): boolean {
 	let root: string;
 	try {
 		root = realpathSync.native(dir);
@@ -137,6 +184,55 @@ function signatureInAttachmentDir(file: string, dir: string): boolean {
 	// Windows paths are case-insensitive; realpath gives each its real case, but they are compared without case there.
 	const fold = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
 	const r = fold(root);
-	const p = fold(realpathSync.native(file));
-	return p === r || p.startsWith(r.endsWith(pathSep) ? r : r + pathSep);
+	const p = fold(real);
+	if (p === r || p.startsWith(r.endsWith(pathSep) ? r : r + pathSep)) return true;
+	return opened.nlink > 1n && hasLinkTo(root, opened);
+}
+
+/**
+ * Whether a folder holds a hard link to a file, at any depth; symlinks and junctions are not followed.
+ *
+ * @param root The folder's real path.
+ * @param target The file's stats.
+ * @return True when an entry is the same file; false when none is. Throws Error when a folder or an entry can't be read
+ *   (with the system error's code), past MAX_LINK_ENTRIES entries, and when the target's file system gives no file ids
+ *   to compare: a file that can't be ruled out is never the signature.
+ */
+function hasLinkTo(root: string, target: BigIntStats): boolean {
+	if (target.ino === 0n)
+		throw new Error(
+			"SIGNATURE_FILE has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy",
+		);
+	const folders = [root];
+	let entries = 0;
+	for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
+		let dir: Dir | undefined;
+		try {
+			dir = opendirSync(folder);
+			for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
+				if (++entries > MAX_LINK_ENTRIES)
+					throw new Error(
+						"SIGNATURE_FILE has another hard link, and an attachment folder holds too many files to rule it out there: use a copy",
+					);
+				const path = join(folder, entry.name);
+				if (entry.isDirectory()) folders.push(path);
+				// undefined: the entry was removed meanwhile.
+				else if (entry.isFile()) {
+					const st = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+					if (st && isSameFile(st, target)) return true;
+				}
+			}
+		} catch (err) {
+			// Its own text: readSignature would give the code as SIGNATURE_FILE's ("does not exist").
+			const code = errorCode(err);
+			if (code)
+				throw new Error(
+					`SIGNATURE_FILE has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
+				);
+			throw err;
+		} finally {
+			dir?.closeSync();
+		}
+	}
+	return false;
 }

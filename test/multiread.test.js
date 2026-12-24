@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { ACCOUNT_RESULT_LIMIT } from "../src/lib/server.ts";
+import { accountReads } from "../src/lib/tools/read.ts";
 import { MAX_LIMIT } from "../src/lib/validation.ts";
 import { call, connectConfig, connectMcp, envFor } from "./support/mcp.js";
 import { accountImap, appendRaw, stall, startImap, startSmtp } from "./support/mocks.js";
@@ -260,6 +261,35 @@ describe("reads across accounts (B22)", () => {
 		const alone = await call(failing, "list_emails", { account: "broken" });
 		const grouped = await call(failing, "list_emails", { account: ["broken"] });
 		assert.equal(alone.error, `Error: ${grouped.accounts[0].error}`);
+	});
+
+	it("a read that throws a value with no text fails only its own account", async () => {
+		const real = accountReads.list_folders;
+		const nothing = Object.create(null); // String() throws TypeError on it
+		try {
+			for (const thrown of [nothing, { message: nothing }, { message: Symbol("x") }]) {
+				accountReads.list_folders = (args) => {
+					const { limit, read } = real(args);
+					return {
+						limit,
+						read: async (config) => {
+							if (config.name === "work") throw thrown;
+							return read(config);
+						},
+					};
+				};
+				const res = await call(two, "list_folders", { account: "all" });
+				assert.ok(!res.error, res.error);
+				assert.deepEqual(res.accounts[0], { account: "work", error: "the read failed, and the error has no text" });
+				assert.ok(
+					res.accounts[1].folders.some((f) => f.path === "INBOX.Sent"),
+					"home is still read",
+				);
+				assert.deepEqual(res.accounts_failed, ["work"]);
+			}
+		} finally {
+			accountReads.list_folders = real;
+		}
 	});
 
 	it("a folder only one account has fails only the other", async () => {

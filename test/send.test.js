@@ -872,6 +872,33 @@ describe("2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch
 	});
 });
 
+describe("the Sent copy when the server's connection is not logged in", () => {
+	it("a Sent copy whose APPEND gives false (not logged in) is reported failed, by send_email and send_draft", async () => {
+		const imap = await startImap("gmail");
+		const out = await startSmtp();
+		const mcp = await connectMcp(envFor(imap.address().port, sendEnv(out)));
+		const sent = LAYOUTS.gmail.sent;
+		const failed = `failed: the copy was not saved to "${sent}": the IMAP connection is not logged in`;
+		const append = ImapFlow.prototype.append;
+		try {
+			const draft = await call(mcp, "create_draft", { to: "a@example.com", subject: "d", body: "x" });
+			mock.method(ImapFlow.prototype, "append", function (path, ...rest) {
+				return path === sent ? false : append.call(this, path, ...rest);
+			});
+			const email = await call(mcp, "send_email", { to: "a@example.com", subject: "s", body: "x" });
+			assert.deepEqual([email.sent, email.sent_copy], [true, failed], email.error);
+			const res = await call(mcp, "send_draft", { uid: draft.uid });
+			assert.deepEqual([res.sent, res.partial, res.sent_copy], [true, true, failed], res.error);
+			assert.equal(out.received.length, 2);
+		} finally {
+			mock.restoreAll();
+			await mcp.close();
+			await new Promise((resolve) => out.server.close(resolve));
+			await new Promise((resolve) => imap.close(resolve));
+		}
+	});
+});
+
 // 2.3 audit, AC2: nodemailer's "Invalid login: <the server's whole reply>" was the error, password and all.
 describe("a refused SMTP login (2.3 audit, AC2)", () => {
 	const PASS = "Hunter2-Secret";

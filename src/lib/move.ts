@@ -133,13 +133,11 @@ export async function moveOne(client: ImapFlow, uid: number, target: string): Pr
  * @param uid The message's UID, already through parseUid: the UID SEARCH names it alone.
  * @param folder The open folder's name, for the errors.
  * @return A promise that resolves when the search lists the message. Rejects with InputError ("No message with UID …")
- *   when it doesn't, and as searchUids rejects. searchUids gives undefined only when no folder is open, which no caller
- *   does (each opens `folder` first); then this rejects with TypeError, as the JavaScript did.
+ *   when it doesn't, and as searchUids rejects.
  */
 export async function assertExists(client: Pick<ImapFlow, "search">, uid: number, folder: string): Promise<void> {
 	const found = await searchUids(client, { uid: String(uid) }, folder);
-	// A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
-	if (!(found as number[]).includes(uid)) throw new InputError(`No message with UID ${uid} in "${folder}"`);
+	if (!found.includes(uid)) throw new InputError(`No message with UID ${uid} in "${folder}"`);
 }
 
 /**
@@ -151,8 +149,8 @@ export async function assertExists(client: Pick<ImapFlow, "search">, uid: number
  * @param uids The listed UIDs, each already through parseUid (never a range or `*`).
  * @param folder The open folder's name, for the error.
  * @return A promise that resolves to `present` (the listed UIDs the search found) and `notFound` (the others), each in
- *   the order given. Rejects with InputError ("None of the listed UIDs is in …") when none is found, also when
- *   searchUids gives undefined (no folder open, which no caller does), and as searchUids rejects.
+ *   the order given. Rejects with InputError ("None of the listed UIDs is in …") when none is found, and as
+ *   searchUids rejects.
  */
 export async function partitionExisting(
 	client: Pick<ImapFlow, "search">,

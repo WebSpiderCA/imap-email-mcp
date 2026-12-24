@@ -60,7 +60,8 @@ export const MAX_BULK = 200;
  *
  * @param args The call's arguments (untrusted); `uid` and `uids` are read.
  * @return `{ uid }` or `{ uids }`, the other not set. Throws InputError when both or neither are given, when uids
- *   isn't a list or has fewer than 1 or more than MAX_BULK entries, or when a UID fails parseUid.
+ *   isn't a list or has fewer than 1 or more than MAX_BULK entries, or when an entry fails parseUid (a hole in the list
+ *   too, as undefined).
  */
 export function parseUidTarget(args: ToolArgs): UidTarget {
 	const given = (key: string): boolean => args[key] !== undefined && args[key] !== null;
@@ -71,7 +72,8 @@ export function parseUidTarget(args: ToolArgs): UidTarget {
 	if (args.uids.length < 1 || args.uids.length > MAX_BULK) {
 		throw new InputError(`uids must have 1 to ${MAX_BULK} entries (got ${args.uids.length})`);
 	}
-	return { uids: [...new Set(args.uids.map((v: unknown, i: number) => parseUid(v, `uids[${i}]`)))] };
+	// Array.from, not map: map skips a sparse array's holes, which would leave undefined among the checked UIDs.
+	return { uids: [...new Set(Array.from(args.uids, (v: unknown, i: number) => parseUid(v, `uids[${i}]`)))] };
 }
 
 /**
@@ -162,9 +164,12 @@ export function parseWindow(config: Pick<AccountConfig, "maxBodyChars">, args: T
 	return { maxChars, offset, htmlOffset };
 }
 
+/** The first year a date takes. No mail is older, and `Date.UTC` reads the years 0 to 99 as 1900 to 1999. */
+const MIN_YEAR = 1900;
+
 /**
  * A calendar date in YYYY-MM-DD form (surrounding white space ignored), as midnight UTC; a day the month doesn't have
- * (2024-02-30) is refused.
+ * (2024-02-30) and a year before MIN_YEAR are refused.
  *
  * @param value The argument as the client gave it (untrusted: any type, read as `String()` writes it).
  * @param field The argument's name, as the error names it.
@@ -180,6 +185,7 @@ export function parseDate(value: unknown, field: string): Date | undefined {
 	if (!m || !d || d.getUTCMonth() !== Number(m[2]) - 1) {
 		throw new InputError(`${field} must be a date in YYYY-MM-DD format`);
 	}
+	if (Number(m[1]) < MIN_YEAR) throw new InputError(`${field} must be a date from ${MIN_YEAR}-01-01 on`);
 	return d;
 }
 

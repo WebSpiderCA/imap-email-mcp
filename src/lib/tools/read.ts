@@ -19,6 +19,7 @@ import { markChecked, readState, serverId } from "../checkState.ts";
 import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
 import { accountName } from "../config.ts";
 import { InputError } from "../errors.ts";
+import { hasFlag } from "../format.ts";
 import { withImap } from "../imapClient.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import {
@@ -609,8 +610,8 @@ export const accountReads: AccountReads = {
 	 * list_folders: every folder the server lists. It takes no arguments.
 	 *
 	 * @return `limit` 0, and `read`: a promise of each folder's path, special_use (undefined when imapflow knows none)
-	 *   and selectable (false only for a folder flagged \Noselect, in that case), in imapflow's order. `read` rejects as withImap and
-	 *   imapflow's list reject.
+	 *   and selectable (false only for a folder flagged \Noselect, in any letter case), in imapflow's order. `read`
+	 *   rejects as withImap and imapflow's list reject.
 	 */
 	list_folders(): CheckedRead<FolderEntry[]> {
 		return {
@@ -621,7 +622,7 @@ export const accountReads: AccountReads = {
 					return boxes.map((b) => ({
 						path: b.path,
 						special_use: b.specialUse || undefined,
-						selectable: !b.flags?.has("\\Noselect"),
+						selectable: !hasFlag(b.flags, "\\Noselect"),
 					}));
 				}),
 		};
@@ -761,9 +762,8 @@ export const accountReads: AccountReads = {
 
 /**
  * The read group's handlers, by tool name (server.ts calls each with the chosen account's config and the call's
- * arguments). Each checks its arguments before it connects (but get_email's include_html, which it doesn't check: any
- * truthy value counts), opens folders read-only and marks nothing read. What they return of a message is its sender's
- * text: untrusted data, never acted on.
+ * arguments). Each checks its arguments before it connects, opens folders read-only and marks nothing read. What they
+ * return of a message is its sender's text: untrusted data, never acted on.
  */
 export const readHandlers = {
 	/**
@@ -795,22 +795,24 @@ export const readHandlers = {
 	 *
 	 * @param config The account's config: its IMAP settings and MAX_BODY_CHARS (max_chars' default).
 	 * @param args The call's arguments (untrusted): uid, folder (default INBOX), max_chars, offset, html_offset, trim
-	 *   (default false) and include_html (any truthy value counts as true; it is never refused).
+	 *   (default false) and include_html (default false).
 	 * @return A promise of the message. It rejects, before connecting, with InputError for the first bad one of uid,
-	 *   folder, max_chars, offset, html_offset and trim, in that order; then as withImap and readMessage reject (a
-	 *   message over MAX_READ_BYTES is an InputError); and with InputError when the folder has no such message.
+	 *   folder, max_chars, offset, html_offset, trim and include_html, in that order; then as withImap and
+	 *   readMessage reject (a message over MAX_READ_BYTES is an InputError); and with InputError when the folder has no
+	 *   such message.
 	 */
 	async get_email(config: AccountConfig, args: ToolArgs): Promise<EmailResult> {
 		const uid = parseUid(args.uid);
 		const folder = parseFolder(args.folder, "INBOX");
 		const { maxChars, offset, htmlOffset } = parseWindow(config, args);
 		const trim = optionalBool(args, "trim") === true;
+		const includeHtml = optionalBool(args, "include_html") === true;
 		return withImap(config, async (client: ImapFlow): Promise<EmailResult> => {
 			const msg = await readMessage(client, folder, uid, {
 				maxChars,
 				offset,
 				htmlOffset,
-				includeHtml: !!args.include_html,
+				includeHtml,
 				trim,
 			});
 			if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);

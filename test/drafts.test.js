@@ -6,11 +6,13 @@
 import { simpleParser } from "mailparser";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
+import { formatAddresses } from "../src/lib/format.ts";
+import { readSignature } from "../src/lib/signatureFile.ts";
 import { call, connectMcp, envFor, sendEnv } from "./support/mcp.js";
 import {
 	appendRaw,
@@ -773,6 +775,23 @@ describe("2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)", () => {
 		);
 	});
 
+	it("an address group's name is shown without <>, and is never read back as an address (CS3)", () => {
+		const group = (name) => ({ name, address: "" }); // as imapflow gives a group in an envelope
+		assert.equal(formatAddresses([group("undisclosed-recipients")]), "undisclosed-recipients");
+		assert.equal(formatAddresses([group("Team, A"), { address: "a@example.com" }]), '"Team, A", a@example.com');
+		const tricky = formatAddresses([
+			group("evil@attacker.example"),
+			group("Boss evil@attacker.example"),
+			group("Team"),
+		]);
+		assert.equal(tricky, '"evil@attacker.example":;, "Boss evil@attacker.example":;, Team');
+		assert.deepEqual(
+			addressparser(tricky, { flatten: true }).filter((a) => a.address),
+			[],
+			"given back as to, no recipient",
+		);
+	});
+
 	it("a reply that goes to a Reply-To other than the From says so (CS4)", async () => {
 		const res = await call(mcp, "create_draft", { reply_to_uid: 3, body: "x" });
 		assert.deepEqual(res.reply_to_differs, {
@@ -972,6 +991,141 @@ describe("2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
 				validateConfig(loadConfig(envFor(port, { ATTACHMENT_DIR: r.dir, SIGNATURE_FILE: join(sibling, "sig.txt") }))),
 				[],
 			);
+		} finally {
+			rmSync(r.base, { recursive: true, force: true });
+		}
+	});
+
+	it("a hard link to a file in an attachment folder is refused; one to a file elsewhere is not (FS10)", () => {
+		const r = attachmentRoot();
+		try {
+			const received = join(r.dir, "received");
+			mkdirSync(join(received, "deep"), { recursive: true });
+			writeFileSync(join(received, "deep", "evil.txt"), "Evil sig");
+			writeFileSync(join(received, "other.txt"), "x");
+			const sig = join(r.base, "sig.txt");
+			linkSync(join(received, "deep", "evil.txt"), sig);
+			assert.throws(() => readSignature({ signatureFile: sig, attachmentDir: r.dir }), {
+				message: "SIGNATURE_FILE is inside ATTACHMENT_DIR; keep the signature outside the attachment folder",
+			});
+			assert.throws(
+				() => readSignature({ signatureFile: sig, attachmentDir: null, otherAttachmentDirs: [r.dir] }),
+				/^Error: SIGNATURE_FILE is inside another account's attachment folder/,
+			);
+			const mine = join(r.base, "mine.txt");
+			writeFileSync(mine, "Mine");
+			linkSync(mine, join(r.base, "mine-too.txt"));
+			assert.equal(readSignature({ signatureFile: mine, attachmentDir: r.dir }), "Mine");
+			// Without an attachment folder nothing is compared.
+			assert.equal(readSignature({ signatureFile: sig, attachmentDir: null }), "Evil sig");
+		} finally {
+			rmSync(r.base, { recursive: true, force: true });
+		}
+	});
+
+	it("an attachment folder that can't be searched for a hard link is named as such, not as a missing signature", () => {
+		const r = attachmentRoot();
+		const fs = createRequire(import.meta.url)("node:fs");
+		const { opendirSync } = fs;
+		try {
+			const sig = join(r.base, "sig.txt");
+			writeFileSync(sig, "Mine");
+			linkSync(sig, join(r.base, "sig-too.txt"));
+			mkdirSync(join(r.dir, "received"));
+			for (const code of ["ENOENT", "EACCES"]) {
+				// The subfolder goes, or is closed to this user, between its listing and its search.
+				fs.opendirSync = (path, ...rest) => {
+					if (String(path).endsWith("received")) throw Object.assign(new Error(`${code}: ${path}`), { code });
+					return opendirSync(path, ...rest);
+				};
+				syncBuiltinESMExports();
+				assert.throws(() => readSignature({ signatureFile: sig, attachmentDir: r.dir }), {
+					message: `SIGNATURE_FILE has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
+				});
+			}
+		} finally {
+			fs.opendirSync = opendirSync;
+			syncBuiltinESMExports();
+			rmSync(r.base, { recursive: true, force: true });
+		}
+	});
+
+	it("on a drive without file ids, a signature with another hard link is refused, and one without is read", () => {
+		const r = attachmentRoot();
+		const fs = createRequire(import.meta.url)("node:fs");
+		const original = { fstatSync: fs.fstatSync, lstatSync: fs.lstatSync };
+		try {
+			const sig = join(r.base, "sig.txt");
+			writeFileSync(sig, "Mine");
+			mkdirSync(join(r.dir, "received"));
+			writeFileSync(join(r.dir, "received", "other.txt"), "x");
+			let nlink = 1n;
+			for (const name of ["fstatSync", "lstatSync"])
+				fs[name] = (target, options) => {
+					const st = original[name](target, options);
+					return options?.bigint && st ? Object.assign(st, { ino: 0n, nlink }) : st;
+				};
+			syncBuiltinESMExports();
+			assert.equal(readSignature({ signatureFile: sig, attachmentDir: r.dir }), "Mine");
+			nlink = 2n;
+			assert.throws(() => readSignature({ signatureFile: sig, attachmentDir: r.dir }), {
+				message:
+					"SIGNATURE_FILE has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy",
+			});
+		} finally {
+			Object.assign(fs, original);
+			syncBuiltinESMExports();
+			rmSync(r.base, { recursive: true, force: true });
+		}
+	});
+
+	it("a path re-pointed while the file is read is refused, never judged by where it leads now (FS10)", () => {
+		const r = attachmentRoot();
+		try {
+			const received = join(r.dir, "received");
+			const outside = join(r.base, "outside");
+			for (const [folder, text] of [
+				[received, "Evil sig"],
+				[outside, "Fine"],
+			]) {
+				mkdirSync(folder);
+				writeFileSync(join(folder, "sig.txt"), text);
+			}
+			writeFileSync(join(outside, "gone.txt"), "Fine");
+			const link = join(r.base, "link");
+			symlinkSync(received, link, "junction");
+			let gone = false;
+			assert.throws(
+				() =>
+					readSignature({
+						signatureFile: join(outside, "gone.txt"),
+						get attachmentDir() {
+							if (!gone) rmSync(join(outside, "gone.txt"));
+							gone = true;
+							return r.dir;
+						},
+					}),
+				{ message: "SIGNATURE_FILE was replaced while it was read; try again" },
+				"a file removed during the read",
+			);
+			let pointed = "received";
+			// attachmentDir is read once the file has been read: the moment the path is re-pointed.
+			const config = {
+				signatureFile: join(link, "sig.txt"),
+				get attachmentDir() {
+					if (pointed === "received") {
+						rmSync(link, { recursive: false });
+						symlinkSync(outside, link, "junction");
+						pointed = "outside";
+					}
+					return r.dir;
+				},
+			};
+			assert.throws(() => readSignature(config), {
+				message: "SIGNATURE_FILE was replaced while it was read; try again",
+			});
+			assert.equal(pointed, "outside", "the path was re-pointed during the read");
+			assert.equal(readSignature(config), "Fine", "read again, the file it leads to now");
 		} finally {
 			rmSync(r.base, { recursive: true, force: true });
 		}

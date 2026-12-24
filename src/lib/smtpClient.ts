@@ -39,9 +39,10 @@ function smtpRequiresStartTls(config: AccountConfig): boolean {
  * SMTP_TLS_REJECT_UNAUTHORIZED is false; file and URL access are off (NO_CONTENT_ACCESS).
  *
  * @param config The account's config: its SMTP host, port, TLS settings, user and password.
+ * @param onCommand Called with each SMTP command before it is sent (nodemailer hides the credentials in AUTH's).
  * @return The transporter.
  */
-function smtpTransport(config: AccountConfig): SmtpTransporter {
+function smtpTransport(config: AccountConfig, onCommand: (command: unknown) => void): SmtpTransporter {
 	return nodemailer.createTransport({
 		host: config.smtp.host,
 		port: config.smtp.port,
@@ -50,6 +51,13 @@ function smtpTransport(config: AccountConfig): SmtpTransporter {
 		...(smtpRequiresStartTls(config) ? { requireTLS: true } : {}),
 		auth: { user: config.smtp.user, pass: config.smtp.pass },
 		tls: { rejectUnauthorized: config.smtp.rejectUnauthorized },
+		// nodemailer tells which command it is at only in its log. Every level comes here; nothing is kept or written.
+		transactionLog: true,
+		logger: {
+			debug: (entry: Record<string, unknown>, message: unknown): void => {
+				if (entry.tnx === "client") onCommand(message);
+			},
+		},
 		// Every message's parts are bytes or text: nothing is read from a path or fetched from a URL.
 		...NO_CONTENT_ACCESS,
 	});
@@ -61,38 +69,41 @@ const SMTP_TLS_ADVICE =
 
 /**
  * sendMail, with a failed required STARTTLS reported naming the setting: ETLS (which nodemailer raises only while
- * upgrading, before AUTH and DATA), or the handshake's certificate error, which nodemailer passes on as ESOCKET with
- * the certificate code in originalCode. The server's reply and the library's reason carry no credential. Any other
- * error is passed on as it is.
+ * upgrading, before AUTH and DATA), a refused certificate, which nodemailer passes on as ESOCKET with the code in
+ * originalCode, or any failure while STARTTLS is the last command sent (text that isn't TLS, a reset, a timeout). The
+ * server's reply and the library's reason carry no credential. Any other error is passed on as it is.
  *
  * @param config The account's config, for whether STARTTLS is required.
  * @param transporter The account's transport (smtpTransport).
  * @param mail The message, as sendMail takes it.
- * @return A promise that resolves to sendMail's result. When STARTTLS is required and sendMail rejects with ETLS, or
- *   with ESOCKET on CONN whose `originalCode` is one of Node's certificate codes (TLS_CERT_ERROR), it rejects with a
- *   new Error saying neither the password nor the message was sent: that the server did not offer STARTTLS, with
- *   SMTP_TLS_ADVICE (ETLS on STARTTLS with the server's reply, a non-empty text); else that STARTTLS failed, with the
- *   error's `message` and certificateAdvice for a certificate code, else SMTP_TLS_ADVICE. Otherwise it rejects with
- *   sendMail's error as it is. Rejects with TypeError when sendMail's error has `code` ESOCKET, `command` CONN and an
- *   `originalCode` that can't be made text (an object with no prototype), STARTTLS required or not; or, for the
- *   "STARTTLS failed" error, when its `message` can't be made text (a symbol, an object with no prototype).
- *   nodemailer's errors never are.
+ * @param isUpgrading Whether STARTTLS is the last command sent, so no AUTH or DATA has been. False when that isn't
+ *   known: the error is then passed on, never read as "not sent".
+ * @return A promise that resolves to sendMail's result. When STARTTLS is required and sendMail rejects with ETLS, with
+ *   ESOCKET on CONN whose `originalCode` is one of Node's certificate codes (TLS_CERT_ERROR), or with any error while
+ *   isUpgrading, it rejects with a new Error saying neither the password nor the message was sent: that the server did
+ *   not offer STARTTLS, with SMTP_TLS_ADVICE (ETLS on STARTTLS with the server's reply, a non-empty text); else that
+ *   STARTTLS failed, with the error's `message` and certificateAdvice for a certificate code, else SMTP_TLS_ADVICE.
+ *   Otherwise it rejects with sendMail's error as it is. Rejects with TypeError when sendMail's error has `code`
+ *   ESOCKET, `command` CONN and an `originalCode` that can't be made text (an object with no prototype), STARTTLS
+ *   required or not; or, for the "STARTTLS failed" error, when its `message` can't be made text (a symbol, an object
+ *   with no prototype). nodemailer's errors never are.
  */
 async function smtpSend(
 	config: AccountConfig,
 	transporter: SmtpTransporter,
 	mail: SendMailOptions,
+	isUpgrading: () => boolean,
 ): Promise<SMTPSentMessageInfo> {
 	try {
 		return await transporter.sendMail(mail);
 	} catch (err) {
 		const failure = err as ErrorFields;
 		// nodemailer reports a socket error during the upgrade as ESOCKET on the connection (command CONN).
-		const certificate =
-			failure?.code === "ESOCKET" &&
-			failure.command === "CONN" &&
-			TLS_CERT_ERROR.test(String(failure.originalCode ?? ""));
-		if (!smtpRequiresStartTls(config) || (failure?.code !== "ETLS" && !certificate)) throw err;
+		const socketCode =
+			failure?.code === "ESOCKET" && failure.command === "CONN" ? String(failure.originalCode ?? "") : "";
+		const certificate = TLS_CERT_ERROR.test(socketCode);
+		const upgradeFailed = failure?.code === "ETLS" || certificate || isUpgrading();
+		if (!failure || !smtpRequiresStartTls(config) || !upgradeFailed) throw err;
 		const refused =
 			failure.code === "ETLS" &&
 			failure.command === "STARTTLS" &&
@@ -101,7 +112,7 @@ async function smtpSend(
 		throw new Error(
 			refused
 				? `The SMTP server did not offer STARTTLS, so neither the password nor the message was sent. ${SMTP_TLS_ADVICE}`
-				: `STARTTLS with the SMTP server failed (${failure.message}), so neither the password nor the message was sent. ${certificate ? certificateAdvice("SMTP") : SMTP_TLS_ADVICE}`,
+				: `STARTTLS with the SMTP server failed (${`${failure.message}`.trim()}), so neither the password nor the message was sent. ${certificate ? certificateAdvice("SMTP") : SMTP_TLS_ADVICE}`,
 		);
 	}
 }
@@ -173,7 +184,11 @@ function smtpLoginError(config: AccountConfig, err: Record<string, unknown>): Er
  *   smtpLoginError throws one.
  */
 export async function sendMessage(config: AccountConfig, mail: SendMailOptions): Promise<SMTPSentMessageInfo> {
-	const transporter = smtpTransport(config);
+	// Stays false if nodemailer ever stops logging its commands: no failure is then said to come before the password.
+	let upgrading = false;
+	const transporter = smtpTransport(config, (command) => {
+		upgrading = command === "STARTTLS";
+	});
 	// Set when nodemailer starts writing the message: it pipes the message stream only once the server took DATA.
 	let handedOver = false;
 	transporter.use("stream", (m, done) => {
@@ -190,7 +205,7 @@ export async function sendMessage(config: AccountConfig, mail: SendMailOptions):
 		done();
 	});
 	try {
-		return await smtpSend(config, transporter, { ...mail, ...NO_CONTENT_ACCESS });
+		return await smtpSend(config, transporter, { ...mail, ...NO_CONTENT_ACCESS }, () => upgrading);
 	} catch (err) {
 		const failure = err as ErrorFields;
 		if (outcomeUnknown(failure, handedOver))

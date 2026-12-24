@@ -78,8 +78,7 @@ type RecipientHeaders = Pick<ParsedMail, "to" | "cc" | "bcc">;
  * @return A promise of `set` once the STORE succeeded; else `failed: <why>`: the UIDVALIDITY (compared as text)
  *   changed, the UID is no longer in the folder, or the server refused the flag, each in its own sentence; and
  *   `failed: <the error's message>` (or the thrown value as `String` writes it) when parseUid refuses the UID, the
- *   open, SEARCH or STORE fails, searchUids gives undefined (its TypeError), or `target` is null or undefined. Never
- *   rejects.
+ *   open, SEARCH or STORE fails, or `target` is null or undefined. Never rejects.
  */
 export async function markAnswered(client: AnsweredClient, target: ReplyTarget): Promise<AnsweredStatus> {
 	try {
@@ -88,8 +87,7 @@ export async function markAnswered(client: AnsweredClient, target: ReplyTarget):
 		if (target.uidValidity !== undefined && String(box?.uidValidity) !== String(target.uidValidity)) {
 			return `failed: the UIDVALIDITY of "${target.folder}" changed, so UID ${uid} may now be another message`;
 		}
-		// A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
-		if (!((await searchUids(client, { uid: String(uid) }, target.folder)) as number[]).includes(uid)) {
+		if (!(await searchUids(client, { uid: String(uid) }, target.folder)).includes(uid)) {
 			return `failed: UID ${uid} is no longer in "${target.folder}"`;
 		}
 		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true }))) {
@@ -128,10 +126,9 @@ const ANSWERED_BATCH = 100;
  *   INBOX` or `more than one message in INBOX has that Message-ID` when no or several envelopes have exactly that ID
  *   (a duplicated or unasked-for row never counts: fetchByUid); `set` once the STORE on the one match succeeded,
  *   `failed: the server refused to set the flag` when it is refused; `failed: <the error's message>` (or the thrown
- *   value as `String` writes it) when the open, SEARCH, FETCH or STORE fails, the match's UID fails parseUid, or
- *   searchUids gives undefined (its TypeError). Rejects with TypeError, before anything is sent, when `parsed` is
- *   null or undefined, its `headers` is set but not a Map, or its In-Reply-To is a value `String` can't convert
- *   (mailparser gives none of these).
+ *   value as `String` writes it) when the open, SEARCH, FETCH or STORE fails, or the match's UID fails parseUid.
+ *   Rejects with TypeError, before anything is sent, when `parsed` is null or undefined, its `headers` is set but not
+ *   a Map, or its In-Reply-To is a value `String` can't convert (mailparser gives none of these).
  */
 export async function markAnsweredById(
 	client: AnsweredByIdClient,
@@ -143,10 +140,7 @@ export async function markAnsweredById(
 		return "not set: the draft's In-Reply-To is not a Message-ID that can be searched for";
 	try {
 		await client.mailboxOpen("INBOX");
-		// A list once a folder is open: asserted rather than checked, so the TypeError without one is as it was.
-		const uids = ((await searchUids(client, { header: { "message-id": id } }, "INBOX")) as number[]).sort(
-			(a, b) => a - b,
-		);
+		const uids = (await searchUids(client, { header: { "message-id": id } }, "INBOX")).sort((a, b) => a - b);
 		if (uids.length > MAX_ANSWERED_MATCHES) {
 			return `not set: more than ${MAX_ANSWERED_MATCHES} messages in INBOX have a Message-ID containing that ID, too many to check`;
 		}
@@ -224,9 +218,9 @@ export function sentCopySkipped(config: SentCopyConfig, client: ServerInfoClient
  * @param config The account's config, for IMAP_SENT_FOLDER.
  * @param raw The message as sent (the Sent copy keeps its Bcc).
  * @param date The message's Date, the APPEND's internal date.
- * @return A promise of `saved to "<the Sent folder>"` once the APPEND resolved (its result isn't read: imapflow's
- *   `false`, which it gives only when the connection isn't logged in or the path is empty, reads the same). Rejects
- *   with InputError when no Sent folder is found, with LIST's error, and with the APPEND's error.
+ * @return A promise of `saved to "<the Sent folder>"` once the APPEND succeeded. Rejects with InputError when no Sent
+ *   folder is found, with LIST's error, with the APPEND's error, and with an Error naming the folder when the APPEND
+ *   gives `false` (imapflow's answer when the connection isn't logged in).
  */
 export async function appendSent(
 	client: AppendClient,
@@ -235,7 +229,8 @@ export async function appendSent(
 	date: Date,
 ): Promise<`saved to "${string}"`> {
 	const sent = await requireSpecialFolder(client, config, "sent");
-	await client.append(sent, raw, ["\\Seen"], date);
+	if (!(await client.append(sent, raw, ["\\Seen"], date)))
+		throw new Error(`the copy was not saved to "${sent}": the IMAP connection is not logged in`);
 	return `saved to "${sent}"`;
 }
 

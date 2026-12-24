@@ -5,6 +5,8 @@
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { organiseTools } from "../src/lib/tools/organise.ts";
+import { parseUidTarget } from "../src/lib/validation.ts";
 import { assertQuotesValue, call, connectMcp, envFor } from "./support/mcp.js";
 import {
 	hoodiecrow,
@@ -785,6 +787,17 @@ describe("servers that refuse part of a move", () => {
 	});
 });
 
+it("parseUidTarget refuses a list with a hole: every place in it is checked, not only those set", () => {
+	const sparse = [3];
+	sparse[2] = 5;
+	assert.throws(() => parseUidTarget({ uids: sparse }), /^Error: uids\[1\] must be a single positive integer UID/);
+	assert.throws(
+		() => parseUidTarget({ uids: new Array(2) }),
+		/^Error: uids\[0\] must be a single positive integer UID/,
+	);
+	assert.deepEqual(parseUidTarget({ uids: [3, "5", 3] }), { uids: [3, 5] });
+});
+
 describe("bulk mark and move on servers that refuse or drop part of it (B7)", () => {
 	const withServer = async (layout, plugins, run) => {
 		const server = await startImap(layout, plugins);
@@ -1015,5 +1028,23 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 				[true, false, true],
 			);
 		});
+	});
+
+	it("one uid: a refused STORE gives not_updated, with the flags as they are and the other change made", async () => {
+		await withServer("gmail", [refuse("UID STORE", forUid(5, /\+FLAGS.*\\Seen/i))], async (mcp, port) => {
+			const mark = (args) => call(mcp, "mark_email", { uid: 5, ...args });
+			assert.deepEqual(await mark({ flagged: true }), { uid: 5, folder: "INBOX", flags: ["\\Flagged"] });
+			const res = await mark({ seen: true, flagged: false });
+			assert.deepEqual(res, { uid: 5, folder: "INBOX", flags: [], not_updated: [5] });
+			assert.deepEqual((await inspect(port, "INBOX")).find((m) => m.uid === 5).flags, []);
+		});
+		await withServer("gmail", [refuse("UID STORE", forUid(5, /-FLAGS/i))], async (mcp) => {
+			const res = await call(mcp, "mark_email", { uid: 5, seen: true, flagged: false });
+			assert.deepEqual(res, { uid: 5, folder: "INBOX", flags: ["\\Seen"], not_updated: [5] }, "a refused removal too");
+		});
+		assert.match(
+			organiseTools({}).find((t) => t.name === "mark_email").description,
+			/With uid the result has the email's flags as they are now, and not_updated/,
+		);
 	});
 });

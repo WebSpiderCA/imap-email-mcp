@@ -364,9 +364,10 @@ const isPlainObject = (v: unknown): v is JsonObject => kindOf(v) === "object";
  * compared as decoded (`"\u0061"` is `"a"`), in objects at any depth; strings and arrays hold none.
  *
  * @param text A JSON text JSON.parse has accepted (readAccountsFile's, and checkState.ts's state file). Other text is
- *   not supported: an unterminated string never ends the scan, and a key that isn't a valid JSON string throws
- *   JSON.parse's SyntaxError.
- * @return The first key seen a second time in the same object; null when no object repeats a key.
+ *   not supported: the scan ends with the text, but a key that isn't a valid JSON string throws JSON.parse's
+ *   SyntaxError.
+ * @return The first key seen a second time in the same object; null when no object repeats a key before the text (or a
+ *   string without its closing quote) ends.
  */
 export function duplicateKey(text: string): string | null {
 	const stack: (Set<string> | null)[] = [];
@@ -375,7 +376,8 @@ export function duplicateKey(text: string): string | null {
 		const c = text[i];
 		if (c === '"') {
 			let j = i + 1;
-			while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+			while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+			if (j >= text.length) return null;
 			const top = stack[stack.length - 1];
 			if (expectKey && top) {
 				// One JSON string, from its opening quote to its closing one, so JSON.parse gives a string.
@@ -617,8 +619,8 @@ function readAccountsFile(path: string): FileResult {
 			} else if (kindOf(value) !== type) {
 				problem = `${key} must be a ${type} (got ${kindOf(value)})`;
 			} else if (type === "number" && !Number.isSafeInteger(value)) {
-				// JSON reads 1e21 as a number; as text ("1e+21") it would pass config.ts's positive-whole-number check. Only a
-				// value too large is told the limit; a negative or fractional one (-1e21, -1.5) is told what config.ts says.
+				// Checked here as well as by config.ts, which would name a large value as text writes it ("1e+21"). Only a value
+				// too large is told the limit; a negative or fractional one (-1e21, -1.5) is told what config.ts says.
 				// The typeof is for the compiler: the value's kind is the setting's, a number.
 				const limit =
 					typeof value === "number" && value > Number.MAX_SAFE_INTEGER ? ` of at most ${Number.MAX_SAFE_INTEGER}` : "";
