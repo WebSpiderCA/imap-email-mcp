@@ -152,9 +152,13 @@ describe("describeError: an error and its causes, for stderr (B60)", () => {
 		const framed = describeError(new ImapError("one\n    at two\nthree"), []);
 		assert.match(framed, /^ImapError: one\n {4}at two\nthree\n {4}at /);
 		assert.equal(framed.split("three").length, 2);
-		const changed = new Error("refused");
-		changed.message += ": 550 no";
-		assert.match(describeError(changed, []), /^Error: refused: 550 no\n {4}at /);
+		// The stack keeps the message it had when it was first read; the second new one is also in the first frame's path.
+		for (const message of ["refused: 550 no", "errors.test.js", null]) {
+			const changed = new Error("refused");
+			const frames = changed.stack.slice("Error: refused".length);
+			changed.message = message;
+			assert.equal(describeError(changed, []), `Error: ${message}${frames}`);
+		}
 	});
 
 	it("never throws, whatever was thrown", () => {

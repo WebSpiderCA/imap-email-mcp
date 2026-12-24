@@ -194,10 +194,11 @@ function describeOne(err: unknown): { text: string; cause: unknown } {
 		const cause = getErrorField(err, "cause");
 		if (!(err instanceof Error)) return { text: String(getErrorMessage(err)), cause };
 		const stack = String(err.stack ?? "");
-		// A message changed since the error was made (nodemailer adds the reply) isn't in the stack: looked for from its start.
-		const at = stack.indexOf(err.message);
-		const frames = stack.indexOf(FIRST_FRAME, at < 0 ? 0 : at + err.message.length);
-		return { text: `${err.name}: ${err.message}${frames < 0 ? "" : stack.slice(frames)}`, cause };
+		const message = `${err.message}`;
+		// The frames follow the message. The stack has another one when it was read before the message changed.
+		const at = stack.indexOf(message + FIRST_FRAME);
+		const frames = at < 0 ? stack.indexOf(FIRST_FRAME) : at + message.length;
+		return { text: `${err.name}: ${message}${frames < 0 ? "" : stack.slice(frames)}`, cause };
 	} catch {
 		return { text: "an error that can't be read", cause: undefined };
 	}

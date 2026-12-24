@@ -117,3 +117,17 @@ and four notes. The last two rows are the review stage's own.
 | Note: the base has moved by two commits | Merged once the fixes are confirmed |
 | **Defect**: with STARTTLS required, a STARTTLS reply that the close cuts off (`454 <password>`, no line end) is in nodemailer's message, and `smtpSend`'s wrapper passed it on whole | Fixed: `messageWithoutPassword` there too. Test |
 | Whose passwords are taken out of a result: only those of the login the connection sent, not the account's other one or another account's | By design: a server can echo only what it was sent. stderr's chain takes out all of them |
+
+### B60 review (PR #81), fix check 1
+
+omp on 6c7ab67: 6 minutes, 47 turns, 60,864 tokens in, 40,926 out, 3,266,304 cached, $0.03. Every fix confirmed; two new findings.
+
+| Finding | Outcome |
+|---|---|
+| N1. `describeOne` loses frames when a message changed after the stack was read is also in a frame's path, and can't print an `Error` whose message was set to null | Fixed: the frames start where the message is followed by one, else at the first. Test |
+| N2. **Defect (test)**: the "changed after the error was made" check passes with that case broken, as the stack is made when first read | Fixed: the stack is read first, and every frame compared |
+
+#### Leftover nits (fix check 1)
+
+- `src/lib/errors.ts`, `describeOne`: a stack read before the message changed, whose old message had a line like a frame, still prints
+  the rest of that old message among the frames. Nothing tells the two apart, and the passwords are taken out all the same.
