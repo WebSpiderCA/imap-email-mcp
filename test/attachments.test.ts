@@ -3,7 +3,7 @@
 // and a capturing SMTP server (smtp-server). Two IMAP layouts are covered:
 //   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
-import { simpleParser } from "mailparser";
+import { type ParsedMail, simpleParser, type StructuredHeader } from "mailparser";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, it, before, after } from "node:test";
@@ -12,6 +12,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
 	appendFileSync,
+	type BigIntStats,
 	existsSync,
 	linkSync,
 	mkdirSync,
@@ -28,16 +29,33 @@ import {
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
-import { FolderChanged } from "../src/lib/errors.ts";
+import { FolderChanged, getErrorField } from "../src/lib/errors.ts";
 import { createServer } from "../src/lib/server.ts";
-import { call, connectMcp, envFor, escapeRegExp, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.ts";
+import type { AccountConfig } from "../src/types/index.ts";
+import type { CommandHandler, MockFolder, MockImapServer, MockPlugin, MockStorage } from "./support/hoodiecrow.ts";
+import {
+	call,
+	connectConfig,
+	connectMcp,
+	envFor,
+	escapeRegExp,
+	INDEX_PATH,
+	indexEnv,
+	listedTool,
+	type ListedTool,
+	type Reply,
+	sendEnv,
+} from "./support/mcp.ts";
 import {
 	appendRaw,
 	attachmentRoot,
 	attachmentsOf,
+	type CapturingSmtp,
 	encodedWord,
 	hoodiecrow,
 	inspect,
+	type InspectedMessage,
+	type LayoutName,
 	LAYOUTS,
 	mime,
 	startImap,
@@ -46,11 +64,33 @@ import {
 
 const require = createRequire(import.meta.url);
 
+/** node:fs's own object, whose functions a test may replace (syncBuiltinESMExports then gives them to every module). */
+const fs = require("node:fs") as typeof import("node:fs");
+
+/** A temporary folder and the ATTACHMENT_DIR in it (attachmentRoot). */
+type Root = { base: string; dir: string };
+
+/** A config's test hook for each file attached from outbox/. */
+type OutboxHook = NonNullable<AccountConfig["outboxHook"]>;
+
+/** An item of a list that has it; reading a field of a missing one throws. */
+const at = <T>(list: readonly T[], i: number): T => list[i] as T;
+
+/** The first message with a subject; undefined when there is none. */
+const withSubject = (messages: readonly InspectedMessage[], subject: string): InspectedMessage =>
+	messages.find((m) => m.parsed.subject === subject) as InspectedMessage;
+
+/** The source of the message a capturing server accepted last. */
+const lastSentRaw = (smtp: CapturingSmtp): string => (smtp.received.at(-1) as CapturingSmtp["received"][number]).raw;
+
+/** A message's text, of one that has some. */
+const textOf = ({ text }: ParsedMail): string => text as string;
+
 // B9: the attachment folder (ATTACHMENT_DIR) and download_attachment. Every folder is made under a temp directory and
 // removed after; ATTACHMENT_DIR sits three levels down, so a "../../" that escaped would land inside the temp tree.
 /** Every entry under `dir`, as "/"-separated relative paths, sorted; links and junctions are listed, never followed. */
-function tree(dir, prefix = "") {
-	const out = [];
+function tree(dir: string, prefix = ""): string[] {
+	const out: string[] = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		const rel = prefix + entry.name;
 		out.push(rel);
@@ -60,13 +100,13 @@ function tree(dir, prefix = "") {
 }
 
 /** An attachment part: base64 content; name null leaves the filename out, '' gives an empty one. */
-const filePart = (name, content, type = "application/octet-stream") =>
+const filePart = (name: string | null, content: string, type = "application/octet-stream"): string =>
 	`Content-Type: ${type}\r\nContent-Disposition: attachment` +
 	(name === null ? "" : `; filename="${name === "" ? "" : encodedWord(name)}"`) +
 	`\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(content).toString("base64").replace(/.{76}/g, "$&\r\n")}`;
 
 /** Hostile attachment filenames (the sender's text) and the name each is saved as, in index order, in one message. */
-const HOSTILE = [
+const HOSTILE: [name: string, saved: string, type?: string][] = [
 	["../../evil.txt", "evil.txt"],
 	["..\\..\\evil.txt", "evil (2).txt"],
 	["C:\\Windows\\evil.dll", "evil.dll"],
@@ -91,8 +131,8 @@ const HOSTILE = [
 
 const MANY = 101;
 
-function b9Inbox() {
-	const head = (n) =>
+function b9Inbox(): MockFolder {
+	const head = (n: number): string =>
 		`From: s${n}@example.com\r\nTo: me@example.com\r\nSubject: b9 message ${n}\r\nMessage-ID: <b9-${n}@example.com>\r\n`;
 	const raws = [
 		// 1: the hostile names, content "file-<index>"
@@ -146,7 +186,7 @@ function b9Inbox() {
 }
 
 /** A message in Drafts (not INBOX), for download_attachment's folder argument. */
-const b9Draft = () => ({
+const b9Draft = (): MockFolder => ({
 	messages: [
 		{
 			raw:
@@ -156,7 +196,7 @@ const b9Draft = () => ({
 	],
 });
 
-const B9_STORAGE = {
+const B9_STORAGE: Record<LayoutName, () => MockStorage> = {
 	gmail: () => ({
 		INBOX: b9Inbox(),
 		"": {
@@ -172,8 +212,13 @@ const B9_STORAGE = {
 describe("safeFileName: an attachment filename becomes one safe name", () => {
 	it("makes every hostile name a plain file name", async () => {
 		const { safeFileName } = await import("../src/lib/attachments.ts");
-		const once = HOSTILE.map(([name, expected, type], i) => [name, i, type, expected.replace(" (2)", "")]);
-		for (const [name, i, type, expected] of once) {
+		const once = HOSTILE.map(([name, expected, type], i) => ({
+			name,
+			i,
+			type,
+			expected: expected.replace(" (2)", ""),
+		}));
+		for (const { name, i, type, expected } of once) {
 			assert.equal(safeFileName(name, i, type), expected, JSON.stringify(name));
 		}
 		assert.equal(safeFileName(undefined, 3, "application/pdf"), "attachment-3.pdf");
@@ -222,40 +267,40 @@ describe("safeFileName: an attachment filename becomes one safe name", () => {
 	});
 });
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	describe(`${layout} layout: attachment folder and download_attachment (B9)`, () => {
-		let imap;
-		let port;
-		let mcp;
-		let root;
-		const fetches = [];
-		const recordFetches = (server) => {
-			const original = server.getCommandHandler("UID FETCH");
+		let imap: MockImapServer;
+		let port: number;
+		let mcp: Client;
+		let root: Root;
+		const fetches: string[] = [];
+		const recordFetches = (server: MockImapServer): void => {
+			const original = server.getCommandHandler("UID FETCH") as CommandHandler;
 			server.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
 				fetches.push(String(data));
 				return original(connection, parsed, data, callback);
 			});
 		};
-		const received = (name) => join(root.dir, "received", name);
+		const received = (name: string): string => join(root.dir, "received", name);
 		before(async () => {
 			root = attachmentRoot();
 			imap = hoodiecrow({ storage: B9_STORAGE[layout](), plugins: [...LAYOUTS[layout].plugins, recordFetches] });
-			await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 			port = imap.address().port;
 			mcp = await connectMcp(envFor(port, { ATTACHMENT_DIR: root.dir, MAX_ATTACHMENT_BYTES: "2000" }));
 		});
 		after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 			rmSync(root.base, { recursive: true, force: true });
 		});
 
 		it("lists both tools; no tool takes a path or a file name", async () => {
-			const tools = (await mcp.listTools()).tools;
+			const tools = (await mcp.listTools()).tools as ListedTool[];
 			const download = tools.find((t) => t.name === "download_attachment");
 			assert.ok(download && tools.some((t) => t.name === "list_attachments"));
 			assert.deepEqual(Object.keys(download.inputSchema.properties).sort(), ["folder", "index", "uid"]);
-			assert.deepEqual(tools.find((t) => t.name === "list_attachments").inputSchema.properties, {});
+			assert.deepEqual((await listedTool(mcp, "list_attachments")).inputSchema.properties, {});
 			assert.match(download.description, /refused \(over the size limit, 2000 bytes\)/);
 			assert.match(download.description, /At most 100 attachments are tried per call \(saved, refused or failed\)/);
 		});
@@ -271,11 +316,11 @@ for (const layout of Object.keys(LAYOUTS)) {
 				res.map((r) => r.index),
 				HOSTILE.map((_, i) => i),
 			);
-			assert.equal(res[0].filename, "../../evil.txt", "the sender's name is reported as given");
-			assert.equal(res[9].filename, undefined, "an empty filename is no filename");
+			assert.equal(at(res, 0).filename, "../../evil.txt", "the sender's name is reported as given");
+			assert.equal(at(res, 9).filename, undefined, "an empty filename is no filename");
 			for (const [i, [, name]] of HOSTILE.entries()) {
 				assert.equal(readFileSync(received(name), "latin1"), `file-${i}`, name);
-				assert.equal(res[i].size, `file-${i}`.length);
+				assert.equal(at(res, i).size, `file-${i}`.length);
 			}
 			const expected = [
 				"a",
@@ -351,13 +396,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const res = await call(mcp, "download_attachment", { uid: 3 });
 			assert.equal(res.length, 3, JSON.stringify(res));
 			assert.match(
-				res[0].refused,
+				at(res, 0).refused,
 				/^it is about \d+ bytes; the most is 2000 bytes \(MAX_ATTACHMENT_BYTES\)$/,
 				"over by its stored size",
 			);
 			assert.deepEqual(res[1], { index: 1, filename: "ok.bin", saved_as: "received/ok.bin", size: 1500 });
 			assert.equal(
-				res[2].refused,
+				at(res, 2).refused,
 				"it is over 2000 bytes; the most is 2000 bytes (MAX_ATTACHMENT_BYTES)",
 				"over once decoded",
 			);
@@ -372,10 +417,10 @@ for (const layout of Object.keys(LAYOUTS)) {
 				{ index: 0, filename: "lone.pdf", saved_as: "received/lone.pdf", size: 7 },
 			]);
 			assert.equal(readFileSync(received("lone.pdf"), "utf8"), "LONEPDF");
-			assert.equal((await call(mcp, "download_attachment", { uid: 5 }))[0].saved_as, "received/l.txt");
+			assert.equal(at(await call(mcp, "download_attachment", { uid: 5 }), 0).saved_as, "received/l.txt");
 			assert.deepEqual([...readFileSync(received("l.txt"))], [0x63, 0x61, 0x66, 0xe9], "not converted to UTF-8");
 			const fwd = await call(mcp, "download_attachment", { uid: 7 });
-			assert.equal(fwd[0].saved_as, "received/attachment-0.eml");
+			assert.equal(at(fwd, 0).saved_as, "received/attachment-0.eml");
 			assert.match(readFileSync(received("attachment-0.eml"), "utf8"), /Subject: inner/);
 		});
 
@@ -404,7 +449,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				failed: "not attempted: at most 100 are tried per call; save it with index",
 			});
 			assert.ok(!existsSync(received("m100.txt")));
-			assert.equal((await call(mcp, "download_attachment", { uid: 8, index: 100 }))[0].saved_as, "received/m100.txt");
+			assert.equal(at(await call(mcp, "download_attachment", { uid: 8, index: 100 }), 0).saved_as, "received/m100.txt");
 		});
 
 		it("marks nothing read: the folder is examined and every part fetched with BODY.PEEK", async () => {
@@ -437,7 +482,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					["old.txt", 3],
 				],
 			);
-			assert.equal(res.outbox[1].modified, "2026-01-01T00:00:00.000Z");
+			assert.equal(res.outbox[1]?.modified, "2026-01-01T00:00:00.000Z");
 			const names = res.received.map((f) => f.name);
 			assert.ok(
 				names.includes("evil (2).txt") && names.includes("x (4).pdf") && !names.includes("x (3).pdf"),
@@ -450,8 +495,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 
 describe("attachment folder: startup and changes after it (B9)", () => {
 	const base = { IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD: "p" };
-	const roots = [];
-	const fresh = () => {
+	const roots: Root[] = [];
+	const fresh = (): Root => {
 		const r = attachmentRoot();
 		roots.push(r);
 		return r;
@@ -462,7 +507,8 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 
 	it("creates outbox/ and received/; a missing, relative, file or linked ATTACHMENT_DIR, or linked subfolder, stops the server", async () => {
 		const { loadConfig: load, validateConfig, prepareAttachments } = await import("../src/lib/config.ts");
-		const check = (dir, extra = {}) => validateConfig(load({ ...base, ATTACHMENT_DIR: dir, ...extra }));
+		const check = (dir: string, extra: Record<string, string> = {}): string[] =>
+			validateConfig(load({ ...base, ATTACHMENT_DIR: dir, ...extra }));
 		const ok = fresh();
 		assert.deepEqual(check(ok.dir), []);
 		assert.deepEqual(tree(ok.dir), [], "validateConfig only checks (B12, CO12)");
@@ -470,7 +516,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 		assert.deepEqual(tree(ok.dir), ["outbox", "received"], "prepareAttachments creates them");
 		assert.deepEqual(prepareAttachments(load(base)), [], "nothing to do without ATTACHMENT_DIR");
 		assert.deepEqual(check(` ${ok.dir} `), [], "trimmed");
-		assert.equal(load({ ...base, ATTACHMENT_DIR: "  " }).attachmentDir, null, "blank is unset");
+		assert.equal((load({ ...base, ATTACHMENT_DIR: "  " }) as AccountConfig).attachmentDir, null, "blank is unset");
 
 		const missing = join(fresh().base, "nope");
 		assert.deepEqual(check(missing), [`ATTACHMENT_DIR "${missing}" does not exist`]);
@@ -499,7 +545,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 		writeFileSync(join(subFile.dir, "outbox"), "x");
 		assert.deepEqual(check(subFile.dir), [`ATTACHMENT_DIR "${subFile.dir}": outbox is not a folder`]);
 
-		assert.equal(load(base).maxAttachmentBytes, 25 * 1024 * 1024, "default 25 MiB");
+		assert.equal((load(base) as AccountConfig).maxAttachmentBytes, 25 * 1024 * 1024, "default 25 MiB");
 		assert.match(
 			check(ok.dir, { MAX_ATTACHMENT_BYTES: "0" }).join("\n"),
 			/MAX_ATTACHMENT_BYTES must be a positive whole number/,
@@ -543,7 +589,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 		try {
 			const names = (await mcp.listTools()).tools.map((t) => t.name);
 			assert.ok(!names.includes("list_attachments") && !names.includes("download_attachment"));
-			for (const name of ["list_attachments", "download_attachment"]) {
+			for (const name of ["list_attachments", "download_attachment"] as const) {
 				assert.equal(
 					(await call(mcp, name, { uid: 1 })).error,
 					"Error: Attachments are disabled on this server (set ATTACHMENT_DIR to the folder for them).",
@@ -551,15 +597,15 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 			}
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 
 	it("received/ replaced by a junction after startup: nothing is saved through it; 1,000 taken names: nothing overwritten", async (t) => {
 		const r = fresh();
 		const imap = hoodiecrow({ storage: B9_STORAGE.gmail(), plugins: LAYOUTS.gmail.plugins });
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
-		t.after(() => new Promise((resolve) => imap.close(resolve)));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		t.after(() => new Promise<void>((resolve) => imap.close(resolve)));
 		const { loadConfig: load, validateConfig, prepareAttachments } = await import("../src/lib/config.ts");
 		const config = load(envFor(imap.address().port, { ATTACHMENT_DIR: r.dir }));
 		assert.deepEqual(validateConfig(config), []);
@@ -634,30 +680,37 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 	});
 
 	/** An MCP client on a hoodiecrow (gmail layout) holding `inbox`, ATTACHMENT_DIR at a fresh root; `fn(mcp, root)`. */
-	async function withAttachments(inbox, extraPlugins, fn, env = {}) {
+	async function withAttachments(
+		inbox: MockFolder,
+		extraPlugins: MockPlugin[],
+		fn: (mcp: Client, root: Root) => Promise<void>,
+		env: Record<string, string> = {},
+	): Promise<void> {
 		const r = fresh();
 		const imap = hoodiecrow({
 			storage: { INBOX: inbox, "": { separator: "/", folders: {} } },
 			plugins: [...LAYOUTS.gmail.plugins, ...extraPlugins],
 		});
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		const mcp = await connectMcp(envFor(imap.address().port, { ATTACHMENT_DIR: r.dir, ...env }));
 		try {
 			await fn(mcp, r);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	}
 
 	it("a server that answers BODY[n.MIME] empty: an encoded attachment is not saved still encoded; an unencoded one is saved", async () => {
 		// Every part-header section is asked from an offset past its end, so the server answers it empty (as some do)
-		const emptyMime = (server) => {
-			const original = server.getCommandHandler("UID FETCH");
+		const emptyMime = (server: MockImapServer): void => {
+			const original = server.getCommandHandler("UID FETCH") as CommandHandler;
 			server.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
-				const items = parsed.attributes?.[1];
+				/** What the command asks for: a body part has a section, and may have the bytes wanted of it. */
+				type Asked = { section?: { value: unknown }[]; partial?: number[] } | undefined;
+				const items = parsed.attributes?.[1] as Asked | Asked[];
 				for (const item of Array.isArray(items) ? items : [items]) {
-					if (item?.section?.length && /\.MIME$/i.test(String(item.section[0].value))) item.partial = [100000000, 1];
+					if (item?.section?.length && /\.MIME$/i.test(String(item.section[0]?.value))) item.partial = [100000000, 1];
 				}
 				return original(connection, parsed, data, callback);
 			});
@@ -673,7 +726,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 		await withAttachments({ messages: [{ raw }] }, [emptyMime], async (mcp, r) => {
 			const res = await call(mcp, "download_attachment", { uid: 1 });
 			assert.ok(Array.isArray(res), JSON.stringify(res));
-			const why = (enc) =>
+			const why = (enc: string): string =>
 				`not saved: the server's header for it gives none as its transfer encoding but its structure gives ${enc}, so its bytes could not be decoded safely`;
 			assert.deepEqual(res[0], { index: 0, filename: "b64.bin", failed: why("base64") });
 			assert.deepEqual(res[1], { index: 1, filename: "qp.txt", failed: why("quoted-printable") });
@@ -700,7 +753,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 					filename: "over.bin",
 					refused: "it is about 2100 bytes; the most is 2000 bytes (MAX_ATTACHMENT_BYTES)",
 				});
-				assert.match(res[1].failed, /^not saved: the server's header for it gives none/);
+				assert.match(at(res, 1).failed, /^not saved: the server's header for it gives none/);
 			},
 			{ MAX_ATTACHMENT_BYTES: "2000" },
 		);
@@ -715,17 +768,17 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 			// The server's post-create check sees the new file somewhere else (as when received/ is swapped for a link
 			// between the folder check and the create), or can't resolve it at all
 			const original = realpathSync.native;
-			let mode;
-			realpathSync.native = (path, ...rest) => {
+			let mode: "elsewhere" | "throw" | undefined;
+			realpathSync.native = ((path: string, ...rest: []): string => {
 				const real = original(path, ...rest);
 				if (mode && basename(real) === "x.pdf" && dirname(real) === receivedDir) {
 					if (mode === "throw") throw Object.assign(new Error("EIO: simulated"), { code: "EIO" });
 					return join(elsewhere, "x.pdf");
 				}
 				return real;
-			};
-			let moved;
-			let unchecked;
+			}) as typeof original;
+			let moved: Reply<"download_attachment">;
+			let unchecked: Reply<"download_attachment">;
 			try {
 				mode = "elsewhere";
 				moved = await call(mcp, "download_attachment", { uid: 2, index: 1 });
@@ -735,7 +788,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 				realpathSync.native = original;
 			}
 			assert.match(
-				moved[0].failed,
+				at(moved, 0).failed,
 				/received\/ is no longer the folder the server started with \(a file created in it resolved to another folder\)/,
 			);
 			assert.deepEqual(unchecked, [{ index: 1, filename: "x.pdf", failed: "could not check received/x.pdf (EIO)" }]);
@@ -753,11 +806,10 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 			await call(mcp, "list_attachments"); // makes outbox/ and received/
 			const received = join(r.dir, "received");
 			// src/lib/attachments.ts imports these from node:fs; syncBuiltinESMExports carries the stand-ins over to its bindings.
-			const fs = require("node:fs");
 			const original = { writeSync: fs.writeSync, fstatSync: fs.fstatSync, realpath: fs.realpathSync.native };
-			let mode;
+			let mode: "plain" | "foreign" | undefined;
 			let noIds = false;
-			fs.writeSync = (fd, data, offset, length, ...rest) => {
+			fs.writeSync = ((fd: number, data: Buffer, offset: number, length: number, ...rest: []): number => {
 				if (!mode) return original.writeSync(fd, data, offset, length, ...rest);
 				original.writeSync(fd, data, offset, Math.min(length, 3)); // a partial file
 				if (mode === "foreign") {
@@ -765,15 +817,20 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 					writeFileSync(join(received, "x.pdf"), "FOREIGN");
 				}
 				throw Object.assign(new Error("ENOSPC: simulated"), { code: "ENOSPC" });
-			};
-			fs.fstatSync = (fd, options) => {
-				const st = original.fstatSync(fd, options);
+			}) as typeof fs.writeSync;
+			fs.fstatSync = ((fd: number, options?: { bigint: true }): BigIntStats => {
+				const st = original.fstatSync(fd, options as { bigint: true });
 				// FAT/exFAT and some network shares: every file id is 0.
 				return noIds && options?.bigint ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, { ino: 0n }) : st;
-			};
+			}) as typeof fs.fstatSync;
 			syncBuiltinESMExports();
-			const failed = async () => (await call(mcp, "download_attachment", { uid: 2, index: 1 }))[0].failed;
-			const results = {};
+			const failed = async (): Promise<string> =>
+				at(await call(mcp, "download_attachment", { uid: 2, index: 1 }), 0).failed;
+			const results: Partial<
+				Record<"plain" | "noIds" | "noIdsLeft" | "foreign" | "foreignLeft" | "unchecked", string>
+			> & {
+				plainLeft?: string[];
+			} = {};
 			try {
 				mode = "plain";
 				results.plain = await failed();
@@ -790,10 +847,10 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 				rmSync(join(received, "x.pdf"));
 				mode = undefined;
 				noIds = true;
-				fs.realpathSync.native = (path, ...rest) => {
+				fs.realpathSync.native = ((path: string, ...rest: []): string => {
 					if (basename(path) === "x.pdf") throw Object.assign(new Error("EIO: simulated"), { code: "EIO" });
 					return original.realpath(path, ...rest);
-				};
+				}) as typeof original.realpath;
 				results.unchecked = await failed();
 			} finally {
 				Object.assign(fs, { writeSync: original.writeSync, fstatSync: original.fstatSync });
@@ -893,36 +950,31 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 /** Every byte value, twice: a binary file whose bytes must all survive. */
 const BINARY = Buffer.from(Array.from({ length: 512 }, (_, i) => i % 256));
 
+/** The content of notes.txt in OUTBOX_FILES. */
+const NOTES = "plain notes\r\nline 2\n";
+
 /** The outbox files attached in both layouts: name, content and the type each must carry. */
-const OUTBOX_FILES = [
+const OUTBOX_FILES: [name: string, content: string | Buffer, type: string][] = [
 	["report.pdf", BINARY, "application/pdf"],
-	["notes.txt", "plain notes\r\nline 2\n", "text/plain"],
+	["notes.txt", NOTES, "text/plain"],
 	["Résumé 2026 – final.docx", "docx bytes", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
 	["noext", "no extension", "application/octet-stream"],
 	["mail.eml", "Subject: inner\r\n\r\ninner body", "application/octet-stream"],
 	["semi;colon = x.txt", "params", "text/plain"],
 ];
 
-/** An MCP client on `config` as built (so a test can set config.outboxHook). */
-async function connectConfig(config) {
-	const server = createServer(config);
-	const client = new Client({ name: "test", version: "1.0.0" });
-	const [a, b] = InMemoryTransport.createLinkedPair();
-	await Promise.all([server.connect(a), client.connect(b)]);
-	return client;
-}
-
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	const L = LAYOUTS[layout];
 	describe(`${layout} layout: attachments from outbox/ (B10)`, () => {
-		let imap;
-		let port;
-		let smtp;
-		let mcp;
-		let root;
-		let outbox;
-		const draft = async (subject) => (await inspect(port, L.drafts)).find((m) => m.parsed.subject === subject);
-		const draftUid = async (subject) => (await draft(subject))?.uid;
+		let imap: MockImapServer;
+		let port: number;
+		let smtp: CapturingSmtp;
+		let mcp: Client;
+		let root: Root;
+		let outbox: string;
+		const draft = async (subject: string): Promise<InspectedMessage> =>
+			withSubject(await inspect(port, L.drafts), subject);
+		const draftUid = async (subject: string): Promise<number> => (await draft(subject))?.uid;
 		before(async () => {
 			root = attachmentRoot();
 			imap = await startImap(layout);
@@ -935,15 +987,14 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 		after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 			rmSync(root.base, { recursive: true, force: true });
 		});
 
 		it("create_draft, update_draft and send_email take attachments; send_draft does not", async () => {
-			const tools = (await mcp.listTools()).tools;
-			for (const name of ["create_draft", "update_draft", "send_email"]) {
-				const prop = tools.find((t) => t.name === name).inputSchema.properties.attachments;
+			for (const name of ["create_draft", "update_draft", "send_email"] as const) {
+				const prop = (await listedTool(mcp, name)).inputSchema.properties.attachments;
 				assert.equal(prop?.type, "array", name);
 				assert.equal(prop.maxItems, 10, name);
 				assert.match(
@@ -952,7 +1003,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					name,
 				);
 			}
-			assert.equal(tools.find((t) => t.name === "send_draft").inputSchema.properties.attachments, undefined);
+			assert.equal((await listedTool(mcp, "send_draft")).inputSchema.properties.attachments, undefined);
 		});
 
 		it("create_draft: the saved draft carries each file with its bytes, name and type; the result lists them", async () => {
@@ -974,10 +1025,10 @@ for (const layout of Object.keys(LAYOUTS)) {
 				OUTBOX_FILES.map(([filename, content, contentType]) => ({
 					filename,
 					contentType,
-					content: Buffer.from(content),
+					content: Buffer.from(content as string),
 				})),
 			);
-			assert.equal(saved.parsed.text.trim(), "See attached");
+			assert.equal(textOf(saved.parsed).trim(), "See attached");
 			assert.match(saved.raw, /filename\*0?\*=utf-8''R%C3%A9sum%C3%A9/i, "a non-ASCII name is RFC 2231-encoded");
 			assert.ok(
 				!JSON.stringify(res).includes(JSON.stringify(root.base).slice(1, -1)),
@@ -1012,10 +1063,10 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.equal(smtp.received.length, before + 1);
 			const expected = [
 				{ filename: "report.pdf", contentType: "application/pdf", content: BINARY },
-				{ filename: "notes.txt", contentType: "text/plain", content: Buffer.from(OUTBOX_FILES[1][1]) },
+				{ filename: "notes.txt", contentType: "text/plain", content: Buffer.from(NOTES) },
 			];
-			assert.deepEqual(await attachmentsOf(smtp.received.at(-1).raw), expected);
-			const copy = (await inspect(port, L.sent)).find((m) => m.parsed.subject === "b10 sent");
+			assert.deepEqual(await attachmentsOf(lastSentRaw(smtp)), expected);
+			const copy = withSubject(await inspect(port, L.sent), "b10 sent");
 			assert.deepEqual(await attachmentsOf(copy.raw), expected);
 		});
 
@@ -1050,11 +1101,11 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.deepEqual(
 				(await attachmentsOf(three.raw)).map((a) => [a.filename, a.content.toString()]),
 				[
-					["notes.txt", OUTBOX_FILES[1][1]],
+					["notes.txt", NOTES],
 					["keep.bin", "CHANGED ON DISK"],
 				],
 			);
-			assert.equal(three.parsed.text.trim(), "v1", "the body is kept");
+			assert.equal(textOf(three.parsed).trim(), "v1", "the body is kept");
 
 			const removed = await call(mcp, "update_draft", { uid: three.uid, subject: "b10 upd 4", attachments: [] });
 			assert.deepEqual(removed.attachments, []);
@@ -1088,7 +1139,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					["kept.pdf", "application/pdf", undefined],
 				],
 			);
-			const stored = (await inspect(port, L.drafts)).find((m) => m.parsed.subject === "b10 client draft 2");
+			const stored = withSubject(await inspect(port, L.drafts), "b10 client draft 2");
 			assert.match(stored.raw, /cid:logo1/, "the stored HTML still points at the image");
 			assert.ok(!stored.raw.includes("data:image"), "not turned into a data: URL");
 		});
@@ -1104,7 +1155,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				"From: me@example.com\r\nTo: x@example.com\r\nSubject: b10 shown\r\n" +
 					mime("mixed", [related, filePart("old.pdf", "OLD-PDF", "application/pdf")]),
 			);
-			const parts = async (subject) =>
+			const parts = async (subject: string): Promise<(string | undefined)[][]> =>
 				(await attachmentsOf((await draft(subject)).raw)).map((a) => [a.filename, a.content.toString("base64")]).sort();
 			const replaced = await call(mcp, "update_draft", {
 				uid: await draftUid("b10 shown"),
@@ -1115,7 +1166,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.deepEqual(replaced.kept_attachments, [{ filename: "logo.png", size: 6 }]);
 			assert.deepEqual(await parts("b10 shown 2"), [
 				["logo.png", "iVBORw0K"],
-				["notes.txt", Buffer.from(OUTBOX_FILES[1][1]).toString("base64")],
+				["notes.txt", Buffer.from(NOTES).toString("base64")],
 			]);
 			const shown = await call(mcp, "get_draft", { uid: await draftUid("b10 shown 2") });
 			assert.equal(shown.attachments.find((a) => a.filename === "logo.png")?.embedded, true, "still embedded");
@@ -1143,7 +1194,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 
 		it("update_draft: an image stays only when the HTML links its whole Content-ID, as written or URL-decoded", async () => {
-			const img = (cid, name) =>
+			const img = (cid: string, name: string): string =>
 				`--RR\r\nContent-Type: image/png\r\nContent-ID: <${cid}>\r\nContent-Disposition: inline; filename="${name}"\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0K\r\n`;
 			const related =
 				'Content-Type: multipart/related; boundary="RR"\r\n\r\n--RR\r\nContent-Type: text/html\r\n\r\n' +
@@ -1181,7 +1232,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 
 		it("update_draft: a cid: link counts only in src=, href= and CSS url(), with entities, CSS escapes and nested parentheses read", async () => {
-			const img = (cid, name) =>
+			const img = (cid: string, name: string): string =>
 				`--RR\r\nContent-Type: image/png\r\nContent-ID: <${cid}>\r\nContent-Disposition: inline; filename="${name}"\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0K\r\n`;
 			const html =
 				'<style>.a { background: url( "cid:st1" ) }</style>' +
@@ -1243,8 +1294,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 
 		it("update_draft keeps each stored part with the type and charset it declares, also unnamed, inline, encoded-name and empty ones", async () => {
 			const latin = Buffer.from("caf\u00e9", "latin1");
-			const part = (headers, content) =>
-				`${headers}\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(content).toString("base64")}`;
+			const part = (headers: string, content: string | Buffer): string =>
+				`${headers}\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(content as string).toString("base64")}`;
 			const raw =
 				"From: me@example.com\r\nTo: x@example.com\r\nSubject: b10 kinds\r\n" +
 				mime("mixed", [
@@ -1266,7 +1317,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const res = await call(mcp, "update_draft", { uid: await draftUid("b10 kinds"), subject: "b10 kinds 2" });
 			assert.equal(res.updated, true, JSON.stringify(res));
 			const stored = (await simpleParser((await draft("b10 kinds 2")).raw)).attachments.map((a) => {
-				const type = a.headers.get("content-type");
+				const type = a.headers.get("content-type") as StructuredHeader;
 				return [a.filename, type.value, type.params.charset, a.contentDisposition, a.content.toString("latin1")];
 			});
 			assert.deepEqual(stored, [
@@ -1277,7 +1328,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				["r\u00e9sum\u00e9 \u2713.bin", "application/octet-stream", undefined, "attachment", "R"],
 				["empty.bin", "application/octet-stream", undefined, "attachment", ""],
 			]);
-			assert.equal((await simpleParser((await draft("b10 kinds 2")).raw)).text.trim(), "the body");
+			assert.equal(textOf(await simpleParser((await draft("b10 kinds 2")).raw)).trim(), "the body");
 		});
 
 		it("send_draft sends the attachments as saved, reading no file, and refuses attachments", async () => {
@@ -1299,7 +1350,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const res = await call(mcp, "send_draft", { uid });
 			assert.equal(res.sent, true, JSON.stringify(res));
 			assert.deepEqual(
-				(await attachmentsOf(smtp.received.at(-1).raw)).map((a) => [a.filename, a.content.toString()]),
+				(await attachmentsOf(lastSentRaw(smtp))).map((a) => [a.filename, a.content.toString()]),
 				[["send.bin", "AS SAVED"]],
 			);
 		});
@@ -1307,13 +1358,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 }
 
 describe("attachments: what is never attached (B10)", () => {
-	let imap;
-	let port;
-	let smtp;
-	let mcp;
-	let root;
-	let outbox;
-	const drafts = async () => (await inspect(port, LAYOUTS.gmail.drafts)).length;
+	let imap: MockImapServer;
+	let port: number;
+	let smtp: CapturingSmtp;
+	let mcp: Client;
+	let root: Root;
+	let outbox: string;
+	const drafts = async (): Promise<number> => (await inspect(port, LAYOUTS.gmail.drafts)).length;
 	before(async () => {
 		root = attachmentRoot();
 		imap = await startImap("gmail");
@@ -1337,13 +1388,13 @@ describe("attachments: what is never attached (B10)", () => {
 	});
 	after(async () => {
 		await mcp.close();
-		await new Promise((resolve) => smtp.server.close(resolve));
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => smtp.server.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 		rmSync(root.base, { recursive: true, force: true });
 	});
 
 	/** Each value is refused by create_draft, send_email and update_draft with the message, and nothing is saved or sent. */
-	async function refused(attachments, pattern) {
+	async function refused(attachments: unknown, pattern: RegExp): Promise<void> {
 		const draftsBefore = await drafts();
 		const sentBefore = smtp.received.length;
 		for (const tool of ["create_draft", "send_email", "update_draft"]) {
@@ -1361,7 +1412,7 @@ describe("attachments: what is never attached (B10)", () => {
 	}
 
 	it("refuses a path, a hidden or device name, and anything that is not a plain name", async () => {
-		const notAName = (problem) =>
+		const notAName = (problem: string): RegExp =>
 			new RegExp(
 				`^Error: attachments\\[0\\] \\(.*\\) is not a file name in outbox/: ${problem}\\. Nothing was saved or sent\\.$`,
 			);
@@ -1398,7 +1449,8 @@ describe("attachments: what is never attached (B10)", () => {
 
 	it("refuses what is not a regular file of its own directly in outbox/", async () => {
 		const esc = escapeRegExp;
-		const outboxFile = (name, why) => new RegExp(`^Error: outbox/${esc(name)} ${why}; nothing was saved or sent$`);
+		const outboxFile = (name: string, why: string): RegExp =>
+			new RegExp(`^Error: outbox/${esc(name)} ${why}; nothing was saved or sent$`);
 		await refused(["inbound.txt"], outboxFile("inbound.txt", "does not exist \\(see list_attachments\\)"));
 		await refused(["nope.txt"], outboxFile("nope.txt", "does not exist \\(see list_attachments\\)"));
 		await refused(["sub"], outboxFile("sub", "is a folder: only a file directly in outbox/ can be attached"));
@@ -1415,7 +1467,7 @@ describe("attachments: what is never attached (B10)", () => {
 		try {
 			symlinkSync(join(root.base, "secret.txt"), join(outbox, "link.txt"), "file");
 		} catch (err) {
-			if (err.code !== "EPERM") throw err;
+			if (getErrorField(err, "code") !== "EPERM") throw err;
 			fileLink = false;
 		}
 		if (fileLink)
@@ -1458,7 +1510,7 @@ describe("attachments: what is never attached (B10)", () => {
 			ten,
 			JSON.stringify(res),
 		);
-		assert.equal(res.attachments[0].size, 1000);
+		assert.equal(res.attachments[0]?.size, 1000);
 	});
 
 	it("refuses when outbox/ is no longer the folder found at startup", async () => {
@@ -1516,25 +1568,28 @@ describe("attachments: what is never attached (B10)", () => {
 });
 
 describe("attachments: limits of a whole message, swaps and the read (B10)", () => {
-	const roots = [];
-	let imap;
-	let port;
-	let smtp;
+	const roots: Root[] = [];
+	let imap: MockImapServer;
+	let port: number;
+	let smtp: CapturingSmtp;
 	before(async () => {
 		imap = await startImap("gmail");
 		port = imap.address().port;
 		smtp = await startSmtp();
 	});
 	after(async () => {
-		await new Promise((resolve) => smtp.server.close(resolve));
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => smtp.server.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 		for (const r of roots) rmSync(r.base, { recursive: true, force: true });
 	});
 	/** A config with ATTACHMENT_DIR at a fresh root (outbox/ made), `files` written there, and `hook` as config.outboxHook. */
-	function setup(files, { hook, env = {} } = {}) {
+	function setup(
+		files: Record<string, string | Buffer>,
+		{ hook, env = {} }: { hook?: OutboxHook; env?: Record<string, string> } = {},
+	): { config: AccountConfig; outbox: string; base: string } {
 		const r = attachmentRoot();
 		roots.push(r);
-		const config = loadConfig(envFor(port, { ATTACHMENT_DIR: r.dir, ...sendEnv(smtp), ...env }));
+		const config = loadConfig(envFor(port, { ATTACHMENT_DIR: r.dir, ...sendEnv(smtp), ...env })) as AccountConfig;
 		mkdirSync(join(r.dir, "outbox"));
 		mkdirSync(join(r.dir, "received"));
 		for (const [name, content] of Object.entries(files)) writeFileSync(join(r.dir, "outbox", name), content);
@@ -1584,7 +1639,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	});
 
 	it("a file swapped for another between the check and the open is refused", async () => {
-		const hook = (stage, name) => {
+		const hook: OutboxHook = (stage, name) => {
 			if (stage === "checked" && name === "swap.txt") renameSync(join(outbox, "other.txt"), join(outbox, "swap.txt"));
 		};
 		const s = setup({ "swap.txt": "CHECKED", "other.txt": "SWAPPED IN" }, { hook });
@@ -1606,7 +1661,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	});
 
 	it("a name swapped for a link or junction between the check and the open is refused", async () => {
-		const hook = (stage, name) => {
+		const hook: OutboxHook = (stage, name) => {
 			if (stage !== "checked" || name !== "swap.txt") return;
 			rmSync(join(s.outbox, "swap.txt"));
 			symlinkSync(join(s.base, "away"), join(s.outbox, "swap.txt"), "junction");
@@ -1634,8 +1689,8 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 
 	it("a file replaced after the checks: what is sent is the checked file, read once, never the replacement", async () => {
 		let swapped = false;
-		const opened = [];
-		const hook = (stage, name) => {
+		const opened: string[] = [];
+		const hook: OutboxHook = (stage, name) => {
 			if (stage !== "opened") return;
 			opened.push(name);
 			writeFileSync(join(s.outbox, "new.txt"), "REPLACEMENT");
@@ -1644,7 +1699,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 				swapped = true;
 			} catch (err) {
 				// Windows refuses to replace a file that is open
-				if (process.platform !== "win32" || err.code !== "EPERM") throw err;
+				if (process.platform !== "win32" || getErrorField(err, "code") !== "EPERM") throw err;
 			}
 		};
 		const s = setup({ "live.txt": "CHECKED CONTENT" }, { hook });
@@ -1660,10 +1715,10 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 			assert.ok(swapped || process.platform === "win32", "the replacement happened");
 			assert.deepEqual(opened, ["live.txt"], "read once: the send and its Sent copy are built from the same bytes");
 			assert.deepEqual(
-				(await attachmentsOf(smtp.received.at(-1).raw)).map((a) => a.content.toString()),
+				(await attachmentsOf(lastSentRaw(smtp))).map((a) => a.content.toString()),
 				["CHECKED CONTENT"],
 			);
-			const copy = (await inspect(port, LAYOUTS.gmail.sent)).find((m) => m.parsed.subject === "replaced");
+			const copy = withSubject(await inspect(port, LAYOUTS.gmail.sent), "replaced");
 			assert.deepEqual(
 				(await attachmentsOf(copy.raw)).map((a) => a.content.toString()),
 				["CHECKED CONTENT"],
@@ -1674,8 +1729,8 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	});
 
 	it("a file removed between the check and the open, or changed while it is read, is refused; an empty file is attached", async () => {
-		let mode;
-		const hook = (stage, name) => {
+		let mode: "remove" | "grow" | "cut" | undefined;
+		const hook: OutboxHook = (stage, name) => {
 			if (mode === "remove" && stage === "checked") rmSync(join(s.outbox, name));
 			if (mode === "grow" && stage === "opened") appendFileSync(join(s.outbox, name), " AND MORE");
 			if (mode === "cut" && stage === "opened") truncateSync(join(s.outbox, name), 2);
@@ -1719,7 +1774,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 				attachments: ["empty.txt"],
 			});
 			assert.deepEqual(empty.attachments, [{ name: "empty.txt", size: 0 }], JSON.stringify(empty));
-			const saved = (await inspect(port, LAYOUTS.gmail.drafts)).find((m) => m.parsed.subject === "b10 empty");
+			const saved = withSubject(await inspect(port, LAYOUTS.gmail.drafts), "b10 empty");
 			assert.deepEqual(
 				(await attachmentsOf(saved.raw)).map((a) => [a.filename, a.content.length]),
 				[["empty.txt", 0]],
@@ -1730,7 +1785,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	});
 
 	it("a second name for one file is refused before it is read; a short 8.3 name is checked by the real name", async () => {
-		const opened = [];
+		const opened: string[] = [];
 		const s = setup(
 			{ "ok.txt": "fine", ".b10hidden": "HIDDEN", "averylongname.txt": "LONG" },
 			{ hook: (stage, name) => stage === "opened" && opened.push(name) },
@@ -1761,7 +1816,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 					[{ name: "OK.TXT", attached_as: "ok.txt", size: 4 }],
 					"the real name is reported too",
 				);
-				const saved = (await inspect(port, LAYOUTS.gmail.drafts)).find((m) => m.parsed.subject === "b10 variant");
+				const saved = withSubject(await inspect(port, LAYOUTS.gmail.drafts), "b10 variant");
 				assert.deepEqual(
 					(await attachmentsOf(saved.raw)).map((a) => a.filename),
 					["ok.txt"],
@@ -1792,7 +1847,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 					[{ name: "AVERYL~1.TXT", attached_as: "averylongname.txt", size: 4 }],
 					JSON.stringify(long),
 				);
-				const saved = (await inspect(port, LAYOUTS.gmail.drafts)).find((m) => m.parsed.subject === "b10 short");
+				const saved = withSubject(await inspect(port, LAYOUTS.gmail.drafts), "b10 short");
 				assert.deepEqual(
 					(await attachmentsOf(saved.raw)).map((a) => [a.filename, a.content.toString()]),
 					[["averylongname.txt", "LONG"]],
@@ -1812,7 +1867,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	});
 
 	it("send_email without ALLOW_SEND reads no file", async () => {
-		const opened = [];
+		const opened: string[] = [];
 		const s = setup(
 			{ "ok.txt": "x" },
 			{ hook: (stage, name) => opened.push(`${stage}:${name}`), env: { ALLOW_SEND: "false" } },
@@ -1830,10 +1885,7 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 				/Sending is disabled/,
 			);
 			assert.deepEqual(opened, []);
-			assert.ok(
-				(await mcp.listTools()).tools.find((t) => t.name === "create_draft").inputSchema.properties.attachments,
-				"drafts still take them",
-			);
+			assert.ok((await listedTool(mcp, "create_draft")).inputSchema.properties.attachments, "drafts still take them");
 		} finally {
 			await mcp.close();
 		}
@@ -1842,9 +1894,8 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 	it("without ATTACHMENT_DIR the parameter is absent and refused", async () => {
 		const mcp = await connectMcp(envFor(port, sendEnv(smtp)));
 		try {
-			const tools = (await mcp.listTools()).tools;
-			for (const name of ["create_draft", "update_draft", "send_email"]) {
-				assert.equal(tools.find((t) => t.name === name).inputSchema.properties.attachments, undefined, name);
+			for (const name of ["create_draft", "update_draft", "send_email"] as const) {
+				assert.equal((await listedTool(mcp, name)).inputSchema.properties.attachments, undefined, name);
 			}
 			const before = smtp.received.length;
 			const disabled = "Error: Attachments are disabled on this server (set ATTACHMENT_DIR to the folder for them).";
@@ -1874,14 +1925,14 @@ describe("attachments: limits of a whole message, swaps and the read (B10)", () 
 });
 
 describe("2.1.1: what counts as an attachment (CO1)", () => {
-	const head = (n) =>
+	const head = (n: number): string =>
 		`From: s@example.com\r\nTo: me@example.com\r\nSubject: co1 ${n}\r\nMessage-ID: <co1-${n}@example.com>\r\n`;
-	const sig = (type, name) =>
+	const sig = (type: string, name: string): string =>
 		`Content-Type: ${type}; name="${name}"\r\nContent-Disposition: attachment; filename="${name}"\r\nContent-Transfer-Encoding: base64\r\n\r\nU0lH`;
-	const signed = (inner, sigPart) =>
+	const signed = (inner: string, sigPart: string): string =>
 		'MIME-Version: 1.0\r\nContent-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="SS"\r\n\r\n' +
 		`--SS\r\n${inner}\r\n--SS\r\n${sigPart}\r\n--SS--\r\n`;
-	const inbox = () => ({
+	const inbox = (): MockFolder => ({
 		messages: [
 			// 1: body, a PDF, then a mailing list's footer (text/plain, no filename)
 			{
@@ -1923,21 +1974,21 @@ describe("2.1.1: what counts as an attachment (CO1)", () => {
 			},
 		],
 	});
-	let imap;
-	let mcp;
-	let root;
+	let imap: MockImapServer;
+	let mcp: Client;
+	let root: Root;
 	before(async () => {
 		root = attachmentRoot();
 		imap = hoodiecrow({
 			storage: { INBOX: inbox(), "": { separator: "/", folders: {} } },
 			plugins: LAYOUTS.gmail.plugins,
 		});
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		mcp = await connectMcp(envFor(imap.address().port, { ATTACHMENT_DIR: root.dir }));
 	});
 	after(async () => {
 		await mcp.close();
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 		rmSync(root.base, { recursive: true, force: true });
 	});
 
@@ -2004,9 +2055,9 @@ describe("2.1.1: what counts as an attachment (CO1)", () => {
 });
 
 describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas and the write (FS1, FS2, FS3, FS8)", () => {
-	const head = (n) =>
+	const head = (n: number): string =>
 		`From: s@example.com\r\nTo: me@example.com\r\nSubject: fs ${n}\r\nMessage-ID: <fs-${n}@example.com>\r\n`;
-	const inbox = () => ({
+	const inbox = (): MockFolder => ({
 		messages: [
 			// 1: no filename with an executable Content-Type; a double extension; a macro document; a PDF; no filename, JavaScript
 			{
@@ -2034,28 +2085,31 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 			},
 		],
 	});
-	const roots = [];
-	let imap;
-	let port;
+	const roots: Root[] = [];
+	let imap: MockImapServer;
+	let port: number;
 	before(async () => {
 		imap = hoodiecrow({
 			storage: { INBOX: inbox(), "": { separator: "/", folders: {} } },
 			plugins: LAYOUTS.gmail.plugins,
 		});
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		port = imap.address().port;
 	});
 	after(async () => {
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 		for (const r of roots) rmSync(r.base, { recursive: true, force: true });
 	});
 	/** An MCP client with ATTACHMENT_DIR at a fresh root; `tweak(config, root)` may set test hooks. */
-	async function client(env = {}, tweak) {
+	async function client(
+		env: Record<string, string> = {},
+		tweak?: (config: AccountConfig, root: Root) => void,
+	): Promise<{ mcp: Client; r: Root; received: (name: string) => string }> {
 		const r = attachmentRoot();
 		roots.push(r);
-		const config = loadConfig(envFor(port, { ATTACHMENT_DIR: r.dir, ...env }));
+		const config = loadConfig(envFor(port, { ATTACHMENT_DIR: r.dir, ...env })) as AccountConfig;
 		tweak?.(config, r);
-		return { mcp: await connectConfig(config), r, received: (name) => join(r.dir, "received", name) };
+		return { mcp: await connectConfig(config), r, received: (name): string => join(r.dir, "received", name) };
 	}
 
 	it("never derives an executable extension from Content-Type; keeps the sender's, flagged risky", async () => {
@@ -2112,17 +2166,19 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 
 	it("macOS: the quarantine attribute through /usr/bin/xattr; a failure is reported, the file still saved", async () => {
 		const { markFromInternet } = await import("../src/lib/attachments.ts");
-		const calls = [];
-		const exec = (fail) => (file, args, options, cb) => {
-			calls.push({ file, args, options });
-			setImmediate(() => cb(fail ? Object.assign(new Error("x"), { code: 1 }) : null));
-		};
+		type ExecFile = NonNullable<NonNullable<AccountConfig["markOptions"]>["execFile"]>;
+		const calls: { file: string; args: readonly string[]; options: { shell?: unknown } }[] = [];
+		const exec = (fail: boolean): ExecFile =>
+			((file: string, args: string[], options: object, cb: (err: (Error & { code: number }) | null) => void): void => {
+				calls.push({ file, args, options });
+				setImmediate(() => cb(fail ? Object.assign(new Error("x"), { code: 1 }) : null));
+			}) as ExecFile;
 		assert.equal(await markFromInternet("/m/received/x.pdf", { platform: "darwin", execFile: exec(false) }), true);
-		assert.equal(calls[0].file, "/usr/bin/xattr");
-		assert.deepEqual(calls[0].args.slice(0, 2), ["-w", "com.apple.quarantine"]);
-		assert.match(calls[0].args[2], /^0081;[0-9a-f]+;imap-email-mcp;$/);
-		assert.equal(calls[0].args[3], "/m/received/x.pdf");
-		assert.equal(calls[0].options.shell, undefined);
+		assert.equal(at(calls, 0).file, "/usr/bin/xattr");
+		assert.deepEqual(at(calls, 0).args.slice(0, 2), ["-w", "com.apple.quarantine"]);
+		assert.match(at(at(calls, 0).args, 2), /^0081;[0-9a-f]+;imap-email-mcp;$/);
+		assert.equal(at(calls, 0).args[3], "/m/received/x.pdf");
+		assert.equal(at(calls, 0).options.shell, undefined);
 		assert.equal(
 			await markFromInternet("/m/x", { platform: "darwin", execFile: exec(true) }),
 			"the quarantine attribute could not be set (exit 1)",
@@ -2154,13 +2210,12 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		const file = join(r.dir, "x.pdf");
 		const stream = `${file}:Zone.Identifier`;
 		writeFileSync(file, "PDF");
-		const fs = require("node:fs");
 		const original = fs.writeSync;
 		fs.writeSync = () => {
 			throw Object.assign(new Error("ENOSPC: simulated"), { code: "ENOSPC" });
 		};
 		syncBuiltinESMExports();
-		let failed;
+		let failed: string | boolean;
 		try {
 			failed = await markFromInternet(file, { platform: "win32" });
 		} finally {
@@ -2192,7 +2247,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 					{ index: 2, filename: "q3.bin", saved_as: "received/q3.bin", size: 10 },
 				],
 			);
-			const { failed, ...rest } = res[1];
+			const { failed, ...rest } = at(res, 1);
 			assert.deepEqual(rest, { index: 1, filename: "q2.bin" });
 			assert.match(
 				failed,
@@ -2214,7 +2269,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		);
 		try {
 			const res = await call(mcp, "download_attachment", { uid: 2, index: 0 });
-			assert.match(res[0].failed, /^unexpected error \(no error text\): the file may have been saved/);
+			assert.match(at(res, 0).failed, /^unexpected error \(no error text\): the file may have been saved/);
 		} finally {
 			await mcp.close();
 		}
@@ -2223,11 +2278,12 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 	it("checkFolder refuses when its check fails in a way it can't name", async () => {
 		const { checkFolder } = await import("../src/lib/attachments.ts");
 		for (const thrown of [undefined, null, {}, new Error("")]) {
+			// Its other paths are never read: the first read throws.
 			const folders = {
-				get rootPath() {
+				get rootPath(): string {
 					throw thrown;
 				},
-			};
+			} as Parameters<typeof checkFolder>[0];
 			assert.throws(
 				() => checkFolder(folders, "received"),
 				(err) => err instanceof FolderChanged && /started with \(it could not be checked\)/.test(err.message),
@@ -2244,13 +2300,12 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 				["received/q1.bin", "received/q2.bin", null],
 			);
 			assert.equal(
-				res[2].refused,
+				at(res, 2).refused,
 				"received/ holds 20 bytes and this is 10; the most it holds is 25 bytes (MAX_RECEIVED_BYTES): remove files from received/ first",
 			);
 			assert.deepEqual(readdirSync(join(full.r.dir, "received")).sort(), ["q1.bin", "q2.bin"]);
-			const tools = (await full.mcp.listTools()).tools;
 			assert.match(
-				tools.find((t) => t.name === "download_attachment").description,
+				(await listedTool(full.mcp, "download_attachment")).description,
 				/over 25 bytes \(MAX_RECEIVED_BYTES\)/,
 			);
 		} finally {
@@ -2266,7 +2321,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 				["received/q1.bin", null, null],
 			);
 			assert.equal(
-				res[1].refused,
+				at(res, 1).refused,
 				"this call saved 10 bytes already; one call saves at most 15 bytes: save it in another call (with index)",
 			);
 			assert.deepEqual(
@@ -2284,29 +2339,27 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		});
 		try {
 			const [res] = await call(files.mcp, "download_attachment", { uid: 2, index: 0 });
-			assert.equal(res.refused, "received/ holds 3 files; the most is 3: remove some first");
+			assert.equal(res?.refused, "received/ holds 3 files; the most is 3: remove some first");
 		} finally {
 			await files.mcp.close();
 		}
 		const { validateConfig } = await import("../src/lib/config.ts");
-		assert.equal(loadConfig(envFor(1)).maxReceivedBytes, 1073741824, "default 1 GiB");
+		assert.equal((loadConfig(envFor(1)) as AccountConfig).maxReceivedBytes, 1073741824, "default 1 GiB");
 		assert.deepEqual(validateConfig(loadConfig(envFor(1, { MAX_RECEIVED_BYTES: "lots" }))), [
 			'MAX_RECEIVED_BYTES must be a positive whole number (got "lots")',
 		]);
 	});
 
 	it("a call lists received/ once for its quota, not twice per attachment, and counts its own saves forward", async () => {
-		const require = createRequire(import.meta.url);
-		const fs = require("node:fs");
 		const { mcp, r } = await client({ MAX_RECEIVED_BYTES: "25" });
 		const original = fs.readdirSync;
 		let listed = 0;
-		fs.readdirSync = (path, ...rest) => {
+		fs.readdirSync = ((path: string, ...rest: []): string[] => {
 			if (String(path).endsWith("received")) listed++;
 			return original(path, ...rest);
-		};
+		}) as typeof original;
 		syncBuiltinESMExports();
-		let res;
+		let res: Reply<"download_attachment">;
 		try {
 			res = await call(mcp, "download_attachment", { uid: 2 });
 		} finally {
@@ -2327,7 +2380,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 	});
 
 	it("a file swapped at its name after the create and before the write: nothing is written through the handle (FS3)", async () => {
-		let r;
+		let r!: Root;
 		const { mcp } = await client({}, (config, root) => {
 			r = root;
 			config.receivedHook = (stage, name) => {
@@ -2339,7 +2392,7 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		try {
 			const [res] = await call(mcp, "download_attachment", { uid: 1, index: 3 });
 			assert.match(
-				res.failed ?? JSON.stringify(res),
+				res?.failed ?? JSON.stringify(res),
 				/received\/ is no longer the folder the server started with \(the file at its name in it is not the file the server created\)/,
 			);
 			assert.equal(
@@ -2375,24 +2428,24 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 });
 
 describe("2.1.1: the attachment folder: outbox swaps, listing and paths (FS4, FS6, FS9)", () => {
-	const roots = [];
-	let imap;
-	let port;
-	let smtp;
+	const roots: Root[] = [];
+	let imap: MockImapServer;
+	let port: number;
+	let smtp: CapturingSmtp;
 	before(async () => {
 		imap = await startImap("gmail");
 		port = imap.address().port;
 		smtp = await startSmtp();
 	});
 	after(async () => {
-		await new Promise((resolve) => smtp.server.close(resolve));
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => smtp.server.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 		for (const r of roots) rmSync(r.base, { recursive: true, force: true });
 	});
-	function setup(files) {
+	function setup(files: Record<string, string>): { config: AccountConfig; r: Root; outbox: string } {
 		const r = attachmentRoot();
 		roots.push(r);
-		const config = loadConfig(envFor(port, { ATTACHMENT_DIR: r.dir, ...sendEnv(smtp) }));
+		const config = loadConfig(envFor(port, { ATTACHMENT_DIR: r.dir, ...sendEnv(smtp) })) as AccountConfig;
 		mkdirSync(join(r.dir, "outbox"));
 		mkdirSync(join(r.dir, "received"));
 		for (const [name, content] of Object.entries(files)) writeFileSync(join(r.dir, "outbox", name), content);
@@ -2450,22 +2503,21 @@ describe("2.1.1: the attachment folder: outbox swaps, listing and paths (FS4, FS
 		const s = setup({ "ok.txt": "x" });
 		const mcp = await connectConfig(s.config);
 		await call(mcp, "list_attachments"); // the folders are found first, as at startup
-		const fs = require("node:fs");
 		const original = { readdirSync: fs.readdirSync, realpath: fs.realpathSync.native };
 		let mode = "readdir";
-		fs.readdirSync = (path, ...rest) => {
+		fs.readdirSync = ((path: string, ...rest: []): string[] => {
 			if (mode === "readdir" && String(path).endsWith("outbox"))
 				throw Object.assign(new Error(`EACCES: permission denied, scandir '${path}'`), { code: "EACCES" });
 			return original.readdirSync(path, ...rest);
-		};
-		fs.realpathSync.native = (path, ...rest) => {
+		}) as typeof original.readdirSync;
+		fs.realpathSync.native = ((path: string, ...rest: []): string => {
 			if (mode === "realpath" && String(path).endsWith("received"))
 				throw Object.assign(new Error(`EIO: i/o error, realpath '${path}'`), { code: "EIO" });
 			return original.realpath(path, ...rest);
-		};
+		}) as typeof original.realpath;
 		syncBuiltinESMExports();
-		let unreadable;
-		let unresolved;
+		let unreadable: Reply<"list_attachments">;
+		let unresolved: Reply<"list_attachments">;
 		try {
 			unreadable = await call(mcp, "list_attachments");
 			mode = "realpath";
@@ -2512,9 +2564,8 @@ describe("2.1.1: HTML links and the attachments cap (CO3, CO4, CO7)", () => {
 			);
 			const mcp = await connectConfig(config);
 			try {
-				const prop = (await mcp.listTools()).tools.find((t) => t.name === "create_draft").inputSchema.properties
-					.attachments;
-				const cap = Number(/each at most (\d+) bytes/.exec(prop.description)[1]);
+				const prop = (await listedTool(mcp, "create_draft")).inputSchema.properties.attachments;
+				const cap = Number(/each at most (\d+) bytes/.exec(prop.description)?.[1]);
 				assert.ok(cap < (26214400 * 3) / 4 && cap > 19000000, String(cap));
 				assert.match(prop.description, new RegExp(`the files together come to at most about ${cap} bytes`));
 				mkdirSync(join(r.dir, "outbox"), { recursive: true });
@@ -2530,7 +2581,7 @@ describe("2.1.1: HTML links and the attachments cap (CO3, CO4, CO7)", () => {
 				await mcp.close();
 			}
 		} finally {
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 			rmSync(r.base, { recursive: true, force: true });
 		}
 	});
