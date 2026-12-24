@@ -378,6 +378,9 @@ describe("renderMarkdown: its limits (B68)", () => {
 
 	it("many images in one link, or many quoted attributions, are read once each", (t) => {
 		stopClock(t);
+		// Images in a link take about as long as the images alone, and at least 13 times that when read again and again.
+		// Attributions take about 4 times as long as other lines, over 8 on CI's Windows, and about 330 when read again and
+		// again: so their limit is wide.
 		const images = "![](https://b.c)".repeat(40_000);
 		const inLink = (): void => assert.equal(renderMarkdown(`[${images}](https://d.e)`).text, "https://d.e");
 		assertTime(
@@ -390,7 +393,7 @@ describe("renderMarkdown: its limits (B68)", () => {
 			const body = `${line.repeat(20_000)}x`;
 			return () => assert.equal(bodyArgs({ body, body_format: "markdown" }).body, body);
 		};
-		assertTime(quoted("> written\n"), quoted("> wrote:\n"), (seconds) => 8 * seconds, "attributions");
+		assertTime(quoted("> written\n"), quoted("> wrote:\n"), (seconds) => 40 * seconds, "attributions");
 	});
 
 	const slow = {
