@@ -140,3 +140,15 @@ through step by step by the reviewer, for Windows and Linux: no way to lose a ma
 | 3 (nit). A failed clean-up of that folder hid the rename's error | Fixed, with a test |
 | Reviewer: the race test could fail at random. Four processes that mark without a pause can starve one for its 5 seconds: with 40 ms added to each fsync, 1 of 200 marks was refused, with 80 ms 3 of 200 | Fixed: a mark refused after 5 seconds is allowed there and made afterwards; the test compares the file with what each process was told |
 | Reviewer: the kept copy of a corrupt file wasn't fsynced before the corrupt one was replaced, so a power cut could take both (renaming it, as before, couldn't) | Fixed: fsynced first; a copy that can't be is deleted and the mark fails. Two tests |
+
+### B66 review (PR #79), step 3: fix check 1
+
+omp on 1a72a5a: 19:35–19:37, 282,214 tokens, $0.01. **Confirmed:** all three findings fixed, no new defect. CI green on Linux and
+Windows with Node 22, 24 and 26. The test file was run 20 times, 15 of them five at once: no failure.
+
+#### Leftover nits (fix check 1)
+
+- This spec's `keepCorrupt` line and `src/lib/checkState.ts`, keepCorrupt's comment: "a power cut can't take both" says too much
+  for Linux, where the state folder itself isn't fsynced, so the copy's name could still be lost; its content can't.
+- `src/lib/stateLock.ts`, takeLock (the reviewer's): on Windows a rename of the lock that keeps failing with `EPERM` (a folder that
+  allows making but not renaming) is reported as "held for all of 5 seconds", not with its code.
