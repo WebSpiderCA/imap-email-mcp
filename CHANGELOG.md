@@ -51,6 +51,10 @@ cut with.
 - **Releases that can be checked.** GitHub Actions builds, tests and publishes each release from its tag, and the GitHub
   Release holds the tarball and an SPDX list of its dependencies, both attested. See
   [Verify a release](README.md#verify-a-release).
+- **A security policy, a guide for contributors and an architecture document:** [SECURITY.md](SECURITY.md) (which versions are
+  supported, how to report a vulnerability privately), [CONTRIBUTING.md](CONTRIBUTING.md), and
+  [docs/architecture.md](docs/architecture.md) with the threat model: each attack, what stops it and the test that shows it,
+  then what isn't covered.
 
 ### Changed
 

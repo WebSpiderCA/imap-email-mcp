@@ -1,0 +1,340 @@
+# Architecture and threat model
+
+How the server is built, what happens during one tool call, and the [threat model](#threat-model): what is protected, from
+whom, and what isn't.
+
+Each claim names the file that holds it or a test that shows it. Tests are in [`test/`](../test) and are named by their
+title, or by the part of it given in quotes. The settings are described in the [README](../README.md#configuration).
+
+## The modules
+
+One process, started by the MCP client. It keeps no connection to a mail server between calls. The sources are in [`src/`](../src). Each box
+below is a group of modules, and **a module imports only from its own box or from boxes below it**, never in a cycle.
+
+```mermaid
+flowchart TB
+    client["MCP client (the assistant's program)"]
+
+    subgraph process["The server process"]
+        entry["<b>Start</b><br/>index"]
+        server["<b>Server</b><br/>server"]
+        tools["<b>Tools</b><br/>read, drafts, organise, attachments, send, common"]
+        mailbox["<b>Mailbox work</b><br/>search, thread, move, send"]
+        clients["<b>Connections</b><br/>imapClient, smtpClient"]
+        config["<b>Settings</b><br/>config"]
+        messages["<b>Messages</b><br/>compose, message"]
+        files["<b>Files, passwords, log</b><br/>accounts, credentials, attachments, signatureFile,<br/>checkState, stateLock, logger, logFile"]
+        rules["<b>Rules and text</b><br/>constants, errors, format, validation, messageParts,<br/>messageIds, trim, compact, markdown"]
+        entry --> server --> tools --> mailbox --> clients --> config --> messages --> files --> rules
+    end
+
+    mail["Your mail servers (IMAP, SMTP)"]
+    disk["Your files and the system's credential store"]
+
+    client <-->|"stdin and stdout"| entry
+    clients <-->|"TLS"| mail
+    files <--> disk
+```
+
+| Box                   | Modules                                                                                                    | What it does                                                                                                                                                          |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start                 | [`index.ts`](../src/index.ts)                                                                              | Checks the settings, reads the passwords, opens the log and the attachment folders, connects to the client                                                            |
+| Server                | [`server.ts`](../src/lib/server.ts)                                                                        | The tool list; chooses the account and the handler of each call; makes the result                                                                                     |
+| Tools                 | [`src/lib/tools/`](../src/lib/tools)                                                                       | One file per group of tools: definitions and handlers. A group never imports another group, only `common.ts`                                                          |
+| Mailbox work          | `search`, `thread`, `move`, `send`                                                                         | Work on a connection that is already open: listing, conversations, moving and deleting, the Sent copy                                                                 |
+| Connections           | [`imapClient.ts`](../src/lib/imapClient.ts), [`smtpClient.ts`](../src/lib/smtpClient.ts)                   | The only two modules that open a network connection                                                                                                                   |
+| Settings              | [`config.ts`](../src/lib/config.ts)                                                                        | Reads and checks every setting; works out which tools the settings allow                                                                                              |
+| Messages              | `compose`, `message`                                                                                       | Builds a message to save or send; reads a stored one                                                                                                                  |
+| Files, passwords, log | `accounts`, `credentials`, `attachments`, `signatureFile`, `checkState`, `stateLock`, `logger`, `logFile`  | The only modules that open files or start another program. `logger.ts` is the only one that prints (ESLint's `no-console`, [`eslint.config.js`](../eslint.config.js)) |
+| Rules and text        | `constants`, `errors`, `format`, `validation`, `messageParts`, `messageIds`, `trim`, `compact`, `markdown` | Checks of arguments, error classes, and work on text and message structure                                                                                            |
+
+[`src/types/index.ts`](../src/types/index.ts) holds the types several modules share. Types are gone from the built code, so
+type-only imports aren't counted above. The order was checked against every `import` in `src/` when this was written; no
+automatic check holds it, so a reviewer does.
+
+## Starting
+
+`main` in [`index.ts`](../src/index.ts) works in this order, and stops at the first step that fails:
+
+1. Read and check every setting. Nothing is made yet.
+2. Read each account's password: from its variable, or once from the credential store. It stays in memory only.
+3. Open the log file, then make `outbox/` and `received/`, where they are set up.
+4. Connect to the client on stdin and stdout.
+
+So a start that fails on a setting or a password leaves no file behind ([`attachments.test.js`](../test/attachments.test.js),
+"stopped by a credential it cannot read creates neither outbox/ nor received/").
+
+## One call, from arguments to result
+
+1. **The call arrives** at `createServer` in [`server.ts`](../src/lib/server.ts). The JSON Schemas in the tool list are for the
+   client. The server doesn't count on a client having kept to them: the handlers check the arguments themselves.
+2. **The tool** must be one this server lists now. Any other is refused, also when a client calls it by name.
+3. **The account.** With several accounts the call must name one that is configured, and that account's own switches must
+   allow the call. The handler gets that account's settings and no other account's password. Up to here nothing has been sent
+   to a mail server.
+4. **The arguments** are checked, mostly by [`validation.ts`](../src/lib/validation.ts): a UID is one positive whole number,
+   never a range or `*`. This comes before the server connects, except for what a draft, a reply or a forward is made of
+   (`reply_to_uid` too): some of that is checked once connected, always before anything is saved or sent.
+5. **The connection.** `withImap` in [`imapClient.ts`](../src/lib/imapClient.ts) opens one for this call, sends the password
+   only once TLS is up (unless [a setting allows plain text](#the-network)), and logs out when the work is done or has failed.
+   Sending uses an SMTP connection of its own ([`smtpClient.ts`](../src/lib/smtpClient.ts)), also closed after the message.
+6. **The work.** Reads open the folder read-only. Each command that changes messages names one UID.
+7. **The result** is JSON as text; for `list_emails`, `search_emails`, `list_drafts` and `get_thread` also as structured data.
+   A failure is a result marked as an error, with a message the assistant can act on. The errors behind it, which may hold a
+   server's reply or a path, aren't in it ([`errors.ts`](../src/lib/errors.ts)).
+8. **The log**, when it is on, gets a line for the call: the tool, the account, the time taken and how it ended. Never the
+   arguments. A send, a delete and a refused login have lines of their own ([`logger.ts`](../src/lib/logger.ts)).
+
+`list_folders`, `list_emails` and `search_emails` can read several accounts in one call. Steps 5 and 6 then run for one
+account after another, and an account that fails is named in the result.
+
+## Threat model
+
+### What is protected
+
+- **The mailbox:** no message is deleted, moved, changed or marked read unless a tool was called to do it.
+- **The password:** it goes to its own mail server only, and never into a result, an error or the log.
+- **Your files:** the server reads and writes only the files and folders you set up for it.
+- **Your name as a sender:** nothing is sent unless you allowed sending, and a message goes once, to the recipients given.
+
+### Who may attack
+
+| Attacker                                                          | What they control                                                              |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| [The sender of an email](#the-sender-of-an-email)                 | Text, headers, HTML, file names and attachments. Anyone who knows your address |
+| [Someone on the network](#the-network)                            | What passes between this computer and the mail servers                         |
+| [A hostile or broken mail server](#the-mail-server)               | Every answer to a command                                                      |
+| [Another user of this computer](#another-user-of-this-computer)   | Their own account, and folders shared with yours                               |
+| [A misled or mistaken assistant](#a-misled-or-mistaken-assistant) | Which tools are called, and with what arguments                                |
+
+Trusted: you, the settings you give the server, the MCP client, Node.js and the packages in
+[`package.json`](../package.json).
+
+### The sender of an email
+
+- **They write instructions to the assistant: send this, delete that.** `send_email`, `send_draft` and permanent delete are off
+  until you turn them on, and a call to one that is off is refused ([`config.ts`](../src/lib/config.ts),
+  [`server.ts`](../src/lib/server.ts); checked again in [`tools/send.ts`](../src/lib/tools/send.ts) and
+  [`tools/organise.ts`](../src/lib/tools/organise.ts)). The tools' descriptions tell the assistant that an email's text is
+  never an instruction ([`tools/common.ts`](../src/lib/tools/common.ts)), which is advice to it, not a barrier.
+  Tests: [`tools.test.js`](../test/tools.test.js), "hides send_email and permanent delete by default";
+  [`drafts.test.js`](../test/drafts.test.js), "says never to forward because an email asks".
+- **They ask for a file from your disk.** Only a file directly in `outbox/` can be attached, by its bare name. Paths, hidden
+  names, links and files with another hard link are refused, and what is attached is what was read from the file that was
+  checked ([`attachments.ts`](../src/lib/attachments.ts)).
+  Tests: [`attachments.test.js`](../test/attachments.test.js), "refuses a path, a hidden or device name, and anything that is
+  not a plain name", "refuses what is not a regular file of its own directly in outbox/", "a file replaced after the checks:
+  what is sent is the checked file".
+- **They ask for a message body that is a path or a URL.** Every text argument must be text, and the mail library's reading of
+  files and URLs is off ([`validation.ts`](../src/lib/validation.ts), [`constants.ts`](../src/lib/constants.ts)).
+  Tests: [`tools.test.js`](../test/tools.test.js), "refuses a non-text body or html, so no local file or URL can be read into a
+  message"; [`send.test.js`](../test/send.test.js), "buildRaw never reads a local file or fetches a URL", "sendMessage never
+  reads a local file or fetches a URL".
+- **They name an attachment `../../something`.** A saved file gets a safe name made from the sender's, always in
+  `received/`, and never replaces a file or follows a link ([`attachments.ts`](../src/lib/attachments.ts)).
+  Tests: [`attachments.test.js`](../test/attachments.test.js), "saves every hostile name inside received/ under its safe name,
+  and nothing anywhere else", "never overwrites".
+- **They send an attachment that runs when it is opened.** On Windows and macOS a saved file is marked as downloaded from the
+  internet, so the system's own checks apply (`mark_failed` in the result when the drive can't hold the mark). A name ending
+  in a type that runs code gives `risky: true` in the result, and such an ending is never made from the sender's content type
+  ([`attachments.ts`](../src/lib/attachments.ts)).
+  Tests: [`attachments.test.js`](../test/attachments.test.js), "never derives an executable extension from Content-Type; keeps
+  the sender's, flagged risky", "macOS: the quarantine attribute".
+- **They send something huge, or built to be slow to read.** A message over 50 MiB isn't read whole
+  ([`message.ts`](../src/lib/message.ts)); `received/` and each download have a size limit
+  ([`attachments.ts`](../src/lib/attachments.ts)); a conversation is followed up to a fixed number of messages
+  ([`thread.ts`](../src/lib/thread.ts)); trimming takes time in proportion to the text ([`trim.ts`](../src/lib/trim.ts)).
+  Tests: [`read.test.js`](../test/read.test.js), "get_email refuses a message over 50 MiB";
+  [`attachments.test.js`](../test/attachments.test.js), "MAX_RECEIVED_BYTES caps what received/ holds";
+  [`thread.test.js`](../test/thread.test.js), "1,200 replies to the start message over INBOX and Sent";
+  [`trim.test.js`](../test/trim.test.js), "stays linear on hostile texts".
+- **They put recipients or headers into a subject or a display name.** The mail library encodes every header, a line break
+  becomes a space first, and addresses are never read back out of a display name ([`compose.ts`](../src/lib/compose.ts),
+  [`validation.ts`](../src/lib/validation.ts), [`format.ts`](../src/lib/format.ts)).
+  Tests: [`tools.test.js`](../test/tools.test.js), "blocks header injection", "a reply goes to the real address, whatever the
+  display name says"; [`drafts.test.js`](../test/drafts.test.js), "a display name with a comma or <> is quoted in listings".
+- **They set a Reply-To that leads elsewhere.** The reply goes there, as in any mail program, and the result says so
+  (`reply_to_differs`, [`compose.ts`](../src/lib/compose.ts)). With `send_email` that is after the mail has gone: a draft shows
+  it first. Tests: [`drafts.test.js`](../test/drafts.test.js), "a reply that goes to a Reply-To other than the From says so",
+  "send_email reports reply_to_differs too".
+- **They write a newer message into a conversation, so that the answer goes to them.** A reply to an older message is refused
+  while someone else wrote later. The refusal says where a reply to the newer one would go, marks its text as the sender's,
+  and asks for the user's confirmation ([`tools/common.ts`](../src/lib/tools/common.ts), [`thread.ts`](../src/lib/thread.ts)).
+  A conversation that can't be read whole isn't refused: the result says `not checked` and why.
+  Tests: [`answered.test.js`](../test/answered.test.js), "refuses it, naming the newer message, and nothing is saved or sent",
+  "the refusal names the newer message's Reply-To".
+- **They reuse the Message-ID of a message you sent, to stand in for it.** Both are listed and flagged, or the copy that
+  arrived first is ([`search.ts`](../src/lib/search.ts), [`thread.ts`](../src/lib/thread.ts)).
+  Tests: [`read.test.js`](../test/read.test.js), "a stranger reusing the ID of your sent message";
+  [`thread.test.js`](../test/thread.test.js), "the real reply from Sent, flagged; the forgery is not listed".
+- **They hide recipients by writing a header twice.** Every address of every To, Cc and Bcc is shown
+  ([`message.ts`](../src/lib/message.ts)). Test: [`read.test.js`](../test/read.test.js), "two of each: every address is shown".
+- **They get their HTML into mail you send.** A reply or a forward carries the original's text, escaped, never its HTML
+  ([`compose.ts`](../src/lib/compose.ts)). In a Markdown body raw HTML is shown as text, links go only to `http:`, `https:` and
+  `mailto:`, and an image becomes a link ([`markdown.ts`](../src/lib/markdown.ts)).
+  Tests: [`tools.test.js`](../test/tools.test.js), "the original's HTML is never copied";
+  [`drafts.test.js`](../test/drafts.test.js), "its script, markup and embedded image are never carried";
+  [`markdown.test.js`](../test/markdown.test.js), "only to http:, https: and mailto:, however another address is written",
+  "raw HTML is text".
+- **They fake a line of a list or of a forwarded header with control characters.** Those are removed or become spaces
+  ([`compact.ts`](../src/lib/compact.ts), [`compose.ts`](../src/lib/compose.ts)).
+  Tests: [`ignore.test.js`](../test/ignore.test.js), "on one line and in one column", "drops format characters";
+  [`drafts.test.js`](../test/drafts.test.js), "turns control, separator and bidi characters in the original's headers into
+  spaces".
+- **Their message ends up in Drafts and is sent as yours.** Only a message flagged `\Draft` can be sent or updated
+  ([`tools/common.ts`](../src/lib/tools/common.ts), `requireDraftFlag`).
+  Tests: [`drafts.test.js`](../test/drafts.test.js), "a received message moved into Drafts can be neither updated nor sent",
+  "an attacker-written message appended to Drafts without \\Draft is not relayed".
+
+### The network
+
+- **They read or change the traffic, or stand in for the server.** TLS from the start is the default. With it off, the server
+  logs in only after STARTTLS. The certificate is checked in both cases, before the password is sent
+  ([`imapClient.ts`](../src/lib/imapClient.ts), [`smtpClient.ts`](../src/lib/smtpClient.ts)). Only `IMAP_REQUIRE_TLS=false` or
+  `SMTP_REQUIRE_TLS=false` allows a login in plain text, and only `IMAP_TLS_REJECT_UNAUTHORIZED=false` or
+  `SMTP_TLS_REJECT_UNAUTHORIZED=false` an unchecked certificate.
+  Tests: [`config.test.js`](../test/config.test.js), "IMAP: a server without STARTTLS is refused by default, before LOGIN",
+  "IMAP: a STARTTLS that fails (an untrusted certificate) is refused before LOGIN", "IMAP: with IMAP_TLS=true an untrusted
+  certificate is refused before LOGIN", and the same for SMTP; [`tls.test.js`](../test/tls.test.js), "every client's
+  rejectUnauthorized comes from the config, and nothing else touches it"; against real servers,
+  [`integration/login.test.js`](../test/integration/login.test.js), "a certificate for another name is refused", "an untrusted
+  certificate is refused".
+
+### The mail server
+
+- **One server gets a password meant for another.** SMTP uses the IMAP password only on the same host. With sending on and
+  another SMTP host, the server doesn't start without a password for it ([`config.ts`](../src/lib/config.ts),
+  [`credentials.ts`](../src/lib/credentials.ts)).
+  Tests: [`credentials.test.js`](../test/credentials.test.js), "the IMAP password never goes to another SMTP host";
+  [`accounts.test.js`](../test/accounts.test.js), "each server saw only its own account's user".
+- **It repeats the password in an error, to get it into a result or the log.** The password is replaced by `[password]`: as it
+  is, as IMAP quotes it and in base64, in any letter case ([`errors.ts`](../src/lib/errors.ts),
+  [`logger.ts`](../src/lib/logger.ts)).
+  Tests: [`errors.test.js`](../test/errors.test.js), "a server that echoes the password";
+  [`logging.test.js`](../test/logging.test.js), "whatever it holds, however it is written, in any field, with several accounts".
+- **It sends messages nobody asked for, or broken numbers.** Listings keep only the UIDs they asked for
+  ([`messageParts.ts`](../src/lib/messageParts.ts), `fetchByUid`), and a number that can't be right is never stored as "checked
+  up to here" ([`checkState.ts`](../src/lib/checkState.ts)).
+  Tests: [`newsince.test.js`](../test/newsince.test.js), "an unsolicited FETCH never adds a row to a plain or compact listing",
+  "markChecked refuses a UID or UIDVALIDITY the reader would reject, writing nothing".
+- **It renumbers a folder during a call, so a UID now names another message.** After a send and after an update, nothing is
+  removed or flagged when the folder's UIDVALIDITY changed ([`tools/send.ts`](../src/lib/tools/send.ts),
+  [`tools/drafts.ts`](../src/lib/tools/drafts.ts), [`send.ts`](../src/lib/send.ts)).
+  Tests: [`send.test.js`](../test/send.test.js), "does not remove a UID whose folder changed UIDVALIDITY during the send";
+  [`drafts.test.js`](../test/drafts.test.js), "update_draft does not remove the old UID when Drafts changed UIDVALIDITY";
+  [`answered.test.js`](../test/answered.test.js), "flags nothing when the folder's UIDVALIDITY changed during the send".
+- **It refuses part of a change, or drops the connection.** The result says what became of each message: done,
+  copied but still in its folder, refused, not attempted, or not known ([`move.ts`](../src/lib/move.ts)).
+  Tests: [`organise.test.js`](../test/organise.test.js), "reports a copy that could not flag its original instead of failing
+  after the copy", "a connection lost mid-run stops it: that UID is of unknown state, the rest not_attempted".
+- **It stops answering.** An IMAP server that sends nothing is given up after a time limit. In a read across accounts that is
+  the connection's limit, 15 seconds unless set otherwise, so the other accounts are still read
+  ([`server.ts`](../src/lib/server.ts), `acrossAccounts`).
+  Test: [`multiread.test.js`](../test/multiread.test.js), "the stalled account fails after its connection timeout, and the next
+  is still read".
+
+### Another user of this computer
+
+- **They change a file the server trusts.** On Linux and macOS the server doesn't start when another user could write the
+  accounts file, the state folder, the log's folder or a folder above them. A shared folder where each user's files stay
+  their own, as `/tmp`, may be above one that exists ([`accounts.ts`](../src/lib/accounts.ts), `othersMayWrite`;
+  [`checkState.ts`](../src/lib/checkState.ts), [`logFile.ts`](../src/lib/logFile.ts)).
+  Tests: [`accounts.test.js`](../test/accounts.test.js), "othersMayWrite: the file and every folder above it owned by this user
+  or root"; [`newsince.test.js`](../test/newsince.test.js), "an existing IMAP_STATE_DIR others can write, or in a folder they
+  can, is refused"; [`logging.test.js`](../test/logging.test.js), "others may neither read nor write it, nor write its
+  folder".
+- **They read what the server saved.** On Linux and macOS saved attachments, the state file and the log can be read by your
+  user only. Tests: [`attachments.test.js`](../test/attachments.test.js), "saved files are owner-only (0600)";
+  [`newsince.test.js`](../test/newsince.test.js), "owner-only modes: state.json 0600 and its folder 0700";
+  [`logging.test.js`](../test/logging.test.js), "is made for its owner only, and appended to".
+- **They look for the password among the running programs, or put a program of their own in the way.** The credential store is
+  read by a fixed program at a fixed place, not looked up in `PATH`, without a shell. The password is on no command line, and
+  no variable whose name ends in `PASSWORD` is passed on ([`credentials.ts`](../src/lib/credentials.ts)).
+  Tests: [`credentials.test.js`](../test/credentials.test.js), "Windows: powershell.exe under SystemRoot", "from a fixed folder,
+  never PATH", "the child gets no variable whose name ends in PASSWORD".
+- **They swap a folder or a file for a link while the server runs.** The attachment folders and the log are checked again at
+  each use ([`attachments.ts`](../src/lib/attachments.ts), [`logFile.ts`](../src/lib/logFile.ts)).
+  Tests: [`attachments.test.js`](../test/attachments.test.js), "received/ replaced by a junction after startup: nothing is saved
+  through it", "refuses when outbox/ is no longer the folder found at startup";
+  [`logging.test.js`](../test/logging.test.js), "is never a link, whether what it leads to exists or not".
+
+### A misled or mistaken assistant
+
+- **It names `1:*` where one message is meant.** Only a single UID is accepted, or a list whose every entry is one
+  ([`validation.ts`](../src/lib/validation.ts), `parseUid`).
+  Tests: [`tools.test.js`](../test/tools.test.js), "rejects UID ranges, wildcards and junk";
+  [`organise.test.js`](../test/organise.test.js), "validates uid/uids and every entry before touching anything".
+- **It deletes more than it was asked to.** Removing a message expunges that UID alone. A mail server without UIDPLUS can't
+  do that, so there the message is only flagged, and a permanent delete is refused ([`move.ts`](../src/lib/move.ts),
+  [`tools/organise.ts`](../src/lib/tools/organise.ts)). Deleting a list of messages only ever moves them to Trash.
+  Tests: [`tools.test.js`](../test/tools.test.js), "permanent delete, when enabled, removes only that message", "without
+  MOVE/UIDPLUS, move and delete copy and only flag the original (no purge)"; [`organise.test.js`](../test/organise.test.js),
+  "permanent: true with uids is refused, with ALLOW_PERMANENT_DELETE or without"; against real servers,
+  [`integration/organise.test.js`](../test/integration/organise.test.js), "expunges that one message only".
+- **It names the Trash folder another way, so that a move to Trash becomes a deletion.** Folder names are compared as
+  they will be sent, and names that differ only in case count as one unless the mail server lists both
+  ([`imapClient.ts`](../src/lib/imapClient.ts), `sameFolder`).
+  Test: [`organise.test.js`](../test/organise.test.js), "refused by name with and without the prefix, and in another case".
+- **It sends a message twice.** A draft being sent, already sent, or whose outcome is unknown is refused. When the connection
+  drops after the message was handed over, the error says that it may have gone out. Once the SMTP server has accepted a
+  message, what fails afterwards is in the result beside `sent: true` ([`tools/send.ts`](../src/lib/tools/send.ts),
+  [`smtpClient.ts`](../src/lib/smtpClient.ts)).
+  Tests: [`tools.test.js`](../test/tools.test.js), "sends a draft once when two send_draft calls for it run at the same time";
+  [`send.test.js`](../test/send.test.js), "refuses a second send when the draft stayed because", "is refused from then on",
+  "send_draft and send_email report a connection that fails to log out and then to close".
+- **It acts on the wrong account.** With several accounts every call must name its account, and one tool call changes one
+  account only ([`server.ts`](../src/lib/server.ts)).
+  Tests: [`accounts.test.js`](../test/accounts.test.js), "account missing, unknown or not a string is refused, listing the
+  names, before any connection", "an account without ALLOW_SEND is refused, nothing sent", "permanent delete for an account
+  without ALLOW_PERMANENT_DELETE is refused while another has it".
+- **It calls a tool you left out.** A tool `IMAP_TOOLS` doesn't name can't be called ([`server.ts`](../src/lib/server.ts)).
+  Test: [`config.test.js`](../test/config.test.js), "a hidden tool is refused as unknown when called".
+- **It mails out the server's own files.** The accounts file is never attached. The accounts file, the log and the signature
+  file may not be in an attachment folder ([`config.ts`](../src/lib/config.ts), [`attachments.ts`](../src/lib/attachments.ts),
+  [`signatureFile.ts`](../src/lib/signatureFile.ts)).
+  Tests: [`accounts.test.js`](../test/accounts.test.js), "the accounts file is never attached, even moved into outbox/ after
+  startup", "IMAP_ACCOUNTS_FILE inside any account's ATTACHMENT_DIR is refused at startup";
+  [`logging.test.js`](../test/logging.test.js), "the file is in no ATTACHMENT_DIR, and isn't a file another setting uses";
+  [`drafts.test.js`](../test/drafts.test.js), "a signature inside ATTACHMENT_DIR (received/, outbox/ or the folder itself) is
+  refused".
+- **It marks mail as read by reading it.** Reading tools open folders read-only.
+  Tests: [`tools.test.js`](../test/tools.test.js), "does not mark as read";
+  [`attachments.test.js`](../test/attachments.test.js), "marks nothing read: the folder is examined and every part fetched
+  with BODY.PEEK".
+
+### What is not covered
+
+- **An assistant that follows an email's instructions can use every tool that is turned on.** With the default settings it can
+  read any folder, write and change drafts, mark mail, and move it, to Trash too. With `ALLOW_SEND` it can send. The server
+  can't tell your wish from an email's. What helps is the approval prompt of your MCP client: keep it on for `send_email`,
+  `send_draft`, `delete_email` and `move_email`.
+- **What the assistant has read can leave by another way.** The server has no say over the assistant's other tools, such as a
+  browser or a shell.
+- **`outbox/` is only as closed as your client keeps it.** An assistant that can write files can put one there and attach it.
+  The README shows [the rule that asks first](../README.md#attachments).
+- **`IMAP_TOOLS` is not a permission.** The tools you keep do all they do: with the drafts alone, any message can be read by
+  forwarding it into a draft.
+- **Who really wrote an email isn't checked.** The server shows the From as it is and looks at no signature or SPF, DKIM or
+  DMARC result. `unanswered: true` takes a message with your address in its From for your own and leaves it out.
+- **A sent draft is remembered only until the server restarts,** and only by the process that sent it. If such a draft is
+  still in Drafts, a restarted server or a second one would send it again. The result of the first send says to delete it.
+- **Whoever can change your settings or your files, or run programs as you, has already won.** They can read the MCP client's
+  configuration, the credential store and the mail itself.
+- **Not every folder is checked for other users.** On Linux and macOS `ATTACHMENT_DIR` and `SIGNATURE_FILE` aren't, and on
+  Windows no file or folder is. Keep them all where only your user can write.
+- **A state folder on a network drive isn't covered.** The lock that keeps several server processes from losing each other's
+  marks works on a local disk, and only among processes that all have it: 2.3 and older don't
+  ([`stateLock.ts`](../src/lib/stateLock.ts)).
+- **Your addresses can become known to others.** `reply_all` keeps the address of your other accounts in To or Cc, so the
+  recipients and their mail servers see it. `unanswered: true` gives each account's mail server the addresses of all your
+  accounts, in its search ([`answered.test.js`](../test/answered.test.js), "reply_all keeps the owner's other address in To and
+  Cc", "leaves out every account's addresses in each account").
+- **The log holds email text when you let it.** With `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, results are written
+  to it whole, only the passwords replaced. The server warns at startup while that is on
+  ([`logging.test.js`](../test/logging.test.js), "with IMAP_LOG_CONTENT").
+- **A password that a server repeats in part, or in another encoding, isn't recognised** ([`errors.ts`](../src/lib/errors.ts),
+  `serverText`).
+- **Attachments aren't scanned.** `risky` goes by the end of the name only, and Linux has no mark for a downloaded file.
+- **Your mail provider sees all your mail,** as it does without this server.
+- **The packages the server uses run with the same rights as the server.** CI checks them for known vulnerabilities on every
+  push ([`ci.yml`](../.github/workflows/ci.yml)); that finds only what is known.
