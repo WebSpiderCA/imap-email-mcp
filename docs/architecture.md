@@ -148,10 +148,10 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   ([`message.ts`](../src/lib/message.ts)); `received/` and each download have a size limit
   ([`attachments.ts`](../src/lib/attachments.ts)); a conversation is followed up to a fixed number of messages
   ([`thread.ts`](../src/lib/thread.ts)); trimming takes time in proportion to the text ([`trim.ts`](../src/lib/trim.ts)).
-  Tests: [`read.test.js`](../test/read.test.js), "get_email refuses a message over 50 MiB";
+  Tests: [`read.test.ts`](../test/read.test.ts), "get_email refuses a message over 50 MiB";
   [`attachments.test.js`](../test/attachments.test.js), "MAX_RECEIVED_BYTES caps what received/ holds";
-  [`thread.test.js`](../test/thread.test.js), "1,200 replies to the start message over INBOX and Sent";
-  [`trim.test.js`](../test/trim.test.js), "stays linear on hostile texts".
+  [`thread.test.ts`](../test/thread.test.ts), "1,200 replies to the start message over INBOX and Sent";
+  [`trim.test.ts`](../test/trim.test.ts), "stays linear on hostile texts".
 - **They put recipients or headers into a subject or a display name.** The mail library encodes every header, a line break
   becomes a space first, and addresses are never read back out of a display name ([`compose.ts`](../src/lib/compose.ts),
   [`validation.ts`](../src/lib/validation.ts), [`format.ts`](../src/lib/format.ts)).
@@ -165,24 +165,24 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   while someone else wrote later. The refusal says where a reply to the newer one would go, marks its text as the sender's,
   and asks for the user's confirmation ([`tools/common.ts`](../src/lib/tools/common.ts), [`thread.ts`](../src/lib/thread.ts)).
   A conversation that can't be read whole isn't refused: the result says `not checked` and why.
-  Tests: [`answered.test.js`](../test/answered.test.js), "refuses it, naming the newer message, and nothing is saved or sent",
+  Tests: [`answered.test.ts`](../test/answered.test.ts), "refuses it, naming the newer message, and nothing is saved or sent",
   "the refusal names the newer message's Reply-To".
 - **They reuse the Message-ID of a message you sent, to stand in for it.** Both are listed and flagged, or the copy that
   arrived first is ([`search.ts`](../src/lib/search.ts), [`thread.ts`](../src/lib/thread.ts)).
-  Tests: [`read.test.js`](../test/read.test.js), "a stranger reusing the ID of your sent message";
-  [`thread.test.js`](../test/thread.test.js), "the real reply from Sent, flagged; the forgery is not listed".
+  Tests: [`read.test.ts`](../test/read.test.ts), "a stranger reusing the ID of your sent message";
+  [`thread.test.ts`](../test/thread.test.ts), "the real reply from Sent, flagged; the forgery is not listed".
 - **They hide recipients by writing a header twice.** Every address of every To, Cc and Bcc is shown
-  ([`message.ts`](../src/lib/message.ts)). Test: [`read.test.js`](../test/read.test.js), "two of each: every address is shown".
+  ([`message.ts`](../src/lib/message.ts)). Test: [`read.test.ts`](../test/read.test.ts), "two of each: every address is shown".
 - **They get their HTML into mail you send.** A reply or a forward carries the original's text, escaped, never its HTML
   ([`compose.ts`](../src/lib/compose.ts)). In a Markdown body raw HTML is shown as text, links go only to `http:`, `https:` and
   `mailto:`, and an image becomes a link ([`markdown.ts`](../src/lib/markdown.ts)).
   Tests: [`tools.test.ts`](../test/tools.test.ts), "the original's HTML is never copied";
   [`drafts.test.js`](../test/drafts.test.js), "its script, markup and embedded image are never carried";
-  [`markdown.test.js`](../test/markdown.test.js), "only to http:, https: and mailto:, however another address is written",
+  [`markdown.test.ts`](../test/markdown.test.ts), "only to http:, https: and mailto:, however another address is written",
   "raw HTML is text".
 - **They fake a line of a list or of a forwarded header with control characters.** Those are removed or become spaces
   ([`compact.ts`](../src/lib/compact.ts), [`compose.ts`](../src/lib/compose.ts)).
-  Tests: [`ignore.test.js`](../test/ignore.test.js), "on one line and in one column", "drops format characters";
+  Tests: [`ignore.test.ts`](../test/ignore.test.ts), "on one line and in one column", "drops format characters";
   [`drafts.test.js`](../test/drafts.test.js), "turns control, separator and bidi characters in the original's headers into
   spaces".
 - **Their message ends up in Drafts and is sent as yours.** Only a message flagged `\Draft` can be sent or updated
@@ -219,14 +219,14 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **It sends messages nobody asked for, or broken numbers.** Listings keep only the UIDs they asked for
   ([`messageParts.ts`](../src/lib/messageParts.ts), `fetchByUid`), and a number that can't be right is never stored as "checked
   up to here" ([`checkState.ts`](../src/lib/checkState.ts)).
-  Tests: [`newsince.test.js`](../test/newsince.test.js), "an unsolicited FETCH never adds a row to a plain or compact listing",
+  Tests: [`newsince.test.ts`](../test/newsince.test.ts), "an unsolicited FETCH never adds a row to a plain or compact listing",
   "markChecked refuses a UID or UIDVALIDITY the reader would reject, writing nothing".
 - **It renumbers a folder during a call, so a UID now names another message.** After a send and after an update, nothing is
   removed or flagged when the folder's UIDVALIDITY changed ([`tools/send.ts`](../src/lib/tools/send.ts),
   [`tools/drafts.ts`](../src/lib/tools/drafts.ts), [`send.ts`](../src/lib/send.ts)).
   Tests: [`send.test.ts`](../test/send.test.ts), "does not remove a UID whose folder changed UIDVALIDITY during the send";
   [`drafts.test.js`](../test/drafts.test.js), "update_draft does not remove the old UID when Drafts changed UIDVALIDITY";
-  [`answered.test.js`](../test/answered.test.js), "flags nothing when the folder's UIDVALIDITY changed during the send".
+  [`answered.test.ts`](../test/answered.test.ts), "flags nothing when the folder's UIDVALIDITY changed during the send".
 - **It refuses part of a change, or drops the connection.** The result says what became of each message: done,
   copied but still in its folder, refused, not attempted, or not known ([`move.ts`](../src/lib/move.ts)).
   Tests: [`organise.test.js`](../test/organise.test.js), "reports a copy that could not flag its original instead of failing
@@ -234,7 +234,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **It stops answering.** An IMAP server that sends nothing is given up after a time limit. In a read across accounts that is
   the connection's limit, 15 seconds unless set otherwise, so the other accounts are still read
   ([`server.ts`](../src/lib/server.ts), `acrossAccounts`).
-  Test: [`multiread.test.js`](../test/multiread.test.js), "the stalled account fails after its connection timeout, and the next
+  Test: [`multiread.test.ts`](../test/multiread.test.ts), "the stalled account fails after its connection timeout, and the next
   is still read".
 
 ### Another user of this computer
@@ -244,12 +244,12 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   their own, as `/tmp`, may be above one that exists ([`accounts.ts`](../src/lib/accounts.ts), `othersMayWrite`;
   [`checkState.ts`](../src/lib/checkState.ts), [`logFile.ts`](../src/lib/logFile.ts)).
   Tests: [`accounts.test.ts`](../test/accounts.test.ts), "othersMayWrite: the file and every folder above it owned by this user
-  or root"; [`newsince.test.js`](../test/newsince.test.js), "an existing IMAP_STATE_DIR others can write, or in a folder they
+  or root"; [`newsince.test.ts`](../test/newsince.test.ts), "an existing IMAP_STATE_DIR others can write, or in a folder they
   can, is refused"; [`logging.test.ts`](../test/logging.test.ts), "others may neither read nor write it, nor write its
   folder".
 - **They read what the server saved.** On Linux and macOS saved attachments, the state file and the log can be read by your
   user only. Tests: [`attachments.test.js`](../test/attachments.test.js), "saved files are owner-only (0600)";
-  [`newsince.test.js`](../test/newsince.test.js), "owner-only modes: state.json 0600 and its folder 0700";
+  [`newsince.test.ts`](../test/newsince.test.ts), "owner-only modes: state.json 0600 and its folder 0700";
   [`logging.test.ts`](../test/logging.test.ts), "is made for its owner only, and appended to".
 - **They look for the password among the running programs, or put a program of their own in the way.** The credential store is
   read by a fixed program at a fixed place, not looked up in `PATH`, without a shell. The password is on no command line, and
@@ -333,7 +333,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **Your other addresses can become known to others through a reply.** `reply_all` keeps the address of your other accounts in To or
   Cc, so the recipients and their mail servers see it. By itself the server tells no mail server another account's address:
   `unanswered: true` leaves that mail out on this side
-  ([`answered.test.js`](../test/answered.test.js), "reply_all keeps the owner's other address in To and Cc", "every tool, with
+  ([`answered.test.ts`](../test/answered.test.ts), "reply_all keeps the owner's other address in To and Cc", "every tool, with
   every byte each server got").
 - **The log holds email text when you let it.** With `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, results are written
   to it with only the passwords replaced (a very long one is cut). The server warns at startup while that is on

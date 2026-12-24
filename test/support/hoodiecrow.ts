@@ -99,6 +99,8 @@ export type MockImapServer = EventEmitter & {
 	getCommandHandler: (command: string) => CommandHandler | false;
 	setCommandHandler: (command: string, handler: CommandHandler) => void;
 	appendMessage: (mailbox: string, flags: string[], internaldate: Date | string, raw: string) => void;
+	/** A FETCH answers with the messages every one of these lets through. */
+	fetchFilters: ((connection: MockConnection, message: StoredMessage) => boolean)[];
 };
 
 /** A plugin of the tests' own: it changes the server as it is made, before the storage is read. */

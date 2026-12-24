@@ -2,7 +2,12 @@
 // Each reply has its writer's sign-off block, then Outlook's underscores line and From:/Sent:/To:/Subject: block, then
 // the whole message it answers, history included, as Outlook writes a reply.
 
-const PEOPLE = [
+import type { MockMessage } from '../../support/hoodiecrow.ts';
+
+/** A writer, as the sign-off block and the headers give them. */
+type Person = { name: string; address: string; title: string; phone: string };
+
+const PEOPLE: [Person, Person] = [
   { name: 'Alice Example', address: 'alice@example.com', title: 'Project Manager | Example Inc.', phone: '+1 250 555 0100' },
   { name: 'Bob Example', address: 'bob@example.com', title: 'Site Manager | Example Builders', phone: '+1 250 555 0101' },
 ];
@@ -20,14 +25,16 @@ const PARAGRAPHS = [
   'Perfect, the 5th it is. I will tell the owners and send the final invoice once the glass is in. Thanks for keeping this on schedule.',
 ];
 
-const sentLine = (i) => `Monday, December ${7 + i}, 2026 ${9 + (i % 3)}:${String(10 + i * 3).padStart(2, '0')} AM`;
+/** Message i's writer and the other person: they write in turn. */
+const writers = (i: number): [me: Person, other: Person] => (i % 2 === 0 ? PEOPLE : [PEOPLE[1], PEOPLE[0]]);
+
+const sentLine = (i: number): string => `Monday, December ${7 + i}, 2026 ${9 + (i % 3)}:${String(10 + i * 3).padStart(2, '0')} AM`;
 
 /** The text (LF line endings) of each message, oldest first: the writer's own part, then the history it quotes. */
-export function outlookThreadTexts() {
-  const texts = [];
+export function outlookThreadTexts(): string[] {
+  const texts: string[] = [];
   for (let i = 0; i < PARAGRAPHS.length; i++) {
-    const me = PEOPLE[i % 2];
-    const other = PEOPLE[(i + 1) % 2];
+    const [me, other] = writers(i);
     let text = `Hi ${other.name.split(' ')[0]},\n\n${PARAGRAPHS[i]}\n\nThanks,\n${me.name}\n${me.title}\n${me.phone}\n`;
     if (i > 0) {
       text +=
@@ -44,13 +51,13 @@ export function outlookThreadTexts() {
 }
 
 /** Each message's own part (what trimming must leave): up to its sign-off. */
-export const outlookThreadOwn = () => PARAGRAPHS.map((p, i) => `Hi ${PEOPLE[(i + 1) % 2].name.split(' ')[0]},\n\n${p}\n`);
+export const outlookThreadOwn = (): string[] =>
+  PARAGRAPHS.map((p, i) => `Hi ${writers(i)[1].name.split(' ')[0]},\n\n${p}\n`);
 
 /** The messages as a mock IMAP folder holds them (CRLF), oldest first, linked by In-Reply-To and References. */
-export function outlookThreadMessages() {
+export function outlookThreadMessages(): MockMessage[] {
   return outlookThreadTexts().map((text, i) => {
-    const me = PEOPLE[i % 2];
-    const other = PEOPLE[(i + 1) % 2];
+    const [me, other] = writers(i);
     const refs = Array.from({ length: i }, (_, j) => `<deck-${j}@example.com>`).join(' ');
     const headers =
       `From: ${me.name} <${me.address}>\r\nTo: ${other.name} <${other.address}>\r\n` +

@@ -4,17 +4,49 @@
 // tool takes one account. Each account has its own mock IMAP server, accepting only its own user and password.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { randomUUID } from "node:crypto";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { ACCOUNT_RESULT_LIMIT } from "../src/lib/server.ts";
 import { accountReads } from "../src/lib/tools/read.ts";
 import { MAX_LIMIT } from "../src/lib/validation.ts";
-import { call, connectConfig, connectMcp, envFor } from "./support/mcp.ts";
-import { accountImap, appendRaw, stall, startImap, startSmtp } from "./support/mocks.ts";
+import type { ServerConfig, ToolArgs, ToolName } from "../src/types/index.ts";
+import type { MockImapServer, MockPlugin } from "./support/hoodiecrow.ts";
+import { type AcrossReply, call, connectConfig, connectMcp, envFor, type ListedTool } from "./support/mcp.ts";
+import {
+	accountImap,
+	type AccountImap,
+	appendRaw,
+	type CapturingSmtp,
+	stall,
+	startImap,
+	startSmtp,
+} from "./support/mocks.ts";
+
+/** An account of a test's config; `extra` are more settings, by their names without the prefix. */
+type TestAccount = {
+	name: string;
+	imap: AccountImap;
+	user: string;
+	password: string;
+	extra?: Record<string, string | number>;
+};
+
+/** The accounts of the main tests. */
+type AccountName = "work" | "home" | "side";
+
+/** An account's entry in a listing across accounts. */
+type Entry = AcrossReply<"list_emails">["accounts"][number];
+
+/** An account's entry in list_folders' result across accounts. */
+type FolderEntry = AcrossReply<"list_folders">["accounts"][number];
+
+/** An account's entry whichever of the three tools gave it: a listing has messages, list_folders' has folders. */
+type AnyEntry = { account: string; error: string; messages?: unknown[]; folders?: unknown[] };
 
 /** The numbered variables for `list` ({ name, imap, user, password, extra }), account n being list[n - 1]. */
-function numberedEnv(list) {
-	const env = {};
+function numberedEnv(list: TestAccount[]): Record<string, string> {
+	const env: Record<string, string> = {};
 	list.forEach(({ name, imap, user, password, extra = {} }, i) => {
 		const n = i + 1;
 		const settings = {
@@ -33,30 +65,31 @@ function numberedEnv(list) {
 }
 
 /** A config from the numbered variables, checked; `limit` sets the test-only total cap. */
-function configFor(list, limit) {
-	const config = loadConfig(numberedEnv(list));
+function configFor(list: TestAccount[], limit?: number): ServerConfig {
+	const config = loadConfig(numberedEnv(list)) as ServerConfig;
 	assert.deepEqual(validateConfig(config), []);
 	if (limit !== undefined) config.accountResultLimit = limit;
 	return config;
 }
 
 describe("reads across accounts (B22)", () => {
-	const servers = {};
-	const accounts = {};
+	// Both filled in `before`, one of each per account.
+	const servers = {} as Record<AccountName, AccountImap>;
+	const accounts = {} as Record<AccountName, TestAccount>;
 	/** Which account's server each connection reached, in order. */
-	const order = [];
-	let smtp;
-	let two;
-	let three;
-	let failing;
-	let capped;
+	const order: AccountName[] = [];
+	let smtp: CapturingSmtp;
+	let two: Client;
+	let three: Client;
+	let failing: Client;
+	let capped: Client;
 
 	before(async () => {
 		for (const [name, layout, user] of [
 			["work", "gmail", "alice"],
 			["home", "plain", "bob"],
 			["side", "gmail", "carol"],
-		]) {
+		] as const) {
 			const password = `pw-${name}-${randomUUID()}`;
 			servers[name] = await accountImap(layout, user, password);
 			servers[name].server.server.on("connection", () => order.push(name));
@@ -90,23 +123,27 @@ describe("reads across accounts (B22)", () => {
 	after(async () => {
 		for (const c of [two, three, failing, capped]) await c?.close();
 		for (const s of [...Object.values(servers), smtp].filter(Boolean))
-			await new Promise((resolve) => s.server.close(resolve));
+			await new Promise<void>((resolve) => s.server.close(resolve));
 	});
 
 	/** `fn`'s call: each server's new connections, and the accounts reached in order. */
-	async function reached(fn) {
+	async function reached<Out>(
+		fn: () => Promise<Out>,
+	): Promise<{ out: Out; counts: Record<string, number>; order: AccountName[] }> {
 		const start = Object.fromEntries(Object.entries(servers).map(([k, s]) => [k, s.connections]));
 		const from = order.length;
 		const out = await fn();
-		const counts = Object.fromEntries(Object.entries(servers).map(([k, s]) => [k, s.connections - start[k]]));
+		const counts = Object.fromEntries(
+			Object.entries(servers).map(([k, s]) => [k, s.connections - (start[k] as number)]),
+		);
 		return { out, counts, order: order.slice(from) };
 	}
 
-	const names = (res) => res.accounts.map((a) => a.account);
-	const newest = (entry) => entry.messages[0].subject;
+	const names = (res: { accounts: { account: string }[] }): string[] => res.accounts.map((a) => a.account);
+	const newest = (entry: Entry): string | undefined => entry.messages[0]?.subject;
 
 	it('the widened tools take a name, "all" or a list; every other tool takes one name, saying so', async () => {
-		const { tools } = await three.listTools();
+		const tools = (await three.listTools()).tools as ListedTool[];
 		for (const tool of tools) {
 			const prop = tool.inputSchema.properties.account;
 			assert.ok(tool.inputSchema.required.includes("account"), tool.name);
@@ -225,7 +262,7 @@ describe("reads across accounts (B22)", () => {
 		const { out, counts } = await reached(() => call(three, "list_folders", { account: "all" }));
 		assert.deepEqual(names(out), ["work", "home", "side"]);
 		assert.deepEqual(counts, { work: 1, home: 1, side: 1 });
-		const [work, home, side] = out.accounts;
+		const [work, home, side] = out.accounts as [FolderEntry, FolderEntry, FolderEntry];
 		assert.ok(work.folders.some((f) => f.path === "[Gmail]/Sent Mail"));
 		assert.ok(home.folders.some((f) => f.path === "INBOX.Sent"));
 		assert.ok(!home.folders.some((f) => f.path === "[Gmail]/Sent Mail"));
@@ -240,11 +277,11 @@ describe("reads across accounts (B22)", () => {
 			["search_emails", { subject: "only in" }],
 			["search_emails", { all_folders: true, limit: 1 }],
 			["list_folders", {}],
-		]) {
+		] as const) {
 			const res = await call(failing, tool, { account: "all", ...args });
 			assert.deepEqual(names(res), ["work", "broken"], tool);
 			assert.deepEqual(res.accounts_failed, ["broken"], tool);
-			const [work, broken] = res.accounts;
+			const [work, broken] = res.accounts as unknown as [AnyEntry, AnyEntry];
 			assert.ok(!work.error && (work.messages?.length || work.folders?.length), `${tool}: ${JSON.stringify(work)}`);
 			assert.deepEqual(Object.keys(broken), ["account", "error"], `${tool}: never shown as empty`);
 			assert.equal(
@@ -260,7 +297,7 @@ describe("reads across accounts (B22)", () => {
 		// The error is what a call for that account alone says.
 		const alone = await call(failing, "list_emails", { account: "broken" });
 		const grouped = await call(failing, "list_emails", { account: ["broken"] });
-		assert.equal(alone.error, `Error: ${grouped.accounts[0].error}`);
+		assert.equal(alone.error, `Error: ${grouped.accounts[0]?.error}`);
 	});
 
 	it("a read that throws a value with no text fails only its own account", async () => {
@@ -268,7 +305,7 @@ describe("reads across accounts (B22)", () => {
 		const nothing = Object.create(null); // String() throws TypeError on it
 		try {
 			for (const thrown of [nothing, { message: nothing }, { message: Symbol("x") }]) {
-				accountReads.list_folders = (args) => {
+				accountReads.list_folders = (args): ReturnType<typeof real> => {
 					const { limit, read } = real(args);
 					return {
 						limit,
@@ -282,7 +319,7 @@ describe("reads across accounts (B22)", () => {
 				assert.ok(!res.error, res.error);
 				assert.deepEqual(res.accounts[0], { account: "work", error: "the read failed, and the error has no text" });
 				assert.ok(
-					res.accounts[1].folders.some((f) => f.path === "INBOX.Sent"),
+					res.accounts[1]?.folders.some((f) => f.path === "INBOX.Sent"),
 					"home is still read",
 				);
 				assert.deepEqual(res.accounts_failed, ["work"]);
@@ -296,9 +333,10 @@ describe("reads across accounts (B22)", () => {
 		const res = await call(two, "list_emails", { account: "all", folder: "[Gmail]/Sent Mail" });
 		assert.deepEqual(names(res), ["work", "home"]);
 		assert.deepEqual(res.accounts_failed, ["home"]);
-		assert.deepEqual([res.accounts[0].folder, res.accounts[0].error], ["[Gmail]/Sent Mail", undefined]);
-		assert.ok(Array.isArray(res.accounts[0].messages));
-		assert.deepEqual(Object.keys(res.accounts[1]), ["account", "error"]);
+		const [work, home] = res.accounts as [Entry, Entry];
+		assert.deepEqual([work.folder, work.error], ["[Gmail]/Sent Mail", undefined]);
+		assert.ok(Array.isArray(work.messages));
+		assert.deepEqual(Object.keys(home), ["account", "error"]);
 		const found = await call(two, "search_emails", { account: ["home", "work"], folder: "INBOX.Sent" });
 		assert.deepEqual(found.accounts_failed, ["work"]);
 		assert.deepEqual(
@@ -309,7 +347,7 @@ describe("reads across accounts (B22)", () => {
 
 	it('refused before any connection: an unknown, repeated or non-string entry, an empty list, a bad argument, "all" on other tools', async () => {
 		const list = "the accounts are work, home";
-		const cases = [
+		const cases: [tool: ToolName, args: ToolArgs, error: string | undefined][] = [
 			["list_emails", { account: ["work", "office"] }, `Error: Unknown account "office" in the list: ${list}`],
 			[
 				"list_emails",
@@ -414,11 +452,12 @@ describe("reads across accounts (B22)", () => {
 	// Review fix (minor note 2): a test cap that is not a whole number of at least 1 would never stop (NaN) or stop all.
 	it("an accountResultLimit that is not a whole number of at least 1 is refused before any connection", async () => {
 		for (const bad of [Number.NaN, "five", 2.5, 0, Symbol("cap"), {}]) {
-			const odd = await connectConfig(configFor([accounts.work, accounts.home], bad));
+			// A wrong cap on purpose, whatever its type.
+			const odd = await connectConfig(configFor([accounts.work, accounts.home], bad as number));
 			try {
 				// The tool list neither shows the bad value nor fails (B22 leftover nit): it states the default cap.
-				const { tools } = await odd.listTools();
-				const account = tools.find((t) => t.name === "list_emails").inputSchema.properties.account;
+				const tools = (await odd.listTools()).tools as ListedTool[];
+				const account = tools.find((t) => t.name === "list_emails")?.inputSchema.properties.account;
 				assert.match(JSON.stringify(account), /At most 100 messages are listed in all/, String(bad));
 				const res = await reached(() => call(odd, "list_emails", { account: "all" }));
 				assert.equal(res.out.error, "Error: accountResultLimit must be a whole number of at least 1", String(bad));
@@ -433,7 +472,7 @@ describe("reads across accounts (B22)", () => {
 	// 2.3 audit, CO2: the limit is set on each account's config, which is the one the read uses, and each account has 3
 	// matches against a budget of 2, so one budget shared by the accounts would leave the second with scanned: 0.
 	it("search_emails has_attachment: each account has its own scan budget", async () => {
-		for (const name of ["work", "home"]) {
+		for (const name of ["work", "home"] as const) {
 			for (const n of [1, 2, 3]) {
 				await appendRaw(
 					servers[name].port,
@@ -481,15 +520,16 @@ describe("reads across accounts (B22)", () => {
 
 // 2.3 audit, AC1: the accounts were read one after another with only IMAP_SOCKET_TIMEOUT (5 minutes) to end a stall.
 describe("reads across accounts: a server that stops answering fails only its own account (2.3 audit, AC1)", () => {
-	const servers = [];
+	const servers: AccountImap[] = [];
 	const stalled = { stalled: false };
-	let mcp;
+	let mcp: Client;
 	before(async () => {
-		const list = [];
-		for (const [name, user, plugins] of [
+		const list: TestAccount[] = [];
+		const setUp: [name: string, user: string, plugins: MockPlugin[]][] = [
 			["slow", "alice", [stall(["EXAMINE", "LIST", "LSUB"], stalled)]],
 			["quick", "bob", []],
-		]) {
+		];
+		for (const [name, user, plugins] of setUp) {
 			const password = `pw-${name}-${randomUUID()}`;
 			const imap = await accountImap("gmail", user, password, plugins);
 			servers.push(imap);
@@ -500,14 +540,14 @@ describe("reads across accounts: a server that stops answering fails only its ow
 	});
 	after(async () => {
 		await mcp?.close();
-		for (const s of servers) await new Promise((resolve) => s.server.close(resolve));
+		for (const s of servers) await new Promise<void>((resolve) => s.server.close(resolve));
 	});
 
 	for (const [tool, args] of [
 		["list_emails", { limit: 2 }],
 		["search_emails", { subject: "Message", limit: 2 }],
 		["list_folders", {}],
-	]) {
+	] as const) {
 		it(`${tool}: the stalled account fails after its connection timeout, and the next is still read`, async () => {
 			stalled.stalled = true;
 			const start = Date.now();
@@ -520,12 +560,13 @@ describe("reads across accounts: a server that stops answering fails only its ow
 			const took = Date.now() - start;
 			assert.ok(took < 10000, `took ${took} ms`);
 			assert.deepEqual(res.accounts_failed, ["slow"]);
+			const [slow, quick] = res.accounts as unknown as [AnyEntry, AnyEntry];
 			assert.match(
-				res.accounts[0].error,
+				slow.error,
 				/^timed out: the IMAP server sent nothing for 1 s, this account's IMAP_CONNECTION_TIMEOUT, which bounds each account in a read across accounts; a call for this account alone waits up to its IMAP_SOCKET_TIMEOUT \(20 s\)$/,
 			);
-			assert.equal(res.accounts[1].account, "quick");
-			assert.equal(res.accounts[1].error, undefined);
+			assert.equal(quick.account, "quick");
+			assert.equal(quick.error, undefined);
 		});
 	}
 
@@ -540,28 +581,28 @@ describe("reads across accounts: a server that stops answering fails only its ow
 });
 
 describe("reads across accounts with one account (B22)", () => {
-	let imap;
+	let imap: MockImapServer;
 	before(async () => {
 		imap = await startImap("gmail");
 	});
 	after(async () => {
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 	});
 
 	it('"all" and a list of its name give the grouped shape; a plain call is unchanged', async () => {
 		const port = imap.address().port;
 		const single = await connectMcp(envFor(port));
-		const one = { IMAP_1_NAME: "work" };
+		const one: Record<string, string> = { IMAP_1_NAME: "work" };
 		for (const [k, v] of Object.entries(envFor(port))) one[`IMAP_1_${k.startsWith("IMAP_") ? k.slice(5) : k}`] = v;
 		const numbered = await connectMcp(one);
 		try {
 			const plain = await call(single, "list_emails", { limit: 2 });
 			assert.equal(plain.account, undefined, "today's result");
 			assert.deepEqual(await call(single, "list_emails", { account: "all", limit: 2 }), {
-				accounts: [{ account: "default", ...plain }],
+				accounts: [{ account: "default", ...(plain as object) }],
 			});
 			assert.deepEqual(await call(single, "list_emails", { account: ["default"], limit: 2 }), {
-				accounts: [{ account: "default", ...plain }],
+				accounts: [{ account: "default", ...(plain as object) }],
 			});
 			const folders = await call(single, "list_folders");
 			assert.ok(Array.isArray(folders), "today's list");
@@ -569,7 +610,12 @@ describe("reads across accounts with one account (B22)", () => {
 				accounts: [{ account: "default", folders }],
 			});
 			assert.deepEqual(await call(numbered, "search_emails", { account: "all", subject: "Message 3", limit: 1 }), {
-				accounts: [{ account: "work", ...(await call(single, "search_emails", { subject: "Message 3", limit: 1 })) }],
+				accounts: [
+					{
+						account: "work",
+						...((await call(single, "search_emails", { subject: "Message 3", limit: 1 })) as object),
+					},
+				],
 			});
 			assert.equal(
 				(await call(single, "get_email", { account: "all", uid: 1 })).error,
@@ -579,7 +625,7 @@ describe("reads across accounts with one account (B22)", () => {
 				(await call(numbered, "list_emails", { account: ["default"] })).error,
 				'Error: Unknown account "default" in the list: the accounts are work',
 			);
-			for (const tool of (await single.listTools()).tools)
+			for (const tool of (await single.listTools()).tools as ListedTool[])
 				assert.equal(tool.inputSchema.properties.account, undefined, tool.name);
 		} finally {
 			await single.close();

@@ -5,13 +5,50 @@
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { replyableId } from "../src/lib/messageIds.ts";
-import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
-import { hoodiecrow, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse, startSmtp } from "./support/mocks.ts";
+import type { ToolArgs } from "../src/types/index.ts";
+import type {
+	CommandHandler,
+	ImapItem,
+	MockConnection,
+	MockFolder,
+	MockImapServer,
+	MockMessage,
+	MockPlugin,
+	MockStorage,
+} from "./support/hoodiecrow.ts";
+import { call, connectMcp, envFor, type ListedTool, type Reply, sendEnv } from "./support/mcp.ts";
+import {
+	type CapturingSmtp,
+	hoodiecrow,
+	inspect,
+	type LayoutFolder,
+	type LayoutName,
+	LAYOUTS,
+	type LayoutStorage,
+	MUTATING_COMMANDS,
+	recordCommands,
+	refuse,
+	startSmtp,
+} from "./support/mocks.ts";
 
-const threadDay = (d, h = 12) => new Date(Date.UTC(2026, 3, d, h));
+/** get_thread's result, and a message of it. */
+type Thread = Reply<"get_thread">;
+type ThreadMessage = Thread["messages"][number];
 
-const threadMsg = (id, { subject = "plan", from = "alice@example.com", extra = "", body = `text of ${id}` } = {}) =>
+/** What a message (threadMsg) has besides the usual; `extra` are more header lines. */
+type MessageOptions = { subject?: string; from?: string; extra?: string; body?: string };
+
+/** withThreadServer's mailbox and plugins. */
+type ThreadMailbox = { inbox?: MockMessage[]; sent?: MockMessage[]; plugins?: (string | MockPlugin)[] };
+
+const threadDay = (d: number, h = 12): Date => new Date(Date.UTC(2026, 3, d, h));
+
+const threadMsg = (
+	id: string,
+	{ subject = "plan", from = "alice@example.com", extra = "", body = `text of ${id}` }: MessageOptions = {},
+): string =>
 	`From: ${from}\r\nTo: me@example.com\r\nSubject: ${subject}\r\nMessage-ID: <${id}@example.com>\r\n${extra}\r\n${body}\r\n`;
 
 const T_C = threadMsg("t-c", {
@@ -19,7 +56,7 @@ const T_C = threadMsg("t-c", {
 	extra: "In-Reply-To: <t-b@example.com>\r\nReferences: <t-a@example.com>\r\n <t-b@example.com>\r\n",
 });
 
-function threadStorage(layout) {
+function threadStorage(layout: LayoutName): MockStorage {
 	const storage = LAYOUTS[layout].storage();
 	const L = LAYOUTS[layout];
 	storage.INBOX = {
@@ -63,7 +100,7 @@ function threadStorage(layout) {
 			internaldate: threadDay(7),
 		},
 	];
-	const archive = [
+	const archive: MockMessage[] = [
 		{
 			raw: threadMsg("t-d", { subject: "Re: plan", extra: "In-Reply-To: <t-a@example.com>\r\n" }),
 			internaldate: threadDay(6),
@@ -95,26 +132,27 @@ function threadStorage(layout) {
 		},
 		{ raw: "From: bob@example.com\r\nSubject: bare\r\n\r\nno ids\r\n", internaldate: threadDay(22) },
 	);
-	const set = (path, messages) => {
-		const [root, ...rest] = layout === "gmail" ? ["", ...path.split("/")] : ["INBOX.", path.slice("INBOX.".length)];
-		let node = storage[root];
-		for (const name of rest) node = node.folders[name];
-		node.messages = messages;
+	const set = (path: string, messages: MockMessage[]): void => {
+		const [root, ...rest]: [string, ...string[]] =
+			layout === "gmail" ? ["", ...path.split("/")] : ["INBOX.", path.slice("INBOX.".length)];
+		let node: MockFolder | undefined = storage[root];
+		for (const name of rest) node = node?.folders?.[name];
+		(node as MockFolder).messages = messages;
 	};
 	set(L.sent, sent);
 	set(L.archive, archive);
 	return storage;
 }
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	const L = LAYOUTS[layout];
 	describe(`${layout} layout: get_thread by Message-ID, In-Reply-To and References (B15, D22, D30)`, () => {
-		let imap;
-		let port;
-		let smtp;
-		let mcp;
-		const commands = [];
-		const searches = [];
+		let imap: MockImapServer;
+		let port: number;
+		let smtp: CapturingSmtp;
+		let mcp: Client;
+		const commands: string[] = [];
+		const searches: string[] = [];
 		before(async () => {
 			imap = hoodiecrow({
 				storage: threadStorage(layout),
@@ -124,25 +162,25 @@ for (const layout of Object.keys(LAYOUTS)) {
 					recordCommands(["UID SEARCH", "SEARCH"], searches),
 				],
 			});
-			await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 			port = imap.address().port;
 			smtp = await startSmtp();
 			mcp = await connectMcp(envFor(port, sendEnv(smtp)));
 		});
 		after(async () => {
 			await mcp.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		});
-		const thread = async (args) => {
+		const thread = async (args: ToolArgs): Promise<Thread> => {
 			const res = await call(mcp, "get_thread", args);
 			assert.ok(!res.error, res.error);
 			return res;
 		};
-		const ids = (res) => res.messages.map((m) => `${m.message_id} ${m.folder}`);
+		const ids = (res: Thread): string[] => res.messages.map((m) => `${m.message_id} ${m.folder}`);
 
 		it("is a read-only tool taking uid, folder, previews, and include_text with trim (B26)", async () => {
-			const tool = (await mcp.listTools()).tools.find((t) => t.name === "get_thread");
+			const tool = (await mcp.listTools()).tools.find((t) => t.name === "get_thread") as ListedTool;
 			assert.ok(tool, "get_thread is listed");
 			assert.deepEqual(tool.annotations, { readOnlyHint: true });
 			assert.deepEqual(Object.keys(tool.inputSchema.properties), ["uid", "folder", "previews", "include_text", "trim"]);
@@ -164,7 +202,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				`<t-b@example.com> ${L.sent}`,
 				`<t-c@example.com> INBOX`,
 			]);
-			const [a, b, c] = fromA.messages;
+			const [a, b, c] = fromA.messages as [ThreadMessage, ThreadMessage, ThreadMessage];
 			assert.deepEqual(
 				{
 					uid: a.uid,
@@ -254,7 +292,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			searches.length = 0;
 			const res = await thread({ uid: 71, folder: L.archive });
 			assert.equal(res.total, 1);
-			assert.equal(res.messages[0].subject, "bare");
+			assert.equal(res.messages[0]?.subject, "bare");
 			assert.deepEqual(res.folders_searched, []);
 			assert.equal(searches.length, 0);
 		});
@@ -266,7 +304,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				res.messages.map((m) => m.uid),
 				[3, 4],
 			);
-			assert.equal(res.messages[1].message_id, '<q"uote@example.com>');
+			assert.equal(res.messages[1]?.message_id, '<q"uote@example.com>');
 			assert.ok(searches.length, "searched");
 			for (const s of searches) {
 				assert.doesNotMatch(s, /uote|bro|ken@|slash/, s);
@@ -314,7 +352,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.equal(sent.sent, true, JSON.stringify(sent));
 			const res = await thread({ uid: 1 });
 			assert.equal(res.total, 4);
-			const fwd = res.messages.at(-1);
+			const fwd = res.messages.at(-1) as ThreadMessage;
 			assert.equal(fwd.folder, L.sent);
 			assert.equal(fwd.subject, "Fwd: Re: plan");
 			assert.equal(fwd.in_reply_to, undefined, "a forward starts a new conversation");
@@ -341,19 +379,19 @@ for (const layout of Object.keys(LAYOUTS)) {
 
 		it("a folder that refuses the search is in folders_failed, the others still searched", async () => {
 			const server = hoodiecrow({ storage: threadStorage(layout), plugins: [...L.plugins, refuseSearchIn(L.sent)] });
-			await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 			const client = await connectMcp(envFor(server.address().port));
 			try {
 				const res = await call(client, "get_thread", { uid: 1 });
 				assert.ok(!res.error, res.error);
 				assert.deepEqual(res.folders_searched, ["INBOX"]);
 				assert.equal(res.folders_failed.length, 1);
-				assert.equal(res.folders_failed[0].folder, L.sent);
-				assert.match(res.folders_failed[0].error, /refused to search/);
+				assert.equal(res.folders_failed[0]?.folder, L.sent);
+				assert.match(res.folders_failed[0]?.error as string, /refused to search/);
 				assert.deepEqual(ids(res), ["<t-a@example.com> INBOX", "<t-c@example.com> INBOX"]);
 			} finally {
 				await client.close();
-				await new Promise((resolve) => server.close(resolve));
+				await new Promise<void>((resolve) => server.close(resolve));
 			}
 		});
 	});
@@ -362,10 +400,11 @@ for (const layout of Object.keys(LAYOUTS)) {
 // B17 (D32): an Outlook-style conversation, each reply's References holding only its parent's ID, o-0 to o-9 over
 // INBOX (even) and Sent (odd); another conversation with the same subject (x-0, x-1); a reply to o-0 with a new
 // subject (n-0); and q-0, whose decoded subject has quotes, a CRLF and a BEL, with its reply q-1.
-function outlookStorage() {
-	const storage = LAYOUTS.plain.storage();
-	const day = (i) => new Date(Date.UTC(2026, 8, 1, i));
-	const reply = (i) => (i ? `In-Reply-To: <o-${i - 1}@example.com>\r\nReferences: <o-${i - 1}@example.com>\r\n` : "");
+function outlookStorage(): LayoutStorage {
+	const storage = LAYOUTS.plain.storage() as LayoutStorage;
+	const day = (i: number): Date => new Date(Date.UTC(2026, 8, 1, i));
+	const reply = (i: number): string =>
+		i ? `In-Reply-To: <o-${i - 1}@example.com>\r\nReferences: <o-${i - 1}@example.com>\r\n` : "";
 	const outlook = Array.from({ length: 10 }, (_, i) => ({
 		raw: threadMsg(`o-${i}`, {
 			subject: i ? "RE: Budget" : "Budget",
@@ -400,25 +439,25 @@ function outlookStorage() {
 				internaldate: day(24),
 			},
 		],
-	};
+	} as LayoutFolder;
 	storage["INBOX."].folders.Sent.messages = outlook.filter((_, i) => i % 2 === 1);
 	return storage;
 }
 
 describe("plain layout: get_thread finds a long Outlook conversation, linked by message IDs (B17, D32)", () => {
-	let imap;
-	let mcp;
-	const searches = [];
+	let imap: MockImapServer;
+	let mcp: Client;
+	const searches: string[] = [];
 	before(async () => {
 		imap = hoodiecrow({ storage: outlookStorage(), plugins: [recordCommands(["UID SEARCH", "SEARCH"], searches)] });
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		mcp = await connectMcp(envFor(imap.address().port));
 	});
 	after(async () => {
 		await mcp.close();
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 	});
-	const thread = async (args) => {
+	const thread = async (args: ToolArgs): Promise<Thread> => {
 		const res = await call(mcp, "get_thread", { previews: false, ...args });
 		assert.ok(!res.error, res.error);
 		return res;
@@ -429,7 +468,7 @@ describe("plain layout: get_thread finds a long Outlook conversation, linked by 
 		...Array.from({ length: 10 }, (_, i) => `<o-${i}@example.com> ${i % 2 ? sent : "INBOX"}`),
 		"<n-0@example.com> INBOX",
 	];
-	const ids = (res) => res.messages.map((m) => `${m.message_id} ${m.folder}`);
+	const ids = (res: Thread): string[] => res.messages.map((m) => `${m.message_id} ${m.folder}`);
 
 	it("all 10 messages from the first, the last and the middle, with no links left; the same-subject conversation left out", async () => {
 		for (const [uid, folder] of [
@@ -461,7 +500,7 @@ describe("plain layout: get_thread finds a long Outlook conversation, linked by 
 
 	it("a reply with a new subject is found by its References, from the conversation's last message too", async () => {
 		const res = await thread({ uid: 5, folder: sent });
-		assert.equal(res.messages.at(-1).subject, "Numbers for next year");
+		assert.equal(res.messages.at(-1)?.subject, "Numbers for next year");
 		const fromNew = await thread({ uid: 8 });
 		assert.deepEqual(ids(fromNew), conversation, "from the reply with the new subject, the whole conversation");
 	});
@@ -469,7 +508,7 @@ describe("plain layout: get_thread finds a long Outlook conversation, linked by 
 	it("a subject with quotes, a CRLF and a control character: searched without them, and the thread found", async () => {
 		searches.length = 0;
 		const res = await thread({ uid: 9 });
-		assert.equal(res.messages[0].subject, 'Say "hi"\r\nthere\x07now');
+		assert.equal(res.messages[0]?.subject, 'Say "hi"\r\nthere\x07now');
 		assert.deepEqual(ids(res), ["<q-0@example.com> INBOX", "<q-1@example.com> INBOX"]);
 		const subjects = searches.filter((s) => / SUBJECT /.test(s));
 		assert.equal(subjects.length, 2);
@@ -487,7 +526,7 @@ describe("get_thread reads at most 1,000 same-subject candidates a folder (B17)"
 			})),
 		};
 		const server = hoodiecrow({ storage });
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const client = await connectMcp(envFor(server.address().port));
 		try {
 			const res = await call(client, "get_thread", { uid: 1001, previews: false });
@@ -496,7 +535,7 @@ describe("get_thread reads at most 1,000 same-subject candidates a folder (B17)"
 			assert.equal(res.links_not_followed, true);
 		} finally {
 			await client.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	});
 });
@@ -507,7 +546,7 @@ describe("get_thread reads at most 1,000 same-subject candidates a folder (B17)"
 describe("get_thread keeps what an ID search finds, whatever the case of the ID (B17)", () => {
 	it("from either end, all three, with no links left", async () => {
 		const storage = LAYOUTS.plain.storage();
-		const day = (i) => new Date(Date.UTC(2026, 10, 1, i));
+		const day = (i: number): Date => new Date(Date.UTC(2026, 10, 1, i));
 		storage.INBOX = {
 			messages: [
 				{ raw: threadMsg("k-0", { subject: "kase" }), internaldate: day(0) },
@@ -522,7 +561,7 @@ describe("get_thread keeps what an ID search finds, whatever the case of the ID 
 			],
 		};
 		const server = hoodiecrow({ storage });
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const client = await connectMcp(envFor(server.address().port));
 		try {
 			for (const uid of [1, 2, 3]) {
@@ -537,7 +576,7 @@ describe("get_thread keeps what an ID search finds, whatever the case of the ID 
 			}
 		} finally {
 			await client.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	});
 });
@@ -553,56 +592,62 @@ describe("get_thread runs at most 100 ID searches a folder (B17)", () => {
 				internaldate: new Date(Date.UTC(2026, 10, 2, 0, i)),
 			})),
 		};
-		const searches = [];
+		const searches: string[] = [];
 		const server = hoodiecrow({ storage, plugins: [recordCommands(["UID SEARCH"], searches)] });
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const client = await connectMcp(envFor(server.address().port));
 		try {
 			const res = await call(client, "get_thread", { uid: 1, previews: false });
 			assert.ok(!res.error, res.error);
 			assert.equal(res.total, 101);
 			assert.equal(res.links_not_followed, true);
-			assert.equal(res.messages.at(-1).message_id, "<s-100@example.com>");
+			assert.equal(res.messages.at(-1)?.message_id, "<s-100@example.com>");
 			// INBOX and Sent, 100 ID searches each.
 			assert.equal(searches.filter((s) => / HEADER /.test(s)).length, 200);
 		} finally {
 			await client.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	});
 });
 
+/** A connection on which refuseSearchIn notes the open folder. */
+type NotedConnection = MockConnection & { threadTestFolder?: string };
+
 /** A plugin: UID SEARCH answers NO while `folder` is the open one (EXAMINE or SELECT). */
-const refuseSearchIn = (folder) => (server) => {
-	for (const command of ["EXAMINE", "SELECT"]) {
-		const original = server.getCommandHandler(command);
-		server.setCommandHandler(command, (connection, parsed, data, callback) => {
-			connection.threadTestFolder = String(parsed.attributes?.[0]?.value ?? "");
-			return original(connection, parsed, data, callback);
-		});
-	}
-	const search = server.getCommandHandler("UID SEARCH");
-	server.setCommandHandler("UID SEARCH", (connection, parsed, data, callback) => {
-		if (connection.threadTestFolder === folder) {
-			connection.send(
-				{ tag: parsed.tag, command: "NO", attributes: [{ type: "TEXT", value: "No" }] },
-				"UID SEARCH",
-				parsed,
-				data,
-			);
-			return callback();
+const refuseSearchIn =
+	(folder: string): MockPlugin =>
+	(server) => {
+		for (const command of ["EXAMINE", "SELECT"]) {
+			const original = server.getCommandHandler(command) as CommandHandler;
+			server.setCommandHandler(command, (connection, parsed, data, callback) => {
+				const [mailbox] = (parsed.attributes ?? []) as ImapItem[];
+				(connection as NotedConnection).threadTestFolder = String(mailbox?.value ?? "");
+				return original(connection, parsed, data, callback);
+			});
 		}
-		return search(connection, parsed, data, callback);
-	});
-};
+		const search = server.getCommandHandler("UID SEARCH") as CommandHandler;
+		server.setCommandHandler("UID SEARCH", (connection, parsed, data, callback) => {
+			if ((connection as NotedConnection).threadTestFolder === folder) {
+				connection.send(
+					{ tag: parsed.tag, command: "NO", attributes: [{ type: "TEXT", value: "No" }] },
+					"UID SEARCH",
+					parsed,
+					data,
+				);
+				return callback();
+			}
+			return search(connection, parsed, data, callback);
+		});
+	};
 
 /**
  * The gmail layout with X-GM-EXT-1 and an All Mail folder (\All): thread 900 is A, B, C over INBOX and Sent; 901 is X.
  * With `spam`, A is left out of All Mail (as a message in Spam is) and INBOX has Y, thread 902, a reply to A that
  * isn't in All Mail either.
  */
-function gmailThreadStorage({ allMail = true, spam = false } = {}) {
-	const storage = LAYOUTS.gmail.storage();
+function gmailThreadStorage({ allMail = true, spam = false } = {}): LayoutStorage {
+	const storage = LAYOUTS.gmail.storage() as LayoutStorage;
 	const a = { raw: threadMsg("g-a"), internaldate: threadDay(1), "X-GM-THRID": "900" };
 	const b = {
 		raw: threadMsg("g-b", { subject: "Re: plan", extra: "In-Reply-To: <g-a@example.com>\r\n" }),
@@ -625,19 +670,22 @@ function gmailThreadStorage({ allMail = true, spam = false } = {}) {
 		internaldate: threadDay(5),
 		"X-GM-THRID": "902",
 	};
-	storage.INBOX = { messages: (spam ? [a, c, x, y] : [a, c, x]).map((m) => ({ ...m })) };
+	storage.INBOX.messages = (spam ? [a, c, x, y] : [a, c, x]).map((m) => ({ ...m }));
 	const gmail = storage[""].folders["[Gmail]"].folders;
 	gmail["Sent Mail"].messages = [{ ...b }];
 	if (allMail)
-		gmail["All Mail"] = { "special-use": "\\All", messages: (spam ? [b, c, x] : [a, b, c, x]).map((m) => ({ ...m })) };
+		gmail["All Mail"] = {
+			"special-use": "\\All",
+			messages: (spam ? [b, c, x] : [a, b, c, x]).map((m) => ({ ...m })),
+		} as LayoutFolder;
 	return storage;
 }
 
 describe("gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B15, D22)", () => {
-	let imap;
-	let mcp;
-	const commands = [];
-	const searches = [];
+	let imap: MockImapServer;
+	let mcp: Client;
+	const commands: string[] = [];
+	const searches: string[] = [];
 	before(async () => {
 		imap = hoodiecrow({
 			storage: gmailThreadStorage(),
@@ -648,12 +696,12 @@ describe("gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
 				recordCommands(["UID SEARCH", "SEARCH"], searches),
 			],
 		});
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		mcp = await connectMcp(envFor(imap.address().port));
 	});
 	after(async () => {
 		await mcp.close();
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 	});
 
 	it("finds the 3-message thread from any of its messages, with All Mail UIDs, and not the other thread", async () => {
@@ -677,7 +725,7 @@ describe("gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
 				],
 				`from ${folder} ${uid}`,
 			);
-			assert.equal(res.messages[0].preview, "text of g-a");
+			assert.equal(res.messages[0]?.preview, "text of g-a");
 		}
 		assert.equal(searches.length, 3, "one search per call");
 		for (const s of searches) assert.match(s, /^\S+ UID SEARCH X-GM-THRID 900$/i, s);
@@ -699,7 +747,7 @@ describe("gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
 			storage: gmailThreadStorage({ allMail: false }),
 			plugins: [...LAYOUTS.gmail.plugins, "X-GM-EXT-1"],
 		});
-		await new Promise((resolve) => noAll.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => noAll.listen(0, "127.0.0.1", resolve));
 		const client = await connectMcp(envFor(noAll.address().port));
 		try {
 			const res = await call(client, "get_thread", { uid: 1 });
@@ -716,7 +764,7 @@ describe("gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
 			);
 		} finally {
 			await client.close();
-			await new Promise((resolve) => noAll.close(resolve));
+			await new Promise<void>((resolve) => noAll.close(resolve));
 		}
 	});
 
@@ -725,7 +773,7 @@ describe("gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
 			storage: gmailThreadStorage(),
 			plugins: [...LAYOUTS.gmail.plugins, "X-GM-EXT-1", refuse("EXAMINE", (data) => /All Mail/.test(String(data)))],
 		});
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const client = await connectMcp(envFor(server.address().port));
 		try {
 			const res = await call(client, "get_thread", { uid: 1 });
@@ -739,7 +787,7 @@ describe("gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
 			assert.equal(res.total, 4);
 		} finally {
 			await client.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	});
 
@@ -748,7 +796,7 @@ describe("gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
 			storage: gmailThreadStorage({ spam: true }),
 			plugins: [...LAYOUTS.gmail.plugins, "X-GM-EXT-1"],
 		});
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const client = await connectMcp(envFor(server.address().port));
 		try {
 			const res = await call(client, "get_thread", { uid: 1 });
@@ -770,24 +818,28 @@ describe("gmail layout with X-GM-EXT-1: get_thread by X-GM-THRID in All Mail (B1
 			);
 		} finally {
 			await client.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	});
 });
 
 /** A plain-layout mailbox with `inbox` in INBOX and `sent` in INBOX.Sent, served on 127.0.0.1; `run(client)` then closes both. */
-async function withThreadServer({ inbox = [], sent = [], plugins = [] }, run, env = {}) {
-	const storage = LAYOUTS.plain.storage();
-	storage.INBOX = { messages: inbox };
+async function withThreadServer(
+	{ inbox = [], sent = [], plugins = [] }: ThreadMailbox,
+	run: (client: Client) => Promise<void>,
+	env: Record<string, string> = {},
+): Promise<void> {
+	const storage = LAYOUTS.plain.storage() as LayoutStorage;
+	storage.INBOX.messages = inbox;
 	storage["INBOX."].folders.Sent.messages = sent;
 	const server = hoodiecrow({ storage, plugins });
-	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const client = await connectMcp(envFor(server.address().port, env));
 	try {
 		await run(client);
 	} finally {
 		await client.close();
-		await new Promise((resolve) => server.close(resolve));
+		await new Promise<void>((resolve) => server.close(resolve));
 	}
 }
 
@@ -796,7 +848,7 @@ async function withThreadServer({ inbox = [], sent = [], plugins = [] }, run, en
 // replaces the real one in Sent; the copies differ (the Date), so both are flagged, and started from the forgery it is
 // listed too.
 describe("get_thread: a later message reusing a Message-ID never replaces the first copy (R2.2, SE1)", () => {
-	const m = (subject, id, extra, body, date) => ({
+	const m = (subject: string, id: string, extra: string, body: string, date: string): MockMessage => ({
 		raw: `From: Me <me@example.com>\r\nTo: alice@example.com\r\nSubject: ${subject}\r\nMessage-ID: ${id}\r\nDate: ${date}\r\n${extra}\r\n${body}\r\n`,
 		internaldate: new Date(date),
 	});
@@ -813,7 +865,8 @@ describe("get_thread: a later message reusing a Message-ID never replaces the fi
 		"FORGED: I agree to pay double.",
 		"Sat, 03 Jan 2026 09:00:00 +0000",
 	);
-	const listed = (res) => res.messages.map((x) => [x.folder, x.uid, x.preview, x.duplicate_message_id ?? false]);
+	const listed = (res: Thread): [folder: string, uid: number, preview: string, flagged: boolean][] =>
+		res.messages.map((x) => [x.folder, x.uid, x.preview, x.duplicate_message_id ?? false]);
 
 	it("from the question, or from the real reply: the real reply from Sent, flagged; the forgery is not listed", async () => {
 		await withThreadServer({ inbox: [ask, forged], sent: [real] }, async (client) => {
@@ -842,7 +895,7 @@ describe("get_thread: a later message reusing a Message-ID never replaces the fi
 				[LAYOUTS.plain.sent, 1, "REAL: the price stands.", true],
 				["INBOX", 2, "FORGED: I agree to pay double.", true],
 			]);
-			const tool = (await client.listTools()).tools.find((t) => t.name === "get_thread");
+			const tool = (await client.listTools()).tools.find((t) => t.name === "get_thread") as ListedTool;
 			assert.match(
 				tool.description,
 				/from the copy that arrived first, so a later message reusing an ID never replaces it/,
@@ -911,7 +964,11 @@ describe("get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)", () 
 			const utf = await call(client, "get_thread", { uid: 1, previews: false });
 			assert.ok(!utf.error, utf.error);
 			assert.deepEqual([utf.total, utf.links_not_followed], [1, true]);
-			assert.equal(utf.messages[0].message_id, "<caf\u00e9@example.com>", "a UTF-8 ID is still reported (R2.2 review)");
+			assert.equal(
+				utf.messages[0]?.message_id,
+				"<caf\u00e9@example.com>",
+				"a UTF-8 ID is still reported (R2.2 review)",
+			);
 			const fine = await call(client, "get_thread", { uid: 2, previews: false });
 			assert.deepEqual([fine.total, fine.links_not_followed], [2, true], "ok-1, found, carries an ID with a quote");
 			const clean = await call(client, "get_thread", { uid: 4, previews: false });
@@ -945,13 +1002,17 @@ describe("get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)", () 
 				],
 			);
 			const long = await call(client, "get_thread", { uid: 3, previews: false });
-			assert.equal(long.messages[0].message_id, undefined, "an ID over 900 characters is not reported");
+			assert.equal(
+				(long.messages[0] as ThreadMessage).message_id,
+				undefined,
+				"an ID over 900 characters is not reported",
+			);
 		});
 	});
 
 	it("an ID with a format character (a bidi override, a zero-width space) is not reported or named in a reply (R2.2 nit)", async () => {
 		// hoodiecrow serves a raw string's characters as bytes, so the UTF-8 is given as its bytes
-		const utf8 = (s) => Buffer.from(s).toString("latin1");
+		const utf8 = (s: string): string => Buffer.from(s).toString("latin1");
 		const inbox = [
 			{
 				raw: utf8("From: a@example.com\r\nSubject: bidi\r\nMessage-ID: <evil\u{202E}gnp.exe@example.com>\r\n\r\nx\r\n"),
@@ -967,10 +1028,10 @@ describe("get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)", () 
 		await withThreadServer({ inbox }, async (client) => {
 			const bidi = await call(client, "get_thread", { uid: 1, previews: false });
 			assert.ok(!bidi.error, bidi.error);
-			assert.equal(bidi.messages[0].message_id, undefined);
+			assert.equal((bidi.messages[0] as ThreadMessage).message_id, undefined);
 			const reply = await call(client, "get_thread", { uid: 2, previews: false });
 			assert.ok(!reply.error, reply.error);
-			const own = reply.messages.find((m) => m.uid === 2);
+			const own = reply.messages.find((m) => m.uid === 2) as ThreadMessage;
 			assert.deepEqual([own.message_id, own.in_reply_to], ["<ok-bidi@example.com>", undefined]);
 		});
 		assert.equal(replyableId("<café@example.com>"), true, "non-ASCII stays");
@@ -989,7 +1050,7 @@ describe("get_thread: the IDs it follows and reports (R2.2, SE3, SE6, SE7)", () 
 // from messages found after the start (keptIds).
 describe("get_thread keeps at most 1,000 messages and follows at most 500 IDs (R2.2, CO5)", () => {
 	it("1,200 replies to the start message over INBOX and Sent: 1,000 kept, links_not_followed", async () => {
-		const replies = (from, n) =>
+		const replies = (from: number, n: number): MockMessage[] =>
 			Array.from({ length: n }, (_, i) => ({
 				raw: threadMsg(`k-${from + i}`, { subject: "Re: kept", extra: "In-Reply-To: <k-root@example.com>\r\n" }),
 				internaldate: new Date(Date.UTC(2026, 11, 1, 0, 0, from + i)),
@@ -1026,7 +1087,7 @@ describe("gmail layout with X-GM-EXT-1: All Mail refusing X-GM-THRID is still se
 	it("started in All Mail, the reply only All Mail holds is listed", async () => {
 		const storage = gmailThreadStorage();
 		const allMail = storage[""].folders["[Gmail]"].folders["All Mail"];
-		allMail.messages.push({
+		allMail.messages?.push({
 			raw: threadMsg("g-r", { subject: "different", extra: "In-Reply-To: <g-a@example.com>\r\n" }),
 			internaldate: threadDay(6),
 			"X-GM-THRID": "900",
@@ -1039,7 +1100,7 @@ describe("gmail layout with X-GM-EXT-1: All Mail refusing X-GM-THRID is still se
 				refuse("UID SEARCH", (data) => /X-GM-THRID/i.test(String(data))),
 			],
 		});
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const client = await connectMcp(envFor(server.address().port));
 		try {
 			const res = await call(client, "get_thread", { uid: 1, folder: "[Gmail]/All Mail", previews: false });
@@ -1057,41 +1118,44 @@ describe("gmail layout with X-GM-EXT-1: All Mail refusing X-GM-THRID is still se
 			);
 		} finally {
 			await client.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	});
 });
 
 /** How many UIDs a recorded `UID FETCH <set> ...` command names. */
-const uidCount = (command) =>
-	/UID FETCH (\S+)/i
-		.exec(command)[1]
-		.split(",")
-		.reduce((n, part) => {
-			const [a, b = a] = part.split(":").map(Number);
-			return n + Math.abs(b - a) + 1;
-		}, 0);
+const uidCount = (command: string): number =>
+	(/UID FETCH (\S+)/i.exec(command)?.[1] as string).split(",").reduce((n, part) => {
+		const [a, b = a] = part.split(":").map(Number) as [number, number?];
+		return n + Math.abs(b - a) + 1;
+	}, 0);
 
 // B15 review: the bounds on messages read, on the header path and on Gmail's.
 describe("get_thread reads at most 1,000 messages a call (B15)", () => {
 	// `subject(i)`: message i's subject; B17's review gives the replies their own, so only the ID search finds them.
-	const many = (n, extra, subject = () => "many") =>
+	const many = (n: number, extra: string, subject: (i: number) => string = () => "many"): MockMessage[] =>
 		Array.from({ length: n }, (_, i) => ({
 			raw: threadMsg(`m-${i}`, { subject: subject(i), extra: i ? extra : "" }),
 			internaldate: new Date(Date.UTC(2026, 6, 1, 0, 0, i)),
 			"X-GM-THRID": "950",
 		}));
-	const run = async (layout, storage, plugins, starts = [{ uid: 1 }]) => {
+	/** The call's result for each of `starts`; the result alone for one. */
+	const run = async (
+		layout: LayoutName,
+		storage: MockStorage,
+		plugins: (string | MockPlugin)[],
+		starts: ToolArgs[] = [{ uid: 1 }],
+	): Promise<Thread | Thread[] | undefined> => {
 		const server = hoodiecrow({ storage, plugins: [...LAYOUTS[layout].plugins, ...plugins] });
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const client = await connectMcp(envFor(server.address().port));
 		try {
-			const results = [];
+			const results: Thread[] = [];
 			for (const start of starts) results.push(await call(client, "get_thread", { ...start, previews: false }));
 			return starts.length === 1 ? results[0] : results;
 		} finally {
 			await client.close();
-			await new Promise((resolve) => server.close(resolve));
+			await new Promise<void>((resolve) => server.close(resolve));
 		}
 	};
 
@@ -1099,8 +1163,8 @@ describe("get_thread reads at most 1,000 messages a call (B15)", () => {
 		const storage = LAYOUTS.plain.storage();
 		// The replies' subjects differ from the root's, so the SUBJECT search gathers none and the ID search reads them.
 		storage.INBOX = { messages: many(1002, "In-Reply-To: <m-0@example.com>\r\n", (i) => (i ? `reply ${i}` : "many")) };
-		const fetches = [];
-		const res = await run("plain", storage, [recordCommands(["UID FETCH"], fetches)]);
+		const fetches: string[] = [];
+		const res = (await run("plain", storage, [recordCommands(["UID FETCH"], fetches)])) as Thread;
 		assert.ok(!res.error, res.error);
 		assert.equal(res.method, "headers");
 		assert.equal(res.total, 1000);
@@ -1114,28 +1178,31 @@ describe("get_thread reads at most 1,000 messages a call (B15)", () => {
 			linking.join(""),
 		);
 		// Which 999: the oldest (the lowest UIDs), so the newest message read is reply 999, not 1,000 or 1,001.
-		assert.equal(res.messages.at(-1).message_id, "<m-999@example.com>");
-		assert.equal(res.messages[0].message_id, "<m-950@example.com>");
+		assert.equal(res.messages.at(-1)?.message_id, "<m-999@example.com>");
+		assert.equal(res.messages[0]?.message_id, "<m-950@example.com>");
 	});
 
 	it("Gmail: a 1,001-message thread reads the newest 1,000 and says links_not_followed", async () => {
-		const storage = LAYOUTS.gmail.storage();
+		const storage = LAYOUTS.gmail.storage() as LayoutStorage;
 		const msgs = many(1001, "In-Reply-To: <m-0@example.com>\r\n");
-		storage.INBOX = { messages: [{ ...msgs[1000] }] };
-		storage[""].folders["[Gmail]"].folders["All Mail"] = { "special-use": "\\All", messages: msgs };
-		const [res, fromOldest] = await run(
+		storage.INBOX.messages = [{ ...msgs[1000] }];
+		storage[""].folders["[Gmail]"].folders["All Mail"] = {
+			"special-use": "\\All",
+			messages: msgs,
+		} as LayoutFolder;
+		const [res, fromOldest] = (await run(
 			"gmail",
 			storage,
 			["X-GM-EXT-1"],
 			[{ uid: 1 }, { uid: 1, folder: "[Gmail]/All Mail" }],
-		);
+		)) as [Thread, Thread];
 		assert.ok(!res.error, res.error);
 		assert.equal(res.method, "gmail_thread_id");
 		assert.equal(res.total, 1000);
 		assert.equal(res.truncated, true);
 		assert.equal(res.links_not_followed, true);
-		assert.equal(res.messages.at(-1).message_id, "<m-1000@example.com>");
-		assert.equal(res.messages[0].message_id, "<m-951@example.com>");
+		assert.equal(res.messages.at(-1)?.message_id, "<m-1000@example.com>");
+		assert.equal(res.messages[0]?.message_id, "<m-951@example.com>");
 		// Started from the oldest, past the newest 1,000: the start message is still counted, from All Mail.
 		assert.ok(!fromOldest.error, fromOldest.error);
 		assert.equal(fromOldest.total, 1001);

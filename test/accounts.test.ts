@@ -943,7 +943,7 @@ for (const way of ["numbered", "file"]) {
 				assert.ok(names.includes(name), `${name}: allowed by work, so listed`);
 			for (const tool of tools) {
 				const prop = tool.inputSchema.properties.account;
-				// The read tools that take several accounts (B22) take "all" or a list as well; test/multiread.test.js pins them.
+				// The read tools that take several accounts (B22) take "all" or a list as well; test/multiread.test.ts pins them.
 				const one = ["list_folders", "list_emails", "search_emails"].includes(tool.name) ? prop.anyOf[0] : prop;
 				assert.deepEqual([one.type, one.enum.filter((n) => n !== "all")], ["string", ["work", "home"]], tool.name);
 				assert.ok(tool.inputSchema.required.includes("account"), tool.name);
@@ -972,7 +972,7 @@ for (const way of ["numbered", "file"]) {
 				(await call(mcp, "list_folders", { account: "office" })).error,
 				'Error: Unknown account "office": the accounts are work, home',
 			);
-			// "all" and a list are only for list_folders, list_emails and search_emails (B22, test/multiread.test.js).
+			// "all" and a list are only for list_folders, list_emails and search_emails (B22, test/multiread.test.ts).
 			assert.match(
 				(await call(mcp, "list_drafts", { account: "all" })).error,
 				/^Error: list_drafts takes one account, not "all" or a list/,

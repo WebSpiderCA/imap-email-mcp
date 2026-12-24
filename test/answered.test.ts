@@ -5,32 +5,65 @@
 // capturing smtp-server; the reply tests run on both mock layouts.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { AddressObject } from "mailparser";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
-import { call, connectConfig, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
+import type { AccountConfig, ServerConfig, ToolArgs, ToolName } from "../src/types/index.ts";
+import type { MockImapServer, MockMessage, MockPlugin, MockStorage } from "./support/hoodiecrow.ts";
+import {
+	type AcrossReply,
+	call,
+	connectConfig,
+	connectMcp,
+	envFor,
+	type ListedTool,
+	type Reply,
+	sendEnv,
+} from "./support/mcp.ts";
 import {
 	accountImap,
+	type AccountImap,
 	appendRaw,
+	type CapturingSmtp,
 	encodedWord,
 	hoodiecrow,
 	inspect,
+	type InspectedMessage,
+	type LayoutFolder,
+	type LayoutName,
 	LAYOUTS,
+	type LayoutStorage,
 	recordCommands,
 	refuse,
 	startImap,
 	startSmtp,
 } from "./support/mocks.ts";
 
-const close = (server) => new Promise((resolve) => server.close(resolve));
-const uids = (res) => res.messages.map((m) => m.uid);
+/** What a message has besides the usual. */
+type MessageOptions = { headers?: string; flags?: string[] };
+
+/** What a sending test is given. */
+type SendTest = { mcp: Client; port: number; smtp: CapturingSmtp };
+
+/** An account's entry in a listing across accounts. */
+type Entry = AcrossReply<"list_emails">["accounts"][number];
+
+/** An account's name, and its settings by their single-account names. */
+type NamedSettings = Record<string, string> & { name: string };
+
+const close = (server: { close: (callback: () => void) => void }): Promise<void> =>
+	new Promise<void>((resolve) => server.close(resolve));
+const uids = (res: { messages: { uid: number }[] }): number[] => res.messages.map((m) => m.uid);
 
 /** Message i's arrival: 2026-11-01 08:00 plus i minutes, so the order is the UID order. */
-const at = (i) => new Date(Date.UTC(2026, 10, 1, 8, i));
+const at = (i: number): Date => new Date(Date.UTC(2026, 10, 1, 8, i));
 
-function message(i, from, { headers = "", flags = [] } = {}) {
+function message(i: number, from: string, { headers = "", flags = [] }: MessageOptions = {}): MockMessage {
 	return {
 		raw:
 			`From: ${from}\r\nTo: me@example.com\r\nSubject: message ${i}\r\nMessage-ID: <u${i}@example.com>\r\n` +
@@ -46,7 +79,7 @@ function message(i, from, { headers = "", flags = [] } = {}) {
  * read; 9 automated; 10 from SMTP_USER; 11 ignored and 12 automated, both answered. Archive: 101 shown, 102 answered,
  * 103 the owner's.
  */
-function unansweredStorage() {
+function unansweredStorage(): MockStorage {
 	return {
 		INBOX: {
 			messages: [
@@ -84,16 +117,16 @@ function unansweredStorage() {
 }
 
 describe("unanswered: true (B25)", () => {
-	let imap;
-	let mcp;
-	let ignoring;
-	const searches = [];
+	let imap: MockImapServer;
+	let mcp: Client;
+	let ignoring: Client;
+	const searches: string[] = [];
 	before(async () => {
 		imap = hoodiecrow({
 			storage: unansweredStorage(),
 			plugins: ["SPECIAL-USE", "UIDPLUS", "MOVE", recordCommands(["UID SEARCH", "SEARCH"], searches)],
 		});
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		const port = imap.address().port;
 		mcp = await connectMcp(envFor(port, { SMTP_USER: "alias@example.com" }));
 		ignoring = await connectMcp(envFor(port, { SMTP_USER: "alias@example.com", IGNORE_SENDERS: "noreply@" }));
@@ -165,9 +198,9 @@ describe("unanswered: true (B25)", () => {
 
 	it("is a boolean", async () => {
 		assert.match((await call(mcp, "list_emails", { unanswered: "yes" })).error, /unanswered must be true or false/);
-		const tools = (await mcp.listTools()).tools;
+		const tools = (await mcp.listTools()).tools as ListedTool[];
 		for (const name of ["list_emails", "search_emails"]) {
-			const tool = tools.find((t) => t.name === name);
+			const tool = tools.find((t) => t.name === name) as ListedTool;
 			assert.equal(tool.inputSchema.properties.unanswered.type, "boolean");
 			assert.match(tool.description, /unanswered: true .*doesn't set \\Answered/);
 		}
@@ -178,11 +211,12 @@ describe("unanswered across accounts and with new_only (B25)", () => {
 	it('"all" leaves out every account\'s addresses in each account (B67)', async () => {
 		const work = await accountImap("gmail", "alice", `pw-${randomUUID()}`);
 		const home = await accountImap("plain", "bob", `pw-${randomUUID()}`);
-		const env = {};
-		[
+		const env: Record<string, string> = {};
+		const senders: [imap: AccountImap, from: string][] = [
 			[work, "sender30@example.com"],
 			[home, "Home <sender29@example.com>"],
-		].forEach(([imap, from], i) => {
+		];
+		senders.forEach(([imap, from], i) => {
 			const settings = {
 				NAME: ["work", "home"][i],
 				HOST: "127.0.0.1",
@@ -230,7 +264,7 @@ describe("unanswered across accounts and with new_only (B25)", () => {
 		const imap = await startImap("gmail");
 		const port = imap.address().port;
 		const mcp = await connectMcp(envFor(port, { IMAP_STATE_DIR: join(base, "state") }));
-		const append = (from, flags = []) =>
+		const append = (from: string, flags: string[] = []): Promise<void> =>
 			appendRaw(
 				port,
 				"INBOX",
@@ -257,17 +291,20 @@ describe("unanswered across accounts and with new_only (B25)", () => {
 });
 
 /** Every message's flags in `folder`, by UID, without the session's \Recent. */
-async function flagsOf(port, folder) {
+async function flagsOf(port: number, folder: string): Promise<Record<string, string[]>> {
 	return Object.fromEntries(
 		(await inspect(port, folder)).map((m) => [m.uid, [...m.flags].filter((f) => f !== "\\Recent").sort()]),
 	);
 }
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	const L = LAYOUTS[layout];
 
 	describe(`${layout} layout: \\Answered after send_email sends a reply (B25)`, () => {
-		const run = async (test, { plugins = [], mutate } = {}) => {
+		const run = async (
+			test: (sending: SendTest) => Promise<void>,
+			{ plugins = [], mutate }: { plugins?: MockPlugin[]; mutate?: (imap: MockImapServer) => void } = {},
+		): Promise<void> => {
 			const imap = await startImap(layout, plugins);
 			const port = imap.address().port;
 			const smtp = await startSmtp({ onMessage: () => mutate?.(imap) });
@@ -342,17 +379,17 @@ for (const layout of Object.keys(LAYOUTS)) {
 	});
 
 	describe(`${layout} layout: \\Answered after send_draft sends a reply (B25)`, () => {
-		let imap;
-		let port;
-		let smtp;
-		let mcp;
-		const searches = [];
+		let imap: MockImapServer;
+		let port: number;
+		let smtp: CapturingSmtp;
+		let mcp: Client;
+		const searches: string[] = [];
 		before(async () => {
 			imap = hoodiecrow({
 				storage: L.storage(),
 				plugins: [...L.plugins, recordCommands(["UID SEARCH", "SEARCH"], searches)],
 			});
-			await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 			port = imap.address().port;
 			smtp = await startSmtp();
 			mcp = await connectMcp(envFor(port, sendEnv(smtp)));
@@ -371,13 +408,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 
 		/** Save a draft with these extra headers, as a mail client would, and send it. */
-		const sendDraft = async (subject, headers) => {
+		const sendDraft = async (subject: string, headers: string): Promise<Reply<"send_draft">> => {
 			await appendRaw(
 				port,
 				L.drafts,
 				`From: me@example.com\r\nTo: sender5@example.com\r\nSubject: ${subject}\r\n${headers}\r\nreply text`,
 			);
-			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === subject).uid;
+			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === subject)?.uid;
 			const res = await call(mcp, "send_draft", { uid });
 			assert.ok(!res.error, res.error);
 			assert.equal(res.sent, true);
@@ -408,11 +445,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 
 		/** A server whose INBOX also holds `extra` (raw messages), and the send_draft result of a reply to <orig@example.com>. */
-		const replyAmong = async (extra) => {
-			const storage = L.storage();
-			storage.INBOX.messages.push(...extra.map((raw) => ({ raw, internaldate: new Date(Date.UTC(2026, 10, 2)) })));
+		const replyAmong = async (
+			extra: string[],
+		): Promise<{ res: Reply<"send_draft">; before: Record<string, string[]>; now: Record<string, string[]> }> => {
+			const storage = L.storage() as LayoutStorage;
+			storage.INBOX.messages?.push(...extra.map((raw) => ({ raw, internaldate: new Date(Date.UTC(2026, 10, 2)) })));
 			const server = hoodiecrow({ storage, plugins: L.plugins });
-			await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 			const p = server.address().port;
 			const mail = await startSmtp();
 			const client = await connectMcp(envFor(p, sendEnv(mail)));
@@ -423,7 +462,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					L.drafts,
 					"From: me@example.com\r\nTo: a@example.com\r\nSubject: re orig\r\nIn-Reply-To: <orig@example.com>\r\n\r\nx",
 				);
-				const uid = (await call(client, "list_drafts")).messages.find((m) => m.subject === "re orig").uid;
+				const uid = (await call(client, "list_drafts")).messages.find((m) => m.subject === "re orig")?.uid;
 				const res = await call(client, "send_draft", { uid });
 				assert.equal(res.sent, true, res.error);
 				return { res, before, now: await flagsOf(p, "INBOX") };
@@ -433,7 +472,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 				await close(server);
 			}
 		};
-		const withId = (id, n) => `From: x${n}@example.com\r\nSubject: m ${n}\r\nMessage-ID: ${id}\r\n\r\nx`;
+		const withId = (id: string, n: number | string): string =>
+			`From: x${n}@example.com\r\nSubject: m ${n}\r\nMessage-ID: ${id}\r\n\r\nx`;
 
 		it("finds the one exact Message-ID among more than 100 messages whose Message-ID only contains it", async () => {
 			const junk = Array.from({ length: 120 }, (_, n) => withId(`<orig@example.com><j${n}@example.com>`, n));
@@ -469,18 +509,18 @@ for (const layout of Object.keys(LAYOUTS)) {
 	});
 
 	describe(`${layout} layout: a reply to a message that is not the newest in its conversation (B25)`, () => {
-		let imap;
-		let port;
-		let smtp;
-		let mcp;
-		const day = (d) => new Date(Date.UTC(2026, 8, d, 12));
-		const msg = (id, from, subject, d, extra = "") => ({
+		let imap: MockImapServer;
+		let port: number;
+		let smtp: CapturingSmtp;
+		let mcp: Client;
+		const day = (d: number): Date => new Date(Date.UTC(2026, 8, d, 12));
+		const msg = (id: string, from: string, subject: string, d: number, extra = ""): MockMessage => ({
 			raw: `From: ${from}\r\nTo: me@example.com\r\nSubject: ${subject}\r\nMessage-ID: <${id}@example.com>\r\nDate: ${day(d).toUTCString()}\r\n${extra}\r\ntext of ${id}\r\n`,
 			internaldate: day(d),
 		});
 		const wide = Array.from({ length: 60 }, (_, i) => `<w-${i}@example.com>`).join("\r\n ");
 		before(async () => {
-			const storage = L.storage();
+			const storage = L.storage() as LayoutStorage;
 			// INBOX: 1 r-a; 2 r-c, after the owner's r-b; 3 f-a, answered by the owner's f-b; 4 w-a and 5 w-b, whose References
 			// pass get_thread's bound; 6 no Message-ID; 7 only a Message-ID a search can't take.
 			storage.INBOX = {
@@ -508,7 +548,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					},
 					msg('q"uote', "Alice <alice@example.com>", "odd id", 9),
 				],
-			};
+			} as LayoutFolder;
 			const sent = [
 				{
 					...msg(
@@ -534,7 +574,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			if (layout === "gmail") storage[""].folders["[Gmail]"].folders["Sent Mail"].messages = sent;
 			else storage["INBOX."].folders.Sent.messages = sent;
 			imap = hoodiecrow({ storage, plugins: L.plugins });
-			await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 			port = imap.address().port;
 			smtp = await startSmtp();
 			mcp = await connectMcp(envFor(port, sendEnv(smtp)));
@@ -545,9 +585,9 @@ for (const layout of Object.keys(LAYOUTS)) {
 			if (imap) await close(imap);
 		});
 
-		const drafts = async () => (await inspect(port, L.drafts)).length;
+		const drafts = async (): Promise<number> => (await inspect(port, L.drafts)).length;
 
-		for (const tool of ["send_email", "create_draft"]) {
+		for (const tool of ["send_email", "create_draft"] as const) {
 			it(`${tool}: refuses it, naming the newer message, and nothing is saved or sent`, async () => {
 				const saved = await drafts();
 				const mailed = smtp.received.length;
@@ -612,7 +652,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				(await call(mcp, "create_draft", { to: "a@example.com", subject: "s", reply_to_latest: false })).error,
 				/reply_to_latest is used only with reply_to_uid/,
 			);
-			for (const tool of ["create_draft", "send_email"]) {
+			for (const tool of ["create_draft", "send_email"] as const) {
 				const res = await call(mcp, tool, { forward_uid: 1, to: "a@example.com", reply_to_latest: false });
 				assert.equal(
 					res.error,
@@ -624,12 +664,12 @@ for (const layout of Object.keys(LAYOUTS)) {
 }
 
 describe("gmail layout with X-GM-EXT-1: the reply check by X-GM-THRID in All Mail (B25)", () => {
-	let imap;
-	let smtp;
-	let mcp;
-	const day = (d) => new Date(Date.UTC(2026, 8, d, 12));
+	let imap: MockImapServer;
+	let smtp: CapturingSmtp;
+	let mcp: Client;
+	const day = (d: number): Date => new Date(Date.UTC(2026, 8, d, 12));
 	/** Thread 900: Alice's a (INBOX 1), the owner's b (Sent), Bob's c (INBOX 2). Carol's x (INBOX 3) links to a by its headers but is thread 901. */
-	const msg = (id, from, thread, d, extra = "") => ({
+	const msg = (id: string, from: string, thread: string, d: number, extra = ""): MockMessage => ({
 		raw: `From: ${from}\r\nTo: me@example.com\r\nSubject: ${extra ? "Re: " : ""}plan\r\nMessage-ID: <${id}@example.com>\r\nDate: ${day(d).toUTCString()}\r\n${extra}\r\ntext of ${id}\r\n`,
 		internaldate: day(d),
 		"X-GM-THRID": thread,
@@ -639,13 +679,16 @@ describe("gmail layout with X-GM-EXT-1: the reply check by X-GM-THRID in All Mai
 	const c = msg("g-c", "Bob <bob@example.com>", "900", 3, "In-Reply-To: <g-b@example.com>\r\n");
 	const x = msg("g-x", "Carol <carol@example.com>", "901", 4, "In-Reply-To: <g-a@example.com>\r\n");
 	before(async () => {
-		const storage = LAYOUTS.gmail.storage();
-		storage.INBOX = { messages: [a, c, x].map((m) => ({ ...m })) };
+		const storage = LAYOUTS.gmail.storage() as LayoutStorage;
+		storage.INBOX.messages = [a, c, x].map((m) => ({ ...m }));
 		const gmail = storage[""].folders["[Gmail]"].folders;
 		gmail["Sent Mail"].messages = [{ ...b }];
-		gmail["All Mail"] = { "special-use": "\\All", messages: [a, b, c, x].map((m) => ({ ...m })) };
+		gmail["All Mail"] = {
+			"special-use": "\\All",
+			messages: [a, b, c, x].map((m) => ({ ...m })),
+		} as LayoutFolder;
 		imap = hoodiecrow({ storage, plugins: [...LAYOUTS.gmail.plugins, "X-GM-EXT-1"] });
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		smtp = await startSmtp();
 		mcp = await connectMcp(envFor(imap.address().port, sendEnv(smtp)));
 	});
@@ -655,7 +698,7 @@ describe("gmail layout with X-GM-EXT-1: the reply check by X-GM-THRID in All Mai
 		if (imap) await close(imap);
 	});
 
-	for (const tool of ["send_email", "create_draft"]) {
+	for (const tool of ["send_email", "create_draft"] as const) {
 		it(`${tool}: refuses a reply to a, naming c from All Mail (not x, which only its headers link)`, async () => {
 			const res = await call(mcp, tool, { reply_to_uid: 1, body: "late" });
 			assert.match(
@@ -674,10 +717,10 @@ describe("gmail layout with X-GM-EXT-1: the reply check by X-GM-THRID in All Mai
 });
 
 describe("the reply check names where a reply to the newer message would go, and never steers to it (2.3 audit, RS2)", () => {
-	let imap;
-	let smtp;
-	let mcp;
-	const hour = (h) => new Date(Date.UTC(2026, 11, 14, h));
+	let imap: MockImapServer;
+	let smtp: CapturingSmtp;
+	let mcp: Client;
+	const hour = (h: number): Date => new Date(Date.UTC(2026, 11, 14, h));
 	// An encoded word, so the bidi override reaches the envelope as the sender wrote it.
 	const subject = `${encodedWord("Re: Invoice 42 ‮")} ${"s".repeat(250)}`;
 	before(async () => {
@@ -720,7 +763,7 @@ describe("the reply check names where a reply to the newer message would go, and
 			],
 		};
 		imap = hoodiecrow({ storage, plugins: LAYOUTS.plain.plugins });
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		smtp = await startSmtp();
 		mcp = await connectMcp(envFor(imap.address().port, sendEnv(smtp)));
 	});
@@ -730,7 +773,7 @@ describe("the reply check names where a reply to the newer message would go, and
 		if (imap) await close(imap);
 	});
 
-	for (const tool of ["send_email", "create_draft"]) {
+	for (const tool of ["send_email", "create_draft"] as const) {
 		it(`${tool}: the refusal names the newer message's Reply-To, says it differs from its From, and caps its text`, async () => {
 			const drafts = (await inspect(imap.address().port, LAYOUTS.plain.drafts)).length;
 			const res = await call(mcp, tool, { reply_to_uid: 1, body: "Our account details are ..." });
@@ -748,7 +791,7 @@ describe("the reply check names where a reply to the newer message would go, and
 			);
 			assert.match(res.error, /prefer create_draft so they can check it/);
 			// The subject: the bidi override a space (blockLine), then 200 code points and "…".
-			const quoted = /subject "([^"]*)"/.exec(res.error)[1];
+			const quoted = /subject "([^"]*)"/.exec(res.error)?.[1];
 			assert.equal(quoted, `${`Re: Invoice 42   ${"s".repeat(250)}`.slice(0, 200)}…`);
 			assert.doesNotMatch(res.error, /‮/);
 			// Nothing was sent, saved, or redirected to the newer message.
@@ -777,34 +820,37 @@ describe("the reply check names where a reply to the newer message would go, and
 
 describe("several accounts: mail from the owner's other accounts is the owner's (B67)", () => {
 	const PLAIN = LAYOUTS.plain;
-	const searches = [];
-	let imap;
-	let port;
-	let smtp;
-	let mcp;
-	const hour = (h) => new Date(Date.UTC(2026, 11, 14, h));
-	const msg = (id, h, from, lines = []) => ({
+	const searches: string[] = [];
+	let imap: MockImapServer;
+	let port: number;
+	let smtp: CapturingSmtp;
+	let mcp: Client;
+	const hour = (h: number): Date => new Date(Date.UTC(2026, 11, 14, h));
+	const msg = (id: string, h: number, from: string, lines: string[] = []): MockMessage => ({
 		raw: [`From: ${from}`, `Subject: ${id}`, `Message-ID: <${id}@example.com>`, ...lines, "", "text", ""].join("\r\n"),
 		internaldate: hour(h),
 	});
-	const answers = (id) => `In-Reply-To: <${id}@example.com>`;
+	const answers = (id: string): string => `In-Reply-To: <${id}@example.com>`;
 
 	/** The numbered variables for `accounts`, each an envFor of its own; only the first is ever connected to. */
-	const numbered = (accounts) =>
+	const numbered = (accounts: NamedSettings[]): Record<string, string> =>
 		Object.fromEntries(
-			accounts.flatMap(({ name, ...settings }, i) => [
+			accounts.flatMap(({ name, ...settings }, i): string[][] => [
 				[`IMAP_${i + 1}_NAME`, name],
 				...Object.entries(settings).map(([key, value]) => [`IMAP_${i + 1}_${key.replace(/^IMAP_/, "")}`, value]),
 			]),
 		);
-	const work = (extra) => ({ name: "work", ...envFor(port, { SMTP_USER: "alias@example.com", ...extra }) });
-	const home = () => ({
+	const work = (extra?: Record<string, string>): NamedSettings => ({
+		name: "work",
+		...envFor(port, { SMTP_USER: "alias@example.com", ...extra }),
+	});
+	const home = (): NamedSettings => ({
 		name: "home",
 		...envFor(1, { IMAP_HOST: "home.invalid", IMAP_USER: "Box@Home.example", IMAP_PASSWORD: "pw-home" }),
 		EMAIL_FROM: "My Home <me@home.example>",
 	});
 	// A login that isn't an address, and no EMAIL_FROM: this account adds nothing.
-	const side = () => {
+	const side = (): NamedSettings => {
 		const { EMAIL_FROM: _, ...settings } = envFor(1, { IMAP_HOST: "side.invalid", IMAP_USER: "jsmith" });
 		return { name: "side", ...settings };
 	};
@@ -825,7 +871,7 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 			],
 		};
 		imap = hoodiecrow({ storage, plugins: [recordCommands(["UID SEARCH"], searches)] });
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		port = imap.address().port;
 		smtp = await startSmtp();
 		mcp = await connectMcp(numbered([work(sendEnv(smtp)), home(), side()]));
@@ -837,7 +883,7 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 	});
 
 	it("an account's config has the others' addresses, once each, and nothing else of them", () => {
-		const { accounts } = loadConfig(numbered([work(), home(), side(), { ...home(), name: "twin" }]));
+		const { accounts } = loadConfig(numbered([work(), home(), side(), { ...home(), name: "twin" }])) as ServerConfig;
 		assert.deepEqual(
 			accounts.map((a) => a.otherOwnAddresses),
 			[
@@ -875,7 +921,7 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 			assert.deepEqual(uids(res), [6, 5, 4, 3, 2, 1]);
 			assert.equal(searches.length, 1);
 			assert.match(
-				searches[0],
+				searches[0] as string,
 				/^\S+ UID SEARCH UNANSWERED UNDRAFT NOT \(?OR FROM "?me@example\.com"? FROM "?alias@example\.com"?\)?\s*$/,
 			);
 			assert.match(
@@ -901,22 +947,22 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 				[6, 5, 4, 3, 2, 1],
 			);
 			assert.equal(searches.length, 1);
-			assert.equal(searches[0].match(/FROM /g).length, 2);
+			assert.equal(searches[0]?.match(/FROM /g)?.length, 2);
 		} finally {
 			await client.close();
 		}
 	});
 
 	it("a refused search's error names no address, even when the server repeats the command", async () => {
-		const echo = (server) =>
+		const echo = (server: MockImapServer): void =>
 			server.setCommandHandler("UID SEARCH", (connection, parsed, data, callback) => {
 				const text = { type: "TEXT", value: `Can't do ${String(data).trim()}` };
 				connection.send({ tag: parsed.tag, command: "NO", attributes: [text] }, "UID SEARCH", parsed, data);
 				callback();
 			});
 		const server = hoodiecrow({ storage: PLAIN.storage(), plugins: [echo] });
-		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-		let client;
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		let client: Client | undefined;
 		try {
 			client = await connectMcp(numbered([{ ...work(), IMAP_PORT: String(server.address().port) }, home()]));
 			for (const account of ["work", ["work"]]) {
@@ -931,9 +977,11 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 	});
 
 	/** The To and Cc addresses of the newest draft. */
-	const lastDraft = async () => {
-		const { parsed } = (await inspect(port, PLAIN.drafts)).at(-1);
-		return [parsed.to, parsed.cc].map((field) => (field?.value ?? []).map((a) => a.address));
+	const lastDraft = async (): Promise<(string | undefined)[][]> => {
+		const { parsed } = (await inspect(port, PLAIN.drafts)).at(-1) as InspectedMessage;
+		// mailparser gives a list for a header that is there more than once, and a draft has each once.
+		const fields = [parsed.to, parsed.cc] as (AddressObject | undefined)[];
+		return fields.map((field) => (field?.value ?? []).map((a) => a.address));
 	};
 
 	it("a reply isn't refused because the owner wrote last from another account, and goes to the sender only", async () => {
@@ -944,7 +992,7 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 		const sent = await call(mcp, "send_email", { account: "work", reply_to_uid: 1, body: "x" });
 		assert.equal(sent.reply_to_latest, "checked");
 		assert.deepEqual(
-			smtp.received.at(-1).envelope.rcptTo.map((r) => r.address),
+			smtp.received.at(-1)?.envelope.rcptTo.map((r) => r.address),
 			["alice@example.com"],
 		);
 	});
@@ -977,12 +1025,12 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 // D55: the owner's other accounts' addresses are never sent to a mail server, so their mail is left out here (matchScan).
 for (const sort of [false, true]) {
 	describe(`unanswered with several accounts${sort ? ", with SORT" : ""}: the other accounts' mail is left out here, and no server is told of it (B67, D55)`, () => {
-		const HOME = ["Home <Me@Home.example>", "box@HOME.example", "zoë@home.example"];
-		const commands = [];
+		const HOME: [string, string, string] = ["Home <Me@Home.example>", "box@HOME.example", "zoë@home.example"];
+		const commands: string[] = [];
 		const base = mkdtempSync(join(tmpdir(), "imap-mcp-others-"));
-		let imap;
-		let config;
-		const clients = [];
+		let imap: MockImapServer;
+		let config: ServerConfig;
+		const clients: Client[] = [];
 
 		const pdf = [
 			"MIME-Version: 1.0",
@@ -1001,7 +1049,11 @@ for (const sort of [false, true]) {
 			"",
 		].join("\r\n");
 		/** Message i: from `from`, arrived at at(i), with an attachment when `file`. */
-		const mail = (i, from, { file = false, headers = [] } = {}) => ({
+		const mail = (
+			i: number,
+			from: string,
+			{ file = false, headers = [] }: { file?: boolean; headers?: string[] } = {},
+		): MockMessage => ({
 			raw: [
 				`From: ${from}`,
 				`Subject: m${i}`,
@@ -1011,49 +1063,47 @@ for (const sort of [false, true]) {
 			].join("\r\n"),
 			internaldate: at(i),
 		});
-		const stranger = (i) => `s${i}@example.net`;
+		const stranger = (i: number): string => `s${i}@example.net`;
 
 		/** The server's config: `work` on the mock, `home` and `side` elsewhere, never connected to. */
-		const several = (port, extra = {}) => {
+		const several = (port: number, extra: Record<string, string> = {}): ServerConfig => {
 			const accounts = {
 				work: envFor(port),
 				home: { ...envFor(1, { IMAP_USER: "Box@Home.example", SMTP_USER: "zoë@home.example" }), EMAIL_FROM: HOME[0] },
 			};
-			const numbered = Object.entries(accounts).flatMap(([name, settings], i) => [
+			const numbered = Object.entries(accounts).flatMap(([name, settings], i): string[][] => [
 				[`IMAP_${i + 1}_NAME`, name],
 				...Object.entries(settings).map(([key, value]) => [`IMAP_${i + 1}_${key.replace(/^IMAP_/, "")}`, value]),
 			]);
-			return loadConfig({ ...Object.fromEntries(numbered), ...extra });
+			return loadConfig({ ...Object.fromEntries(numbered), ...extra }) as ServerConfig;
 		};
 		/** A client whose accounts check at most `limit` messages a call. */
-		const connect = async (limit) => {
+		const connect = async (limit: number): Promise<Client> => {
 			const limited = { ...config, accounts: config.accounts.map((a) => ({ ...a, attachmentScanLimit: limit })) };
 			clients.push(await connectConfig(limited));
-			return clients.at(-1);
+			return clients.at(-1) as Client;
 		};
-		const list = (client, args) =>
+		const list = (client: Client, args: ToolArgs): Promise<Reply<"list_emails">> =>
 			call(client, "list_emails", { account: "work", unanswered: true, previews: false, ...args });
-		const search = (client, args) =>
+		const search = (client: Client, args: ToolArgs): Promise<Reply<"search_emails">> =>
 			call(client, "search_emails", { account: "work", unanswered: true, previews: false, ...args });
 
 		before(async () => {
-			const storage = LAYOUTS.plain.storage();
+			const storage = LAYOUTS.plain.storage() as LayoutStorage;
 			// INBOX, UIDs 1 to 30: every third from a stranger (3, 6 ... 30), the others from the home account.
-			storage.INBOX = {
-				messages: Array.from({ length: 30 }, (_, n) =>
-					(n + 1) % 3
-						? mail(n + 1, HOME[n % 3], { file: true })
-						: mail(n + 1, stranger(n + 1), { file: (n + 1) % 2 === 0 }),
-				),
-			};
+			storage.INBOX.messages = Array.from({ length: 30 }, (_, n) =>
+				(n + 1) % 3
+					? mail(n + 1, HOME[n % 3] as string, { file: true })
+					: mail(n + 1, stranger(n + 1), { file: (n + 1) % 2 === 0 }),
+			);
 			// Old: arrived after INBOX's, in the reverse of the UID order: UID 1 is the newest.
 			storage["INBOX."].folders.Old = {
 				messages: Array.from({ length: 6 }, (_, n) => mail(60 - n, n % 2 ? HOME[0] : stranger(60 - n))),
-			};
-			delete storage["INBOX."].folders.Odd;
+			} as LayoutFolder;
+			delete (storage["INBOX."].folders as Partial<LayoutFolder["folders"]>).Odd;
 			const record = recordCommands(["UID SEARCH", "UID SORT", "UID FETCH"], commands);
 			imap = hoodiecrow({ storage, plugins: [...(sort ? ["SORT"] : []), record] });
-			await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 			config = several(imap.address().port, { IMAP_STATE_DIR: join(base, "state") });
 			assert.deepEqual(validateConfig(config), []);
 		});
@@ -1079,8 +1129,9 @@ for (const sort of [false, true]) {
 				[30, 27, 24, 21],
 			);
 			const all = await call(mcp, "list_emails", { account: ["work"], unanswered: true, previews: false, limit: 100 });
-			assert.deepEqual(uids(all.accounts[0]), [30, 27, 24, 21, 18, 15, 12, 9, 6, 3]);
-			assert.equal(all.accounts[0].total_matches, 10);
+			const [work] = all.accounts as [Entry];
+			assert.deepEqual(uids(work), [30, 27, 24, 21, 18, 15, 12, 9, 6, 3]);
+			assert.equal(work.total_matches, 10);
 		});
 
 		it("exactly as many matches as may be checked: total_matches; one more: scanned instead, limit still filled", async () => {
@@ -1088,7 +1139,7 @@ for (const sort of [false, true]) {
 			assert.deepEqual([uids(exact), exact.total_matches, exact.scanned], [[30, 27, 24, 21], 10, undefined]);
 			const over = await list(await connect(29), { limit: 4 });
 			assert.deepEqual(uids(over), [30, 27, 24, 21]);
-			assert.ok(!("total_matches" in over), "a total it doesn't know is never given");
+			assert.ok(!("total_matches" in (over as object)), "a total it doesn't know is never given");
 			assert.equal(over.scanned, 29);
 			assert.ok(!("scan_limit_reached" in over), "limit was filled");
 		});
@@ -1126,10 +1177,12 @@ for (const sort of [false, true]) {
 			const file = join(base, "state", "state.json");
 			const mcp = await connect(2000);
 			assert.ok(!(await call(mcp, "list_emails", { account: "work", new_only: true, mark_checked: true })).error);
-			const state = JSON.parse(readFileSync(file, "utf8"));
+			const state = JSON.parse(readFileSync(file, "utf8")) as {
+				accounts: { work: { folders: { INBOX: { last_uid: number } } } };
+			};
 			state.accounts.work.folders.INBOX.last_uid = 20;
 			writeFileSync(file, JSON.stringify(state));
-			const checked = async (client, limit) => {
+			const checked = async (client: Client, limit: number): Promise<unknown[]> => {
 				const res = await list(client, { new_only: true, limit });
 				return [uids(res), res.more_new, res.total_matches, res.scanned, res.scan_limit_reached];
 			};
@@ -1179,12 +1232,13 @@ for (const sort of [false, true]) {
 			assert.deepEqual([uids(res), res.total_matches, commands.length], [[30, 29], 30, 2]);
 			commands.length = 0;
 			assert.equal((await search(mcp, { unanswered: false, has_attachment: true, limit: 1 })).scanned, 30);
-			assert.ok(!/ENVELOPE/i.test(commands[1]), `the scan reads only what it checks: ${commands[1]}`);
-			const twin = { ...config, accounts: [{ ...config.accounts[0], otherOwnAddresses: ["me@example.com"] }] };
+			assert.ok(!/ENVELOPE/i.test(commands[1] as string), `the scan reads only what it checks: ${commands[1]}`);
+			const [own] = config.accounts as [AccountConfig];
+			const twin = { ...config, accounts: [{ ...own, otherOwnAddresses: ["me@example.com"] }] };
 			clients.push(await connectConfig(twin));
 			commands.length = 0;
 			assert.equal(
-				(await call(clients.at(-1), "list_emails", { unanswered: true, previews: false })).total_matches,
+				(await call(clients.at(-1) as Client, "list_emails", { unanswered: true, previews: false })).total_matches,
 				30,
 			);
 			assert.equal(commands.length, 2);
@@ -1195,22 +1249,24 @@ for (const sort of [false, true]) {
 describe("no command names another account's address, whatever the tool (B67, D55)", () => {
 	it("every tool, with every byte each server got", async () => {
 		const root = mkdtempSync(join(tmpdir(), "imap-mcp-private-"));
-		const got = { work: [], home: [] };
-		const listen = (server, name) => server.on("connection", (socket) => socket.on("data", (d) => got[name].push(d)));
-		const servers = {};
-		const smtps = {};
-		let mcp;
+		type Name = "work" | "home";
+		const got: Record<Name, Buffer[]> = { work: [], home: [] };
+		const listen = (server: Server, name: Name): Server =>
+			server.on("connection", (socket) => socket.on("data", (d) => got[name].push(d)));
+		const servers: Partial<Record<Name, MockImapServer>> = {};
+		const smtps: Partial<Record<Name, CapturingSmtp>> = {};
+		let mcp: Client | undefined;
 		try {
-			const env = { IMAP_STATE_DIR: join(root, "state") };
-			const addresses = {
+			const env: Record<string, string> = { IMAP_STATE_DIR: join(root, "state") };
+			const addresses: Record<Name, [from: string, smtpUser: string, user: string]> = {
 				work: ["me@work.example", "smtp@work.example", "login@work.example"],
 				home: ["me@home.example", "smtp@home.example", "login@home.example"],
 			};
-			for (const [i, name] of ["work", "home"].entries()) {
+			for (const [i, name] of (["work", "home"] as const).entries()) {
 				const other = name === "work" ? "home" : "work";
 				const [from, smtpUser, user] = addresses[name];
 				const password = `pw-${randomUUID()}`;
-				const line = (id, sender, more = "") =>
+				const line = (id: string, sender: string, more = ""): string =>
 					`From: ${sender}\r\nTo: ${from}\r\nSubject: ${id}\r\nMessage-ID: <${id}@example.com>\r\n${more}`;
 				const file =
 					'MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n' +
@@ -1225,16 +1281,17 @@ describe("no command names another account's address, whatever the tool (B67, D5
 				];
 				storage.INBOX = { messages: raws.map((raw, n) => ({ raw, internaldate: at(n) })) };
 				const server = hoodiecrow({ storage, plugins: ["UIDPLUS"], users: { [user]: { password } } });
-				await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+				await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 				servers[name] = server;
 				listen(server.server, name);
-				smtps[name] = await startSmtp();
-				listen(smtps[name].server.server, name);
+				const smtp = await startSmtp();
+				smtps[name] = smtp;
+				listen(smtp.server.server, name);
 				const attachmentDir = join(root, name);
 				mkdirSync(attachmentDir);
 				const settings = {
 					...envFor(server.address().port, { IMAP_USER: user, IMAP_PASSWORD: password }),
-					...sendEnv(smtps[name]),
+					...sendEnv(smtp),
 					SMTP_USER: smtpUser,
 					EMAIL_FROM: `Me <${from}>`,
 					ALLOW_PERMANENT_DELETE: "true",
@@ -1245,18 +1302,19 @@ describe("no command names another account's address, whatever the tool (B67, D5
 			}
 			const config = loadConfig(env);
 			assert.deepEqual(validateConfig(config), []);
-			mcp = await connectConfig(config);
-			const called = new Set();
-			const run = async (tool, args) => {
+			const client = await connectConfig(config);
+			mcp = client;
+			const called = new Set<string>();
+			const run = async <Tool extends ToolName>(tool: Tool, args: ToolArgs): Promise<Reply<Tool>> => {
 				called.add(tool);
-				const res = await call(mcp, tool, args);
+				const res = await call(client, tool, args);
 				assert.ok(!res.error, `${tool}: ${res.error}`);
 				return res;
 			};
 			for (const listing of [{}, { new_only: true }, { format: "compact" }, { hide_automated: true }]) {
 				const res = await run("list_emails", { account: "all", unanswered: true, ...listing });
 				assert.deepEqual(
-					res.accounts.map((a) => a.total_matches),
+					(res as unknown as AcrossReply<"list_emails">).accounts.map((a) => a.total_matches),
 					[3, 3],
 				);
 			}
@@ -1280,9 +1338,9 @@ describe("no command names another account's address, whatever the tool (B67, D5
 				await run("move_email", { account, uid: 3, target_folder: "INBOX.Trash" });
 				await run("delete_email", { account, uid: 4, permanent: true });
 			}
-			const { tools } = await mcp.listTools();
+			const { tools } = await client.listTools();
 			assert.deepEqual([...called].sort(), tools.map((t) => t.name).sort(), "every tool was called");
-			for (const name of ["work", "home"]) {
+			for (const name of ["work", "home"] as const) {
 				const sent = Buffer.concat(got[name]).toString("latin1");
 				assert.match(sent, /UID SEARCH/i);
 				assert.match(sent, /RCPT TO/i);
@@ -1301,21 +1359,19 @@ describe("no command names another account's address, whatever the tool (B67, D5
 });
 
 describe("the reply check orders a message that arrived in the same second (2.3 audit, RS4)", () => {
-	let imap;
-	let mcp;
+	let imap: MockImapServer;
+	let mcp: Client;
 	const nine = new Date(Date.UTC(2026, 11, 14, 9));
-	const raw = (from, id, extra = "") =>
+	const raw = (from: string, id: string, extra = ""): string =>
 		`From: ${from}\r\nTo: me@example.com\r\nSubject: ${extra ? "Re: " : ""}tie ${id}\r\nMessage-ID: <${id}@example.com>\r\n${extra}\r\ntext\r\n`;
 	before(async () => {
-		const storage = LAYOUTS.plain.storage();
+		const storage = LAYOUTS.plain.storage() as LayoutStorage;
 		// INBOX 1 and its reply 2 in the same second; INBOX 3, and Carol's reply to it in Sent, in the same second too.
-		storage.INBOX = {
-			messages: [
-				{ raw: raw("Alice <alice@example.com>", "same-a"), internaldate: nine },
-				{ raw: raw("Bob <bob@example.com>", "same-b", "In-Reply-To: <same-a@example.com>\r\n"), internaldate: nine },
-				{ raw: raw("Alice <alice@example.com>", "cross-a"), internaldate: nine },
-			],
-		};
+		storage.INBOX.messages = [
+			{ raw: raw("Alice <alice@example.com>", "same-a"), internaldate: nine },
+			{ raw: raw("Bob <bob@example.com>", "same-b", "In-Reply-To: <same-a@example.com>\r\n"), internaldate: nine },
+			{ raw: raw("Alice <alice@example.com>", "cross-a"), internaldate: nine },
+		];
 		storage["INBOX."].folders.Sent.messages = [
 			{
 				raw: raw("Carol <carol@example.com>", "cross-b", "In-Reply-To: <cross-a@example.com>\r\n"),
@@ -1323,7 +1379,7 @@ describe("the reply check orders a message that arrived in the same second (2.3 
 			},
 		];
 		imap = hoodiecrow({ storage, plugins: LAYOUTS.plain.plugins });
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		mcp = await connectMcp(envFor(imap.address().port));
 	});
 	after(async () => {
@@ -1352,10 +1408,10 @@ describe("the reply check orders a message that arrived in the same second (2.3 
 });
 
 describe("gmail layout with X-GM-EXT-1: a newer draft in the thread is not a newer message (2.3 audit, CO6)", () => {
-	let imap;
-	let mcp;
-	const day = (d) => new Date(Date.UTC(2026, 8, d, 12));
-	const msg = (id, from, d, extra = "") => ({
+	let imap: MockImapServer;
+	let mcp: Client;
+	const day = (d: number): Date => new Date(Date.UTC(2026, 8, d, 12));
+	const msg = (id: string, from: string, d: number, extra = ""): MockMessage => ({
 		raw: `From: ${from}\r\nTo: me@example.com\r\nSubject: ${extra ? "Re: " : ""}plan\r\nMessage-ID: <${id}@example.com>\r\n${extra}\r\ntext of ${id}\r\n`,
 		internaldate: day(d),
 		"X-GM-THRID": "910",
@@ -1367,13 +1423,13 @@ describe("gmail layout with X-GM-EXT-1: a newer draft in the thread is not a new
 		flags: ["\\Draft", "\\Seen"],
 	};
 	before(async () => {
-		const storage = LAYOUTS.gmail.storage();
-		storage.INBOX = { messages: [{ ...a }] };
+		const storage = LAYOUTS.gmail.storage() as LayoutStorage;
+		storage.INBOX.messages = [{ ...a }];
 		const gmail = storage[""].folders["[Gmail]"].folders;
 		gmail.Drafts.messages = [{ ...draft }];
-		gmail["All Mail"] = { "special-use": "\\All", messages: [{ ...a }, { ...draft }] };
+		gmail["All Mail"] = { "special-use": "\\All", messages: [{ ...a }, { ...draft }] } as LayoutFolder;
 		imap = hoodiecrow({ storage, plugins: [...LAYOUTS.gmail.plugins, "X-GM-EXT-1"] });
-		await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 		mcp = await connectMcp(envFor(imap.address().port));
 	});
 	after(async () => {

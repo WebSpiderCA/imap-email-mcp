@@ -4,19 +4,50 @@
 // mock IMAP server.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactList } from "../src/lib/compact.ts";
 import { loadConfig, MAX_IGNORE_SENDERS, validateConfig } from "../src/lib/config.ts";
-import { call, connectConfig, connectMcp, envFor } from "./support/mcp.ts";
-import { accountImap, appendRaw, encodedWord, hoodiecrow, mime, refuse, startImap } from "./support/mocks.ts";
+import type { AccountConfig, ServerConfig, ToolArgs } from "../src/types/index.ts";
+import type { MockImapServer, MockMessage, MockPlugin, MockStorage } from "./support/hoodiecrow.ts";
+import {
+	type AcrossReply,
+	call,
+	connectConfig,
+	connectMcp,
+	envFor,
+	type ListedTool,
+	type Reply,
+} from "./support/mcp.ts";
+import {
+	accountImap,
+	type AccountImap,
+	appendRaw,
+	encodedWord,
+	hoodiecrow,
+	mime,
+	refuse,
+	startImap,
+} from "./support/mocks.ts";
 
 /** Message i's arrival: 2026-12-01 08:00 plus i minutes, so the order is the UID order. */
-const at = (i) => new Date(Date.UTC(2026, 11, 1, 8, i));
+const at = (i: number): Date => new Date(Date.UTC(2026, 11, 1, 8, i));
 
-function message(i, from, subject, { headers = "", flags = [], body = `Body of ${i}`, id = `m${i}@example.com` } = {}) {
+/** A row as compactList takes it. */
+type CompactRow = Parameters<typeof compactList>[0][number];
+
+/** What a message has besides the usual. */
+type MessageOptions = { headers?: string; flags?: string[]; body?: string; id?: string };
+
+function message(
+	i: number,
+	from: string,
+	subject: string,
+	{ headers = "", flags = [], body = `Body of ${i}`, id = `m${i}@example.com` }: MessageOptions = {},
+): MockMessage {
 	return {
 		raw:
 			`From: ${from}\r\nTo: me@example.com\r\nSubject: ${subject}\r\nMessage-ID: <${id}>\r\nDate: ${at(i).toUTCString()}\r\n` +
@@ -31,7 +62,7 @@ function message(i, from, subject, { headers = "", flags = [], body = `Body of $
  * hide_automated hides 5 to 10 (one header each) and 15 (List-Unsubscribe too, so both rules hide it). 11's Precedence
  * is neither bulk, list nor junk.
  */
-const inboxMessages = () => [
+const inboxMessages = (): MockMessage[] => [
 	message(1, "Alice <alice@example.com>", "hello"),
 	message(2, "noreply@shop.example", "your order"),
 	message(3, "News <news@news.example.com>", "weekly"),
@@ -52,7 +83,7 @@ const inboxMessages = () => [
 
 const IGNORE = "noreply@, @news.example.com,alerts@bank.example";
 
-function storage() {
+function storage(): MockStorage {
 	return {
 		INBOX: { messages: inboxMessages() },
 		"": {
@@ -70,9 +101,9 @@ function storage() {
 	};
 }
 
-async function startServer(store, plugins = []) {
+async function startServer(store: MockStorage, plugins: (string | MockPlugin)[] = []): Promise<MockImapServer> {
 	const server = hoodiecrow({ storage: store, plugins: ["SPECIAL-USE", "UIDPLUS", "MOVE", ...plugins] });
-	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	return server;
 }
 
@@ -80,17 +111,18 @@ async function startServer(store, plugins = []) {
 const LS = String.fromCodePoint(0x2028);
 const PS = String.fromCodePoint(0x2029);
 
-const uids = (res) => res.messages.map((m) => m.uid);
-const close = (server) => new Promise((resolve) => server.close(resolve));
+const uids = (res: { messages: { uid: number }[] }): number[] => res.messages.map((m) => m.uid);
+const close = (server: { close: (callback: () => void) => void }): Promise<void> =>
+	new Promise<void>((resolve) => server.close(resolve));
 
 /**
  * Numbered variables for accounts work and home, one [mock, IGNORE_SENDERS] each, on accountImap's mocks. Each logs in
  * as testuser, which every such mock accepts.
  */
-function numberedEnv(list) {
-	const env = {};
+function numberedEnv(list: [imap: AccountImap, ignore?: string][]): Record<string, string> {
+	const env: Record<string, string> = {};
 	list.forEach(([imap, ignore], i) => {
-		const settings = {
+		const settings: Record<string, string | number | undefined> = {
 			NAME: ["work", "home"][i],
 			HOST: "127.0.0.1",
 			PORT: imap.port,
@@ -106,12 +138,12 @@ function numberedEnv(list) {
 }
 
 describe("the ignore list and hide_automated (B24)", () => {
-	let imap;
-	let sorted;
-	let withList;
-	let noList;
-	let autoDefault;
-	let sortList;
+	let imap: MockImapServer;
+	let sorted: MockImapServer;
+	let withList: Client;
+	let noList: Client;
+	let autoDefault: Client;
+	let sortList: Client;
 
 	before(async () => {
 		imap = await startServer(storage());
@@ -180,7 +212,7 @@ describe("the ignore list and hide_automated (B24)", () => {
 	for (const [label, client] of [
 		["without SORT", () => withList],
 		["with SORT", () => sortList],
-	]) {
+	] as const) {
 		it(`all_folders sums ignored_hidden over the folders searched (${label})`, async () => {
 			const res = await call(client(), "search_emails", { all_folders: true, limit: 50 });
 			assert.deepEqual(res.folders_searched, ["INBOX", "Archive"]);
@@ -243,17 +275,14 @@ describe("the ignore list and hide_automated (B24)", () => {
 			/hide_automated must be true or false/,
 		);
 		assert.match((await call(withList, "list_emails", { format: "csv" })).error, /format must be "json" or "compact"/);
-		const { tools } = await withList.listTools();
+		const tools = (await withList.listTools()).tools as ListedTool[];
 		for (const name of ["list_emails", "search_emails"]) {
-			const props = tools.find((t) => t.name === name).inputSchema.properties;
+			const { description, inputSchema } = tools.find((t) => t.name === name) as ListedTool;
+			const props = inputSchema.properties;
 			assert.equal(props.include_ignored.type, "boolean", name);
 			assert.equal(props.hide_automated.type, "boolean", name);
 			assert.deepEqual(props.format.enum, ["json", "compact"], name);
-			assert.match(
-				tools.find((t) => t.name === name).description,
-				/ignored_hidden.*automated_hidden.*format: "compact"/,
-				name,
-			);
+			assert.match(description, /ignored_hidden.*automated_hidden.*format: "compact"/, name);
 		}
 	});
 });
@@ -281,13 +310,17 @@ describe("a server that refuses HEADER searches (B24)", () => {
 
 describe("IGNORE_SENDERS and HIDE_AUTOMATED at startup (B24)", () => {
 	const base = { IMAP_HOST: "imap.example.com", IMAP_USER: "me@example.com", IMAP_PASSWORD: "p" };
-	const problems = (extra) => validateConfig(loadConfig({ ...base, ...extra }));
+	const problems = (extra: Record<string, string>): string[] => validateConfig(loadConfig({ ...base, ...extra }));
 
 	it("a list of up to 50 entries, each trimmed, is accepted", () => {
 		const list = Array.from({ length: MAX_IGNORE_SENDERS }, (_, i) => `sender${i}@example.com`);
 		assert.deepEqual(problems({ IGNORE_SENDERS: list.join(" , ") }), []);
-		assert.deepEqual(loadConfig({ ...base, IGNORE_SENDERS: list.join(" , ") }).ignoreSenders, list);
-		assert.equal(loadConfig({ ...base, IGNORE_SENDERS: "  " }).ignoreSenders, null, "blank is no list");
+		assert.deepEqual((loadConfig({ ...base, IGNORE_SENDERS: list.join(" , ") }) as AccountConfig).ignoreSenders, list);
+		assert.equal(
+			(loadConfig({ ...base, IGNORE_SENDERS: "  " }) as AccountConfig).ignoreSenders,
+			null,
+			"blank is no list",
+		);
 	});
 
 	it("51 entries, an entry with a space, an empty entry, a quote or a control character stop the server, by position", () => {
@@ -323,8 +356,8 @@ describe("IGNORE_SENDERS and HIDE_AUTOMATED at startup (B24)", () => {
 	});
 
 	it("HIDE_AUTOMATED is true or false", () => {
-		assert.equal(loadConfig({ ...base, HIDE_AUTOMATED: " TRUE " }).hideAutomated, true);
-		assert.equal(loadConfig(base).hideAutomated, false);
+		assert.equal((loadConfig({ ...base, HIDE_AUTOMATED: " TRUE " }) as AccountConfig).hideAutomated, true);
+		assert.equal((loadConfig(base) as AccountConfig).hideAutomated, false);
 		assert.deepEqual(problems({ HIDE_AUTOMATED: "yes" }), ['HIDE_AUTOMATED must be true or false (got "yes")']);
 	});
 
@@ -345,7 +378,7 @@ describe("IGNORE_SENDERS and HIDE_AUTOMATED at startup (B24)", () => {
 		assert.deepEqual(validateConfig(loadConfig(numbered)), [
 			'account "home" (IMAP_2_*): IMAP_2_IGNORE_SENDERS entry 1 holds a space',
 		]);
-		const ok = loadConfig({ ...numbered, IMAP_2_IGNORE_SENDERS: "@news.example" });
+		const ok = loadConfig({ ...numbered, IMAP_2_IGNORE_SENDERS: "@news.example" }) as ServerConfig;
 		assert.deepEqual(
 			ok.accounts.map((a) => [a.name, a.ignoreSenders, a.hideAutomated]),
 			[
@@ -370,10 +403,10 @@ describe("IGNORE_SENDERS and HIDE_AUTOMATED at startup (B24)", () => {
 					},
 				}),
 			);
-			const config = loadConfig({ IMAP_ACCOUNTS_FILE: file });
+			const config = loadConfig({ IMAP_ACCOUNTS_FILE: file }) as ServerConfig;
 			assert.deepEqual(validateConfig(config), []);
 			assert.deepEqual(
-				[config.accounts[0].ignoreSenders, config.accounts[0].hideAutomated],
+				[config.accounts[0]?.ignoreSenders, config.accounts[0]?.hideAutomated],
 				[["noreply@", "@x.example"], true],
 			);
 			writeFileSync(
@@ -394,6 +427,9 @@ describe("IGNORE_SENDERS and HIDE_AUTOMATED at startup (B24)", () => {
 	});
 });
 
+/** An account's entry in a listing across accounts. */
+type Entry = AcrossReply<"list_emails">["accounts"][number];
+
 describe("the ignore list across accounts and with new_only (B24)", () => {
 	it('"all" applies each account\'s own list', async () => {
 		const work = await accountImap("gmail", "alice", `pw-${randomUUID()}`);
@@ -408,7 +444,7 @@ describe("the ignore list across accounts and with new_only (B24)", () => {
 		const mcp = await connectConfig(config);
 		try {
 			const res = await call(mcp, "list_emails", { account: "all", limit: 3, previews: false });
-			const [w, h] = res.accounts;
+			const [w, h] = res.accounts as [Entry, Entry];
 			assert.deepEqual([w.account, h.account], ["work", "home"]);
 			assert.deepEqual(
 				w.messages.map((m) => m.subject),
@@ -430,7 +466,7 @@ describe("the ignore list across accounts and with new_only (B24)", () => {
 				searched.accounts.map((a) => a.ignored_hidden),
 				[1, 2],
 			);
-			const subjects = searched.accounts.map((a) => a.messages.map((m) => m.subject));
+			const subjects = searched.accounts.map((a) => a.messages.map((m) => m.subject)) as [string[], string[]];
 			assert.ok(!subjects[0].includes("Message 30") && subjects[0].includes("Message 29"), JSON.stringify(subjects[0]));
 			assert.ok(
 				subjects[1].includes("Message 30") &&
@@ -449,7 +485,7 @@ describe("the ignore list across accounts and with new_only (B24)", () => {
 		const imap = await startImap("gmail");
 		const port = imap.address().port;
 		const mcp = await connectMcp(envFor(port, { IMAP_STATE_DIR: join(base, "state"), IGNORE_SENDERS: "noreply@" }));
-		const append = (from, subject) =>
+		const append = (from: string, subject: string): Promise<void> =>
 			appendRaw(
 				port,
 				"INBOX",
@@ -485,14 +521,15 @@ describe("the ignore list across accounts and with new_only (B24)", () => {
 		const imap = await startServer(storage());
 		const port = imap.address().port;
 		const mcp = await connectMcp(envFor(port, { IMAP_STATE_DIR: join(base, "state"), IGNORE_SENDERS: IGNORE }));
-		const append = (from, subject) =>
+		const append = (from: string, subject: string): Promise<void> =>
 			appendRaw(
 				port,
 				"INBOX",
 				`From: ${from}\r\nSubject: ${subject}\r\nMessage-ID: <${randomUUID()}@example.com>\r\n\r\nnew`,
 				[],
 			);
-		const lineUids = (res) => res.lines.map((line) => line.split("\t")[0]);
+		const lineUids = (res: Reply<"list_emails">): (string | undefined)[] =>
+			res.lines.map((line) => line.split("\t")[0]);
 		try {
 			const both = await call(mcp, "list_emails", { limit: 50, include_ignored: true, hide_automated: true });
 			assert.deepEqual(
@@ -528,7 +565,7 @@ describe("the ignore list across accounts and with new_only (B24)", () => {
 });
 
 /** The compact fixture, by UID: two senders and an attachment; an unparsable date and a long preview; a Message-ID Archive shares. */
-function compactStorage() {
+function compactStorage(): MockStorage {
 	const subject = encodedWord(`Line one\r\nLine\ttwo${LS}three${PS}four`);
 	const evil = encodedWord("Evil\tName\r\nX");
 	return {
@@ -561,8 +598,8 @@ function compactStorage() {
 }
 
 describe("the compact format (B24)", () => {
-	let imap;
-	let mcp;
+	let imap: MockImapServer;
+	let mcp: Client;
 	before(async () => {
 		imap = await startServer(compactStorage());
 		mcp = await connectMcp(envFor(imap.address().port));
@@ -572,7 +609,7 @@ describe("the compact format (B24)", () => {
 		if (imap) await close(imap);
 	});
 
-	const fields = (res) => res.lines.map((line) => line.split("\t"));
+	const fields = (res: { lines: string[] }): string[][] => res.lines.map((line) => line.split("\t"));
 
 	it("gives the columns and one line per message: UTC date, the first sender and +n, the flag letters", async () => {
 		const json = await call(mcp, "list_emails", {});
@@ -582,7 +619,7 @@ describe("the compact format (B24)", () => {
 		assert.equal(res.folder, "INBOX");
 		assert.equal(res.total_matches, json.total_matches, "every other field is kept");
 		assert.deepEqual(res.columns, ["uid", "date", "from", "subject", "flags", "preview"]);
-		const [third, second, first] = fields(res);
+		const [third, second, first] = fields(res) as [string[], string[], string[]];
 		assert.deepEqual(first, [
 			"1",
 			"2026-12-14 08:30",
@@ -602,7 +639,7 @@ describe("the compact format (B24)", () => {
 
 	it("cuts the preview at 80 characters with …", async () => {
 		const [, second] = fields(await call(mcp, "list_emails", { format: "compact" }));
-		const preview = second[5];
+		const preview = second?.[5] as string;
 		assert.ok(preview.endsWith("…"), preview);
 		assert.ok([...preview].length <= 81, preview);
 		assert.ok(preview.startsWith("word word"), preview);
@@ -619,13 +656,16 @@ describe("the compact format (B24)", () => {
 	// 2.3 audit, ST5 and ST6: format characters and wide spaces passed through, and a Date header that isn't a date was
 	// kept whole however long.
 	it("drops format characters (bidi, zero-width, BOM), makes wide spaces one space, and cuts a non-date Date at 40", () => {
-		const row = (summary, from = [{ name: "Eve⁦‮", address: "eve@example.com" }]) => ({
-			msg: { uid: 7, envelope: { from }, flags: new Set() },
+		const row = (
+			summary: CompactRow["summary"],
+			from = [{ name: "Eve⁦‮", address: "eve@example.com" }],
+		): CompactRow => ({
+			msg: { uid: 7, envelope: { from }, flags: new Set<string>() },
 			summary,
 			preview: "pre​view  text",
 		});
 		const [line] = compactList([row({ date: "x".repeat(5000), subject: "A‮b​c﻿  d e⁦f⁩" })]).lines;
-		assert.deepEqual(line.split("\t"), [
+		assert.deepEqual(line?.split("\t"), [
 			"7",
 			`${"x".repeat(40)}…`,
 			"Eve <eve@example.com>",
@@ -634,12 +674,12 @@ describe("the compact format (B24)", () => {
 			"preview text",
 		]);
 		assert.equal(
-			compactList([row({ date: "soon", subject: "s" })]).lines[0].split("\t")[1],
+			compactList([row({ date: "soon", subject: "s" })]).lines[0]?.split("\t")[1],
 			"soon",
 			"a short one is kept",
 		);
 		assert.equal(
-			compactList([row({ date: "2026-12-14T08:30:00.000Z", subject: "s" })]).lines[0].split("\t")[1],
+			compactList([row({ date: "2026-12-14T08:30:00.000Z", subject: "s" })]).lines[0]?.split("\t")[1],
 			"2026-12-14 08:30",
 		);
 	});
@@ -647,7 +687,7 @@ describe("the compact format (B24)", () => {
 	it("has no preview column with previews: false", async () => {
 		const res = await call(mcp, "list_emails", { format: "compact", previews: false });
 		assert.deepEqual(res.columns, ["uid", "date", "from", "subject", "flags"]);
-		assert.equal(fields(res)[2].length, 5);
+		assert.equal(fields(res)[2]?.length, 5);
 	});
 
 	it("adds the folder column with all_folders, and dup when a listed copy has duplicate_message_id", async () => {
@@ -700,7 +740,7 @@ describe("the compact format (B24)", () => {
 		const client = await connectMcp(envFor(big.address().port));
 		try {
 			// As the server prints a result (src/lib/server.ts's ok).
-			const size = async (args) =>
+			const size = async (args: ToolArgs): Promise<number> =>
 				Buffer.byteLength(JSON.stringify(await call(client, "list_emails", { limit: 20, ...args }), null, 2));
 			const json = await size({});
 			const compact = await size({ format: "compact" });
@@ -739,7 +779,7 @@ describe("the compact format across accounts (B24)", () => {
 				limit: 2,
 				format: "compact",
 			});
-			assert.deepEqual(search.accounts[0].columns.slice(0, 2), ["uid", "folder"]);
+			assert.deepEqual(search.accounts[0]?.columns.slice(0, 2), ["uid", "folder"]);
 			const cut = await call(capped, "list_emails", { account: "all", limit: 3, format: "compact" });
 			assert.deepEqual(cut.accounts[1], { account: "home", not_read: "result limit" });
 			assert.equal(cut.result_limit_reached, true);

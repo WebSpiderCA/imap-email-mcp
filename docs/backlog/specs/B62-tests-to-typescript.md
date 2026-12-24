@@ -205,6 +205,36 @@ Built on B62a at 628b47d, with its review fixes (c47a4d2, B70 in it) merged in. 
 - **For the refactor of `tools/send`:** a draft in flight is claimed by its UID, then by its content. Without the first claim, `tools`'s
   test of two calls at the same time still passes (before the conversion too), as the second refuses it; two of `send`'s fail.
 
+### B62c's record
+
+Built on B62a at 628b47d, with backlog-v3.0 (d0de62c: B62a, B62b, B70, B73, B74) merged in. The steps above were followed as they are.
+
+- **What the code runs is as it was.** With the types taken out, each new file differs from the old one only where a type needed it:
+  `?.` where the test fails without the item, a value or a table given a name so that it has a type, the folders of a layout's
+  storage changed in place (`storage.INBOX.messages = …`), and two checks in `read` with their halves swapped, since after
+  `!("preview" in msg)` the compiler takes `msg` for impossible. The timing tests in `markdown` and `trim` have types only, but for
+  the next point.
+- **One limit changed,** in a commit of its own, as it failed CI on correct code: in `markdown`, "many images in one link, or many
+  quoted attributions, are read once each" allows the attributions 40 times the other lines' time, not 8. CI's Windows measured 8.2
+  and 8.8 times, this machine 4; with the slowdown put back (`(?<!^>.*\r?\n)` out of `NOT_MARKDOWN`) it is about 330, and the test
+  fails. The images keep their 8: 1.1 times on correct code, 13 to 18 with their slowdown put back (`isBlankLink` called for
+  hidden links too), which fails at 8 each time and passed at 16.
+  `trim`'s fixture (`outlook-thread.ts`) gives the same texts and messages as before.
+- **Shared types added,** in commits of their own: `ListedTool` and `JsonSchema` (`mcp.ts`: B62b's text), `LayoutStorage` and
+  `LayoutFolder` (`mocks.ts`: a layout's storage as a test changes it, each folder by its name) and `fetchFilters` (`hoodiecrow.ts`).
+- **Names:** 1,145 tests in 176 suites before (backlog-v3.0 at d0de62c) and after, 1,135 pass and 10 skip on Windows outside
+  `npm test`: the same names, nesting and outcomes.
+- **Broken code, each time caught** (three for each file):
+  - `read`: a preview of 200 characters, a \Noselect folder taken for Trash, two copies that differ not flagged.
+  - `thread`: 60 messages listed, 1,000 searches a folder, `links_not_followed` left out.
+  - `trim`: a forward trimmed, an Outlook header block kept, a source fetched though its size is over the limit.
+  - `ignore`: `include_ignored` without effect, no `dup` column, a compact preview of 200 characters.
+  - `answered`: answered mail listed as unanswered, the owner's other accounts' mail too, the original not flagged.
+  - `multiread`: a stalled account waited for up to the socket timeout, `accounts_failed` left out, a cap of any type.
+  - `newsince`: the mark moved back, a UID that is no number stored, a refusal that doesn't say the folder is one above.
+  - `markdown`: raw HTML let through, links to any address, line breaks lost.
+
+
 ## Review
 
 ### B62a review (PR #91), step 1
@@ -246,3 +276,21 @@ passed as it was.
 ### B62b review (PR #93), step 3: fix check 1
 
 omp on 37a435f: confirmed, nothing new. 1 minute, 15 K tokens in (0.3 M cached), 4 K out, under $0.01. No nit is left over.
+
+### B62c review (PR #95), step 1
+
+omp on afe293a: no defect, three nits. 5 minutes, 112 K tokens in (4.7 M cached), 31 K out, $0.03. The review stage compared
+each file, its types taken out, with the old one: no assertion is weaker, and a wrong argument is passed as it was. It also
+measured the timing test's limits: with 48 processes on 32 cores, correct code took at most 13.3 times for the attributions (limit
+40) and 1.8 for the images (limit 8), and the attributions' ratio stays 5 to 6 from 5,000 to 40,000 lines. With the slowdowns put
+back it is 306, and 16 to 18: both fail.
+
+| Finding | Outcome |
+| --- | --- |
+| Nit: `trimStorage` in `test/trim.test.ts` names the folder `Archive` itself, not by the layout's `archive` | Fixed: the old test's own lines, with a cast |
+| Nit: `test/read.test.ts`, the cast of an attachment to `{ embedded?: boolean }` has no comment | Fixed |
+| Nit: `test/newsince.test.ts`, the kept copies are typed as a list of one before their number is checked | Fixed: after it |
+
+### B62c review (PR #95), step 3: fix check 1
+
+omp on af24c7c: confirmed, nothing new. 2 minutes, 28 K tokens in (0.4 M cached), 10 K out, under $0.01. No nit is left over.

@@ -1,7 +1,8 @@
 // Markdown bodies (B68): what renderMarkdown makes of a source, a hostile one too, checked with an HTML parser; and
 // body_format on create_draft, update_draft and send_email.
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { simpleParser } from "mailparser";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -9,14 +10,42 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bodyArgs } from "../src/lib/compose.ts";
 import { MAX_MARKDOWN_CHARS, renderMarkdown } from "../src/lib/markdown.ts";
-import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
-import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.ts";
+import type { ToolArgs, ToolName } from "../src/types/index.ts";
+import type { MockImapServer } from "./support/hoodiecrow.ts";
+import { call, connectMcp, envFor, type Reply, sendEnv } from "./support/mcp.ts";
+import {
+	appendRaw,
+	type CapturingSmtp,
+	inspect,
+	type InspectedMessage,
+	type LayoutName,
+	LAYOUTS,
+	startImap,
+	startSmtp,
+} from "./support/mocks.ts";
 
+/** A link of the HTML: its address, the text it shows, and its title. */
+type HtmlLink = { href: string; text: string; title?: string };
+
+/** What the tests read of a node of the parser's: a text has `data`, a tag and the root the rest. */
+type HtmlNode = {
+	type: string;
+	data: string;
+	name: string;
+	/** A link's: no other element may have one of these. */
+	attribs: Omit<HtmlLink, "text">;
+	children: HtmlNode[];
+};
+
+/** renderMarkdown's result, and its HTML as readHtml reads it. */
+type Rendered = { text: string; html: string; shown: string; links: HtmlLink[] };
 // The HTML parser mailparser brings with it.
-const { parseDocument } = createRequire(createRequire(import.meta.url).resolve("mailparser"))("htmlparser2");
+const { parseDocument } = createRequire(createRequire(import.meta.url).resolve("mailparser"))("htmlparser2") as {
+	parseDocument: (html: string) => HtmlNode;
+};
 
 /** The only elements the HTML may have, each with the only attributes it may have. */
-const ALLOWED = {
+const ALLOWED: Record<string, string[]> = {
 	...Object.fromEntries(
 		"p br hr h1 h2 h3 h4 h5 h6 ul li blockquote pre code em strong s".split(" ").map((e) => [e, []]),
 	),
@@ -28,16 +57,16 @@ const ALLOWED = {
 };
 
 /** The HTML's text as it is shown, and its links; anything ALLOWED doesn't name fails the test. */
-function readHtml(html) {
-	const links = [];
-	const read = (node, inLink) => {
+function readHtml(html: string): { text: string; links: HtmlLink[] } {
+	const links: HtmlLink[] = [];
+	const read = (node: HtmlNode, inLink: boolean): string => {
 		if (node.type === "text") return node.data;
 		assert.ok(["tag", "root"].includes(node.type), `${node.type} in ${html}`);
 		const isLink = node.name === "a";
 		if (node.type === "tag") {
 			assert.ok(Object.hasOwn(ALLOWED, node.name), `<${node.name}> in ${html}`);
 			for (const name of Object.keys(node.attribs)) {
-				assert.ok(ALLOWED[node.name].includes(name), `<${node.name} ${name}> in ${html}`);
+				assert.ok(ALLOWED[node.name]?.includes(name), `<${node.name} ${name}> in ${html}`);
 			}
 		}
 		assert.ok(!(isLink && inLink), `a link in a link in ${html}`);
@@ -49,7 +78,7 @@ function readHtml(html) {
 }
 
 /** renderMarkdown's result with the HTML read, after the checks every source must pass. */
-function render(source) {
+function render(source: string): Rendered {
 	const { text, html } = renderMarkdown(source);
 	const read = readHtml(html);
 	for (const { href, text: shown } of read.links) {
@@ -61,7 +90,7 @@ function render(source) {
 }
 
 describe("renderMarkdown: the HTML (B68)", () => {
-	const CASES = {
+	const CASES: Record<string, [source: string, html: string]> = {
 		"a heading": ["# One\n\nTwo\n===", "<h1>One</h1>\n<h1>Two</h1>\n"],
 		"a paragraph, its line breaks kept": ["Thanks,\nDaryl", "<p>Thanks,<br>\nDaryl</p>\n"],
 		emphasis: ["*a* __b__ ~~c~~ `d*e*`", "<p><em>a</em> <strong>b</strong> <s>c</s> <code>d*e*</code></p>\n"],
@@ -95,7 +124,7 @@ describe("renderMarkdown: the HTML (B68)", () => {
 
 describe("renderMarkdown: links (B68)", () => {
 	/** A source, its text, and its links as [address, the text shown, title]. */
-	const CASES = [
+	const CASES: [source: string, text: string, ...links: string[][]][] = [
 		["[a](https://b.c/d)", "a (https://b.c/d)", ["https://b.c/d", "a"]],
 		["[a](MAILTO:x@y.z)", "a (MAILTO:x@y.z)", ["MAILTO:x@y.z", "a"]],
 		// The text shows where a link goes when the link's own words say something else.
@@ -284,7 +313,7 @@ describe("renderMarkdown: its limits (B68)", () => {
 		for (const [mark, most] of [
 			[">", 99],
 			["- ", 49],
-		]) {
+		] as const) {
 			assert.ok(render(`${mark.repeat(most)}end`).shown.includes("end"), `${most} x ${mark}`);
 			assert.throws(() => renderMarkdown(`${mark.repeat(most + 1)}end`), { name: "InputError", message: nested });
 		}
@@ -308,8 +337,8 @@ describe("renderMarkdown: its limits (B68)", () => {
 	});
 
 	/** How long `run` takes, in seconds, the better of two runs: a test's timeout can't stop code that never waits. */
-	const secondsOf = (run) => {
-		const once = () => {
+	const secondsOf = (run: () => void): number => {
+		const once = (): number => {
 			const start = process.hrtime.bigint();
 			run();
 			return Number(process.hrtime.bigint() - start) / 1e9;
@@ -321,7 +350,7 @@ describe("renderMarkdown: its limits (B68)", () => {
 	 * Fails when `slow` takes longer than `limit` gives for the time of `fast`. Just over it (less than twice), both are
 	 * timed again, up to 4 times, and the best times count: a busy machine can slow down one run, but not every one.
 	 */
-	const assertTime = (fast, slow, limit, what) => {
+	const assertTime = (fast: () => void, slow: () => void, limit: (seconds: number) => number, what: string): void => {
 		let [fastest, slowest] = [secondsOf(fast), secondsOf(slow)];
 		for (let again = 0; again < 4 && slowest >= limit(fastest) && slowest < 2 * limit(fastest); again++) {
 			[fastest, slowest] = [Math.min(fastest, secondsOf(fast)), Math.min(slowest, secondsOf(slow))];
@@ -330,9 +359,10 @@ describe("renderMarkdown: its limits (B68)", () => {
 	};
 
 	/** Stop the module's clock for a test (a mock would keep a record of each of the many looks at it). */
-	const stopClock = (t) => {
+	const stopClock = (t: TestContext): void => {
 		Object.defineProperty(performance, "now", { value: () => 0, configurable: true });
-		t.after(() => delete performance.now);
+		// Its own `now` goes, and its prototype's shows again.
+		t.after(() => delete (performance as { now?: () => number }).now);
 	};
 
 	// These compare two times, with the module's clock stopped, so that a slow machine or a coverage run changes nothing.
@@ -341,26 +371,29 @@ describe("renderMarkdown: its limits (B68)", () => {
 		for (const part of ["*", "[", "`", "`a``", "[a](", "![", "*[a_ ", "- a\n", "[a](https://b.c)\n", "|a", "<a"]) {
 			const [short, long] = [25_000, 100_000].map(
 				(length) => () => assert.ok(renderMarkdown(part.repeat(length / part.length)).text.length > 0),
-			);
+			) as [() => void, () => void];
 			assertTime(short, long, (seconds) => 8 * seconds + 0.05, `${part}, 4 times as long`);
 		}
 	});
 
 	it("many images in one link, or many quoted attributions, are read once each", (t) => {
 		stopClock(t);
+		// Images in a link take about as long as the images alone, and at least 13 times that when read again and again.
+		// Attributions take about 4 times as long as other lines, over 8 on CI's Windows, and about 330 when read again and
+		// again: so their limit is wide.
 		const images = "![](https://b.c)".repeat(40_000);
-		const inLink = () => assert.equal(renderMarkdown(`[${images}](https://d.e)`).text, "https://d.e");
+		const inLink = (): void => assert.equal(renderMarkdown(`[${images}](https://d.e)`).text, "https://d.e");
 		assertTime(
 			() => renderMarkdown(images),
 			inLink,
 			(seconds) => 8 * seconds,
 			"images in a link",
 		);
-		const quoted = (line) => {
+		const quoted = (line: string): (() => void) => {
 			const body = `${line.repeat(20_000)}x`;
 			return () => assert.equal(bodyArgs({ body, body_format: "markdown" }).body, body);
 		};
-		assertTime(quoted("> written\n"), quoted("> wrote:\n"), (seconds) => 8 * seconds, "attributions");
+		assertTime(quoted("> written\n"), quoted("> wrote:\n"), (seconds) => 40 * seconds, "attributions");
 	});
 
 	const slow = {
@@ -391,14 +424,14 @@ const SIGNATURE = "Daryl *Q*\n<b>W</b> [x](https://w.example)";
 const SIGNATURE_HTML = "Daryl *Q*<br>&lt;b&gt;W&lt;/b&gt; [x](https://w.example)";
 const QUOTED = "*not* [a link](https://evil.example)\r\n# <i>nor</i>\r\n-- \r\nBob";
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	const L = LAYOUTS[layout];
 	describe(`${layout} layout: body_format (B68)`, () => {
-		let imap;
-		let port;
-		let smtp;
-		let dir;
-		let client;
+		let imap: MockImapServer;
+		let port: number;
+		let smtp: CapturingSmtp;
+		let dir: string;
+		let client: Client;
 		before(async () => {
 			imap = await startImap(layout);
 			port = imap.address().port;
@@ -418,35 +451,36 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 		after(async () => {
 			await client.close();
-			await new Promise((resolve) => imap.close(resolve));
-			await new Promise((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
 			rmSync(dir, { recursive: true, force: true });
 		});
 
 		const markdown = { to: "x@example.com", subject: "s", body_format: "markdown" };
 		/** A tool's result, which must not be an error. */
-		const done = async (tool, args) => {
+		const done = async <Name extends ToolName>(tool: Name, args: ToolArgs): Promise<Reply<Name>> => {
 			const res = await call(client, tool, args);
 			assert.ok(!res.error, res.error);
 			return res;
 		};
 		/** The newest draft's UID: without UIDPLUS a result doesn't say. */
-		const newestUid = async () => (await inspect(port, L.drafts)).at(-1).uid;
+		const newestUid = async (): Promise<number> => ((await inspect(port, L.drafts)).at(-1) as InspectedMessage).uid;
 		/** The text (without its last line breaks) and the HTML of the newest draft. */
-		const newest = async () => {
-			const { text, html } = (await inspect(port, L.drafts)).at(-1).parsed;
-			return { text: text.replace(/\n+$/, ""), html };
+		const newest = async (): Promise<{ text: string; html: string | false | undefined }> => {
+			const { text, html } = ((await inspect(port, L.drafts)).at(-1) as InspectedMessage).parsed;
+			return { text: (text as string).replace(/\n+$/, ""), html };
 		};
 		/** Replaces the newest draft. */
-		const update = async (args) => done("update_draft", { uid: await newestUid(), body_format: "markdown", ...args });
+		const update = async (args: ToolArgs): Promise<Reply<"update_draft">> =>
+			done("update_draft", { uid: await newestUid(), body_format: "markdown", ...args });
 
 		it("send_email and create_draft send both parts, the signature as it is", async () => {
 			const args = { ...markdown, body: "**Hi** [you](https://b.c)\n" };
 			await done("send_email", args);
 			await done("create_draft", args);
-			const sent = await simpleParser(smtp.received.at(-1).raw);
+			const sent = await simpleParser(smtp.received.at(-1)?.raw as string);
 			for (const { text, html } of [sent, await newest()]) {
-				assert.equal(text.trimEnd(), `**Hi** you (https://b.c)\n\n-- \n${SIGNATURE}`);
+				assert.equal(text?.trimEnd(), `**Hi** you (https://b.c)\n\n-- \n${SIGNATURE}`);
 				assert.equal(
 					html,
 					`<p><strong>Hi</strong> <a href="https://b.c">you</a></p>\n<br><br>-- <br>${SIGNATURE_HTML}`,
@@ -498,7 +532,10 @@ for (const layout of Object.keys(LAYOUTS)) {
 			await done("create_draft", { ...markdown, signature: false, body: "*x*\r\n\r\n> Bob wrote:\r\n> *a*\r\n> *b*" });
 			assert.equal((await newest()).html, "<p><em>x</em></p>\n<br><br>&gt; Bob wrote:<br>&gt; *a*<br>&gt; *b*");
 			await done("create_draft", { ...markdown, signature: false, body: `${quote}\n\n*x*` });
-			assert.match((await newest()).html, /<blockquote>\n<p><em>a<\/em><br>\n<a href="https:\/\/b\.c">b<\/a>/);
+			assert.match(
+				(await newest()).html as string,
+				/<blockquote>\n<p><em>a<\/em><br>\n<a href="https:\/\/b\.c">b<\/a>/,
+			);
 		});
 
 		for (const signature of [true, false]) {
@@ -506,15 +543,16 @@ for (const layout of Object.keys(LAYOUTS)) {
 				const forward = { forward_uid: 1, forward_folder: L.archive };
 				await done("create_draft", { ...markdown, body: "*See*", signature, ...forward });
 				const draft = await newest();
-				const [, text] = draft.text.split("\n\n---------- Forwarded message ----------\n");
-				const [own, block] = draft.html.split("<br><br><div>---------- Forwarded message ----------<br>");
+				const html = draft.html as string;
+				const [, text] = draft.text.split("\n\n---------- Forwarded message ----------\n") as [string, string];
+				const [own, block] = html.split("<br><br><div>---------- Forwarded message ----------<br>") as [string, string];
 				assert.ok(text.endsWith(QUOTE_LINES.join("\n")), text);
 				assert.equal(own, `<p><em>See</em></p>\n${signature ? `<br><br>-- <br>${SIGNATURE_HTML}` : ""}`);
 				assert.ok(block.endsWith(`<br><br>${QUOTE_HTML.join("<br>")}</div>`), block);
 				await update({ body: draft.text.replace("*See*", "**Look**"), signature });
 				const updated = await newest();
 				assert.equal(updated.text, draft.text.replace("*See*", "**Look**"));
-				assert.equal(updated.html, draft.html.replace("<em>See</em>", "<strong>Look</strong>"));
+				assert.equal(updated.html, html.replace("<em>See</em>", "<strong>Look</strong>"));
 			});
 		}
 
@@ -528,7 +566,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 
 		it("update_draft: an embedded image the old HTML showed goes by the rule for a replaced HTML", async () => {
-			const raw = (subject) =>
+			const raw = (subject: string): string =>
 				`From: me@example.com\r\nTo: x@example.com\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\n` +
 				'Content-Type: multipart/related; boundary="BB"\r\n\r\n' +
 				'--BB\r\nContent-Type: text/html\r\n\r\n<p>x <img src="cid:pic@x"></p>\r\n' +
@@ -556,7 +594,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 }
 
 describe("body_format is checked before any connection (B68)", () => {
-	let client;
+	let client: Client;
 	before(async () => {
 		// Nothing listens on port 1: a call that got as far as connecting would say so.
 		client = await connectMcp(envFor(1, { ALLOW_SEND: "true", SMTP_HOST: "127.0.0.1", SMTP_PORT: "1" }));
@@ -564,7 +602,7 @@ describe("body_format is checked before any connection (B68)", () => {
 	after(() => client.close());
 
 	const FORMAT = 'body_format must be "text" or "markdown"';
-	const CASES = [
+	const CASES: [args: ToolArgs, message: string][] = [
 		[{ body: "a", html: "<p>a</p>" }, 'html can\'t be given with body_format "markdown": the HTML is made from body'],
 		[{ body: "a", html: "" }, 'html can\'t be given with body_format "markdown": the HTML is made from body'],
 		[{}, 'body is required with body_format "markdown"'],
@@ -577,7 +615,7 @@ describe("body_format is checked before any connection (B68)", () => {
 			"body nests lists or quotes too deep: Markdown takes at most 99 levels (a list is two). Nothing was saved or sent.",
 		],
 	];
-	for (const tool of ["create_draft", "update_draft", "send_email"]) {
+	for (const tool of ["create_draft", "update_draft", "send_email"] as const) {
 		it(tool, async () => {
 			const target = tool === "update_draft" ? { uid: 1 } : { to: "x@example.com", subject: "s" };
 			for (const [args, message] of CASES) {
@@ -589,6 +627,8 @@ describe("body_format is checked before any connection (B68)", () => {
 });
 
 it("markdown-it has an exact version: the module leans on its inside, and an installed package has no lock file (B68)", () => {
-	const { dependencies } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-	assert.match(dependencies["markdown-it"], /^\d+\.\d+\.\d+$/);
+	const { dependencies } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+		dependencies: Record<string, string>;
+	};
+	assert.match(dependencies["markdown-it"] as string, /^\d+\.\d+\.\d+$/);
 });

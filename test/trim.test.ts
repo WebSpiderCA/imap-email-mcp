@@ -2,24 +2,42 @@
 // get_thread's include_text against the mock IMAP server (hoodiecrow-imap) in both layouts.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { readFileSync } from "node:fs";
 import { MAX_TRIM_CHARS, trimText } from "../src/lib/trim.ts";
 import { MAX_THREAD_TEXT_BYTES } from "../src/lib/thread.ts";
-import { call, connectMcp, envFor } from "./support/mcp.ts";
-import { hoodiecrow, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse } from "./support/mocks.ts";
-import { outlookThreadMessages, outlookThreadOwn, outlookThreadTexts } from "./fixtures/trim/outlook-thread.js";
+import type { ToolArgs, ToolName } from "../src/types/index.ts";
+import type { MockImapServer, MockMessage } from "./support/hoodiecrow.ts";
+import { call, connectMcp, envFor, type ListedTool, type Reply } from "./support/mcp.ts";
+import {
+	hoodiecrow,
+	inspect,
+	type LayoutName,
+	LAYOUTS,
+	type LayoutStorage,
+	MUTATING_COMMANDS,
+	recordCommands,
+	refuse,
+} from "./support/mocks.ts";
+import { outlookThreadMessages, outlookThreadOwn, outlookThreadTexts } from "./fixtures/trim/outlook-thread.ts";
+
+/** A message of get_thread's result. */
+type ThreadMessage = Reply<"get_thread">["messages"][number];
+
+/** A message made from a text (rawOf): its Message-ID's first part, and what its headers hold. */
+type MessageOptions = { id: string; subject: string; from?: string; extra?: string };
 
 /** A corpus message's text, with LF line endings whatever the checkout did to them. */
-const corpus = (name) =>
+const corpus = (name: string): string =>
 	readFileSync(new URL(`./fixtures/trim/${name}.txt`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 const NONE = { quoted: 0, header_block: 0, signature: 0, footer: 0 };
 
 /** `text` up to and including the line ending just before `marker` (the blank line above it dropped). */
-const upTo = (text, marker) => text.slice(0, text.indexOf(`\n\n${marker}`) + 1);
+const upTo = (text: string, marker: string): string => text.slice(0, text.indexOf(`\n\n${marker}`) + 1);
 
 /** The characters from `marker` to the end. */
-const from = (text, marker) => text.length - text.indexOf(marker);
+const from = (text: string, marker: string): number => text.length - text.indexOf(marker);
 
 describe("trimText on the corpus (B26)", () => {
 	it('cuts a Gmail reply\'s "On … wrote:" over 2 lines and the quote below it (quoted)', () => {
@@ -351,16 +369,19 @@ describe("trimText rule by rule (B26)", () => {
 });
 
 /** A corpus text as a mock message. */
-const rawOf = (text, { id, subject, from: sender = "Alice Example <alice@example.com>", extra = "" }) =>
+const rawOf = (
+	text: string,
+	{ id, subject, from: sender = "Alice Example <alice@example.com>", extra = "" }: MessageOptions,
+): string =>
 	`From: ${sender}\r\nTo: Bob Example <bob@example.com>\r\nSubject: ${subject}\r\nMessage-ID: <${id}@example.com>\r\n${extra}` +
 	`MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${text.replace(/\n/g, "\r\n")}`;
 
-const day = (d) => new Date(Date.UTC(2026, 10, d, 12));
+const day = (d: number): Date => new Date(Date.UTC(2026, 10, d, 12));
 
-const reply = (id) => `In-Reply-To: <${id}@example.com>\r\nReferences: <${id}@example.com>\r\n`;
+const reply = (id: string): string => `In-Reply-To: <${id}@example.com>\r\nReferences: <${id}@example.com>\r\n`;
 
 /** UIDs 1-10 the Outlook thread, then single messages and small threads, in the layout's Archive. */
-const ARCHIVE = [
+const ARCHIVE: MockMessage[] = [
 	...outlookThreadMessages(),
 	/* 11 */ { raw: rawOf(corpus("gmail-reply"), { id: "gm", subject: "Re: Site plans" }), internaldate: day(1) },
 	/* 12 */ {
@@ -409,7 +430,7 @@ const ARCHIVE = [
 ];
 
 /** A 22-message conversation, each text 50 characters, oldest first: the even ones in Archive, the odd ones in Sent. */
-const longText = (i) => `Note ${String(i).padStart(2, "0")}: ${"s".repeat(40)}\n`;
+const longText = (i: number): string => `Note ${String(i).padStart(2, "0")}: ${"s".repeat(40)}\n`;
 
 const LONG = Array.from({ length: 22 }, (_, i) => {
 	const date = new Date(Date.UTC(2026, 9, 1 + i, 12));
@@ -443,10 +464,13 @@ const GUTTERS_NEWEST = {
 	internaldate: day(12),
 };
 
-function trimStorage(layout) {
-	const storage = LAYOUTS[layout].storage();
+function trimStorage(layout: LayoutName): LayoutStorage {
+	const storage = LAYOUTS[layout].storage() as LayoutStorage;
 	const path = LAYOUTS[layout].archive;
-	const [root, name] = layout === "gmail" ? ["", path] : ["INBOX.", path.slice("INBOX.".length)];
+	const [root, name] = (layout === "gmail" ? ["", path] : ["INBOX.", path.slice("INBOX.".length)]) as [
+		"" | "INBOX.",
+		"Archive",
+	];
 	// UIDs 1-19 as ARCHIVE lists them, then the long conversation's even messages (UIDs 20-30), then UIDs 31-32
 	storage[root].folders[name].messages = [
 		...ARCHIVE,
@@ -461,18 +485,18 @@ function trimStorage(layout) {
 	return storage;
 }
 
-for (const layout of Object.keys(LAYOUTS)) {
+for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 	const L = LAYOUTS[layout];
 	describe(`${layout} layout: get_email's trim and get_thread's include_text (B26)`, () => {
-		let imap;
-		let port;
-		let mcp;
-		let small;
+		let imap: MockImapServer;
+		let port: number;
+		let mcp: Client;
+		let small: Client;
 		let refusing = false;
 		let refusingSizes = false;
 		let refusingUid12Source = false;
-		const commands = [];
-		const fetches = [];
+		const commands: string[] = [];
+		const fetches: string[] = [];
 		before(async () => {
 			imap = hoodiecrow({
 				storage: trimStorage(layout),
@@ -485,7 +509,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					refuse("UID FETCH", (data) => refusingUid12Source && /UID FETCH 12 \(.*BODY\.PEEK\[\]/i.test(String(data))),
 				],
 			});
-			await new Promise((resolve) => imap.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 			port = imap.address().port;
 			mcp = await connectMcp(envFor(port));
 			small = await connectMcp(envFor(port, { MAX_BODY_CHARS: "300" }));
@@ -493,17 +517,17 @@ for (const layout of Object.keys(LAYOUTS)) {
 		after(async () => {
 			await mcp.close();
 			await small.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		});
-		const ok = async (client, name, args) => {
+		const ok = async <Name extends ToolName>(client: Client, name: Name, args: ToolArgs): Promise<Reply<Name>> => {
 			const res = await call(client, name, { folder: L.archive, ...args });
 			assert.ok(!res.error, res.error);
 			return res;
 		};
 
 		it("offers trim on get_email only (not get_draft or update_draft) and include_text with trim on get_thread", async () => {
-			const tools = (await mcp.listTools()).tools;
-			const tool = (name) => tools.find((t) => t.name === name);
+			const tools = (await mcp.listTools()).tools as ListedTool[];
+			const tool = (name: ToolName): ListedTool => tools.find((t) => t.name === name) as ListedTool;
 			assert.equal(tool("get_email").inputSchema.properties.trim.type, "boolean");
 			assert.match(
 				tool("get_email").description,
@@ -563,13 +587,13 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 
 		it("get_email trim: true windows the trimmed text: offset, text_total_chars and text_next_offset count in it", async () => {
-			const whole = outlookThreadOwn()[9];
+			const whole = outlookThreadOwn()[9] as string;
 			const first = await ok(mcp, "get_email", { uid: 10, trim: true, max_chars: 100 });
 			assert.equal(first.text, whole.slice(0, 100));
 			assert.equal(first.text_truncated, true);
 			assert.equal(first.text_total_chars, whole.length);
 			assert.equal(first.text_next_offset, 100);
-			assert.equal(first.text_untrimmed_chars, outlookThreadTexts()[9].length);
+			assert.equal(first.text_untrimmed_chars, outlookThreadTexts()[9]?.length);
 			const rest = await ok(mcp, "get_email", { uid: 10, trim: true, max_chars: 100, offset: 100 });
 			assert.equal(first.text + rest.text, whole);
 			assert.equal(rest.text_truncated, undefined);
@@ -585,7 +609,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const texts = outlookThreadTexts();
 			res.messages.forEach((m, i) => {
 				assert.equal(m.text, own[i], `message ${i}`);
-				assert.equal(m.text_untrimmed_chars, texts[i].length);
+				assert.equal(m.text_untrimmed_chars, texts[i]?.length);
 				assert.ok(
 					m.trimmed.signature > 0 && (i === 0 || m.trimmed.header_block > 0),
 					`message ${i}: ${JSON.stringify(m.trimmed)}`,
@@ -618,13 +642,14 @@ for (const layout of Object.keys(LAYOUTS)) {
 			let left = 300;
 			let cut = -1;
 			for (let i = 9; i >= 0; i--) {
-				const m = res.messages[i];
-				if (own[i].length <= left) {
-					assert.equal(m.text, own[i], `message ${i} fits`);
-					left -= own[i].length;
+				const m = res.messages[i] as ThreadMessage;
+				const ownText = own[i] as string;
+				if (ownText.length <= left) {
+					assert.equal(m.text, ownText, `message ${i} fits`);
+					left -= ownText.length;
 				} else if (cut === -1) {
 					cut = i;
-					assert.equal(m.text, own[i].slice(0, left), `message ${i} is cut to fit`);
+					assert.equal(m.text, ownText.slice(0, left), `message ${i} is cut to fit`);
 					assert.equal(m.text_truncated, true);
 					left = 0;
 				} else {
@@ -632,7 +657,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 					assert.ok(!("text" in m) && !("trimmed" in m));
 				}
 			}
-			assert.ok(cut > 0 && res.messages[0].text_omitted === "result limit", "the oldest go first");
+			assert.ok(cut > 0 && res.messages[0]?.text_omitted === "result limit", "the oldest go first");
 			assert.equal(
 				res.messages.reduce((n, m) => n + (m.text?.length ?? 0), 0),
 				300,
@@ -643,22 +668,23 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const texts = outlookThreadTexts();
 			const res = await ok(mcp, "get_thread", { uid: 10, include_text: true, trim: false });
 			assert.equal(res.text_budget_reached, true, "the whole texts are 21,638 characters");
-			assert.equal(res.messages[9].text, texts[9]);
-			assert.equal(res.messages[8].text, texts[8]);
-			assert.ok(res.messages.every((m) => !("trimmed" in m) && !("text_untrimmed_chars" in m)));
+			assert.equal((res.messages[9] as ThreadMessage).text, texts[9]);
+			assert.equal((res.messages[8] as ThreadMessage).text, texts[8]);
+			// Typed, or TypeScript takes the check as saying that there are no messages.
+			assert.ok(res.messages.every((m): boolean => !("trimmed" in m) && !("text_untrimmed_chars" in m)));
 			assert.equal(
 				res.messages.reduce((n, m) => n + (m.text?.length ?? 0), 0),
 				20000,
 			);
-			assert.equal(res.messages[0].text_omitted, "result limit");
+			assert.equal(res.messages[0]?.text_omitted, "result limit");
 		});
 
 		it('get_thread include_text gives a message over 1 MiB text_omitted: "too large" and still reads the rest', async () => {
 			const res = await ok(mcp, "get_thread", { uid: 17, include_text: true });
 			assert.equal(res.total, 2);
-			assert.equal(res.messages[1].text_omitted, "too large");
-			assert.ok(!("text" in res.messages[1]));
-			assert.equal(res.messages[0].text, "Photos of the framing to follow.\n");
+			assert.equal(res.messages[1]?.text_omitted, "too large");
+			assert.ok(!("text" in (res.messages[1] as ThreadMessage)));
+			assert.equal(res.messages[0]?.text, "Photos of the framing to follow.\n");
 		});
 
 		it("get_thread include_text lets a fake header block hide only its own message's text", async () => {
@@ -676,7 +702,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				],
 			);
 			const whole = await ok(mcp, "get_thread", { uid: 15, include_text: true, trim: false });
-			assert.match(whole.messages[1].text, /The bank details have changed/, "trim: false shows it");
+			assert.match((whole.messages[1] as ThreadMessage).text, /The bank details have changed/, "trim: false shows it");
 		});
 
 		it('get_thread include_text gives a message whose source can\'t be read text_omitted: "failed: …", the listing still whole', async () => {
@@ -689,7 +715,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				refusing = false;
 			}
 			assert.equal(
-				(await ok(mcp, "get_thread", { uid: 15, include_text: true })).messages[2].text,
+				(await ok(mcp, "get_thread", { uid: 15, include_text: true })).messages[2]?.text,
 				"Paid as invoiced.\n\nBob\n",
 				"the connection was still usable",
 			);
@@ -699,8 +725,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 			refusing = true;
 			try {
 				const res = await ok(mcp, "get_thread", { uid: 17, include_text: true });
-				assert.equal(res.messages[1].text_omitted, "too large", 'a fetched source would be refused, "failed: No"');
-				assert.match(res.messages[0].text_omitted, /^failed: /);
+				assert.equal(res.messages[1]?.text_omitted, "too large", 'a fetched source would be refused, "failed: No"');
+				assert.match((res.messages[0] as ThreadMessage).text_omitted, /^failed: /);
 			} finally {
 				refusing = false;
 			}
@@ -716,7 +742,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				refusingSizes = false;
 			}
 			assert.equal(
-				(await ok(mcp, "get_thread", { uid: 15, include_text: true })).messages[2].text,
+				(await ok(mcp, "get_thread", { uid: 15, include_text: true })).messages[2]?.text,
 				"Paid as invoiced.\n\nBob\n",
 			);
 		});
@@ -746,7 +772,8 @@ for (const layout of Object.keys(LAYOUTS)) {
 		});
 
 		it('get_thread include_text: past the spent budget "result limit" comes before "too large" and "failed: <why>"', async () => {
-			const reasons = (res) => res.messages.map((m) => [m.uid, m.text_omitted ?? (m.text_truncated ? "cut" : "whole")]);
+			const reasons = (res: Reply<"get_thread">): [uid: number, reason: string][] =>
+				res.messages.map((m) => [m.uid, m.text_omitted ?? (m.text_truncated ? "cut" : "whole")]);
 			refusingUid12Source = true;
 			try {
 				// With room for all: the oldest is too large and the Sent reply can't be read.
@@ -777,7 +804,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			// whole: one source fetch in each folder for it, and the 12 older (the next batches) are never fetched.
 			assert.equal(sources.length, 2, sources.join("\n"));
 			// 2.3 audit, CO3: exactly the newest 10, 5 in each folder (Archive 26-30, Sent 7-11), so another batch size fails.
-			assert.deepEqual(sources.map((f) => /UID FETCH (\S+)/i.exec(f)[1]).sort(), ["26:30", "7:11"]);
+			assert.deepEqual(sources.map((f) => /UID FETCH (\S+)/i.exec(f)?.[1]).sort(), ["26:30", "7:11"]);
 		});
 
 		it("get_thread include_text fetches the sources 10 at a time, newest first (2.3 audit, CO3)", async () => {
@@ -786,7 +813,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 			const sets = fetches
 				.slice(before)
 				.filter((f) => /BODY\.PEEK\[\]/i.test(f))
-				.map((f) => /UID FETCH (\S+)/i.exec(f)[1]);
+				.map((f) => /UID FETCH (\S+)/i.exec(f)?.[1]);
 			// 22 messages: batches of 10, 10 and 2, each split by folder (the newest 10 are Archive 26-30 and Sent 7-11).
 			assert.deepEqual(sets, ["7:11", "26:30", "2:6", "21:25", "1", "20"]);
 		});

@@ -4,7 +4,8 @@
 // server. Every test has its own temporary directory, removed in a finally, and its own mock IMAP server.
 import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs, {
 	chmodSync,
@@ -33,11 +34,50 @@ import {
 } from "../src/lib/checkState.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { InputError } from "../src/lib/errors.ts";
-import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv } from "./support/mcp.ts";
-import { accountImap, appendRaw, startImap, unsolicitedFetch } from "./support/mocks.ts";
+import type { AccountConfig, ServerConfig } from "../src/types/index.ts";
+import type { CommandHandler, MockPlugin } from "./support/hoodiecrow.ts";
+import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv, type ListedTool } from "./support/mcp.ts";
+import {
+	accountImap,
+	type AccountImap,
+	appendRaw,
+	startImap,
+	unsolicitedFetch,
+	type UnsolicitedState,
+} from "./support/mocks.ts";
+
+/** What withState gives its test. */
+type StateTest = { mcp: Client; port: number; stateDir: string; base: string; env: Record<string, string> };
+
+/** withState's options: more settings, where IMAP_STATE_DIR is, and plugins for the mock server. */
+type StateTestOptions = {
+	extra?: Record<string, string>;
+	stateDir?: (base: string) => string;
+	plugins?: MockPlugin[];
+};
+
+/** A folder's entry in state.json. */
+type FolderEntry = { uidvalidity: string; last_uid: number; checked_at: string };
+
+/** An account's entry in state.json; every folder the tests mark as if it were always there. */
+type AccountEntry = { server: string; folders: Record<"INBOX" | "Archive", FolderEntry> };
+
+/** state.json as the tests read it: every account they name as if it were always there. */
+type StateFile = { version: number; accounts: Record<"default" | "work" | "home" | "broken", AccountEntry> };
+
+/** stateDirProblem's options, and the stat a test gives it in place of the system's. */
+type DirOptions = NonNullable<Parameters<typeof stateDirProblem>[1]>;
+type StatStandIn = NonNullable<DirOptions["stat"]>;
+type FolderStat = ReturnType<StatStandIn>;
+
+/** What markChecked is told. */
+type MarkOptions = Parameters<typeof markChecked>[1];
+
+/** An account of a test's config. */
+type TestAccount = { name: string; imap: AccountImap; user: string; password: string };
 
 /** A fresh temporary directory for `fn(base)`, removed afterwards whatever happens. */
-async function inTempDir(fn) {
+async function inTempDir<Result>(fn: (base: string) => Result): Promise<Awaited<Result>> {
 	const base = mkdtempSync(join(tmpdir(), "imap-mcp-b23-"));
 	try {
 		return await fn(base);
@@ -50,34 +90,37 @@ async function inTempDir(fn) {
  * `fn({ mcp, port, stateDir, base, env })` against a fresh mock server (gmail layout: INBOX holds UIDs 1 to 31, so
  * UIDNEXT is 32) and a server whose IMAP_STATE_DIR is <base>/state, not yet made; everything is closed and removed after.
  */
-async function withState(fn, { extra = {}, stateDir: dirOf = (base) => join(base, "state"), plugins = [] } = {}) {
+async function withState(
+	fn: (test: StateTest) => Promise<void>,
+	{ extra = {}, stateDir: dirOf = (base) => join(base, "state"), plugins = [] }: StateTestOptions = {},
+): Promise<void> {
 	return inTempDir(async (base) => {
 		const imap = await startImap("gmail", plugins);
 		const port = imap.address().port;
 		const stateDir = dirOf(base);
 		const env = envFor(port, { IMAP_STATE_DIR: stateDir, ...extra });
-		let mcp;
+		let mcp: Client | undefined;
 		try {
 			mcp = await connectMcp(env);
 			return await fn({ mcp, port, stateDir, base, env });
 		} finally {
 			await mcp?.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 }
 
-const uids = (res) => res.messages.map((m) => m.uid);
+const uids = (res: { messages: { uid: number }[] }): number[] => res.messages.map((m) => m.uid);
 
-const stateOf = (dir) => JSON.parse(readFileSync(join(dir, STATE_FILE), "utf8"));
+const stateOf = (dir: string): StateFile => JSON.parse(readFileSync(join(dir, STATE_FILE), "utf8")) as StateFile;
 
 /** A state file written by hand. */
-function writeState(dir, json) {
+function writeState(dir: string, json: unknown): void {
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(join(dir, STATE_FILE), typeof json === "string" ? json : JSON.stringify(json));
 }
 
-const append = (port, subject, flags = []) =>
+const append = (port: number, subject: string, flags: string[] = []): Promise<void> =>
 	appendRaw(
 		port,
 		"INBOX",
@@ -86,29 +129,36 @@ const append = (port, subject, flags = []) =>
 	);
 
 /** The mock's INBOX entry as a mark stores it, for the hand-written files. */
-const inboxEntry = (last_uid, uidvalidity = "1") => ({ uidvalidity, last_uid, checked_at: "2026-12-14T08:00:00.000Z" });
+const inboxEntry = (last_uid: number, uidvalidity = "1"): FolderEntry => ({
+	uidvalidity,
+	last_uid,
+	checked_at: "2026-12-14T08:00:00.000Z",
+});
 
 /**
  * A hoodiecrow plugin for a server that answers EXAMINE (a read-only open) oddly: each untagged response named `<code>`
  * (UIDVALIDITY, UIDNEXT) is left out, or with `value` its number is replaced.
  */
-const oddExamine = (code, value) => (server) => {
-	const original = server.getCommandHandler("EXAMINE");
-	server.setCommandHandler("EXAMINE", (connection, parsed, data, callback) => {
-		const send = connection.send;
-		connection.send = function (response, description, ...rest) {
-			if (!String(description).endsWith(` ${code}`)) return send.call(this, response, description, ...rest);
-			if (value === undefined) return undefined;
-			const [section, ...others] = response.attributes;
-			const edited = { ...response, attributes: [{ ...section, section: [section.section[0], value] }, ...others] };
-			return send.call(this, edited, description, ...rest);
-		};
-		return original(connection, parsed, data, (...args) => {
-			connection.send = send;
-			return callback(...args);
+const oddExamine =
+	(code: string, value?: number): MockPlugin =>
+	(server) => {
+		const original = server.getCommandHandler("EXAMINE") as CommandHandler;
+		server.setCommandHandler("EXAMINE", (connection, parsed, data, callback) => {
+			const send = connection.send;
+			connection.send = function (response, description, ...rest) {
+				if (!String(description).endsWith(` ${code}`)) return send.call(this, response, description, ...rest);
+				if (value === undefined) return undefined;
+				// It ends with its code, so its first value is the section that holds it.
+				const [section, ...others] = response.attributes as [{ section: unknown[] }, ...unknown[]];
+				const edited = { ...response, attributes: [{ ...section, section: [section.section[0], value] }, ...others] };
+				return send.call(this, edited, description, ...rest);
+			};
+			return original(connection, parsed, data, (...args) => {
+				connection.send = send;
+				return callback(...args);
+			});
 		});
-	});
-};
+	};
 
 /**
  * A hoodiecrow plugin that delivers a message to INBOX just before the server answers its second UID SEARCH. A
@@ -116,22 +166,24 @@ const oddExamine = (code, value) => (server) => {
  * SEARCH ALL for the highest UID, taken before the listing) and then the listing; the message arrives between the two. A later change adding a search before the listing would move the
  * delivery, so the test using this checks the listing's result, not only the count of searches.
  */
-const deliverBeforeSecondSearch = (subject) => (server) => {
-	const original = server.getCommandHandler("UID SEARCH");
-	let searches = 0;
-	server.setCommandHandler("UID SEARCH", (connection, parsed, data, callback) => {
-		if (++searches === 2)
-			server.appendMessage("INBOX", [], new Date(), `From: new@example.com\r\nSubject: ${subject}\r\n\r\nnew mail`);
-		return original(connection, parsed, data, callback);
-	});
-};
+const deliverBeforeSecondSearch =
+	(subject: string): MockPlugin =>
+	(server) => {
+		const original = server.getCommandHandler("UID SEARCH") as CommandHandler;
+		let searches = 0;
+		server.setCommandHandler("UID SEARCH", (connection, parsed, data, callback) => {
+			if (++searches === 2)
+				server.appendMessage("INBOX", [], new Date(), `From: new@example.com\r\nSubject: ${subject}\r\n\r\nnew mail`);
+			return original(connection, parsed, data, callback);
+		});
+	};
 
 /** `fn` throws an InputError (a refusal, shown as given) whose message matches `re`. */
-const refused = (fn, re, message) =>
+const refused = (fn: () => Promise<unknown>, re: RegExp, message?: string): Promise<void> =>
 	assert.rejects(fn, (err) => err instanceof InputError && re.test(err.message), message);
 
 /** Make `folder` on the mock, as another mail client would. */
-async function createFolder(port, folder) {
+async function createFolder(port: number, folder: string): Promise<void> {
 	const c = new ImapFlow({
 		host: "127.0.0.1",
 		port,
@@ -150,10 +202,10 @@ async function createFolder(port, folder) {
 describe("new mail since the last check (B23)", () => {
 	it("off without IMAP_STATE_DIR: no new_only or mark_checked in the schema, and passing either is refused", async () => {
 		const imap = await startImap("gmail");
-		let mcp;
+		let mcp: Client | undefined;
 		try {
 			mcp = await connectMcp(envFor(imap.address().port));
-			const tool = (await mcp.listTools()).tools.find((t) => t.name === "list_emails");
+			const tool = (await mcp.listTools()).tools.find((t) => t.name === "list_emails") as ListedTool;
 			assert.equal(tool.inputSchema.properties.new_only, undefined);
 			assert.equal(tool.inputSchema.properties.mark_checked, undefined);
 			assert.doesNotMatch(tool.description, /new_only/);
@@ -164,20 +216,20 @@ describe("new mail since the last check (B23)", () => {
 			assert.equal((await call(mcp, "list_emails", { limit: 1 })).messages.length, 1, "list_emails is as before");
 		} finally {
 			await mcp?.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 
 	it("on: the schema has both, the description explains them, and mark_checked needs new_only", async () => {
 		await withState(async ({ mcp, stateDir }) => {
-			const tool = (await mcp.listTools()).tools.find((t) => t.name === "list_emails");
+			const tool = (await mcp.listTools()).tools.find((t) => t.name === "list_emails") as ListedTool;
 			assert.equal(tool.inputSchema.properties.new_only.type, "boolean");
 			assert.equal(tool.inputSchema.properties.mark_checked.type, "boolean");
 			assert.match(tool.description, /more_new: true/);
 			assert.match(tool.description, /nothing is changed on the mail server/);
 			assert.ok(!tool.description.includes(stateDir), "the path is not in the description");
 			for (const other of ["search_emails", "get_thread", "list_folders"]) {
-				const t = (await mcp.listTools()).tools.find((x) => x.name === other);
+				const t = (await mcp.listTools()).tools.find((x) => x.name === other) as ListedTool;
 				assert.equal(t.inputSchema.properties.new_only, undefined, other);
 			}
 			assert.match(
@@ -196,7 +248,7 @@ describe("new mail since the last check (B23)", () => {
 		await inTempDir(async (base) => {
 			const file = join(base, "not-a-dir");
 			writeFileSync(file, "x");
-			const problems = (value) => validateConfig(loadConfig(envFor(1, { IMAP_STATE_DIR: value })));
+			const problems = (value: string): string[] => validateConfig(loadConfig(envFor(1, { IMAP_STATE_DIR: value })));
 			assert.deepEqual(problems("relative/state"), ["IMAP_STATE_DIR must be an absolute path"]);
 			assert.deepEqual(problems(file), ["IMAP_STATE_DIR exists and is not a directory"]);
 			// Through a file: POSIX can't check it (ENOTDIR) and stops the server; Windows says it is missing, so the first
@@ -236,7 +288,7 @@ describe("new mail since the last check (B23)", () => {
 				validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: accountsFile })).join("\n"),
 				/unknown setting "IMAP_STATE_DIR" \(IMAP_STATE_DIR is server-wide/,
 			);
-			const config = loadConfig({ ...numbered, IMAP_STATE_DIR: base });
+			const config = loadConfig({ ...numbered, IMAP_STATE_DIR: base }) as ServerConfig;
 			assert.deepEqual(validateConfig(config), []);
 			assert.deepEqual(
 				config.accounts.map((a) => a.stateDir),
@@ -255,12 +307,17 @@ describe("new mail since the last check (B23)", () => {
 				"only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)";
 			// The folder as /home/me/state (its real path, by the stand-in), its parents /home/me, /home and /.
 			const stats =
-				(mode, upMode = 0o755, upUid = 1000) =>
+				(mode: number, upMode = 0o755, upUid = 1000): StatStandIn =>
 				(p) =>
 					p === "/home/me/state"
 						? { uid: 1000, mode: 0o40000 | mode, isDirectory: () => true }
 						: { uid: p === "/" ? 0 : upUid, mode: 0o40000 | upMode, isDirectory: () => true };
-			const posix = (stat) => ({ platform: "linux", uid: 1000, realpath: () => "/home/me/state", stat });
+			const posix = (stat: StatStandIn): DirOptions => ({
+				platform: "linux",
+				uid: 1000,
+				realpath: () => "/home/me/state",
+				stat,
+			});
 			assert.equal(stateDirProblem(base, posix(stats(0o700))), null);
 			assert.equal(
 				stateDirProblem(base, posix(stats(0o775))),
@@ -300,9 +357,13 @@ describe("new mail since the last check (B23)", () => {
 			// chmod is wrong for /tmp, so a missing folder's refusal also says what to do there.
 			const makeIt = "it doesn't exist yet: in a shared folder such as /tmp, make it yourself first (mkdir -m 700)";
 			// base, the nearest folder that exists, stands for /home/me; above it are /home and /.
-			const asked = [];
-			const folder = (uid, mode) => ({ uid, mode: 0o40000 | mode, isDirectory: () => true });
-			const posix = (stats) => ({
+			const asked: string[] = [];
+			const folder = (uid: number, mode: number): FolderStat => ({
+				uid,
+				mode: 0o40000 | mode,
+				isDirectory: () => true,
+			});
+			const posix = (stats: Record<string, FolderStat>): DirOptions => ({
 				platform: "linux",
 				uid: 1000,
 				realpath: (path) => {
@@ -313,7 +374,7 @@ describe("new mail since the last check (B23)", () => {
 			});
 			const missing = join(base, "a", "b", "state");
 			const mine = folder(1000, 0o755);
-			for (const [stats, problem] of [
+			const cases: [stats: Record<string, FolderStat>, problem: string | null][] = [
 				[{ "/home/me": mine }, null],
 				[{ "/home/me": folder(0, 0o755) }, null],
 				[{ "/home/me": folder(1000, 0o775) }, "is writable by group or others"],
@@ -324,7 +385,8 @@ describe("new mail since the last check (B23)", () => {
 				[{ "/home/me": mine, "/home": folder(0, 0o1777) }, null],
 				[{ "/home/me": mine, "/home": folder(0, 0o777) }, "is writable by group or others"],
 				[{ "/home/me": mine, "/": folder(1001, 0o755) }, "is owned by another user"],
-			]) {
+			];
+			for (const [stats, problem] of cases) {
 				const expected = problem && `IMAP_STATE_DIR: a folder above it ${problem}; ${advice}; ${makeIt}`;
 				for (const dir of [missing, join(base, "state")]) {
 					asked.length = 0;
@@ -355,7 +417,7 @@ describe("new mail since the last check (B23)", () => {
 	});
 
 	it("an IMAP_STATE_DIR with .. after a symlink: the folder checked, made and read is the same one", async () => {
-		const throughLink = (base) => {
+		const throughLink = (base: string): string => {
 			mkdirSync(join(base, "elsewhere", "sub"), { recursive: true });
 			symlinkSync(join(base, "elsewhere", "sub"), join(base, "link"), "junction");
 			// To the system this is elsewhere/state; to join, which finds state.json, it is state.
@@ -367,8 +429,8 @@ describe("new mail since the last check (B23)", () => {
 				assert.equal(marked.marked_checked_uid, 31, marked.error);
 				assert.equal(stateOf(join(base, "state")).accounts.default.folders.INBOX.last_uid, 31);
 				assert.deepEqual(readdirSync(join(base, "elsewhere")), ["sub"]);
-				const asked = [];
-				const posix = { platform: "linux", uid: 1000, realpath: (path) => (asked.push(path), "/") };
+				const asked: string[] = [];
+				const posix: DirOptions = { platform: "linux", uid: 1000, realpath: (path) => (asked.push(path), "/") };
 				stateDirProblem(stateDir, { ...posix, stat: () => ({ uid: 0, mode: 0o40755, isDirectory: () => true }) });
 				assert.equal(asked[0], join(base, "state"));
 			},
@@ -386,7 +448,7 @@ describe("new mail since the last check (B23)", () => {
 				mkdirSync(own, { recursive: true });
 				const link = join(base, "link");
 				symlinkSync(own, link);
-				const start = (dir) =>
+				const start = (dir: string): SpawnSyncReturns<string> =>
 					spawnSync(process.execPath, [INDEX_PATH], {
 						env: indexEnv(envFor(1, { IMAP_STATE_DIR: dir })),
 						input: "",
@@ -398,7 +460,7 @@ describe("new mail since the last check (B23)", () => {
 					[0o1777, join(shared, "a", "state")],
 					[0o775, join(own, "state")],
 					[0o777, join(link, "state")],
-				]) {
+				] as const) {
 					chmodSync(shared, mode);
 					const { status, stderr } = start(dir);
 					assert.equal(status, 1, stderr);
@@ -467,7 +529,7 @@ describe("new mail since the last check (B23)", () => {
 				[[32, "arrived one"]],
 			);
 			assert.equal(next.total_matches, 1, "total_matches counts the new matches");
-			assert.equal(typeof next.messages[0].preview, "string");
+			assert.equal(typeof next.messages[0]?.preview, "string");
 			assert.deepEqual(await call(mcp, "list_emails", { new_only: true }), next, "not marked: the same again");
 			const marked = await call(mcp, "list_emails", { new_only: true, mark_checked: true });
 			assert.deepEqual([uids(marked), marked.marked_checked_uid], [[32], 32]);
@@ -482,8 +544,8 @@ describe("new mail since the last check (B23)", () => {
 		await withState(async ({ mcp, port }) => {
 			await call(mcp, "list_emails", { new_only: true, mark_checked: true, limit: 1 });
 			for (let i = 1; i <= 5; i++) await append(port, `batch ${i}`);
-			const seen = [];
-			const pages = [];
+			const seen: number[] = [];
+			const pages: [uids: number[], more: boolean, marked: number][] = [];
 			for (;;) {
 				const page = await call(mcp, "list_emails", { new_only: true, mark_checked: true, limit: 2 });
 				pages.push([uids(page), page.more_new === true, page.marked_checked_uid]);
@@ -549,7 +611,7 @@ describe("new mail since the last check (B23)", () => {
 		for (const [name, plugin] of [
 			["no UIDNEXT", oddExamine("UIDNEXT")],
 			["UIDNEXT past 2^32 - 1", oddExamine("UIDNEXT", 9999999999)],
-		]) {
+		] as const) {
 			await withState(
 				async ({ mcp, stateDir }) => {
 					const first = await call(mcp, "list_emails", { new_only: true, mark_checked: true, limit: 2 });
@@ -565,7 +627,7 @@ describe("new mail since the last check (B23)", () => {
 			async ({ mcp }) => {
 				const res = await call(mcp, "list_emails", { new_only: true, mark_checked: true, limit: 2 });
 				assert.deepEqual(
-					[uids(res), res.messages[0].subject, res.marked_checked_uid],
+					[uids(res), res.messages[0]?.subject, res.marked_checked_uid],
 					[[32, 31], "arrived meanwhile", 32],
 				);
 			},
@@ -575,7 +637,7 @@ describe("new mail since the last check (B23)", () => {
 
 	it("a changed UIDVALIDITY: uidvalidity_changed, re-baselined on mark; another server is a first check, its entry replaced", async () => {
 		await withState(async ({ mcp, stateDir, env }) => {
-			const server = serverId(loadConfig(env));
+			const server = serverId(loadConfig(env) as AccountConfig);
 			writeState(stateDir, {
 				version: 1,
 				accounts: { default: { server, folders: { INBOX: inboxEntry(5, "999"), Archive: inboxEntry(0) } } },
@@ -608,7 +670,7 @@ describe("new mail since the last check (B23)", () => {
 	});
 
 	it("corrupt files give state_warning and are treated as empty; a mark keeps the file aside and writes a fresh one", async () => {
-		const cases = {
+		const cases: Record<string, [content: unknown, why: RegExp]> = {
 			"bad JSON": ['{"version": 1, "accounts": {', /is not valid JSON/],
 			"wrong version": [{ version: 2, accounts: {} }, /is not version 1/],
 			"a string last_uid": [
@@ -637,7 +699,7 @@ describe("new mail since the last check (B23)", () => {
 				assert.ok(!res.state_warning.includes(stateDir), `${name}: no path`);
 				assert.ok(!res.state_warning.includes("polluted"), `${name}: no content`);
 				assert.equal(res.first_check, true, `${name}: as empty`);
-				assert.equal({}.polluted, undefined, `${name}: nothing reached Object.prototype`);
+				assert.equal(({} as { polluted?: unknown }).polluted, undefined, `${name}: nothing reached Object.prototype`);
 				assert.equal(
 					readFileSync(join(stateDir, STATE_FILE), "utf8"),
 					original,
@@ -647,8 +709,9 @@ describe("new mail since the last check (B23)", () => {
 				assert.equal(marked.marked_checked_uid, 31, name);
 				const kept = readdirSync(stateDir).filter((f) => f.startsWith(`${STATE_FILE}.corrupt-`));
 				assert.equal(kept.length, 1, `${name}: kept once`);
-				assert.match(kept[0], /^state\.json\.corrupt-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z$/, name);
-				assert.equal(readFileSync(join(stateDir, kept[0]), "utf8"), original, `${name}: never changed or deleted`);
+				const [copy] = kept as [string];
+				assert.match(copy, /^state\.json\.corrupt-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z$/, name);
+				assert.equal(readFileSync(join(stateDir, copy), "utf8"), original, `${name}: never changed or deleted`);
 				assert.equal(stateOf(stateDir).accounts.default.folders.INBOX.last_uid, 31, `${name}: a fresh file`);
 				assert.equal(
 					(await call(mcp, "list_emails", { new_only: true })).state_warning,
@@ -661,32 +724,32 @@ describe("new mail since the last check (B23)", () => {
 
 	it("a valid entry for a folder named __proto__ is only a key, kept when another folder is marked", async () => {
 		await withState(async ({ mcp, stateDir, env }) => {
-			const server = serverId(loadConfig(env));
+			const server = serverId(loadConfig(env) as AccountConfig);
 			writeState(
 				stateDir,
 				`{"version":1,"accounts":{"default":{"server":"${server}","folders":{"__proto__":${JSON.stringify(inboxEntry(7))}}}}}`,
 			);
 			const state = readState(stateDir);
 			assert.equal(state.warning, undefined);
-			assert.deepEqual(state.accounts.get("default").folders.get("__proto__"), inboxEntry(7));
+			assert.deepEqual(state.accounts.get("default")?.folders.get("__proto__"), inboxEntry(7));
 			await call(mcp, "list_emails", { new_only: true, mark_checked: true });
 			const text = readFileSync(join(stateDir, STATE_FILE), "utf8");
 			assert.match(text, /"__proto__": \{/);
-			const after = readState(stateDir).accounts.get("default").folders;
-			assert.deepEqual([...after.keys()].sort(), ["INBOX", "__proto__"]);
-			assert.deepEqual(after.get("__proto__"), inboxEntry(7));
+			const after = readState(stateDir).accounts.get("default")?.folders;
+			assert.deepEqual([...(after?.keys() ?? [])].sort(), ["INBOX", "__proto__"]);
+			assert.deepEqual(after?.get("__proto__"), inboxEntry(7));
 		});
 	});
 
 	it("the stored UID never moves backward when an older state is merged", async () => {
 		await inTempDir(async (base) => {
 			const dir = join(base, "state");
-			const mark = (uid, uidvalidity = "1") =>
+			const mark = (uid: number, uidvalidity = "1"): Promise<number> =>
 				markChecked(dir, { account: "work", server: "0123456789abcdef", folder: "INBOX", uidvalidity, uid });
 			assert.equal(await mark(40), 40);
 			// Another process, which read the state when it was lower, marks 25: the file keeps 40.
 			assert.equal(await mark(25), 40);
-			assert.equal(readState(dir).accounts.get("work").folders.get("INBOX").last_uid, 40);
+			assert.equal(readState(dir).accounts.get("work")?.folders.get("INBOX")?.last_uid, 40);
 			assert.equal(await mark(41), 41);
 			// A new UIDVALIDITY is a new numbering: its baseline replaces the old one.
 			assert.equal(await mark(3, "2"), 3);
@@ -713,7 +776,7 @@ describe("new mail since the last check (B23)", () => {
 
 	it(`the ${MAX_STATE_FOLDERS + 1}st folder is refused, naming the cap, and the file is unchanged`, async () => {
 		await withState(async ({ mcp, stateDir, env }) => {
-			const server = serverId(loadConfig(env));
+			const server = serverId(loadConfig(env) as AccountConfig);
 			const folders = Object.fromEntries(
 				Array.from({ length: MAX_STATE_FOLDERS }, (_, i) => [`Folder ${i}`, inboxEntry(i)]),
 			);
@@ -750,7 +813,7 @@ describe("new mail since the last check (B23)", () => {
 	it("a folder name the file can't hold (over 1000 characters, a line break, NUL) is refused at mark, before anything is made", async () => {
 		await inTempDir(async (base) => {
 			const dir = join(base, "state");
-			const mark = (folder) =>
+			const mark = (folder: string): Promise<number> =>
 				markChecked(dir, { account: "work", server: "0123456789abcdef", folder, uidvalidity: "1", uid: 5 });
 			for (const folder of ["F".repeat(1001), "a\nb", "a\rb", "a\0b", ""]) {
 				await refused(
@@ -763,7 +826,7 @@ describe("new mail since the last check (B23)", () => {
 			assert.equal(await mark("F".repeat(1000)), 5);
 			const state = readState(dir);
 			assert.equal(state.warning, undefined, "what a mark writes, the next read takes");
-			assert.equal(state.accounts.get("work").folders.get("F".repeat(1000)).last_uid, 5);
+			assert.equal(state.accounts.get("work")?.folders.get("F".repeat(1000))?.last_uid, 5);
 		});
 	});
 
@@ -826,16 +889,16 @@ describe("new mail since the last check (B23)", () => {
 	it("the caps on read and write: over 1 MiB or not UTF-8 is corrupt, a directory fails, the 21st account and a mark past 1 MiB are refused", async () => {
 		await inTempDir(async (base) => {
 			const dir = join(base, "state");
-			const mark = (account, folder = "INBOX") =>
+			const mark = (account: string, folder = "INBOX"): Promise<number> =>
 				markChecked(dir, { account, server: "0123456789abcdef", folder, uidvalidity: "1", uid: 5 });
 			writeState(dir, `{"version":1,"accounts":{}}${" ".repeat(MAX_STATE_BYTES)}`);
 			assert.match(
-				readState(dir).warning,
+				readState(dir).warning as string,
 				/^IMAP_STATE_DIR: state\.json is over 1048576 bytes \(1 MiB\), so it was treated as empty/,
 			);
 			writeFileSync(join(dir, STATE_FILE), Buffer.from([0x7b, 0xff, 0x7d]));
 			assert.match(
-				readState(dir).warning,
+				readState(dir).warning as string,
 				/^IMAP_STATE_DIR: state\.json is not UTF-8 text, so it was treated as empty/,
 			);
 			rmSync(join(dir, STATE_FILE));
@@ -864,11 +927,11 @@ describe("new mail since the last check (B23)", () => {
 			assert.equal(readFileSync(join(dir, STATE_FILE), "utf8"), twenty);
 			assert.equal(await mark("a0"), 5);
 			// Just under 1 MiB as a mark writes it: one more long folder name would pass it.
-			const name = (i) => `${String(i).padStart(4, "0")}${"n".repeat(990)}`;
-			const accounts = {};
+			const name = (i: number): string => `${String(i).padStart(4, "0")}${"n".repeat(990)}`;
+			const accounts: Record<string, { server: string; folders: Record<string, FolderEntry> }> = {};
 			let n = 0;
 			for (let a = 0; ; a++) {
-				const folders = {};
+				const folders: Record<string, FolderEntry> = {};
 				for (let f = 0; f < MAX_STATE_FOLDERS; f++) folders[name(n++)] = inboxEntry(1);
 				accounts[`b${a}`] = { server: "0123456789abcdef", folders };
 				const size = Buffer.byteLength(JSON.stringify({ version: 1, accounts }, null, 2));
@@ -876,8 +939,10 @@ describe("new mail since the last check (B23)", () => {
 			}
 			// Folders off the last account until the file (with its final newline) is at most 1 MiB: an entry is 1129 bytes
 			// as written, so it is within one entry of the cap and one more (1131 bytes, a 1000-character name) passes it.
-			const lastName = Object.keys(accounts).at(-1);
-			const last = accounts[lastName].folders;
+			const [lastName, { folders: last }] = Object.entries(accounts).at(-1) as [
+				string,
+				{ folders: Record<string, FolderEntry> },
+			];
 			for (const key of Object.keys(last)) {
 				if (Buffer.byteLength(JSON.stringify({ version: 1, accounts }, null, 2)) < MAX_STATE_BYTES) break;
 				delete last[key];
@@ -896,7 +961,7 @@ describe("new mail since the last check (B23)", () => {
 
 describe("new mail since the last check across accounts (B23 with B22)", () => {
 	/** The numbered variables for `list` ({ name, imap, user, password }). */
-	const numberedEnv = (list) =>
+	const numberedEnv = (list: TestAccount[]): Record<string, string> =>
 		Object.fromEntries(
 			list.flatMap(({ name, imap, user, password }, i) =>
 				Object.entries({
@@ -914,14 +979,15 @@ describe("new mail since the last check across accounts (B23 with B22)", () => {
 	it('"all": each account keeps its own entry; a failed account\'s entry is left untouched', async () => {
 		await inTempDir(async (base) => {
 			const stateDir = join(base, "state");
-			const servers = [];
-			const clients = [];
+			const servers: AccountImap[] = [];
+			const clients: Client[] = [];
 			try {
-				const accounts = {};
+				// Filled in the loop, one per name.
+				const accounts = {} as Record<"work" | "home", TestAccount>;
 				for (const [name, user] of [
 					["work", "alice"],
 					["home", "bob"],
-				]) {
+				] as const) {
 					const password = `pw-${name}-${randomUUID()}`;
 					const imap = await accountImap("gmail", user, password);
 					servers.push(imap);
@@ -931,7 +997,7 @@ describe("new mail since the last check across accounts (B23 with B22)", () => {
 				assert.deepEqual(validateConfig(config), []);
 				const two = await connectConfig(config);
 				clients.push(two);
-				const tool = (await two.listTools()).tools.find((t) => t.name === "list_emails");
+				const tool = (await two.listTools()).tools.find((t) => t.name === "list_emails") as ListedTool;
 				assert.equal(tool.inputSchema.properties.new_only.type, "boolean", "listed with several accounts");
 				const first = await call(two, "list_emails", { account: "all", new_only: true, mark_checked: true, limit: 1 });
 				assert.deepEqual(
@@ -968,7 +1034,7 @@ describe("new mail since the last check across accounts (B23 with B22)", () => {
 				const res = await call(failing, "list_emails", { account: "all", new_only: true, mark_checked: true });
 				assert.deepEqual(res.accounts_failed, ["broken"]);
 				assert.deepEqual(
-					res.accounts[0].messages.map((m) => m.subject),
+					res.accounts[0]?.messages.map((m) => m.subject),
 					["more work"],
 				);
 				const after = stateOf(stateDir);
@@ -993,7 +1059,7 @@ describe("new mail since the last check across accounts (B23 with B22)", () => {
 				);
 			} finally {
 				for (const c of clients) await c.close();
-				for (const s of servers) await new Promise((resolve) => s.server.close(resolve));
+				for (const s of servers) await new Promise<void>((resolve) => s.server.close(resolve));
 			}
 		});
 	});
@@ -1002,7 +1068,7 @@ describe("new mail since the last check across accounts (B23 with B22)", () => {
 describe("new mail since the last check: what the server sends and what a mark may store (2.3 audit)", () => {
 	// ST1: imapflow gave the listing's fetch every untagged FETCH that arrived during it.
 	it("an unsolicited FETCH for a newer message during the listing is not listed and never moves the mark past it (ST1)", async () => {
-		const inject = {};
+		const inject: UnsolicitedState = {};
 		await withState(
 			async ({ mcp, port }) => {
 				assert.equal(
@@ -1026,7 +1092,7 @@ describe("new mail since the last check: what the server sends and what a mark m
 					[compact.lines.map((l) => Number(l.split("\t")[0])), compact.marked_checked_uid],
 					[[37, 36, 35], 37],
 				);
-				inject.row = undefined;
+				inject.row = null;
 				// Nothing passed over: the rest are still new.
 				assert.deepEqual(uids(await call(mcp, "list_emails", { new_only: true, previews: false })), [41, 40, 39, 38]);
 			},
@@ -1035,7 +1101,7 @@ describe("new mail since the last check: what the server sends and what a mark m
 	});
 
 	it("an unsolicited FETCH never adds a row to a plain or compact listing, or to all_folders (ST1)", async () => {
-		const inject = { row: { seq: 99, uid: 99 } };
+		const inject: UnsolicitedState = { row: { seq: 99, uid: 99 } };
 		await withState(
 			async ({ mcp }) => {
 				const plain = await call(mcp, "list_emails", { limit: 3, previews: false });
@@ -1066,7 +1132,7 @@ describe("new mail since the last check: what the server sends and what a mark m
 
 	// ST2: a FETCH row without a UID made the mark NaN, written as null, and the file corrupt for every account.
 	it("a row without a UID during a mark neither breaks the mark nor the other accounts' entries (ST2)", async () => {
-		const inject = {};
+		const inject: UnsolicitedState = {};
 		await withState(
 			async ({ mcp, port, stateDir }) => {
 				await call(mcp, "list_emails", { new_only: true, mark_checked: true, limit: 3, previews: false });
@@ -1081,7 +1147,7 @@ describe("new mail since the last check: what the server sends and what a mark m
 					format: "compact",
 					previews: false,
 				});
-				inject.row = undefined;
+				inject.row = null;
 				assert.deepEqual([page.lines.map((l) => l.split("\t")[0]), page.marked_checked_uid], [["33", "32"], 33]);
 				const after = await call(mcp, "list_emails", { new_only: true, previews: false });
 				assert.deepEqual([after.state_warning, after.stored_uid], [undefined, 33]);
@@ -1094,7 +1160,8 @@ describe("new mail since the last check: what the server sends and what a mark m
 	it("markChecked refuses a UID or UIDVALIDITY the reader would reject, writing nothing (ST2)", async () => {
 		await inTempDir(async (base) => {
 			const dir = join(base, "state");
-			const mark = (over) =>
+			// Most of the values given here are wrong on purpose.
+			const mark = (over: { [Name in keyof MarkOptions]?: unknown }): Promise<number> =>
 				markChecked(dir, {
 					account: "work",
 					server: "0123456789abcdef",
@@ -1102,7 +1169,7 @@ describe("new mail since the last check: what the server sends and what a mark m
 					uidvalidity: "7",
 					uid: 5,
 					...over,
-				});
+				} as MarkOptions);
 			assert.equal(await mark({}), 5);
 			const before = readFileSync(join(dir, STATE_FILE), "utf8");
 			for (const uid of [Number.NaN, null, undefined, -1, 1.5, 4294967296, "6", Number.MAX_SAFE_INTEGER + 1]) {
@@ -1134,7 +1201,7 @@ describe("new mail since the last check: what the server sends and what a mark m
 				[{ since_date: "2000-01-01" }, "since_date"],
 				[{ before_date: "2100-01-01" }, "before_date"],
 				[{ unanswered: true }, "unanswered"],
-			]) {
+			] as const) {
 				const res = await call(mcp, "list_emails", { new_only: true, mark_checked: true, ...filter });
 				assert.match(
 					res.error,
