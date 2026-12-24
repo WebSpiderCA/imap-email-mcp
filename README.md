@@ -624,7 +624,7 @@ the same lines on stderr. There is one line per event:
 | `info` | `startup`, every other `tool_call`, accepted `send`s and each `delete`, with counts |
 | `debug` | `tool_result`: how long each call's result was |
 
-**What is never in it:** a password, in any form the server knows (see [Troubleshooting](#troubleshooting)), and the
+**What is never in it:** a password, in any form the server knows (see [Login failed](docs/guide/troubleshooting.md#login-failed)), and the
 arguments of a tool call. A failed call has the kind of error (`error="InputError"`), not its text.
 
 **Email content** is left out: a result is logged as `<content: 5120 chars>`. To see it while debugging, set
@@ -699,6 +699,8 @@ When the IMAP server advertises `ID` (RFC 2971), the client identifies itself as
 Bridge's certificate is self-signed. Trusting it with `NODE_EXTRA_CA_CERTS` (set with the other variables in your MCP client's config; Node reads it at startup) keeps certificate checks on; prefer it to `IMAP_TLS_REJECT_UNAUTHORIZED=false`/`SMTP_TLS_REJECT_UNAUTHORIZED=false`, which accept any certificate. Bridge files sent mail in Sent itself, so with `SMTP_SAVE_SENT=auto` no copy is added (`sent_copy: "skipped (provider files sent mail itself)"`). The skip relies on Bridge naming itself in its IMAP ID; if `sent_copy` still says `saved to …` and Sent shows each message twice, set `SMTP_SAVE_SENT=false`.
 
 ## Available Tools
+
+The [tool reference](docs/reference/tools.md) has every tool's arguments, their limits and defaults, and the fields of the results.
 
 | Tool | Description |
 |------|-------------|
@@ -815,77 +817,8 @@ Once configured, use natural language:
 
 ## Troubleshooting
 
-**"Login failed for account …"** (authentication failed)
-- The mail server refused the user name or password; the error names the account (and `(SMTP)` when the SMTP server
-  refused it, on a send) and quotes the server's own text, on one line and at most 300 characters, with your password
-  replaced by `[password]` if the server echoes it: as sent, as IMAP's LOGIN quotes it, or base64-encoded as
-  `AUTHENTICATE`/`AUTH PLAIN` and `LOGIN` send it, in any letter case. A partial echo, or one in another encoding,
-  isn't recognised. The connection log replaces the same forms
-- Verify your app password is correct
-- Gmail (`imap.gmail.com`) needs an app password, which needs 2-step verification on (see [Provider Settings](#provider-settings))
-- Ensure IMAP access is enabled in your email provider's settings
-
-**Drafts, Sent or Trash folder not found**
-- The server uses the folder's SPECIAL-USE flag, then common names (`Drafts`, `Sent Items`, `Deleted Items`...)
-- Run `list_folders` and set `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER` or `IMAP_TRASH_FOLDER` to the right path
-
-**"flagged \Deleted in the source folder, not removed"** / **"flagged \Deleted, not removed"**
-- The copy (or the new draft) was saved, and the original was flagged as deleted but not expunged; your mail client purges it later.
-- How it gets here: a move or delete copies the message when the server lacks MOVE or refused the MOVE, and `update_draft` always saves the new draft first. Only a server with UIDPLUS (IMAP4rev2 servers have it built in) can then expunge the one original. Without UIDPLUS the only expunge would purge every message marked deleted in the folder, which could remove mail another client marked, so the original is only flagged. With UIDPLUS, this message means the server refused to expunge that one message.
-- For `move_email` and `delete_email` with one `uid`, the result still says `moved: true` or `deleted: true`, with this message in `source_message` (with `uids`, the UID is listed in `moved`); `update_draft` says it in `old_draft`.
-- For `send_draft` it is in `draft`, and the flagged draft alone doesn't make the result `partial` (a failed Sent copy still does): the message was sent and the draft only flagged (a send on a server without UIDPLUS); `send_draft` refuses a draft flagged deleted, so it can't go out twice.
-
-**"lacks UIDPLUS"** (`delete_email` with `permanent: true`)
-- Nothing was changed: without UIDPLUS the server can't expunge one message on its own, so the tool refused before changing anything. Move it to Trash instead. A refused expunge on a server that has UIDPLUS is under "flagged \Deleted but not removed" below.
-
-**"not removed: ... (do not retry: it was sent ...)"** / **`sent_copy: "failed: ..."`** (`send_draft`; the result has `partial: true`)
-- The draft was sent. Then the server refused to remove the draft, or to file the Sent copy. Don't retry: delete the draft in your mail client. A draft that is still in Drafts unflagged is refused from then on (`was already sent by this server at ...`), under any UID, unless you edit it; a restarted server doesn't remember it, and a retry would send it again. A draft flagged deleted (a send on a server without UIDPLUS) is refused by `send_draft`, so it can't go out twice.
-
-**`disconnect: "failed: ..."`** (`send_email`, `send_draft`)
-- The message was sent and every step after it has its own result; only closing the IMAP connection failed. There is nothing to do. Don't send again.
-
-**"still in the source folder ... (do not retry)"** / **"still in Drafts ... (do not retry)"** (the result has `partial: true`)
-- The message was copied (or the new draft saved), but the old one was not removed: the server refused to flag it as deleted, or, for `update_draft`, Drafts couldn't be opened read-write, so it is now in both places. Don't retry, which would make another copy: delete the original in your mail client.
-- `update_draft`'s **"may still be in Drafts ... (do not retry ...)"**: the connection was lost (or the server failed) while the old draft was being removed, so it may or may not be flagged. The new version is saved; check Drafts and delete the old one there.
-- For `move_email` and `delete_email`, `moved`/`deleted` are false (`move_email` and `delete_email` with `uids` list the UID in `partial_uids` instead of `moved`). For `update_draft`, `updated` stays true (the new version was saved) and `partial: true` says the old draft is still in Drafts.
-
-**"flagged \Deleted but not removed ... (do not retry)"** / **"unchanged: the server refused to flag it as deleted"** (`delete_email` with `permanent: true`)
-- The permanent removal didn't happen. With the first message the result has `partial: true` and the email is flagged deleted; your mail client purges it. With the second nothing changed. Either way `deleted` is false.
-
-**"Server refused to copy UID ... ; nothing changed"** / **"Server refused to move or copy UID ... ; nothing changed"**
-- The server refused the move, and then the copy a move or delete falls back to. Nothing was changed; check that the target folder exists (`list_folders`) and that your account may write to it.
-
-**Invalid setting at startup** (`... must be a positive whole number`, `... must be true or false`)
-- A numeric setting (port, timeout, `MAX_BODY_CHARS`) has a value that isn't a positive whole number, or `MAX_BODY_CHARS` is outside 100 to 100,000; or `IMAP_REQUIRE_TLS`/`SMTP_REQUIRE_TLS` is neither `true` nor `false`. Fix or remove it.
-
-**"The IMAP server did not offer STARTTLS, so the password was not sent"** / **"The SMTP server did not offer STARTTLS, so neither the password nor the message was sent"**
-- With `IMAP_TLS=false` or `SMTP_SECURE=false` the connection starts in plain text and must be upgraded with STARTTLS before the password goes out. This server didn't offer it (or something between you and it stripped it), so the connection was dropped before logging in. Use `IMAP_TLS=true` (port 993) or `SMTP_SECURE=true` (port 465) if the server supports TLS from the start. Set `IMAP_REQUIRE_TLS=false` or `SMTP_REQUIRE_TLS=false` only for a trusted local test server: the password then travels unencrypted.
-- **"STARTTLS with the ... server failed (...)"** (the reason in brackets, e.g. a certificate error): the server offered STARTTLS but the upgrade failed, and nothing was sent. For a server with a self-signed certificate, see `IMAP_TLS_REJECT_UNAUTHORIZED`/`SMTP_TLS_REJECT_UNAUTHORIZED`.
-
-**"The IMAP server's certificate was refused (...)"** / **"The SMTP server's certificate was refused (...)"**
-- The connection uses TLS from the start, and the server's certificate failed the check named in brackets: self-signed, expired, or made out to another name. The password was not sent. First check the host name in your settings and who issued the certificate. Set `IMAP_TLS_REJECT_UNAUTHORIZED=false` or `SMTP_TLS_REJECT_UNAUTHORIZED=false` only for a server whose certificate you know to be self-signed: with the check off, anyone between you and the server can read the password.
-
-**`SIGNATURE_FILE "..." does not exist`** (or `must be an absolute path`, `is inside ATTACHMENT_DIR`, `is not a file`, `can't be read`, `was replaced while it was read`, `has another hard link`, `is not UTF-8 text`, `is ... bytes; the most is 10240`; a tool's error says `SIGNATURE_FILE` without the path)
-- At startup the server stops; in `create_draft`, `update_draft` or `send_email` nothing was saved or sent. Fix the file (or the path), or give `signature: false` for a message that should go out unsigned.
-
-**`IMAP_PASSWORD_CREDENTIAL: Could not read the credential "..." from ...`** (or `SMTP_PASSWORD_CREDENTIAL: ...`)
-- At startup the server couldn't read the stored password, and stopped. The reason follows the store's name: no credential has that name (check the spelling; on Windows it must be a Generic credential), `secret-tool` isn't installed, the keyring is locked and wasn't unlocked within 30 seconds, Windows refused the read (`Credential Manager refused the read`), or the credential is empty. Create or replace it with `save-password.ps1` or `save-password.sh` (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)).
-- **"... its user name is not imap-email-mcp, so it was not made for this server and was not read"** (Windows), **"no Keychain item has this service name and the account imap-email-mcp"** (macOS), **"no item has the attributes service=<this name> and application=imap-email-mcp"** (Linux): since 2.1.1 only a credential marked for this server is read. Make it with the script, or mark it by hand (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)).
-- **"its stored value is not UTF-16 text"** (Windows): the credential was stored by a program that doesn't write Credential Manager's usual UTF-16; save it again with `save-password.ps1` or `cmdkey`. On Linux, **"its stored value is not UTF-8 text"**: save it again with `save-password.sh`.
-- **"IMAP_PASSWORD and IMAP_PASSWORD_CREDENTIAL are both set"** (or the SMTP pair): remove one of the two.
-- **"SMTP_HOST "..." is not IMAP_HOST, so the IMAP password is not sent to it"**: with `ALLOW_SEND=true`, a separate SMTP host needs its own `SMTP_PASSWORD` or `SMTP_PASSWORD_CREDENTIAL`; set `SMTP_PASSWORD_CREDENTIAL` to the same name as `IMAP_PASSWORD_CREDENTIAL` if it is the same password.
-- **"IMAP_PASSWORD_CREDENTIAL must not start with "-" or contain a NUL character"** (or the SMTP one): rename the credential (a leading `-` would read as an option to `security` or `secret-tool`).
-
-**"The connection was lost while moving UID … (its state is unknown: …)"** (`move_email` with `uids`)
-- The connection dropped while that email was being moved: it may be in the source folder, the target, or both. Check both folders before moving it again. The UIDs after it are in `not_attempted`, untouched; moving them again is safe.
-
-**"unknown whether it was sent"** (`send_email`, `send_draft`)
-- The SMTP connection failed (a timeout, or a dropped connection) after the message data was handed over and before the server answered, so the server may have the message. Check Sent (if your provider files sent mail itself) or ask a recipient before sending again; a retry may send it twice. `send_draft` leaves the draft in Drafts and, until the server restarts, refuses to send that draft again (`was sent earlier by this server ... it is not sent again`): if it didn't go out, send it from your mail client. A refusal (the server's reply, or a failure before the data) is a plain error: nothing was sent.
-
-**Connection timeout**
-- Check your `IMAP_HOST` is correct
-- Verify port 993 is not blocked by firewall
-- A slow server may need a longer `IMAP_CONNECTION_TIMEOUT` (milliseconds)
+- [Troubleshooting](docs/guide/troubleshooting.md): what each error message means and what to do. Search it for the text you see.
+- [FAQ](docs/guide/faq.md): what the assistant can and can't do, finding email, accounts, privacy.
 
 ## Development
 
@@ -894,7 +827,7 @@ npm install
 npm test
 ```
 
-The server is moving to TypeScript one module at a time (3.0): `src/` holds the sources (TypeScript and the JavaScript not yet converted, built and run together, with the types several modules share in `src/types/`), and `tsc` builds them into `dist/` with type declarations. `npm run build` lints and rebuilds `dist/` (a lint error fails the build); `npm run typecheck` type-checks `src/` without building; `npm run dev` runs the server from `src/` directly (Node 22.18 and later strip the types themselves, so no build is needed), and `npm start` runs the built `dist/index.js`. `npm test` runs against `src/`; the tests that start the server as a child process start the file `IMAP_MCP_ENTRY` names instead when it is set, which is how CI tests the built `dist/index.js`.
+The server is moving to TypeScript one module at a time (3.0): `src/` holds the sources (TypeScript and the JavaScript not yet converted, built and run together, with the types several modules share in `src/types/`), and `tsc` builds them into `dist/` with type declarations. `npm run build` lints and rebuilds `dist/` (a lint error fails the build); `npm run typecheck` type-checks `src/` without building; `npm run docs:tools` writes `docs/reference/tools.md` from the tool definitions; run it after changing one, since CI fails when the file is out of date (`npm run docs:check`). `npm run dev` runs the server from `src/` directly (Node 22.18 and later strip the types themselves, so no build is needed), and `npm start` runs the built `dist/index.js`. `npm test` runs against `src/`; the tests that start the server as a child process start the file `IMAP_MCP_ENTRY` names instead when it is set, which is how CI tests the built `dist/index.js`.
 
 The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched. `npm test` also loads `test/support/nodelay.js` (`--import`), which turns off Nagle's algorithm on the tests' own sockets; without it (`node --test test/read.test.js` directly, say) the tests still pass but run about ten times slower on Linux, and the check that the preload works is skipped.
 
@@ -904,7 +837,7 @@ Embedding the server (`loadConfig`, `validateConfig` and `prepareAttachments` ar
 
 The code is in `src/`: `src/index.js` is the stdio entry and the only place the pieces are put together (configuration, its checks, the stored passwords, the attachment folders, the server). `src/lib/` holds the modules, one responsibility each: `config.js` (the environment, `IMAP_TOOLS`, the startup checks), `credentials.js`, `validation.js` (tool arguments), `imapClient.js` and `smtpClient.js` (the connections; no tool rules), `search.js`, `thread.js`, `message.js`, `messageParts.js`, `move.js`, `compose.js`, `send.js`, `attachments.js`, `logger.js` and `logFile.js` (the only place that prints) and a few small shared ones, and `tools/` the tools by group (`read.js`, `drafts.js`, `organise.js`, `attachments.js`, `send.js`, and `common.js` for what they share); `server.js` assembles the tool list and handlers and makes the MCP server. A module imports only from modules below it (tools from the feature modules, those from the clients), never in a cycle, and exports only what another module or a test uses. The rules every change keeps: arguments are validated before anything is sent to a server; every loop over the server's data is bounded; a lost connection in a bulk operation reports the rest as `not_attempted`. `scripts/` holds the password scripts. The tests are split the same way (`test/read.test.js`, `test/drafts.test.js`, ..., `test/config.test.js`, `test/credentials.test.js`, and `test/tools.test.js` for every tool end to end), with the mock servers and the MCP client helpers in `test/support/`.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the build, the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 22, 24 and 26; the format check, ESLint, the type check and the build; and the startup tests against the built `dist/index.js`.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the build, the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 22, 24 and 26; the format check, ESLint, the type check, the build and whether the tool reference is current; and the startup tests against the built `dist/index.js`.
 
 ## License
 

@@ -52,6 +52,12 @@ cut with.
   from the body and keeps readable plain text beside it, each link as `text (url)`. Raw HTML is shown as text, links go only
   to `http:`, `https:` and `mailto:`, and an image becomes a link. The default, `"text"`, sends what it always has. A new
   dependency, `markdown-it`, does the rendering. See [Available Tools](README.md#available-tools), under Markdown.
+- **A tool reference**, [docs/reference/tools.md](docs/reference/tools.md): every tool with its arguments, their limits and
+  defaults, the fields of its results, what it may change, and the setting each part needs. It is written from the tool
+  definitions, and CI fails when it is out of date.
+- **[Troubleshooting](docs/guide/troubleshooting.md) and an [FAQ](docs/guide/faq.md)** in `docs/guide/`. Troubleshooting
+  moved there from the README, and now has every message that stops the server at startup and the common ones after that,
+  quoted as they are printed so that a search finds them. The README keeps a pointer.
 
 ### Changed
 
