@@ -28,6 +28,13 @@ cut with.
   counts as not set; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no longer hides a set `IMAP_AUTH_TIMEOUT`. See
   [Optional Environment Variables](README.md#optional-environment-variables).
 
+### Added
+
+- **Structured results** for `list_emails`, `search_emails`, `list_drafts` and `get_thread`: each has an `outputSchema` in
+  the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
+  `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
+  about twice the tokens on such a result.
+
 ### Changed
 
 - **`get_email`'s `include_html` must be `true` or `false`**, as every other flag. The text `"true"` used to work, and so
@@ -36,6 +43,11 @@ cut with.
   read as 1950.
 - **`mark_email` with one `uid` says when the server refused a change**: `not_updated: [uid]`, as with `uids`, next to the
   flags as they are now. The refusal used to show only in the flags.
+- **`mark_email`'s `seen` and `flagged` and `delete_email`'s `permanent` must be `true` or `false`**, as every other flag.
+  Anything else used to count as not given: `mark_email` with `flagged: true` and `seen: "true"` changed only the flag, and
+  `delete_email` with `permanent: "true"` moved the email to Trash. Both are now an error, and nothing is changed.
+- **The tools' arguments state their largest value** where only the check knew it: 4294967295 for a UID and 1000000000 for
+  `offset` and `html_offset`. What is accepted is unchanged.
 - Development only: the TypeScript toolchain. `tsc` type-checks `src/` and builds `dist/` with type declarations;
   converted `.ts` modules and not-yet-converted `.js` ones build and run together; `npm run dev` and the tests run
   `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built

@@ -12,6 +12,9 @@
  */
 export const VERSION = "2.3.0";
 
+/** The highest UID IMAP has, 2^32 - 1: RFC 3501's UIDs are 32-bit unsigned numbers. */
+export const MAX_UID = 4294967295;
+
 // The size of a message that may be sent, and the share of it that files may take. A message over a limit is refused
 // whole before anything is sent or saved, never cut short: send_draft checks the draft's size before sending
 // (tools/send.ts), and a message carrying files from outbox/ or a forward's attachments is checked as it is built

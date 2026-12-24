@@ -2,11 +2,13 @@
 // that call tools and check what they say.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../src/lib/config.ts";
 import { createServer } from "../../src/lib/server.ts";
+import { accountReads } from "../../src/lib/tools/read.ts";
 
 /**
  * The entry point the startup tests start: src/index.ts, or the file IMAP_MCP_ENTRY names (relative to the working
@@ -27,9 +29,66 @@ export async function connectConfig(config) {
 	return client;
 }
 
+/** A copy of a JSON Schema whose objects take no field they don't name. */
+function closed(schema) {
+	if (Array.isArray(schema)) return schema.map(closed);
+	if (schema === null || typeof schema !== "object") return schema;
+	const copy = Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, closed(value)]));
+	return copy.type === "object" ? { ...copy, additionalProperties: false } : copy;
+}
+
+/**
+ * A tool's outputSchema with every field a result may have named. With one account, `account: "all"` is accepted but
+ * isn't in the tool list, so its `accounts` isn't in the schema either: it is added here, each entry checked as the
+ * account's own result.
+ */
+function strictOutput({ name, outputSchema }) {
+	const { properties } = outputSchema;
+	// accountReads' tools are the ones that read several accounts.
+	if (properties.accounts || !Object.hasOwn(accountReads, name)) return closed(outputSchema);
+	const text = { type: "string" };
+	const entry = { type: "object", properties: { account: text, ...properties, error: text, not_read: text } };
+	const across = {
+		accounts: { type: "array", items: { ...entry, required: ["account"] } },
+		accounts_failed: { type: "array", items: text },
+		result_limit_reached: { const: true },
+	};
+	return closed({ ...outputSchema, properties: { ...properties, ...across } });
+}
+
+/** Each client's tools with an outputSchema: a promise of a Map of the tool's name to its strictOutput's validator. */
+const outputs = new WeakMap();
+
+/** The client's outputs. Listing the tools also makes the SDK's client check every later result, as a real one does. */
+function outputsOf(client) {
+	if (!outputs.has(client)) {
+		const ajv = new AjvJsonSchemaValidator();
+		const read = async () =>
+			new Map(
+				(await client.listTools()).tools
+					.filter((t) => t.outputSchema)
+					.map((t) => [t.name, ajv.getValidator(strictOutput(t))]),
+			);
+		outputs.set(client, read());
+	}
+	return outputs.get(client);
+}
+
+/**
+ * Calls a tool and gives its result, parsed, or `{ error }`. Every call of every test also checks B59's rule: a tool
+ * with an outputSchema returns the text's data as structuredContent, every field named in the schema; an error, and any
+ * other tool, returns none.
+ */
 export async function call(client, name, args = {}) {
+	const validate = (await outputsOf(client)).get(name);
 	const res = await client.callTool({ name, arguments: args });
 	const text = res.content[0].text;
+	if (res.isError || !validate) assert.equal(res.structuredContent, undefined, `${name}: no structuredContent`);
+	else {
+		assert.deepEqual(res.structuredContent, JSON.parse(text), `${name}: structuredContent is the text's data`);
+		const { valid, errorMessage } = validate(res.structuredContent);
+		assert.ok(valid, `${name}'s outputSchema names every field: ${errorMessage}`);
+	}
 	if (res.isError) return { error: text };
 	try {
 		return JSON.parse(text);

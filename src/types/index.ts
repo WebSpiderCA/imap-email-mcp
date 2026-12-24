@@ -322,10 +322,21 @@ export type ToolConfig =
 export type ToolDefinition = Tool & { name: ToolName; description: string };
 
 /**
- * A tool as its group defines it (tools/*.ts): a ToolDefinition with its arguments as a zod object, `input`, which
- * server.ts turns into the `inputSchema` (tools/common.ts's toInputSchema).
+ * A tool as its group defines it (tools/*.ts): a ToolDefinition with its arguments as a zod object, `input`, and for a
+ * tool that also returns its result as `structuredContent` the result as one, `output`. server.ts turns them into the
+ * `inputSchema` and the `outputSchema` (tools/common.ts's toToolSchema).
  */
-export type ToolSpec = Omit<ToolDefinition, "inputSchema"> & { input: z.ZodObject };
+export type ToolSpec = Omit<ToolDefinition, "inputSchema" | "outputSchema"> & {
+	input: z.ZodObject;
+	output?: z.ZodObject;
+};
+
+/**
+ * A tool's result, checked by the type checker against the tool's `output`: a field `output` gives another type, or
+ * requires and the result may lack, is a type error. A field `output` leaves out is not (the schema allows it): the
+ * tests find those.
+ */
+export type Fits<Result extends z.input<Output>, Output extends z.ZodObject> = Result;
 
 /**
  * A call's arguments, as server.ts passes them to a handler: the client's object without `account`. Untrusted:

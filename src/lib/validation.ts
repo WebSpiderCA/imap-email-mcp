@@ -6,6 +6,7 @@
  */
 
 import type { AccountConfig, ToolArgs } from "../types/index.ts";
+import { MAX_UID } from "./constants.ts";
 import { InputError } from "./errors.ts";
 
 /**
@@ -38,12 +39,12 @@ export const DEFAULT_LIMIT = 20;
  *
  * @param value The argument as the client gave it (untrusted: any type).
  * @param field The argument's name, as the error names it.
- * @return The UID, an integer from 1 to 4294967295 (2^32 - 1, the largest UID IMAP has). Throws InputError for any
+ * @return The UID, an integer from 1 to MAX_UID. Throws InputError for any
  *   other JSON value, quoting it as `JSON.stringify` writes it (a BigInt, which JSON can't carry, throws TypeError).
  */
 export function parseUid(value: unknown, field: string = "uid"): number {
 	const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
-	if (!isInteger(n) || n < 1 || n > 4294967295) {
+	if (!isInteger(n) || n < 1 || n > MAX_UID) {
 		throw new InputError(`${field} must be a single positive integer UID (got ${JSON.stringify(value)})`);
 	}
 	return n;
@@ -121,7 +122,7 @@ export const MIN_CHARS = 100;
 export const MAX_CHARS_CEILING = 100000;
 
 /** The largest offset and html_offset: a billion characters. */
-const MAX_OFFSET = 1000000000;
+export const MAX_OFFSET = 1000000000;
 
 /**
  * A whole number in a range: a safe integer, or a string of digits (surrounding white space ignored).

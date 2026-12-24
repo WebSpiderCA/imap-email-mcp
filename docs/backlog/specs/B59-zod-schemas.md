@@ -117,6 +117,56 @@ listed. Making the list takes 0.9 ms (0.01 ms before), a call that is refused 0.
 
 **Open question** (structured results behind a setting): B59b's.
 
+### B59b: the structured results (point 4)
+
+Built on `b66-state-lock` at 4c9e28c on 2026-12-23 (Windows, Node 22.22.3, MCP SDK 1.32.2, zod 4.6.7).
+
+**Design.**
+- A tool that returns structured results has an `output` in its `ToolSpec`: its result for one account, as a zod object
+  next to its arguments. `toInputSchema` is now `toToolSchema` and makes both JSON Schemas. An `outputSchema` has no
+  descriptions: the tool's own description says what the fields mean, and each word would be paid for in the tool list.
+- server.ts adds the forms with several accounts (`resultSchema`): `account`, and for `list_emails` and `search_emails`
+  `accounts`, `accounts_failed` and `result_limit_reached`. No field of these two is required, since a call across accounts
+  returns `accounts` in place of the listing. That holds with one account too: `account: "all"` is accepted there,
+  though the tool list doesn't say so, and a required `folder` would make the SDK's client refuse its result. As
+  `account` isn't listed there, `accounts` isn't described there.
+- `new_only`'s fields are in `list_emails`' schema only with IMAP_STATE_DIR.
+- `structuredContent` is read back from the text (`JSON.parse`, 0.005 ms for 20 compact messages), so the two can't differ.
+- `Fits<Result, Output>` (types/index.ts) makes a result type that doesn't fit its schema a type error. It can't see a
+  field the schema leaves out; the tests do.
+- `folders_failed`' `error` is any value in the schema, as its type is `unknown`: the message of whatever was thrown.
+
+**The two fixes** B59a found went in first, a commit each: the maximums of a UID, `offset` and `html_offset` in the input
+schemas (`MAX_UID` is now in constants.ts, once instead of three times), and `mark_email`'s and `delete_email`'s switches
+refused before connecting when they aren't true or false.
+
+**Nothing else changed.** B59a's comparisons, against the base's `src/`, with `src/` and `dist/`:
+- Tool lists: 2,672 configs, 45,908 tools. The only differences are the maximums and the four `outputSchema`s.
+- 99,583 results from a server that closes every connection, and 366 of real runs in both layouts: the text is the same.
+  1,066 more calls gave a switch that isn't true or false, and are now refused.
+- 1,680 results of reads with several accounts (one of them down, a cap reached) and across one account: the same text.
+- Every structured copy in these runs is the text's data and passes the SDK client's check.
+
+**Tests.** `call()` in test/support/mcp.js, which nearly every test uses, now checks every result: the structured copy equals
+the text's data, the SDK's client accepts it, and the schema names every field; an error and any other tool have none. In one
+run of the suite that was 542 structured results. `test/schemas.test.js` writes every `outputSchema` out. Of
+130 broken copies of the code all are caught. For the 109 with one field of a schema made required or left out, the tests
+other than schemas.test.js caught 77 by a result that didn't fit; schemas.test.js caught 7 more, and only the type checker
+the last 25, which change nothing a client sees (server.ts makes those fields optional whatever their group says).
+
+**Cost** (tokens as bytes / 4). Tool list: 28,652 to 33,224 bytes with default settings, 43,905 to 48,853 with every switch,
+57,270 to 65,246 with three accounts. A listing of 20 messages: 10,928 bytes of text, and 8,904 more as the structured
+copy; compact, 4,299 and 4,142. A client that gives the model both copies spends about 1.8 times the tokens, 2 times for
+compact; one that gives only the structured copy spends 18 % fewer on a normal listing, which isn't indented there.
+
+**What a client is told to do with both copies.** The MCP specification (2025-11-25, server/tools, "Structured Content" and
+"Output Schema"): a server SHOULD also send the JSON as text, and a client SHOULD validate the structured copy. It doesn't
+say which copy the model gets. The SDK's client validates, throws when the copy is missing or doesn't match, and returns
+both to its caller. Two user reports say Claude Code gives the model only the structured copy (anthropics/claude-code
+#59480 and #79944, read 2026-12-23; not tested here).
+
+**Open question** (a setting): unanswered by the owner; built as the default says, on for everyone.
+
 ## Review
 
 ### B59a review (PR #76), step 1
@@ -138,3 +188,23 @@ them or none, 2,112 calls, 0 differences.
 Fix check 1, omp on 4387a38, 2026-12-23 15:50 to 15:51: 9,647 tokens in (168,320 more from the cache), 3,451 out, under $0.01.
 **Confirmed:** the three observations are addressed, nothing new found, no nit left. The PRs below this one (B63a, FIX-LOWS)
 were still in review then.
+
+### B59b review (PR #80), step 1
+
+omp on c05cb23, 2026-12-23 20:08 to 20:14: 82,962 tokens in (3,519,616 more from the cache), 36,348 out, $0.03. Its verdict:
+no blocking finding, two minor observations. The reviewer's own reading of the diff found no defect. New: 2,224 calls of
+the four tools to a scripted server that gives NIL or a wrong value for most of what a FETCH returns, refuses to open or
+search some folders, and has SORT, Gmail's extension or no UIDVALIDITY. Every result passed the SDK's client, and its schema
+named every field. Over stdio, a client of MCP 2024-11-05 that never lists the tools gets the same text, and a refused switch
+opens no connection. The cost figures were measured again and are the same.
+
+| Finding | Outcome |
+|---|---|
+| 1. `LIST_DRAFTS_OUTPUT`'s comment says "both counts", and there is one | Fixed: it names the two fields and why each is optional |
+| 2. `strictOutput` in `test/support/mcp.js` names the tools that read several accounts itself | Fixed: it takes them from `accountReads`, as server.ts does |
+| 3. (the reviewer's) three comment lines this PR changed run past 120 characters | Fixed: wrapped |
+
+### B59b review (PR #80), step 3
+
+Fix check 1, omp on 206caa2, 2026-12-23 20:16 to 20:18: 24,183 tokens in (470,016 more from the cache), 5,944 out, $0.01.
+**Confirmed:** the findings are addressed, nothing new found, no nit left.
