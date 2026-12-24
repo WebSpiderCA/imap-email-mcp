@@ -47,7 +47,17 @@ const WINDOW = { max_chars: between(100, 100000), offset: OFFSET, html_offset: O
 const UIDS = { type: "array", items: UID, minItems: 1, maxItems: 200 };
 const ATTACHMENTS = { type: "array", items: { type: "string", minLength: 1, maxLength: 255 }, maxItems: 10 };
 const LISTING = { unanswered: FLAG, include_ignored: FLAG, hide_automated: FLAG, format: FORMAT };
-const MESSAGE = { to: TEXT, subject: TEXT, body: TEXT, html: TEXT, cc: TEXT, bcc: TEXT, signature: FLAG };
+const BODY_FORMAT = { type: "string", enum: ["text", "markdown"] };
+const MESSAGE = {
+	to: TEXT,
+	subject: TEXT,
+	body: TEXT,
+	html: TEXT,
+	body_format: BODY_FORMAT,
+	cc: TEXT,
+	bcc: TEXT,
+	signature: FLAG,
+};
 const NEW_MESSAGE = {
 	...MESSAGE,
 	reply_to_uid: UID,
@@ -275,7 +285,13 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		const sets = args((p) => p.enum);
 		assert.deepEqual(
 			sets.map(([tool, key]) => `${tool}.${key}`),
-			["list_emails.format", "search_emails.format"],
+			[
+				"list_emails.format",
+				"search_emails.format",
+				"create_draft.body_format",
+				"update_draft.body_format",
+				"send_email.body_format",
+			],
 		);
 		for (const [tool, key, prop] of sets) {
 			for (const value of prop.enum) await takes(tool, key, value);

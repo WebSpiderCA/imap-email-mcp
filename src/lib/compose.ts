@@ -26,6 +26,7 @@ import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from "./constants.ts"
 import { EncodingMismatch, InputError } from "./errors.ts";
 import { codePointCut, dateValue, formatAddresses } from "./format.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
+import { renderMarkdown } from "./markdown.ts";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.ts";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.ts";
 import { readSignature } from "./signatureFile.ts";
@@ -886,6 +887,57 @@ const lfText = (text: string | undefined): string =>
 
 /** The line a forwarded block starts with (B14). */
 const FORWARD_LINE = "---------- Forwarded message ----------";
+
+/**
+ * Where a Markdown body stops being the user's own (B68): a signature's "-- " line, a forwarded block, or a reply's quote
+ * at the end ("... wrote:" and lines that start with ">"). A body has them when it is a saved draft's, edited. The
+ * "... wrote:" line may start with ">" (a sender's name can), but only when the line above it doesn't: a long quote read again
+ * from each of its lines takes minutes.
+ */
+const NOT_MARKDOWN = [
+	/^-- $/m,
+	new RegExp(`^${FORWARD_LINE}$`, "m"),
+	/^(?<!^>.*\r?\n).* wrote:\r?\n(?:>.*(?:\r?\n|$))+\s*$(?![\s\S])/m,
+];
+
+/**
+ * Text as HTML, as this server writes a signature and a forwarded block: escaped, each line break as <br>, the block in a
+ * <div>.
+ *
+ * @param text The text.
+ * @return The HTML.
+ */
+function plainHtml(text: string): string {
+	const html = signatureHtml(lfText(text));
+	const block = html.search(new RegExp(`(?<=^|<br>)${FORWARD_LINE}(?=<br>|$)`));
+	return block === -1 ? html : `${html.slice(0, block)}<div>${html.slice(block)}</div>`;
+}
+
+/**
+ * The call's arguments with `body_format` applied (B68): a Markdown body becomes the text and the HTML, as if the caller had
+ * given both. What follows the user's own text in it (NOT_MARKDOWN) stays as typed, in both. The signature, a reply's quote
+ * and a forwarded block are added later, so they are never read as Markdown.
+ *
+ * @param args The call's arguments (untrusted): body_format, body and html are read.
+ * @return `args` itself unless body_format is "markdown"; then a copy with `body` and `html` set. Throws InputError when
+ *   body_format is neither "text" nor "markdown"; and with "markdown" when html is given, when body is missing or isn't
+ *   text, and as renderMarkdown throws. Reads nothing else, so it can come before any connection.
+ */
+export function bodyArgs<Args extends ToolArgs>(args: Args): Args {
+	const format = optionalString(args, "body_format");
+	if (format === undefined || format === "text") return args;
+	if (format !== "markdown") throw new InputError('body_format must be "text" or "markdown"');
+	if (optionalString(args, "html") !== undefined) {
+		throw new InputError('html can\'t be given with body_format "markdown": the HTML is made from body');
+	}
+	const body = textArg(args, "body");
+	if (body === undefined) throw new InputError('body is required with body_format "markdown"');
+	const starts = NOT_MARKDOWN.map((pattern) => body.search(pattern)).filter((start) => start !== -1);
+	const end = Math.min(body.length, ...starts);
+	const { text, html } = renderMarkdown(body.slice(0, end));
+	const rest = body.slice(end);
+	return { ...args, body: text + rest, html: [html, plainHtml(rest)].filter(Boolean).join("<br><br>") };
+}
 
 /**
  * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in

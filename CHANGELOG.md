@@ -45,6 +45,10 @@ cut with.
   errors' text, which can quote an argument: for debugging, with a warning at startup. On Linux and macOS the file is
   your user's only; on Windows its folder decides. It is renamed to `<name>.1` at 10 MiB. Without these settings nothing
   changes on stderr. See [Logging](README.md#logging).
+- **Markdown bodies**: `body_format: "markdown"` on `create_draft`, `update_draft` and `send_email` makes a proper HTML part
+  from the body and keeps readable plain text beside it, each link as `text (url)`. Raw HTML is shown as text, links go only
+  to `http:`, `https:` and `mailto:`, and an image becomes a link. The default, `"text"`, sends what it always has. A new
+  dependency, `markdown-it`, does the rendering. See [Available Tools](README.md#available-tools), under Markdown.
 
 ### Changed
 
