@@ -23,14 +23,14 @@ Before the assistant can use a tool, your client gives it the tool's name and de
 | Tools                                        | How many | Characters | Tokens, about |
 | -------------------------------------------- | -------- | ---------- | ------------- |
 | Reading only                                 | 5        | 19,410     | 4,850         |
-| Drafts only                                  | 4        | 10,062     | 2,520         |
+| Drafts only                                  | 4        | 10,389     | 2,600         |
 | Moving, marking and deleting only            | 3        | 5,152      | 1,290         |
 | Attachments only                             | 2        | 2,884      | 720           |
-| Sending only                                 | 2        | 8,044      | 2,010         |
-| Reading, and writing new drafts              | 6        | 24,640     | 6,160         |
-| The usual tools, with none of these settings | 12       | 34,602     | 8,650         |
-| The usual tools and sending                  | 14       | 42,635     | 10,660        |
-| Everything on                                | 16       | 50,568     | 12,640        |
+| Sending only                                 | 2        | 8,392      | 2,100         |
+| Reading, and writing new drafts              | 6        | 24,696     | 6,170         |
+| The usual tools, with none of these settings | 12       | 34,929     | 8,730         |
+| The usual tools and sending                  | 14       | 43,310     | 10,830        |
+| Everything on                                | 16       | 51,243     | 12,810        |
 
 **To make it less,** set `IMAP_TOOLS` in your client. For example, `read` leaves only the reading tools. `read,create_draft` also lets the assistant write a new draft. The configuration reference has [the names you can use](../reference/configuration.md#fewer-tools-fewer-tokens). Restart the client after the change.
 
