@@ -272,9 +272,10 @@ Correct the path. The folder doesn't have to exist yet. If the path goes through
 IMAP_STATE_DIR is writable by group or others; only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)
 IMAP_STATE_DIR is owned by another user; only your user (or root) may own it and every folder above it, …
 IMAP_STATE_DIR: a folder above it is writable by group or others; only your user (or root) may own it and every folder above it, …
+IMAP_STATE_DIR: a folder above it is writable by group or others; only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w); it doesn't exist yet: in a shared folder such as /tmp, make it yourself first (mkdir -m 700)
 ```
 
-Linux and macOS only. Someone who can write there could hide new mail from you. Run `chmod go-w` on the folder, or choose one in your home folder. A folder that doesn't exist yet can't be made in `/tmp`.
+Linux and macOS only. Someone who can write there could hide new mail from you. Run `chmod go-w` on the folder, or choose one in your home folder. When the message says that the folder doesn't exist yet, and the one above it is shared (`/tmp`, say), don't change the shared one: make yours first, with `mkdir -m 700`.
 
 ### The log file can't be used
 
@@ -288,7 +289,7 @@ IMAP_LOG_FILE "<path>" has another hard link
 IMAP_LOG_FILE "<path>" is a file <setting> uses: give the log a file of its own
 ```
 
-Choose another file, in a folder that exists.
+Choose another file, in a folder that exists. Beside the log the server also uses its name with `.1` and `.rotating` added, so no setting may name those either.
 
 ```text
 IMAP_LOG_FILE "<path>" is owned by another user
@@ -567,6 +568,25 @@ EMAIL_FROM has no address to send from
 ```
 
 Set `EMAIL_FROM` to an address, such as `Your Name <you@example.com>`.
+
+### A Markdown body is refused
+
+```text
+body_format must be "text" or "markdown"
+html can't be given with body_format "markdown": the HTML is made from body
+body is required with body_format "markdown"
+```
+
+With `body_format: "markdown"` the server makes the HTML part from `body`, so give `body` and no `html`.
+
+```text
+body has <n> characters of Markdown; at most 1000000 are taken. Nothing was saved or sent.
+body nests lists or quotes too deep: Markdown takes at most 99 levels (a list is two). Nothing was saved or sent.
+body takes over 5 seconds to read as Markdown: shorten it, or send it as "text". Nothing was saved or sent.
+body's links have over 10000000 characters of addresses and titles in all: one long reference is used too often. Nothing was saved or sent.
+```
+
+Shorten or simplify the body, or send it as plain text. An ordinary mail doesn't come near these limits.
 
 ### The message is too large
 

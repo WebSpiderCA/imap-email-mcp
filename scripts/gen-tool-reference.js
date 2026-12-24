@@ -334,7 +334,27 @@ function severalAccounts() {
 }
 
 /**
- * The section on several accounts: the `account` argument and the result's fields every tool then has as well.
+ * What several accounts add to one tool's description.
+ *
+ * @param tool The tool with several accounts.
+ * @param single The same tool with one.
+ * @return The added sentences; "" when there are none. Throws when several accounts change anything but that, the
+ *   `account` argument and the result's fields, which the section on them can't show.
+ */
+export function accountsText(tool, single) {
+	const { account: _account, ...properties } = tool.inputSchema.properties;
+	if (!isSame(properties, single.inputSchema.properties) || !isSame(tool.annotations, single.annotations)) {
+		throw new Error(`${tool.name}'s arguments or effect differ with several accounts, which the reference can't show`);
+	}
+	if (tool.description === single.description) return "";
+	const parts = descriptionParts(tool.description, [{ name: "several accounts", text: single.description }]);
+	const { instead, text } = parts.find((part) => part.name);
+	if (instead) throw new Error(`${tool.name}'s text differs with several accounts, which the reference can't show`);
+	return text.trim();
+}
+
+/**
+ * The section on several accounts: the `account` argument, the text and the result's fields that come with them.
  *
  * @param tools The tools with one account.
  * @return The section's Markdown, from its heading.
@@ -344,7 +364,11 @@ function accountsSection(tools) {
 	const groups = new Map();
 	// The tools whose results have the field, by the field's path.
 	const added = new Map();
+	// The tools whose description says more, by the text added.
+	const texts = new Map();
 	for (const [name, tool] of toolsFor(severalAccounts())) {
+		const text = accountsText(tool, tools.get(name));
+		if (text) texts.set(text, [...(texts.get(text) ?? []), name]);
 		const { account } = tool.inputSchema.properties;
 		const key = JSON.stringify(account);
 		if (!groups.has(key)) groups.set(key, { account, names: [] });
@@ -366,6 +390,7 @@ function accountsSection(tools) {
 			`${names(list)} (${[typeOf(account), boundsOf(account)].filter(Boolean).join("; ")}):`,
 			escapeMarkdown(account.description),
 		]),
+		...[...texts].flatMap(([text, list]) => [`The text of ${names(list)} then also says:`, escapeMarkdown(text)]),
 		"The result's fields that come with it, for the tools that list their fields above. Each entry of `accounts` also has the tool's own fields.",
 		table(
 			["Field", "Type", "Tools"],

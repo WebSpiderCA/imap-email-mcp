@@ -68,8 +68,8 @@ comes before the other documentation items: CI keeps the reference current, so t
 - The README quoted most messages in part. The new page quotes them whole, with `<...>` for what changes and `…` where a
   long one is cut.
 - **How the quotes are checked:** `test/support/messages.js` reads every string of `src/` with TypeScript's parser, joins the
-  concatenated ones, and matches a quote against whole strings, their gaps filled with a marker, a constant's number or
-  another string of the same or an imported file. A changed word anywhere in the quote fails; so does a fragment.
+  concatenated ones, and matches a quote against whole strings, their gaps filled. A gap that a constant fills takes that
+  constant's value only; any other takes a marker, or a string or a constant's number of the same or an imported file. A changed word anywhere in the quote fails; so does a fragment.
 - A second test goes the other way: a startup problem that isn't quoted fails. A later item that adds one has to add it
   to the page.
 - Errors from the network and from the mail libraries aren't quoted, since their text isn't in `src/`.
@@ -101,4 +101,14 @@ comes before the other documentation items: CI keeps the reference current, so t
 
 ## Review
 
-(Filled in by the review stage.)
+### B74 review (PR #88), before step 1
+
+b72-security-architecture was merged in again with B68, B69 and B71. The review stage's own reading, before omp's:
+
+| Finding | Outcome |
+|---|---|
+| The quote test let wrong quotes pass: any setting's name or any constant's number of the same or an imported file filled any gap. Of 2,366 wrong quotes made from the page's (another setting, another number), 796 passed, such as `IGNORE_SENDERS has <n> entries; the most is 500`. So a limit could change and its old number stay on the page | Fixed: a gap that a constant fills takes only that constant's value. 221 pass now. Most of those are another setting's name in a message the code can print about that setting too; the rest are gaps filled by a parameter, whose value can't be read from the source |
+| It also failed for a right quote whose number is worked out in the message (`${MAX_NESTING - 1}`) | Fixed: the number is worked out |
+| With several accounts `list_emails` and `search_emails` say one sentence more since B67's review, and the reference left it out unseen | Fixed: the section on several accounts shows it, and the script stops at any other difference it can't show |
+| Troubleshooting lacked B68's Markdown errors, and what to do about `it doesn't exist yet: in a shared folder such as /tmp …`; it said that a folder in `/tmp` can't be used | Fixed with the merge |
+| The FAQ said that the log never holds email content | Fixed: unless `IMAP_LOG_CONTENT` is on |
