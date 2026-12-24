@@ -1579,6 +1579,19 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 		}
 	});
 
+	it("a repeated From or Reply-To is shown whole too, as a reply will use it (R3.0a)", async () => {
+		const both = await readBoth("two-from", [
+			"From: =?utf-8?Q?Caf=C3=A9?= <cafe@example.com>",
+			"Reply-To: Sam <sam@example.com>",
+			"Reply-To: other@example.com",
+			"To: me@example.com",
+		]);
+		for (const m of both) {
+			assert.equal(m.from, '"Sam" <sam@example.com>, "Café" <cafe@example.com>', JSON.stringify(m));
+			assert.equal(m.reply_to, '"Sam" <sam@example.com>, other@example.com');
+		}
+	});
+
 	it("one of the two an empty group or empty: the other's addresses are shown", async () => {
 		const both = await readBoth("one-empty", [
 			"To: undisclosed-recipients:;",
@@ -1624,6 +1637,24 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 			assert.ok(!("to" in m), "no address in either: no to");
 		}
 	});
+});
+
+describe("IMAP_TRASH_FOLDER without the server's prefix (R3.0a)", () => {
+	for (const name of ["Archive", "INBOX.Archive", "archive"]) {
+		it(`${name}: all_folders leaves out the folder a delete goes to`, async (t) => {
+			const imap = await startImap("plain", ["NAMESPACE"]);
+			t.after(() => new Promise<void>((resolve) => imap.close(resolve)));
+			const { port } = imap.address();
+			await appendRaw(port, "INBOX.Archive", "Subject: gone needle\r\n\r\nx", []);
+			const mcp = await connectMcp(envFor(port, { IMAP_TRASH_FOLDER: name }));
+			t.after(() => mcp.close());
+			const found = await call(mcp, "search_emails", { all_folders: true, subject: "gone needle" });
+			assert.equal(found.error, undefined);
+			assert.ok(!found.folders_searched.includes("INBOX.Archive"), found.folders_searched.join());
+			assert.equal(found.total_matches, 0);
+			assert.ok(found.folders_searched.includes("INBOX.Odd"), "the others are searched");
+		});
+	}
 });
 
 describe("previews from a server that ignores the partial fetch (R3.0a)", () => {

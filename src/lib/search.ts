@@ -33,7 +33,7 @@ import {
 	shortAddresses,
 	shortText,
 } from "./format.ts";
-import { hasCap, searchUids } from "./imapClient.ts";
+import { hasCap, listedFolder, searchUids } from "./imapClient.ts";
 import { DATE_BATCH, type MatchCounts, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";
@@ -742,16 +742,26 @@ export const arrival = (msg: Pick<FetchMessageObject, "internalDate" | "envelope
  *   rejects as imapflow's list rejects.
  */
 async function searchableFolders(
-	client: Pick<ImapFlow, "list">,
+	client: ImapFlow,
 	config: Pick<AccountConfig, "folders">,
 ): Promise<{ folders: string[]; more: boolean }> {
-	const boxes = (await client.list()).filter(
+	const listed = await client.list();
+	const { trash } = config.folders;
+	// The setting may name Trash without the server's prefix, or in another case, as a delete also takes it.
+	const trashPath = trash
+		? listedFolder(
+				client,
+				listed.map((b) => b.path),
+				trash,
+			)
+		: undefined;
+	const boxes = listed.filter(
 		(b) =>
 			!hasFlag(b.flags, "\\Noselect") &&
 			!hasFlag(b.flags, "\\NonExistent") &&
 			b.specialUse !== "\\Trash" &&
 			b.specialUse !== "\\Junk" &&
-			b.path !== config.folders.trash,
+			b.path !== trashPath,
 	);
 	/** Whether a folder is INBOX, a name that counts in any case. */
 	const isInbox = (b: { path: string }): boolean => String(b.path).toUpperCase() === "INBOX";

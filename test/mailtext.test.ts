@@ -224,6 +224,27 @@ describe("which HTML is turned into text", () => {
 	});
 });
 
+describe("an email that mailparser refuses to read", () => {
+	it("the error says what still works", async (t) => {
+		const imap = await startImap("gmail");
+		t.after(() => new Promise<void>((done) => imap.close(() => done())));
+		const { port } = imap.address() as AddressInfo;
+		const parts = mime("mixed", Array<string>(1100).fill("Content-Type: text/plain\r\n\r\nx"));
+		await appendRaw(port, "Archive", message("parts", parts), []);
+		await appendRaw(port, "Archive", message("header", `X-Long: ${"x".repeat(1_100_000)}\r\n\r\nx`), []);
+		const client = await connectMcp(envFor(port));
+		t.after(() => client.close());
+		for (const uid of [1, 2]) {
+			const { error } = await call(client, "get_email", { uid, folder: "Archive" });
+			assert.match(
+				error,
+				/^Error: This email has too many parts, or too long a header, to be read \(Max .* exceeded\)\. list_emails and search_emails still show .*, and download_attachment still saves its attachments\.$/,
+			);
+		}
+		assert.equal((await call(client, "list_emails", { folder: "Archive" })).messages.length, 2);
+	});
+});
+
 describe("an email with only HTML inside a multipart", () => {
 	const text = "Please pay invoice 42 by Friday, café";
 	const html = `${HTML}<html><head><title>T</title></head><body><p>${text}</p></body></html>`;

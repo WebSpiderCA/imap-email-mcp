@@ -318,6 +318,20 @@ export async function sameFolder(client: ImapFlow, a: string, b: string): Promis
 }
 
 /**
+ * The listed folder that a setting's folder name means, as sameFolder compares names: as imapflow will send it, and
+ * without regard to case when no listed folder has the name as written.
+ *
+ * @param client The connected client, for its namespace.
+ * @param listed The folders' paths, as LIST gave them.
+ * @param name The folder, as the setting has it.
+ * @return The folder's path as listed; undefined when none is it.
+ */
+export function listedFolder(client: ImapFlow, listed: readonly string[], name: string): string | undefined {
+	const path = normalizePath(client, name);
+	return listed.find((p) => p === path) ?? listed.find((p) => p.toLowerCase() === path.toLowerCase());
+}
+
+/**
  * A capability, counting the extensions RFC 9051 Appendix E folds into IMAP4rev2 (MOVE and UIDPLUS among them):
  * a rev2-only server needn't list them. This is the check imapflow's own messageMove and messageDelete use.
  *

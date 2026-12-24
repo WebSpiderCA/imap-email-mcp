@@ -443,6 +443,14 @@ UID <n> in "<folder>" is <size>; the most read whole is 52428800 bytes (50 MiB).
 
 Save its attachments, or read it in your mail client.
 
+### The email can't be read whole
+
+```text
+This email has too many parts, or too long a header, to be read (<reason>). list_emails and search_emails still show its sender, subject and preview, and download_attachment still saves its attachments.
+```
+
+No ordinary email is built like this: over 1,000 parts, or over 1 MiB of headers. Read it in your mail client if you know the sender.
+
 ## Moving and deleting
 
 ### The original is marked as deleted, but still there

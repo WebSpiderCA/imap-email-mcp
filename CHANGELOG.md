@@ -150,6 +150,14 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   accounts for ever.** Its account fails after 10 minutes, or after `IMAP_SOCKET_TIMEOUT` when that is longer. In 2.3.0
   too. See [Reading several accounts in one
   call](docs/reference/configuration.md#reading-several-accounts-in-one-call).
+- **An email that repeats its From or Reply-To header shows all of them** in `get_email` and `get_draft`, as lists and
+  replies already used them. Only the first was shown. In 2.3.0 too.
+- **`all_folders` leaves out Trash when `IMAP_TRASH_FOLDER` names it without the server's prefix** or in another letter
+  case. Deleting took such a name, but searching found the deleted mail. In 2.3.0 too.
+- **Downloads made at the same time stay under `MAX_RECEIVED_BYTES` together.** Each used to count only its own files. In
+  2.3.0 too.
+- **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.** It was only
+  `Max allowed child nodes exceeded`, or the like.
 - **`get_email` and `get_draft` no longer make up a date.** For a Date header that isn't a date they gave the time of the
   call, so an old or forged email looked as if it had just been sent. They now give the header's text, as the listings do.
   In 2.3.0 too.

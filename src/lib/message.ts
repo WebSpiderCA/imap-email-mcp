@@ -6,6 +6,7 @@
  */
 
 import type { FetchQueryObject, ImapFlow } from "imapflow";
+import { simpleParser } from "mailparser";
 import type { AddressObject, ParsedMail } from "mailparser";
 
 import { InputError } from "./errors.ts";
@@ -188,6 +189,27 @@ const headerValues = (mail: Pick<ParsedMail, "headerLines">, key: string): strin
 		.map((value) => value.replace(/\r?\n/g, "").trim());
 
 /**
+ * Give a From or Reply-To header as shownAddresses does, but for a message that repeats it with every header's addresses:
+ * mailparser keeps the first only, while a reply goes to all that the mail server gives.
+ * @param mail The message as mailparser parsed it.
+ * @param key The header, in lower case.
+ * @param first The header as mailparser parsed it.
+ * @return A promise of the text; undefined for none. Rejects with mailparser's error, which no header it has read before
+ *   gives.
+ */
+async function everyAddress(
+	mail: Pick<ParsedMail, "headerLines">,
+	key: "from" | "reply-to",
+	first: AddressObject | undefined,
+): Promise<string | undefined> {
+	const lines = mail.headerLines.filter((header) => header.key === key);
+	if (lines.length < 2) return shownAddresses(first);
+	// Read again as To headers, of which mailparser keeps every one.
+	const source = lines.map(({ line }) => `To${line.slice(line.indexOf(":"))}\r\n`).join("");
+	return shownAddresses((await simpleParser(Buffer.from(`${source}\r\n`, "latin1"))).to);
+}
+
+/**
  * Give a message's Date header as the listings give it. mailparser's own date is the time of the call for a header it
  * can't read, which would look like the message's.
  * @param mail The message as mailparser parsed it.
@@ -294,8 +316,8 @@ export async function readMessage(
 		uid: msg.uid,
 		folder,
 		message_id: shortText(parsed.messageId, MAX_READ_ID),
-		from: shownAddresses(parsed.from),
-		reply_to: shownAddresses(parsed.replyTo),
+		from: await everyAddress(parsed, "from", parsed.from),
+		reply_to: await everyAddress(parsed, "reply-to", parsed.replyTo),
 		to: shownAddresses(parsed.to),
 		cc: shownAddresses(parsed.cc),
 		bcc: shownAddresses(parsed.bcc),
