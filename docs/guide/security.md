@@ -56,7 +56,14 @@ Claude Code can be told to always ask for certain tools. Put this in the file `.
 }
 ```
 
-`imap-email` in each line is the name you gave the server. If yours has another name, change it here too. With the [plugin](../../plugin/README.md) it is `plugin_imap-email_imap-email`, so the first line becomes `mcp__plugin_imap-email_imap-email__send_email`.
+`imap-email` in each line is the name you gave the server. If yours has another name, change it here too. With the [plugin](../../plugin/README.md), the four lines are:
+
+```text
+"mcp__plugin_imap-email_imap-email__send_email",
+"mcp__plugin_imap-email_imap-email__send_draft",
+"mcp__plugin_imap-email_imap-email__delete_email",
+"mcp__plugin_imap-email_imap-email__move_email"
+```
 
 **What you should see:** the four rules in the list that `/permissions` shows. From then on Claude Code asks before each of these tools, also when another rule allows it.
 
