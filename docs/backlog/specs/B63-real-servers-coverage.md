@@ -93,7 +93,52 @@ mock test waits for something the fault prevents, and `npm test` has no `--test-
 **For B72**, how to run them: with Docker, bash, openssl and curl, `bash test/integration/servers.sh up`, `npm run
 test:integration` (Node 22.19 or later), then `bash test/integration/servers.sh down`.
 
-**Open questions:** none. **B63b** (point 5, coverage) is still to do.
+**Open questions:** none.
+
+### B63b (point 5: coverage; and a time limit for the tests)
+
+**Nothing under `src/` changed.** A new CI job, `coverage` in `ci.yml` (Linux, Node 24), runs `npm test`'s tests once more
+with Node's own coverage and puts the table in the job's summary. `npm test` has no floor: the figures differ by platform.
+
+| | Measured in that job | Floor | On Windows, Node 22 |
+|---|---|---|---|
+| Lines | 99.32% | 99 | 99.33% |
+| Branches | 92.91% | 92 | 93.25% |
+| Functions | 99.10% | 99 | 99.10% |
+
+- **What a line counts.** Node counts every line of a file that isn't inside code that never ran, comments and types
+  included. These files have long comments, so the line figure flatters; the branch figure says more.
+- **Lowest:** by branches, `checkState.ts` (78.83%), `send.ts` (85.88%), `attachments.ts` (89.32%), `signatureFile.ts`
+  (89.47%), `messageParts.ts` (89.62%); by lines, `index.ts` (96.00%) and `checkState.ts` (96.22%).
+- **Not run there:** mostly what follows a failure the tests don't cause. `checkState.ts`: a state file that can't be written
+  or renamed. `send.ts`: the folder's UIDVALIDITY changed, or the message gone, before `\Answered` is set. `index.ts`: an
+  attachment folder that can't be made, and the last catch. No test was written to raise a number.
+- **Not in the table:** `src/types/index.ts`, which is only types. Node lists only files a test loaded; a new module that
+  `index.ts` imports, directly or not, is loaded by the startup tests, so it is counted.
+- **The tests that start the server as a child process count.** Node gives the child its coverage folder by itself, they
+  run the same `src/`, and without them `index.ts` isn't in the table at all. A child that is killed writes nothing; the tests
+  only kill one that is still running after 60 seconds.
+- **Not counted:** the real-server tests (another job), and `dist/`.
+- **The job also needs a test that passed:** with a pattern that finds no file, Node reports 100% and exits 0.
+
+**Time limit.** `npm test`, the `dist` job's tests and this job have `--test-timeout=120000`; `test:integration` had its 60
+seconds already (B63a; its slowest file takes 6). Node applies it to each test and to each file as a whole. The slowest file
+in five CI runs was `credentials.test.js` on Windows, about 26 seconds.
+
+**The hang B63a saw** wasn't a wait. "A server that refuses to flag messages \Deleted" in `organise.test.js` closed its mock
+server in its last lines, which a failed check skips; the listening server then kept the file's process alive for good.
+Four more tests had the same shape (one more in `organise`, and one each in `drafts`, `read` and `tools`). All five now close in
+`t.after`, which runs either way.
+
+**Proof.**
+- [A CI run](https://github.com/WebSpiderCA/imap-email-mcp/actions/runs/51483433588) with the branch floor at 93, above the
+  figure: 866 tests passed, none failed, and the job failed on the floor.
+- The job's own script, locally, with failing tests and the floors met: it fails, and the table is still written.
+- With the folder-wide EXPUNGE in `removeOne`, locally: before, `organise.test.js` ran until its time limit; now all of
+  `npm test` ends in 18 seconds with 31 failures and no timeout.
+- A failure put into each of the other four tests: before, each file ran until its limit; now each ends in 2 to 8 seconds.
+
+**Open questions:** none.
 
 ## Review
 

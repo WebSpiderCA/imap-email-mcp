@@ -111,7 +111,7 @@ jobs:
         run: |
           node --test --test-timeout=120000 --import ./test/support/nodelay.js \
             --experimental-test-coverage --test-coverage-include='src/**/*.ts' \
-            --test-coverage-lines=99 --test-coverage-branches=93 --test-coverage-functions=99 \
+            --test-coverage-lines=99 --test-coverage-branches=92 --test-coverage-functions=99 \
             --test-reporter=spec 'test/*.test.js' | tee "$RUNNER_TEMP/coverage.log"
           grep -qE '^ℹ pass [1-9]' "$RUNNER_TEMP/coverage.log"
       - name: the coverage table in the job's summary
