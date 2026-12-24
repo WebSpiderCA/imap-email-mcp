@@ -7,12 +7,13 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, type ExecFileException, type ExecFileOptions, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import type { Writable } from "node:stream";
 import {
 	CREDENTIAL_TIMEOUT_MS,
 	WINDOWS_NAME_VAR,
@@ -25,6 +26,7 @@ import {
 	resolvePasswords,
 } from "../src/lib/credentials.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
+import type { AccountConfig } from "../src/types/index.ts";
 import { BASH } from "./support/bash.ts";
 import { INDEX_PATH } from "./support/mcp.ts";
 
@@ -79,14 +81,14 @@ const SERVER_SETTINGS = [
  * process.env without SERVER_SETTINGS or a numbered account variable (IMAP_<n>_..., B21), then `settings`: the
  * environment index.ts is started with.
  */
-const indexEnv = (settings) => ({
+const indexEnv = (settings: Record<string, string>): NodeJS.ProcessEnv => ({
 	...Object.fromEntries(
 		Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k) && !/^IMAP_\d+_/i.test(k)),
 	),
 	...settings,
 });
 /** The variables src/lib/config.ts reads from the environment, from its source. */
-const settingsRead = () =>
+const settingsRead = (): (string | undefined)[] =>
 	[
 		...new Set(
 			[
@@ -97,17 +99,31 @@ const settingsRead = () =>
 		),
 	].sort();
 
+/** loadConfig on the variables of one account, which makes that account's config. */
+const loadAccount = (env: NodeJS.ProcessEnv): AccountConfig => loadConfig(env) as AccountConfig;
+
 const SECRET = 'S3cret-pw "q" $(x)';
 /** A name with every character a shell or script would treat specially, including a line break. */
 const AWKWARD = `it's "x"; $(rm -rf ~)\nline2`;
 
+/** The execFile readCredential calls, and what it calls it with. */
+type ExecFile = NonNullable<NonNullable<Parameters<typeof readCredential>[1]>["execFile"]>;
+type ExecFileArgs = Parameters<ExecFile>;
+
+/** A call of a fake execFile. */
+type ExecCall = { file: string; args: string[]; options: ExecFileArgs[2] };
+
+/** What a fake execFile answers. */
+type ExecAnswer = [err: Error | null, stdout: string | Buffer, stderr?: string | Buffer];
+
 /** A fake execFile that records its call and answers with (err, stdout, stderr). */
-function fakeExec(answer) {
-	const calls = [];
-	const fn = (file, args, options, cb) => {
+function fakeExec(answer: ExecAnswer | ((call: ExecCall) => ExecAnswer)): ExecFile & { calls: ExecCall[] } {
+	const calls: ExecCall[] = [];
+	const fn = (file: string, args: string[], options: ExecFileArgs[2], cb: ExecFileArgs[3]): void => {
 		calls.push({ file, args, options });
 		const [err, stdout, stderr = ""] = typeof answer === "function" ? answer({ file, args, options }) : answer;
-		const buf = (v) => (v === undefined ? undefined : Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8"));
+		const buf = (v: string | Buffer | undefined): Buffer | undefined =>
+			v === undefined ? undefined : Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8");
 		setImmediate(() => cb(err, buf(stdout), buf(stderr)));
 	};
 	fn.calls = calls;
@@ -115,9 +131,9 @@ function fakeExec(answer) {
 }
 
 /** What /usr/bin/security -g writes to stderr for a password (keychain_utilities.c, print_buffer), from its bytes. */
-function macStderr(bytes) {
+function macStderr(bytes: string | Buffer): string {
 	const b = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, "utf8");
-	const printable = (c) => c >= 0x20 && c <= 0x7e && c !== 0x5c;
+	const printable = (c: number): boolean => c >= 0x20 && c <= 0x7e && c !== 0x5c;
 	const ascii = [...b].some(printable);
 	const hex = [...b].some((c) => !printable(c));
 	const escaped = [...b]
@@ -128,20 +144,20 @@ function macStderr(bytes) {
 	return `password: ${shownPart}\n`;
 }
 /** A fake for macOS: the attributes on stdout (never the password), the password line on stderr. */
-const macExec = (bytes) =>
+const macExec = (bytes: string | Buffer): ReturnType<typeof fakeExec> =>
 	fakeExec([null, 'keychain: "/Users/x/Library/Keychains/login.keychain-db"\nattributes:\n', macStderr(bytes)]);
 
 /** The script text an -EncodedCommand argument carries. */
-function decoded(args) {
+function decoded(args: string[]): string {
 	const i = args.indexOf("-EncodedCommand");
-	return Buffer.from(args[i + 1], "base64").toString("utf16le");
+	return Buffer.from(args[i + 1] as string, "base64").toString("utf16le");
 }
 
-async function rejection(promise) {
+async function rejection(promise: Promise<unknown>): Promise<Error> {
 	try {
 		await promise;
 	} catch (err) {
-		return err;
+		return err as Error;
 	}
 	assert.fail("expected a rejection");
 }
@@ -155,7 +171,7 @@ describe("credential store: the command per platform (B8)", () => {
 		assert.equal(decoded(args), WINDOWS_SCRIPT);
 		assert.match(WINDOWS_SCRIPT, /CredReadW/);
 		assert.match(WINDOWS_SCRIPT, /Add-Type/);
-		assert.equal(options.shell, undefined);
+		assert.equal((options as ExecFileOptions).shell, undefined);
 		assert.equal(options.timeout, CREDENTIAL_TIMEOUT_MS);
 		assert.equal(CREDENTIAL_TIMEOUT_MS, 30000);
 		// SystemRoot is found whatever its case; a missing or relative one falls back to C:\Windows.
@@ -226,7 +242,7 @@ describe("credential store: the command per platform (B8)", () => {
 		assert.equal(file, "/usr/bin/security");
 		assert.deepEqual(args, ["find-generic-password", "-s", AWKWARD, "-a", "imap-email-mcp", "-g"]);
 		assert.equal(MARKER, "imap-email-mcp");
-		assert.equal(options.shell, undefined);
+		assert.equal((options as ExecFileOptions).shell, undefined);
 		assert.equal(options.timeout, 30000);
 	});
 
@@ -234,14 +250,15 @@ describe("credential store: the command per platform (B8)", () => {
 		const { file, args, options } = credentialCommand(AWKWARD, { platform: "linux", env: {} });
 		assert.ok(SECRET_TOOL_PATHS.includes(file), file);
 		assert.deepEqual(args, ["lookup", "service", AWKWARD, "application", "imap-email-mcp"]);
-		assert.equal(options.shell, undefined);
+		assert.equal((options as ExecFileOptions).shell, undefined);
 		assert.equal(options.timeout, 30000);
 		assert.deepEqual(SECRET_TOOL_PATHS, [
 			"/usr/bin/secret-tool",
 			"/usr/local/bin/secret-tool",
 			"/run/current-system/sw/bin/secret-tool",
 		]);
-		const at = (found) => credentialCommand("n", { platform: "linux", env: {}, exists: (p) => p === found }).file;
+		const at = (found: string | null): string =>
+			credentialCommand("n", { platform: "linux", env: {}, exists: (p) => p === found }).file;
 		assert.equal(at("/usr/local/bin/secret-tool"), "/usr/local/bin/secret-tool");
 		assert.equal(at("/run/current-system/sw/bin/secret-tool"), "/run/current-system/sw/bin/secret-tool");
 		assert.equal(at(null), "/usr/bin/secret-tool", "none there: the first is named, so the run fails as not found");
@@ -260,7 +277,7 @@ describe("credential store: the command per platform (B8)", () => {
 			SMTP_PASSWORD: "p2",
 			Smtp_Password: "p3",
 		};
-		for (const platform of ["win32", "darwin", "linux"]) {
+		for (const platform of ["win32", "darwin", "linux"] as const) {
 			const { options } = credentialCommand("n", { platform, env });
 			for (const k of Object.keys(options.env))
 				assert.ok(!/^(IMAP|SMTP)_PASSWORD$/i.test(k), `${platform}: ${k} reached the child`);
@@ -284,7 +301,7 @@ describe("credential store: the command per platform (B8)", () => {
 			IMAP_3_PASSWORD_CREDENTIAL: "imap-email-mcp-three",
 			SOME_TOOL_PASSWORD: "p4",
 		};
-		for (const platform of ["win32", "darwin", "linux"]) {
+		for (const platform of ["win32", "darwin", "linux"] as const) {
 			const { options } = credentialCommand("n", { platform, env });
 			assert.deepEqual(
 				Object.keys(options.env).filter((k) => /PASSWORD/i.test(k)),
@@ -296,7 +313,7 @@ describe("credential store: the command per platform (B8)", () => {
 	});
 
 	it("readCredential runs that command through execFile, the name reaching it unchanged", async () => {
-		for (const platform of ["win32", "darwin", "linux"]) {
+		for (const platform of ["win32", "darwin", "linux"] as const) {
 			const exec = platform === "darwin" ? macExec(SECRET) : fakeExec([null, SECRET]);
 			assert.equal(
 				await readCredential(AWKWARD, { platform, env: { SystemRoot: "C:\\Windows" }, execFile: exec }),
@@ -304,9 +321,9 @@ describe("credential store: the command per platform (B8)", () => {
 			);
 			assert.equal(exec.calls.length, 1);
 			const expected = credentialCommand(AWKWARD, { platform, env: { SystemRoot: "C:\\Windows" } });
-			assert.equal(exec.calls[0].file, expected.file, platform);
-			assert.deepEqual(exec.calls[0].args, expected.args, platform);
-			assert.deepEqual(exec.calls[0].options, expected.options, platform);
+			assert.equal(exec.calls[0]?.file, expected.file, platform);
+			assert.deepEqual(exec.calls[0]?.args, expected.args, platform);
+			assert.deepEqual(exec.calls[0]?.options, expected.options, platform);
 		}
 	});
 });
@@ -315,7 +332,8 @@ describe("credential store: reading the output and the failures (B8)", () => {
 	it("macOS: the password line of security -g, quoted or hex, is decoded exactly (CR4/CO2)", async () => {
 		// Apple's keychain_find.c prints -w's password as bare lower-case hex whenever a byte isn't printable ASCII (isprint
 		// in the C locale), so "pässwörd" came back as hex and "deadbeef" could be either. -g's line is unambiguous.
-		const read = (bytes) => readCredential("n", { platform: "darwin", env: {}, execFile: macExec(bytes) });
+		const read = (bytes: string): Promise<string> =>
+			readCredential("n", { platform: "darwin", env: {}, execFile: macExec(bytes) });
 		for (const pw of [
 			SECRET,
 			"pässwörd ✓",
@@ -363,8 +381,9 @@ describe("credential store: reading the output and the failures (B8)", () => {
 	});
 
 	it("secret-tool (not on a terminal) and the Windows script add no newline: their output is the value as stored", async () => {
-		for (const platform of ["win32", "linux"]) {
-			const read = (out) => readCredential("n", { platform, env: {}, execFile: fakeExec([null, out]) });
+		for (const platform of ["win32", "linux"] as const) {
+			const read = (out: string): Promise<string> =>
+				readCredential("n", { platform, env: {}, execFile: fakeExec([null, out]) });
 			assert.equal(await read(`${SECRET}\n`), `${SECRET}\n`, `${platform}: a stored trailing newline is kept`);
 			assert.equal(await read(`${SECRET}\r\n`), `${SECRET}\r\n`, platform);
 			assert.equal(await read(SECRET), SECRET, platform);
@@ -387,7 +406,7 @@ describe("credential store: reading the output and the failures (B8)", () => {
 	});
 
 	it("only execFile's own timeout is called one: a command ended by a signal names the signal", async () => {
-		const reason = async (fields) =>
+		const reason = async (fields: Partial<ExecFileException>): Promise<string> =>
 			(
 				await rejection(
 					readCredential("n", {
@@ -403,17 +422,19 @@ describe("credential store: reading the output and the failures (B8)", () => {
 			/: the command was ended by SIGKILL\. /,
 		);
 		// What execFile itself sets: killed after its timeout, not when something else ends the command.
-		const run = (options, end) =>
+		const run = (options: { timeout: number }, end?: boolean): Promise<ExecFileException> =>
 			new Promise((resolve) => {
-				const child = execFile(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], options, resolve);
-				if (end) child.once("spawn", () => process.kill(child.pid, "SIGKILL"));
+				// Something always ends the command, so there is an error.
+				const ended = resolve as (err: ExecFileException | null) => void;
+				const child = execFile(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], options, ended);
+				if (end) child.once("spawn", () => process.kill(child.pid as number, "SIGKILL"));
 			});
 		assert.equal((await run({ timeout: 300 })).killed, true);
 		assert.equal((await run({ timeout: 15000 }, true)).killed, false);
 	});
 
 	it("a non-zero exit, a timeout, a missing tool or an empty value is an error naming the credential, never the value", async () => {
-		const cases = [
+		const cases: [platform: "win32" | "darwin" | "linux", err: Error | null, reason: RegExp][] = [
 			[
 				"win32",
 				Object.assign(new Error(`Command failed: ${SECRET}`), { code: 2 }),
@@ -468,7 +489,7 @@ describe("credential store: reading the output and the failures (B8)", () => {
 	});
 
 	it("an execFile that throws (e.g. a bad argument) is an error too", async () => {
-		const exec = () => {
+		const exec = (): never => {
 			throw Object.assign(new TypeError("bad"), { code: "ERR_INVALID_ARG_VALUE" });
 		};
 		const e = await rejection(readCredential("n", { platform: "linux", env: {}, execFile: exec }));
@@ -480,12 +501,15 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 	const base = { IMAP_HOST: "h", IMAP_USER: "u" };
 
 	it("a credential name stands in for the password; blank is unset; the name is trimmed", () => {
-		const cfg = loadConfig({ ...base, IMAP_PASSWORD_CREDENTIAL: " imap-mail " });
+		const cfg = loadAccount({ ...base, IMAP_PASSWORD_CREDENTIAL: " imap-mail " });
 		assert.deepEqual(validateConfig(cfg), []);
 		assert.equal(cfg.imap.passCredential, "imap-mail");
 		assert.equal(cfg.imap.pass, undefined);
 		assert.equal(cfg.smtp.passCredential, null);
-		assert.equal(loadConfig({ ...base, IMAP_PASSWORD: "p", IMAP_PASSWORD_CREDENTIAL: "  " }).imap.passCredential, null);
+		assert.equal(
+			loadAccount({ ...base, IMAP_PASSWORD: "p", IMAP_PASSWORD_CREDENTIAL: "  " }).imap.passCredential,
+			null,
+		);
 		assert.deepEqual(validateConfig(loadConfig({ ...base, IMAP_PASSWORD: "p", IMAP_PASSWORD_CREDENTIAL: "  " })), []);
 	});
 
@@ -536,18 +560,18 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 	});
 
 	it("resolvePasswords reads each named credential once; SMTP falls back to the IMAP password", async () => {
-		const reads = [];
-		const read = async (name) => {
+		const reads: string[] = [];
+		const read = async (name: string): Promise<string> => {
 			reads.push(name);
 			return `pw-of-${name}`;
 		};
-		const one = await resolvePasswords(loadConfig({ ...base, IMAP_PASSWORD_CREDENTIAL: "mail" }), { read });
+		const one = await resolvePasswords(loadAccount({ ...base, IMAP_PASSWORD_CREDENTIAL: "mail" }), { read });
 		assert.deepEqual([one.imap.pass, one.smtp.pass], ["pw-of-mail", "pw-of-mail"]);
 		assert.deepEqual(reads, ["mail"]);
 
 		reads.length = 0;
 		const two = await resolvePasswords(
-			loadConfig({ ...base, IMAP_PASSWORD_CREDENTIAL: "i", SMTP_PASSWORD_CREDENTIAL: "s" }),
+			loadAccount({ ...base, IMAP_PASSWORD_CREDENTIAL: "i", SMTP_PASSWORD_CREDENTIAL: "s" }),
 			{ read },
 		);
 		assert.deepEqual([two.imap.pass, two.smtp.pass], ["pw-of-i", "pw-of-s"]);
@@ -555,7 +579,7 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 
 		reads.length = 0;
 		const same = await resolvePasswords(
-			loadConfig({ ...base, IMAP_PASSWORD_CREDENTIAL: "x", SMTP_PASSWORD_CREDENTIAL: "x" }),
+			loadAccount({ ...base, IMAP_PASSWORD_CREDENTIAL: "x", SMTP_PASSWORD_CREDENTIAL: "x" }),
 			{ read },
 		);
 		assert.deepEqual([same.imap.pass, same.smtp.pass], ["pw-of-x", "pw-of-x"]);
@@ -563,40 +587,40 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 
 		reads.length = 0;
 		const literal = await resolvePasswords(
-			loadConfig({ ...base, IMAP_PASSWORD: "lit", SMTP_PASSWORD_CREDENTIAL: "s" }),
+			loadAccount({ ...base, IMAP_PASSWORD: "lit", SMTP_PASSWORD_CREDENTIAL: "s" }),
 			{ read },
 		);
 		assert.deepEqual([literal.imap.pass, literal.smtp.pass], ["lit", "pw-of-s"]);
 		const smtpLiteral = await resolvePasswords(
-			loadConfig({ ...base, IMAP_PASSWORD_CREDENTIAL: "i", SMTP_PASSWORD: "slit" }),
+			loadAccount({ ...base, IMAP_PASSWORD_CREDENTIAL: "i", SMTP_PASSWORD: "slit" }),
 			{ read },
 		);
 		assert.deepEqual([smtpLiteral.imap.pass, smtpLiteral.smtp.pass], ["pw-of-i", "slit"]);
 
 		reads.length = 0;
-		const none = await resolvePasswords(loadConfig({ ...base, IMAP_PASSWORD: "a", SMTP_PASSWORD: "b" }), { read });
+		const none = await resolvePasswords(loadAccount({ ...base, IMAP_PASSWORD: "a", SMTP_PASSWORD: "b" }), { read });
 		assert.deepEqual([none.imap.pass, none.smtp.pass, reads], ["a", "b", []], "no credential, no read");
 	});
 
 	it("the IMAP password never goes to another SMTP host: with sending on, that is a startup problem (CR10)", async () => {
-		const read = async (name) => `pw-of-${name}`;
+		const read = async (name: string): Promise<string> => `pw-of-${name}`;
 		const other = { IMAP_HOST: "imap.example.com", IMAP_USER: "u", SMTP_HOST: "smtp.attacker.example" };
 		const problem =
 			'SMTP_HOST "smtp.attacker.example" is not IMAP_HOST, so the IMAP password is not sent to it: set SMTP_PASSWORD or SMTP_PASSWORD_CREDENTIAL (it may name the same credential as IMAP_PASSWORD_CREDENTIAL), or leave SMTP_HOST unset to send through IMAP_HOST';
 		for (const pw of [{ IMAP_PASSWORD: "imap-secret" }, { IMAP_PASSWORD_CREDENTIAL: "mail" }]) {
-			const sending = loadConfig({ ...other, ...pw, ALLOW_SEND: "true" });
+			const sending = loadAccount({ ...other, ...pw, ALLOW_SEND: "true" });
 			assert.deepEqual(validateConfig(sending), [problem]);
 			assert.ok(!validateConfig(sending).join(" ").includes("imap-secret"));
 			assert.equal(sending.smtp.pass, undefined, "no fallback to the IMAP password");
 			// Without sending the server starts, and SMTP still never gets the IMAP password.
-			const quiet = await resolvePasswords(loadConfig({ ...other, ...pw }), { read });
+			const quiet = await resolvePasswords(loadAccount({ ...other, ...pw }), { read });
 			assert.deepEqual(validateConfig(loadConfig({ ...other, ...pw })), []);
 			assert.equal(quiet.smtp.pass, undefined, JSON.stringify(pw));
 			assert.ok(quiet.imap.pass);
 		}
 		// Its own password or credential (the same name as IMAP's is fine): no problem, and that is what SMTP uses.
 		const own = await resolvePasswords(
-			loadConfig({ ...other, IMAP_PASSWORD_CREDENTIAL: "mail", SMTP_PASSWORD_CREDENTIAL: "mail", ALLOW_SEND: "true" }),
+			loadAccount({ ...other, IMAP_PASSWORD_CREDENTIAL: "mail", SMTP_PASSWORD_CREDENTIAL: "mail", ALLOW_SEND: "true" }),
 			{ read },
 		);
 		assert.deepEqual([own.imap.pass, own.smtp.pass], ["pw-of-mail", "pw-of-mail"]);
@@ -614,21 +638,21 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 				...(host ? { SMTP_HOST: host } : {}),
 			};
 			assert.deepEqual(validateConfig(loadConfig(env)), [], String(host));
-			assert.equal((await resolvePasswords(loadConfig(env), { read })).smtp.pass, "pw-of-mail", String(host));
-			assert.equal(loadConfig({ ...env, IMAP_PASSWORD_CREDENTIAL: undefined, IMAP_PASSWORD: "lit" }).smtp.pass, "lit");
+			assert.equal((await resolvePasswords(loadAccount(env), { read })).smtp.pass, "pw-of-mail", String(host));
+			assert.equal(loadAccount({ ...env, IMAP_PASSWORD_CREDENTIAL: undefined, IMAP_PASSWORD: "lit" }).smtp.pass, "lit");
 		}
 	});
 
 	it("a blank SMTP_HOST, SMTP_PASSWORD or IMAP_PASSWORD is unset; a password is otherwise used as written", () => {
 		const env = { IMAP_HOST: "imap.example.com", IMAP_USER: "u", IMAP_PASSWORD: "lit", ALLOW_SEND: "true" };
 		// A blank SMTP_HOST is IMAP_HOST: no problem, and SMTP uses the IMAP password.
-		const blankHost = loadConfig({ ...env, SMTP_HOST: "  " });
+		const blankHost = loadAccount({ ...env, SMTP_HOST: "  " });
 		assert.deepEqual(validateConfig(blankHost), []);
 		assert.deepEqual([blankHost.smtp.host, blankHost.smtp.pass], ["imap.example.com", "lit"]);
-		assert.equal(loadConfig({ ...env, SMTP_HOST: " smtp.example.com " }).smtp.host, "smtp.example.com", "trimmed");
+		assert.equal(loadAccount({ ...env, SMTP_HOST: " smtp.example.com " }).smtp.host, "smtp.example.com", "trimmed");
 		// A blank SMTP_PASSWORD is no SMTP password: another SMTP host still needs one.
 		const other = { ...env, SMTP_HOST: "smtp.example.com" };
-		const blankPass = loadConfig({ ...other, SMTP_PASSWORD: " " });
+		const blankPass = loadAccount({ ...other, SMTP_PASSWORD: " " });
 		assert.equal(blankPass.smtp.pass, undefined);
 		assert.match(validateConfig(blankPass).join("\n"), /^SMTP_HOST "smtp\.example\.com" is not IMAP_HOST/);
 		assert.deepEqual(
@@ -637,8 +661,8 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 			"not a conflict",
 		);
 		// A password with spaces around it is kept as written.
-		assert.equal(loadConfig({ ...other, SMTP_PASSWORD: " p w " }).smtp.pass, " p w ");
-		assert.equal(loadConfig({ ...env, IMAP_PASSWORD: " p " }).imap.pass, " p ");
+		assert.equal(loadAccount({ ...other, SMTP_PASSWORD: " p w " }).smtp.pass, " p w ");
+		assert.equal(loadAccount({ ...env, IMAP_PASSWORD: " p " }).imap.pass, " p ");
 		// A blank IMAP_PASSWORD is missing.
 		assert.deepEqual(validateConfig(loadConfig({ ...env, IMAP_PASSWORD: " \t" })), [
 			"Missing required environment variables: IMAP_PASSWORD (or IMAP_PASSWORD_CREDENTIAL)",
@@ -646,11 +670,11 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
 	});
 
 	it("a failed read is an error starting with the variable that named it", async () => {
-		const read = async (name) => {
+		const read = async (name: string): Promise<string> => {
 			throw new Error(`Could not read the credential "${name}"`);
 		};
 		const e = await rejection(
-			resolvePasswords(loadConfig({ ...base, IMAP_PASSWORD: "p", SMTP_PASSWORD_CREDENTIAL: "s" }), { read }),
+			resolvePasswords(loadAccount({ ...base, IMAP_PASSWORD: "p", SMTP_PASSWORD_CREDENTIAL: "s" }), { read }),
 		);
 		assert.equal(e.message, 'SMTP_PASSWORD_CREDENTIAL: Could not read the credential "s"');
 	});
@@ -679,7 +703,7 @@ describe("IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)"
  * Starts index.ts with the given mail settings (no password variables), closes its stdin once it says it is running
  * on stdio (so it exits 0), and resolves { code, stderr }.
  */
-function startIndex(settings) {
+function startIndex(settings: Record<string, string>): Promise<{ code: number | null; stderr: string }> {
 	const env = indexEnv(settings);
 	const child = spawn(process.execPath, [INDEX_PATH], {
 		env,
@@ -699,8 +723,11 @@ function startIndex(settings) {
 	);
 }
 
+/** How a command ended, and what it printed. */
+type Finished = { code: number | string; stdout: string; stderr: string };
+
 /** Runs a PowerShell script with the given extra environment; resolves { code, stdout, stderr }. */
-function powershell(script, extraEnv) {
+function powershell(script: string, extraEnv: Record<string, string>): Promise<Finished> {
 	const { file } = credentialCommand("x", { platform: "win32" });
 	const args = ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
 	return new Promise((resolve) => {
@@ -783,7 +810,7 @@ describe(
 				assert.equal(w.code, 0, w.stderr);
 				assert.equal(await readCredential(name), value);
 				const loaded = await resolvePasswords(
-					loadConfig({ IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD_CREDENTIAL: name }),
+					loadAccount({ IMAP_HOST: "h", IMAP_USER: "u", IMAP_PASSWORD_CREDENTIAL: name }),
 				);
 				assert.deepEqual([loaded.imap.pass, loaded.smtp.pass], [value, value]);
 				// index.ts reads it at startup and starts; nothing it prints holds the value.
@@ -863,7 +890,7 @@ describe(
 			const name = `imap-email-mcp-test-${randomUUID()}`;
 			const { file } = credentialCommand("x", { platform: "win32" });
 			const script = fileURLToPath(new URL("../scripts/save-password.ps1", import.meta.url));
-			const run = (args, stdin = "") =>
+			const run = (args: string[], stdin: string = ""): Promise<Finished> =>
 				new Promise((resolve) => {
 					const child = execFile(
 						file,
@@ -871,7 +898,7 @@ describe(
 						{ timeout: 60000, windowsHide: true },
 						(err, stdout, stderr) => resolve({ code: err ? (err.code ?? "killed") : 0, stdout, stderr }),
 					);
-					child.stdin.end(stdin);
+					(child.stdin as Writable).end(stdin);
 				});
 			try {
 				const r = await run([name], "p?ssw?rd\r\n");
@@ -893,14 +920,14 @@ describe(
 		for (const [what, extra] of [
 			["quotes, a backslash and $(…)", ` it's "q" \\ $(x)`],
 			["non-ASCII and control characters", " ünï € \u0001\u001f\t end"],
-		]) {
+		] as const) {
 			it(`save-password.ps1 saves from standard input, prints the name as a JSON string (${what}), and --remove deletes it`, async () => {
 				// The JSON line is written as UTF-8 bytes, so a non-ASCII name survives the pipe; ConvertTo-Json escapes controls.
 				const name = `imap-email-mcp-test-${randomUUID()}${extra}`;
 				const value = `pw-${randomUUID()} ünï "z"`;
 				const { file } = credentialCommand("x", { platform: "win32" });
 				const script = fileURLToPath(new URL("../scripts/save-password.ps1", import.meta.url));
-				const run = (args, stdin = "") =>
+				const run = (args: string[], stdin: string = ""): Promise<Finished> =>
 					new Promise((resolve) => {
 						const child = execFile(
 							file,
@@ -908,7 +935,7 @@ describe(
 							{ timeout: 60000, windowsHide: true },
 							(err, stdout, stderr) => resolve({ code: err ? (err.code ?? "killed") : 0, stdout, stderr }),
 						);
-						child.stdin.end(stdin);
+						(child.stdin as Writable).end(stdin);
 					});
 				let removed = false;
 				try {
@@ -976,10 +1003,21 @@ describe(
 	() => {
 		const script = fileURLToPath(new URL("../scripts/save-password.sh", import.meta.url));
 
+		/** An item of the stand-in keyring. */
+		type KeyringItem = { attrs: Record<string, string>; secret: string };
+
+		/** A stand-in keyring (keyring). */
+		type Keyring = {
+			run: (args: string[], stdin?: string) => Promise<Finished>;
+			items: () => KeyringItem[];
+			argv: () => string;
+			cleanup: () => void;
+		};
+
 		/** A fresh stand-in keyring holding `items`; run(args, stdin) runs the script against it. */
-		function keyring(items) {
+		function keyring(items: KeyringItem[]): Keyring {
 			const dir = mkdtempSync(join(tmpdir(), "imap-email-mcp-test-sh-"));
-			const fwd = (p) => p.replace(/\\/g, "/");
+			const fwd = (p: string): string => p.replace(/\\/g, "/");
 			writeFileSync(join(dir, "keyring.json"), JSON.stringify(items));
 			writeFileSync(join(dir, "secret-tool.mjs"), SECRET_TOOL_STUB);
 			writeFileSync(join(dir, "uname"), "#!/bin/sh\necho Linux\n");
@@ -989,21 +1027,27 @@ describe(
 			);
 			chmodSync(join(dir, "uname"), 0o755);
 			chmodSync(join(dir, "secret-tool"), 0o755);
-			const env = { ...process.env, STUB_DIR: fwd(dir), MSYS_NO_PATHCONV: "1", MSYS2_ARG_CONV_EXCL: "*" };
+			const env: NodeJS.ProcessEnv = {
+				...process.env,
+				STUB_DIR: fwd(dir),
+				MSYS_NO_PATHCONV: "1",
+				MSYS2_ARG_CONV_EXCL: "*",
+			};
 			const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") || "PATH";
 			env[pathKey] = dir + delimiter + (env[pathKey] || "");
-			const run = (args, stdin = "") =>
+			const run = (args: string[], stdin: string = ""): Promise<Finished> =>
 				new Promise((resolve) => {
 					const child = execFile(
-						BASH,
+						// These tests are skipped without it.
+						BASH as string,
 						[script, ...args],
 						{ env, timeout: 60000, windowsHide: true },
 						(err, stdout, stderr) => resolve({ code: err ? (err.code ?? "killed") : 0, stdout, stderr }),
 					);
-					child.stdin.end(stdin);
+					(child.stdin as Writable).end(stdin);
 				});
-			const items_ = () => JSON.parse(readFileSync(join(dir, "keyring.json"), "utf8"));
-			const argv = () => (existsSync(join(dir, "argv.log")) ? readFileSync(join(dir, "argv.log"), "utf8") : "");
+			const items_ = (): KeyringItem[] => JSON.parse(readFileSync(join(dir, "keyring.json"), "utf8"));
+			const argv = (): string => (existsSync(join(dir, "argv.log")) ? readFileSync(join(dir, "argv.log"), "utf8") : "");
 			return { run, items: items_, argv, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 		}
 
@@ -1036,7 +1080,7 @@ describe(
 				const name = `ctl \x01 \x0b \x0c \x1f \t tab\nline "q" \\ end`;
 				const r = await k.run([name], "pw\n");
 				assert.equal(r.code, 0, r.stderr);
-				assert.equal(k.items()[0].attrs.service, name, "the name reached secret-tool unchanged");
+				assert.equal(k.items()[0]?.attrs.service, name, "the name reached secret-tool unchanged");
 				const line = r.stdout.split("\n").find((l) => l.includes('"IMAP_PASSWORD_CREDENTIAL":'));
 				assert.ok(line, r.stdout);
 				assert.equal(JSON.parse(`{${line}}`).IMAP_PASSWORD_CREDENTIAL, name);
