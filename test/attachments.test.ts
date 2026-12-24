@@ -2276,6 +2276,42 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 		}
 	});
 
+	it("a folder found changed part-way stops the call: the rest isn't tried, and what was saved is listed (B95)", async () => {
+		let isNextRefused = false;
+		const { mcp, r } = await client({}, (config) =>
+			Object.defineProperty(config, "markOptions", {
+				// Read once a file is written: the next look at received/ fails, and only that one.
+				get: () => {
+					isNextRefused = true;
+					return { platform: "linux" };
+				},
+			}),
+		);
+		const original = fs.lstatSync;
+		const lstatSync = (path: string, ...rest: []): unknown => {
+			if (isNextRefused && basename(path) === "received") {
+				isNextRefused = false;
+				throw Object.assign(new Error("EIO: simulated"), { code: "EIO" });
+			}
+			return original(path, ...rest);
+		};
+		Object.assign(fs, { lstatSync });
+		syncBuiltinESMExports();
+		let res: Reply<"download_attachment">;
+		try {
+			res = await call(mcp, "download_attachment", { uid: 2 });
+		} finally {
+			Object.assign(fs, { lstatSync: original });
+			syncBuiltinESMExports();
+			await mcp.close();
+		}
+		assert.equal(at(res, 0).saved_as, "received/q1.bin");
+		const why = /^The attachment folder's received\/ is no longer the folder .* \(received can't be read \(EIO\)\)/;
+		assert.match(at(res, 1).failed, why);
+		assert.equal(at(res, 2).failed, at(res, 1).failed);
+		assert.deepEqual(readdirSync(join(r.dir, "received")), ["q1.bin"]);
+	});
+
 	it("AttachmentFolder's check refuses when it fails in a way it can't name", async () => {
 		const { AttachmentFolder } = await import("../src/lib/attachmentFolder.ts");
 		for (const thrown of [undefined, null, {}, new Error("")]) {
