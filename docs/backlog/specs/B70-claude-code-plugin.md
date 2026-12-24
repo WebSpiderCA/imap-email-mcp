@@ -149,6 +149,12 @@ Claude read the whole diff, checked the facts against the documentation again an
 version in every file, the packed list (150 files), the skill's tools and arguments after B68. A wrong port given with `--config` is refused with a
 clear message, and none of the values in that command is saved.
 
+### After fix check 1
+
+| # | Finding | Outcome |
+|---|---|---|
+| 12 | **Defect** (from B73a's guide, PR #90; Microsoft's pages read again). The fix of 7 names Outlook as a user of port 587, but Outlook.com and Microsoft 365 take no password for IMAP any more, only OAuth 2.0: they can't work with this server at all, and the plugin didn't say so | Fixed: Outlook is out of the form's text and the port 587 line, which are now for iCloud and other providers; the plugin's README says near its top that Microsoft accounts don't work, and the skill says so under a refused login. `package.json` loses the keyword `outlook`. The main README's Outlook row is PR #90's, whose iCloud row is taken here word for word |
+
 ### B70 review (PR #89), fix check 1
 
 omp on 8690629, 2026-12-23, 9 minutes, 3.41M tokens (3.27M of them cached), $0.04: **confirmed**, all fixed, no defect. (A

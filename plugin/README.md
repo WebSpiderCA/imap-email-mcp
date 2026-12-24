@@ -4,6 +4,8 @@ Read, search, draft and organise the email of any IMAP provider from Claude Code
 
 It never asks for your password. You save the password in your system's credential store, and give the plugin the name you saved it under.
 
+**Outlook.com, Hotmail and Microsoft 365 accounts don't work.** Microsoft takes no password for IMAP any more, not even an app password, only a sign-in called OAuth 2.0, which this server doesn't have. (Microsoft's pages: [Microsoft 365](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online), [Outlook.com](https://support.microsoft.com/en-us/office/pop-imap-and-smtp-settings-for-outlook-com-d088b986-291d-42b8-9564-9c414e2aa040).)
+
 You need [Node.js](https://nodejs.org/) 22.18 or later (`node --version`). A plugin runs on your computer with your permissions, so [review it first](https://github.com/WebSpiderCA/imap-email-mcp#trust-but-verify).
 
 ## Install
@@ -59,7 +61,7 @@ These are off, and the form doesn't ask for them. The server takes them from its
 }
 ```
 
-- **`ALLOW_SEND`** adds `send_email` and `send_draft`. If your SMTP server isn't your IMAP server (Gmail's is `smtp.gmail.com`), also fill in its name and the name of the saved credential for SMTP, which may be the same name. **Port 587** (Outlook and iCloud use it) needs one more line here, `"SMTP_SECURE": "false"`: the connection is then upgraded with STARTTLS before the password is sent. Without it, sending fails with `wrong version number`.
+- **`ALLOW_SEND`** adds `send_email` and `send_draft`. If your SMTP server isn't your IMAP server (Gmail's is `smtp.gmail.com`), also fill in its name and the name of the saved credential for SMTP, which may be the same name. **Port 587** (iCloud and some other providers use it) needs one more line here, `"SMTP_SECURE": "false"`: the connection is then upgraded with STARTTLS before the password is sent. Without it, sending fails with `wrong version number`.
 - **`ALLOW_PERMANENT_DELETE`** lets `delete_email` remove one email at a time for good. Without it, mail goes to Trash.
 - **`ATTACHMENT_DIR`** is the full path of an existing folder. Attachments are saved in its `received/` folder, and only files you put in its `outbox/` can be attached.
 

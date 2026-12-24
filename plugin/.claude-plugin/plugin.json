@@ -45,7 +45,7 @@
 		"smtp_port": {
 			"type": "number",
 			"title": "SMTP port",
-			"description": "Used only for sending. Leave empty for 465. Port 587 (Outlook, iCloud) also needs SMTP_SECURE=false: see the plugin's README.",
+			"description": "Used only for sending. Leave empty for 465. Port 587 (iCloud and some other providers) also needs SMTP_SECURE=false: see the plugin's README.",
 			"min": 1,
 			"max": 65535
 		},
