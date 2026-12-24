@@ -159,7 +159,7 @@ Add to your config file:
 | `IGNORE_SENDERS` | none | Senders `list_emails` and `search_emails` leave out unless asked (`include_ignored: true`): a comma-separated list of at most 50 substrings of the From header, such as `noreply@`, `@news.example.com` or `alerts@bank.example`, each 1 to 254 characters without spaces, quotes or control characters, not starting with a backslash (spaces around the commas are ignored). A bad entry stops the server at startup, naming its position. See [Ignoring automated senders](#ignoring-automated-senders) |
 | `HIDE_AUTOMATED` | `false` | `true` makes `hide_automated` the default for this account: mail with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or `Precedence: bulk`, `list` or `junk`, is left out unless a call says `hide_automated: false`. Only `true` or `false`. See [Ignoring automated senders](#ignoring-automated-senders) |
 | `IMAP_ACCOUNTS_FILE` | none | Absolute path of a JSON file of accounts, for one server serving several mailboxes; see [Several accounts](#several-accounts), which also gives the numbered form of each setting above (`IMAP_1_HOST`, …) |
-| `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, one that exists and isn't a folder, one that can't be checked (on Linux and macOS, for example a path through a file), or on Linux and macOS one that group or others can write stops the server at startup. Server-wide |
+| `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, one that exists and isn't a folder, one that can't be checked (on Linux and macOS, for example a path through a file), or on Linux and macOS one that group or others can write (or, while it doesn't exist, one that would be made in such a folder) stops the server at startup. Server-wide |
 | `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
 
 Ports, timeouts and `MAX_…` settings are whole numbers in digits (`993`, not `0x3e1` or `1e3`); anything else stops the
@@ -361,9 +361,12 @@ folder in your own profile). On Linux and macOS an existing folder that group or
 user owns, stops the server at startup, as does such a folder above it (`chmod go-w`; a sticky `/tmp` owned by root
 is fine above it; when the path goes through a symlink, the folders holding each step of it are checked too):
 someone who could write there could put a `state.json` with high marks in place and silence
-`new_only` without a warning. It holds, per account and folder, the folder's UIDVALIDITY, the highest UID marked and
-when, plus a 16-character hash of the account's host, port and user: no password, no message content, no subjects and
-no addresses. Nothing is stored on the mail server and nothing is changed there: folders are opened read-only and no
+`new_only` without a warning. While the folder doesn't exist yet, the nearest folder above it that does is checked the
+same way, with every folder above that. That nearest one may not be a shared folder such as `/tmp`, sticky or not, since
+someone else could make your folder first: make it yourself (`mkdir -m 700`), or choose a place in your home folder. A
+symlink on the way whose target is missing is refused too. The file holds, per account and folder, the folder's
+UIDVALIDITY, the highest UID marked and when, plus a 16-character hash of the account's host, port and user: no
+password, no message content, no subjects and no addresses. Nothing is stored on the mail server and nothing is changed there: folders are opened read-only and no
 message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID while the UIDVALIDITY is
 the same), writes a new file and renames it over `state.json`, so a reader never sees half a file.
 
@@ -453,9 +456,9 @@ Three things help an assistant answer what's waiting without tripping over a con
 
 **`unanswered: true`** on `list_emails` and `search_emails` (with or without `all_folders`, with `new_only`, and for
 each account in a call across accounts) lists only mail nobody has answered: no `\Answered` flag, not a draft, and
-not from your own addresses (the address in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`; a login that isn't an address,
-such as `jsmith`, is left out). It is part of the server's search (`UNANSWERED UNDRAFT NOT (OR FROM … FROM …)`), so
-`limit` and `total_matches` count only that mail, and it combines with `unseen_only`, the dates, `IGNORE_SENDERS` and
+not from your own addresses (the address in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER` of every account; a login that
+isn't an address, such as `jsmith`, is left out). It is part of the server's search (`UNANSWERED UNDRAFT NOT (OR FROM …
+FROM …)`), so `limit` and `total_matches` count only that mail, and it combines with `unseen_only`, the dates, `IGNORE_SENDERS` and
 `hide_automated` as the other filters do. What it can't know:
 
 - It goes by the `\Answered` flag. A reply sent from another client that doesn't set it leaves the original
@@ -463,8 +466,10 @@ such as `jsmith`, is left out). It is part of the server's search (`UNANSWERED U
 - Your addresses are matched as the server's `SEARCH FROM` matches, a substring of the whole From field, display name
   included: `me@example.com` also leaves out `jime@example.com`, and a sender whose display name holds your address
   (`"me@example.com" <x@elsewhere.example>`) drops out of the list.
-- Your addresses are each account's own. With several accounts, mail from another of your accounts (a reply you sent
-  from your personal address in a work conversation) counts as someone else's, here and in the reply check below.
+- With several accounts, your addresses are every account's, here and in the reply check below: a reply you sent from
+  your personal address in a work conversation isn't listed as waiting. So each account's mail server gets your other
+  accounts' addresses in the search. Who a reply goes to is unchanged: only the replying account's own addresses are left
+  out, so `reply_all` keeps your other address when it is in To or Cc.
 
 **`\Answered` after a reply is sent.** `send_email` with `reply_to_uid` flags the original `\Answered` once the SMTP
 server took the reply: `reply_to_folder` (default INBOX) is opened read-write and that one UID gets `+FLAGS
@@ -481,8 +486,9 @@ mail has gone out, and it is absent for a message that isn't a reply. This needs
 **A reply to a message that isn't the latest.** Before `send_email` or `create_draft` sends or saves a reply, the
 conversation of the message replied to is found as `get_thread` finds it, on the same connection. If a newer message
 in it from someone other than you is there, the reply is refused and nothing is saved or sent: replying to an older
-message re-adds people the conversation dropped and may answer a question already settled. Your own later messages
-don't count, so a follow-up after your own reply ("one more thing") goes ahead. The error names the newer message:
+message re-adds people the conversation dropped and may answer a question already settled. Your own later messages,
+from any of your accounts' addresses, don't count, so a follow-up after your own reply ("one more thing") goes ahead.
+The error names the newer message:
 
 ```
 UID 1 in "INBOX" is not the latest message in its conversation: a newer one from someone else is UID 2 in "INBOX".
@@ -496,9 +502,8 @@ reply_to_latest: false to reply to UID 1 anyway. Nothing was saved or sent.
 
 Anyone who has one of the conversation's Message-IDs (every recipient of a message in it) can send a "newer"
 message, with any From, so the refusal never only points the reply there: it says where a reply to it would go (its
-Reply-To, else its From, leaving out your own addresses, adding `(its Reply-To, which differs from its From)` when
-they differ), labels its date,
-From and Subject as the sender's text (each on one line and cut at 200 characters with `…`), and asks the client to
+Reply-To, else its From, leaving out this account's own addresses, adding `(its Reply-To, which differs from its
+From)` when they differ), labels its date, From and Subject as the sender's text (each on one line and cut at 200 characters with `…`), and asks the client to
 confirm with you before replying to it, preferably as a draft. The reply is never switched to the newer message.
 INTERNALDATE counts whole seconds: a message that arrived in the same second as the original counts as newer when it
 is in the same folder with a higher UID; in another folder (where UIDs can't be compared) the reply goes ahead with
