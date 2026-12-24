@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server (Enterprise Fork): how addresses, dates and flags are shown in results, and a cut that never
- * splits a code point.
+ * IMAP Email MCP Server (Enterprise Fork): how addresses, dates and flags are shown in results, a cut that never splits a
+ * code point, and a text without its last line breaks.
  *
  * @license MIT
  */
@@ -107,4 +107,90 @@ export function codePointCut(text: string, max: number): number {
 	// `i < text.length`, so codePointAt never gives undefined here; `?? 0` only satisfies the type checker.
 	for (let n = 0; n < max && i < text.length; n++) i += (text.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
 	return i < text.length ? i : -1;
+}
+
+/**
+ * A text without the line breaks (LF or CRLF) at its end. A loop from the end, not a pattern with `$`, whose time isn't in
+ * proportion to every text's length.
+ *
+ * @param text The text to cut at its end.
+ * @return The text up to its last line that isn't empty.
+ */
+export function withoutFinalBreaks(text: string): string {
+	let end = text.length;
+	while (text[end - 1] === "\n") end -= text[end - 2] === "\r" ? 2 : 1;
+	return text.slice(0, end);
+}
+
+/** The most characters (code points) of a subject a listing shows, and of one a message read whole does. */
+export const MAX_LISTED_SUBJECT = 500;
+export const MAX_READ_SUBJECT = 2000;
+
+/** The most characters (code points) of a Date header that isn't a date. */
+export const MAX_RAW_DATE = 100;
+
+/** How much of an address list is shown: at most `count` addresses, and `chars` characters after the first. */
+type AddressLimits = { count: number; chars: number };
+
+/** A listing's From and To, which only tell the message apart from others. */
+export const LISTED_ADDRESSES: AddressLimits = { count: 20, chars: 1000 };
+
+/** The addresses of a message read whole. */
+export const READ_ADDRESSES: AddressLimits = { count: 100, chars: 10_000 };
+
+/** The most characters (code points) of one address's name, and of the address (RFC 5321 allows 254). */
+const MAX_NAME = 200;
+const MAX_ADDRESS = 320;
+
+/** The most characters (code points) of an attachment's filename, and how many of them are its end. */
+const MAX_FILENAME = 255;
+const FILENAME_END = 55;
+
+/**
+ * A header's text cut to a length, so that one message can't make a result too long for the assistant to take.
+ *
+ * @param text The text (untrusted), or undefined.
+ * @param max The most code points kept.
+ * @return The text, with "…" after the cut when it was longer; undefined for undefined.
+ */
+export function shortText(text: string | undefined, max: number): string | undefined {
+	if (text === undefined) return undefined;
+	const end = codePointCut(text, max);
+	return end === -1 ? text : `${text.slice(0, end)}…`;
+}
+
+/**
+ * A sender's filename cut in the middle when it is very long: its end says what kind of file it is.
+ *
+ * @param filename The filename (untrusted), or undefined.
+ * @return The filename, at most MAX_FILENAME code points and "…"; undefined for undefined.
+ */
+export function shortFilename(filename: string | undefined): string | undefined {
+	if (filename === undefined || codePointCut(filename, MAX_FILENAME) === -1) return filename;
+	const chars = [...filename];
+	return `${chars.slice(0, MAX_FILENAME - FILENAME_END).join("")}…${chars.slice(-FILENAME_END).join("")}`;
+}
+
+/**
+ * An address list as formatAddresses writes it, with a limit; how many addresses were left out is always said.
+ *
+ * @param list The addresses, as imapflow's envelope or mailparser gives them.
+ * @param limits How much is shown.
+ * @return The list as text, " +<n>" at its end when n more aren't shown (the first always is), and a very long name or
+ *   address cut with "…"; undefined when there is no list or it is empty.
+ */
+export function shortAddresses(
+	list: readonly Address[] | null | undefined,
+	{ count, chars }: AddressLimits,
+): string | undefined {
+	if (!list || !list.length) return undefined;
+	const shown: string[] = [];
+	let length = 0;
+	for (const { name, address } of list.slice(0, count)) {
+		const text = formatAddress({ name: shortText(name, MAX_NAME), address: shortText(address, MAX_ADDRESS) });
+		length += text.length;
+		if (shown.length && length > chars) break;
+		shown.push(text);
+	}
+	return shown.join(", ") + (shown.length < list.length ? ` +${list.length - shown.length}` : "");
 }

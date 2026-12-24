@@ -13,12 +13,22 @@ import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
 
 /**
- * A failed moveOne as moveMany's catch reads it: moveOne's own refusal is an ImapError marked `unchanged: true`, and
+ * A failed tryMove as moveMany's catch reads it: tryMove's own refusal is an ImapError marked `unchanged: true`, and
  * imapflow rejects with Errors, but a caught value is unknown, so each field is read as unknown. Not null or undefined:
  * the catch reads `unchanged` without `?.`, so a thrown null or undefined throws TypeError there, as the JavaScript
  * did.
  */
 type ErrorFields = Record<string, unknown>;
+
+/**
+ * The reason for a message whose move a lost connection cut short: it may have been copied or moved.
+ *
+ * @param uid The message's UID.
+ * @param target The folder it was to be moved to.
+ * @return The text, for the error (moveOne) or the bulk result (moveMany).
+ */
+const lostWhileMoving = (uid: number, target: string): string =>
+	`The connection was lost while moving UID ${uid} to "${target}" (its state is unknown: check both folders before retrying)`;
 
 /** What moveOne resolves to: the message's UID in the target folder (null without COPYUID), and the original's state. */
 type MoveOutcome = { newUid: number | null; original: OriginalState };
@@ -105,9 +115,10 @@ export type OriginalState = keyof typeof SOURCE_MESSAGES;
  *   originalState finds did happen (then nothing is copied). Rejects with an ImapError marked `unchanged: true` when
  *   the COPY is refused ("Server refused to move or copy UID …" after a refused MOVE, "to copy" without MOVE; "nothing
  *   changed"); with imapflow's error when the MOVE or COPY rejects; and as removeOne rejects. Once the copy exists, a
- *   refused removal is reported as the original's state, never thrown, so a retry can't duplicate the message.
+ *   refused removal is reported as the original's state, never thrown, so a retry can't duplicate the message. With the
+ *   connection lost, "nothing changed" isn't sure: moveOne and moveMany say so.
  */
-export async function moveOne(client: ImapFlow, uid: number, target: string): Promise<MoveOutcome> {
+async function tryMove(client: ImapFlow, uid: number, target: string): Promise<MoveOutcome> {
 	const triedMove = hasCap(client, "MOVE");
 	if (triedMove) {
 		const res = await client.messageMove(String(uid), target, { uid: true });
@@ -126,6 +137,25 @@ export async function moveOne(client: ImapFlow, uid: number, target: string): Pr
 	}
 	// The copy exists now: removeOne reports a refusal instead of throwing, so a retry can't duplicate the message.
 	return { newUid: res.uidMap?.get?.(uid) || null, original: await removeOne(client, uid) };
+}
+
+/**
+ * Move one message (tryMove), for move_email and delete_email with one uid. An error read off a lost connection never says
+ * that nothing changed: the server may have copied or moved the message before it.
+ *
+ * @param client The connected client, with the source folder open read-write.
+ * @param uid The message's UID, already through parseUid.
+ * @param target The folder to move it to.
+ * @return A promise that resolves as tryMove does. Rejects with an ImapError that names the unknown state
+ *   (lostWhileMoving) when the connection is no longer usable, and as tryMove rejects otherwise.
+ */
+export async function moveOne(client: ImapFlow, uid: number, target: string): Promise<MoveOutcome> {
+	try {
+		return await tryMove(client, uid, target);
+	} catch (err) {
+		if (client.usable) throw err;
+		throw new ImapError(lostWhileMoving(uid, target), { cause: err });
+	}
 }
 
 /**
@@ -166,9 +196,9 @@ export async function partitionExisting(
 }
 
 /**
- * move_email and delete_email with uids: one existence check, then moveOne for each UID found, so every MOVE, COPY,
+ * move_email and delete_email with uids: one existence check, then tryMove for each UID found, so every MOVE, COPY,
  * STORE and EXPUNGE names one validated UID and each message's outcome is its own. A UID whose original is still in the
- * source folder after the copy is partial (do not retry it); one the server refused (moveOne's "nothing changed") is
+ * source folder after the copy is partial (do not retry it); one the server refused (tryMove's "nothing changed") is
  * failed and the rest go on. Any other error, or a connection lost, stops the run: that UID is failed with its state
  * unknown, and the UIDs after it are not_attempted.
  *
@@ -180,7 +210,7 @@ export async function partitionExisting(
  * @return A promise that resolves to move_email's bulk result: each UID found in `moved`, `partial_uids`, `failed` or
  *   `not_attempted`, the others in `not_found`, with `new_uids` and `source_message` for the moved and partial ones.
  *   Rejects, before anything is moved, as mailboxOpen and partitionExisting reject (InputError when none of the UIDs
- *   is in `source`); and with TypeError when moveOne rejects with null or undefined.
+ *   is in `source`); and with TypeError when tryMove rejects with null or undefined.
  */
 export async function moveMany(
 	client: ImapFlow,
@@ -203,18 +233,19 @@ export async function moveMany(
 		}
 		let res: MoveOutcome;
 		try {
-			res = await moveOne(client, uid, target);
+			res = await tryMove(client, uid, target);
 		} catch (err) {
 			const failure = err as ErrorFields;
 			// "nothing changed" is only sure while the connection is up: a refusal read off a dropped one may not be one
 			if (failure.unchanged && client.usable) {
-				// Only moveOne's own refusal is marked unchanged, and its message is text
+				// Only tryMove's own refusal is marked unchanged, and its message is text
 				failed[uid] = failure.message as string;
 				continue;
 			}
 			// The state-unknown reason stands alone: a refusal's "nothing changed" is not repeated next to it
-			const why = client.usable ? failure.message : `The connection was lost while moving UID ${uid} to "${target}"`;
-			failed[uid] = `${why} (its state is unknown: check both folders before retrying)`;
+			failed[uid] = client.usable
+				? `${failure.message} (its state is unknown: check both folders before retrying)`
+				: lostWhileMoving(uid, target);
 			notAttempted = present.slice(i + 1);
 			break;
 		}

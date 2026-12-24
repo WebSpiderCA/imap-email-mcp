@@ -13,7 +13,6 @@ import type {
 	MessageEnvelopeObject,
 	MessageStructureObject,
 } from "imapflow";
-import { simpleParser } from "mailparser";
 import type { ParsedMail } from "mailparser";
 import MailComposer from "nodemailer/lib/mail-composer";
 import type { MailComposerAttachment, MailComposerOptions } from "nodemailer/lib/mail-composer";
@@ -25,7 +24,8 @@ import type { outboxAttachments } from "./attachments.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from "./constants.ts";
 import { EncodingMismatch, InputError } from "./errors.ts";
 import { riskyName, safeFileName } from "./fileNames.ts";
-import { codePointCut, dateValue, formatAddresses } from "./format.ts";
+import { codePointCut, dateValue, formatAddresses, withoutFinalBreaks } from "./format.ts";
+import { MAX_HTML_CHARS, readMail } from "./mailText.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.ts";
@@ -78,8 +78,11 @@ type Recipient = { name: string; address: string };
 /** A message's To or Cc: the caller's own text as given (nodemailer parses it), or structured recipients. */
 type Recipients = string | Recipient[];
 
-/** The text a reply quotes or a forward carries (quotedText), and whether it was cut. */
-type QuotedText = { text: string | undefined; cut: boolean };
+/**
+ * The text a reply quotes or a forward carries (quotedText), whether it was cut, and whether HTML that belongs in it was
+ * left out (readMail's `htmlSkipped`).
+ */
+type QuotedText = { text: string | undefined; cut: boolean; htmlSkipped?: boolean };
 
 /** The original a sent reply answers (B25): its folder, UID and the folder's UIDVALIDITY as read then. */
 type ReplyTarget = { folder: string; uid: number; uidValidity: bigint | undefined };
@@ -89,8 +92,8 @@ type ReplyContextOptions = { quote: boolean };
 
 /**
  * A reply's context (replyContext): the threading headers (undefined when there is none), the original's subject,
- * Reply-To (else its From), To, Cc and first From (structured, from the envelope), its date, the text to quote and
- * whether it was cut, and the original as `target`.
+ * Reply-To (else its From), To, Cc and first From (structured, from the envelope), its date, the text to quote,
+ * whether it was cut and whether HTML was left out of it, and the original as `target`.
  */
 type ReplyContext = {
 	inReplyTo: string | undefined;
@@ -104,6 +107,7 @@ type ReplyContext = {
 	date: Date | undefined;
 	text: string | undefined;
 	textCut: boolean;
+	htmlSkipped: boolean;
 	target: ReplyTarget;
 };
 
@@ -121,7 +125,8 @@ type ForwardedAttachment = { filename: string; content: Buffer; contentType: str
 
 /**
  * A forward's context (forwardContext): the original's subject, From, To and Cc (structured, from the envelope), its
- * date, its Message-ID when it is exactly one, whether it has HTML, its text and whether that was cut, whether its
+ * date, its Message-ID when it is exactly one, whether it has HTML, its text, whether that was cut and whether HTML was
+ * left out of it, whether its
  * attachments were asked for (`included`), and the attachments carried.
  */
 type ForwardContext = {
@@ -134,12 +139,16 @@ type ForwardContext = {
 	hasHtml: boolean;
 	text: string | undefined;
 	textCut: boolean;
+	htmlSkipped: boolean;
 	included: boolean;
 	attachments: ForwardedAttachment[];
 };
 
 /** What the forwarded block (forwardLines) and the forward's body (withForward) read of the forward's context. */
-type ForwardBlock = Pick<ForwardContext, "text" | "textCut" | "date" | "from" | "subject" | "to" | "cc" | "hasHtml">;
+type ForwardBlock = Pick<
+	ForwardContext,
+	"text" | "textCut" | "htmlSkipped" | "date" | "from" | "subject" | "to" | "cc" | "hasHtml"
+>;
 
 /** A reply's To and Cc (replyRecipients); Cc undefined when there is none. */
 type ReplyRecipients = { to: Recipients; cc: Recipients | undefined };
@@ -270,9 +279,10 @@ const TRANSFER_ENCODINGS: ReadonlySet<string | undefined> = new Set([
  *
  * @param bytes The part's bytes as stored (untrusted).
  * @param body The part as messageParts gives it: its type, charset, transfer encoding and format=flowed.
- * @return A promise of the text ("" when mailparser finds none).
+ * @return A promise of the text ("" for none), whether only the start of the bytes was read (HTML too large for readMail:
+ *   a character is at least a byte, so the start isn't), and whether the HTML was left out.
  */
-async function partText(bytes: Buffer, body: BodyPart): Promise<string> {
+async function partText(bytes: Buffer, body: BodyPart): Promise<{ text: string; cut: boolean; htmlSkipped: boolean }> {
 	const params: string[] = [];
 	if (body.charset && CHARSET.test(String(body.charset))) params.push(`charset="${body.charset}"`);
 	if (body.type === "text/plain" && body.flowed)
@@ -280,7 +290,10 @@ async function partText(bytes: Buffer, body: BodyPart): Promise<string> {
 	const type = body.type === "text/html" ? "text/html" : "text/plain";
 	const encoding = TRANSFER_ENCODINGS.has(body.encoding) ? `Content-Transfer-Encoding: ${body.encoding}\r\n` : "";
 	const head = Buffer.from(`Content-Type: ${type}${params.map((p) => `; ${p}`).join("")}\r\n${encoding}\r\n`, "latin1");
-	return (await simpleParser(Buffer.concat([head, bytes]))).text || "";
+	const whole = await readMail(Buffer.concat([head, bytes]));
+	const cut = whole.htmlSkipped === "too large to turn into text";
+	const { text, htmlSkipped } = cut ? await readMail(Buffer.concat([head, bytes.subarray(0, MAX_HTML_CHARS)])) : whole;
+	return { text, cut, htmlSkipped: htmlSkipped !== undefined };
 }
 
 /**
@@ -293,8 +306,8 @@ async function partText(bytes: Buffer, body: BodyPart): Promise<string> {
  * @param client The connection, with the original's folder open read-only (BODY.PEEK: nothing is marked read).
  * @param uid The original's UID, already through parseUid: the only UID fetched.
  * @param structure The original's body structure, or undefined when the server gave none.
- * @return A promise of the text and whether it was cut (by the extra byte, or by the size the structure or the server
- *   gives; a missing size is never over). The text is "" when the message has no body text part or the server gave
+ * @return A promise of the text, whether it was cut (by the extra byte, or by the size the structure or the server
+ *   gives; a missing size is never over) and whether HTML was left out of it (readMail). The text is "" when the message has no body text part or the server gave
  *   no bytes for it, and undefined when the whole source was read (no structure, or a body text part whose part
  *   number PART_NUMBER refuses, such as `TEXT` or `1.0`) and the server gave no source. Rejects with imapflow's error
  *   when the FETCH fails.
@@ -318,9 +331,12 @@ async function quotedText(
 		if (!buf) return { text: "", cut: false };
 		// Cut when the extra byte came, or when the structure's size says the part is longer than the cap (a server that
 		// gave less than was asked for), as the source's RFC822.SIZE does below. A missing size is never over.
+		const { text, cut, htmlSkipped } = await partText(buf.subarray(0, MAX_QUOTE_SOURCE_BYTES), body);
 		return {
-			text: await partText(buf.subarray(0, MAX_QUOTE_SOURCE_BYTES), body),
-			cut: buf.length > MAX_QUOTE_SOURCE_BYTES || (body.size !== undefined && body.size > MAX_QUOTE_SOURCE_BYTES),
+			text,
+			cut:
+				cut || buf.length > MAX_QUOTE_SOURCE_BYTES || (body.size !== undefined && body.size > MAX_QUOTE_SOURCE_BYTES),
+			htmlSkipped,
 		};
 	}
 	// One byte more than is read, so a longer source is known to be cut even when the server gives no size.
@@ -332,10 +348,12 @@ async function quotedText(
 	if (!msg || !msg.source) {
 		return { text: undefined, cut: Boolean(msg && msg.size !== undefined && msg.size > MAX_QUOTE_SOURCE_BYTES) };
 	}
+	const { text, htmlSkipped } = await readMail(msg.source.subarray(0, MAX_QUOTE_SOURCE_BYTES));
 	return {
-		text: (await simpleParser(msg.source.subarray(0, MAX_QUOTE_SOURCE_BYTES))).text || "",
+		text,
 		// Only the start of a longer source was read (by the server's size, or the extra byte), so its text may be cut short.
 		cut: (msg.size !== undefined && msg.size > MAX_QUOTE_SOURCE_BYTES) || msg.source.length > MAX_QUOTE_SOURCE_BYTES,
+		htmlSkipped: htmlSkipped !== undefined,
 	};
 }
 
@@ -366,7 +384,8 @@ const MAX_REFERENCES = 20;
  * @return A promise of the context: In-Reply-To (its Message-ID, when one of at most 900 bytes) and References (the
  *   thread's root and the newest 19, each ID of at most 900 bytes), each undefined when there is none; the subject
  *   ("" when none); its Reply-To (else its From), To and Cc and its first From, structured; its date (undefined when
- *   it isn't a valid Date); its text (undefined without quote) and whether it was cut; and the target. Rejects with
+ *   it isn't a valid Date); its text (undefined without quote), whether it was cut and whether HTML was left out of it;
+ *   and the target. Rejects with
  *   InputError when the folder has no message with the UID, and with imapflow's error when the open or a FETCH fails.
  */
 export async function replyContext(
@@ -409,6 +428,7 @@ export async function replyContext(
 		date: env.date instanceof Date && !Number.isNaN(env.date.getTime()) ? env.date : undefined,
 		text: quoted?.text,
 		textCut: Boolean(quoted?.cut),
+		htmlSkipped: Boolean(quoted?.htmlSkipped),
 		target: { folder, uid, uidValidity: box?.uidValidity },
 	};
 }
@@ -602,7 +622,7 @@ async function forwardedAttachments(
  *   outbox/ come too, for the error's wording).
  * @return A promise of the context: the subject ("" when none); From, To and Cc, structured; the date (a valid Date,
  *   the header's text when imapflow kept it as text, else undefined); the Message-ID (oneMessageId's); whether it has
- *   HTML; its text and whether it was cut; `included` (= `attachments`) and the attachments ([] without). Rejects with
+ *   HTML; its text, whether it was cut and whether HTML was left out of it; `included` (= `attachments`) and the attachments ([] without). Rejects with
  *   InputError when the folder has no message with the UID, when the server's size for it is over MAX_READ_BYTES, or
  *   when attachments are asked for and the server gave no structure; with imapflow's error when the open or a FETCH
  *   fails; and as forwardedAttachments rejects.
@@ -653,6 +673,7 @@ export async function forwardContext(
 		hasHtml: Boolean(parts?.html),
 		text: quoted.text,
 		textCut: Boolean(quoted.cut),
+		htmlSkipped: Boolean(quoted.htmlSkipped),
 		included: attachments,
 		attachments: files,
 	};
@@ -787,32 +808,35 @@ const escapeHtml = (s: string): string =>
 		(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c as EscapedChar],
 	);
 
+/** The line a quote or a forwarded block has where the original's HTML was left out of its text (readMail). */
+const HTML_SKIPPED_LINE = "[the original is HTML that could not be turned into text]";
+
 /**
  * The quoted original, as text and (for a reply with HTML) HTML. Untrusted text, copied as data: the original's HTML
  * is never used, only its plain text, escaped. Null when the original has no text, unless its source was cut
- * (textCut): then the quote is the attribution and the truncation marker, so the cut is never silent.
+ * (textCut) or its HTML left out (htmlSkipped): then the quote is the attribution and the marker, so neither is silent.
  *
- * @param reply The original's context (replyContext): its text, whether it was cut, its From and its date.
+ * @param reply The original's context (replyContext): its text, whether it was cut or lacks its HTML, its From and its
+ *   date.
  * @return The attribution ("On <date>, <name or address> wrote:", "the sender" without a From) and each line after
- *   "> " (the text cut at MAX_QUOTE_CHARS code points, "> [quoted text truncated]" last when cut); as HTML, the
+ *   "> " (the text cut at MAX_QUOTE_CHARS code points, then "> " and HTML_SKIPPED_LINE when HTML was left out, and
+ *   "> [quoted text truncated]" last when cut); as HTML, the
  *   attribution in a <p> and the lines escaped in a <blockquote>. Null as above.
  */
-function quoteOriginal(reply: Pick<ReplyContext, "text" | "textCut" | "from" | "date">): Quote | null {
-	let text = (reply.text || "").replace(/\r\n?/g, "\n").replace(/\n+$/, "");
-	if (!text && reply.textCut !== true) return null;
+function quoteOriginal(reply: Pick<ReplyContext, "text" | "textCut" | "htmlSkipped" | "from" | "date">): Quote | null {
+	let text = lfText(reply.text);
+	if (!text && reply.textCut !== true && !reply.htmlSkipped) return null;
 	const end = codePointCut(text, MAX_QUOTE_CHARS);
 	if (end !== -1) text = text.slice(0, end);
 	const truncated = end !== -1 || reply.textCut === true;
 	const who = oneLine(reply.from?.name) || reply.from?.address || "the sender";
 	const attribution = reply.date ? `On ${dateValue(reply.date)}, ${who} wrote:` : `${who} wrote:`;
 	const lines = text ? text.split("\n") : [];
-	const marker = "[quoted text truncated]";
+	if (reply.htmlSkipped) lines.push(HTML_SKIPPED_LINE);
+	if (truncated) lines.push("[quoted text truncated]");
 	return {
-		text: [attribution, ...lines.map((l) => `> ${l}`), ...(truncated ? [`> ${marker}`] : [])].join("\n"),
-		html:
-			`<p>${escapeHtml(attribution)}</p><blockquote>` +
-			[...lines, ...(truncated ? [marker] : [])].map(escapeHtml).join("<br>") +
-			"</blockquote>",
+		text: [attribution, ...lines.map((l) => `> ${l}`)].join("\n"),
+		html: `<p>${escapeHtml(attribution)}</p><blockquote>${lines.map(escapeHtml).join("<br>")}</blockquote>`,
 	};
 }
 
@@ -869,7 +893,7 @@ export function withSignature({ text, html }: MessageBody, signature: string | n
 	if (!signature) return { text, html };
 	const body = text === undefined || text === null ? "" : String(text);
 	const eol = body.includes("\r\n") ? "\r\n" : "\n";
-	const trimmed = body.replace(/(\r?\n)+$/, "");
+	const trimmed = withoutFinalBreaks(body);
 	return {
 		text: `${trimmed ? `${trimmed}${eol}${eol}` : ""}-- ${eol}${signature.replace(/\n/g, eol)}`,
 		html:
@@ -883,10 +907,7 @@ export function withSignature({ text, html }: MessageBody, signature: string | n
  * @param text The text; undefined is taken as "".
  * @return The text with each CRLF and CR as LF, without its trailing LFs.
  */
-const lfText = (text: string | undefined): string =>
-	String(text ?? "")
-		.replace(/\r\n?/g, "\n")
-		.replace(/\n+$/, "");
+const lfText = (text: string | undefined): string => withoutFinalBreaks(String(text ?? "").replace(/\r\n?/g, "\n"));
 
 /** The line a forwarded block starts with (B14). */
 const FORWARD_LINE = "---------- Forwarded message ----------";
@@ -1037,7 +1058,7 @@ export function replyOptions(args: ToolArgs): ReplyOptions {
 function withQuote({ text, html }: MessageBody, quoted: Quote | null): MessageBody {
 	if (!quoted) return { text, html };
 	return {
-		text: `${text ? `${String(text).replace(/(\r?\n)+$/, "")}\n\n` : ""}${quoted.text}`,
+		text: `${text ? `${withoutFinalBreaks(String(text))}\n\n` : ""}${quoted.text}`,
 		html: html !== undefined && html !== "" ? `${html}${quoted.html}` : html,
 	};
 }
@@ -1082,21 +1103,25 @@ export const blockLine = (value: unknown): string =>
 /**
  * The forwarded block's lines (B14): the "---------- Forwarded message ----------" line; From, Date, Subject, To and
  * Cc of the original, one line each (Subject always, the others when the original has them); a blank line and the
- * original's plain text, unquoted, cut at MAX_QUOTE_CHARS code points, then "[forwarded text truncated]" when it was
- * cut (here or by the 2 MiB read). Untrusted text, copied as data: the original's HTML is never used.
+ * original's plain text, unquoted, cut at MAX_QUOTE_CHARS code points, then HTML_SKIPPED_LINE when its HTML was left out
+ * and "[forwarded text truncated]" when it was cut (here or by quotedText's read). Untrusted text, copied as data: the original's HTML is never used.
  *
  * @param fwd The forward's context (forwardContext's).
  * @return The block's lines, each header value through blockLine.
  */
 function forwardLines(fwd: ForwardBlock): string[] {
-	let text = (fwd.text || "").replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+	let text = lfText(fwd.text);
 	const end = codePointCut(text, MAX_QUOTE_CHARS);
 	if (end !== -1) text = text.slice(0, end);
 	const truncated = end !== -1 || fwd.textCut === true;
 	const date = fwd.date instanceof Date ? dateValue(fwd.date) : blockLine(fwd.date);
 	/** A header's line in a list, or an empty list when it has no value. */
 	const field = (name: string, value: string | undefined): string[] => (value ? [`${name}: ${blockLine(value)}`] : []);
-	const body = [...(text ? text.split("\n") : []), ...(truncated ? ["[forwarded text truncated]"] : [])];
+	const body = [
+		...(text ? text.split("\n") : []),
+		...(fwd.htmlSkipped ? [HTML_SKIPPED_LINE] : []),
+		...(truncated ? ["[forwarded text truncated]"] : []),
+	];
 	return [
 		FORWARD_LINE,
 		...field("From", formatAddresses(fwd.from)),
@@ -1120,7 +1145,7 @@ function forwardLines(fwd: ForwardBlock): string[] {
  */
 function withForward({ text, html }: MessageBody, fwd: ForwardBlock): MessageBody {
 	const lines = forwardLines(fwd);
-	const own = text ? String(text).replace(/(\r?\n)+$/, "") : "";
+	const own = text ? withoutFinalBreaks(String(text)) : "";
 	const givenHtml = html !== undefined && html !== null && html !== "";
 	const ownHtml = givenHtml ? html : own ? escapeHtml(own).replace(/\r?\n/g, "<br>") : "";
 	return {

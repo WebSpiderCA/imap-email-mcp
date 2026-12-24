@@ -15,14 +15,15 @@ cut with.
 
 ## [3.0.0]
 
-PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits) and [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
+PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references) and [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) (fixes from the 3.0 audit); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
 
 **Compatibility:** no tool, argument, result field or setting was renamed or removed. Three things can stop an existing
 setup from starting (Breaking below): a client config that names `src/index.js`, a Node.js older than 22.18, and a
 setting or a state folder that the server used to accept and now refuses, saying which. Some arguments that used to be
 guessed at or ignored are now errors, and nothing is changed then: `include_html`, `seen`, `flagged` and `permanent`
 with anything but `true` or `false`, and dates before 1900. Results have more in them: `structuredContent` on four
-tools, `not_updated` for one `uid` too, `disconnect` after a send, and, with several accounts, `scanned` in more cases.
+tools, `not_updated` for one `uid` too, `disconnect` after a send, `html_skipped` and `has_html` for HTML that isn't in the text, `attachments_not_listed`
+for a very long list, and, with several accounts, `scanned` in more cases.
 With several accounts, `unanswered` and the check before a reply now count all your accounts' addresses as yours. Code
 that embeds the server must import from `dist/lib/` instead of `src/lib/`; type declarations are there too.
 
@@ -66,7 +67,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **Structured results** for `list_emails`, `search_emails`, `list_drafts` and `get_thread`: each has an `outputSchema` in
   the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
   `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
-  about twice the tokens on such a result. The tool list is larger, mostly for the schemas: about 34,100
+  about twice the tokens on such a result. The tool list is larger, mostly for the schemas: about 34,600
   characters with the default settings, where 2.3.0 had 28,500 (see [Saving
   tokens](docs/guide/saving-tokens.md#the-list-of-tools)).
 - **A log**, off by default. `IMAP_LOG_FILE` names a file that gets one line per tool call, send, delete, refused login
@@ -135,6 +136,32 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Fixed
 
+- **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
+  and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
+  the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.
+- **One email can no longer make a list too long to use.** A very long subject or address list was shown whole in every
+  list with that email, also with `format: "compact"`. A list now shows at most 500 characters of a subject and 20
+  addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100 attachments, and each says how many it
+  leaves out. In 2.3.0 too. See [Listing and
+  searching](docs/reference/tool-behaviour.md#listing-and-searching).
+- **`move_email` and `delete_email` with one `uid` no longer say that nothing changed when the connection was lost**, nor
+  does `delete_email` with `permanent: true`. The server may have copied, moved or deleted the email before that, so a retry could make a second copy. The error now says that its
+  state is unknown and to check both folders, as with `uids`. In 2.3.0 too.
+- **In a read across accounts, a mail server that keeps sending without ever answering no longer holds up the other
+  accounts for ever.** Its account fails after 10 minutes, or after `IMAP_SOCKET_TIMEOUT` when that is longer. In 2.3.0
+  too. See [Reading several accounts in one
+  call](docs/reference/configuration.md#reading-several-accounts-in-one-call).
+- **An email that repeats its From or Reply-To header shows all of them** in `get_email` and `get_draft`, as lists and
+  replies already used them. Only the first was shown. In 2.3.0 too.
+- **`all_folders` leaves out Trash when `IMAP_TRASH_FOLDER` names it without the server's prefix** or in another letter
+  case. Deleting took such a name, but searching found the deleted mail. In 2.3.0 too.
+- **Downloads made at the same time stay under `MAX_RECEIVED_BYTES` together.** Each used to count only its own files. In
+  2.3.0 too.
+- **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.** It was only
+  `Max allowed child nodes exceeded`, or the like.
+- **`get_email` and `get_draft` no longer make up a date.** For a Date header that isn't a date they gave the time of the
+  call, so an old or forged email looked as if it had just been sent. They now give the header's text, as the listings do.
+  In 2.3.0 too.
 - **A password an SMTP server echoes when it refuses a message no longer reaches the error.** `send_email` and
   `send_draft` replaced it only in a refused login's error. A server that put it in another refusal (of its greeting, a
   sender, a recipient or the message) had its whole reply shown. The error now has `[password]` in its place.
@@ -176,6 +203,18 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Security
 
+- **An email with HTML built for it could make the server stop answering, or end it,** when the email was read, quoted in a
+  reply or forwarded. Everyone who uses 2.3.0 or earlier should update, because anyone who can send you an email could do
+  this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped` in `get_email`,
+  `get_draft` and `get_thread`, and a line in a quote or a forward, say so, and `include_html: true` still gives the HTML.
+  Some plain texts and file names could hold the server up in the same way; that is fixed too. The text of ordinary mail
+  is unchanged. A new dependency, `htmlparser2`, checks the HTML: the parser that `mailparser` already used, so nothing
+  more is installed. See [The text of an email](docs/reference/tool-behaviour.md#the-text-of-an-email).
+- **`risky: true` marks more types of files:** those of the lists that Microsoft and the browsers' makers publish which run
+  code, change settings or lead elsewhere, such as `.website`, `.webloc`, `.rdp`, `.one`, `.mobileconfig`, `.diagcab` and
+  Access databases. See [Saving attachments](docs/reference/configuration.md#saving-attachments).
+- **A preview reads at most 4 KB of an email, also when the mail server sends more than it was asked for.** Such a server
+  could make a list with a hostile email in it very slow. In 2.3.0 too.
 - **macOS: the program that marks a download as come from the internet no longer gets your password.**
   `download_attachment` starts `/usr/bin/xattr`, which was given the server's whole environment, `IMAP_PASSWORD`
   included. It now gets no variable whose name ends in `PASSWORD`, like the program that reads the credential store. In

@@ -6,7 +6,6 @@
  */
 
 import type { FetchMessageObject, ImapFlow, MessageAddressObject } from "imapflow";
-import { simpleParser } from "mailparser";
 
 import type { AccountConfig } from "../types/index.ts";
 import { fromOwner, ownAddresses, ownerAddresses } from "./compose.ts";
@@ -22,7 +21,8 @@ import {
 	type ThreadRow,
 } from "./headerThread.ts";
 import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
-import { messageText } from "./message.ts";
+import { readMail } from "./mailText.ts";
+import { htmlSkippedHint, messageText } from "./message.ts";
 import { copyShape, firstId, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews } from "./messageParts.ts";
 import { arrival, summarize } from "./search.ts";
@@ -59,8 +59,11 @@ type TextOptions = { trim: boolean; budget: number };
 /** readThread's options: `previews`, each message's preview; `text`, include_text's options (undefined without it). */
 type ThreadOptions = { previews: boolean; text: TextOptions | undefined };
 
-/** A text's trim fields, as messageText gives them (none when it isn't trimmed). */
-type TextFields = ReturnType<typeof messageText>["fields"];
+/**
+ * A text's fields: its trim fields, as messageText gives them (none when it isn't trimmed); `html_skipped`, why HTML that
+ * belongs in the text isn't in it; and `has_html` for an email with HTML that has no text.
+ */
+type TextFields = ReturnType<typeof messageText>["fields"] & { html_skipped?: string; has_html?: true };
 
 /**
  * Why a message's text was left out: over MAX_THREAD_TEXT_BYTES, past the budget, or a read that failed and why.
@@ -409,8 +412,15 @@ async function batchTexts(
 					read.set(c, { text_omitted: "too large" });
 				} else {
 					try {
-						const { text, fields } = messageText(await simpleParser(row.source), { trim });
-						read.set(c, { text: text.slice(0, budget), chars: text.length, fields });
+						const { mail, text: whole, htmlSkipped } = await readMail(row.source);
+						const { text, fields } = messageText({ text: whole, subject: mail.subject }, { trim });
+						const html = {
+							...(htmlSkipped ? { html_skipped: htmlSkippedHint(htmlSkipped) } : {}),
+							...(mail.html && !whole.trim() ? { has_html: true as const } : {}),
+						};
+						// A slice of a string keeps the whole string in memory, and a batch of texts made from HTML can be very long.
+						const kept = Buffer.from(text.slice(0, budget), "utf16le").toString("utf16le");
+						read.set(c, { text: kept, chars: text.length, fields: { ...fields, ...html } });
 					} catch (err) {
 						failed(c, err);
 					}

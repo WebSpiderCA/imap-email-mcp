@@ -286,7 +286,7 @@ The accounts are read one after another. Every other argument counts for each ac
 
 - **An account that fails** has its `error` and is named in `accounts_failed`. It is never shown as an empty inbox. A folder that only some accounts have fails only for the others.
 - **At most 100 emails are listed in one call.** An account is read only while the emails listed so far and `limit` come to 100 or less. With the usual `limit` of 20, that is at least five accounts. The others have `not_read`, and a smaller `limit` reaches more of them.
-- **A mail server that stops answering doesn't hold up the others for long.** In such a call, a command that gets nothing from the server for `IMAP_CONNECTION_TIMEOUT` (15 seconds) fails that account, and not only after `IMAP_SOCKET_TIMEOUT` (5 minutes), unless that is the shorter one. This bounds the silence, not the time in all: a server that keeps answering isn't cut short. A call for one account keeps the longer limit, so a slow account can still be read by its name.
+- **A mail server that stops answering doesn't hold up the others for long.** In such a call, a command that gets nothing from the server for `IMAP_CONNECTION_TIMEOUT` (15 seconds) fails that account, and not only after `IMAP_SOCKET_TIMEOUT` (5 minutes), unless that is the shorter one. A server that keeps sending has 10 minutes for the whole of its account, or `IMAP_SOCKET_TIMEOUT` if you set that longer. A call for one account has no limit on its whole time, and keeps the longer limit, so a slow account can still be read by its name.
 - **A bad list is refused before anything is read:** an unknown name, a name given twice, or an empty list.
 - **With one account,** `"all"` and a list work too and give this same form. So a job stays the same when you add an account.
 
@@ -501,6 +501,7 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 - **All the texts together have `MAX_BODY_CHARS` characters** (20,000), and the newest emails come first. The email that goes over it is cut (`text_truncated: true`). Every older one has `text_omitted: "result limit"`, and the result has `text_budget_reached: true`.
 - **An email of over 1 MiB** has `text_omitted: "too large"`. `get_email` reads it.
 - **An email that can't be read** has `text_omitted: "failed: <why>"`, and the others still come. A lost connection fails the call.
+- **HTML that is too large or too deep to turn into text** is left out, with the reason in `html_skipped`. See [The text of an email](tool-behaviour.md#the-text-of-an-email).
 - They are read ten at a time, and no more once the limit is reached. So an older email has `"result limit"` even when it is also too large.
 
 ## Signature
@@ -540,7 +541,7 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 
 - **The name is made safe,** since the sender chose it. Only the part after the last `/` or `\` counts. Control characters, invisible ones and `<>:"|?*` go, and so do dots and spaces at the start and the end. A name has at most 150 characters (200 bytes) and keeps its ending. One that Windows uses for a device, such as `CON`, gets a `_` before it. So `../../evil.txt` is saved as `received/evil.txt`. When nothing is left, the name is `attachment-<index>`, with an ending from the type the email states, but never one that runs code.
 - **Nothing is overwritten.** A name that is taken gets ` (2)`, ` (3)` and so on, up to ` (1000)`.
-- **`risky: true`** means that the last ending is of a type that runs code when it is opened: `.exe`, `.js`, `.vbs`, `.ps1`, `.bat`, `.lnk`, `.hta`, `.msi`, `.jar`, `.iso`, `.app`, `.sh` and others, and Office files that can hold macros, such as `.docm`, `.xlsm`, `.pptm` and the old `.doc`, `.xls` and `.ppt`. The whole list is in [`fileNames.ts`](../../src/lib/fileNames.ts). Don't open such a file unless you expected it.
+- **`risky: true`** means that the last ending is of a type that runs code when it is opened, changes the system's settings, or leads elsewhere as a shortcut does: `.exe`, `.js`, `.vbs`, `.ps1`, `.bat`, `.lnk`, `.hta`, `.msi`, `.jar`, `.iso`, `.app`, `.sh` and others, and Office files that can hold macros, such as `.docm`, `.xlsm`, `.pptm`, the old `.doc`, `.xls` and `.ppt`, and Access databases (`.accdb`, `.mdb`). The whole list is in [`fileNames.ts`](../../src/lib/fileNames.ts). Don't open such a file unless you expected it.
 - **Files are marked as downloaded from the internet,** as a browser does, so that the system's own checks apply: on Windows with a Mark-of-the-Web, on macOS with the quarantine attribute. Linux has no such mark. If the mark can't be written, as on a FAT or exFAT drive, the file is still saved, and `mark_failed` says why.
 - **On Linux and macOS only you can read them** (mode 0600, and 0700 for the two folders when the server makes them).
 

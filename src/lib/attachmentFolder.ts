@@ -370,6 +370,8 @@ function isAccountsFile(config: Pick<AccountConfig, "accountsFile" | "accountsFi
  */
 export class AttachmentFolder {
 	private readonly paths: Readonly<FolderPaths>;
+	/** What writeReceived has written so far, whatever became of the files. */
+	private readonly written: ReceivedUsage;
 
 	/**
 	 * Create it from the paths found.
@@ -378,6 +380,7 @@ export class AttachmentFolder {
 	 */
 	public constructor(paths: Readonly<FolderPaths>) {
 		this.paths = paths;
+		this.written = { files: 0, bytes: 0 };
 	}
 
 	/**
@@ -466,6 +469,16 @@ export class AttachmentFolder {
 			}
 		}
 		return { files, bytes };
+	}
+
+	/**
+	 * Give what this process has saved in received/ since it started, so that a call which counted the folder knows what
+	 * other calls have added since.
+	 *
+	 * @return The files and their bytes, removed ones too.
+	 */
+	public savedUsage(): ReceivedUsage {
+		return { ...this.written };
 	}
 
 	/**
@@ -558,6 +571,8 @@ export class AttachmentFolder {
 				);
 			}
 			closeSync(fd);
+			this.written.files++;
+			this.written.bytes += chunks.reduce((n, chunk) => n + chunk.length, 0);
 			return candidate;
 		}
 		return null;

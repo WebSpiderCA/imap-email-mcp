@@ -848,10 +848,11 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 		layout: LayoutName,
 		plugins: (string | MockPlugin)[],
 		run: (mcp: Client, port: number) => Promise<void>,
+		env: Record<string, string> = {},
 	): Promise<void> => {
 		const server = await startImap(layout, plugins);
 		const port = server.address().port;
-		const mcp = await connectMcp(envFor(port));
+		const mcp = await connectMcp(envFor(port, env));
 		try {
 			await run(mcp, port);
 		} finally {
@@ -985,6 +986,60 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 					(await inspect(port, trash)).map((m) => m.parsed.subject),
 					["Message 13"],
 				);
+			});
+		});
+	}
+
+	it("a permanent delete whose connection is lost is of unknown state, not unchanged (R3.0a)", async () => {
+		/** Flags the message, then drops the connection instead of answering. */
+		const dropStore: MockPlugin = (server) => {
+			const original = server.getCommandHandler("UID STORE") as CommandHandler;
+			server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
+				connection.send = () => connection.socket.destroy();
+				return original(connection, parsed, data, callback);
+			});
+		};
+		await withServer(
+			"gmail",
+			[dropStore],
+			async (mcp) => {
+				const { error } = await call(mcp, "delete_email", { uid: 13, permanent: true });
+				assert.equal(
+					error,
+					'Error: The connection was lost while deleting UID 13 for good (its state is unknown: check "INBOX" before retrying)',
+				);
+			},
+			{ ALLOW_PERMANENT_DELETE: "true" },
+		);
+	});
+
+	for (const [layout, command] of [
+		["gmail", "UID MOVE"],
+		["plain", "UID COPY"],
+	] as const) {
+		it(`${layout}: one uid whose connection is lost after the server did it is of unknown state too (R3.0a)`, async () => {
+			const { archive, trash } = LAYOUTS[layout];
+			/** Does the command, then drops the connection instead of answering. */
+			const dropAfter: MockPlugin = (server) => {
+				const original = server.getCommandHandler(command) as CommandHandler;
+				server.setCommandHandler(command, (connection, parsed, data, callback) => {
+					connection.send = () => connection.socket.destroy();
+					return original(connection, parsed, data, callback);
+				});
+			};
+			await withServer(layout, [dropAfter], async (mcp, port) => {
+				const moved = await call(mcp, "move_email", { uid: 13, target_folder: archive });
+				assert.equal(moved.error, `Error: ${lostWhileMoving(13, archive)}`);
+				const deleted = await call(mcp, "delete_email", { uid: 15 });
+				assert.equal(deleted.error, `Error: ${lostWhileMoving(15, trash)}`);
+				for (const [folder, subject] of [
+					[archive, "Message 13"],
+					[trash, "Message 15"],
+				] as const)
+					assert.ok(
+						(await inspect(port, folder)).some((m) => m.parsed.subject === subject),
+						`the server had done it: ${subject}`,
+					);
 			});
 		});
 	}

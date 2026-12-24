@@ -22,6 +22,8 @@ Three things hold for all of them:
 
 **One folder.** `list_emails` and `search_emails` look in `INBOX` unless another folder is named, and give the emails that arrived last, by UID. `total_matches` counts all that matched.
 
+**Very long headers.** So that one email can't make a list too long to use, a list shows at most 500 characters of a subject, and at most 20 addresses of a From or a To. ` +7` after them says that there are 7 more. `get_email` and `get_draft` show up to 2,000 characters and 100 addresses, and up to 100 attachments: `attachments_not_listed` counts the others. `…` marks a cut in a text or a file name.
+
 **Previews.** A preview has up to 160 characters. For it, at most 4 KB of the first text part of the email are read (plain text if there is one, else the HTML's text). It is the sender's text, like the rest of an email.
 
 ### Emails with attachments
@@ -59,6 +61,14 @@ An email can be in several folders, as with Gmail's labels. Copies with the same
 
 A sender can also reuse the Message-ID of another email, such as one that you sent. So **the copy that arrived first is the one listed,** and a later one never takes its place. A copy that differs in From, Subject or Date is listed as well, and all listed copies then have `duplicate_message_id: true`. "First" is among the emails read, which are each folder's newest up to `limit`.
 
+## The text of an email
+
+`get_email`, `get_draft` and `get_thread` with `include_text` give an email's plain text. When it has only HTML, the text is made from that.
+
+HTML of over 524,288 characters (comments, style sheets and pasted pictures not counted), or with more than 25 quotes, lists, links and headings inside each other (fewer with very many lines in them), isn't turned into text: that could stop the server from answering for a long time. `html_skipped` then says why, next to the text there is. `get_email` with `include_html: true` gives the HTML itself; beside a plain text of over 524,288 characters, the HTML comes without that text in it and with its `cid:` links as they are. An ordinary email comes nowhere near these limits.
+
+In a conversation, `has_html: true` marks an email that has HTML but no text, for example one with only pictures.
+
 ## Conversations
 
 `get_thread` gives the conversation that an email is in, the oldest first. It lists at most 50 emails: with more, the 50 newest, `truncated: true`, and their number in `total`. [Reading less](configuration.md#a-whole-conversation) says how to get their texts too.
@@ -91,7 +101,7 @@ With `reply_to_uid`, `create_draft` and `send_email` write a reply to that email
 - When only Cc is left, its first address moves to To.
 - The addresses come from the original's address lines, never from its text or from a sender's name.
 
-**The quote.** The original's plain text stands below yours, with `On <date>, <sender> wrote:` above it and `> ` before each line. It has at most 50,000 characters, and `[quoted text truncated]` marks a cut. With `html`, the same text is added there too, as text. The original's own HTML is never copied, so its images and scripts stay out of your mail. `quote_original: false` leaves the quote out.
+**The quote.** The original's plain text stands below yours, with `On <date>, <sender> wrote:` above it and `> ` before each line. It has at most 50,000 characters, and `[quoted text truncated]` marks a cut. `[the original is HTML that could not be turned into text]` stands there for [HTML that isn't made into text](#the-text-of-an-email). With `html`, the same text is added there too, as text. The original's own HTML is never copied, so its images and scripts stay out of your mail. `quote_original: false` leaves the quote out.
 
 **The conversation.** In-Reply-To names the original. References keeps the first ID of the conversation and the newest 19. An ID of over 900 bytes is left out, so that no line gets too long for a mail server.
 
@@ -101,7 +111,7 @@ A reply to an email that isn't the newest of its conversation [is refused](confi
 
 With `forward_uid`, and `forward_folder` when it isn't in `INBOX`, `create_draft` and `send_email` forward that email. You must give `to`: it is never taken from the original. A forward doesn't go together with the arguments of a reply.
 
-**The text** is yours, then your signature, then a line `---------- Forwarded message ----------` with the original's From, Date, Subject, To, Cc and plain text. That text isn't quoted, and has at most 50,000 characters; `[forwarded text truncated]` marks a cut. The subject is `Fwd: <original subject>`, unless you give one. If you give `html`, or the original has HTML, there is an HTML part too, with the same block as text. The original's HTML, images and scripts are never copied, and a line break or a hidden character in its headers becomes a space.
+**The text** is yours, then your signature, then a line `---------- Forwarded message ----------` with the original's From, Date, Subject, To, Cc and plain text. That text isn't quoted, and has at most 50,000 characters; `[forwarded text truncated]` marks a cut, and the line for HTML that isn't made into text is the same as in a quote. The subject is `Fwd: <original subject>`, unless you give one. If you give `html`, or the original has HTML, there is an HTML part too, with the same block as text. The original's HTML, images and scripts are never copied, and a line break or a hidden character in its headers becomes a space.
 
 **The attachments** of the original come along, as `download_attachment` would save them, each with its name and type. They stand before any files from `outbox/`. `forwarded_attachments` lists them, with `risky: true` for a type that runs code: it goes out from your address, so check it. `include_attachments: false` leaves them out.
 

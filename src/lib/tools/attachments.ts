@@ -20,6 +20,7 @@ import {
 } from "../attachments.ts";
 import { FolderChanged, InputError } from "../errors.ts";
 import { MAX_NAME_CHARS } from "../fileNames.ts";
+import { shortFilename } from "../format.ts";
 import { withImap } from "../imapClient.ts";
 import { messageParts, notAttachment } from "../messageParts.ts";
 import { parseFolder, parseUid, parseWholeNumber } from "../validation.ts";
@@ -238,7 +239,8 @@ export const attachmentHandlers = {
 			const results: SaveResult[] = [];
 			let stopped: string | undefined;
 			for (const a of chosen) {
-				const entry = { index: a.index, ...(a.filename !== undefined ? { filename: a.filename } : {}) };
+				const filename = shortFilename(a.filename);
+				const entry = { index: a.index, ...(filename !== undefined ? { filename } : {}) };
 				if (stopped) results.push({ ...entry, failed: stopped });
 				else if (results.length >= MAX_SAVES)
 					results.push({

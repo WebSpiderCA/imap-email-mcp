@@ -281,7 +281,8 @@ const includeTextHint = (config: BodyCharsConfig): string =>
 	"characters), filled newest first: the message that overflows it is cut to fit (text_truncated: true), each older " +
 	`one gets text_omitted: "result limit", and the result text_budget_reached: true. A message over ${MAX_THREAD_TEXT_MIB} ` +
 	'gets text_omitted: "too large", and one that can\'t be read text_omitted: "failed: <why>" (a lost connection fails ' +
-	"the call): read those with get_email.";
+	"the call): read those with get_email. html_skipped says why HTML that belongs in a text is missing from it, and has_html " +
+	"marks an email without text that has HTML: get_email with include_html gives it.";
 
 /** get_thread's include_text and trim (B26). */
 const THREAD_TEXT_PROPS = {
@@ -450,6 +451,8 @@ const GET_THREAD_OUTPUT = z.object({
 			text_untrimmed_chars: z.int().optional(),
 			kept_inline_quotes: onlyTrue,
 			trim_skipped: z.string().optional(),
+			html_skipped: z.string().optional(),
+			has_html: onlyTrue,
 		}),
 	),
 });
@@ -542,6 +545,8 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"when text_truncated is true, call again with offset = text_next_offset. With include_html the HTML is " +
 				"windowed separately (html_offset = html_next_offset), so a call returns up to max_chars of each. " +
 				"text_past_end (or html_past_end) means the offset was at or past the end: the body is text_total_chars long. " +
+				"A list of over 100 addresses or attachments is cut, and says how many more there are (+n, attachments_not_listed). " +
+				"html_skipped says why HTML that belongs in the text is missing from it; include_html still gives that HTML. " +
 				`An email over ${MAX_READ_MIB} is refused (its attachments can still be saved with download_attachment). ` +
 				GET_EMAIL_TRIM_HINT +
 				"Does not mark it as read." +

@@ -10,7 +10,7 @@ import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureOb
 // imapflow's UID-set packing and its merge of one message's FETCH rows (package export ./lib/*.js), for fetchByUid
 import { mergeFetchRows, packMessageRange } from "imapflow/lib/tools.js";
 import type { Attachment } from "mailparser";
-import { codePointCut } from "./format.ts";
+import { codePointCut, shortFilename } from "./format.ts";
 
 /** The client fetchByUid and fetchPreviews FETCH with: imapflow's, of which only fetchAll is used. */
 type FetchClient = Pick<ImapFlow, "fetchAll">;
@@ -283,7 +283,7 @@ export function attachmentList(
 ): ParsedListing[] | ListedAttachment[] {
 	if (!structure) {
 		return (parsedAttachments || []).map((a) => ({
-			filename: a.filename,
+			filename: shortFilename(a.filename),
 			content_type: a.contentType,
 			size: a.size,
 			disposition: a.contentDisposition,
@@ -293,7 +293,7 @@ export function attachmentList(
 		const same = (parsedAttachments || []).find((p) => p.partId === a.part && (p.filename || undefined) === a.filename);
 		return {
 			index: a.index,
-			filename: a.filename,
+			filename: shortFilename(a.filename),
 			content_type: a.content_type,
 			size: same ? same.size : decodedSize(a),
 			disposition: a.disposition,
@@ -420,7 +420,7 @@ export function previewText(buf: Buffer, body: PreviewBody): string {
 /**
  * Previews for fetched messages (each with its bodyStructure) in the open folder: a map of UID to preview. The body
  * text (text/plain, else text/html) is fetched as BODY.PEEK[part]<0.4096>, so nothing is marked read and at most
- * PREVIEW_BYTES are read per message; one FETCH per distinct part number. A message without body text gets "".
+ * PREVIEW_BYTES are read per message, also of a server's longer answer; one FETCH per distinct part number. A message without body text gets "".
  *
  * @param client The IMAP client, with the messages' folder open.
  * @param msgs The fetched messages (their uid and bodyStructure are read).
@@ -448,7 +448,8 @@ export async function fetchPreviews(
 		for (const row of rows) {
 			const body = bodies.get(row.uid);
 			const buf = row.bodyParts ? [...row.bodyParts.values()][0] : undefined;
-			if (body) previews.set(row.uid, buf ? previewText(buf, body) : "");
+			// Some servers answer a partial fetch with the whole part: only what was asked for is read.
+			if (body) previews.set(row.uid, buf ? previewText(buf.subarray(0, PREVIEW_BYTES), body) : "");
 		}
 		for (const uid of bodies.keys()) if (!previews.has(uid)) previews.set(uid, "");
 	}

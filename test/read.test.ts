@@ -1579,6 +1579,19 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 		}
 	});
 
+	it("a repeated From or Reply-To is shown whole too, as a reply will use it (R3.0a)", async () => {
+		const both = await readBoth("two-from", [
+			"From: =?utf-8?Q?Caf=C3=A9?= <cafe@example.com>",
+			"Reply-To: Sam <sam@example.com>",
+			"Reply-To: other@example.com",
+			"To: me@example.com",
+		]);
+		for (const m of both) {
+			assert.equal(m.from, '"Sam" <sam@example.com>, "Café" <cafe@example.com>', JSON.stringify(m));
+			assert.equal(m.reply_to, '"Sam" <sam@example.com>, other@example.com');
+		}
+	});
+
 	it("one of the two an empty group or empty: the other's addresses are shown", async () => {
 		const both = await readBoth("one-empty", [
 			"To: undisclosed-recipients:;",
@@ -1623,6 +1636,127 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 			assert.equal(m.subject, "two-empty", JSON.stringify(m));
 			assert.ok(!("to" in m), "no address in either: no to");
 		}
+	});
+});
+
+describe("IMAP_TRASH_FOLDER without the server's prefix (R3.0a)", () => {
+	for (const name of ["Archive", "INBOX.Archive", "archive"]) {
+		it(`${name}: all_folders leaves out the folder a delete goes to`, async (t) => {
+			const imap = await startImap("plain", ["NAMESPACE"]);
+			t.after(() => new Promise<void>((resolve) => imap.close(resolve)));
+			const { port } = imap.address();
+			await appendRaw(port, "INBOX.Archive", "Subject: gone needle\r\n\r\nx", []);
+			const mcp = await connectMcp(envFor(port, { IMAP_TRASH_FOLDER: name }));
+			t.after(() => mcp.close());
+			const found = await call(mcp, "search_emails", { all_folders: true, subject: "gone needle" });
+			assert.equal(found.error, undefined);
+			assert.ok(!found.folders_searched.includes("INBOX.Archive"), found.folders_searched.join());
+			assert.equal(found.total_matches, 0);
+			assert.ok(found.folders_searched.includes("INBOX.Odd"), "the others are searched");
+		});
+	}
+});
+
+describe("previews from a server that ignores the partial fetch (R3.0a)", () => {
+	it("read the first 4 KB of what it sends, in time", async () => {
+		const { fetchPreviews } = await import("../src/lib/messageParts.ts");
+		const body = Buffer.from(`<p>Start</p>${"<head".repeat(80_000)}`);
+		/** The preview of a message whose only part the server answers with `bytes`. */
+		const previewOf = async (bytes: Buffer): Promise<string | undefined> => {
+			const row = { seq: 1, uid: 1, bodyParts: new Map([["1", bytes]]) };
+			const client = { fetchAll: () => Promise.resolve([row]) };
+			const bodyStructure = { part: "1", type: "text/html", encoding: "7bit", size: body.length };
+			return (await fetchPreviews(client, [{ uid: 1, bodyStructure }])).get(1);
+		};
+		const start = Date.now();
+		const preview = await previewOf(body);
+		const took = Date.now() - start;
+		assert.ok(took < 3_000, `the preview took ${took} ms`);
+		assert.match(preview ?? "", /^Start/);
+		assert.equal(preview, await previewOf(body.subarray(0, 4096)));
+	});
+});
+
+describe("one email can't make a result too long to use (R3.0a)", () => {
+	const L = LAYOUTS.gmail;
+	/** The most characters one message may take in a listing, and one read with a short text. */
+	const MOST = { listed: 5_000, read: 40_000 };
+	const people = Array.from({ length: 3000 }, (_, i) => `Person ${i} <p${i}@example.com>`);
+	const fold = (s: string): string => s.replace(/((?:\S+ ){11}\S+) /g, "$1\r\n ");
+	const head = "From: a@example.com\r\nMessage-ID: <long@example.com>\r\n";
+	const raws: [name: string, raw: string][] = [
+		["subject", `${head}To: me@example.com\r\nSubject: ${fold("words ".repeat(16_000))}\r\n\r\nx`],
+		["recipients", `${head}To: ${people.join(",\r\n ")}\r\nCc: ${people.join(",\r\n ")}\r\nSubject: many\r\n\r\nx`],
+		["names", `${head}To: ${fold("n ".repeat(20_000))}<me@example.com>\r\nSubject: name\r\n\r\nx`],
+		["senders", `From: ${people.join(",\r\n ")}\r\nSubject: senders\r\nDate: ${"soon ".repeat(5_000)}\r\n\r\nx`],
+		[
+			"files",
+			`${head}Subject: files\r\n${mime("mixed", Array<string>(900).fill(`Content-Type: image/x; name=${"n".repeat(300)}.exe\r\n\r\nx`))}`,
+		],
+	];
+	let imap: MockImapServer;
+	let mcp: Client;
+	before(async () => {
+		imap = await startImap("gmail");
+		const { port } = imap.address();
+		for (const [, raw] of raws) await appendRaw(port, L.archive, raw, []);
+		mcp = await connectMcp(envFor(port));
+	});
+	after(async () => {
+		await mcp.close();
+		await new Promise<void>((resolve) => imap.close(resolve));
+	});
+
+	it("in a listing, in both formats, and in a conversation", async () => {
+		const listed = await call(mcp, "list_emails", { folder: L.archive });
+		assert.equal(listed.messages.length, raws.length);
+		for (const m of listed.messages) assert.ok(JSON.stringify(m).length < MOST.listed, `UID ${m.uid}`);
+		const byUid = new Map(listed.messages.map((m) => [m.uid, m]));
+		assert.match(byUid.get(1)?.subject ?? "", /^(words ){83}wo…$/);
+		assert.match(byUid.get(2)?.to ?? "", /^Person 0 <p0@example\.com>, .*, Person 19 <p19@example\.com> \+2980$/);
+		assert.match(byUid.get(3)?.to ?? "", /^(n ){100}… <me@example\.com>$/);
+		assert.match(byUid.get(4)?.from ?? "", / \+2980$/);
+
+		const compact = await call(mcp, "list_emails", { folder: L.archive, format: "compact" });
+		for (const line of compact.lines ?? []) assert.ok(line.length < MOST.listed, line.slice(0, 80));
+		const thread = await call(mcp, "get_thread", { folder: L.archive, uid: 1 });
+		assert.ok(thread.messages.length > 0);
+		for (const m of thread.messages) assert.ok(JSON.stringify(m).length < MOST.listed, `UID ${m.uid}`);
+	});
+
+	it("in get_email, which says how many addresses and attachments it doesn't show", async () => {
+		const emails = [];
+		for (const [i, [name]] of raws.entries()) {
+			const email = await call(mcp, "get_email", { folder: L.archive, uid: i + 1, max_chars: 100 });
+			assert.ok(JSON.stringify(email).length < MOST.read, `${name}: ${JSON.stringify(email).length}`);
+			emails.push(email);
+		}
+		const [subject, recipients, , , files] = emails;
+		assert.equal(subject?.subject?.length, 2001);
+		assert.match(recipients?.to ?? "", /, Person 99 <p99@example\.com> \+2900$/);
+		assert.match(recipients?.cc ?? "", /, Person 99 <p99@example\.com> \+2900$/);
+		assert.equal(files?.attachments?.length, 100);
+		assert.equal(files?.attachments_not_listed, 800);
+		assert.match(files?.attachments?.[0]?.filename ?? "", /^n{200}…n{51}\.exe$/, "the ending is still seen");
+	});
+
+	it("ordinary lengths are shown whole", async () => {
+		const { port } = imap.address();
+		const to = people.slice(0, 20).join(", ");
+		const subject = "s".repeat(500);
+		await appendRaw(port, L.archive, `From: a@example.com\r\nTo: ${to}\r\nSubject: ${subject}\r\n\r\nx`, []);
+		const listed = (await call(mcp, "list_emails", { folder: L.archive, limit: 1 })).messages[0];
+		assert.equal(listed?.to, to);
+		assert.equal(listed?.subject, subject);
+		const email = await call(mcp, "get_email", { folder: L.archive, uid: listed?.uid });
+		assert.equal(
+			email.to,
+			people
+				.slice(0, 20)
+				.map((p) => p.replace(/^(.*) </, '"$1" <'))
+				.join(", "),
+		);
+		assert.equal(email.subject, subject);
 	});
 });
 

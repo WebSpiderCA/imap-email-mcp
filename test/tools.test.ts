@@ -126,6 +126,15 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.ok(!(await call(mcp, "get_email", { folder: L.odd, uid: 1 })).error);
 		});
 
+		it("get_email gives a Date header that isn't a date as the listing does, never the time of the call (R3.0a)", async () => {
+			const email = await call(mcp, "get_email", { uid: 1, folder: L.odd });
+			assert.equal(email.subject, "bad date");
+			assert.equal(email.date, "soon");
+			const dated = await call(mcp, "get_email", { uid: 4, folder: L.odd });
+			assert.equal(dated.date, "2026-06-02T09:30:00.000Z");
+			assert.equal((await call(mcp, "get_email", { uid: 2, folder: L.odd })).date, undefined);
+		});
+
 		it("rejects UID ranges, wildcards and junk", async () => {
 			for (const uid of ["1:*", "1,2", "*", 0, -1, 1.5, "abc"]) {
 				const res = await call(mcp, "delete_email", { uid });
