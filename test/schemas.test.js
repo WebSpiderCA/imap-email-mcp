@@ -39,28 +39,29 @@ const TEXT = { type: "string" };
 const FLAG = { type: "boolean" };
 const FORMAT = { type: "string", enum: ["json", "compact"] };
 const CRITERION = { type: "string", maxLength: 1000 };
-const from = (minimum) => ({ type: "integer", minimum });
 const between = (minimum, maximum) => ({ type: "integer", minimum, maximum });
+const UID = between(1, 4294967295);
+const OFFSET = between(0, 1000000000);
 const LIMIT = between(1, 100);
-const WINDOW = { max_chars: between(100, 100000), offset: from(0), html_offset: from(0) };
-const UIDS = { type: "array", items: from(1), minItems: 1, maxItems: 200 };
+const WINDOW = { max_chars: between(100, 100000), offset: OFFSET, html_offset: OFFSET };
+const UIDS = { type: "array", items: UID, minItems: 1, maxItems: 200 };
 const ATTACHMENTS = { type: "array", items: { type: "string", minLength: 1, maxLength: 255 }, maxItems: 10 };
 const LISTING = { unanswered: FLAG, include_ignored: FLAG, hide_automated: FLAG, format: FORMAT };
 const MESSAGE = { to: TEXT, subject: TEXT, body: TEXT, html: TEXT, cc: TEXT, bcc: TEXT, signature: FLAG };
 const NEW_MESSAGE = {
 	...MESSAGE,
-	reply_to_uid: from(1),
+	reply_to_uid: UID,
 	reply_to_folder: TEXT,
 	reply_all: FLAG,
 	quote_original: FLAG,
 	reply_to_latest: FLAG,
-	forward_uid: from(1),
+	forward_uid: UID,
 	forward_folder: TEXT,
 	include_attachments: FLAG,
 	attachments: ATTACHMENTS,
 };
 
-/** Every tool's arguments without their descriptions, and those it requires: 2.3.0's, written out. */
+/** Every tool's arguments without their descriptions, and those it requires, written out. */
 const SCHEMAS = {
 	list_folders: [{}],
 	list_emails: [
@@ -76,7 +77,7 @@ const SCHEMAS = {
 			...LISTING,
 		},
 	],
-	get_email: [{ uid: from(1), folder: TEXT, include_html: FLAG, trim: FLAG, ...WINDOW }, "uid"],
+	get_email: [{ uid: UID, folder: TEXT, include_html: FLAG, trim: FLAG, ...WINDOW }, "uid"],
 	search_emails: [
 		{
 			folder: TEXT,
@@ -96,18 +97,18 @@ const SCHEMAS = {
 			...LISTING,
 		},
 	],
-	get_thread: [{ uid: from(1), folder: TEXT, previews: FLAG, include_text: FLAG, trim: FLAG }, "uid"],
+	get_thread: [{ uid: UID, folder: TEXT, previews: FLAG, include_text: FLAG, trim: FLAG }, "uid"],
 	list_drafts: [{ limit: LIMIT, previews: FLAG }],
-	get_draft: [{ uid: from(1), ...WINDOW }, "uid"],
+	get_draft: [{ uid: UID, ...WINDOW }, "uid"],
 	create_draft: [NEW_MESSAGE],
-	update_draft: [{ uid: from(1), ...MESSAGE, attachments: ATTACHMENTS }, "uid"],
-	move_email: [{ uid: from(1), uids: UIDS, source_folder: TEXT, target_folder: TEXT }, "target_folder"],
-	mark_email: [{ uid: from(1), uids: UIDS, folder: TEXT, seen: FLAG, flagged: FLAG }],
-	delete_email: [{ uid: from(1), uids: UIDS, folder: TEXT, permanent: FLAG }],
+	update_draft: [{ uid: UID, ...MESSAGE, attachments: ATTACHMENTS }, "uid"],
+	move_email: [{ uid: UID, uids: UIDS, source_folder: TEXT, target_folder: TEXT }, "target_folder"],
+	mark_email: [{ uid: UID, uids: UIDS, folder: TEXT, seen: FLAG, flagged: FLAG }],
+	delete_email: [{ uid: UID, uids: UIDS, folder: TEXT, permanent: FLAG }],
 	list_attachments: [{}],
-	download_attachment: [{ uid: from(1), folder: TEXT, index: between(0, 100000) }, "uid"],
+	download_attachment: [{ uid: UID, folder: TEXT, index: between(0, 100000) }, "uid"],
 	send_email: [NEW_MESSAGE],
-	send_draft: [{ uid: from(1) }, "uid"],
+	send_draft: [{ uid: UID }, "uid"],
 };
 
 const MESSAGE_UID = "Message UID (a single number from list_emails or search_emails)";
@@ -256,15 +257,6 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 				.map(([key, prop]) => [t.name, key, prop]),
 		);
 
-	/** The largest UID IMAP has, and the largest offset: the validators' own, which no schema has ever stated. */
-	const UNSTATED = {
-		uid: 4294967295,
-		reply_to_uid: 4294967295,
-		forward_uid: 4294967295,
-		offset: 1e9,
-		html_offset: 1e9,
-	};
-
 	it("for every whole number", async () => {
 		const numbers = args((p) => p.type === "integer");
 		assert.equal(numbers.length, 23);
@@ -272,12 +264,10 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 			await takes(tool, key, minimum);
 			await refuses(tool, key, minimum - 1);
 			await refuses(tool, key, "x");
-			assert.equal(maximum === undefined, key in UNSTATED, `${tool}.${key}'s maximum`);
-			const most = maximum ?? UNSTATED[key];
-			await takes(tool, key, most);
+			await takes(tool, key, maximum);
 			// A limit over the maximum is cut to it, not refused.
-			if (key === "limit") await takes(tool, key, most + 1);
-			else await refuses(tool, key, most + 1);
+			if (key === "limit") await takes(tool, key, maximum + 1);
+			else await refuses(tool, key, maximum + 1);
 		}
 	});
 
@@ -319,8 +309,11 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 			if (minItems > 0) await refuses(tool, key, list(minItems - 1), `${minItems - 1} entries`);
 			await takes(tool, key, list(maxItems), `${maxItems} entries`);
 			await refuses(tool, key, list(maxItems + 1), `${maxItems + 1} entries`);
-			if (items.type === "integer") await refuses(tool, key, [items.minimum - 1]);
-			else {
+			if (items.type === "integer") {
+				await refuses(tool, key, [items.minimum - 1]);
+				await takes(tool, key, [items.maximum]);
+				await refuses(tool, key, [items.maximum + 1]);
+			} else {
 				await takes(tool, key, ["a".repeat(items.minLength)]);
 				await refuses(tool, key, ["a".repeat(items.minLength - 1)]);
 				await takes(tool, key, ["a".repeat(items.maxLength)], `${items.maxLength} characters`);

@@ -8,6 +8,7 @@ import type { ImapFlow } from "imapflow";
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from "../../types/index.ts";
+import { MAX_UID } from "../constants.ts";
 import { InputError } from "../errors.ts";
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
 import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from "../move.ts";
@@ -117,14 +118,14 @@ const SOURCE_FLAGGED: [field: string, key: string, original: string] = [
 
 /**
  * mark_email's, move_email's and delete_email's list of UIDs, the alternative to uid: 1 to MAX_BULK integers, each from
- * 1, as parseUidTarget takes them.
+ * 1 to MAX_UID, as parseUidTarget takes them.
  *
  * @param verb What is done to them, as the description says it ("move", "mark", "move to Trash").
  * @return A new schema each call.
  */
 const uidsProp = (verb: string): z.ZodOptional<z.ZodArray<z.ZodInt>> =>
 	z
-		.array(z.int().min(1))
+		.array(z.int().min(1).max(MAX_UID))
 		.min(1)
 		.max(MAX_BULK)
 		.describe(`UIDs to ${verb}, each a single number (up to ${MAX_BULK}; duplicates count once); or give uid`)

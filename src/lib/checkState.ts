@@ -29,6 +29,7 @@ import { isAbsolute, join } from "node:path";
 
 import type { AccountConfig } from "../types/index.ts";
 import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.ts";
+import { MAX_UID } from "./constants.ts";
 import { InputError } from "./errors.ts";
 
 /**
@@ -126,9 +127,6 @@ const isUidValidity = (v: unknown): v is string => typeof v === "string" && /^\d
 const isLastUid = (n: unknown): n is number =>
 	// The typeof adds no case (Number.isSafeInteger is false for anything but a number); it types n for the compare.
 	Number.isSafeInteger(n) && typeof n === "number" && n >= 0;
-
-/** The highest UID IMAP has (2^32 - 1: RFC 3501's UIDs are 32-bit): a mark never stores more. */
-const MAX_UID = 4294967295;
 
 /** The file is opened read-only and never waits on a FIFO (where the platform has O_NONBLOCK). */
 const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);

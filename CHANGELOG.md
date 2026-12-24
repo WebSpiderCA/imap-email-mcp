@@ -36,6 +36,8 @@ cut with.
   read as 1950.
 - **`mark_email` with one `uid` says when the server refused a change**: `not_updated: [uid]`, as with `uids`, next to the
   flags as they are now. The refusal used to show only in the flags.
+- **The tools' arguments state their largest value** where only the check knew it: 4294967295 for a UID and 1000000000 for
+  `offset` and `html_offset`. What is accepted is unchanged.
 - Development only: the TypeScript toolchain. `tsc` type-checks `src/` and builds `dist/` with type declarations;
   converted `.ts` modules and not-yet-converted `.js` ones build and run together; `npm run dev` and the tests run
   `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built

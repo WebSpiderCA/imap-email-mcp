@@ -22,13 +22,21 @@ import {
 	replyOptions,
 } from "../compose.ts";
 import type { forwardOptions } from "../compose.ts";
-import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
+import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB, MAX_UID } from "../constants.ts";
 import { InputError } from "../errors.ts";
 import { codePointCut, hasFlag } from "../format.ts";
 import { MAX_READ_MIB } from "../message.ts";
 import { PREVIEW_CHARS } from "../messageParts.ts";
 import { newerInThread } from "../thread.ts";
-import { DEFAULT_LIMIT, MAX_CHARS_CEILING, MAX_LIMIT, MIN_CHARS, parseFolder, parseUid } from "../validation.ts";
+import {
+	DEFAULT_LIMIT,
+	MAX_CHARS_CEILING,
+	MAX_LIMIT,
+	MAX_OFFSET,
+	MIN_CHARS,
+	parseFolder,
+	parseUid,
+} from "../validation.ts";
 
 /** What attachmentsInput reads of the config: ATTACHMENT_DIR (a path, or true with several accounts) and its cap. */
 type AttachmentsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes">;
@@ -145,14 +153,14 @@ export function toInputSchema(input: z.ZodObject): ToolDefinition["inputSchema"]
 }
 
 /**
- * A UID parameter's schema: one integer from 1 (parseUid takes a single UID, never a range).
+ * A UID parameter's schema: one integer from 1 to MAX_UID (parseUid takes a single UID, never a range).
  *
  * @param description The parameter's description; by default the listings' UID.
  * @return A new schema each call, required unless the caller makes it optional.
  */
 export const uidProp = (
 	description: string = "Message UID (a single number from list_emails or search_emails)",
-): z.ZodInt => z.int().min(1).describe(description);
+): z.ZodInt => z.int().min(1).max(MAX_UID).describe(description);
 
 /**
  * A folder parameter's schema.
@@ -205,15 +213,21 @@ export const LISTED =
 
 /**
  * The reading window's parameters (get_email, get_draft), as parseWindow takes them: max_chars from MIN_CHARS to
- * MAX_CHARS_CEILING, offset and html_offset from 0. max_chars has no description here: windowInput adds it, since it
+ * MAX_CHARS_CEILING, offset and html_offset from 0 to MAX_OFFSET. max_chars has no description here: windowInput adds it, since it
  * states the config's default.
  */
 export const windowProps = {
 	max_chars: z.int().min(MIN_CHARS).max(MAX_CHARS_CEILING).optional(),
-	offset: z.int().min(0).describe("Start the text at this character (from text_next_offset); default 0").optional(),
+	offset: z
+		.int()
+		.min(0)
+		.max(MAX_OFFSET)
+		.describe("Start the text at this character (from text_next_offset); default 0")
+		.optional(),
 	html_offset: z
 		.int()
 		.min(0)
+		.max(MAX_OFFSET)
 		.describe("Start the HTML at this character (from html_next_offset); default 0. Only with HTML.")
 		.optional(),
 };

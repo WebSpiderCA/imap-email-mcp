@@ -195,7 +195,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				const { properties, required = [] } = tool(name).inputSchema;
 				assert.deepEqual(
 					[properties.uids.type, properties.uids.items, properties.uids.minItems, properties.uids.maxItems],
-					["array", { type: "integer", minimum: 1 }, 1, 200],
+					["array", { type: "integer", minimum: 1, maximum: 4294967295 }, 1, 200],
 					name,
 				);
 				assert.ok(!required.includes("uid"), `${name}: uid is optional now`);
@@ -377,7 +377,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 				const { properties, required = [] } = tool.inputSchema;
 				assert.deepEqual(
 					[properties.uids.type, properties.uids.items, properties.uids.minItems, properties.uids.maxItems],
-					["array", { type: "integer", minimum: 1 }, 1, 200],
+					["array", { type: "integer", minimum: 1, maximum: 4294967295 }, 1, 200],
 				);
 				assert.ok(!required.includes("uid"), "uid is optional now");
 				assert.match(tool.description, /^Move one email \(uid\), or many \(uids\), to Trash/);
