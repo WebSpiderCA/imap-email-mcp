@@ -63,7 +63,9 @@ Checked by B62a's build against backlog-v3.0 at f183acd, then 64909a1 (B72 merge
 - **Both languages run.** The patterns are `test/*.test.{js,ts}` and `test/integration/*.test.{js,ts}`; the `dist` job lists its
   five with `ls …[jt]s`, which fails when one is missing (`node --test` says nothing of a pattern that finds no file).
   So B62b and B62c change none of `package.json`, the workflows and `eslint.config.js`.
-- **`test/support/mcp.js` and `mocks.js`** re-export the `.ts` files, for B70's test, which was written before the rename.
+- **No test is left out unseen:** `test/testfiles.test.ts` fails when a file in `test/` named `*.test.*` matches neither script's
+  pattern, or when the coverage job's pattern isn't `npm test`'s.
+- **`test/support/mcp.js` and `mocks.js`** re-export the `.ts` files, for B70's `plugin.test.js`, written before the rename.
   Nothing else may import them. B62d removes them.
 - **hoodiecrow-imap's types** are in `test/support/hoodiecrow.ts`, not a `.d.ts`: `skipLibCheck` would leave a `.d.ts` unchecked.
 - **`call` is typed by the tool's name**, from the handlers' own result types: a misspelt field, or one the tool doesn't
@@ -129,7 +131,7 @@ Bytes with LF line endings, at f183acd (`plugin`, `docs` and `messages` at their
      error: there `as InspectedMessage` (or the item's type), so it still throws.
    - A deliberately wrong argument to a typed function: a cast, with a comment that says so. `call`'s arguments need none.
    - No `any`, and no `@ts-expect-error`. A function with a name gets its parameter and return types; a callback only what
-     the compiler can't infer.
+     the compiler can't infer. A function that returns a function has a return type too. Step 6 has a check for it.
 6. **Check:** `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`. Then the names after, as in 1; this prints
    nothing when they and their outcomes are the same (for a file under `integration/`, compare the integration job's log):
 
@@ -138,11 +140,25 @@ Bytes with LF line endings, at f183acd (`plugin`, `docs` and `messages` at their
    diff <(names .run/tmp/before.tap) <(names .run/tmp/after.tap)
    ```
 
-   Then break the code three tests of each file cover, in a copy (`git archive HEAD | tar -x -C .run/tmp/mut`), and see them fail.
+   The return types (neither `typecheck` nor `lint` asks for them); this prints nothing when each function has one:
+
+   ```bash
+   cat > .run/tmp/returns.config.js <<'E'
+   import base from "../../eslint.config.js";
+   const options = { allowExpressions: true, allowHigherOrderFunctions: false };
+   const rules = { "@typescript-eslint/explicit-function-return-type": ["error", options] };
+   export default [...base, { files: ["**/*.ts"], rules }];
+   E
+   npx eslint -c .run/tmp/returns.config.js "test/**/*.ts"
+   ```
+
+   Then break the code three tests of each file cover, in a copy, and see them fail:
+   `mkdir -p .run/tmp/mut && git archive HEAD | tar -x -C .run/tmp/mut`.
 
 **B62d, last,** once B62b and B62c are merged: remove `support/mcp.js` and `mocks.js` (and correct what imports them), make the
 patterns `*.test.ts` (`package.json`, `ci.yml`'s `dist` and `coverage` jobs, `eslint.config.js`), and the sentences on JavaScript tests
-in `CONTRIBUTING.md`, `README.md` and `tsconfig.test.json`. Then the list of refactors.
+in `CONTRIBUTING.md`, `README.md` and `tsconfig.test.json`. `testfiles.test.ts` then fails for a test still in JavaScript, also one
+that another branch brings. Then the list of refactors.
 
 ### For the refactor of `tools/send`
 
@@ -164,4 +180,26 @@ add that test first.
 
 ## Review
 
-(Filled in by the review stage.)
+### B62a review (PR #91), step 1
+
+omp on 628b47d: no defect, one nit. 8 minutes, 111 K tokens in (6.7 M cached), 57 K out, $0.05. The last three rows are the
+review stage's own.
+
+| Finding | Outcome |
+| --- | --- |
+| Nit: eight named functions in `test/send.test.ts` have no return type (`AGENTS.md`; step 5 above) | Fixed |
+| The same in `test/support/echo.ts` (`refuse`, `ask`), which omp missed | Fixed. Neither lint nor the type check asks for it, so step 6 above now has a check |
+| A test file that matches no pattern (`x.test.mts`, `test/support/y.test.ts`; after B62d, any `.test.js`) isn't run, and nothing says so | Fixed: `test/testfiles.test.ts`. It fails for each of the three |
+| B70 (#89) merged meanwhile | Merged in. `plugin.test.js` is run and linted, and is in B62d's row |
+
+### B62a review (PR #91), step 3: fix check 1
+
+omp on 37c5396: the fixes hold. 3 minutes, 26 K tokens in (0.6 M cached), 15 K out, $0.01.
+
+| Finding | Outcome |
+| --- | --- |
+| Step 6's check for return types passes a function that returns a function | Fixed as a defect, since B62b to d rely on it: `allowHigherOrderFunctions: false`. On the first version of `send.test.ts` it now finds all eight, not five; on `test/` and `src/` as they are, none |
+
+#### Leftover nits (fix check 1)
+
+- `test/support/echo.ts`, `ask`: its return type is `unknown`; a block body with `void` would say more.

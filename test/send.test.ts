@@ -150,7 +150,7 @@ describe("send_draft after the send", () => {
 	});
 
 	it("does not remove a UID whose folder changed UIDVALIDITY during the send", async () => {
-		const mutate = (imap: MockImapServer) => {
+		const mutate = (imap: MockImapServer): void => {
 			imap.getMailbox(LAYOUTS.gmail.drafts).uidvalidity += 1000;
 		};
 		await run(
@@ -265,7 +265,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 	it("after a UIDVALIDITY change, refuses the draft under its new UID and sends another draft under the old one", async () => {
 		// The two drafts swap UIDs while the first is being sent.
 		let swapped = false;
-		const onMessage = (imap: MockImapServer) => {
+		const onMessage = (imap: MockImapServer): void => {
 			if (swapped) return;
 			swapped = true;
 			swapFirstTwo(imap);
@@ -293,7 +293,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		let mcpClient: Client;
 		let isFirst = true;
 		// The server has the message and has not accepted it yet.
-		const onMessage = async (imap: MockImapServer) => {
+		const onMessage = async (imap: MockImapServer): Promise<void> => {
 			if (!isFirst) return;
 			isFirst = false;
 			const box = imap.getMailbox(drafts);
@@ -321,7 +321,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		await withServers({ onMessage: async () => (during ??= await again()) }, async ({ mcp, smtp, uidOf }) => {
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "same uid", body: "x" });
 			const uid = await uidOf("same uid");
-			const connect = () => () => Promise.reject(new Error("connected"));
+			const connect = (): Method => () => Promise.reject(new Error("connected"));
 			again = () => patched("connect", connect, () => call(mcp, "send_draft", { uid }));
 			assert.equal((await call(mcp, "send_draft", { uid })).sent, true);
 			assert.match(during.error, IN_FLIGHT);
@@ -414,7 +414,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 	it("takes two accounts whose host or user differ only in letter case as one mailbox", async () => {
 		let during!: Reply<"send_draft">[];
 		let again: (account: string) => Promise<Reply<"send_draft">>;
-		const onMessage = async () => (during ??= [await again("a2"), await again("a3")]);
+		const onMessage = async (): Promise<Reply<"send_draft">[]> => (during ??= [await again("a2"), await again("a3")]);
 		await withServers({ plugins: [refuseDeleted], onMessage }, async ({ smtp, port, uidOf }) => {
 			const settings = [{}, { IMAP_HOST: "LocalHost" }, { IMAP_USER: "TestUser" }].map((own, i) =>
 				Object.entries({
@@ -483,7 +483,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			await withServers({ env: { SMTP_PORT: String(smtp.port) } }, async ({ mcp, uidOf }) => {
 				await call(mcp, "create_draft", { to: "a@example.com", subject: "unknown", body: "x" });
 				const uid = await uidOf("unknown");
-				const noLogout = () => () => Promise.reject(new Error("no logout"));
+				const noLogout = (): Method => () => Promise.reject(new Error("no logout"));
 				const noClose = (original: Method): Method =>
 					function () {
 						original.call(this);
@@ -554,7 +554,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 	describe("once the server has accepted the message, no call fails", () => {
 		/** A method that rejects with `value` when `when` holds for its arguments, else does what it did. */
 		const rejecting =
-			(value: unknown, when: (...args: never[]) => boolean = () => true) =>
+			(value: unknown, when: (...args: never[]) => boolean = () => true): ((original: Method) => Method) =>
 			(original: Method): Method =>
 				function (...args) {
 					return when(...(args as never[])) ? Promise.reject(value) : original.apply(this, args);
@@ -902,7 +902,7 @@ describe("2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch
 
 	it("send_draft fetches at most 25 MiB + 1 byte of the source, whatever size the server reported", async () => {
 		const fetches: string[] = [];
-		const record = (s: MockImapServer) => {
+		const record = (s: MockImapServer): void => {
 			const original = s.getCommandHandler("UID FETCH") as CommandHandler;
 			s.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
 				fetches.push(String(data));

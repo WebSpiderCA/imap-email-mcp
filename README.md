@@ -53,9 +53,9 @@ Then, in the examples below, use `node /path/to/imap-email-mcp/dist/index.js`, w
 
 ### Claude Code (CLI)
 
-**Important:** Claude Code CLI uses `claude mcp add`, not config files.
+The [plugin](plugin/README.md) is the simplest way: it asks for the settings in a form and gives Claude rules for handling email safely. Or add the server yourself with `claude mcp add`. Use one of the two, or Claude gets every tool twice.
 
-First save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
+**For both,** first save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
 
 - **Windows:** `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass`
 - **macOS:** `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w`
@@ -68,7 +68,16 @@ With a clone, use its script instead, from the clone's folder. It also checks th
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp   # Windows
 ```
 
-Then add the server with the credential's name, not the password:
+**With the plugin,** run these in Claude Code, fill in the form (it asks for the credential's name, never the password) and restart Claude Code:
+
+```text
+/plugin marketplace add WebSpiderCA/imap-email-mcp
+/plugin install imap-email@imap-email-mcp
+```
+
+The [plugin's README](plugin/README.md) explains each setting, how to turn on sending, permanent delete and attachments, what is stored where, and how to remove everything. The plugin is for one mail account. For [several accounts](#several-accounts), use `claude mcp add`.
+
+**With `claude mcp add`,** give the server the credential's name, not the password:
 
 ```bash
 claude mcp add imap-email -s user \
@@ -707,7 +716,7 @@ How it works:
 | **Outlook** | `outlook.office365.com` | `smtp.office365.com` | Use port 587, SMTP_SECURE=false (STARTTLS, required by default: `SMTP_REQUIRE_TLS`) |
 | **Yahoo** | `imap.mail.yahoo.com` | `smtp.mail.yahoo.com` | Generate App Password in settings |
 | **Fastmail** | `imap.fastmail.com` | `smtp.fastmail.com` | App Password from Privacy & Security |
-| **iCloud** | `imap.mail.me.com` | `smtp.mail.me.com` | [Generate App Password](https://appleid.apple.com/) |
+| **iCloud** | `imap.mail.me.com` | `smtp.mail.me.com` | [Generate App Password](https://account.apple.com/). For sending: `SMTP_PORT=587`, `SMTP_SECURE=false` (STARTTLS, required by default: `SMTP_REQUIRE_TLS`) |
 | **163.com** (NetEase) | `imap.163.com` | `smtp.163.com` | Turn on IMAP/SMTP in the web mail's settings and use the authorization code it gives as the password. The server refuses to open folders for a client that doesn't identify itself; this one does (see below) |
 | **Proton Mail Bridge** | `127.0.0.1` | `127.0.0.1` | Ports 1143 and 1025, `IMAP_TLS=false`, `SMTP_SECURE=false`; see [Proton Mail Bridge](#proton-mail-bridge) |
 

@@ -54,8 +54,10 @@ describe("the names", () => {
 		for (const { command, args } of servers) assert.deepEqual([command, ...args], ["npx", "-y", PACKAGE]);
 	});
 
-	it("the README's by-hand commands save a password where the server looks for it, under the name the config gives", () => {
+	it("the READMEs' by-hand commands save a password where the server looks for it, under the name the config gives", () => {
 		const [, name] = readme.match(/-e IMAP_PASSWORD_CREDENTIAL=(\S+)/) as RegExpMatchArray;
+		const pluginReadme = read("plugin/README.md");
+		assert.equal((pluginReadme.match(/--config imap_credential=(\S+)/) as RegExpMatchArray)[1], name);
 		const commands = {
 			windows: /`cmdkey \/generic:(\S+) \/user:(\S+) \/pass`/g,
 			macos: /`security add-generic-password -U -s (\S+) -a (\S+) -w`/g,
@@ -69,6 +71,8 @@ describe("the names", () => {
 				[name, MARKER],
 			];
 			assert.deepEqual(saved, expected, system);
+			const savedForPlugin = [...pluginReadme.matchAll(command)].map(([, ...stored]) => stored);
+			assert.deepEqual(savedForPlugin, [[name, MARKER]], `${system}, the plugin's README`);
 		}
 	});
 
