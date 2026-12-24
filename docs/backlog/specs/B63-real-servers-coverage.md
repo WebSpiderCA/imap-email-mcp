@@ -189,3 +189,5 @@ figures under the floor: it failed each time. With the real files it passed (99.
 | Nit: the coverage job repeats `npm test`'s command, and a change to one can miss the other | A comment in `ci.yml` says to change both. Node reads no option after the file pattern, so `npm test -- <flags>` can't be used |
 | Nit: `t.after` is set after both the server and the client are made, and closes both | By design: the client is made in this process and connects to nothing, and the tests' `try`/`finally` blocks have the same order. The time limit covers the rest |
 | Nit: when `npm ci` fails, the summary step fails too, on the missing log | Fixed: it ends quietly without a log |
+
+Fix check 1 of 173b2af: no defect, nothing new, no nit left over. omp took 2 minutes and $0.01. **Confirmed.**
