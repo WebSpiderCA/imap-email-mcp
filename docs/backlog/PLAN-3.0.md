@@ -91,7 +91,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B66** | A cross-process lock for `IMAP_STATE_DIR` (ST3): two processes sharing one state folder no longer lose a first mark | M | PR #79 |
-| **B67** | Every configured account's addresses count as "own" for `unanswered` and the reply-to-latest check (RS6). A missing `IMAP_STATE_DIR`'s parents checked the way an existing folder is (review note 3) | S | To do |
+| **B67** | Every configured account's addresses count as "own" for `unanswered` and the reply-to-latest check (RS6). A missing `IMAP_STATE_DIR`'s parents checked the way an existing folder is (review note 3) | S | PR #82 |
 
 ### F. Features and the new name
 
