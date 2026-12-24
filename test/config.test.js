@@ -214,8 +214,11 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 				const mcp = await connectMcp(tlsEnv(envFor(port, { IMAP_TLS: "true" })));
 				try {
 					const res = await call(mcp, "list_folders");
-					// Node 24 and later add advice after this
-					assert.match(res.error, /^Error: self-signed certificate/);
+					// Node 24 and later add advice of their own inside the parentheses
+					assert.match(
+						res.error,
+						/^Error: The IMAP server's certificate was refused \(self-signed certificate.*\), so the password was not sent\. If the server uses a self-signed certificate you trust \(a local bridge, say\), set IMAP_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate\.$/,
+					);
 					assert.doesNotMatch(res.error, /testpass/);
 					assert.deepEqual(logins, [], "the server never saw LOGIN");
 				} finally {
@@ -446,7 +449,10 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	it("SMTP: with SMTP_SECURE=true an untrusted certificate is refused before AUTH, and nothing is sent", async () => {
 		await sendWith({ secure: true }, { SMTP_SECURE: "true" }, (res, smtp) => {
 			// smtp-server's built-in certificate is self-signed and has expired: either may be named, with advice after it
-			assert.match(res.error, /^Error: (self-signed certificate|certificate has expired)/);
+			assert.match(
+				res.error,
+				/^Error: The SMTP server's certificate was refused \((self-signed certificate|certificate has expired).*\), so neither the password nor the message was sent\. If the server uses a self-signed certificate you trust \(a local bridge, say\), set SMTP_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate\.$/,
+			);
 			assert.doesNotMatch(res.error, /testpass/);
 			assert.deepEqual(smtp.auths, [], "the server never saw AUTH");
 			assert.equal(smtp.received.length, 0);

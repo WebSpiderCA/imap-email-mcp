@@ -68,25 +68,28 @@ const SMTP_TLS_ADVICE =
 	"Use SMTP_SECURE=true (port 465), or set SMTP_REQUIRE_TLS=false only for a trusted local server.";
 
 /**
- * sendMail, with a failed required STARTTLS reported naming the setting: ETLS (which nodemailer raises only while
+ * sendMail, with a certificate refused under TLS from the start (SMTP_SECURE) reported with certificateAdvice, and a
+ * failed required STARTTLS reported naming the setting: ETLS (which nodemailer raises only while
  * upgrading, before AUTH and DATA), a refused certificate, which nodemailer passes on as ESOCKET with the code in
  * originalCode, or any failure while STARTTLS is the last command sent (text that isn't TLS, a reset, a timeout). The
  * server's reply and the library's reason carry no credential. Any other error is passed on as it is.
  *
- * @param config The account's config, for whether STARTTLS is required.
+ * @param config The account's config, for whether TLS is from the start and whether STARTTLS is required.
  * @param transporter The account's transport (smtpTransport).
  * @param mail The message, as sendMail takes it.
  * @param isUpgrading Whether STARTTLS is the last command sent, so no AUTH or DATA has been. False when that isn't
  *   known: the error is then passed on, never read as "not sent".
- * @return A promise that resolves to sendMail's result. When STARTTLS is required and sendMail rejects with ETLS, with
- *   ESOCKET on CONN whose `originalCode` is one of Node's certificate codes (TLS_CERT_ERROR), or with any error while
- *   isUpgrading, it rejects with an SmtpError, that error its cause, saying neither the password nor the message was
- *   sent: that the server did not offer STARTTLS, with SMTP_TLS_ADVICE (ETLS on STARTTLS with the server's reply, a
- *   non-empty text); else that STARTTLS failed, with the error's `message` and certificateAdvice for a certificate
- *   code, else SMTP_TLS_ADVICE. Otherwise it rejects with sendMail's error as it is. Rejects with TypeError when
- *   sendMail's error has `code` ESOCKET, `command` CONN and an `originalCode` that can't be made text (an object with
- *   no prototype), STARTTLS required or not; or, for the "STARTTLS failed" error, when its `message` can't be made text
- *   (a symbol, an object with no prototype). nodemailer's errors never are.
+ * @return A promise that resolves to sendMail's result. With SMTP_SECURE, when sendMail rejects with ESOCKET on CONN
+ *   whose `originalCode` is one of Node's certificate codes, it rejects with an SmtpError, that error its cause: the
+ *   certificate was refused, with Node's reason, and neither the password nor the message was sent. When STARTTLS is
+ *   required and sendMail rejects with ETLS, with ESOCKET on CONN whose `originalCode` is one of Node's certificate
+ *   codes (TLS_CERT_ERROR), or with any error while isUpgrading, it rejects with an SmtpError, that error its cause,
+ *   saying neither the password nor the message was sent: that the server did not offer STARTTLS, with SMTP_TLS_ADVICE
+ *   (ETLS on STARTTLS with the server's reply, a non-empty text); else that STARTTLS failed, with the error's `message`
+ *   and certificateAdvice for a certificate code, else SMTP_TLS_ADVICE. Otherwise it rejects with sendMail's error as
+ *   it is. Rejects with TypeError when sendMail's error has `code` ESOCKET, `command` CONN and an `originalCode` that
+ *   can't be made text (an object with no prototype), STARTTLS required or not; or, for the "STARTTLS failed" error,
+ *   when its `message` can't be made text (a symbol, an object with no prototype). nodemailer's errors never are.
  */
 async function smtpSend(
 	config: AccountConfig,
@@ -102,6 +105,11 @@ async function smtpSend(
 		// nodemailer reports a socket error during the upgrade as ESOCKET on the connection (command CONN).
 		const socketCode = code === "ESOCKET" && command === "CONN" ? String(getErrorField(err, "originalCode") ?? "") : "";
 		const certificate = TLS_CERT_ERROR.test(socketCode);
+		if (certificate && config.smtp.secure)
+			throw new SmtpError(
+				`The SMTP server's certificate was refused (${getErrorField(err, "message")}), so neither the password nor the message was sent. ${certificateAdvice("SMTP")}`,
+				{ cause: err },
+			);
 		const upgradeFailed = code === "ETLS" || certificate || isUpgrading();
 		if (!err || !smtpRequiresStartTls(config) || !upgradeFailed) throw err;
 		const response = getErrorField(err, "response");

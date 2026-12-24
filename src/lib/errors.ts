@@ -235,14 +235,15 @@ export function serverText(text: unknown, secret?: Secret): string {
 }
 
 /**
- * Node's codes for a certificate that failed verification. Verification happens only in a TLS handshake, and with
- * IMAP_TLS=false or SMTP_SECURE=false the only handshake is the STARTTLS upgrade, before the password is sent.
+ * Node's codes for a certificate that failed verification. Verification happens only in a TLS handshake: at the start
+ * of the connection or, with IMAP_TLS=false or SMTP_SECURE=false, the STARTTLS upgrade; both before the password is
+ * sent.
  */
 export const TLS_CERT_ERROR =
 	/^(CERT_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|INVALID_CA$|HOSTNAME_MISMATCH$|ERR_TLS_CERT_ALTNAME_INVALID$)/;
 
 /**
- * The advice after a STARTTLS whose certificate failed verification: the setting for a certificate you trust.
+ * The advice after a certificate failed verification: the setting for a certificate you trust.
  *
  * @param prefix The client whose setting the advice names.
  * @return One sentence: set `<prefix>_TLS_REJECT_UNAUTHORIZED=false` for a certificate you trust, else check it.

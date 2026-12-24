@@ -36,6 +36,10 @@ cut with.
   read as 1950.
 - **`mark_email` with one `uid` says when the server refused a change**: `not_updated: [uid]`, as with `uids`, next to the
   flags as they are now. The refusal used to show only in the flags.
+- **A certificate refused with TLS from the start is explained.** With `IMAP_TLS` or `SMTP_SECURE` on (the default), the
+  error was Node's alone, such as `self-signed certificate`. It now says that the server's certificate was refused, why, and
+  that the password was not sent, and names `IMAP_TLS_REJECT_UNAUTHORIZED` or `SMTP_TLS_REJECT_UNAUTHORIZED` for a
+  certificate you trust, as the error for STARTTLS already did. What is refused has not changed.
 - Development only: the TypeScript toolchain. `tsc` type-checks `src/` and builds `dist/` with type declarations;
   converted `.ts` modules and not-yet-converted `.js` ones build and run together; `npm run dev` and the tests run
   `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built

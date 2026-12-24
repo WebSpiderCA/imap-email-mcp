@@ -59,6 +59,22 @@ function imapTlsError(client: Pick<ImapFlow, "capabilities">, err: unknown): unk
 	);
 }
 
+/**
+ * With IMAP_TLS (TLS from the start), a certificate that failed verification: Node's reason, that the password was not
+ * sent, and certificateAdvice.
+ *
+ * @param err What connect rejected with.
+ * @return `err` as it is when its `code` isn't one of Node's certificate codes (TLS_CERT_ERROR); else an ImapError,
+ *   `err` its cause.
+ */
+function imapCertificateError(err: unknown): unknown {
+	if (!TLS_CERT_ERROR.test(String(getErrorField(err, "code") ?? ""))) return err;
+	return new ImapError(
+		`The IMAP server's certificate was refused (${getErrorField(err, "message")}), so the password was not sent. ${certificateAdvice("IMAP")}`,
+		{ cause: err },
+	);
+}
+
 /** Gmail's advice after a refused login (a Gmail host, or a server listing X-GM-EXT-1). */
 const GMAIL_LOGIN_ADVICE = "Gmail needs an app password (2-step verification on); see the README";
 
@@ -111,7 +127,8 @@ export function loginError<E>(config: AccountConfig, capabilities: ImapFlow["cap
  * @param fn What to do on the connection, given the connected client.
  * @return A promise that resolves to what `fn` resolves to, once the client has logged out (or closed, when LOGOUT
  *   fails). It rejects with `fn`'s error after the same logout; or, when connect fails (nothing to log out), with
- *   imapTlsError's or loginError's error (or the TypeError either throws), else imapflow's as it is.
+ *   imapTlsError's, imapCertificateError's or loginError's error (or the TypeError one throws), else imapflow's as it
+ *   is.
  */
 export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
 	const requireStartTls = !config.imap.secure && config.imap.requireTls;
@@ -149,7 +166,10 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 	try {
 		await client.connect();
 	} catch (err) {
-		throw loginError(config, client.capabilities, requireStartTls ? imapTlsError(client, err) : err);
+		let failure = err;
+		if (requireStartTls) failure = imapTlsError(client, err);
+		else if (config.imap.secure) failure = imapCertificateError(err);
+		throw loginError(config, client.capabilities, failure);
 	}
 	try {
 		return await fn(client);

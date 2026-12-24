@@ -794,6 +794,9 @@ Once configured, use natural language:
 - With `IMAP_TLS=false` or `SMTP_SECURE=false` the connection starts in plain text and must be upgraded with STARTTLS before the password goes out. This server didn't offer it (or something between you and it stripped it), so the connection was dropped before logging in. Use `IMAP_TLS=true` (port 993) or `SMTP_SECURE=true` (port 465) if the server supports TLS from the start. Set `IMAP_REQUIRE_TLS=false` or `SMTP_REQUIRE_TLS=false` only for a trusted local test server: the password then travels unencrypted.
 - **"STARTTLS with the ... server failed (...)"** (the reason in brackets, e.g. a certificate error): the server offered STARTTLS but the upgrade failed, and nothing was sent. For a server with a self-signed certificate, see `IMAP_TLS_REJECT_UNAUTHORIZED`/`SMTP_TLS_REJECT_UNAUTHORIZED`.
 
+**"The IMAP server's certificate was refused (...)"** / **"The SMTP server's certificate was refused (...)"**
+- The connection uses TLS from the start, and the server's certificate failed the check named in brackets: self-signed, expired, or made out to another name. The password was not sent. First check the host name in your settings and who issued the certificate. Set `IMAP_TLS_REJECT_UNAUTHORIZED=false` or `SMTP_TLS_REJECT_UNAUTHORIZED=false` only for a server whose certificate you know to be self-signed: with the check off, anyone between you and the server can read the password.
+
 **`SIGNATURE_FILE "..." does not exist`** (or `must be an absolute path`, `is inside ATTACHMENT_DIR`, `is not a file`, `can't be read`, `was replaced while it was read`, `has another hard link`, `is not UTF-8 text`, `is ... bytes; the most is 10240`; a tool's error says `SIGNATURE_FILE` without the path)
 - At startup the server stops; in `create_draft`, `update_draft` or `send_email` nothing was saved or sent. Fix the file (or the path), or give `signature: false` for a message that should go out unsigned.
 
