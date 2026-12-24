@@ -117,10 +117,12 @@ function findHolder(lock: string): LockState {
 		return { kind: "free" };
 	}
 	const match = HOLDER_NAME.exec(first.name);
-	if (match === null || !first.isDirectory()) throw foreign();
+	// Every entry is checked, not only the first: which comes first is up to the file system.
+	if (match === null || !entries.every((e) => e.isDirectory() && HOLDER_NAME.test(e.name))) throw foreign();
 	const folder = join(lock, first.name);
 	if (!readdirSync(folder, { withFileTypes: true }).every((f) => f.isFile() && NEW_FILE.test(f.name))) throw foreign();
-	// More than one holder is never made here (a copied folder, perhaps): not judged, so it counts as held.
+	// More than one holder is never made here, but a listing during a takeover's rename may show the old name and the new
+	// one, so it isn't refused at once: it counts as held (for good, if someone copied a second one in).
 	if (entries.length > 1) return { kind: "held" };
 	const isOld = (time: number): boolean => Math.abs(Date.now() - time) > STALE_MS;
 	const isAbandoned = match[3] === getHostId() && isProcessGone(Number(match[1]));
@@ -160,8 +162,12 @@ function takeLock(dir: string): string | null {
 		renameSync(made, lock);
 		return join(lock, name);
 	} catch (err) {
-		rmdirSync(join(made, name));
-		rmdirSync(made);
+		try {
+			rmdirSync(join(made, name));
+			rmdirSync(made);
+		} catch {
+			// Left behind: something has it open (Windows). It is no lock, and the rename's error is the one to judge.
+		}
 		if (isBusy(err)) return null;
 		throw err;
 	}

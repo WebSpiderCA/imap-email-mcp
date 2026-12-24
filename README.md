@@ -372,8 +372,8 @@ mark takes a lock, the folder `state.lock`, while it reads and writes, so no pro
 the lock at most 5 seconds and then fails, saying nothing was marked; the next check lists the same mail again. The lock
 of a process that has ended, or one more than 30 seconds old, is taken over. If a mark says `state.lock` is not a lock
 this server made, something else put it there: look at it, then remove it. A folder on a network drive isn't covered:
-the lock is only for processes using one local disk, so give each computer its own folder. A process killed in the middle
-of a mark can leave an empty `state.lock.….tmp` folder, which you can delete when no server is running.
+the lock is only for processes using one local disk, so give each computer its own folder. A mark that is cut short can
+leave a `state.lock.….tmp` folder with only an empty folder in it, which you can delete when no server is running.
 
 Entries for accounts you no longer configure are kept. At most 20 accounts and 500 folders per account (a mark past that is refused,
 naming the cap), and 1 MiB. A folder whose name is over 1,000 characters or holds a line break can be listed with

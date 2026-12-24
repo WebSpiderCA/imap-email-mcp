@@ -17,6 +17,7 @@ import {
 	constants as fsConstants,
 	copyFileSync,
 	fstatSync,
+	fsyncSync,
 	mkdirSync,
 	openSync,
 	readSync,
@@ -340,15 +341,26 @@ function serialize(accounts: StateAccounts): string {
 	return `${JSON.stringify({ version: STATE_VERSION, accounts: out }, null, 2)}\n`;
 }
 
+/** Put a file's content on the disk (fsync). Windows takes that only from a handle that may write. */
+function flushFile(path: string): void {
+	const fd = openSync(path, process.platform === "win32" ? "r+" : "r");
+	try {
+		fsyncSync(fd);
+	} finally {
+		closeSync(fd);
+	}
+}
+
 /**
  * Keep a corrupt state.json: copy it to state.json.corrupt-<ISO time, colons replaced>, or to that name with -1, -2, …
  * when it is taken; no file is ever overwritten. It is copied, not renamed, so a process that lost the lock without
- * knowing can't move another's good file away; the new file then replaces the corrupt one.
+ * knowing can't move another's good file away; the new file then replaces the corrupt one, so the copy is on the disk
+ * (fsync) before that: a power cut can't take both.
  *
  * @param dir IMAP_STATE_DIR.
  * @param now The time in the name.
- * @return The copy's path. Throws what the copy throws (other than EEXIST), Error when all MAX_CORRUPT_NAMES names are
- *   taken, and RangeError when `now` is an invalid Date.
+ * @return The copy's path. Throws what the copy (other than EEXIST) or its fsync throws, the copy then deleted; Error
+ *   when all MAX_CORRUPT_NAMES names are taken; and RangeError when `now` is an invalid Date.
  */
 function keepCorrupt(dir: string, now: Date): string {
 	const base = join(dir, `${STATE_FILE}.corrupt-${now.toISOString().replace(/:/g, "-")}`);
@@ -356,10 +368,17 @@ function keepCorrupt(dir: string, now: Date): string {
 		const target = n === 0 ? base : `${base}-${n}`;
 		try {
 			copyFileSync(join(dir, STATE_FILE), target, fsConstants.COPYFILE_EXCL);
-			return target;
 		} catch (err) {
 			if (getErrorField(err, "code") !== "EEXIST") throw err;
+			continue;
 		}
+		try {
+			flushFile(target);
+		} catch (err) {
+			removeCopy(target);
+			throw err;
+		}
+		return target;
 	}
 	throw new Error(`${MAX_CORRUPT_NAMES} corrupt files of this moment are kept already`);
 }
