@@ -34,7 +34,8 @@ const MAX_ELEMENTS_DEEP = 1000;
 /**
  * The most lines times the INDENTING elements around each, which is what the converter's work and its text grow with: a
  * line in a list can get 60 characters for each level. Lines are counted as elements and line breaks, so too many rather
- * than too few. That is 40,000 lines inside MAX_HTML_NESTING levels; an ordinary email is far below it.
+ * than too few. That is 40,000 lines inside MAX_HTML_NESTING levels, over all of a message's HTML parts; an ordinary
+ * email is far below it.
  */
 const MAX_HTML_WORK = 1_000_000;
 
@@ -46,12 +47,14 @@ const MAX_HTML_WORK = 1_000_000;
  * get one copy; a test checks it.
  *
  * @param html The HTML (untrusted): only counted, in one pass that stops at the first limit.
+ * @param message The work (MAX_HTML_WORK) of the message's parts so far, to which this HTML's is added unless it is
+ *   nested too deeply. Many parts can't do together what one can't.
  * @return True when it is nested too deeply; false otherwise.
  */
-export function isNestedTooDeep(html) {
+export function isNestedTooDeep(html, message = { work: 0 }) {
   let elements = 0;
   let indenting = 0;
-  let work = 0;
+  let { work } = message;
   let isTooDeep = false;
   /** Stops the reading at the first limit. */
   const check = () => {
@@ -79,6 +82,7 @@ export function isNestedTooDeep(html) {
     },
   });
   parser.end(html);
+  if (!isTooDeep) message.work = work;
   return isTooDeep;
 }
 
@@ -231,6 +235,7 @@ async function convertEntries(entries) {
       : entries;
   const isTooLarge = htmlChars(readable) > MAX_HTML_CHARS;
   let htmlSkipped = isTooLarge ? 'too large to turn into text' : undefined;
+  const message = { work: 0 };
   const texts = [];
   for (const { text, isHtml } of readable) {
     if (!isHtml) {
@@ -238,9 +243,11 @@ async function convertEntries(entries) {
       continue;
     }
     let made = '';
-    if (!isTooLarge && isNestedTooDeep(text)) htmlSkipped ??= 'nested too deeply to turn into text';
+    if (!isTooLarge && isNestedTooDeep(text, message)) htmlSkipped ??= 'nested too deeply to turn into text';
     else if (!isTooLarge) {
-      const source = Buffer.from(`Content-Type: text/html; charset=utf-8\r\n\r\n${text}`);
+      // mailparser makes an LF of each CRLF, once more here: with this it stores the text as it is.
+      const body = text.replaceAll('\r\n', '\r\r\n');
+      const source = Buffer.from(`Content-Type: text/html; charset=utf-8\r\n\r\n${body}`);
       const converted = await simpleParser(source, { skipTextToHtml: true, keepCidLinks: true });
       if (converted.textConversionError) htmlSkipped ??= 'could not be turned into text';
       made = converted.text || '';

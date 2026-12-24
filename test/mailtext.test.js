@@ -191,6 +191,7 @@ describe('which HTML is turned into text', () => {
       [mime('alternative', [one, two]), `${HTML}<p>Footer</p>`, three],
       [one, two, forwarded],
       [one, `${HTML}<p> </p>`, three],
+      [one, `${HTML}<pre>a\r\r\nb\r\nc\rd</pre>`],
     ]) {
       const raw = Buffer.from(mime('mixed', parts));
       const { mail, text, htmlSkipped } = await readMail(raw, { html: true });
@@ -322,6 +323,15 @@ describe('which HTML is turned into text', () => {
     for (const lines of ['x<br>', '\n'])
       for (const [levels, count, expected] of [[20, 1000, false], [2, 100_000, false], [20, 100_000, true]])
         assert.equal(isNestedTooDeep(quotes(levels, `<pre>${lines.repeat(count)}</pre>`)), expected, `${levels} ${count}`);
+  });
+
+  it('many lines are too much in several parts together too, and the parts before that are given', async () => {
+    const list = '<ol type=I start=999999999999999><li>'.repeat(20);
+    const part = (word) => `${HTML}${list}<pre>${word}${'\n'.repeat(20_000)}x</pre>`;
+    const words = Array.from({ length: 12 }, (_, i) => `word${i}.`);
+    const { text, htmlSkipped } = await readMail(Buffer.from(mime('mixed', [`${PLAIN}Plain`, ...words.map(part)])));
+    assert.equal(htmlSkipped, 'nested too deeply to turn into text');
+    assert.deepEqual(words.map((word) => text.includes(word)), words.map((_, i) => i < 2));
   });
 
   it('the parser that counts is the one that the converter uses', () => {
