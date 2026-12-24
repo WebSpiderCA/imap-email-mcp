@@ -30,6 +30,7 @@ npm test
 | `npm run docs:tools`       | Writes `docs/reference/tools.md` from the tool definitions                   |
 | `npm run docs:check`       | Whether that file is what the tool definitions give                          |
 | `npm run docs:api`         | Writes the API reference to `docs/api/`, from the comments in `src/`         |
+| `npm run docs:sizes`       | Prints the sizes that `docs/guide/saving-tokens.md` gives, measured anew     |
 | `npm run dev`              | The server from `src/`: Node runs the TypeScript itself, so nothing is built |
 | `npm start`                | The server from `dist/`                                                      |
 | `npm run test:integration` | The tests against real mail servers, which must be running (below)           |
