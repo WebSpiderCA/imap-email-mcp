@@ -453,6 +453,8 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 					text_untrimmed_chars: NUMBER,
 					kept_inline_quotes: TRUE,
 					trim_skipped: TEXT,
+					html_skipped: TEXT,
+					has_html: TRUE,
 				},
 				...ALWAYS,
 			),

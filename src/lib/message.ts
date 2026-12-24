@@ -6,11 +6,12 @@
  */
 
 import type { FetchQueryObject, ImapFlow } from "imapflow";
-import { simpleParser } from "mailparser";
 import type { AddressObject, ParsedMail } from "mailparser";
 
 import { InputError } from "./errors.ts";
 import { isoDate } from "./format.ts";
+import type { HtmlSkipReason } from "./mailText.ts";
+import { readMail } from "./mailText.ts";
 import { attachmentList } from "./messageParts.ts";
 import { trimFields, trimText } from "./trim.ts";
 
@@ -23,8 +24,8 @@ type TrimFields = ReturnType<typeof trimFields>;
 /** messageText's fields when the text isn't trimmed: none. */
 type NoTrimFields = { [K in keyof TrimFields]?: never };
 
-/** What messageText reads of a parsed message: mailparser's plain text, and its subject (which tells a forward). */
-type TextSource = Pick<ParsedMail, "text" | "subject">;
+/** What messageText reads of a message: its text (readMail's), and its subject (which tells a forward). */
+type TextSource = { text: string; subject: string | undefined };
 
 /** messageText's options: `trim` (B26, default false) trims the text. */
 type MessageTextOptions = { trim?: boolean | undefined };
@@ -88,12 +89,13 @@ type MessageHead = {
 };
 
 /**
- * What readMessage gives after the headers, in this order: the text's window, the trimmed text's fields, the HTML's
- * window (or `has_html` when it isn't asked for), the attachment list (with `structure`) and `_raw`, mailparser's whole
+ * What readMessage gives after the headers, in this order: the text's window, the trimmed text's fields, why the HTML
+ * isn't in the text when it should be (`html_skipped`), the HTML's window (or `has_html` when it isn't asked for), the attachment list (with `structure`) and `_raw`, mailparser's whole
  * result, for update_draft's own use (publicMessage strips it before a result is returned).
  */
 type MessageBody = { text: string } & WindowFields<"text"> &
 	Partial<TrimFields> & { html?: string } & WindowFields<"html"> & {
+		html_skipped?: string;
 		has_html?: true;
 		attachments?: ReturnType<typeof attachmentList>;
 		_raw: ParsedMail;
@@ -164,20 +166,27 @@ export const MAX_READ_BYTES = 50 * 1024 * 1024;
 export const MAX_READ_MIB = `${MAX_READ_BYTES / (1024 * 1024)} MiB`;
 
 /**
- * Give a parsed message's plain text as get_email reads it (mailparser's text, '' for none), and with `trim` (B26)
- * trimmed (trimText; the subject tells a forward) with its trimFields. The HTML is never trimmed. The text is the
+ * Give a message's text as get_email shows it (readMail's), and with `trim` (B26) trimmed (trimText; the subject tells a forward) with its trimFields. The HTML is never trimmed. The text is the
  * sender's, untrusted: it is only cut, never acted on.
- * @param parsed The message as mailparser parsed it: its text and subject are read.
+ * @param message The message's text ("" for none) and subject.
  * @param options `trim` (default false): trim the text.
  * @return The text (trimmed with `trim`) and, with `trim`, trimFields' fields for it (`{}` without). Throws TypeError
- *   when `parsed` is null or undefined or `options` is null.
+ *   when `message` is null or undefined or `options` is null.
  */
-export function messageText(parsed: TextSource, { trim = false }: MessageTextOptions = {}): MessageText {
-	const text = parsed.text || "";
+export function messageText({ text, subject }: TextSource, { trim = false }: MessageTextOptions = {}): MessageText {
 	if (!trim) return { text, fields: {} };
-	const result = trimText(text, { subject: parsed.subject });
+	const result = trimText(text, { subject });
 	return { text: result.text, fields: trimFields(result, text.length) };
 }
+
+/**
+ * `html_skipped` for a result that doesn't have the HTML: why the text is without it, and how to get it.
+ *
+ * @param reason readMail's reason.
+ * @return The reason, and that get_email gives the HTML.
+ */
+export const htmlSkippedHint = (reason: HtmlSkipReason): string =>
+	`${reason}; get_email with include_html: true gives the HTML`;
 
 /**
  * Read one message whole. With `trim` (get_email's, B26) the text is trimmed and `offset` and the text window count in
@@ -193,8 +202,8 @@ export function messageText(parsed: TextSource, { trim = false }: MessageTextOpt
  *   attachments with `structure`, and `_raw`, for publicMessage to strip), or to null when the server gives no such
  *   message or no source for it. It rejects with InputError when the message is over MAX_READ_BYTES (by the server's
  *   size or by the bytes fetched); with imapflow's error when the folder can't be opened (it doesn't exist, the
- *   connection is lost) or the FETCH fails; with mailparser's error for a source it can't parse; and with TypeError
- *   when `options` is null or undefined (a number, string or boolean is destructured, not refused).
+ *   connection is lost) or the FETCH fails; as readMail rejects for a source it can't parse; and with TypeError when
+ *   `options` is null or undefined (a number, string or boolean is destructured, not refused).
  */
 export async function readMessage(
 	client: ReadClient,
@@ -234,7 +243,7 @@ export async function readMessage(
 		);
 	}
 	// update_draft keeps the HTML's cid: links (keepCidLinks), so a kept embedded image stays embedded, not a data: URL.
-	const parsed = await simpleParser(msg.source, { keepCidLinks });
+	const { mail: parsed, text: whole, htmlSkipped } = await readMail(msg.source, { html: includeHtml, keepCidLinks });
 	const out: MessageHead & Partial<MessageBody> = {
 		uid: msg.uid,
 		folder,
@@ -249,9 +258,10 @@ export async function readMessage(
 		flags: msg.flags ? [...msg.flags] : [],
 		in_reply_to: parsed.inReplyTo,
 	};
-	const { text, fields } = messageText(parsed, { trim });
+	const { text, fields } = messageText({ text: whole, subject: parsed.subject }, { trim });
 	addWindow(out, "text", textWindow(text, offset, maxChars), offset);
 	Object.assign(out, fields);
+	if (htmlSkipped) out.html_skipped = includeHtml ? htmlSkipped : htmlSkippedHint(htmlSkipped);
 	if (includeHtml && parsed.html) {
 		addWindow(out, "html", textWindow(parsed.html, htmlOffset, maxChars), htmlOffset);
 	} else if (parsed.html) {

@@ -22,7 +22,7 @@ setup from starting (Breaking below): a client config that names `src/index.js`,
 setting or a state folder that the server used to accept and now refuses, saying which. Some arguments that used to be
 guessed at or ignored are now errors, and nothing is changed then: `include_html`, `seen`, `flagged` and `permanent`
 with anything but `true` or `false`, and dates before 1900. Results have more in them: `structuredContent` on four
-tools, `not_updated` for one `uid` too, `disconnect` after a send, and, with several accounts, `scanned` in more cases.
+tools, `not_updated` for one `uid` too, `disconnect` after a send, `html_skipped` and `has_html` for HTML that isn't in the text, and, with several accounts, `scanned` in more cases.
 With several accounts, `unanswered` and the check before a reply now count all your accounts' addresses as yours. Code
 that embeds the server must import from `dist/lib/` instead of `src/lib/`; type declarations are there too.
 
@@ -135,6 +135,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Fixed
 
+- **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
+  and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
+  the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.
 - **A password an SMTP server echoes when it refuses a message no longer reaches the error.** `send_email` and
   `send_draft` replaced it only in a refused login's error. A server that put it in another refusal (of its greeting, a
   sender, a recipient or the message) had its whole reply shown. The error now has `[password]` in its place.
@@ -176,6 +179,12 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Security
 
+- **An email with HTML built for it could make the server stop answering, or end it,** when the email was read, quoted in a
+  reply or forwarded. Everyone who uses 2.3.0 or earlier should update, because anyone who can send you an email could do
+  this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped` in `get_email`,
+  `get_draft` and `get_thread`, and a line in a quote or a forward, say so, and `include_html: true` still gives the HTML.
+  Some plain texts could hold up a reply or a forward in the same way; that is fixed too. The text of ordinary mail is
+  unchanged. See [The text of an email](docs/reference/tool-behaviour.md#the-text-of-an-email).
 - **macOS: the program that marks a download as come from the internet no longer gets your password.**
   `download_attachment` starts `/usr/bin/xattr`, which was given the server's whole environment, `IMAP_PASSWORD`
   included. It now gets no variable whose name ends in `PASSWORD`, like the program that reads the credential store. In

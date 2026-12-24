@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server (Enterprise Fork): how addresses, dates and flags are shown in results, and a cut that never
- * splits a code point.
+ * IMAP Email MCP Server (Enterprise Fork): how addresses, dates and flags are shown in results, a cut that never splits a
+ * code point, and a text without its last line breaks.
  *
  * @license MIT
  */
@@ -107,4 +107,17 @@ export function codePointCut(text: string, max: number): number {
 	// `i < text.length`, so codePointAt never gives undefined here; `?? 0` only satisfies the type checker.
 	for (let n = 0; n < max && i < text.length; n++) i += (text.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
 	return i < text.length ? i : -1;
+}
+
+/**
+ * A text without the line breaks (LF or CRLF) at its end. A loop from the end, not a pattern with `$`, whose time isn't in
+ * proportion to every text's length.
+ *
+ * @param text The text to cut at its end.
+ * @return The text up to its last line that isn't empty.
+ */
+export function withoutFinalBreaks(text: string): string {
+	let end = text.length;
+	while (text[end - 1] === "\n") end -= text[end - 2] === "\r" ? 2 : 1;
+	return text.slice(0, end);
 }

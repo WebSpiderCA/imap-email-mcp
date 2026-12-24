@@ -501,6 +501,7 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 - **All the texts together have `MAX_BODY_CHARS` characters** (20,000), and the newest emails come first. The email that goes over it is cut (`text_truncated: true`). Every older one has `text_omitted: "result limit"`, and the result has `text_budget_reached: true`.
 - **An email of over 1 MiB** has `text_omitted: "too large"`. `get_email` reads it.
 - **An email that can't be read** has `text_omitted: "failed: <why>"`, and the others still come. A lost connection fails the call.
+- **HTML that is too large or too deep to turn into text** is left out, with the reason in `html_skipped`. See [The text of an email](tool-behaviour.md#the-text-of-an-email).
 - They are read ten at a time, and no more once the limit is reached. So an older email has `"result limit"` even when it is also too large.
 
 ## Signature
