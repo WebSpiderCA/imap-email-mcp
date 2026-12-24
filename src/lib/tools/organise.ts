@@ -5,25 +5,17 @@
  */
 
 import type { ImapFlow } from "imapflow";
+import { z } from "zod";
 
-import type { AccountConfig, BulkMoveResult, ToolArgs, ToolConfig, ToolDefinition } from "../../types/index.ts";
+import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { InputError } from "../errors.ts";
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
 import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from "../move.ts";
 import { MAX_BULK, parseFolder, parseUidTarget } from "../validation.ts";
-import { flaggedHint, folderProp, partialHint, quotedKey, uidProp } from "./common.ts";
+import { flaggedHint, folderProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
 
 /** What organiseTools reads of the config: ALLOW_PERMANENT_DELETE (with several accounts, any account's). */
 type OrganiseConfig = Pick<ToolConfig, "allowPermanentDelete">;
-
-/** The JSON-schema list of UIDs the tool list publishes (uidsProp's): 1 to MAX_BULK integers, each from 1. */
-type UidsProp = {
-	type: "array";
-	items: { type: "integer"; minimum: number };
-	minItems: number;
-	maxItems: number;
-	description: string;
-};
 
 /** A flag mark_email adds or removes: \Seen for seen, \Flagged for flagged. */
 type MarkFlag = "\\Seen" | "\\Flagged";
@@ -128,14 +120,42 @@ const SOURCE_FLAGGED: [field: string, key: string, original: string] = [
  * 1, as parseUidTarget takes them.
  *
  * @param verb What is done to them, as the description says it ("move", "mark", "move to Trash").
- * @return A new schema object each call: type, items, minItems, maxItems and description, in that order.
+ * @return A new schema each call.
  */
-const uidsProp = (verb: string): UidsProp => ({
-	type: "array",
-	items: { type: "integer", minimum: 1 },
-	minItems: 1,
-	maxItems: MAX_BULK,
-	description: `UIDs to ${verb}, each a single number (up to ${MAX_BULK}; duplicates count once); or give uid`,
+const uidsProp = (verb: string): z.ZodOptional<z.ZodArray<z.ZodInt>> =>
+	z
+		.array(z.int().min(1))
+		.min(1)
+		.max(MAX_BULK)
+		.describe(`UIDs to ${verb}, each a single number (up to ${MAX_BULK}; duplicates count once); or give uid`)
+		.optional();
+
+/** move_email's, mark_email's and delete_email's uid: optional, since uids may be given instead. */
+const uidOrUids = uidProp("Message UID (a single number from list_emails or search_emails); or give uids").optional();
+
+/** move_email's arguments. */
+const MOVE_EMAIL_INPUT = z.object({
+	uid: uidOrUids,
+	uids: uidsProp("move"),
+	source_folder: folderProp("Folder the emails are in now (default: INBOX)").optional(),
+	target_folder: folderProp("Destination folder (see list_folders)"),
+});
+
+/** mark_email's arguments. */
+const MARK_EMAIL_INPUT = z.object({
+	uid: uidOrUids,
+	uids: uidsProp("mark"),
+	folder: folderProp().optional(),
+	seen: switchProp("true = read, false = unread"),
+	flagged: switchProp("true = flagged/starred, false = not"),
+});
+
+/** delete_email's arguments; `permanent` is listed only with ALLOW_PERMANENT_DELETE. */
+const DELETE_EMAIL_INPUT = z.object({
+	uid: uidOrUids,
+	uids: uidsProp("move to Trash"),
+	folder: folderProp().optional(),
+	permanent: switchProp("Delete for good instead of moving to Trash (default false); one uid only, not with uids"),
 });
 
 /**
@@ -146,7 +166,7 @@ const uidsProp = (verb: string): UidsProp => ({
  * @param config The tool list's config: ALLOW_PERMANENT_DELETE (with several accounts, true when any account allows it).
  * @return A new list each call, of the three definitions.
  */
-export function organiseTools(config: OrganiseConfig): ToolDefinition[] {
+export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 	return [
 		{
 			name: "move_email",
@@ -161,16 +181,7 @@ export function organiseTools(config: OrganiseConfig): ToolDefinition[] {
 				'refused it, or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
 				'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
 				"have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost.",
-			inputSchema: {
-				type: "object",
-				properties: {
-					uid: uidProp("Message UID (a single number from list_emails or search_emails); or give uids"),
-					uids: uidsProp("move"),
-					source_folder: folderProp("Folder the emails are in now (default: INBOX)"),
-					target_folder: folderProp("Destination folder (see list_folders)"),
-				},
-				required: ["target_folder"],
-			},
+			input: MOVE_EMAIL_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
 		{
@@ -183,16 +194,7 @@ export function organiseTools(config: OrganiseConfig): ToolDefinition[] {
 				"those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the " +
 				"updated UIDs. With uid the result has the email's flags as they are now, and not_updated as above when the " +
 				"server refused a change.",
-			inputSchema: {
-				type: "object",
-				properties: {
-					uid: uidProp("Message UID (a single number from list_emails or search_emails); or give uids"),
-					uids: uidsProp("mark"),
-					folder: folderProp(),
-					seen: { type: "boolean", description: "true = read, false = unread" },
-					flagged: { type: "boolean", description: "true = flagged/starred, false = not" },
-				},
-			},
+			input: MARK_EMAIL_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
 		{
@@ -212,23 +214,7 @@ export function organiseTools(config: OrganiseConfig): ToolDefinition[] {
 				"(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; " +
 				"failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in " +
 				"the Trash folder itself (by any spelling of its name) are refused: a delete with uids never deletes for good.",
-			inputSchema: {
-				type: "object",
-				properties: {
-					uid: uidProp("Message UID (a single number from list_emails or search_emails); or give uids"),
-					uids: uidsProp("move to Trash"),
-					folder: folderProp(),
-					...(config.allowPermanentDelete
-						? {
-								permanent: {
-									type: "boolean",
-									description:
-										"Delete for good instead of moving to Trash (default false); one uid only, not with uids",
-								},
-							}
-						: {}),
-				},
-			},
+			input: config.allowPermanentDelete ? DELETE_EMAIL_INPUT : DELETE_EMAIL_INPUT.omit({ permanent: true }),
 			annotations: { readOnlyHint: false, destructiveHint: true },
 		},
 	];
@@ -260,7 +246,7 @@ export const organiseHandlers = {
 	 *   with InputError when the UID isn't in the source folder (assertExists), and as moveOne rejects (an Error marked
 	 *   `unchanged: true` when the server refused the copy: nothing changed).
 	 */
-	async move_email(config: AccountConfig, args: ToolArgs): Promise<MoveResult> {
+	async move_email(config: AccountConfig, args: ArgsOf<typeof MOVE_EMAIL_INPUT>): Promise<MoveResult> {
 		const { uid, uids } = parseUidTarget(args);
 		const source = parseFolder(args.source_folder, "INBOX", "source_folder");
 		const target = parseFolder(args.target_folder, undefined, "target_folder");
@@ -309,7 +295,7 @@ export const organiseHandlers = {
 	 *   for one uid with InputError when the UID isn't in the folder (assertExists), then as either STORE or the fetch
 	 *   rejects.
 	 */
-	async mark_email(config: AccountConfig, args: ToolArgs): Promise<MarkResult> {
+	async mark_email(config: AccountConfig, args: ArgsOf<typeof MARK_EMAIL_INPUT>): Promise<MarkResult> {
 		const { uid, uids } = parseUidTarget(args);
 		const folder = parseFolder(args.folder, "INBOX");
 		if (typeof args.seen !== "boolean" && typeof args.flagged !== "boolean") {
@@ -391,7 +377,7 @@ export const organiseHandlers = {
 	 *   when the server lacks UIDPLUS, before any change; then as removeOne rejects. Without: as requireSpecialFolder
 	 *   rejects; with InputError when the folder is Trash ("The email is already in Trash"); then as moveOne rejects.
 	 */
-	async delete_email(config: AccountConfig, args: ToolArgs): Promise<DeleteResult> {
+	async delete_email(config: AccountConfig, args: ArgsOf<typeof DELETE_EMAIL_INPUT>): Promise<DeleteResult> {
 		const { uid, uids } = parseUidTarget(args);
 		const folder = parseFolder(args.folder, "INBOX");
 		const permanent = args.permanent === true;

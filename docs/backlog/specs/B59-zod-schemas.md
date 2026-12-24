@@ -1,0 +1,140 @@
+# B59: tool schemas defined once in zod, and structured results for the list and search tools
+
+**Size:** L; build it as two PRs if the first passes about 800 changed lines (B59a input schemas, B59b structured results).
+**Decisions:** D35 (zod, the validators kept on top), D46 (`outputSchema`, `structuredContent`).
+
+## Goal
+
+Each tool's arguments are defined once, in zod, and both the JSON Schema a client sees and the TypeScript type of the
+arguments come from that definition. The list and search tools also return their result as structured data.
+
+## What to build
+
+1. `zod` as a direct dependency, at the version the MCP SDK already installs (`npm ls zod` must show one copy).
+2. `src/lib/tools/common.ts` and each tool group: the schema pieces (`uidProp`, `folderProp`, `composeProps`, ...) become
+   zod schemas with their `.describe()` text. Those that depend on the config stay functions of it.
+3. One function turns a zod object into the tool's `inputSchema` (`z.toJSONSchema`, then drop what today's schemas don't
+   have, such as `$schema`). `ToolArgs` is replaced per handler by the type inferred from its schema where that is honest:
+   arguments come from outside, so every field is still `unknown` until a validator has read it (see Traps).
+4. `outputSchema` and `structuredContent` for `list_emails`, `search_emails`, `list_drafts` and `get_thread`, in the single
+   account form, the several-accounts form and the compact format. The text content stays exactly as it is.
+
+## Rules
+
+- **The validators stay the authority.** The server does not parse arguments with zod at run time, so every refusal keeps
+  its message and its order. A schema that says less than its validator is a defect; a test compares the two at the bounds.
+- **The tool list a client sees must not change** beyond key order inside a schema and the new `outputSchema`s: compare
+  old and new JSON for a spread of configs, normalised by sorting keys. Every description stays word for word.
+- Keep the low-level `Server` class; don't move to `McpServer`, which would validate and word errors itself.
+
+## Traps
+
+- The SDK's client checks `structuredContent` against `outputSchema` and throws when it doesn't match, and a tool with an
+  `outputSchema` must always return it except on an error. So a schema too strict breaks the tool: every optional field of
+  every result shape must be optional there, and extra fields allowed.
+- `outputSchema` must be an object at the top. `list_folders` returns a bare list for one account, so it is left out.
+- zod's integers may carry safe-integer bounds into the JSON Schema: remove those unless today's schema has them.
+- `structuredContent` repeats the text, and a client may show both to the model, doubling the tokens. Measure the tool
+  list's size and one 20-message listing before and after, and put both in the PR.
+
+## Tests
+
+- The normalised tool list equals the base's for every config in the test suite's spread.
+- For each of the four tools: every existing test's result validates against its `outputSchema`, and
+  `JSON.parse(text)` equals `structuredContent`. An error result has none.
+- For each numeric or enum argument: the schema's bounds equal the validator's.
+
+## Docs
+
+CHANGELOG (`### Added`: structured results). README: one line in Available Tools.
+
+## Open questions
+
+- If a common client is found to pass both copies to the model, should structured results sit behind a setting? Default: on
+  for everyone, as D46 asks, and the measured cost goes in the PR for the owner to judge.
+
+## Step 0
+
+### B59a: the input schemas (points 1 to 3)
+
+Checked against `fix-lows-conversion-bugs` at d18daa4 on 2026-12-23 (Windows, Node 22.22.3, TypeScript 6.0.3, MCP SDK
+1.32.2, zod 4.6.7). The conversion alone changes about 1,000 lines, so points 4 and the structured results' tests and
+docs are B59b, stacked on this.
+
+**Dependency.** `zod` `^4.6.7`, the version already installed under the SDK; `npm ls zod` shows one copy, and
+`package-lock.json` changes by that one entry.
+
+**Design.**
+- Each tool's arguments are one constant next to its group's definitions (`GET_EMAIL_INPUT`, ...), holding every argument
+  the handler reads. The config only narrows or completes it: `new_only` and `mark_checked` are left out without
+  IMAP_STATE_DIR, `permanent` without ALLOW_PERMANENT_DELETE, `attachments` without ATTACHMENT_DIR (`attachmentsInput`);
+  the two descriptions that state a setting, `max_chars` and `attachments`, are added for the config (`windowInput`,
+  `attachmentsInput`). So a tool's argument type is `ArgsOf<typeof GET_EMAIL_INPUT>`, whatever the config, and no
+  argument is written twice.
+- A group returns `ToolSpec`s (`input`, a zod object, in place of `inputSchema`). server.ts adds `account` with several
+  accounts, then `toInputSchema` (tools/common.ts) makes the JSON Schema: `io: "input"`, so no `additionalProperties`;
+  `$schema` and the safe-integer bounds removed.
+- `ArgsOf` takes only the names from the schema: every value is `unknown` and may be missing, since no call is parsed with
+  zod. A misspelt name is a type error, in `args.x` and in `optionalBool(args, "x")` and the like, whose `key` is now one
+  of the arguments' names. `send_draft` reads `attachments`, which it doesn't take, to refuse it: written so.
+- Account names are a `z.literal`, not a `z.enum`. zod keeps an enum as an object, whose whole-number keys come first: the
+  accounts `work`, `10`, `9` would be listed as `9`, `10`, `work`. A test has such names.
+- `uniqueItems` (a list of accounts) has no zod check; it is stated with `.meta()`. chooseAccounts refuses a repeat, as before.
+- A call looks its tool up in `listedTools`, which makes no JSON Schema.
+
+**The code that runs.** With types and comments stripped from both versions, the only differences are the definitions, the
+imports and `listedTools`: no handler's body and nothing in validation.ts changes.
+
+**The tool list is the same.** `.run/tmp/b59a/lists.mjs` compares the base's list with this one's, `src/` and `dist/`, keys
+sorted: 2,672 configs (one account with every combination of ALLOW_SEND, ALLOW_PERMANENT_DELETE, ATTACHMENT_DIR,
+IMAP_STATE_DIR and IGNORE_SENDERS, 15 forms of IMAP_TOOLS and three of the size limits; 1 to 20 numbered accounts, names
+that are numbers among them, with their switches; three caps), some also through the SDK's client. 1,342 different lists,
+45,908 tools compared, **0 differences**. Only the order of keys inside a schema differs.
+
+**Every call's result is the same.** `calls.mjs` gives both servers the same calls and compares the results as text, for
+`src/` and `dist/`: **0 differences**.
+- 100,649 results of calls to a server that closes every connection, with five configs (one account and two): every tool
+  and five names that are none, each argument with 51 values, and 400 drawn combinations per tool. 99,195 are errors.
+- 366 results of a sequence of calls on the mock servers in both layouts (reading, searching, drafts, sending, moving,
+  deleting), with every IMAP command sent, every message sent and the folders left behind.
+
+**Tests** (`test/schemas.test.js`): every tool's schema written out, for one account and several; every whole number, set of
+values, list length and text length at its bounds, against the handlers; every switch given text and a number. The file
+passes on the base's code too, so what it writes out is the base's contract. Of 44 broken copies of the code all are
+caught: 39 by this file, one (a description) by the list comparison only, four (a switch's argument or tool listed
+without its setting) by the comparison and by the tests that were already there.
+
+**Cost.** Medians of 40 starts of `dist/`: 340 ms to 347 ms until initialized, 342 ms to 350 ms until the tools are
+listed. Making the list takes 0.9 ms (0.01 ms before), a call that is refused 0.09 ms (0.06 ms). `dist/` has the same
+124 files, 1,302,231 to 1,314,545 bytes (its `.js` 638,390 to 639,779); the package has the same 132 files.
+
+**Found and left as they are** (each would change the tool list or a result):
+- The schemas say less than the validators in two places, which this item's rules both call a defect and forbid changing:
+  a UID's maximum, 4294967295, and `offset`'s and `html_offset`'s, 1,000,000,000, are not stated. The test names them.
+- `mark_email` with `flagged: true` and `seen: "true"` ignores `seen` without a word, and `delete_email` with
+  `permanent: "true"` moves the email to Trash: these three switches count as not given when they aren't true or false,
+  where every other switch refuses the call.
+
+**Open question** (structured results behind a setting): B59b's.
+
+## Review
+
+### B59a review (PR #76), step 1
+
+omp on 649ad02, 2026-12-23 15:43 to 15:48: 70,516 tokens in (2,803,072 more from the cache), 34,618 out, $0.03. Its verdict:
+no blocking finding, three minor observations. The reviewer's own reading of the diff found no defect, and its rerun of the
+comparisons gave 0 differences: the tool lists on `src/` and `dist/`, all 100,649 refused calls on `src/`, the real
+runs in both layouts on `src/` and in `gmail` on `dist/`. New: 64 setups of three accounts with each switch on one of
+them or none, 2,112 calls, 0 differences.
+
+| Finding | Outcome |
+|---|---|
+| 1. `test/schemas.test.js` checks that each argument has a description, not its text | Fixed for the texts that say which message and folder a tool means: most come from a shared default, so a tool that needs its own could lose it unseen (the one broken copy only the list comparison caught). A new test has each one written out. The other texts are not repeated in a test: "word for word" is this item's rule, proved by the comparison with the base, and later items may reword them |
+| 2. `toInputSchema` removes the safe-integer bounds by their value, so an argument's own bound of that value would go too | Fixed: a comment says no argument may state one |
+| 3. `accountProp` with a single name would give a `const`, not an `enum`; it is only called with two or more | Fixed: its doc says at least two |
+
+### B59a review (PR #76), step 3
+
+Fix check 1, omp on 4387a38, 2026-12-23 15:50 to 15:51: 9,647 tokens in (168,320 more from the cache), 3,451 out, under $0.01.
+**Confirmed:** the three observations are addressed, nothing new found, no nit left. The PRs below this one (B63a, FIX-LOWS)
+were still in review then.

@@ -208,7 +208,7 @@ export function oneLine(value: unknown): string | undefined {
  * @param key The argument's name.
  * @return The value as given (unchecked), or undefined when it isn't an own property or is null.
  */
-export function optionalString(args: ToolArgs, key: string): unknown {
+export function optionalString<Args extends ToolArgs>(args: Args, key: keyof Args & string): unknown {
 	return Object.prototype.hasOwnProperty.call(args, key) && args[key] !== null ? args[key] : undefined;
 }
 
@@ -221,7 +221,7 @@ export function optionalString(args: ToolArgs, key: string): unknown {
  * @return The text as given, or undefined when absent or null. Throws InputError for any other type, naming its kind
  *   (an array, an object, a number, ...).
  */
-export function textArg(args: ToolArgs, key: string): string | undefined {
+export function textArg<Args extends ToolArgs>(args: Args, key: keyof Args & string): string | undefined {
 	const v = optionalString(args, key);
 	if (v === undefined || typeof v === "string") return v;
 	const kind = Array.isArray(v) ? "an array" : typeof v === "object" ? "an object" : `a ${typeof v}`;
@@ -236,7 +236,7 @@ export function textArg(args: ToolArgs, key: string): string | undefined {
  * @return true or false as given, or undefined when absent or null. Throws InputError for any other value (the
  *   strings "true" and "false" included).
  */
-export function optionalBool(args: ToolArgs, key: string): boolean | undefined {
+export function optionalBool<Args extends ToolArgs>(args: Args, key: keyof Args & string): boolean | undefined {
 	const v = optionalString(args, key);
 	if (v !== undefined && typeof v !== "boolean") throw new InputError(`${key} must be true or false`);
 	return v;
@@ -255,7 +255,7 @@ export const MAX_SEARCH_TEXT = 1000;
  * @return The text as given (not trimmed), or undefined when absent, null or only white space. Throws InputError
  *   when it isn't text (textArg), holds a CR, LF or NUL, or has more than MAX_SEARCH_TEXT code points.
  */
-export function searchText(args: ToolArgs, key: string): string | undefined {
+export function searchText<Args extends ToolArgs>(args: Args, key: keyof Args & string): string | undefined {
 	const v = textArg(args, key);
 	if (v === undefined) return undefined;
 	if (/[\r\n\0]/.test(v)) throw new InputError(`${key} must be one line of text`);
