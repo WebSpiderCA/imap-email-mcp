@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
+import { ImapFlow } from "imapflow";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
 import { getErrorKind, InputError } from "../src/lib/errors.ts";
@@ -176,10 +177,15 @@ const PASSWORDS = [
 const LOGINS = PASSWORDS.map((pass, i) => ({ user: `user${i}@example.com`, pass }));
 
 describe("no password in a log line (B61)", () => {
-	/** `pass` as a line may have it: as echoed, in JSON, and either quoted again. */
+	/** `pass` as a line may have it: as echoed, in JSON (some writers escape every character outside ASCII that JSON
+	 * needn't), and either quoted again. */
 	const spellings = (pass) => {
 		const json = (s) => JSON.stringify(s).slice(1, -1);
-		return [pass, json(pass), json(json(pass)), pass.replace(/["\\]/g, "\\$&")];
+		const escaped = json(pass).replace(
+			/[\u00ad\u200b\u2028]/g,
+			(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+		);
+		return [pass, json(pass), json(json(pass)), escaped, pass.replace(/["\\]/g, "\\$&")];
 	};
 	const base64 = (s) => Buffer.from(s).toString("base64");
 
@@ -329,6 +335,24 @@ describe("the log file (B61)", () => {
 		assert.deepEqual([statSync(`${path}.1`).size, statSync(path).size], [200, 200]);
 	});
 
+	it("a line cut short by a full disk doesn't take the next one with it", (t) => {
+		const path = join(newFolder(), "imap.log");
+		const file = new LogFile(path);
+		const { writeSync } = fs;
+		const restore = () => {
+			fs.writeSync = writeSync;
+			syncBuiltinESMExports();
+		};
+		t.after(restore);
+		fs.writeSync = (fd, data) => writeSync(fd, data.subarray(0, 3));
+		syncBuiltinESMExports();
+		assert.throws(() => file.append("first"), { message: "IMAP_LOG_FILE took only part of a line" });
+		restore();
+		file.append("second");
+		file.append("third");
+		assert.equal(readFileSync(path, "utf8"), "fir\nsecond\nthird\n");
+	});
+
 	it("shared by several processes loses no line when it is renamed", async (t) => {
 		const path = join(newFolder(), "imap.log");
 		const [names, count] = [["a", "b", "c", "d"], 200];
@@ -439,16 +463,21 @@ describe("the log file (B61)", () => {
 		assert.equal(log.openFile(), "IMAP_LOG_FILE is not a plain file");
 	});
 
-	it("nor by fields that can't be made, or a stderr that fails", async () => {
+	it("nor by fields that can't be made, or a stderr that fails: the file still gets its lines", async () => {
+		const path = join(newFolder(), "imap.log");
 		const { error } = console;
 		console.error = () => {
 			throw new Error("EPIPE");
 		};
 		try {
-			new Logger().write("error", "e", () => ({}), "message");
+			const log = new Logger([], { level: "info", file: path, content: false });
+			assert.equal(log.openFile(), null);
+			log.write("error", "plain", () => ({}), "message");
+			log.write("info", "structured", () => ({}));
 		} finally {
 			console.error = error;
 		}
+		assert.deepEqual(readLog(path), ["error plain", "info structured"]);
 		const settings = { level: "debug", file: null, content: false };
 		const lines = await withStderr(() =>
 			new Logger([], settings).write("info", "e", () => {
@@ -535,6 +564,11 @@ describe("the log settings (B61)", () => {
 			problems({ SIGNATURE_FILE: at("sig.1"), IMAP_LOG_FILE: at("sig") }),
 			uses(at("sig"), "SIGNATURE_FILE"),
 		);
+		writeFileSync(at("log.rotating"), "me", { mode: 0o600 });
+		assert.deepEqual(
+			problems({ SIGNATURE_FILE: at("log.rotating"), IMAP_LOG_FILE: at("log") }),
+			uses(at("log"), "SIGNATURE_FILE"),
+		);
 		const state = join(at("state"), "state.json");
 		assert.deepEqual(problems({ IMAP_STATE_DIR: at("state"), IMAP_LOG_FILE: state }), uses(state, "IMAP_STATE_DIR"));
 		assert.deepEqual(problems({ ATTACHMENT_DIR: at("att"), IMAP_LOG_FILE: at("imap.log") }), []);
@@ -564,8 +598,9 @@ const ACCOUNTS = [
 /**
  * index.ts as a child process, spoken to as a client does, with everything it wrote to stdout kept.
  *
- * @return `request(method, params)`, a promise of its result, rejected when the process ends first; and `end()`, which closes stdin and gives a promise of
- *   the exit code, stdout and stderr.
+ * @return `request(method, params)`, a promise of its result, rejected when the process ends first; `closeStderr()`, as a
+ *   client that wants none of it does; and `end()`, which closes stdin and gives a promise of the exit code, stdout and
+ *   stderr.
  */
 function startServer(settings) {
 	const child = spawn(process.execPath, [INDEX_PATH], { env: indexEnv(settings), stdio: "pipe" });
@@ -584,6 +619,7 @@ function startServer(settings) {
 	const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 	return {
 		notify: (method) => send({ method }),
+		closeStderr: () => child.stderr.destroy(),
 		request: (method, params) =>
 			new Promise((resolve, reject) => {
 				waiting.set(++id, { resolve, reject });
@@ -879,6 +915,22 @@ describe("what is logged of a failure (B61)", () => {
 		assert.match(eventsOf(lines, "tool_result")[0].cause, /^ImapError: Login failed [^]*\nCaused by: Error: /);
 	});
 
+	it("a connection error, plain on stderr and by its kind in the file, an echoed password taken out", async (t) => {
+		const { connect } = ImapFlow.prototype;
+		t.after(() => (ImapFlow.prototype.connect = connect));
+		ImapFlow.prototype.connect = async function () {
+			this.emit("error", Object.assign(new Error(`said ${LOGIN.pass}\r\nforged`), { code: "ECONNRESET" }));
+			throw new Error("closed");
+		};
+		const { lines } = await logged(loginEnv(1, 1), (mcp) => call(mcp, "list_folders"));
+		assert.deepEqual(
+			lines.filter((line) => line.startsWith("error ")),
+			[
+				'error imap_connection_error account="default" error="Error" code="ECONNRESET" reason="said [password]\\r\\nforged"',
+			],
+		);
+	});
+
 	it("a refused SMTP login, a message refused, and one whose outcome is unknown", async (t) => {
 		for (const [at, outcome, error] of [
 			["AUTH", "failed", "Error"],
@@ -928,6 +980,20 @@ describe("what is logged of a failure (B61)", () => {
 		const { lines } = await logged(env, (mcp) => call(mcp, "list_folders", { account: "all" }));
 		const [{ account, outcome, accounts_failed: failed }] = eventsOf(lines, "tool_call");
 		assert.deepEqual([account, outcome, failed], ["work,home", "ok", "home"]);
+	});
+
+	it("a stderr the client has closed ends nothing: every send is reported as sent", async (t) => {
+		const smtp = await startSmtp();
+		t.after(() => new Promise((resolve) => smtp.server.close(resolve)));
+		const server = startServer({ ...envFor(1, sendEnv(smtp)), SMTP_SAVE_SENT: "false", IMAP_LOG_LEVEL: "debug" });
+		const clientInfo = { name: "test", version: "1" };
+		await server.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo });
+		server.closeStderr();
+		for (let i = 1; i <= 3; i++) {
+			const { content } = await server.request("tools/call", { name: "send_email", arguments: MAIL });
+			assert.deepEqual([JSON.parse(content[0].text).sent, smtp.received.length], [true, i]);
+		}
+		assert.equal((await server.end()).code, 0);
 	});
 
 	it("a log that fails changes no result: an accepted send is reported as sent", async (t) => {

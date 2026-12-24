@@ -5,7 +5,7 @@
  *
  * What a structured line may hold: names from the configuration, counts, times, an error's class and code, and what a
  * server answered to a refused login. Email content is marked (LogContent) and shown only with IMAP_LOG_CONTENT. A tool
- * call's arguments are never logged.
+ * call's arguments are never logged as such; an error's text, which can quote one, is content.
  *
  * @license MIT
  */
@@ -72,6 +72,15 @@ function spellingsOf(pass: string): string[] {
 	return [...spellings];
 }
 
+/** Print one line on stderr. Never throws: a stderr that fails must not keep the line from the log file. */
+function print(line: string): void {
+	try {
+		console.error(line);
+	} catch {
+		/* stderr is gone: there is nowhere to say so. */
+	}
+}
+
 /**
  * Logger: writes the server's messages and log lines. It never throws: a line that can't be written changes nothing for
  * its caller. The first failure is reported on stderr, the later ones aren't.
@@ -126,12 +135,12 @@ export class Logger {
 	 */
 	public write(level: LogLevel, event: string, getFields: () => LogFields, message?: string): void {
 		try {
-			if (message !== undefined) console.error(message);
+			if (message !== undefined) print(message);
 			const toStderr = message === undefined && this.settings.level !== null && this.isShown(level);
 			const toFile = this.isFileOpen && this.isShown(level);
 			if (!toStderr && !toFile) return;
 			const line = this.formatLine(level, event, getFields());
-			if (toStderr) console.error(line);
+			if (toStderr) print(line);
 			if (toFile) this.file?.append(line);
 		} catch (err) {
 			this.reportFailure(err);
@@ -184,11 +193,7 @@ export class Logger {
 		if (this.hasFailed) return;
 		this.hasFailed = true;
 		const reason = err instanceof EmailMcpError ? err.message : "the line could not be made";
-		try {
-			console.error(`[imap-email-mcp] A log line was not written: ${reason}. The tools go on; this is said only once.`);
-		} catch {
-			/* stderr itself failed: there is nowhere left to say it. */
-		}
+		print(`[imap-email-mcp] A log line was not written: ${reason}. The tools go on; this is said only once.`);
 	}
 }
 

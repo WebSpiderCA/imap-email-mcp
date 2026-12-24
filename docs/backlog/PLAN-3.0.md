@@ -150,10 +150,13 @@ finished code.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PR, reviewed by omp.
 5. **Release**. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
    publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
-   **The README must not reach `main` before the package can be on npm** (B69): its install lines name the package, and
-   people read the README on `main`. The workflow publishes only a commit that is on `main` (B71), so there is a gap: the
-   run and its approval. Merge the release PR only when the dry run is green, and the npm organization, the trusted
-   publisher and the `npm` environment are ready; then push the tag at once and approve.
+   npm takes no trusted publisher for a package that doesn't exist, so the owner publishes 3.0.0 by hand, from the tarball
+   that the tag's own run built, while its `publish` job waits for approval. The steps are in B71's spec, "For the close".
+   The README's install lines name the package from the merge into `main` on (B69), so the tag follows the merge at once,
+   with the npm organization, the `npm` environment and `npm login` ready before it. B69's review had planned to publish
+   before the merge, from the release PR's dry run; that leaves no gap, but if the tag's run then packed other bytes,
+   the workflow could never attest 3.0.0 or make its GitHub Release. The trusted publisher is set up within the 2 days
+   before 3.0.1.
 
 ## Decisions
 
@@ -168,4 +171,5 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D52 | 2026-12-23 | The owner: two items may be built at a time ("if you can built 2 tasks at a time lets push finishing 3.0 as fast as possible"), replacing D35's one at a time. Each is built in its own worktree and its own PR, stacked so the stack still merges in order, and each PR still gets its own omp review and fix checks. (B55 was built, and B56 begun, by pi, a local model, as a trial on 2026-12-22; Claude reviewed both in full.) |
 | D53 | 2026-12-23 | The owner ("Stop the server"): a setting whose value isn't one it takes stops the server at startup, naming the setting and the values it takes, as FIX-LOWS (PR #75) built it; not a warning. It is a breaking change of 3.0 and in the CHANGELOG under Breaking. |
 | D54 | 2026-12-23 | The owner ("On for everyone"): the structured results of `list_emails`, `search_emails`, `list_drafts` and `get_thread` (B59b, PR #80) are on for everyone, with no setting. The measured cost: a client that passes both copies to the model spends about 1.8 times the tokens on a 20-message listing (2 times for compact), one that passes only the structured copy about 18 % fewer, and the tool list grows by about 1,140 tokens. |
+| D55 | 2026-12-23 | The owner ("Keep them private"): another account's addresses are never sent to a mail server. `unanswered` with several accounts (B67, PR #82) names only the account's own addresses in the search; mail from the owner's other accounts is left out by this server, from the From of the messages found. |
 | D56 | 2026-12-23 | The owner: three items may be built at a time ("Add a third builder"), replacing D52's two. The rest of D52 is unchanged: each item in its own worktree and its own PR, stacked so the stack still merges in order, each PR with its own omp review and fix checks. |

@@ -36,7 +36,7 @@ Some arguments need a setting too; the [tool reference](../reference/tools.md) m
 
 - Without a folder named, only `INBOX` is listed or searched. Ask for all folders, or name one.
 - A search of all folders skips Trash and Junk.
-- A list has the 20 newest emails unless a `limit` is given; the most is 100. `total_matches` says how many there are.
+- A list has the 20 newest emails unless a `limit` is given; the most is 100. `total_matches` says how many there are; when the server couldn't check them all, `scanned` says how many it checked.
 - `IGNORE_SENDERS` and `HIDE_AUTOMATED` leave email out. The result counts it in `ignored_hidden` and `automated_hidden`.
 - Your mail server does the search, so what counts as a match is up to it.
 
@@ -93,4 +93,4 @@ No tool takes a path. Without these settings it reads and writes none of your fi
 
 ### How do I see what it did?
 
-Set `IMAP_LOG_FILE`. The log has one line for each tool call, send and delete, without email content or passwords. See [Logging](../../README.md#logging).
+Set `IMAP_LOG_FILE`. The log has one line for each tool call, send and delete, without passwords, and without email content unless you turn on `IMAP_LOG_CONTENT`. See [Logging](../../README.md#logging).

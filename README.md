@@ -22,14 +22,14 @@ The review that produced this fork found a delete that could empty a whole folde
 
 ### Verify a release
 
-From 3.0.0 on, GitHub Actions builds, tests and publishes each release ([`release.yml`](.github/workflows/release.yml)), and the [GitHub Release](https://github.com/WebSpiderCA/imap-email-mcp/releases) holds the tarball npm got and a list of its dependencies (an SPDX SBOM). To check that a tarball was built by that workflow from the tag, and not by someone else, use the [GitHub CLI](https://cli.github.com/):
+From 3.0.0 on, GitHub Actions builds, tests and packs each release once ([`release.yml`](.github/workflows/release.yml)). npm gets that tarball, and the [GitHub Release](https://github.com/WebSpiderCA/imap-email-mcp/releases) holds it with a list of its dependencies (an SPDX SBOM). To check that a tarball was built by that workflow from the tag, and not by someone else, use the [GitHub CLI](https://cli.github.com/):
 
 ```bash
 gh release download v3.0.0 -R WebSpiderCA/imap-email-mcp
 gh attestation verify webspiderca-imap-email-mcp-3.0.0.tgz -R WebSpiderCA/imap-email-mcp --signer-workflow WebSpiderCA/imap-email-mcp/.github/workflows/release.yml --source-ref refs/tags/v3.0.0
 ```
 
-Add `--predicate-type https://spdx.dev/Document/v2.3` to check the SBOM the same way. It names the versions the release was built and tested with; an install may pick newer ones. `npm pack @webspiderca/imap-email-mcp@3.0.0` downloads npm's copy, which passes the same check.
+The SBOM is attested as a statement about the tarball: the same command, with `--predicate-type https://spdx.dev/Document/v2.3` added and still naming the `.tgz`, checks it. It names the versions the release was built and tested with; an install may pick newer ones. `npm pack @webspiderca/imap-email-mcp@3.0.0` downloads npm's copy, which passes the same check.
 
 In a project that has the package installed, `npm audit signatures` checks npm's signature on every package, and the provenance of those that have one. These checks say where a release was built, not that its code is safe: still review it.
 
@@ -58,8 +58,8 @@ Then, in the examples below, use `node /path/to/imap-email-mcp/dist/index.js`, w
 First save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
 
 - **Windows:** `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass`
-- **macOS:** `security add-generic-password -s imap-email-mcp -a imap-email-mcp -w`
-- **Linux:** `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp`
+- **macOS:** `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w`
+- **Linux:** `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp` (`secret-tool` is in the package `libsecret-tools` on Debian/Ubuntu, `libsecret` on Fedora/Arch)
 
 With a clone, use its script instead, from the clone's folder. It also checks that the password can be read back:
 
@@ -78,6 +78,8 @@ claude mcp add imap-email -s user \
   -- npx -y @webspiderca/imap-email-mcp
 ```
 
+> **On Windows,** write the command on one line, without the backslashes. In PowerShell also put the `--` in quotes (`'--'`): where Claude Code was installed with npm, PowerShell drops a bare `--`, and `claude` then takes `-y` for an option of its own.
+
 > **Warning:** `-e IMAP_PASSWORD='your-app-password'` instead also works, but the password then sits in your shell's history and in plain text in Claude Code's config. If you use it, wrap a password with special shell characters (`%`, `^`, `*`, `$`, `!`, etc.) in single quotes, and clear the line from your history afterwards.
 
 > **Sending through another host:** with `ALLOW_SEND=true` and an `SMTP_HOST` that isn't `IMAP_HOST` (Gmail's `smtp.gmail.com`, say), also pass `-e SMTP_PASSWORD_CREDENTIAL=imap-email-mcp` (the same name is fine): the IMAP password is never sent to another host on its own.
@@ -95,9 +97,9 @@ Remove with:
 claude mcp remove imap-email -s user
 ```
 
-### Cursor
+### Cursor (now Grok Build)
 
-Add to `~/.cursor/mcp.json` in your home folder:
+Cursor is now called Grok Build; its settings folder is still `.cursor`. Add to `~/.cursor/mcp.json` in your home folder:
 
 ```json
 {
@@ -121,6 +123,7 @@ Add to `~/.cursor/mcp.json` in your home folder:
 Add to your config file:
 - **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
 - **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+- **Linux:** `~/.config/Claude/claude_desktop_config.json`
 
 ```json
 {
@@ -192,7 +195,7 @@ Add to your config file:
 | `HIDE_AUTOMATED` | `false` | `true` makes `hide_automated` the default for this account: mail with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or `Precedence: bulk`, `list` or `junk`, is left out unless a call says `hide_automated: false`. Only `true` or `false`. See [Ignoring automated senders](#ignoring-automated-senders) |
 | `IMAP_ACCOUNTS_FILE` | none | Absolute path of a JSON file of accounts, for one server serving several mailboxes; see [Several accounts](#several-accounts), which also gives the numbered form of each setting above (`IMAP_1_HOST`, …) |
 | `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, one that exists and isn't a folder, one that can't be checked (on Linux and macOS, for example a path through a file), or on Linux and macOS one that group or others can write (or, while it doesn't exist, one that would be made in such a folder) stops the server at startup. Server-wide |
-| `IMAP_LOG_FILE` | none (off) | Absolute path of a log file, made readable by your user only; see [Logging](#logging). Server-wide |
+| `IMAP_LOG_FILE` | none (off) | Absolute path of a log file, made readable by your user only on Linux and macOS (on Windows its folder decides who can read it); see [Logging](#logging). Server-wide |
 | `IMAP_LOG_LEVEL` | none | `error`, `warn`, `info` or `debug` (any case): how much is logged, on stderr too once this is set. The file's level is `info` without it. Any other value stops the server at startup. Server-wide |
 | `IMAP_LOG_CONTENT` | `false` | `true` lets the log hold email content, at `IMAP_LOG_LEVEL=debug`; only for debugging. Only `true` or `false`. Server-wide |
 | `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
@@ -401,8 +404,8 @@ same way, with every folder above that. That nearest one may not be a shared fol
 someone else could make your folder first: make it yourself (`mkdir -m 700`), or choose a place in your home folder. A
 symlink on the way whose target is missing is refused too. The file holds, per account and folder, the folder's
 UIDVALIDITY, the highest UID marked and when, plus a 16-character hash of the account's host, port and user: no
-password, no message content, no subjects and no addresses. Nothing is stored on the mail server and nothing is changed there: folders are opened read-only and no
-message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID while the UIDVALIDITY is
+password, no message content, no subjects and no addresses. Nothing is stored on the mail server and nothing is changed
+there: folders are opened read-only and no message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID while the UIDVALIDITY is
 the same), writes a new file and renames it over `state.json`, so a reader never sees half a file.
 
 **Several server processes can share the folder** (two MCP clients on one computer, say), all of version 3.0 or later: a
@@ -491,20 +494,30 @@ Three things help an assistant answer what's waiting without tripping over a con
 
 **`unanswered: true`** on `list_emails` and `search_emails` (with or without `all_folders`, with `new_only`, and for
 each account in a call across accounts) lists only mail nobody has answered: no `\Answered` flag, not a draft, and
-not from your own addresses (the address in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER` of every account; a login that
-isn't an address, such as `jsmith`, is left out). It is part of the server's search (`UNANSWERED UNDRAFT NOT (OR FROM …
-FROM …)`), so `limit` and `total_matches` count only that mail, and it combines with `unseen_only`, the dates, `IGNORE_SENDERS` and
-`hide_automated` as the other filters do. What it can't know:
+not from your own addresses (the address in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`; a login that isn't an address,
+such as `jsmith`, is left out). It is part of the server's search (`UNANSWERED UNDRAFT NOT (OR FROM … FROM …)`), so
+`limit` and `total_matches` count only that mail, and it combines with `unseen_only`, the dates, `IGNORE_SENDERS` and
+`hide_automated` as the other filters do.
+
+**With several accounts, mail from your other accounts' addresses is left out too**: a reply you sent from your personal
+address in a work conversation isn't listed as waiting. No mail server is ever told another account's address: the search
+names only the account's own, and this server then reads the From of the messages found and leaves the others out, by
+the whole address (not a substring). `limit` is still filled, and `total_matches` counts only what may be listed, as
+long as at most 2,000 messages a call (per account) need checking. With more, only the newest are checked, 100 at a
+time until `limit` are found, at most 2,000, and the result says so as it does for `has_attachment`: `scanned` instead
+of `total_matches`, `scan_limit_reached: true` when the check stopped at its bound, and with `all_folders`
+`folders_not_scanned` and `folders_by_uid` (see Listing and search). `ignored_hidden` and `automated_hidden` count what
+those rules hid in the search, so they may count mail from your other accounts too.
+
+What it can't know:
 
 - It goes by the `\Answered` flag. A reply sent from another client that doesn't set it leaves the original
   "unanswered" (most clients set it), and mail answered before you used such a client may never have had it.
-- Your addresses are matched as the server's `SEARCH FROM` matches, a substring of the whole From field, display name
+- From is what the sender wrote. Mail that claims to be from one of your addresses, any account's, counts as yours here
+  and in the reply check below. That hides only the message itself: someone else's newer message still counts.
+- The account's own addresses are matched as the server's `SEARCH FROM` matches, a substring of the whole From field, display name
   included: `me@example.com` also leaves out `jime@example.com`, and a sender whose display name holds your address
   (`"me@example.com" <x@elsewhere.example>`) drops out of the list.
-- With several accounts, your addresses are every account's, here and in the reply check below: a reply you sent from
-  your personal address in a work conversation isn't listed as waiting. So each account's mail server gets your other
-  accounts' addresses in the search. Who a reply goes to is unchanged: only the replying account's own addresses are left
-  out, so `reply_all` keeps your other address when it is in To or Cc.
 
 **`\Answered` after a reply is sent.** `send_email` with `reply_to_uid` flags the original `\Answered` once the SMTP
 server took the reply: `reply_to_folder` (default INBOX) is opened read-write and that one UID gets `+FLAGS
@@ -523,7 +536,8 @@ conversation of the message replied to is found as `get_thread` finds it, on the
 in it from someone other than you is there, the reply is refused and nothing is saved or sent: replying to an older
 message re-adds people the conversation dropped and may answer a question already settled. Your own later messages,
 from any of your accounts' addresses, don't count, so a follow-up after your own reply ("one more thing") goes ahead.
-The error names the newer message:
+Who the reply goes to doesn't depend on that: `reply_all` leaves out only the replying account's own addresses, and
+keeps your other account's address when it is in To or Cc. The error names the newer message:
 
 ```
 UID 1 in "INBOX" is not the latest message in its conversation: a newer one from someone else is UID 2 in "INBOX".
@@ -538,8 +552,9 @@ reply_to_latest: false to reply to UID 1 anyway. Nothing was saved or sent.
 Anyone who has one of the conversation's Message-IDs (every recipient of a message in it) can send a "newer"
 message, with any From, so the refusal never only points the reply there: it says where a reply to it would go (its
 Reply-To, else its From, leaving out this account's own addresses, adding `(its Reply-To, which differs from its
-From)` when they differ), labels its date, From and Subject as the sender's text (each on one line and cut at 200 characters with `…`), and asks the client to
-confirm with you before replying to it, preferably as a draft. The reply is never switched to the newer message.
+From)` when they differ), labels its date, From and Subject as the sender's text (each on one line and cut at 200
+characters with `…`), and asks the client to confirm with you before replying to it, preferably as a draft. The reply is
+never switched to the newer message.
 INTERNALDATE counts whole seconds: a message that arrived in the same second as the original counts as newer when it
 is in the same folder with a higher UID; in another folder (where UIDs can't be compared) the reply goes ahead with
 `reply_to_latest: "not checked: UID <n> in "<folder>" arrived in the same second as this message, …"`.
@@ -623,7 +638,8 @@ results; one `get_thread` with `include_text` is about 1,850.
 
 The server prints a few plain messages on stderr: that it is running, why it can't start, and IMAP connection errors.
 Many MCP clients keep those in a log of their own. For more, set `IMAP_LOG_FILE` to a file, or `IMAP_LOG_LEVEL` to get
-the same lines on stderr. There is one line per event:
+the same lines on stderr, where the messages above stay plain. If your client leaves stderr open but never reads it, use
+the file: the server waits once stderr is full. There is one line per event:
 
 ```text
 2026-12-23T10:15:02.114Z info tool_call tool="send_email" account="work" ms=412 outcome="ok"
@@ -633,7 +649,7 @@ the same lines on stderr. There is one line per event:
 | Level | What it adds |
 |-------|--------------|
 | `error` | `startup_failed` and `imap_connection_error` |
-| `warn` | `login_refused` with the server's reason, a `send` that failed or whose outcome is unknown, a `tool_call` that failed |
+| `warn` | `content_logged` (the warning below), `login_refused` with the server's reason, a `send` that failed or whose outcome is unknown, a `tool_call` that failed |
 | `info` | `startup`, every other `tool_call`, accepted `send`s and each `delete`, with counts |
 | `debug` | `tool_result`: how long each call's result was |
 
@@ -642,13 +658,15 @@ arguments of a tool call. A failed call has the kind of error (`error="InputErro
 
 **Email content** is left out: a result is logged as `<content: 5120 chars>`. To see it while debugging, set
 `IMAP_LOG_CONTENT=true` with `IMAP_LOG_LEVEL=debug`. The server warns at startup while it is on. The log then holds what
-your mail holds, so turn it off and delete the file afterwards. Passwords are still replaced by `[password]`.
+your mail holds, and the text of errors, which can quote an argument, so turn it off and delete the file afterwards.
+Passwords are still replaced by `[password]`.
 
 **The file:** its folder must exist. On Linux and macOS the file is made with mode 600, and the server doesn't start when
-others can read or write it, or can write its folder or one above it. On Windows choose a folder only your account can
-read. A link, a file with another hard link, a file inside an `ATTACHMENT_DIR` or one another setting uses is refused. At
-10 MiB the file is renamed to `<name>.1`, replacing the last one. Several servers can share one file. If a line can't be
-written, stderr says so once and the tools go on.
+others can read or write it, or can write its folder or one above it. On Windows none of that is set or checked: whoever
+can read the folder can read the file, so choose one only your account can read. A link, a file with another hard link, a
+file inside an `ATTACHMENT_DIR` or one another setting uses is refused. At 10 MiB the file is renamed to `<name>.1`,
+replacing the last one. Several servers can share one file. If a line can't be written, stderr says so once and the tools
+go on.
 
 ### Keeping your password out of the config
 
@@ -664,7 +682,7 @@ written, stderr says so once and the tools go on.
      ./scripts/save-password.sh imap-email-mcp
      ```
 2. In the MCP client's config, replace `IMAP_PASSWORD=...` with `IMAP_PASSWORD_CREDENTIAL=imap-email-mcp`. For a name with spaces, quotes, a backslash or a control character, copy the JSON line the script printed into the client's JSON config as it is (it is already escaped); in a shell command such as `claude mcp add -e`, quote the name for that shell. For a separate SMTP password, save a second one and set `SMTP_PASSWORD_CREDENTIAL`; otherwise SMTP uses the IMAP password, but only when `SMTP_HOST` is unset or the same host as `IMAP_HOST`. For a provider with its own SMTP host (Gmail, Outlook, Yahoo, ...) set `SMTP_PASSWORD_CREDENTIAL` to the same name.
-3. To delete it: the same command with `--remove`.
+3. To delete it: the same command with `--remove`. Without a clone: `cmdkey /delete:imap-email-mcp` (Windows), `security delete-generic-password -s imap-email-mcp -a imap-email-mcp` (macOS) or `secret-tool clear service imap-email-mcp application imap-email-mcp` (Linux).
 
 How it works:
 
@@ -674,7 +692,7 @@ How it works:
 - The value is used exactly as stored, a trailing newline included. On macOS the server reads the `password:` line of `security -g`, which shows any password with a byte outside printable ASCII as hex (`0x...`): that is decoded, so a non-ASCII password works (`-w` would print it as bare hex, which can't be told from a password that is itself hex). On Windows the value must be UTF-16 text, as `cmdkey`, the Control Panel and `save-password.ps1` store it; another encoding (an odd number of bytes, a broken character) is refused at startup, never decoded into the wrong password.
 - **A credential you create by hand** must carry the mark too:
   - Windows: a **Generic** credential whose address is the name and whose user name is `imap-email-mcp`: `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass` (it asks for the password), or in Control Panel > Credential Manager > Windows Credentials > Add a generic credential. To mark one you made before 2.1.1, edit it there and set its user name to `imap-email-mcp`, or make it again.
-  - macOS: `security add-generic-password -s imap-email-mcp -a imap-email-mcp -w` (as the last option, `-w` makes `security` ask for the password). An item with another account isn't read: delete it and add it again with `-a imap-email-mcp`.
+  - macOS: `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w` (as the last option, `-w` makes `security` ask for the password; `-U` replaces the one you saved before). An item with another account isn't read: delete it and add it again with `-a imap-email-mcp`.
   - Linux: `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp` (it asks for the password). An item without the `application` attribute isn't read: store it again with it.
 - The scripts replace or remove only credentials they created themselves (`save-password.ps1` marks them with its comment and the user name `imap-email-mcp`, `save-password.sh` with its account or `application` attribute, `imap-email-mcp`), and refuse a name another program's credential already uses.
 - With standard input redirected, `save-password.ps1` and (on Linux) `save-password.sh` read the password as one line from it, for scripted setups. Windows PowerShell 5.1 pipes text to a program as ASCII (`$OutputEncoding`), so a piped password's non-ASCII characters arrive as `?`: `save-password.ps1` warns when a piped password holds a `?`. Type the password at the prompt, or set `$OutputEncoding = New-Object System.Text.UTF8Encoding $false` before piping.
@@ -724,7 +742,7 @@ The [tool reference](docs/reference/tools.md) has every tool's arguments, their 
 | `get_thread` | The conversation a message is in, oldest first, at most 50 (the 50 newest with `truncated: true` and `total`), each as in `list_emails` with its `folder`, `message_id` and `in_reply_to`. On Gmail (`X-GM-EXT-1`) one search by its thread ID in All Mail (UIDs and `folder` are All Mail's; a start message All Mail leaves out, in Spam or Trash, is listed from its own folder). Elsewhere, or when Gmail has no All Mail folder, it can't be searched or the search finds nothing (`method: "headers"`), only the message's folder, Sent and INBOX are searched: for messages with the same subject (`Re:`, `Fwd:`, `Fw:`, `AW:`, `SV:`, `Antw:` ignored) and by Message-ID, In-Reply-To, References and `X-Forwarded-Message-Id` (forwards), following every link found, so a long Outlook conversation (each reply citing only its parent) is found whole. Only messages linked to this one through message IDs are listed: another conversation with the same subject never is. `links_not_followed: true` means a bound left some out and messages may be missing: by thread ID (`method: "gmail_thread_id"`), a thread of more than 1,000 messages (the newest 1,000 are read); by headers (`method: "headers"`, on Gmail too), 500 IDs, 1,000 messages kept or read by ID, 1,000 same-subject messages or 100 searches per folder, or IDs not followed: a found message's References past its first and newest 50 (so a stranger's message with thousands of IDs holds only those), and IDs no search can take (a quote, a backslash, non-ASCII, over 900 characters). A message in two folders is listed once (by Message-ID), from the copy that arrived first, so a later message reusing an ID (a stranger's, say, copying your reply's Message-ID into your INBOX) never replaces your copy in Sent; when copies of one Message-ID differ in From, Subject or Date, the listed ones carry `duplicate_message_id: true` (and the start message is listed too when it is the later one). `message_id` and `in_reply_to` are the first ID of each header of at most 900 bytes. `folders_searched` lists the folders searched, `folders_failed` any where a search failed. `include_text: true` adds each message's text, trimmed unless `trim: false`, within one `MAX_BODY_CHARS` budget filled newest first (see [Reading less](#reading-less)); does not mark anything read |
 | `list_drafts` | List drafts, with the same fields as `list_emails` |
 | `get_draft` | Read one draft, with its HTML; attachments as in `get_email` |
-| `create_draft` | New draft; `reply_to_uid` makes it a threaded reply that quotes the original's text (`quote_original: false` to leave it out); `reply_all: true` also addresses the original's To and Cc, leaving out your own addresses; signed from `SIGNATURE_FILE` when set (`signature: false` to leave it out); `body_format: "markdown"` makes the HTML part from the body (see Markdown); `attachments` attaches files from `outbox/` by name (only with `ATTACHMENT_DIR`); `forward_uid` forwards a message instead, with its attachments (`include_attachments: false` to leave them out; see Forwarding); a reply to a message that isn't the newest in its conversation from someone else is refused unless `reply_to_latest: false` (see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies)) |
+| `create_draft` | New draft; `reply_to_uid` makes it a threaded reply that quotes the original's text (`quote_original: false` to leave it out); `reply_all: true` also addresses the original's To and Cc, leaving out the account's own addresses; signed from `SIGNATURE_FILE` when set (`signature: false` to leave it out); `body_format: "markdown"` makes the HTML part from the body (see Markdown); `attachments` attaches files from `outbox/` by name (only with `ATTACHMENT_DIR`); `forward_uid` forwards a message instead, with its attachments (`include_attachments: false` to leave them out; see Forwarding); a reply to a message that isn't the newest in its conversation from someone else is refused unless `reply_to_latest: false` (see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies)) |
 | `update_draft` | Replace a draft (only a message flagged `\Draft`); omitted fields keep their values, recipients, Reply-To and attachments included; a new body gets the signature unless it already has one; `body_format: "markdown"` as in `create_draft`, replacing the text and the HTML; `attachments` replaces the draft's attachments with files from `outbox/` (`[]` removes them) |
 | `move_email` | Move one email, or many (`uids`, up to 200), to another folder; each UID's outcome is reported |
 | `mark_email` | Mark one email, or many (`uids`, up to 200), read/unread, flagged/unflagged; `not_updated` when the server refused a change |
@@ -745,12 +763,13 @@ Every `uid` must be a single message UID; ranges such as `1:*` are rejected. Wit
 **Markdown.** With `body_format: "markdown"`, `create_draft`, `update_draft` and `send_email` read `body` as Markdown and send it twice: as HTML, and as plain text, which is the Markdown itself with each link as `text (url)`. `body` is then required, and `html` can't be given. The default, `"text"`, sends the body as typed.
 
 - Headings, lists, quotes, code, tables, emphasis and links are supported; each line break is kept. The HTML has no styles, classes or scripts, and raw HTML in the body is shown as text.
-- A link goes only to an `http:`, `https:` or `mailto:` address; any other is left as text. An image becomes a link with its alt text, so opening the mail loads nothing. An address without `<` and `>` around it stays text.
-- Your signature, a reply's quote and a forwarded text are never read as Markdown. That holds when you give `update_draft` a draft's own text back too: from the first `-- ` line or `---------- Forwarded message ----------` line on, or for a quote at the very end (`... wrote:`, then lines starting with `>`), the body stays as typed.
-- `update_draft` replaces both parts, so an image embedded in the old HTML is no longer shown. It stays attached unless you give `attachments`. `get_draft` gives the plain text, where the links are no longer Markdown: write them again to keep them as links.
-- At most 1,000,000 characters, and lists and quotes nested at most 100 levels deep (a list counts as two); over either, nothing is saved or sent.
+- A link goes only to an `http:`, `https:` or `mailto:` address; any other is left as text. An image becomes a link with its alt text, so opening the mail loads nothing. A bare address (not in a Markdown link, and without `<` and `>` around it) stays text.
+- Your signature, a reply's quote and a forwarded text are never read as Markdown. That holds when you give `update_draft` a draft's own text back too: from the first `-- ` line or `---------- Forwarded message ----------` line on, or for a quote at the very end (`... wrote:`, then lines starting with `>`), the body stays as typed. In a new body too, wherever such a line is: a lone `-- ` in a code block, or a quote you end your mail with.
+- **Give `body_format: "markdown"` again each time you give `update_draft` a new body** for a draft made with it. A new `body` alone changes only the plain text, as it always has: the draft keeps its old HTML, which is what most mail programs show.
+- `update_draft` with Markdown replaces both parts, so an image embedded in the old HTML is no longer shown. It stays attached unless you give `attachments`. `get_draft` gives the plain text, where the links are no longer Markdown: write them again to keep them as links.
+- At most 1,000,000 characters of Markdown (what stays as typed isn't counted), and lists and quotes nested at most 99 levels deep (a list counts as two); over either, or when a body takes over 5 seconds to read (only text built to be slow does), nothing is saved or sent.
 
-**Replies.** With `reply_to_uid`, To is the original's Reply-To (or From); `reply_all: true` adds its To, and Cc gets its Cc. Your own addresses (the address in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`) are left out and each address appears once; if only Cc is left, its first address moves to To. An explicit `to` or `cc` replaces that computed field (a blank one counts as not given); in a reply to your own message where only an explicit `cc` is left, its first address moves to To. When the computed To is the original's Reply-To and that isn't its From, the result has `reply_to_differs: { from, reply_to }`: the sender chose where your reply goes, so check it. Recipients come from the original's address headers, never from its text or display names. In-Reply-To and References name the original's Message-ID and its References' IDs, each at most 900 bytes (a longer one is left out, so no header line passes RFC 5322's 998), and References keeps the thread's first ID and the newest 19. The original's plain text is quoted below your body (`On <date>, <sender> wrote:`, each line prefixed `> `, at most 50,000 characters, counted as Unicode code points); with `html`, the same text is added as escaped HTML (the attribution in a `<p>`, the text in a `<blockquote>`). The original's HTML is never copied, so its remote images and scripts stay out of your mail. A reply is refused when its conversation has a newer message from someone else (`reply_to_latest: false` replies anyway), and a sent reply flags its original `\Answered`; see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies).
+**Replies.** With `reply_to_uid`, To is the original's Reply-To (or From); `reply_all: true` adds its To, and Cc gets its Cc. The account's own addresses (the address in its `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`; not those of your other accounts) are left out and each address appears once; if only Cc is left, its first address moves to To. An explicit `to` or `cc` replaces that computed field (a blank one counts as not given); in a reply to your own message where only an explicit `cc` is left, its first address moves to To. When the computed To is the original's Reply-To and that isn't its From, the result has `reply_to_differs: { from, reply_to }`: the sender chose where your reply goes, so check it. Recipients come from the original's address headers, never from its text or display names. In-Reply-To and References name the original's Message-ID and its References' IDs, each at most 900 bytes (a longer one is left out, so no header line passes RFC 5322's 998), and References keeps the thread's first ID and the newest 19. The original's plain text is quoted below your body (`On <date>, <sender> wrote:`, each line prefixed `> `, at most 50,000 characters, counted as Unicode code points); with `html`, the same text is added as escaped HTML (the attribution in a `<p>`, the text in a `<blockquote>`). The original's HTML is never copied, so its remote images and scripts stay out of your mail. A reply is refused when its conversation has a newer message from someone else (`reply_to_latest: false` replies anyway), and a sent reply flags its original `\Answered`; see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies).
 
 **Forwarding.** With `forward_uid` (and `forward_folder`, default INBOX), `create_draft` and `send_email` forward that message: your body and signature, then a `---------- Forwarded message ----------` block with the original's From, Date, Subject, To and Cc (each on one line: control characters, line and paragraph separators and bidi controls in them become spaces), then its plain text, unquoted (at most 50,000 characters; `[forwarded text truncated]` marks a cut). The subject is `Fwd: <original subject>` (not doubled; a `subject` you give wins, a blank one doesn't). `to` is required: a forward is never addressed from the original, and it can't be combined with `reply_to_uid`, `reply_to_folder`, `reply_all`, `quote_original` or `reply_to_latest`. With `html`, or when the original has HTML, the message also has an HTML part: your HTML (or your text) and the same block as escaped text; the original's HTML, its scripts and its images are never copied. The original's attachments come along, as `download_attachment` counts them (not embedded images, body text parts or signatures), each with its filename and type, before any `attachments` from `outbox/`; the result's `forwarded_attachments` lists them (`filename`, `size`, and `risky: true` for a type that runs code when opened, as `download_attachment` flags it: it goes out from your address, so check it). A forwarded message (`.eml`, `message/rfc822`) whose bytes can't be sent as 8-bit text (a NUL, a bare CR, a line over 998 bytes) goes as `application/octet-stream` (base64) under the same name. A bare LF is a line break and stays 7bit or 8bit: the saved draft and the Sent copy keep it, and sending makes it CRLF. A forward carries at most 100 attachments, and with the `outbox/` files the message is at most 25 MiB once encoded; over either nothing is saved or sent (an original with more parts is refused from its structure, before any is fetched) and the error says so, and `include_attachments: false` forwards without them. An original over 50 MiB is refused, as `get_email` refuses it, and so is one whose structure the server doesn't give unless `include_attachments: false`. The forward starts a new conversation (no In-Reply-To or References); the original's Message-ID, when it is exactly one ID, is kept in `X-Forwarded-Message-Id` so `get_thread` can link the forward back to it. That header goes to the forward's recipients too, and a Message-ID can name the original sender's mail host (`...@mail.corp.example`): little next to the forwarded headers and text themselves, but leave the forward out if that host must stay private. `update_draft` on a forwarded draft keeps its attachments and that header, but a new `body` replaces the whole body, the forwarded block included, as for any draft. Reading the original doesn't mark it read.
 
@@ -850,7 +869,7 @@ The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://g
 
 `test/credentials.test.js` covers the credential-store reader (`src/lib/credentials.js`) with a stand-in for `execFile` on every OS, and `save-password.sh`'s Linux path under bash with stand-ins for `uname` and `secret-tool` (on Windows, Git for Windows' bash); on Windows it also writes uniquely named test credentials to Credential Manager (directly and through `save-password.ps1`), reads them back with the server's reader, starts `src/index.js` with one, and deletes them.
 
-Embedding the server (`loadConfig`, `validateConfig` and `prepareAttachments` are in `src/lib/config.js`, `createServer` in `src/lib/server.js`): `loadConfig` only records `IMAP_PASSWORD_CREDENTIAL` / `SMTP_PASSWORD_CREDENTIAL`; call `resolvePasswords(config)` from `src/lib/credentials.js` between `validateConfig` and `createServer`, as `src/index.js` does, or the server has no password; then `config.logger.openFile()`, which makes `IMAP_LOG_FILE` and returns the problem or null (without it nothing goes to the file); then `prepareAttachments(config)`, which creates `ATTACHMENT_DIR`'s `outbox/` and `received/` and returns any problems as `validateConfig` does (`validateConfig` only checks the folder, so a startup that stops on its password creates nothing).
+Embedding the server (`loadConfig`, `validateConfig` and `prepareAttachments` are in `src/lib/config.js`, `createServer` in `src/lib/server.js`): `loadConfig` only records `IMAP_PASSWORD_CREDENTIAL` / `SMTP_PASSWORD_CREDENTIAL`; call `resolvePasswords(config)` from `src/lib/credentials.js` between `validateConfig` and `createServer`, as `src/index.js` does, or the server has no password; then `config.logger?.openFile()`, which makes `IMAP_LOG_FILE` and returns the problem or null (without it nothing goes to the file); then `prepareAttachments(config)`, which creates `ATTACHMENT_DIR`'s `outbox/` and `received/` and returns any problems as `validateConfig` does (`validateConfig` only checks the folder, so a startup that stops on its password creates nothing).
 
 The code is in `src/`: `src/index.js` is the stdio entry and the only place the pieces are put together (configuration, its checks, the stored passwords, the attachment folders, the server). `src/lib/` holds the modules, one responsibility each: `config.js` (the environment, `IMAP_TOOLS`, the startup checks), `credentials.js`, `validation.js` (tool arguments), `imapClient.js` and `smtpClient.js` (the connections; no tool rules), `search.js`, `thread.js`, `message.js`, `messageParts.js`, `move.js`, `compose.js`, `send.js`, `attachments.js`, `logger.js` and `logFile.js` (the only place that prints) and a few small shared ones, and `tools/` the tools by group (`read.js`, `drafts.js`, `organise.js`, `attachments.js`, `send.js`, and `common.js` for what they share); `server.js` assembles the tool list and handlers and makes the MCP server. A module imports only from modules below it (tools from the feature modules, those from the clients), never in a cycle, and exports only what another module or a test uses. The rules every change keeps: arguments are validated before anything is sent to a server; every loop over the server's data is bounded; a lost connection in a bulk operation reports the rest as `not_attempted`. `scripts/` holds the password scripts. The tests are split the same way (`test/read.test.js`, `test/drafts.test.js`, ..., `test/config.test.js`, `test/credentials.test.js`, and `test/tools.test.js` for every tool end to end), with the mock servers and the MCP client helpers in `test/support/`.
 
