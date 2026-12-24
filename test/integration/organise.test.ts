@@ -1,12 +1,14 @@
 // Moving, marking and deleting on two real Dovecots (B63): one with UIDPLUS and MOVE, one that lists neither. On both,
 // a message another client flagged \Deleted must survive everything done to the others.
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { call } from "../support/mcp.ts";
-import { accountEnv, connect, contents, mail, reset, seed } from "./servers.ts";
+import { accountEnv, connect, contents, mail, reset, seed, type SeedMessage } from "./servers.ts";
+import type { InspectedMessage } from "../support/mocks.ts";
 
 /** INBOX before each test. `pending` is the message flagged \Deleted that was never expunged. */
-const INBOX = [
+const INBOX: SeedMessage[] = [
 	{ raw: mail({ id: "one", subject: "One" }) },
 	{ raw: mail({ id: "pending", subject: "Pending" }), flags: ["\\Deleted"] },
 	{ raw: mail({ id: "two", subject: "Two" }), flags: ["\\Seen"] },
@@ -16,32 +18,35 @@ const INBOX = [
 /** What delete and move say of the original without UIDPLUS. */
 const FLAGGED = /^flagged \\Deleted in the source folder, not removed/;
 
-for (const server of ["full", "basic"]) {
+for (const server of ["full", "basic"] as const) {
 	const full = server === "full";
-	const path = (name) => (full ? name : `INBOX.${name}`);
+	const path = (name: string): string => (full ? name : `INBOX.${name}`);
 
 	describe(`organising mail on the ${server} Dovecot`, () => {
-		let mcp;
-		let one;
-		let pending;
-		let two;
-		let three;
+		let mcp: Client;
+		let one: number;
+		let pending: number;
+		let two: number;
+		let three: number;
 
 		/** A folder as [subject, flags] in UID order. */
-		const state = async (folder) =>
+		const state = async (folder: string): Promise<(string | undefined)[][]> =>
 			(await contents("alice", folder, server)).map((m) => [m.parsed.subject, m.flags.join(" ")]);
 		/** INBOX's expected state: `gone`'s messages removed (full) or left there flagged \Deleted (basic). */
-		const inboxWithout = (...gone) =>
-			[
+		const inboxWithout = (...gone: string[]): string[][] => {
+			const before: [string, string][] = [
 				["One", ""],
 				["Pending", "\\Deleted"],
 				["Two", "\\Seen"],
 				["Three", ""],
-			].flatMap(([subject, flags]) => {
+			];
+			return before.flatMap(([subject, flags]) => {
 				if (!gone.includes(subject)) return [[subject, flags]];
 				return full ? [] : [[subject, `\\Deleted ${flags}`.trim()]];
 			});
-		const checkOriginal = (message) => (full ? assert.equal(message, "removed") : assert.match(message, FLAGGED));
+		};
+		const checkOriginal = (message: unknown): void =>
+			full ? assert.equal(message, "removed") : assert.match(message as string, FLAGGED);
 
 		before(async () => {
 			mcp = await connect(accountEnv("alice", { server }));
@@ -49,7 +54,7 @@ for (const server of ["full", "basic"]) {
 		after(() => mcp?.close());
 		beforeEach(async () => {
 			await reset("alice", server);
-			[one, pending, two, three] = await seed("alice", INBOX, server);
+			[one, pending, two, three] = (await seed("alice", INBOX, server)) as [number, number, number, number];
 		});
 		afterEach(async () => {
 			const survivor = (await contents("alice", "INBOX", server)).find((m) => m.uid === pending);
@@ -61,7 +66,10 @@ for (const server of ["full", "basic"]) {
 			assert.equal(res.moved, true, JSON.stringify(res));
 			checkOriginal(res.source_message);
 			assert.deepEqual(await state("INBOX"), inboxWithout("Two"));
-			const [moved, ...more] = await contents("alice", "Archive", server);
+			const [moved, ...more] = (await contents("alice", "Archive", server)) as [
+				InspectedMessage,
+				...InspectedMessage[],
+			];
 			assert.deepEqual(more, []);
 			assert.equal(moved.uid, res.new_uid);
 			assert.equal(moved.parsed.messageId, "<two@example.net>");
@@ -73,7 +81,7 @@ for (const server of ["full", "basic"]) {
 			const res = await call(mcp, "move_email", { uids: [one, missing, three], target_folder: path("Archive") });
 			assert.deepEqual(res.moved, [one, three], JSON.stringify(res));
 			assert.deepEqual(res.not_found, [missing]);
-			for (const uid of [one, three]) checkOriginal(res.source_message[uid]);
+			for (const uid of [one, three]) checkOriginal((res.source_message as Record<number, string>)[uid]);
 			assert.deepEqual(await state("INBOX"), inboxWithout("One", "Three"));
 			const archive = await contents("alice", "Archive", server);
 			assert.deepEqual(
@@ -81,7 +89,7 @@ for (const server of ["full", "basic"]) {
 				["One", "Three"],
 			);
 			assert.deepEqual(
-				Object.values(res.new_uids),
+				Object.values(res.new_uids as Record<number, number>),
 				archive.map((m) => m.uid),
 			);
 		});
