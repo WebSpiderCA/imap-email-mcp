@@ -1,7 +1,7 @@
 /**
- * IMAP Email MCP Server: the build's last step (D51). `tsc` rewrites a relative `.ts` import path to `.js` in the
- * JavaScript it emits (`rewriteRelativeImportExtensions`), but not in the declarations: a type-only import of
- * `../types/index.ts`, or a declaration that re-exports an importer's binding, keeps its `.ts` path. This rewrites
+ * IMAP Email MCP Server (Enterprise Fork): the build's last step (D51). `tsc` rewrites a relative `.ts` import path to
+ * `.js` in the JavaScript it emits (`rewriteRelativeImportExtensions`), but not in the declarations: a type-only import
+ * of `../types/index.ts`, or a declaration that re-exports an importer's binding, keeps its `.ts` path. This rewrites
  * those paths in every `.d.ts` under `dist/` to `.js`, so the published declarations don't rely on a consumer's
  * TypeScript resolving `.ts`. Usage: `node scripts/fix-dts-imports.js [dir]` (default: the package's `dist/`).
  *

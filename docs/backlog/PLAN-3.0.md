@@ -98,7 +98,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B68** | Markdown bodies rendered to text and HTML (D33; a new dependency, chosen in its Step 0) | S–M | PR #84 |
-| **B69** | The rename (D44) in D28's places. The npm name `@webspiderca/imap-email-mcp` (D48); the `bin` stays `imap-email-mcp`. README install lines and client configs follow | S | To do |
+| **B69** | The rename (D44) in D28's places. The npm name `@webspiderca/imap-email-mcp` (D48); the `bin` stays `imap-email-mcp`. README install lines and client configs follow | S | PR #85 |
 | **B70** | The Claude Code plugin (D33, D47): `.claude-plugin/plugin.json` with `userConfig` for credential *names* and hosts, never passwords; `.mcp.json` pinning the npm version; a skill with the usage rules; a "Data and credentials" section | M | To do |
 
 ### G. Release engineering
@@ -150,6 +150,13 @@ finished code.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PR, reviewed by omp.
 5. **Release**. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
    publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
+   npm takes no trusted publisher for a package that doesn't exist, so the owner publishes 3.0.0 by hand, from the tarball
+   that the tag's own run built, while its `publish` job waits for approval. The steps are in B71's spec, "For the close".
+   The README's install lines name the package from the merge into `main` on (B69), so the tag follows the merge at once,
+   with the npm organization, the `npm` environment and `npm login` ready before it. B69's review had planned to publish
+   before the merge, from the release PR's dry run; that leaves no gap, but if the tag's run then packed other bytes,
+   the workflow could never attest 3.0.0 or make its GitHub Release. The trusted publisher is set up within the 2 days
+   before 3.0.1.
 
 ## Decisions
 

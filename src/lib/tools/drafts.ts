@@ -1,5 +1,6 @@
 /**
- * IMAP Email MCP Server: the drafts group's tools (B16): list_drafts, get_draft, create_draft, update_draft.
+ * IMAP Email MCP Server (Enterprise Fork): the drafts group's tools (B16): list_drafts, get_draft, create_draft,
+ * update_draft.
  *
  * @license MIT
  */

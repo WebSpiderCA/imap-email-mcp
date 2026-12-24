@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: the types two or more modules share (D37), so each is written once. Types only: every import
- * here is `import type`, so nothing of this file is left at runtime but an empty module.
+ * IMAP Email MCP Server (Enterprise Fork): the types two or more modules share (D37), so each is written once. Types
+ * only: every import here is `import type`, so nothing of this file is left at runtime but an empty module.
  *
  * A type only one module uses stays at the top of that module (`AGENTS.md`).
  *

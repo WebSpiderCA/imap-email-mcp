@@ -1,6 +1,7 @@
 /**
- * IMAP Email MCP Server: the classes of the errors the server raises on purpose, reading a caught value, printing an
- * error with its causes, the certificate advice both clients give, and taking the password out of a server's text.
+ * IMAP Email MCP Server (Enterprise Fork): the classes of the errors the server raises on purpose, reading a caught
+ * value, printing an error with its causes, the certificate advice both clients give, and taking the password out of a
+ * server's text.
  *
  * @license MIT
  */

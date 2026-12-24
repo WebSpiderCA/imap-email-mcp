@@ -1,7 +1,7 @@
 {
-	"name": "imap-email-mcp",
+	"name": "@webspiderca/imap-email-mcp",
 	"version": "2.3.0",
-	"description": "MCP server for Claude Code that provides email capabilities through IMAP/SMTP. Read, search, compose, and manage emails from any IMAP provider.",
+	"description": "IMAP Email MCP Server (Enterprise Fork): gives Claude Code and other MCP clients email through IMAP/SMTP. Read, search, compose, and manage emails from any IMAP provider.",
 	"type": "module",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
@@ -83,6 +83,9 @@
 			"eslint --fix"
 		],
 		"*.{json,md,css,html}": "prettier --write"
+	},
+	"publishConfig": {
+		"access": "public"
 	},
 	"files": [
 		"dist/",

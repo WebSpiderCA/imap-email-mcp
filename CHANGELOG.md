@@ -14,6 +14,13 @@ cut with.
 
 ### Breaking
 
+- **The npm package is `@webspiderca/imap-email-mcp`**, this fork's first on npm; `package.json`'s name used to be
+  `imap-email-mcp`, which on npm is the original project. MCP clients can start it with
+  `npx -y @webspiderca/imap-email-mcp` (see [Quick Start](README.md#quick-start)). If you run a clone, the new name changes
+  nothing for you. If your client runs `npx -y github:WebSpiderCA/imap-email-mcp`, change it to the npm package: the GitHub
+  form still works, but it now downloads the development tools and builds the server before the first start, which can take
+  longer than a client waits. The command is still `imap-email-mcp`, and saved passwords, settings and state files keep
+  working.
 - **The entry point is now `dist/index.js`**, built from `src/` by `npm install` (or `npm run build`). An MCP client
   config that runs `node /path/to/imap-email-mcp/src/index.js` must change to
   `node /path/to/imap-email-mcp/dist/index.js` (see [Quick Start](README.md#quick-start)); `package.json`'s `main` and
@@ -55,6 +62,8 @@ cut with.
 
 ### Changed
 
+- **The server is called "IMAP Email MCP Server (Enterprise Fork)"**: in the startup message on stderr, and as the
+  `title` a client may show. The `name` a client is given is still `imap-email-mcp`.
 - **With several accounts, mail from any of your accounts' addresses counts as yours**, in `unanswered: true` and in the
   check that a reply goes to the newest message. A reply you sent from another of your accounts used to be listed as
   unanswered, and used to block a reply to the message before it. No mail server is told another account's address: this

@@ -1,5 +1,6 @@
 /**
- * IMAP Email MCP Server: the read group's tools (B16): list_folders, list_emails, get_email, search_emails, get_thread.
+ * IMAP Email MCP Server (Enterprise Fork): the read group's tools (B16): list_folders, list_emails, get_email,
+ * search_emails, get_thread.
  *
  * @license MIT
  */

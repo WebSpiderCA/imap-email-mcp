@@ -1,9 +1,9 @@
 /**
- * IMAP Email MCP Server: the text of a GitHub Release (B71). Prints one version's section of CHANGELOG.md in the form the
- * releases on GitHub have: each wrapped paragraph on one line (GitHub shows every line break of a release's text), links
- * into the repository pinned to the version's tag, the release's date and commit, and the pull requests merged since the
- * version before. Reads package.json, CHANGELOG.md and git's history in the current directory; no network.
- * Usage: `node scripts/changelog-section.js <version> [commit]` (default commit: HEAD).
+ * IMAP Email MCP Server (Enterprise Fork): the text of a GitHub Release (B71). Prints one version's section of
+ * CHANGELOG.md in the form the releases on GitHub have: each wrapped paragraph on one line (GitHub shows every line
+ * break of a release's text), links into the repository pinned to the version's tag, the release's date and commit, and
+ * the pull requests merged since the version before. Reads package.json, CHANGELOG.md and git's history in the current
+ * directory; no network. Usage: `node scripts/changelog-section.js <version> [commit]` (default commit: HEAD).
  *
  * @license MIT
  */

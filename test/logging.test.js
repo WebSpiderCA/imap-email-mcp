@@ -751,7 +751,7 @@ describe("a whole session over stdio (B61)", () => {
 		assertNoSecret(stderr, ACCOUNTS, "stderr");
 		const started = stderr
 			.split(/\r?\n/)
-			.filter((line) => line.startsWith(`IMAP Email MCP Server ${VERSION} running on stdio, 2`));
+			.filter((line) => line.startsWith(`IMAP Email MCP Server (Enterprise Fork) ${VERSION} running on stdio, 2`));
 		assert.equal(started.length, 1, stderr);
 		return stderr.trimEnd().split(/\r?\n/);
 	}
@@ -767,7 +767,10 @@ describe("a whole session over stdio (B61)", () => {
 		assertNoSecret(text, ACCOUNTS, "the file");
 		assert.ok(!text.includes(MARK), text);
 		const lines = readLog(path);
-		assert.match(lines[0], /^info startup message="IMAP Email MCP Server .* running on stdio, 2 accounts: work /);
+		assert.match(
+			lines[0],
+			/^info startup message="IMAP Email MCP Server \(Enterprise Fork\) .* running on stdio, 2 accounts: work /,
+		);
 		const calls = eventsOf(lines, "tool_call");
 		assert.equal(calls.length, 18);
 		assert.ok(calls.slice(0, -1).every(({ outcome, ms }) => outcome === "ok" && /^\d+$/.test(ms)));

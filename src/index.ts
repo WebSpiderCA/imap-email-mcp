@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * IMAP Email MCP Server: stdio entry point.
+ * IMAP Email MCP Server (Enterprise Fork): stdio entry point.
  *
  * The tools and handlers are in lib/ (lib/server.ts assembles them). Configuration comes from environment variables;
  * see README.md and .env.example.
@@ -19,7 +19,7 @@ import {
 	toolSelection,
 	validateConfig,
 } from "./lib/config.ts";
-import { VERSION } from "./lib/constants.ts";
+import { DISPLAY_NAME, VERSION } from "./lib/constants.ts";
 import { resolvePasswords } from "./lib/credentials.ts";
 import { describeError } from "./lib/errors.ts";
 import { Logger } from "./lib/logger.ts";
@@ -96,7 +96,7 @@ async function main(): Promise<void> {
 			(selection.notes.length ? ` (${selection.notes.join("; ")})` : "")
 		: "";
 	if (config.log.content) logger.write("warn", "content_logged", () => ({ message: CONTENT_WARNING }), CONTENT_WARNING);
-	const running = `IMAP Email MCP Server ${VERSION} running on stdio${accounts}${tools}`;
+	const running = `${DISPLAY_NAME} ${VERSION} running on stdio${accounts}${tools}`;
 	logger.write("info", "startup", () => ({ message: running }), running);
 }
 

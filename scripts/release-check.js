@@ -1,9 +1,9 @@
 /**
- * IMAP Email MCP Server: the release workflow's first check (B71). Reads package.json, CHANGELOG.md and git's history in
- * the current directory and says why a release from here must be refused. For a pushed tag (`RELEASE_TAG` set) any reason
- * fails it; without one (a dry run) the reasons are only printed. Its outputs, for the later jobs, go to `GITHUB_OUTPUT`.
- * Usage, in the workflow: `node scripts/release-check.js`, with `RELEASE_TAG`, `GITHUB_REPOSITORY` and `ENVIRONMENTS_FILE`
- * (GitHub's answer to "list environments").
+ * IMAP Email MCP Server (Enterprise Fork): the release workflow's first check (B71). Reads package.json, CHANGELOG.md
+ * and git's history in the current directory and says why a release from here must be refused. For a pushed tag
+ * (`RELEASE_TAG` set) any reason fails it; without one (a dry run) the reasons are only printed. Its outputs, for the
+ * later jobs, go to `GITHUB_OUTPUT`. Usage, in the workflow: `node scripts/release-check.js`, with `RELEASE_TAG`,
+ * `GITHUB_REPOSITORY` and `ENVIRONMENTS_FILE` (GitHub's answer to "list environments").
  *
  * @license MIT
  */

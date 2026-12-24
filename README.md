@@ -1,8 +1,8 @@
-# IMAP Email MCP Server
+# IMAP Email MCP Server (Enterprise Fork)
 
 A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that provides email capabilities to Claude Code, Claude Desktop, Cursor, and other MCP-compatible AI tools. Connect to any IMAP/SMTP email provider to read, search, compose, and manage emails directly from your AI assistant.
 
-> **This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp) with safety and correctness fixes. The npm package `imap-email-mcp` is the original, so `npx -y imap-email-mcp` does **not** run this fork. Run it from a clone (below) or with `npx -y github:WebSpiderCA/imap-email-mcp`.
+> **This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp) with safety and correctness fixes. This fork's npm package is `@webspiderca/imap-email-mcp`. The one without the scope, `imap-email-mcp`, is the original, so `npx -y imap-email-mcp` does **not** run this fork.
 
 > **What's new:** 2.3.0 adds [several accounts](#several-accounts) in one server (read together with `account: "all"`), [new mail since the last check](#new-mail-since-the-last-check), an [ignore list for automated senders](#ignoring-automated-senders), [compact lists](#compact-lists), [unanswered mail and safer replies](#unanswered-mail-and-safe-replies), and [trimmed reading](#reading-less) with a whole conversation's text in one `get_thread` call. **The entry point moved to `dist/index.js`:** change your MCP client's config (see [Quick Start](#quick-start)). See the [changelog](CHANGELOG.md) for every release.
 
@@ -16,7 +16,7 @@ Before installing, have Claude review the code. For example, in Claude Code:
 
 > Review https://github.com/WebSpiderCA/imap-email-mcp before I install it. Check what it sends where, what it can do to my mailbox and files, whether email content could trick you into harmful actions, and whether its dependencies have known vulnerabilities.
 
-A good review reads the actual source rather than the README. It should also confirm that what you're about to run is that same code. A package published to npm can differ from its GitHub repository, and the original `imap-email-mcp` on npm is not this fork. Re-check after updates, because a server you reviewed once can change.
+A good review reads the actual source rather than the README. It should also confirm that what you're about to run is that same code. A package published to npm can differ from its GitHub repository, and the original `imap-email-mcp` on npm is not this fork. Re-check after updates, because a server you reviewed once can change. To stay on the version you reviewed, name it: `@webspiderca/imap-email-mcp@<version>`.
 
 The review that produced this fork found a delete that could empty a whole folder, header injection, and 20+ known vulnerabilities in its dependencies. None of these were visible from the README.
 
@@ -35,7 +35,13 @@ In a project that has the package installed, `npm audit signatures` checks npm's
 
 ## Quick Start
 
-Requires Node.js 22.18 or later (`node --version`). Clone and install once; `npm install` also builds the server into `dist/`:
+Requires Node.js 22.18 or later (`node --version`). There is nothing to install first: your MCP client starts the server from npm with this command, as the examples below set up.
+
+```bash
+npx -y @webspiderca/imap-email-mcp
+```
+
+**Or run it from a clone**, to read or change the code you run. Clone and install once; `npm install` also builds the server into `dist/`:
 
 ```bash
 git clone https://github.com/WebSpiderCA/imap-email-mcp.git
@@ -43,13 +49,19 @@ cd imap-email-mcp
 npm install
 ```
 
-The examples below run `node /path/to/imap-email-mcp/dist/index.js`; use the full path of your clone. After a `git pull`, run `npm install` (or `npm run build`) again to rebuild `dist/`.
+Then, in the examples below, use `node /path/to/imap-email-mcp/dist/index.js`, with the full path of your clone, instead of `npx -y @webspiderca/imap-email-mcp`. In a JSON config that is `"command": "node"` and `"args": ["/path/to/imap-email-mcp/dist/index.js"]`. After a `git pull`, run `npm install` (or `npm run build`) again to rebuild `dist/`.
 
 ### Claude Code (CLI)
 
 **Important:** Claude Code CLI uses `claude mcp add`, not config files.
 
-First save the mail password in your OS credential store, from the folder of your clone (the script asks for it without echo, so it never reaches your shell history; see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
+First save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
+
+- **Windows:** `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass`
+- **macOS:** `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w`
+- **Linux:** `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp` (`secret-tool` is in the package `libsecret-tools` on Debian/Ubuntu, `libsecret` on Fedora/Arch)
+
+With a clone, use its script instead, from the clone's folder. It also checks that the password can be read back:
 
 ```bash
 ./scripts/save-password.sh imap-email-mcp                                                      # macOS, Linux
@@ -63,8 +75,10 @@ claude mcp add imap-email -s user \
   -e IMAP_USER=you@example.com \
   -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp \
   -e IMAP_HOST=imap.example.com \
-  -- node /path/to/imap-email-mcp/dist/index.js
+  -- npx -y @webspiderca/imap-email-mcp
 ```
+
+> **On Windows,** write the command on one line, without the backslashes. In PowerShell also put the `--` in quotes (`'--'`): where Claude Code was installed with npm, PowerShell drops a bare `--`, and `claude` then takes `-y` for an option of its own.
 
 > **Warning:** `-e IMAP_PASSWORD='your-app-password'` instead also works, but the password then sits in your shell's history and in plain text in Claude Code's config. If you use it, wrap a password with special shell characters (`%`, `^`, `*`, `$`, `!`, etc.) in single quotes, and clear the line from your history afterwards.
 
@@ -83,18 +97,25 @@ Remove with:
 claude mcp remove imap-email -s user
 ```
 
-### Cursor
+### Cursor (now Grok Build)
 
-Add new MCP server:
-- **Name:** `imap-email`
-- **Type:** `command`
-- **Command:** `node /path/to/imap-email-mcp/dist/index.js`
+Cursor is now called Grok Build; its settings folder is still `.cursor`. Add to `~/.cursor/mcp.json` in your home folder:
 
-Then set environment variables in Cursor's MCP settings:
-```
-IMAP_USER=your-email@example.com
-IMAP_PASSWORD=your-app-password
-IMAP_HOST=imap.example.com
+```json
+{
+  "mcpServers": {
+    "imap-email": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@webspiderca/imap-email-mcp"],
+      "env": {
+        "IMAP_USER": "your-email@example.com",
+        "IMAP_PASSWORD": "your-app-password",
+        "IMAP_HOST": "imap.example.com"
+      }
+    }
+  }
+}
 ```
 
 ### Claude Desktop
@@ -102,13 +123,14 @@ IMAP_HOST=imap.example.com
 Add to your config file:
 - **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
 - **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+- **Linux:** `~/.config/Claude/claude_desktop_config.json`
 
 ```json
 {
   "mcpServers": {
     "imap-email": {
-      "command": "node",
-      "args": ["/path/to/imap-email-mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "@webspiderca/imap-email-mcp"],
       "env": {
         "IMAP_USER": "your-email@example.com",
         "IMAP_PASSWORD": "your-app-password",
@@ -650,7 +672,7 @@ go on.
 
 `IMAP_PASSWORD` sits in plain text in your MCP client's config file. Instead, store the password in your operating system's credential store and give the server only its name:
 
-1. From the folder of your clone, save it under a name of your choice (here `imap-email-mcp`). The script asks for the password twice without echo (it is never a command-line argument), saves it, checks it can be read back without printing it, and prints the setting to use (as a JSON string, for the client's config file):
+1. From the folder of your clone, save it under a name of your choice (here `imap-email-mcp`); without a clone, create it by hand (see below). The script asks for the password twice without echo (it is never a command-line argument), saves it, checks it can be read back without printing it, and prints the setting to use (as a JSON string, for the client's config file):
    - **Windows** (Credential Manager, a Generic credential):
      ```powershell
      powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp
@@ -660,7 +682,7 @@ go on.
      ./scripts/save-password.sh imap-email-mcp
      ```
 2. In the MCP client's config, replace `IMAP_PASSWORD=...` with `IMAP_PASSWORD_CREDENTIAL=imap-email-mcp`. For a name with spaces, quotes, a backslash or a control character, copy the JSON line the script printed into the client's JSON config as it is (it is already escaped); in a shell command such as `claude mcp add -e`, quote the name for that shell. For a separate SMTP password, save a second one and set `SMTP_PASSWORD_CREDENTIAL`; otherwise SMTP uses the IMAP password, but only when `SMTP_HOST` is unset or the same host as `IMAP_HOST`. For a provider with its own SMTP host (Gmail, Outlook, Yahoo, ...) set `SMTP_PASSWORD_CREDENTIAL` to the same name.
-3. To delete it: the same command with `--remove`.
+3. To delete it: the same command with `--remove`. Without a clone: `cmdkey /delete:imap-email-mcp` (Windows), `security delete-generic-password -s imap-email-mcp -a imap-email-mcp` (macOS) or `secret-tool clear service imap-email-mcp application imap-email-mcp` (Linux).
 
 How it works:
 
@@ -670,7 +692,7 @@ How it works:
 - The value is used exactly as stored, a trailing newline included. On macOS the server reads the `password:` line of `security -g`, which shows any password with a byte outside printable ASCII as hex (`0x...`): that is decoded, so a non-ASCII password works (`-w` would print it as bare hex, which can't be told from a password that is itself hex). On Windows the value must be UTF-16 text, as `cmdkey`, the Control Panel and `save-password.ps1` store it; another encoding (an odd number of bytes, a broken character) is refused at startup, never decoded into the wrong password.
 - **A credential you create by hand** must carry the mark too:
   - Windows: a **Generic** credential whose address is the name and whose user name is `imap-email-mcp`: `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass` (it asks for the password), or in Control Panel > Credential Manager > Windows Credentials > Add a generic credential. To mark one you made before 2.1.1, edit it there and set its user name to `imap-email-mcp`, or make it again.
-  - macOS: `security add-generic-password -s imap-email-mcp -a imap-email-mcp -w` (as the last option, `-w` makes `security` ask for the password). An item with another account isn't read: delete it and add it again with `-a imap-email-mcp`.
+  - macOS: `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w` (as the last option, `-w` makes `security` ask for the password; `-U` replaces the one you saved before). An item with another account isn't read: delete it and add it again with `-a imap-email-mcp`.
   - Linux: `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp` (it asks for the password). An item without the `application` attribute isn't read: store it again with it.
 - The scripts replace or remove only credentials they created themselves (`save-password.ps1` marks them with its comment and the user name `imap-email-mcp`, `save-password.sh` with its account or `application` attribute, `imap-email-mcp`), and refuse a name another program's credential already uses.
 - With standard input redirected, `save-password.ps1` and (on Linux) `save-password.sh` read the password as one line from it, for scripted setups. Windows PowerShell 5.1 pipes text to a program as ASCII (`$OutputEncoding`), so a piped password's non-ASCII characters arrive as `?`: `save-password.ps1` warns when a piped password holds a `?`. Type the password at the prompt, or set `$OutputEncoding = New-Object System.Text.UTF8Encoding $false` before piping.

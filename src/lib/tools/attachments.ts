@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: the attachments group's tools (B16): list_attachments, download_attachment (only with
- * ATTACHMENT_DIR).
+ * IMAP Email MCP Server (Enterprise Fork): the attachments group's tools (B16): list_attachments, download_attachment
+ * (only with ATTACHMENT_DIR).
  *
  * @license MIT
  */

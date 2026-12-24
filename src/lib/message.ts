@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: reading one message whole (get_email, get_draft, update_draft): its source parsed and its text
- * in windows.
+ * IMAP Email MCP Server (Enterprise Fork): reading one message whole (get_email, get_draft, update_draft): its source
+ * parsed and its text in windows.
  *
  * @license MIT
  */

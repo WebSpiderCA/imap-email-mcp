@@ -1,5 +1,5 @@
 /**
- * IMAP Email MCP Server: the mail password from the OS credential store (B8).
+ * IMAP Email MCP Server (Enterprise Fork): the mail password from the OS credential store (B8).
  *
  * IMAP_PASSWORD_CREDENTIAL / SMTP_PASSWORD_CREDENTIAL name a stored credential; index.ts reads it once at startup
  * and the password is held only in memory. Each platform's fixed command runs through execFile (never a shell, the

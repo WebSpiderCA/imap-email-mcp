@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: get_thread (B15, D22): by X-GM-THRID in Gmail's All Mail, otherwise by message IDs and
- * subject.
+ * IMAP Email MCP Server (Enterprise Fork): get_thread (B15, D22): by X-GM-THRID in Gmail's All Mail, otherwise by
+ * message IDs and subject.
  *
  * @license MIT
  */
