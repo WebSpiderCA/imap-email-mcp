@@ -150,6 +150,9 @@ finished code.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PR, reviewed by omp.
 5. **Release**. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
    publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
+   **The README must not reach `main` before the package is on npm** (B69): its install lines name the package, and people
+   read the README on `main`. In the order above it gets there first, for as long as the workflow runs. So merge the release
+   PR only when the publish can follow at once, or publish from the PR's head and merge after.
 
 ## Decisions
 

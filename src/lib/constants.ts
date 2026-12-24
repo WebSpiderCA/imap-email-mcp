@@ -1,9 +1,15 @@
 /**
- * IMAP Email MCP Server: the version, the size of a message that may be sent, and nodemailer's content access, shared
- * by several modules.
+ * IMAP Email MCP Server (Enterprise Fork): the display name, the version, the size of a message that may be sent, and
+ * nodemailer's content access, shared by several modules.
  *
  * @license MIT
  */
+
+/**
+ * The name people see (D28): the MCP handshake's `title` (server.ts) and the startup line (index.ts). The handshake's
+ * `name`, the credential marker (credentials.ts) and the IMAP ID (imapClient.ts) are `imap-email-mcp`, and stay so.
+ */
+export const DISPLAY_NAME = "IMAP Email MCP Server (Enterprise Fork)";
 
 /**
  * The server's version, as the MCP handshake (server.ts), the IMAP ID (imapClient.ts) and the startup line (index.ts)

@@ -1,5 +1,6 @@
 /**
- * IMAP Email MCP Server: the send group's tools (B16): send_email, send_draft (only with ALLOW_SEND=true).
+ * IMAP Email MCP Server (Enterprise Fork): the send group's tools (B16): send_email, send_draft (only with
+ * ALLOW_SEND=true).
  *
  * @license MIT
  */

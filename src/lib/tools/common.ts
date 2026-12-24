@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: what the tool groups share: the input and output schema pieces (zod) and their JSON
- * Schema form, the description hints, and the drafts' and sends' composition from tool arguments.
+ * IMAP Email MCP Server (Enterprise Fork): what the tool groups share: the input and output schema pieces (zod) and
+ * their JSON Schema form, the description hints, and the drafts' and sends' composition from tool arguments.
  *
  * @license MIT
  */

@@ -1,6 +1,7 @@
 /**
- * IMAP Email MCP Server: a message's body structure (BODYSTRUCTURE): its parts and attachments, previews, the links
- * an HTML body shows (htmlLinks), and the FETCH of a set of UIDs that every listing reads through (fetchByUid).
+ * IMAP Email MCP Server (Enterprise Fork): a message's body structure (BODYSTRUCTURE): its parts and attachments,
+ * previews, the links an HTML body shows (htmlLinks), and the FETCH of a set of UIDs that every listing reads through
+ * (fetchByUid).
  *
  * @license MIT
  */

@@ -1,11 +1,11 @@
 /**
- * IMAP Email MCP Server: the state of "new mail since the last check" (B23, D33, D41). IMAP_STATE_DIR's state.json
- * holds, per account and folder, the folder's UIDVALIDITY and the highest UID marked checked. It is read on every call
- * that uses it and written only by mark_checked, under the lock in stateLock.ts (B66): re-read, merged (the stored UID
- * never moves backward), written to a new file, fsynced, and renamed over state.json, so a reader, which takes no lock,
- * never sees half a file. It holds no password, no message content, no subject and no address. A corrupt file is
- * reported and treated as empty, never trusted in part; a mark keeps it as state.json.corrupt-<time> and writes a fresh
- * one. Nothing is stored on the mail server.
+ * IMAP Email MCP Server (Enterprise Fork): the state of "new mail since the last check" (B23, D33, D41).
+ * IMAP_STATE_DIR's state.json holds, per account and folder, the folder's UIDVALIDITY and the highest UID marked
+ * checked. It is read on every call that uses it and written only by mark_checked, under the lock in stateLock.ts
+ * (B66): re-read, merged (the stored UID never moves backward), written to a new file, fsynced, and renamed over
+ * state.json, so a reader, which takes no lock, never sees half a file. It holds no password, no message content, no
+ * subject and no address. A corrupt file is reported and treated as empty, never trusted in part; a mark keeps it as
+ * state.json.corrupt-<time> and writes a fresh one. Nothing is stored on the mail server.
  *
  * @license MIT
  */

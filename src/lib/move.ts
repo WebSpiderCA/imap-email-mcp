@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: moving and removing messages, one UID at a time: UID EXPUNGE under UIDPLUS, otherwise only the
- * \Deleted flag, so no other message is ever purged.
+ * IMAP Email MCP Server (Enterprise Fork): moving and removing messages, one UID at a time: UID EXPUNGE under UIDPLUS,
+ * otherwise only the \Deleted flag, so no other message is ever purged.
  *
  * @license MIT
  */

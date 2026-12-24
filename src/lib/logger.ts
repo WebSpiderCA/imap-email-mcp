@@ -1,7 +1,7 @@
 /**
- * IMAP Email MCP Server: the one place that prints (B61, D29). Messages for the operator go to stderr as plain lines, as
- * they always have. One structured line per event goes to IMAP_LOG_FILE, and to stderr when IMAP_LOG_LEVEL is set.
- * Nothing goes to stdout, which carries the protocol.
+ * IMAP Email MCP Server (Enterprise Fork): the one place that prints (B61, D29). Messages for the operator go to stderr
+ * as plain lines, as they always have. One structured line per event goes to IMAP_LOG_FILE, and to stderr when
+ * IMAP_LOG_LEVEL is set. Nothing goes to stdout, which carries the protocol.
  *
  * What a structured line may hold: names from the configuration, counts, times, an error's class and code, and what a
  * server answered to a refused login. Email content is marked (LogContent) and shown only with IMAP_LOG_CONTENT. A tool

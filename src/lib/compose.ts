@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: composing a message: MailComposer (buildRaw), replies and their quote, forwards and their
- * attachments, the signature.
+ * IMAP Email MCP Server (Enterprise Fork): composing a message: MailComposer (buildRaw), replies and their quote,
+ * forwards and their attachments, the signature.
  *
  * @license MIT
  */

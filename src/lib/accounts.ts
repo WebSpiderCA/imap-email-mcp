@@ -1,10 +1,11 @@
 /**
- * IMAP Email MCP Server: which accounts the environment configures (B21, D34, D41), read before anything else. One way
- * at a time: an accounts file (IMAP_ACCOUNTS_FILE), numbered variables (IMAP_<n>_NAME, IMAP_<n>_HOST, ...) or the
- * single-account variables, which make one account named `default` and are left to config.ts as they always were.
- * Each account found here comes back as its settings under their single-account names (an environment of its own),
- * so config.ts reads every account with the same code, defaults and checks as the single account. Nothing here reads
- * a password: the file may not hold one, and stored credentials are read only after every account has been checked.
+ * IMAP Email MCP Server (Enterprise Fork): which accounts the environment configures (B21, D34, D41), read before
+ * anything else. One way at a time: an accounts file (IMAP_ACCOUNTS_FILE), numbered variables (IMAP_<n>_NAME,
+ * IMAP_<n>_HOST, ...) or the single-account variables, which make one account named `default` and are left to config.ts
+ * as they always were. Each account found here comes back as its settings under their single-account names (an
+ * environment of its own), so config.ts reads every account with the same code, defaults and checks as the single
+ * account. Nothing here reads a password: the file may not hold one, and stored credentials are read only after every
+ * account has been checked.
  *
  * @license MIT
  */

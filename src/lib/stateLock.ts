@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: the lock around a change to IMAP_STATE_DIR's file (B66), so several server processes can
- * share one state folder without one losing what another wrote.
+ * IMAP Email MCP Server (Enterprise Fork): the lock around a change to IMAP_STATE_DIR's file (B66), so several server
+ * processes can share one state folder without one losing what another wrote.
  *
  * The lock is a folder, state.lock, with one folder in it, the holder's, whose name says which process on which host
  * took it, when, and a random token. The new file is written inside the holder's folder and renamed over the old one

@@ -1,5 +1,6 @@
 /**
- * IMAP Email MCP Server: SIGNATURE_FILE, read from one handle: at startup to check it, and for every message composed.
+ * IMAP Email MCP Server (Enterprise Fork): SIGNATURE_FILE, read from one handle: at startup to check it, and for every
+ * message composed.
  *
  * @license MIT
  */

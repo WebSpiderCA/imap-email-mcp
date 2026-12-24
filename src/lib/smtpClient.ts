@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: the SMTP transport and sendMessage: STARTTLS required unless turned off, and D13's "unknown
- * whether it was sent" when the connection fails after the server had the message. No tool rules.
+ * IMAP Email MCP Server (Enterprise Fork): the SMTP transport and sendMessage: STARTTLS required unless turned off, and
+ * D13's "unknown whether it was sent" when the connection fails after the server had the message. No tool rules.
  *
  * @license MIT
  */

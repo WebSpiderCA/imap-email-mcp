@@ -1,5 +1,6 @@
 /**
- * IMAP Email MCP Server: how addresses, dates and flags are shown in results, and a cut that never splits a code point.
+ * IMAP Email MCP Server (Enterprise Fork): how addresses, dates and flags are shown in results, and a cut that never
+ * splits a code point.
  *
  * @license MIT
  */
