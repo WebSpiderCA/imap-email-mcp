@@ -25,7 +25,7 @@ describe("the names", () => {
 	});
 
 	it("the release check takes this package, and the README checks a release of it (B71)", () => {
-		const release = { tag: `v${pkg.version}`, isOnMain: true, environmentRules: ["required_reviewers"] };
+		const release = { tag: `v${pkg.version}`, isOnMain: true, isApprovalNeeded: true };
 		assert.deepEqual(findProblems({ manifest: pkg, repository: "WebSpiderCA/imap-email-mcp", ...release }), []);
 		const verify = readme.slice(readme.indexOf("### Verify a release"), readme.indexOf("## Quick Start"));
 		const [, version] = verify.match(/gh release download v(\S+)/);

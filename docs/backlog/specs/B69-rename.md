@@ -71,7 +71,7 @@ Checked against 50b203e (B61). The spec holds; no open question.
 - **The base is B71** (its order changed while this was built), so its two scripts' headers change too. Its README section
   already had the new name and the tarball's; `scripts/release-check.js` now finds nothing wrong with `package.json`.
 - **The release check refuses a commit that isn't on `main`**, so a release made only by the workflow would put the README on
-  `main` before the package is on npm. The plan's close publishes 3.0.0 by hand first (changed in the review).
+  `main` before the package is on npm. The plan's close tags at once after the merge, so the gap is minutes (B71's order; changed again after the review).
 - **`title` is sent.** The SDK's type (1.32.2, `BaseMetadataSchema`) and the MCP specification (2025-11-25, Lifecycle:
   `serverInfo.title`) both have it.
 - **Without a clone there is no `scripts/` folder to run**, so the Quick Start gives the system's own command for each OS

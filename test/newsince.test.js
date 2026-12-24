@@ -20,7 +20,7 @@ import fs, {
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { ImapFlow } from "imapflow";
 import {
 	markChecked,
@@ -297,6 +297,8 @@ describe("new mail since the last check (B23)", () => {
 		await inTempDir(async (base) => {
 			const advice =
 				"only your user (or root) may own it and every folder above it, and only the owner may write them (chmod go-w)";
+			// chmod is wrong for /tmp, so a missing folder's refusal also says what to do there.
+			const makeIt = "it doesn't exist yet: in a shared folder such as /tmp, make it yourself first (mkdir -m 700)";
 			// base, the nearest folder that exists, stands for /home/me; above it are /home and /.
 			const asked = [];
 			const folder = (uid, mode) => ({ uid, mode: 0o40000 | mode, isDirectory: () => true });
@@ -323,7 +325,7 @@ describe("new mail since the last check (B23)", () => {
 				[{ "/home/me": mine, "/home": folder(0, 0o777) }, "is writable by group or others"],
 				[{ "/home/me": mine, "/": folder(1001, 0o755) }, "is owned by another user"],
 			]) {
-				const expected = problem && `IMAP_STATE_DIR: a folder above it ${problem}; ${advice}`;
+				const expected = problem && `IMAP_STATE_DIR: a folder above it ${problem}; ${advice}; ${makeIt}`;
 				for (const dir of [missing, join(base, "state")]) {
 					asked.length = 0;
 					assert.equal(stateDirProblem(dir, posix(stats)), expected);
@@ -350,6 +352,28 @@ describe("new mail since the last check (B23)", () => {
 			assert.equal(asked[0], link, "a link to a folder is checked as the path was given, so its own folder counts too");
 			assert.deepEqual(readdirSync(base).sort(), ["gone", "link"], "nothing was made");
 		});
+	});
+
+	it("an IMAP_STATE_DIR with .. after a symlink: the folder checked, made and read is the same one", async () => {
+		const throughLink = (base) => {
+			mkdirSync(join(base, "elsewhere", "sub"), { recursive: true });
+			symlinkSync(join(base, "elsewhere", "sub"), join(base, "link"), "junction");
+			// To the system this is elsewhere/state; to join, which finds state.json, it is state.
+			return `${join(base, "link")}${sep}..${sep}state`;
+		};
+		await withState(
+			async ({ mcp, stateDir, base }) => {
+				const marked = await call(mcp, "list_emails", { new_only: true, mark_checked: true });
+				assert.equal(marked.marked_checked_uid, 31, marked.error);
+				assert.equal(stateOf(join(base, "state")).accounts.default.folders.INBOX.last_uid, 31);
+				assert.deepEqual(readdirSync(join(base, "elsewhere")), ["sub"]);
+				const asked = [];
+				const posix = { platform: "linux", uid: 1000, realpath: (path) => (asked.push(path), "/") };
+				stateDirProblem(stateDir, { ...posix, stat: () => ({ uid: 0, mode: 0o40755, isDirectory: () => true }) });
+				assert.equal(asked[0], join(base, "state"));
+			},
+			{ stateDir: throughLink },
+		);
 	});
 
 	it(
