@@ -59,6 +59,8 @@ describe("the recipients of a draft and a send", () => {
 			[{ to: "Bob\nCat <cat@x.com>" }, "Bob"],
 			[{ to: "team: ann@x.com, Bob;" }, "Bob"],
 			[{ to: ".a@x.com, cat@x.com" }, ".a@x.com"],
+			[{ to: "bob@, cat@x.com" }, "bob@, cat@x.com"],
+			[{ to: "@x.com, cat@x.com" }, "@x.com, cat@x.com"],
 			[{ to: "ann@x.com，bob@x.com" }, "ann@x.com，bob@x.com"],
 			[{ to: boss, cc: "," }, ","],
 		] as const) {
