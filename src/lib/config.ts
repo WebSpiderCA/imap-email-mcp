@@ -5,7 +5,8 @@
  * Several accounts (B21): with only the single-account variables, the config is today's, one account named `default`.
  * With an accounts file or numbered variables (accounts.ts finds them), it is `{ accounts: [...], ...server-wide }`:
  * each account a config of today's shape (its own settings and the server-wide ones), which is all a handler is
- * given, so no handler can read another account's settings or password.
+ * given, so no handler can read another account's settings or password. Of the other accounts it has only their
+ * attachment folders' paths and their addresses.
  *
  * @license MIT
  */
@@ -14,6 +15,7 @@ import type { AccountConfig, Config, ToolConfig, ToolName } from "../types/index
 import { accountProblem, accountsFileProblems, crossAccountProblems, findAccounts } from "./accounts.ts";
 import { attachmentFolders, checkAttachmentDir } from "./attachments.ts";
 import { stateDirProblem } from "./checkState.ts";
+import { ownAddresses } from "./compose.ts";
 import { readSignature } from "./signatureFile.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
 
@@ -238,9 +240,9 @@ const DEFAULT_ACCOUNT = "default";
  * @param env The environment: process.env by default, or a test's.
  * @return The single account's AccountConfig; or, with an accounts file, numbered variables or more than one way set,
  *   a ServerConfig: `way`, `invalid` (findAccounts' problems, then the server-wide settings'), `accounts` (each one's
- *   config with the server-wide settings, its name, label and prefix, the other accounts' ATTACHMENT_DIRs and, from a
- *   file, the file's path and id), the file's path (from a file) and the server-wide settings. Throws TypeError when
- *   `env` is null, or (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is a truthy value other
+ *   config with the server-wide settings, its name, label and prefix, the other accounts' ATTACHMENT_DIRs and addresses
+ *   and, from a file, the file's path and id), the file's path (from a file) and the server-wide settings. Throws
+ *   TypeError when `env` is null, or (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is a truthy value other
  *   than text (a falsy one, such as false or 0, gives auto).
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -262,12 +264,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		label,
 		prefix,
 	}));
+	// A login that isn't an address ("jsmith") says nothing about mail in another account, so it is left out.
+	const addresses = new Map(accounts.map((a) => [a, [...ownAddresses(a)].filter((address) => address.includes("@"))]));
 	// Each account's SIGNATURE_FILE is checked against every other account's ATTACHMENT_DIR at every compose, as against
 	// its own (readSignature): a list of paths, nothing else of the other accounts.
 	for (const account of accounts) {
 		account.otherAttachmentDirs = accounts
 			.filter((a): a is AccountConfig & { attachmentDir: string } => a !== account && !!a.attachmentDir)
 			.map((a) => a.attachmentDir);
+		// Mail from the owner's other accounts isn't a stranger's (B67): a list of addresses, nothing else of those
+		// accounts, and never sent to this account's server (D55).
+		account.otherOwnAddresses = [
+			...new Set([...addresses].flatMap(([other, list]) => (other === account ? [] : list))),
+		];
 		// The accounts file is never attached (2.3 audit, AC3): readOutboxFile refuses the file it names, and the file read
 		// at startup (its device and file id), wherever it is now. Only the file way has `file` (`in` narrows to it).
 		if ("file" in found && found.file)
@@ -311,7 +320,7 @@ export const accountName = (account: Pick<AccountConfig, "name">): string => acc
  * @param config The config (loadConfig's).
  * @return The single account's config, as it is (the same object); with several accounts a new ToolView: the
  *   server-wide settings, IMAP_STATE_DIR as whether it is set, ALLOW_SEND, ALLOW_PERMANENT_DELETE, IGNORE_SENDERS
- *   (non-empty) and ATTACHMENT_DIR as whether any account has them, the MAX_RECEIVED_BYTES of the accounts with
+ *   (non-empty) and ATTACHMENT_DIR as whether any account has them, whether there is more than one account, the MAX_RECEIVED_BYTES of the accounts with
  *   ATTACHMENT_DIR (the smallest when they differ; Infinity when none has it) and, only when they differ,
  *   `receivedLimit` naming each one's. Throws TypeError when `config` is null or undefined.
  */
@@ -330,6 +339,8 @@ export function toolView(config: Config): ToolConfig {
 		allowPermanentDelete: accounts.some((a) => a.allowPermanentDelete),
 		// list_emails' and search_emails' ignore-list sentence (2.3 review): true when any account has IGNORE_SENDERS, not the list.
 		anyIgnoreSenders: accounts.some((a) => (a.ignoreSenders?.length ?? 0) > 0),
+		// unanswered's word on the other accounts' mail (B67).
+		severalAccounts: accounts.length > 1,
 		attachmentDir: withDir.length > 0,
 		// With one limit, limits[0] is that limit: an account's maxReceivedBytes, a number.
 		maxReceivedBytes: limits.length === 1 ? (limits[0] as number) : Math.min(...limits),

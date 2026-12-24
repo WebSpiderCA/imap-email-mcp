@@ -18,13 +18,14 @@ import {
 	copyFileSync,
 	fstatSync,
 	fsyncSync,
+	lstatSync,
 	mkdirSync,
 	openSync,
 	readSync,
 	statSync,
 	unlinkSync,
 } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import type { AccountConfig } from "../types/index.ts";
 import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.ts";
@@ -138,29 +139,74 @@ const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
  * Why IMAP_STATE_DIR can't be used, for startup, or null. It need not exist yet: the first mark creates it, owner-only.
  * On Linux and macOS one that exists must be writable only by its owner, this user or root, as must every folder above
  * it (othersMayWrite; 2.3 audit, ST8): anyone else who could write it could rename a valid state.json with high marks
- * over it and silence new_only without a warning.
+ * over it and silence new_only without a warning. For one that doesn't exist, the folders above it are checked
+ * (missingDirProblem, B67). The path is resolved first, as the state file's path is (join), so with a `..` after a
+ * symlink too, what is checked is what will be read.
  *
  * @param dir IMAP_STATE_DIR as configured.
  * @param options For the tests, passed on to othersMayWrite: `platform`, `uid`, `realpath` and `stat`.
  * @return A message naming IMAP_STATE_DIR, never the path: "must be an absolute path"; "can't be checked (CODE)" when
- *   its stat fails other than with ENOENT ("error" for a failure with no code); "exists and is not a directory"; or
- *   othersMayWrite's problem (after ": a folder above it" when a folder above it is at fault) and OWNER_ONLY_ADVICE.
- *   Null when it is fine, or does not exist. Throws Node's TypeError when `dir` isn't a string, and TypeError when
+ *   its stat fails other than with ENOENT ("error" for a failure with no code); "exists and is not a directory";
+ *   othersMayWrite's problem (after ": a folder above it" when a folder above it is at fault) and OWNER_ONLY_ADVICE; or
+ *   missingDirProblem's. Null when it is fine. Throws Node's TypeError when `dir` isn't a string, and TypeError when
  *   `options` is null (othersMayWrite's).
  */
 export function stateDirProblem(dir: string, options?: StateDirOptions): string | null {
 	if (!isAbsolute(dir)) return `${STATE_VAR} must be an absolute path`;
+	const path = resolve(dir);
 	let st: Stats;
 	try {
-		st = statSync(dir);
+		st = statSync(path);
 	} catch (err) {
-		if (getErrorField(err, "code") === "ENOENT") return null;
+		if (getErrorField(err, "code") === "ENOENT") return missingDirProblem(path, options);
 		return `${STATE_VAR} can't be checked (${getErrorField(err, "code") || "error"})`;
 	}
 	if (!st.isDirectory()) return `${STATE_VAR} exists and is not a directory`;
-	const writable = othersMayWrite(dir, options);
+	return writeProblem(path, false, options);
+}
+
+/**
+ * othersMayWrite's problem with a folder, as startup prints it.
+ *
+ * @param path The folder.
+ * @param isAbove Whether it is a folder above IMAP_STATE_DIR, not IMAP_STATE_DIR itself.
+ * @param options stateDirProblem's.
+ * @return The problem, naming the setting and no path; null when there is none.
+ */
+function writeProblem(path: string, isAbove: boolean, options: StateDirOptions): string | null {
+	const writable = othersMayWrite(path, options);
 	if (!writable) return null;
-	return `${STATE_VAR}${writable.at ? ": a folder above it" : ""} ${writable.problem}; ${OWNER_ONLY_ADVICE}`;
+	const where = isAbove || writable.at ? ": a folder above it" : "";
+	return `${STATE_VAR}${where} ${writable.problem}; ${OWNER_ONLY_ADVICE}`;
+}
+
+/** The advice added while IMAP_STATE_DIR doesn't exist: `chmod go-w` is wrong for a shared folder such as /tmp. */
+const MAKE_IT_ADVICE = "it doesn't exist yet: in a shared folder such as /tmp, make it yourself first (mkdir -m 700)";
+
+/**
+ * Why a missing IMAP_STATE_DIR can't be used (B67), or null: on Linux and macOS the nearest folder above it that exists,
+ * and every folder above that, are checked as an existing IMAP_STATE_DIR is. Whoever may write the nearest one could
+ * make the missing folder first, so there a sticky bit (/tmp) doesn't help, as it does further up. Nothing is made.
+ *
+ * @param target IMAP_STATE_DIR, resolved: an absolute path that doesn't exist.
+ * @param options stateDirProblem's.
+ * @return The problem, naming the setting and no path, and MAKE_IT_ADVICE; "can't be checked (ENOENT)" when the path
+ *   goes through a link to something that isn't there. Null when there is none, and always on Windows.
+ */
+function missingDirProblem(target: string, options: StateDirOptions): string | null {
+	if ((options?.platform ?? process.platform) === "win32") return null;
+	let nearest = target;
+	try {
+		// Ends at the root at the latest, which always exists.
+		while (!lstatSync(nearest, { throwIfNoEntry: false })) nearest = dirname(nearest);
+		// A link whose target is missing: whoever can make the target would choose the state.
+		statSync(nearest);
+	} catch (err) {
+		const where = nearest === target ? "" : ": a folder above it";
+		return `${STATE_VAR}${where} can't be checked (${getErrorField(err, "code") || "error"})`;
+	}
+	const problem = writeProblem(nearest, nearest !== target, options);
+	return problem && `${problem}; ${MAKE_IT_ADVICE}`;
 }
 
 /**
@@ -441,7 +487,8 @@ export async function markChecked(
 		);
 	}
 	try {
-		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		// Resolved, as stateDirProblem checked it and join reads it.
+		mkdirSync(resolve(dir), { recursive: true, mode: 0o700 });
 	} catch (err) {
 		throw failed(err);
 	}

@@ -9,7 +9,7 @@ import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageAddressObje
 import { simpleParser } from "mailparser";
 
 import type { AccountConfig } from "../types/index.ts";
-import { fromOwner, ownAddresses } from "./compose.ts";
+import { fromOwner, ownAddresses, ownerAddresses } from "./compose.ts";
 import { getErrorMessage, InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
@@ -850,15 +850,15 @@ async function threadTexts(
  * B25's check before a reply to `uid` in `folder` is sent or saved: whether a newer message in its conversation, from
  * anyone but the owner, is there to reply to instead. The conversation is found as get_thread finds it (findThread),
  * within its bounds, on the reply's own connection. Every message found counts except the original (and its copies,
- * by Message-ID), the owner's own (From one of ownAddresses: a follow-up after the owner's reply is the usual case) and
- * drafts; the newest of them by get_thread's order (INTERNALDATE, else the Date header) that arrived after the
+ * by Message-ID), the owner's own (From one of ownerAddresses, every account's: a follow-up after the owner's reply is
+ * the usual case; judged here, so no server is told another account's address) and drafts; the newest of them by get_thread's order (INTERNALDATE, else the Date header) that arrived after the
  * original is `newer`, as a listing shows it (folder, uid, date, from, subject). A check that can't decide never
  * refuses: when the lookup fails, a folder can't be searched, a bound left links unfollowed or the original has no ID
  * to link by, `status` is "not checked: <why>"; with nothing newer, "checked". The newer message's addresses and text
  * are the sender's: reported, never used to choose a recipient.
  *
  * @param client The reply's IMAP client, connected.
- * @param config The account's config: its Sent override, and the owner's addresses (ownAddresses).
+ * @param config The account's config: its Sent override, and the owner's addresses (ownerAddresses).
  * @param folder The original's folder.
  * @param uid The original's UID: one UID, as parseUid validated it.
  * @return A promise of `{ status }` or `{ newer }`. A lookup that rejects (findThread) becomes a status ("not checked:
@@ -867,7 +867,7 @@ async function threadTexts(
  */
 export async function newerInThread(
 	client: ImapFlow,
-	config: Pick<AccountConfig, "folders"> & Parameters<typeof ownAddresses>[0],
+	config: Pick<AccountConfig, "folders"> & Parameters<typeof ownerAddresses>[0],
 	folder: string,
 	uid: number,
 ): Promise<NewerCheck> {
@@ -895,7 +895,7 @@ export async function newerInThread(
 			status: `not checked: ${found.failed.map((f) => JSON.stringify(f.folder)).join(", ")} could not be searched`,
 		};
 	}
-	const own = ownAddresses(config);
+	const own = ownerAddresses(config);
 	const id = messageIdOf(found.start);
 	const after = arrival(found.start);
 	// The original's UID in each folder it is in (its copies by Message-ID: Gmail's All Mail), to order a message that
@@ -932,9 +932,9 @@ export async function newerInThread(
 		(list || []).filter((a) => a?.address).map((a) => String(a.address));
 	const fromAddresses = addresses(env.from);
 	const replyTo = addresses(env.replyTo);
-	// Where a reply to it would go (compose.ts's rule: its Reply-To, else its From, less the owner's own addresses and
+	// Where a reply to it would go (compose.ts's rule: its Reply-To, else its From, less this account's own addresses and
 	// repeats, as replyRecipients takes them; 2.3 review), and whether that Reply-To isn't its From (as sets).
-	const taken = new Set(own);
+	const taken = ownAddresses(config);
 	const to = (replyTo.length ? replyTo : fromAddresses).filter(
 		(a) => !taken.has(a.toLowerCase()) && taken.add(a.toLowerCase()),
 	);

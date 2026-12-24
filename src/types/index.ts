@@ -163,7 +163,7 @@ type SmtpSettings = {
 type TestSettings = {
 	/** Lowers server.ts's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
 	accountResultLimit?: number;
-	/** Lowers search.ts's ATTACHMENT_SCAN_LIMIT, the most messages has_attachment checks in one call. */
+	/** Lowers search.ts's ATTACHMENT_SCAN_LIMIT, the most messages one call checks for has_attachment or unanswered. */
 	attachmentScanLimit?: number;
 	/** Lowers search.ts's DATE_FETCH_LIMIT, the most dates all_folders fetches for one folder. */
 	dateFetchLimit?: number;
@@ -194,9 +194,9 @@ type MarkExecFile = (
 
 /**
  * One account's config: what a tool handler is given, and no other account's settings or password (B21); with
- * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`). The single account's
- * config is the whole config and has none of the fields marked "several accounts". Made by config.ts (loadOne, then
- * loadConfig); read by nearly every module (the clients, the tool handlers, credentials.ts, signatureFile.ts,
+ * several accounts it knows only the other accounts' ATTACHMENT_DIRs (`otherAttachmentDirs`) and addresses
+ * (`otherOwnAddresses`). The single account's config is the whole config and has none of the fields marked "several
+ * accounts". Made by config.ts (loadOne, then loadConfig); read by nearly every module (the clients, the tool handlers, credentials.ts, signatureFile.ts,
  * checkState.ts, server.ts, index.ts).
  */
 export type AccountConfig = TestSettings & {
@@ -245,6 +245,12 @@ export type AccountConfig = TestSettings & {
 	prefix?: string | null;
 	/** Several accounts: every other account's ATTACHMENT_DIR, which this account's SIGNATURE_FILE must stay out of. */
 	otherAttachmentDirs?: string[];
+	/**
+	 * Several accounts: the other accounts' addresses (each one's ownAddresses with an @, once each), so mail from them
+	 * counts as the owner's (compose.ts's ownerAddresses, search.ts's matchScan). A reply's recipients never depend on
+	 * them, and they are never sent to a mail server (D55).
+	 */
+	otherOwnAddresses?: string[];
 	/** Several accounts from a file: IMAP_ACCOUNTS_FILE's path, which is never attached (2.3 audit, AC3). */
 	accountsFile?: string;
 	/** Several accounts from a file: the accounts file's device and file id as read. */
@@ -295,6 +301,8 @@ export type ToolView = {
 	allowPermanentDelete: boolean;
 	/** Whether any account has IGNORE_SENDERS. */
 	anyIgnoreSenders: boolean;
+	/** Whether there is more than one account (a file or numbered variables may hold only one). */
+	severalAccounts: boolean;
 	/** Whether any account has ATTACHMENT_DIR. */
 	attachmentDir: boolean;
 	/** The accounts' MAX_RECEIVED_BYTES, or the smallest when they differ. */
@@ -306,11 +314,11 @@ export type ToolView = {
 /**
  * What a tool definition is built from: the single account's config (toolView returns it as it is), or a ToolView.
  * The definitions read a few fields that only one of the two has (tools/read.ts's hidingHint: `ignoreSenders` or
- * `anyIgnoreSenders`; tools/attachments.ts's attachmentTools: `receivedLimit` and `downloadCallBytes`), so each side
+ * `anyIgnoreSenders`, and `severalAccounts`; tools/attachments.ts's attachmentTools: `receivedLimit` and `downloadCallBytes`), so each side
  * names the other's as never set, and reading one gives undefined.
  */
 export type ToolConfig =
-	| (AccountConfig & { anyIgnoreSenders?: never; receivedLimit?: never })
+	| (AccountConfig & { anyIgnoreSenders?: never; severalAccounts?: never; receivedLimit?: never })
 	| (ToolView & { ignoreSenders?: never; downloadCallBytes?: never });
 
 // Tool plumbing: the definitions the tool groups list and the handlers server.ts calls.

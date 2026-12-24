@@ -52,6 +52,9 @@ type OwnConfig = Pick<AccountConfig, "from"> & {
 	imap: Pick<AccountConfig["imap"], "user">;
 };
 
+/** The config every address of the owner is read from: the account's own, and the other accounts' addresses. */
+type OwnerConfig = OwnConfig & Pick<AccountConfig, "otherOwnAddresses">;
+
 /** The config composeSignature reads: what readSignature takes (SIGNATURE_FILE and the attachment folders). */
 type SignatureConfig = Parameters<typeof readSignature>[0];
 
@@ -653,8 +656,10 @@ export async function forwardContext(
 }
 
 /**
- * The owner's own addresses, lower-case: the address in EMAIL_FROM, SMTP_USER and IMAP_USER. A computed reply never
- * goes to them. The logins are compared whole: one that isn't an address matches no recipient.
+ * The account's own addresses, lower-case: the address in EMAIL_FROM, SMTP_USER and IMAP_USER. A computed reply never
+ * goes to them. The owner's other accounts' addresses are not among them (ownerAddresses): one in a message's To or Cc
+ * may be there on purpose, so a reply_all keeps it. The logins are compared whole: one that isn't an address matches
+ * no recipient.
  *
  * @param config The account's config: EMAIL_FROM (`from`), SMTP_USER and IMAP_USER.
  * @return The addresses EMAIL_FROM holds (nodemailer's addressparser, groups flattened) and each login that isn't
@@ -672,9 +677,20 @@ export function ownAddresses(config: OwnConfig): Set<string> {
 }
 
 /**
- * The owner's own addresses that a SEARCH FROM may take (B25's unanswered): ownAddresses' entries with an @. A login
+ * Every address of the owner, lower-case (B67): the account's own (ownAddresses) and, with several accounts, the other
+ * accounts'. Only for telling the owner's mail from someone else's here: never for choosing a reply's recipients, and
+ * never sent to a mail server (D55).
+ *
+ * @param config The account's config, as ownAddresses reads it, and its `otherOwnAddresses` (none with one account).
+ * @return The account's own addresses first, then the others', each once.
+ */
+export const ownerAddresses = (config: OwnerConfig): Set<string> =>
+	new Set([...ownAddresses(config), ...(config.otherOwnAddresses ?? [])]);
+
+/**
+ * The account's own addresses that a SEARCH FROM may take (B25's unanswered): ownAddresses' entries with an @. A login
  * that isn't an address ("jsmith") is left out: SEARCH FROM matches a substring, so it would hide every sender whose
- * From holds it.
+ * From holds it. Never the owner's other accounts' addresses: no mail server is told another account's (D55).
  *
  * @param config The account's config, as ownAddresses reads it.
  * @return The entries with an @, in ownAddresses' order.
@@ -683,10 +699,10 @@ export const ownSearchAddresses = (config: OwnConfig): string[] =>
 	[...ownAddresses(config)].filter((a) => a.includes("@"));
 
 /**
- * Whether a fetched message is from one of the owner's addresses (ownAddresses), by its envelope's From.
+ * Whether a fetched message is from one of the owner's addresses, by its envelope's From.
  *
  * @param msg The fetched message (its envelope; untrusted).
- * @param own The owner's addresses, lower-case (ownAddresses).
+ * @param own The addresses to look for, lower-case (ownerAddresses, or only the other accounts': matchScan).
  * @return true when an address of its From, trimmed and lower-case, is in `own`; false otherwise (no envelope or
  *   From too).
  */
@@ -695,11 +711,11 @@ export const fromOwner = (msg: Pick<FetchMessageObject, "envelope">, own: Readon
 
 /**
  * A reply's To and Cc. To: the original's Reply-To (or From), plus its To with replyAll; Cc: its Cc with replyAll.
- * The owner's addresses are dropped and an address appears once (To wins). An explicit to or cc replaces its computed
- * field; an explicit to's addresses are also left out of a computed Cc. When only Cc is left, its first address
- * moves to To. Computed recipients stay address objects.
+ * The account's own addresses are dropped and an address appears once (To wins). An explicit to or cc replaces its
+ * computed field; an explicit to's addresses are also left out of a computed Cc. When only Cc is left, its first
+ * address moves to To. Computed recipients stay address objects.
  *
- * @param config The account's config, for the owner's addresses (ownAddresses).
+ * @param config The account's config, for its own addresses (ownAddresses).
  * @param reply The original's context (replyContext): its Reply-To (else From), To and Cc.
  * @param options `replyAll`, and the caller's `to` and `cc` (one line each; undefined when not given or blank).
  * @return To (the caller's text, or address objects) and Cc (the same; undefined when none). Throws InputError ("No

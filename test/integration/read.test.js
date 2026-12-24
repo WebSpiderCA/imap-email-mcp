@@ -217,6 +217,29 @@ describe("reading a Dovecot mailbox", () => {
 		assert.equal(found.total_matches, 2);
 	});
 
+	it("unanswered leaves out mail from another account's address, which the search doesn't name (B67)", async () => {
+		const accounts = [accountEnv("alice"), { ...accountEnv("bob"), EMAIL_FROM: "Priya Nair <Priya@Example.ORG>" }];
+		const numbered = accounts.flatMap((settings, i) => [
+			[`IMAP_${i + 1}_NAME`, `n${i + 1}`],
+			...Object.entries(settings).map(([key, value]) => [`IMAP_${i + 1}_${key.replace(/^IMAP_/, "")}`, value]),
+		]);
+		const several = await connect(Object.fromEntries(numbered));
+		try {
+			const found = await call(several, "list_emails", { account: "n1", unanswered: true });
+			assert.deepEqual(subjects(found), [digest, logo, figures]);
+			assert.equal(found.total_matches, 3);
+			const all = await call(several, "search_emails", {
+				account: "n1",
+				unanswered: true,
+				all_folders: true,
+				limit: 2,
+			});
+			assert.ok(all.messages.length === 2 && all.messages.every((m) => !/priya@/i.test(m.from)), JSON.stringify(all));
+		} finally {
+			await several.close();
+		}
+	});
+
 	it("IGNORE_SENDERS hides a sender, and include_ignored shows it", async () => {
 		const ignoring = await connect(accountEnv("alice", { IGNORE_SENDERS: "@lists.example.org" }));
 		try {
