@@ -106,6 +106,9 @@ with Node's own coverage and puts the table in the job's summary. `npm test` has
 | Branches | 92.91% | 92 | 93.25% |
 | Functions | 99.10% | 99 | 99.10% |
 
+- **The figures move a little between runs of the same code** (the cause wasn't looked for). Three runs of the CI job gave
+  lines 99.32, 99.34, 99.34; branches 92.91, 92.93, 93.01; functions 99.10 each time, as in six runs on Windows. So 93 for
+  branches would fail some runs, and 92 doesn't. Functions have the least room: one or two new untested functions fail the job.
 - **What a line counts.** Node counts every line of a file that isn't inside code that never ran, comments and types
   included. These files have long comments, so the line figure flatters; the branch figure says more.
 - **Lowest:** by branches, `checkState.ts` (78.83%), `send.ts` (85.88%), `attachments.ts` (89.32%), `signatureFile.ts`
