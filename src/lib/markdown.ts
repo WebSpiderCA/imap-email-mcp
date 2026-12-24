@@ -31,7 +31,7 @@ type SourceEdit = { start: number; end: number; text: string };
 /** The longest Markdown body, in UTF-16 code units: the server answers no other call while it renders one. */
 export const MAX_MARKDOWN_CHARS = 1_000_000;
 
-/** How deep markdown-it reads: what a list item or a quote holds at this depth, it leaves out. */
+/** How deep markdown-it reads: what a list item or a quote holds at this depth, it leaves out, so one level less is taken. */
 const MAX_NESTING = 100;
 
 /**
@@ -39,6 +39,12 @@ const MAX_NESTING = 100;
  * there: a few hundred KB could otherwise become gigabytes.
  */
 const MAX_LINK_CHARS = 10_000_000;
+
+/**
+ * How long markdown-it may read a body, in milliseconds. Any ordinary body of MAX_MARKDOWN_CHARS takes far less, but
+ * markdown-it reads some sources in quadratic time (a quote that ends early, over and over: ">-\nb\n"), for minutes.
+ */
+const MAX_PARSE_MS = 5_000;
 
 /** The addresses a link may have. */
 const LINK_ADDRESS = /^(?:https?|mailto):/i;
@@ -109,7 +115,14 @@ function readLink(state: StateInline, silent: boolean, start: number = state.pos
 	return true;
 }
 
-/** The inline rule for an image: never an <img>, which would tell its host that the mail was opened. */
+/**
+ * The inline rule for an image: never an <img>, which would tell its host that the mail was opened. An image whose alt text
+ * holds a link stays as typed around that link.
+ *
+ * @param state The inline state.
+ * @param silent Whether to only ask.
+ * @return Whether there is an image at the state's position.
+ */
 function readImage(state: StateInline, silent: boolean): boolean {
 	const start = state.pos;
 	if (!state.src.startsWith("![", start)) return false;
@@ -119,7 +132,13 @@ function readImage(state: StateInline, silent: boolean): boolean {
 	return false;
 }
 
-/** The inline rule for an address in angle brackets. */
+/**
+ * The inline rule for an address in angle brackets.
+ *
+ * @param state The inline state.
+ * @param silent Whether to only ask.
+ * @return Whether there is one at the state's position.
+ */
 function readAutolink(state: StateInline, silent: boolean): boolean {
 	const start = state.pos;
 	const tokenCount = state.tokens.length;
@@ -129,16 +148,34 @@ function readAutolink(state: StateInline, silent: boolean): boolean {
 }
 
 /**
+ * A rule that matches nothing: markdown-it asks it at every block, line and inline token it reads, which is where a source
+ * that takes too long is stopped.
+ *
+ * @param state The block or inline state; its env has the `deadline` (performance.now()'s clock).
+ * @return false. Throws InputError past the deadline.
+ */
+function checkDeadline({ env }: { env: StateInline["env"] }): false {
+	if (performance.now() <= Number(env.deadline)) return false;
+	throw new InputError(
+		`body takes over ${MAX_PARSE_MS / 1000} seconds to read as Markdown: shorten it, or send it as "text". ` +
+			"Nothing was saved or sent.",
+	);
+}
+
+/**
  * Whether a link shows no text (an image without alt text, say), so its address must be shown instead.
  *
  * @param tokens The inline tokens.
  * @param index The link_open token's index.
- * @return true when nothing but blank text and hidden links comes before the link's end.
+ * @return true when nothing that shows comes before the link's end: only blanks, line breaks, marks and hidden links.
  */
 function isBlankLink(tokens: Token[], index: number): boolean {
-	let next = index + 1;
-	while (tokens[next]?.hidden || (tokens[next]?.type === "text" && !tokens[next]?.content.trim())) next++;
-	return tokens[next]?.type === "link_close";
+	for (let next = index + 1; next < tokens.length; next++) {
+		const { hidden, type, content } = tokens[next] as Token;
+		if (!hidden && type === "link_close") return true;
+		if (!hidden && content.trim()) return false;
+	}
+	return false;
 }
 
 /** A link's start: with its address after it when the link shows no text. */
@@ -173,6 +210,11 @@ markdown.validateLink = (url: string): boolean => LINK_ADDRESS.test(url);
 markdown.inline.ruler.at("link", (state, silent) => readLink(state, silent));
 markdown.inline.ruler.at("image", readImage);
 markdown.inline.ruler.at("autolink", readAutolink);
+markdown.inline.ruler.before("text", "deadline", checkDeadline);
+// `alt`: also asked at each line that may end one of these.
+markdown.block.ruler.before("table", "deadline", checkDeadline, {
+	alt: ["paragraph", "reference", "blockquote", "list"],
+});
 Object.assign(markdown.renderer.rules, {
 	link_open: renderLinkOpen,
 	th_open: renderCellOpen,
@@ -238,22 +280,17 @@ function linkEdits(token: Token, shifts: SourceShift[]): SourceEdit[] {
 	return tokens.flatMap((open, i) => {
 		const place = linkPlaces.get(open);
 		if (!place) return [];
+		const start = sourcePosition(shifts, place.start);
+		const marks = { start, end: start + place.labelStart - place.start, text: "" };
+		const end = { start: sourcePosition(shifts, place.labelEnd), end: sourcePosition(shifts, place.end - 1) + 1 };
+		// A link inside another's text isn't one in the HTML either.
+		if (open.hidden) return [marks, { ...end, text: "" }];
 		const href = attrOf(open, "href");
 		const label = token.content.slice(place.labelStart, place.labelEnd);
-		const isShown = label === href || `mailto:${label}` === href;
+		const isShown = label === href || label === href.replace(/^mailto:/i, "");
 		const title = attrOf(open, "title").replace(/\s+/g, " ");
 		const target = [isShown ? "" : href, title && `"${title}"`].filter(Boolean).join(" ");
-		const start = sourcePosition(shifts, place.start);
-		const after = target && (isBlankLink(tokens, i) ? target : ` (${target})`);
-		return [
-			{ start, end: start + place.labelStart - place.start, text: "" },
-			{
-				start: sourcePosition(shifts, place.labelEnd),
-				end: sourcePosition(shifts, place.end - 1) + 1,
-				// A link inside another's text isn't one in the HTML either.
-				text: open.hidden ? "" : after,
-			},
-		];
+		return [marks, { ...end, text: target && (isBlankLink(tokens, i) ? target : ` (${target})`) }];
 	});
 }
 
@@ -307,25 +344,25 @@ function sourceText(source: string, tokens: Token[]): string {
  *
  * @param source The Markdown (untrusted).
  * @return The source with its links as "text (url)", and the HTML ("" for a blank source). Throws InputError when the
- *   source is longer than MAX_MARKDOWN_CHARS, nests lists and quotes deeper than markdown-it reads, or has links over
- *   MAX_LINK_CHARS.
+ *   source is longer than MAX_MARKDOWN_CHARS, nests lists and quotes deeper than markdown-it reads, has links over
+ *   MAX_LINK_CHARS, or takes markdown-it longer than MAX_PARSE_MS.
  */
 export function renderMarkdown(source: string): RenderedMarkdown {
 	if (source.length > MAX_MARKDOWN_CHARS) {
 		throw new InputError(
-			`body is ${source.length} characters; as Markdown it takes at most ${MAX_MARKDOWN_CHARS}. Nothing was saved or sent.`,
+			`body has ${source.length} characters of Markdown; at most ${MAX_MARKDOWN_CHARS} are taken. Nothing was saved or sent.`,
 		);
 	}
 	// As markdown-it reads it, so its tokens can be found in it.
 	const lf = source.replace(/\r\n?/g, "\n").replaceAll("\0", "\uFFFD");
-	const env = {};
+	const env = { deadline: performance.now() + MAX_PARSE_MS };
 	const tokens = markdown.parse(lf, env);
 	const isCut = tokens.some(
 		({ type, level }) => level >= MAX_NESTING - 1 && (type === "blockquote_open" || type === "list_item_open"),
 	);
 	if (isCut) {
 		throw new InputError(
-			`body nests lists or quotes too deep: Markdown takes at most ${MAX_NESTING} levels (a list is two). ` +
+			`body nests lists or quotes too deep: Markdown takes at most ${MAX_NESTING - 1} levels (a list is two). ` +
 				"Nothing was saved or sent.",
 		);
 	}

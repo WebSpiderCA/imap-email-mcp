@@ -281,7 +281,8 @@ export const bodyFormatProp = (extra: string = ""): z.ZodOptional<z.ZodEnum<{ te
 		.enum(["text", "markdown"])
 		.describe(
 			'"text" (default), or "markdown": the server makes the HTML part from body (not with html; raw HTML shows as ' +
-				`text, images become links)${extra}`,
+				'text, images become links); from a "-- " line, a forwarded block or a closing quote on, body stays as typed' +
+				extra,
 		)
 		.optional();
 
@@ -289,7 +290,7 @@ export const bodyFormatProp = (extra: string = ""): z.ZodOptional<z.ZodEnum<{ te
 export const composeProps = {
 	to: textProp("Recipient address(es), comma-separated"),
 	subject: textProp("Subject line"),
-	body: textProp("Plain-text body"),
+	body: textProp("Plain-text body, or Markdown with body_format"),
 	html: textProp("HTML body (optional; sent alongside the plain text)"),
 	body_format: bodyFormatProp(),
 	cc: textProp("CC recipients, comma-separated"),

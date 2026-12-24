@@ -233,7 +233,10 @@ const CREATE_DRAFT_INPUT = z.object({
 const UPDATE_DRAFT_INPUT = z.object({
 	uid: uidProp("UID of the draft to replace (from list_drafts)"),
 	...composeProps,
-	body_format: bodyFormatProp("; both parts are replaced, so an image embedded in the old HTML is no longer shown"),
+	body_format: bodyFormatProp(
+		"; both parts are replaced, so an image embedded in the old HTML is no longer shown. A new body without it (or " +
+			"html) leaves a draft's old HTML as it was, so give it again for a draft made with it",
+	),
 	signature: switchProp(
 		"With a new body or html: append the user's signature (SIGNATURE_FILE) unless that body already holds the " +
 			'block this server writes ("-- " then the current signature, or the draft\'s own block as saved), so it never ' +

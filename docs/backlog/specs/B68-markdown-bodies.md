@@ -70,28 +70,40 @@ Built on 2026-12-23 on b67-own-addresses, with b61-logging merged in.
 
 markdown-it, the default, is also the better one. 15.0.3 (2026-10-16) and not a newer one: from 15.1.0 on it needs
 linkify-it 6.1.2, and mailparser pins 6.1.1, so there would be two copies. There is one linkify-it now, but a fourth
-entities (8.1.0): mailparser's are 4.5.0, 7.0.1 and 9.0.0, and none of them fits. No package has an install script.
+entities (8.1.0): mailparser's are 4.5.0, 7.0.1 and 9.0.0, and none of them fits. No package has an install script. The licences (MIT; argparse PSF-2.0, entities BSD-2-Clause) are
+fine beside this package's MIT.
+
+package.json names exactly 15.0.3 (review): who installs the published package has no lock file, so a range would give them
+15.2.1 today, which nothing here was tested with, and the module leans on markdown-it's inside. Dependabot proposes the
+updates, and the tests decide. A rule the module needs that is gone stops the server at startup (markdown-it throws).
 
 ### What the code has, and what differs from the spec
 
 - **A body has no limit of its own**, though the spec counts on one. So a Markdown body has: 1,000,000 characters. The
   server answers nothing else while it renders; the slowest of the 92 inputs takes 1.6 s at that length (2.9 s with others
-  running beside it).
-- **Nesting:** past its limit (100) markdown-it leaves out what is inside, without a word. That is refused instead.
+  running beside it). What stays as typed isn't counted: it isn't rendered.
+- **5 seconds** for markdown-it to read it (review): markdown-it reads some sources in quadratic time (`>-` and `b` on
+  lines of their own, over and over: about 3 s at 48 KB, so many minutes at 1 MB). Past that the body is refused. 1 MB of
+  ordinary text with links takes 0.13 s.
+- **Nesting:** at its limit (100) markdown-it leaves out what is inside, without a word. That is refused instead, so 99
+  levels are taken.
 - **One long reference used many times** would grow a few hundred KB into gigabytes. All links' addresses and titles
   together are at most 10,000,000 characters, else the body is refused.
 - **`[a]()`** is a link to nowhere that markdown-it doesn't ask `validateLink` about. It is left as text.
 - **Titles** stay: in the HTML, and in the text as `text (url "title")`. An address that is the link's own text is written
   once. A link without text shows its address in both parts. An image in a link gives its alt text only, since a link can't
-  hold a link.
+  hold a link; for the same reason an image whose alt text holds a link stays as typed around that link.
 - **Line breaks are kept** (`breaks`), as they are in the plain text: else "Thanks," and the name under it become one line.
 - **Table alignment** is `align`, where markdown-it writes a style. A code block's language is left out: it would be a class.
 - **update_draft gets the draft's own text back**, with the signature and the quote or the forwarded text in it. They would
   have been read as Markdown, and the HTML signed a second time. So the body is Markdown only up to the first of: a
   `-- ` line, a `---------- Forwarded message ----------` line, or a quote that ends the body (`... wrote:` and lines that
-  start with `>`). The rest is as typed in both parts. The rule is the same for the other two tools.
+  start with `>`). The rest is as typed in both parts. The rule is the same for the other two tools,
+  and each tool's description says so.
+- **update_draft with a new `body` alone** keeps the draft's HTML, as before. A draft made with Markdown has one, so its
+  description and the README say to give `body_format` again.
 - **Logging (B61):** a call's arguments are never logged, so neither is this one. No error quotes the body.
-- **The tool list** grows by 724 bytes: 214 each on `create_draft` and `send_email`, 296 on `update_draft`.
+- **The tool list** grows by 1,175 bytes.
 
 ### The open questions
 
@@ -108,4 +120,24 @@ Put to the owner on 2026-12-22, unanswered. The defaults are built: markdown-it,
 
 ## Review
 
-(Filled in by the review stage.)
+### B68 review (PR #84), step 1
+
+omp (DeepSeek V4.1 Flash) on ed85b31, 2026-12-23 21:21 to 21:42, 6.9 million tokens (6.7 cached), $0.08. The rows marked
+"Claude" are the reviewing agent's own.
+
+| Finding | Outcome |
+|---|---|
+| 1. The 1,000,000 characters count only what is read as Markdown | By design: the limit is on rendering, and the rest isn't rendered. The error and the README say so now. Code units, as the constant says |
+| 2. package.json takes any 15.x | Fixed: exactly 15.0.3, with a test |
+| 3. "100 levels" is 99 | Fixed in the error and the README |
+| 4. An image whose alt text holds a link isn't converted | By design: a link can't hold a link, and nothing is lost or loaded. Recorded above, with a test |
+| 5. A link with only blanks in its marks shows nothing | Fixed: it shows its address, for a line break and blank code too |
+| 6. JSDoc of readImage and readAutolink | Fixed. The two renderer rules keep one line, as AGENTS.md allows a small helper |
+| Nit: `body` is described as plain text | Fixed |
+| Nit: README on addresses without `<` `>` | Fixed |
+| Nit: a lone CR becomes LF in the text | By design: a line break is LF or CRLF in a message |
+| Nit: `[x@y.z](MAILTO:x@y.z)` has its address twice | Fixed |
+| Claude: some sources of 1 MB block the server for many minutes (markdown-it, quadratic) | Fixed: refused after 5 s |
+| Claude: many images in one link took 13 s at 1 MB (linkEdits, quadratic) | Fixed: 0.4 s |
+| Claude: lines of `> wrote:` took 5 s at 144 KB, minutes at 1 MB (NOT_MARKDOWN, quadratic, before any limit) | Fixed: the attribution can't be a quoted line |
+| Claude: the tools don't say that a body stays as typed from a `-- ` line on, nor that a new body alone leaves the old HTML | Fixed in the descriptions and the README |
