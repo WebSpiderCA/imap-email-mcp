@@ -1,6 +1,6 @@
 // B71: what a pushed tag publishes. The two scripts release.yml runs, on made-up changelogs and in small git repositories,
 // and the workflow file itself: its guards, its permissions, and its publish and release steps run under bash with
-// stand-ins for npm, curl and gh. Nothing here reaches a network.
+// stand-ins for npm, curl, git and gh. Nothing here reaches a network.
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findSection, formatNotes, joinWrapped, parsePullRequests, pinLinks } from "../scripts/changelog-section.js";
-import { findProblems, getTarballName } from "../scripts/release-check.js";
+import { findProblems, getTarballName, needsApproval } from "../scripts/release-check.js";
 import { BASH } from "./support/bash.js";
 
 const readProjectFile = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -115,6 +115,16 @@ Released 2026-02-03 on \`01234567\`.
 		assert.equal(joinWrapped(text), joined);
 	});
 
+	it("keeps rules, underlined headings and a code block that shows another fence", () => {
+		const text = "a\nb\n---\nc\nd\n\nTitle\n===\ne\nf\n* * *\ng\n````md\n```\nx\ny\n````\nh\ni";
+		assert.equal(joinWrapped(text), "a b\n---\nc d\n\nTitle\n===\ne f\n* * *\ng\n````md\n```\nx\ny\n````\nh i");
+	});
+
+	it("pins a link that has a title, and leaves full addresses alone", () => {
+		const text = '[a](a.md "A title") [b](//example.com/b) [c](mailto:c@example.com)';
+		assert.equal(pinLinks(text, "x/"), '[a](x/a.md "A title") [b](//example.com/b) [c](mailto:c@example.com)');
+	});
+
 	it("reads the pull requests from GitHub's merge commits only, by number", () => {
 		const messages = [
 			"Merge pull request #12 from o/b\n\nTwelve (#3)\n\nMore.\n",
@@ -152,7 +162,7 @@ describe("release-check: what stops a release (B71)", () => {
 		tag: "v1.1.0",
 		repository: "Owner/some-pkg",
 		isOnMain: true,
-		environmentRules: ["wait_timer", "required_reviewers"],
+		isApprovalNeeded: true,
 	};
 
 	it("lets the right tag through", () => assert.deepEqual(findProblems(good), []));
@@ -169,7 +179,7 @@ describe("release-check: what stops a release (B71)", () => {
 		["no publishConfig", withManifest({ publishConfig: undefined }), /publishConfig/],
 		["restricted access", withManifest({ publishConfig: { access: "restricted" } }), /publishConfig/],
 		["another repository", withManifest({ repository: { url: "git+https://github.com/x/y.git" } }), /repository\.url/],
-		["an environment that asks nobody", { environmentRules: [""] }, /environment npm/],
+		["an environment that asks nobody", { isApprovalNeeded: false }, /environment npm/],
 	]) {
 		it(`refuses ${what}`, () => {
 			const problems = findProblems({ ...good, ...change });
@@ -177,6 +187,24 @@ describe("release-check: what stops a release (B71)", () => {
 			assert.match(problems[0], reason);
 		});
 	}
+
+	it("knows that a person is asked only when the npm environment names a reviewer", () => {
+		const reviewed = { type: "required_reviewers", reviewers: [{ type: "User", reviewer: { login: "someone" } }] };
+		const wait = { type: "wait_timer", wait_timer: 30 };
+		assert.equal(needsApproval([{ name: "other" }, { name: "npm", protection_rules: [wait, reviewed] }]), true);
+		for (const environments of [
+			[],
+			[{ name: "npm" }],
+			[{ name: "npm", protection_rules: [wait] }],
+			[{ name: "npm", protection_rules: [{ ...reviewed, reviewers: [] }] }],
+			[
+				{ name: "npm", protection_rules: [] },
+				{ name: "other", protection_rules: [reviewed] },
+			],
+		]) {
+			assert.equal(needsApproval(environments), false, JSON.stringify(environments));
+		}
+	});
 
 	it("names the tarball as npm pack does", () => {
 		assert.equal(getTarballName(MANIFEST), "owner-some-pkg-1.1.0.tgz");
@@ -197,7 +225,7 @@ function runScript(cwd, name, args, env = {}) {
 	const script = fileURLToPath(new URL(`../scripts/${name}`, import.meta.url));
 	const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], {
 		cwd,
-		env: { ...process.env, RELEASE_TAG: "", ENVIRONMENT_RULES: "", GITHUB_OUTPUT: outputs, ...env },
+		env: { ...process.env, RELEASE_TAG: "", ENVIRONMENTS_FILE: "", GITHUB_OUTPUT: outputs, ...env },
 		encoding: "utf8",
 		timeout: 60000,
 	});
@@ -219,7 +247,10 @@ describe("the release scripts in a repository (B71)", () => {
 	const merged = git(cwd, "rev-parse", "HEAD");
 	git(cwd, "update-ref", "refs/remotes/origin/main", merged);
 	const env = { GITHUB_REPOSITORY: "Owner/some-pkg" };
-	const release = { ...env, RELEASE_TAG: "v1.1.0", ENVIRONMENT_RULES: "required_reviewers" };
+	const environmentsFile = join(makeFolder(), "environments.json");
+	const rules = [{ type: "required_reviewers", reviewers: [{ type: "User" }] }];
+	writeFileSync(environmentsFile, JSON.stringify({ environments: [{ name: "npm", protection_rules: rules }] }));
+	const release = { ...env, RELEASE_TAG: "v1.1.0", ENVIRONMENTS_FILE: environmentsFile };
 
 	it("changelog-section lists what was merged since the version before, and says when it can't", () => {
 		const { status, stdout } = runScript(cwd, "changelog-section.js", ["1.1.0"]);
@@ -238,6 +269,12 @@ describe("the release scripts in a repository (B71)", () => {
 		assert.equal(status, 0, stdout);
 		const files = "tarball=owner-some-pkg-1.1.0.tgz\nsbom=owner-some-pkg-1.1.0.spdx.json\n";
 		assert.equal(outputs, `name=@owner/some-pkg\nversion=1.1.0\ncommit=${merged}\n${files}`);
+	});
+
+	it("release-check refuses a tag while nobody has to approve publishing", () => {
+		const { status, outputs, stdout } = runScript(cwd, "release-check.js", [], { ...release, ENVIRONMENTS_FILE: "" });
+		assert.deepEqual([status, outputs], [1, null]);
+		assert.match(stdout, /refused:\n- The GitHub environment npm[^\n]*\n$/);
 	});
 
 	it("release-check refuses a tag on a commit that isn't on main; a dry run there only says so", (t) => {
@@ -340,7 +377,7 @@ describe("release.yml (B71)", () => {
 
 	it("puts no expression into a shell script, and pins every action to a commit", () => {
 		const scripts = scriptsOf(WORKFLOW);
-		assert.ok(scripts.length >= 8);
+		assert.ok(scripts.length >= 7);
 		for (const script of scripts) assert.doesNotMatch(script, /\$\{\{/);
 		for (const [line] of WORKFLOW.matchAll(/run: [^|].*/g)) assert.doesNotMatch(line, /\$\{\{/);
 		const uses = [...WORKFLOW.matchAll(/uses: (.*)/g)].map((match) => match[1]);
@@ -361,30 +398,32 @@ const SBOM = "owner-some-pkg-1.1.0.spdx.json";
 const hash = (algorithm, text, encoding) => createHash(algorithm).update(text).digest(encoding);
 
 /**
- * Runs a step's script as GitHub does, in a folder whose release/ holds the three files, with stand-ins for npm, curl and
- * gh: each call of npm and gh goes to calls.txt, and gh answers from GH_VIEW (an isDraft, "missing" or "broken").
+ * Runs a step's script as GitHub does, in a folder whose release/ holds `files`, with stand-ins for npm, curl, git and gh:
+ * each call of npm and gh goes to calls.txt, gh answers from GH_DRAFTS (one line per release of the tag, or "broken"), curl
+ * only for the version's own address, and git gives the annotated tag's two lines, the second from TAGGED.
  */
-function runStep(script, env = {}) {
+function runStep(script, env = {}, files = [TARBALL, SBOM, "notes.md"]) {
 	const cwd = makeFolder();
 	mkdirSync(join(cwd, "release"));
-	for (const file of [TARBALL, SBOM, "notes.md"]) writeFileSync(join(cwd, "release", file), `the ${file}`);
+	for (const file of files) writeFileSync(join(cwd, "release", file), `the ${file}`);
 	const standIns = `
 		npm() { echo "npm $*" >> ../calls.txt; }
 		curl() {
+			[[ "$*" == *' https://registry.npmjs.org/@owner%2fsome-pkg/1.1.0' ]] || return 9
 			while [[ "$1" != --output ]]; do shift; done
 			printf '%s' "$REGISTRY_BODY" > "$2"
 			printf '%s' "$REGISTRY_STATUS"
 		}
+		git() {
+			[[ "$*" == 'ls-remote https://github.com/Owner/some-pkg refs/tags/v1.1.0 refs/tags/v1.1.0^{}' ]] || return 9
+			if [[ -n "$TAGGED" ]]; then printf '%s\\t%s\\n' 123 refs/tags/v1.1.0 "$TAGGED" 'refs/tags/v1.1.0^{}'; fi
+		}
 		gh() {
 			echo "gh $*" >> ../calls.txt
-			if [[ "$1" == api ]]; then echo "$TAGGED"; return; fi
-			if [[ "$2" != view ]]; then return; fi
-			if [[ "$*" == *assets* ]]; then echo "$ASSETS"; return; fi
-			case "$GH_VIEW" in
-				missing) echo 'release not found' >&2; return 1 ;;
-				broken) echo 'HTTP 502' >&2; return 1 ;;
-				*) echo "$GH_VIEW" ;;
-			esac
+			if [[ "$2" == view ]]; then echo "$ASSETS"; fi
+			if [[ "$1" != api ]]; then return; fi
+			if [[ "$GH_DRAFTS" == broken ]]; then echo 'HTTP 502' >&2; return 1; fi
+			if [[ -n "$GH_DRAFTS" ]]; then echo "$GH_DRAFTS"; fi
 		}
 	`;
 	writeFileSync(join(cwd, "step.sh"), `${standIns}\n${script}`);
@@ -427,51 +466,72 @@ const OTHER_RUNS = [
 	{ GITHUB_REF: "refs/tags/v1.1.1" },
 ];
 
-describe("release.yml's steps, with stand-ins for npm, curl and gh (B71)", { skip: !BASH && "no bash found" }, () => {
+describe("release.yml's steps, with stand-ins for its programs (B71)", { skip: !BASH && "no bash found" }, () => {
 	const publish = stepScript("publish", "publish the tarball, unless npm has it already");
 	const check = stepScript("release", "check the files, the tag, and whether the release exists");
 	const make = stepScript("release", "make the GitHub Release, or finish it");
+	const runPublish = (env, files = [TARBALL]) => runStep(publish, env, files);
 	const integrity = (text) => JSON.stringify({ dist: { integrity: `sha512-${hash("sha512", text, "base64")}` } });
 
 	it("publishes the tarball when npm doesn't have the version", () => {
-		const { status, output, calls } = runStep(publish, { REGISTRY_STATUS: "404", REGISTRY_BODY: '"Not Found"' });
+		const { status, output, calls } = runPublish({ REGISTRY_STATUS: "404", REGISTRY_BODY: '"Not Found"' });
 		assert.equal(status, 0, output);
 		assert.deepEqual(calls, [`npm publish ./${TARBALL} --ignore-scripts --loglevel=verbose`]);
 	});
 
-	it("publishes nothing outside the pushed tag, or when the tarball isn't the one built", () => {
-		for (const env of [...OTHER_RUNS, { SHA256: hash("sha256", "another", "hex") }, { SHA256: "" }]) {
-			const { status, calls } = runStep(publish, { REGISTRY_STATUS: "404", ...env });
+	it("publishes nothing outside the pushed tag, when the tarball isn't the one built, or when the tag has moved or gone", () => {
+		for (const env of [
+			...OTHER_RUNS,
+			{ SHA256: hash("sha256", "another", "hex") },
+			{ SHA256: "" },
+			{ TAGGED: "def" },
+			{ TAGGED: "" },
+		]) {
+			const { status, calls } = runPublish({ REGISTRY_STATUS: "404", ...env });
 			assert.notEqual(status, 0, JSON.stringify(env));
 			assert.deepEqual(calls, [], JSON.stringify(env));
 		}
 	});
 
+	it("publishes nothing when the artifact holds another file, such as an .npmrc", () => {
+		const { status, output, calls } = runPublish({ REGISTRY_STATUS: "404" }, [TARBALL, ".npmrc"]);
+		assert.deepEqual([status, calls], [1, []]);
+		assert.match(output, /doesn't hold owner-some-pkg-1\.1\.0\.tgz alone/);
+	});
+
 	it("goes on when npm has this tarball, and stops when it has another or doesn't say", () => {
-		const same = runStep(publish, { REGISTRY_STATUS: "200", REGISTRY_BODY: integrity(`the ${TARBALL}`) });
+		const same = runPublish({ REGISTRY_STATUS: "200", REGISTRY_BODY: integrity(`the ${TARBALL}`) });
 		assert.equal(same.status, 0, same.output);
 		assert.match(same.output, /npm already has this tarball/);
-		const other = runStep(publish, { REGISTRY_STATUS: "200", REGISTRY_BODY: integrity("another") });
+		const other = runPublish({ REGISTRY_STATUS: "200", REGISTRY_BODY: integrity("another") });
 		assert.match(other.output, /npm has another tarball/);
-		const broken = runStep(publish, { REGISTRY_STATUS: "503" });
+		const broken = runPublish({ REGISTRY_STATUS: "503" });
 		assert.match(broken.output, /answered 503/);
 		assert.deepEqual([other.status, broken.status], [1, 1]);
 		assert.deepEqual([...same.calls, ...other.calls, ...broken.calls], []);
 	});
 
 	it("says whether the release exists, once the files and the tag are right", () => {
-		for (const [view, draft] of [
-			["missing", "none"],
+		for (const [drafts, draft] of [
+			["", "none"],
 			["true", "true"],
 			["false", "false"],
+			["true\nfalse", "false"],
 		]) {
-			const { status, output, outputs } = runStep(check, { GH_VIEW: view });
+			const { status, output, outputs, calls } = runStep(check, { GH_DRAFTS: drafts });
 			assert.equal(status, 0, output);
 			assert.deepEqual(outputs, [`draft=${draft}`]);
+			assert.match(calls.join(), /repos\/Owner\/some-pkg\/releases.*\.tag_name == "v1\.1\.0"/);
 		}
-		const wrong = [...OTHER_RUNS, { SBOM_SHA256: "0" }, { NOTES_SHA256: "0".repeat(64) }, { TAGGED: "def" }];
-		for (const env of [...wrong, { GH_VIEW: "broken" }]) {
-			const { status, outputs } = runStep(check, { GH_VIEW: "missing", ...env });
+		const wrong = [
+			...OTHER_RUNS,
+			{ SBOM_SHA256: "0" },
+			{ NOTES_SHA256: "0".repeat(64) },
+			{ TAGGED: "def" },
+			{ TAGGED: "" },
+		];
+		for (const env of [...wrong, { GH_DRAFTS: "broken" }]) {
+			const { status, outputs } = runStep(check, env);
 			assert.notEqual(status, 0, JSON.stringify(env));
 			assert.deepEqual(outputs, [], JSON.stringify(env));
 		}

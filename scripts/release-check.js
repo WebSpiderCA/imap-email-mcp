@@ -2,7 +2,8 @@
  * IMAP Email MCP Server: the release workflow's first check (B71). Reads package.json, CHANGELOG.md and git's history in
  * the current directory and says why a release from here must be refused. For a pushed tag (`RELEASE_TAG` set) any reason
  * fails it; without one (a dry run) the reasons are only printed. Its outputs, for the later jobs, go to `GITHUB_OUTPUT`.
- * Usage, in the workflow: `node scripts/release-check.js`, with `RELEASE_TAG`, `GITHUB_REPOSITORY` and `ENVIRONMENT_RULES`.
+ * Usage, in the workflow: `node scripts/release-check.js`, with `RELEASE_TAG`, `GITHUB_REPOSITORY` and `ENVIRONMENTS_FILE`
+ * (GitHub's answer to "list environments").
  *
  * @license MIT
  */
@@ -22,17 +23,32 @@ const NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 /** The branch a released commit must be on. */
 const MAIN = "refs/remotes/origin/main";
 
+/** The environment the publishing job names. */
+const ENVIRONMENT = "npm";
+
 /** The rule GitHub gives an environment whose jobs wait for a person's approval. */
 const APPROVAL_RULE = "required_reviewers";
+
+/**
+ * Check whether a person has to approve a job that names the `npm` environment.
+ *
+ * @param environments The repository's environments, as GitHub's API lists them.
+ * @return True when that environment exists and names at least one reviewer.
+ */
+export function needsApproval(environments) {
+	const rules = environments.find(({ name }) => name === ENVIRONMENT)?.protection_rules ?? [];
+	return rules.some(({ type, reviewers }) => type === APPROVAL_RULE && reviewers?.length > 0);
+}
 
 /**
  * List why a release must be refused. What a dry run needs too (the version and its CHANGELOG section) isn't here.
  *
  * @param release The package's `manifest` (package.json), the pushed `tag` ("" for none), the `repository`
- *   (`owner/name`), whether the commit is on main (`isOnMain`), and the `npm` environment's rules (`environmentRules`).
+ *   (`owner/name`), whether the commit is on main (`isOnMain`), and whether a person has to approve publishing
+ *   (`isApprovalNeeded`).
  * @return One sentence per reason; empty when the release may go ahead.
  */
-export function findProblems({ manifest, tag, repository, isOnMain, environmentRules }) {
+export function findProblems({ manifest, tag, repository, isOnMain, isApprovalNeeded }) {
 	const problems = [];
 	const expectedName = `@${repository.toLowerCase()}`;
 	const expectedUrl = `git+https://github.com/${repository}.git`;
@@ -49,7 +65,7 @@ export function findProblems({ manifest, tag, repository, isOnMain, environmentR
 	if (manifest.repository?.url !== expectedUrl) {
 		problems.push(`package.json's repository.url is not "${expectedUrl}", which npm compares with this repository.`);
 	}
-	if (!environmentRules.includes(APPROVAL_RULE)) {
+	if (!isApprovalNeeded) {
 		problems.push("The GitHub environment npm doesn't exist or has no required reviewer, so nobody would be asked.");
 	}
 	return problems;
@@ -78,7 +94,7 @@ function isHeadOnMain() {
 
 /** Check the release this directory holds, print what was found, and write the outputs. Throws when it is refused. */
 function runCheck() {
-	const { RELEASE_TAG: tag = "", GITHUB_REPOSITORY: repository, GITHUB_OUTPUT, ENVIRONMENT_RULES = "" } = process.env;
+	const { RELEASE_TAG: tag = "", GITHUB_REPOSITORY: repository, GITHUB_OUTPUT, ENVIRONMENTS_FILE } = process.env;
 	if (!repository) throw new Error("GITHUB_REPOSITORY is not set.");
 	const manifest = JSON.parse(readFileSync("package.json", "utf8"));
 	const { name, version } = manifest;
@@ -86,8 +102,11 @@ function runCheck() {
 	if (!VERSION_PATTERN.test(version)) throw new Error("package.json's version is not of the form 1.2.3.");
 	const { date } = findSection(readFileSync("CHANGELOG.md", "utf8"), version);
 
-	const environmentRules = ENVIRONMENT_RULES.split(/\s+/);
-	const problems = findProblems({ manifest, tag, repository, isOnMain: isHeadOnMain(), environmentRules });
+	const { environments } = ENVIRONMENTS_FILE
+		? JSON.parse(readFileSync(ENVIRONMENTS_FILE, "utf8"))
+		: { environments: [] };
+	const isApprovalNeeded = needsApproval(environments);
+	const problems = findProblems({ manifest, tag, repository, isOnMain: isHeadOnMain(), isApprovalNeeded });
 	console.log(`${name} ${version}, dated ${date}: ${tag ? "a release" : "a dry run, which publishes nothing"}.`);
 	if (problems.length) {
 		console.log(["A release from here is refused:", ...problems.map((problem) => `- ${problem}`)].join("\n"));

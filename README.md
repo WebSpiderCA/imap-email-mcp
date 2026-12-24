@@ -22,14 +22,14 @@ The review that produced this fork found a delete that could empty a whole folde
 
 ### Verify a release
 
-From 3.0.0 on, GitHub Actions builds, tests and publishes each release ([`release.yml`](.github/workflows/release.yml)), and the [GitHub Release](https://github.com/WebSpiderCA/imap-email-mcp/releases) holds the tarball npm got and a list of its dependencies (an SPDX SBOM). To check that a tarball was built by that workflow from the tag, and not by someone else, use the [GitHub CLI](https://cli.github.com/):
+From 3.0.0 on, GitHub Actions builds, tests and packs each release once ([`release.yml`](.github/workflows/release.yml)). npm gets that tarball, and the [GitHub Release](https://github.com/WebSpiderCA/imap-email-mcp/releases) holds it with a list of its dependencies (an SPDX SBOM). To check that a tarball was built by that workflow from the tag, and not by someone else, use the [GitHub CLI](https://cli.github.com/):
 
 ```bash
 gh release download v3.0.0 -R WebSpiderCA/imap-email-mcp
 gh attestation verify webspiderca-imap-email-mcp-3.0.0.tgz -R WebSpiderCA/imap-email-mcp --signer-workflow WebSpiderCA/imap-email-mcp/.github/workflows/release.yml --source-ref refs/tags/v3.0.0
 ```
 
-Add `--predicate-type https://spdx.dev/Document/v2.3` to check the SBOM the same way. It names the versions the release was built and tested with; an install may pick newer ones. `npm pack @webspiderca/imap-email-mcp@3.0.0` downloads npm's copy, which passes the same check.
+The SBOM is attested as a statement about the tarball: the same command, with `--predicate-type https://spdx.dev/Document/v2.3` added and still naming the `.tgz`, checks it. It names the versions the release was built and tested with; an install may pick newer ones. `npm pack @webspiderca/imap-email-mcp@3.0.0` downloads npm's copy, which passes the same check.
 
 In a project that has the package installed, `npm audit signatures` checks npm's signature on every package, and the provenance of those that have one. These checks say where a release was built, not that its code is safe: still review it.
 

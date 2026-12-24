@@ -99,6 +99,27 @@ publisher shortly before 3.0.1, because of the 2 days.
 The other way: stage 3.0.0 by hand, which creates the package, set the publisher up, then let the workflow publish. It would
 give 3.0.0 provenance, but rests on two things the docs don't say, and the placeholder is public.
 
+Step by step, with 3.0.0's names (walked through against the workflow in the review; nothing was published):
+
+1. Before the tag: the npm organization and the `npm` environment exist (below), the release is merged into `main` with its
+   version and its dated CHANGELOG section, and `npm login` is done on the owner's machine.
+2. `git tag -a v3.0.0 -m "Version 3.0.0" <main's commit>`, `git push origin v3.0.0`. In the Release run, `check` and `build` go
+   green, `publish` shows **Waiting**, and GitHub mails the reviewer. Don't approve yet.
+3. In a new, empty folder: `gh run download <run id> -R WebSpiderCA/imap-email-mcp -n tarball`. It holds one file,
+   `webspiderca-imap-email-mcp-3.0.0.tgz`.
+4. `sha256sum webspiderca-imap-email-mcp-3.0.0.tgz` (PowerShell: `Get-FileHash`) must be the `sha256=` line of the `build`
+   job's step "pack, once".
+5. `npm publish ./webspiderca-imap-email-mcp-3.0.0.tgz --access public`, with the `./`. npm lists the files, asks for the second
+   factor, and ends with `+ @webspiderca/imap-email-mcp@3.0.0`. It sends the file's bytes as they are.
+6. `npm view @webspiderca/imap-email-mcp@3.0.0 dist.integrity` prints a hash (a new package can take some minutes to show).
+7. In the run: **Review deployments**, tick `npm`, **Approve and deploy**. `publish` prints `npm already has this tarball as
+   3.0.0.`, and `release` attests both and makes the GitHub Release.
+
+If it is approved before npm shows the package, `publish` tries to publish, fails because there is no trusted publisher
+(`ENEEDAUTH`), and changes nothing: **Re-run failed jobs**, and approve again. The same button is right after any failure.
+**Re-run all jobs** builds again, which stops at `publish` if the runner's Node or npm has changed since and packs other bytes.
+A run waits for approval for 30 days, and its artifacts are kept as long.
+
 ### What differs from the text above, and why
 
 - **A dry run starts from a push** to any branch that changes `release.yml` or its two scripts, not from a pull request.
@@ -120,6 +141,8 @@ give 3.0.0 provenance, but rests on two things the docs don't say, and the place
   leaves out the list of pull requests, since there is no version before it. The list comes from git's merge commits, so it
   needs no API and no extra permission; a squashed or rebased pull request would not be in it. Without the tag of the
   version before, the list is left out and stderr says so.
+- **`publish` looks at the tag again** after the approval, since npm can't take a version back: it must still be on the commit
+  that was built. `git ls-remote` reads it without a token. It also refuses an artifact that holds anything but the tarball.
 - **Starting a run again.** npm has the version: the job goes on if it is this tarball, else stops. The release is a draft:
   it is finished. It is published with this tarball: left alone. Two whole runs of one commit gave the same tarball, so a new
   run gets past a finished publish too. A run stopped between attesting and releasing attests twice, which
@@ -133,7 +156,8 @@ give 3.0.0 provenance, but rests on two things the docs don't say, and the place
 | A tag's name with shell characters | It reaches the shell only as a variable, and must equal `v` and the version |
 | Workflow syntax or HTML in the CHANGELOG | The text goes only through files, never the log or an expression. GitHub cleans HTML in a release's text |
 | A dependency's code in a job that can publish | `publish` and `release` have no checkout and install nothing |
-| An artifact replaced between jobs | Its SHA-256 comes from the job's output |
+| An artifact replaced between jobs | Its SHA-256 comes from the job's output. `publish` refuses a second file, such as an `.npmrc`, which npm would read |
+| A tag moved or deleted while the run waits for approval | `publish` and `release` each compare it with the commit that was built. **Not stopped:** a move in the seconds between that check and the release being made, which only the ruleset below prevents |
 | Two runs at once | One at a time per tag, never stopped half-way; the second finds the first's results |
 | A bad development dependency | **Not stopped:** it runs in `build`, which makes the tarball. `npm ci` takes only what the lock file names |
 
@@ -174,8 +198,8 @@ audit again in every run.
 - **The same run started again as a whole:** green, the artifacts replaced, and the same tarball byte for byte (SHA-256
   af5ada46…).
 - **The trial of the tarball:** installed in an empty folder, its command started, and `test/entry.test.js` passed against it.
-- **`test/release.test.js`:** 38 tests of the scripts, the workflow's guards, permissions and pins, and the steps that publish
-  and release. 27 changes to the workflow and the scripts, each in a copy, all made a test fail.
+- **`test/release.test.js`:** 33 tests (38 since the review) of the scripts, the workflow's guards, permissions and pins, and
+  the steps that publish and release. 27 changes to the workflow and the scripts, each in a copy, all made a test fail.
 - **The release's text** compared with `gh release view` for 2.0.1, 2.1.0, 2.1.1, 2.2.0 and 2.3.0: no difference.
 
 **Unproved until the first real tag:** that npm accepts this workflow's OIDC token, and a tarball that way; the approval; the
@@ -184,4 +208,49 @@ tested with stand-ins for `npm`, `curl` and `gh` only.
 
 ## Review
 
-(Filled in by the review stage.)
+### B71 review (PR #86), step 1
+
+omp (DeepSeek V4.1 Flash) on 66acb6d, 2026-12-23, 21:27 to 21:38: 47,791 tokens in, 89,145 out, 2,339,712 from its cache, $0.04. No
+defect; five low or minor findings and seven notes. The reviewer read the whole diff too and tried the parts that can be tried
+without a tag: R1 to R4 are theirs.
+
+| Finding | Outcome |
+|---|---|
+| **R1, defect.** `publish` compared nothing with the tag after the approval. A tag moved or deleted while the run waits was still published, for good; only the later `release` job refused | Fixed: `publish` reads the tag first |
+| **R2, defect.** The SHA-256 covers the tarball only, and npm reads an `.npmrc` in the folder it runs in: an artifact with that second file could send the publish to another registry | Fixed: `publish` refuses an artifact that holds anything but the tarball |
+| **R3.** `release` read the tag as `commits/v3.0.0`, a name a branch can have too | Fixed: `git ls-remote` with `refs/tags/…`, in both jobs |
+| **R4.** An `npm` environment whose approval rule names no reviewer passed `check` | Fixed: `release-check.js` reads GitHub's answer and wants at least one reviewer |
+| F1. README and CHANGELOG say Actions publishes each release; 3.0.0 is to be published by hand | Fixed: Actions builds, tests and packs it, and npm gets that tarball |
+| F2. "No release yet" rests on the wording of gh's error | Fixed: the release is looked up in the list of releases |
+| F3. The tag can move between the last check and the release | By design: seconds, and only for someone who can push tags. In the Attacks table; the ruleset prevents it |
+| F4. The release's text: a rule or an underlined heading is joined to the line above; one fence closes another | Fixed |
+| F5. A relative link with a title stays relative | Fixed. A target in angle brackets still isn't found: said in the code |
+| Note 1. The stand-in `curl` ignores the address | Fixed: it answers only the version's own |
+| Note 2. 33 tests, not 38 | Corrected under Proof |
+| Note 3. README: which file to name when checking the SBOM | Fixed |
+| Notes 4 to 7. More than 100 environments (refuses, so safe), the SBOM's source, the first publish, `bash.js` | Nothing to do |
+
+Checked besides: the five actions' commits are those of the named releases (`gh api`), signed. npm 10.9.11 and 11.21.3 give a
+tarball the same integrity as its file has. The registry answers 200 and 404 for a scoped version as the step expects, and `curl
+--retry` prints one status only. The README's `gh attestation verify` line, with `--signer-workflow` and `--source-ref`, passes on
+a release of `cli/cli` and fails with another ref.
+
+### Would an `npm-shrinkwrap.json` in the package fix the 5 high findings? (an experiment; the owner decides)
+
+Tried on 2026-12-23 with this branch's tarball, installed in an empty folder and run with `npx`, from a stand-in registry on this
+machine that hands everything else on to npm's.
+
+| In the package | npm 10.9.11 and 11.21.3 | npm 12.2.3 |
+|---|---|---|
+| nothing (today) | 5 high, `domutils` 3.2.2 | the same |
+| a shrinkwrap, development packages removed | **0**, `domutils` 4.1.2; `npx` too | **ignored: 5 high** |
+| `package-lock.json` as it is, renamed | brings the development packages in: 271 packages, 110 MB instead of 42, 3 moderate | ignored: 5 high |
+| `bundleDependencies: ["mailparser"]` | **0**, `domutils` 4.1.2; `npx` too | **0**, the same |
+
+npm 12.0.0 (2026-07-08) removed shrinkwraps: "no longer loaded or honored … from inside dependency tarballs; use
+`bundleDependencies`" (https://github.com/npm/cli/releases/tag/v12.0.0). npm 10 and 11 also ignore one in a tarball that is
+installed from a file. With either fix `npm ls` calls `domutils` invalid and exits 1, since `htmlparser2` asks for `^3.2.2`.
+
+**Recommendation:** no shrinkwrap. If 3.0.0 should show no findings, bundle `mailparser` (an item of its own): 27 packages in the
+tarball, which grows from 0.45 to 2.06 MB, and users get fixes to those 27 only with our releases. Otherwise say it in the notes and
+wait for `mailparser`.
