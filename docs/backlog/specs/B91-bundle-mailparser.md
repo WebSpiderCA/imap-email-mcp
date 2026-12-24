@@ -163,7 +163,7 @@ Since users now wait for our release, the owner should turn the alerts on.
 version, which this item must not.
 
 **Taking the bundle out.** When `mailparser` uses an `htmlparser2` that asks for `domutils` 4.1.2 or later: drop `bundleDependencies`,
-`overrides`, `check-bundle.js`, its test and its two workflow steps, and the SBOM's copy. CONTRIBUTING.md says so.
+`overrides`, `check-bundle.js`, its test and its two workflow steps, and the SBOM's copy.
 
 #### Tests
 
@@ -187,3 +187,15 @@ version, which this item must not.
 | omp: `isFixed` takes a prerelease; the bundle test doesn't see `overrides` taken out of `package.json` alone; CONTRIBUTING's list is short | Gone with the bundle |
 
 omp's run: 5 minutes, 1.25 million tokens (1.17 million cached), $0.02.
+
+### B91 review (PR #92), step 1 again, on what is left (93cb4c2)
+
+| Finding | Outcome |
+|---|---|
+| omp 1: `check-sbom.js` should leave out `devOptional` packages as well | Wrong: such a package is also an optional dependency of a production one, so an install can bring it. Tried with `jsonfile`, whose optional `graceful-fs` was a development dependency too: `npm sbom` lists it, and the check passes as it is |
+| omp 2: "CONTRIBUTING.md says so" isn't true any more | Taken out |
+| omp 3: no test of a package missing from the SBOM | Fixed: the second test has one package missing and one too many |
+| omp 4: the test reads the user's own `.npmrc`, and cuts the step's script without checking that the place is there | Fixed, both |
+| The README says an install may pick newer versions than the SBOM names; of `domutils` it picks an older one (Claude) | Fixed |
+
+omp's run: 9 minutes, 4.37 million tokens (4.23 million cached), $0.04.

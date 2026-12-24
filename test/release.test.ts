@@ -512,7 +512,9 @@ type Sbom = { packages: { name: string; versionInfo: string }[] };
 function writeSbom(lock: LockFile): { status: number | null; output: string; sbom: Sbom } {
 	const cwd = makeFolder();
 	const script = stepScript("check", "write the SBOM and the release's text");
-	writeFileSync(join(cwd, "step.sh"), script.slice(0, script.indexOf("node scripts/changelog-section.js")));
+	const [commands = "", ...rest] = script.split("node scripts/changelog-section.js");
+	assert.equal(rest.length, 1);
+	writeFileSync(join(cwd, "step.sh"), commands);
 	writeFileSync(join(cwd, "package.json"), readProjectFile("package.json"));
 	writeFileSync(join(cwd, "package-lock.json"), JSON.stringify(lock));
 	mkdirSync(join(cwd, "temp"));
@@ -521,7 +523,12 @@ function writeSbom(lock: LockFile): { status: number | null; output: string; sbo
 	const bash = BASH as string;
 	const { status, stdout, stderr } = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], {
 		cwd,
-		env: { ...bashEnv(bash), RUNNER_TEMP: join(cwd, "temp").replaceAll("\\", "/"), SBOM },
+		env: {
+			...bashEnv(bash),
+			RUNNER_TEMP: join(cwd, "temp").replaceAll("\\", "/"),
+			SBOM,
+			npm_config_userconfig: join(cwd, "none"),
+		},
 		encoding: "utf8",
 		timeout: 60000,
 		windowsHide: true,
@@ -547,16 +554,14 @@ describe("release.yml's SBOM (B91)", { skip: !BASH }, () => {
 	});
 
 	it("stops the release when the list isn't the lock file's", () => {
-		// Marked as npm marks a development package, imapflow isn't expected. But the server needs it, so npm lists it.
-		const path = "node_modules/imapflow";
-		const imapflow = lock.packages[path];
-		assert.ok(imapflow);
-		const { status, output } = writeSbom({
-			...lock,
-			packages: { ...lock.packages, [path]: { ...imapflow, dev: true } },
-		});
+		// With their marks for a development package swapped, npm still lists imapflow, which the server needs, and not typescript.
+		const [needed, notNeeded] = ["node_modules/imapflow", "node_modules/typescript"];
+		const [imapflow, typescript] = [lock.packages[needed], lock.packages[notNeeded]];
+		assert.ok(imapflow && typescript?.dev);
+		const swapped = { [needed]: { ...imapflow, dev: true }, [notNeeded]: { ...typescript, dev: false } };
+		const { status, output } = writeSbom({ ...lock, packages: { ...lock.packages, ...swapped } });
 		assert.equal(status, 1, output);
-		assert.match(output, /Missing: \. Too many: imapflow@/);
+		assert.match(output, /Missing: typescript@[\d.]+\. Too many: imapflow@[\d.]+\./);
 	});
 });
 
