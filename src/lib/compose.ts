@@ -25,6 +25,7 @@ import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from "./constants.ts"
 import { EncodingMismatch, InputError } from "./errors.ts";
 import { riskyName, safeFileName } from "./fileNames.ts";
 import { codePointCut, dateValue, formatAddresses, shortText, withoutFinalBreaks } from "./format.ts";
+import { openFolder } from "./imapClient.ts";
 import { MAX_HTML_CHARS, readMail } from "./mailText.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -387,7 +388,7 @@ export async function replyContext(
 	uid: number,
 	{ quote }: ReplyContextOptions,
 ): Promise<ReplyContext> {
-	const box = await client.mailboxOpen(folder, { readOnly: true });
+	const box = await openFolder(client, folder, { readOnly: true });
 	const query: FetchQueryObject = {
 		uid: true,
 		envelope: true,
@@ -625,7 +626,7 @@ export async function forwardContext(
 	uid: number,
 	{ attachments, budget, outbox }: ForwardContextOptions,
 ): Promise<ForwardContext> {
-	await client.mailboxOpen(folder, { readOnly: true });
+	await openFolder(client, folder, { readOnly: true });
 	const msg = await client.fetchOne(
 		String(uid),
 		{ uid: true, size: true, envelope: true, bodyStructure: true },

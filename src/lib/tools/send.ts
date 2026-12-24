@@ -24,7 +24,7 @@ import {
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
 import { getErrorField, InputError, SendOutcomeUnknownError } from "../errors.ts";
 import { hasFlag } from "../format.ts";
-import { requireSpecialFolder, withImap, withShortTimeout } from "../imapClient.ts";
+import { openFolder, requireSpecialFolder, withImap, withShortTimeout } from "../imapClient.ts";
 import { assertExists, removeOne } from "../move.ts";
 import {
 	appendSent,
@@ -394,7 +394,7 @@ export const sendHandlers = {
 			return await withImap(config, async (client: ImapFlow): Promise<SendDraftResult> => {
 				const folder = await requireSpecialFolder(client, config, "drafts");
 				// Read-only for the fetch: nothing about the draft changes unless the send succeeds.
-				const box = await client.mailboxOpen(folder, { readOnly: true });
+				const box = await openFolder(client, folder, { readOnly: true });
 				await assertExists(client, uid, folder);
 				const meta = await client.fetchOne(String(uid), { uid: true, size: true, flags: true }, { uid: true });
 				if (!meta) throw new InputError(`No draft with UID ${uid} in "${folder}"`);
@@ -458,7 +458,7 @@ export const sendHandlers = {
 				let draft: string;
 				let draftLeft = true; // still in Drafts, unflagged, unless removeOne says otherwise
 				try {
-					const reopened = await client.mailboxOpen(folder);
+					const reopened = await openFolder(client, folder);
 					// UIDs are only unique within one UIDVALIDITY: after a change, this UID may name another message.
 					if (String(reopened.uidValidity) === String(box.uidValidity)) {
 						const state = await removeOne(client, uid);

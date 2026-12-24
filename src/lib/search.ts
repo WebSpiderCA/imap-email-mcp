@@ -33,7 +33,7 @@ import {
 	shortAddresses,
 	shortText,
 } from "./format.ts";
-import { hasCap, listedFolder, searchUids } from "./imapClient.ts";
+import { hasCap, listedFolder, openFolder, searchUids } from "./imapClient.ts";
 import { DATE_BATCH, type MatchCounts, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";
@@ -544,7 +544,7 @@ async function folderMatches(
 	scan: MatchScan | undefined,
 	{ byDate = false, dateLimit = DATE_FETCH_LIMIT, sortLimit = SORT_MESSAGE_LIMIT, rules = [] }: MatchOptions = {},
 ): Promise<FolderMatches> {
-	const box = await client.mailboxOpen(folder, { readOnly: true });
+	const box = await openFolder(client, folder, { readOnly: true });
 	const query = shownOnly(allMatches, rules);
 	const hidden = await hiddenCounts(client, folder, allMatches, rules);
 	const sortable = byDate && hasCap(client, "SORT") && !(box?.exists > sortLimit);
@@ -660,7 +660,7 @@ export async function listMessagesAfter(
 	limit: number,
 	{ previews = true, after, baseline = false, scan, rules = [], format }: AfterOptions,
 ): Promise<AfterListing> {
-	const box = await client.mailboxOpen(folder, { readOnly: true });
+	const box = await openFolder(client, folder, { readOnly: true });
 	// As the folder was opened: a message that arrives later has a UID at or above it.
 	const next = box?.uidNext;
 	const stored = after(box);
@@ -874,7 +874,7 @@ export async function searchAllFolders(
 	if (previews) {
 		for (const folder of new Set(chosen.map((c) => c.folder))) {
 			const msgs = chosen.filter((c) => c.folder === folder).map((c) => c.msg);
-			await client.mailboxOpen(folder, { readOnly: true });
+			await openFolder(client, folder, { readOnly: true });
 			shown.set(folder, await fetchPreviews(client, msgs));
 		}
 	}

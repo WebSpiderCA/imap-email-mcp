@@ -178,7 +178,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **An error that ends the server is printed without passwords, and is in the log** (`fatal_error`). Node printed it by itself,
   with whatever the mail server had answered. No such error with a password in it is known. A client that closes only the
   server's output now ends it quietly, as one that closes its input does. In 2.3.0 too.
-- **`git pull` works again in a clone after `npm install`,** which used to rewrite `package-lock.json`. Not in 2.3.0.
+- **A folder that doesn't exist, and a mail server that refuses to save an email, are named in the error.** It was only
+  `Command failed`. In 2.3.0 too. See [Troubleshooting](docs/guide/troubleshooting.md#a-folder-cant-be-opened).
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.

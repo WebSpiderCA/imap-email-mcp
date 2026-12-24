@@ -13,7 +13,7 @@ import type { replyContext } from "./compose.ts";
 import { getErrorMessage, ImapError, InputError } from "./errors.ts";
 import { dateValue } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
-import { requireSpecialFolder, searchUids } from "./imapClient.ts";
+import { openFolder, requireSpecialFolder, saveMessage, searchUids } from "./imapClient.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
 import { senderAddress } from "./recipients.ts";
@@ -77,7 +77,7 @@ type RecipientHeaders = Pick<ParsedMail, "to" | "cc" | "bcc">;
 export async function markAnswered(client: AnsweredClient, target: ReplyTarget): Promise<AnsweredStatus> {
 	try {
 		const uid = parseUid(target.uid);
-		const box = await client.mailboxOpen(target.folder);
+		const box = await openFolder(client, target.folder);
 		if (target.uidValidity !== undefined && String(box?.uidValidity) !== String(target.uidValidity)) {
 			return `failed: the UIDVALIDITY of "${target.folder}" changed, so UID ${uid} may now be another message`;
 		}
@@ -133,7 +133,7 @@ export async function markAnsweredById(
 	if (!id || !THREAD_ID.test(id))
 		return "not set: the draft's In-Reply-To is not a Message-ID that can be searched for";
 	try {
-		await client.mailboxOpen("INBOX");
+		await openFolder(client, "INBOX");
 		const uids = (await searchUids(client, { header: { "message-id": id } }, "INBOX")).sort((a, b) => a - b);
 		if (uids.length > MAX_ANSWERED_MATCHES) {
 			return `not set: more than ${MAX_ANSWERED_MATCHES} messages in INBOX have a Message-ID containing that ID, too many to check`;
@@ -223,7 +223,8 @@ export async function appendSent(
 	date: Date,
 ): Promise<`saved to "${string}"`> {
 	const sent = await requireSpecialFolder(client, config, "sent");
-	if (!(await client.append(sent, raw, ["\\Seen"], date)))
+	const copy = { raw, flags: ["\\Seen"], date };
+	if (!(await saveMessage(client, sent, copy, `the mail server refused to save the copy in "${sent}"`)))
 		throw new ImapError(`the copy was not saved to "${sent}": the IMAP connection is not logged in`);
 	return `saved to "${sent}"`;
 }

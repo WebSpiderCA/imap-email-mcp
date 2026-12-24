@@ -11,6 +11,7 @@ import type { AddressObject, ParsedMail } from "mailparser";
 
 import { InputError } from "./errors.ts";
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from "./format.ts";
+import { openFolder } from "./imapClient.ts";
 import type { HtmlSkipReason } from "./mailText.ts";
 import { readMail } from "./mailText.ts";
 import { attachmentList } from "./messageParts.ts";
@@ -287,7 +288,7 @@ export async function readMessage(
 		trim = false,
 	}: ReadOptions,
 ): Promise<ReadMessage | null> {
-	await client.mailboxOpen(folder, { readOnly: true });
+	await openFolder(client, folder, { readOnly: true });
 	// The body structure is for the attachment list; a caller that doesn't show it (update_draft) passes structure: false.
 	// At most MAX_READ_BYTES + 1 bytes of the source are fetched, in the same FETCH as its size, so a huge message is
 	// refused without being held whole.

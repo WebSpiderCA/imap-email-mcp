@@ -10,7 +10,7 @@ import type { ImapFlow } from "imapflow";
 import type { BulkMoveResult } from "../types/index.ts";
 import { ImapError, InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
-import { hasCap, searchUids } from "./imapClient.ts";
+import { hasCap, openFolder, searchUids } from "./imapClient.ts";
 
 /**
  * A failed tryMove as moveMany's catch reads it: tryMove's own refusal is an ImapError marked `unchanged: true`, and
@@ -218,7 +218,7 @@ export async function moveMany(
 	source: string,
 	target: string,
 ): Promise<BulkMoveResult> {
-	await client.mailboxOpen(source);
+	await openFolder(client, source);
 	const { present, notFound } = await partitionExisting(client, uids, source);
 	const moved: number[] = [];
 	const partialUids: number[] = [];

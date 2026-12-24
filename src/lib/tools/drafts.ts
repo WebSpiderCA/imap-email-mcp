@@ -30,7 +30,7 @@ import {
 import { NO_CONTENT_ACCESS } from "../constants.ts";
 import { ImapError, InputError } from "../errors.ts";
 import { formatAddresses, hasFlag } from "../format.ts";
-import { requireSpecialFolder, withImap } from "../imapClient.ts";
+import { openFolder, requireSpecialFolder, saveMessage, withImap } from "../imapClient.ts";
 import { textOfHtml } from "../mailText.ts";
 import type { HtmlSkipReason } from "../mailText.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
@@ -458,8 +458,9 @@ export const draftHandlers = {
 			const raw = await buildRaw(mail, { keepBcc: true });
 			checkMessageSize(raw, files, mail.forwardedAttachments?.length);
 			const addresses = await savedAddresses(raw);
-			const res = await client.append(folder, raw, ["\\Draft", "\\Seen"], mail.date);
-			if (!res) throw new ImapError(`Server refused to save the draft in "${folder}"`);
+			const refused = `Server refused to save the draft in "${folder}"`;
+			const res = await saveMessage(client, folder, { raw, flags: ["\\Draft", "\\Seen"], date: mail.date }, refused);
+			if (!res) throw new ImapError(refused);
 			return {
 				created: true,
 				folder,
@@ -607,11 +608,12 @@ export const draftHandlers = {
 			// opened read-write to remove the old one. An open that fails, refused or on a lost connection, changed no
 			// message: the old draft is left and the result is partial, not an error, since the APPEND's OK already says
 			// the new version is saved and a retry would add a third copy.
-			const res = await client.append(folder, raw, ["\\Draft", "\\Seen"], mail.date);
-			if (!res) throw new ImapError(`Server refused to save the new draft in "${folder}"; the old draft is unchanged`);
+			const refused = `Server refused to save the new draft in "${folder}"; the old draft is unchanged`;
+			const res = await saveMessage(client, folder, { raw, flags: ["\\Draft", "\\Seen"], date: mail.date }, refused);
+			if (!res) throw new ImapError(refused);
 			let writable = true;
 			try {
-				await client.mailboxOpen(folder);
+				await openFolder(client, folder);
 			} catch {
 				writable = false;
 			}

@@ -425,6 +425,14 @@ Attachments are not set up for account "<account>" (it has no ATTACHMENT_DIR); a
 
 Each account has its own settings. Turn it on for this account too, if you want it there.
 
+### A folder can't be opened
+
+```text
+Could not open the folder "<folder>": the mail server refused. Check its name (list_folders has them all)
+```
+
+Usually there is no folder of that name. Ask for the list of folders, and use a path as it stands there. A name in the list with `selectable: false` only holds other folders.
+
 ### Drafts, Sent or Trash isn't found
 
 ```text
@@ -570,6 +578,16 @@ Draft UID <n> is flagged \Deleted: it was sent, replaced or deleted already. No 
 ```
 
 The server refuses to send the same draft twice. It forgets what it sent when it restarts, so delete the draft. A draft that you change can be sent as a new email: `sent_before` in the result of `update_draft` says that the old version was sent, or may have been.
+
+### The draft, or the copy in Sent, isn't saved
+
+```text
+Server refused to save the draft in "<folder>"
+Server refused to save the new draft in "<folder>"; the old draft is unchanged
+the mail server refused to save the copy in "<folder>"
+```
+
+The first two end in `the mailbox is full` when the mail server says so. Otherwise look whether the folder is there, and whether the mailbox has room. The third stands in `sent_copy`: that email was sent.
 
 ### It isn't a draft
 

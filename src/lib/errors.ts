@@ -96,7 +96,8 @@ type ErrorField =
 	| "command"
 	| "originalCode"
 	| "response"
-	| "responseCode";
+	| "responseCode"
+	| "serverResponseCode";
 
 /**
  * Read a field of a caught value, which may be anything, as `err?.code` reads it.
