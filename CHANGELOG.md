@@ -6,7 +6,7 @@ What changed in each release of this fork, newest first. The format is based on
 
 Each release starts with what it means for an existing setup (whether any tool, argument, result, setting or entry
 point was renamed, removed or changed meaning), then its changes by kind. In the
-releases up to 2.3.0, a link into the README is to the README of that time: open it from the release's tag.
+releases up to 2.3.1, a link into the README is to the README of that time: open it from the release's tag.
 Up to 2.1.1 these notes were the README's "What changed" sections; each tag up to `v2.1.1` still has them there. The
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
@@ -15,7 +15,7 @@ cut with.
 
 ## [3.0.0]
 
-PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references), and [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) and [#107](https://github.com/WebSpiderCA/imap-email-mcp/pull/107) (fixes from the 3.0 audit); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
+PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references), [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) and [#107](https://github.com/WebSpiderCA/imap-email-mcp/pull/107) (fixes from the 3.0 audit), and [#108](https://github.com/WebSpiderCA/imap-email-mcp/pull/108) (2.3.1's changelog); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
 
 **Compatibility:** no tool, argument, result field or setting was renamed or removed. Four things can stop an existing
 setup from starting (Breaking below): a client config that names `src/index.js`, a Node.js older than 22.18, a
@@ -185,7 +185,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   `Command failed`. In 2.3.0 too. See [Troubleshooting](docs/guide/troubleshooting.md#a-folder-cant-be-opened).
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
-  the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.
+  the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too;
+  fixed in 2.3.1.
 - **One email can no longer make a list too long to use.** A very long subject or address list was shown whole in every
   list with that email, also with `format: "compact"`. A list now shows at most 500 characters of a subject and 20
   addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100 attachments, and each says how many it
@@ -257,8 +258,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   The Claude Code plugin makes npm look in the plugin's own folder instead. See [A project folder can replace the
   server](docs/guide/security.md#a-project-folder-can-replace-the-server).
 - **An email with HTML built for it could make the server stop answering, or end it,** when the email was read, quoted in a
-  reply or forwarded. Everyone who uses 2.3.0 or earlier should update, because anyone who can send you an email could do
-  this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped` in `get_email`,
+  reply or forwarded. Fixed in 2.3.1 as well: everyone who uses 2.3.0 or earlier should update, because anyone who can send
+  you an email could do this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped` in `get_email`,
   `get_draft` and `get_thread`, and a line in a quote or a forward, say so, and `include_html: true` still gives the HTML.
   Some plain texts and file names could hold the server up in the same way; that is fixed too. The text of ordinary mail
   is unchanged. A new dependency, `htmlparser2`, checks the HTML: the parser that `mailparser` already used, so nothing
@@ -267,7 +268,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   code, change settings or lead elsewhere, such as `.website`, `.webloc`, `.rdp`, `.one`, `.mobileconfig`, `.diagcab` and
   Access databases. See [Saving attachments](docs/reference/configuration.md#saving-attachments).
 - **A preview reads at most 4 KB of an email, also when the mail server sends more than it was asked for.** Such a server
-  could make a list with a hostile email in it very slow. In 2.3.0 too.
+  could make a list with a hostile email in it very slow. In 2.3.0 too; fixed in 2.3.1.
 - **macOS: the program that marks a download as come from the internet no longer gets your password.**
   `download_attachment` starts `/usr/bin/xattr`, which was given the server's whole environment, `IMAP_PASSWORD`
   included. It now gets no variable whose name ends in `PASSWORD`, like the program that reads the credential store. In
@@ -285,6 +286,38 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   [html-to-text](https://github.com/html-to-text/node-html-to-text/issues/332). 3.0.1 is planned to settle it, by taking
   their fix or with another parser. [Checking a release](docs/guide/checking-a-release.md#what-npm-audit-shows)
   says how your own project can take the fixed version now.
+
+## [2.3.1] - 2026-12-24
+
+PR [#106](https://github.com/WebSpiderCA/imap-email-mcp/pull/106); tag [`v2.3.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v2.3.1).
+
+**Compatibility:** nothing to change in an existing setup, and Node.js 22 as before; update the clone and run
+`npm install`. No tool, argument, setting or entry point was renamed, removed or changed meaning. Results have two new
+optional fields: `html_skipped` (`get_email`, `get_draft`, `get_thread`) and `has_html` in `get_thread`, for HTML that
+isn't in the text.
+
+### Security
+
+- **An email with HTML built for it could make the server stop answering, or end it,** when the email was read, quoted
+  in a reply or forwarded. Everyone who uses 2.3.0 or earlier should update, because anyone who can send you an email
+  could do this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped`, and a line
+  in a quote or a forward, say so, and `include_html: true` still gives the HTML. Some plain texts and some attachments
+  could hold up a reply, a forward or a download in the same way, and some HTML a listing's previews where the mail
+  server sends more than it is asked for; that is fixed too. The text of ordinary mail is unchanged. See
+  [The text of an email](README.md#available-tools).
+- **`htmlparser2` is now named in `package.json`.** It was installed already, through `mailparser`: the server now uses it
+  itself, to measure an email's HTML with the same parser that turns it into text. No package is added.
+- **This repository's `npm audit` findings of 2026-12-22 are cleared.** `hono` (through the MCP SDK) goes to 4.13.28, and
+  `domutils` (through `mailparser` and `htmlparser2`) to 4.1.2 with an `overrides` entry in `package.json`, since
+  `mailparser` pins an `htmlparser2` that asks for the old one. The server calls none of the affected functions. npm
+  ignores a dependency's `overrides`, so where this package is installed as one (`npx github:…` too), `npm audit` still
+  shows `domutils`.
+
+### Fixed
+
+- **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`,
+  `get_draft` and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and
+  newsletters. They now give the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text.
 
 ## [2.3.0] - 2026-12-14
 
@@ -573,7 +606,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
 [Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...HEAD
-[3.0.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.0...v3.0.0
+[3.0.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.1...v3.0.0
+[2.3.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.1.0...v2.1.1
