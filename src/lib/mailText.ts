@@ -62,12 +62,14 @@ export type MailText = { mail: ParsedMail; text: string; htmlSkipped: HtmlSkipRe
  * a test checks it.
  *
  * @param html The HTML (untrusted): only counted, in one pass that stops at the first limit.
+ * @param message The work (MAX_HTML_WORK) of the message's parts before this one, to which this one's is added unless it
+ *   is nested too deeply. Many parts can't do together what one can't.
  * @return True when it is nested too deeply; false otherwise.
  */
-export function isNestedTooDeep(html: string): boolean {
+export function isNestedTooDeep(html: string, message: { work: number } = { work: 0 }): boolean {
 	let elements = 0;
 	let indenting = 0;
-	let work = 0;
+	let { work } = message;
 	let isTooDeep = false;
 	/** Stops the reading at the first limit. */
 	const check = (): void => {
@@ -95,6 +97,7 @@ export function isNestedTooDeep(html: string): boolean {
 		},
 	});
 	parser.end(html);
+	if (!isTooDeep) message.work = work;
 	return isTooDeep;
 }
 
@@ -287,6 +290,7 @@ async function convertEntries(
 			: entries;
 	const isTooLarge = htmlChars(readable) > MAX_HTML_CHARS;
 	let htmlSkipped: HtmlSkipReason | undefined = isTooLarge ? "too large to turn into text" : undefined;
+	const message = { work: 0 };
 	const texts: string[] = [];
 	for (const { text, isHtml } of readable) {
 		if (!isHtml) {
@@ -294,9 +298,11 @@ async function convertEntries(
 			continue;
 		}
 		let made = "";
-		if (!isTooLarge && isNestedTooDeep(text)) htmlSkipped ??= "nested too deeply to turn into text";
+		if (!isTooLarge && isNestedTooDeep(text, message)) htmlSkipped ??= "nested too deeply to turn into text";
 		else if (!isTooLarge) {
-			const source = Buffer.from(`Content-Type: text/html; charset=utf-8\r\n\r\n${text}`);
+			// mailparser makes an LF of each CRLF, once more here: with this it stores the text as it is.
+			const body = text.replaceAll("\r\n", "\r\r\n");
+			const source = Buffer.from(`Content-Type: text/html; charset=utf-8\r\n\r\n${body}`);
 			const converted = await parse(source, { skipTextToHtml: true, keepCidLinks: true });
 			if (converted.textConversionError) htmlSkipped ??= "could not be turned into text";
 			made = converted.text || "";

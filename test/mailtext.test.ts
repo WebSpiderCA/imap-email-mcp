@@ -210,6 +210,19 @@ describe("which HTML is turned into text", () => {
 		assert.equal(isNestedTooDeep("<p>x</p>".repeat(60_000)), false);
 	});
 
+	it("many lines are too much in several parts together too, and the parts before that are given", async () => {
+		const list = "<ol type=I start=999999999999999><li>".repeat(20);
+		const words = Array.from({ length: 12 }, (_, i) => `word${i}.`);
+		const parts = words.map((word) => `${HTML}${list}<pre>${word}${"\n".repeat(20_000)}x</pre>`);
+		const raw = mime("mixed", ["Content-Type: text/plain\r\n\r\nPlain", ...parts]);
+		const { text, htmlSkipped } = await readMail(Buffer.from(raw));
+		assert.equal(htmlSkipped, "nested too deeply to turn into text");
+		assert.deepEqual(
+			words.map((word) => text.includes(word)),
+			words.map((_, i) => i < 2),
+		);
+	});
+
 	it("the check and the converter use one copy of the parser", () => {
 		const own = createRequire(import.meta.url);
 		const converter = createRequire(createRequire(own.resolve("mailparser")).resolve("html-to-text"));
@@ -228,6 +241,7 @@ describe("which HTML is turned into text", () => {
 			mime("mixed", [plain, inner]),
 			mime("mixed", [mime("alternative", [plain, html]).replaceAll("BB", "CC"), html]),
 			mime("mixed", [plain, `${HTML}<!-- <br/>\n --><p>x</p>`]),
+			mime("mixed", [plain, `${HTML}<pre>a\r\r\nb\r\nc\rd</pre>`]),
 		]) {
 			const { text, mail, htmlSkipped } = await readMail(Buffer.from(raw), { html: true });
 			const expected = await simpleParser(raw);
