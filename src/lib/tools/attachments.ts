@@ -158,7 +158,7 @@ export const attachmentHandlers = {
 	 *
 	 * @param config The account's config: its ATTACHMENT_DIR.
 	 * @return A promise of AttachmentsListing. Rejects with InputError when ATTACHMENT_DIR is unset; at the config's
-	 *   first use of its folders, with attachmentFolders' Error when they can't be prepared (at startup in the server);
+	 *   first use of its folders, with attachmentFolders' ConfigError when they can't be prepared (at startup in the server);
 	 *   and with FolderChanged when ATTACHMENT_DIR, outbox/ or received/ is no longer the folder found then, or can't be
 	 *   read (nothing is listed then, not even the other folder).
 	 */
@@ -193,7 +193,7 @@ export const attachmentHandlers = {
 	 * @return A promise of one entry per attachment chosen, in index order: saveAttachment's result; `failed` with
 	 *   FolderChanged's message for the one it stopped at and every later one; `failed` with unexpectedFailure's text for
 	 *   one whose save threw another error; `failed` "not attempted: ..." for each past MAX_SAVES. Rejects, in this
-	 *   order: with InputError when ATTACHMENT_DIR is unset (or attachmentFolders' Error, as list_attachments); with
+	 *   order: with InputError when ATTACHMENT_DIR is unset (or attachmentFolders' ConfigError, as list_attachments); with
 	 *   InputError when uid isn't one positive integer, folder isn't a folder name without line breaks, or index isn't a
 	 *   whole number from 0 to MAX_PART_INDEX; with FolderChanged when ATTACHMENT_DIR or received/ is no longer the
 	 *   folder found at startup, or can't be read; all before connecting. Then as withImap's connect, mailboxOpen and the

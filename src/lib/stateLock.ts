@@ -137,7 +137,7 @@ function findHolder(lock: string): LockState {
  *
  * @param dir The state folder.
  * @return The path of this holder's folder, or null when someone else has the lock or got it first. Throws findHolder's
- *   Error, and what the file system throws when the lock can't be made.
+ *   EmailMcpError, and what the file system throws when the lock can't be made.
  */
 function takeLock(dir: string): string | null {
 	const lock = join(dir, LOCK_FOLDER);

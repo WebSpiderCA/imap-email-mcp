@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../src/lib/config.ts";
 import { createServer } from "../../src/lib/server.ts";
+import { accountReads } from "../../src/lib/tools/read.ts";
 
 /**
  * The entry point the startup tests start: src/index.ts, or the file IMAP_MCP_ENTRY names (relative to the working
@@ -43,7 +44,8 @@ function closed(schema) {
  */
 function strictOutput({ name, outputSchema }) {
 	const { properties } = outputSchema;
-	if (properties.accounts || !["list_emails", "search_emails"].includes(name)) return closed(outputSchema);
+	// accountReads' tools are the ones that read several accounts.
+	if (properties.accounts || !Object.hasOwn(accountReads, name)) return closed(outputSchema);
 	const text = { type: "string" };
 	const entry = { type: "object", properties: { account: text, ...properties, error: text, not_read: text } };
 	const across = {

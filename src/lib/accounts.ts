@@ -564,7 +564,7 @@ function readAccountsFile(path: string): FileResult {
 			return fail(`${where} is not UTF-8 text`);
 		}
 	} catch (err) {
-		// readSmallFile throws Errors, each with its message.
+		// readSmallFile throws ConfigErrors, each with its message.
 		return fail(String(getErrorField(err, "message")));
 	}
 	let json: unknown;

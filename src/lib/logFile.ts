@@ -43,7 +43,7 @@ const OTHERS_MODE = 0o077;
 
 /**
  * For appending; made when missing; never through a link in the last part of the path, and never waiting on a FIFO.
- * Windows has neither O_NOFOLLOW nor O_NONBLOCK: there the check before each opening is what refuses a link.
+ * Windows has neither O_NOFOLLOW nor O_NONBLOCK: there a link is refused once it is open, before anything is written.
  */
 const APPEND_FLAGS =
 	fsConstants.O_WRONLY |
@@ -51,6 +51,12 @@ const APPEND_FLAGS =
 	fsConstants.O_CREAT |
 	(fsConstants.O_NOFOLLOW ?? 0) |
 	(fsConstants.O_NONBLOCK ?? 0);
+
+/** The codes of opening a link with O_NOFOLLOW, and of opening a folder. */
+const NOT_A_FILE_CODES = new Set<unknown>(["ELOOP", "EISDIR"]);
+
+/** What fileProblem says of anything but a plain file. */
+const NOT_A_FILE = "is not a plain file";
 
 /**
  * Why a file that exists can't be the log.
@@ -60,7 +66,7 @@ const APPEND_FLAGS =
  *   and macOS.
  */
 function fileProblem(st: Stats): string | null {
-	if (!st.isFile()) return "is not a plain file";
+	if (!st.isFile()) return NOT_A_FILE;
 	if (st.nlink > 1) return "has another hard link";
 	const uid = process.getuid?.();
 	if (uid === undefined) return null;
@@ -134,35 +140,49 @@ export class LogFile {
 	 */
 	public append(line: string): void {
 		const data = Buffer.from(`${line}\n`, "utf8");
-		this.rotateIfFull(data.length);
-		this.withFile((fd) => {
-			if (this.isFull(data.length, this.maxBytes * MAX_OVERSIZE))
-				throw new EmailMcpError(`${LOG_VAR} is full and can't be renamed to its name with .1`);
+		if (this.tryAppend(data, this.maxBytes)) return;
+		this.rotate(data.length);
+		if (!this.tryAppend(data, this.maxBytes * MAX_OVERSIZE))
+			throw new EmailMcpError(`${LOG_VAR} is full and can't be renamed to its name with .1`);
+	}
+
+	/**
+	 * Append `data` unless that would take the file over `limit`. Throws as `append` does.
+	 *
+	 * @param data The line, with its line break.
+	 * @param limit The size the file may reach; one line alone may be larger.
+	 * @return False when the file is too full, nothing written.
+	 */
+	private tryAppend(data: Buffer, limit: number): boolean {
+		return this.withFile((fd) => {
+			if (this.isFull(fd, data.length, limit)) return false;
 			if (writeSync(fd, data) !== data.length) throw new EmailMcpError(`${LOG_VAR} took only part of a line`);
+			return true;
 		});
 	}
 
-	/** Whether `bytes` more would take the file over `limit`. An empty or missing one is never full. */
-	private isFull(bytes: number, limit: number): boolean {
-		const size = statSync(this.path, { throwIfNoEntry: false })?.size ?? 0;
+	/** Whether `bytes` more would take the open file over `limit`. An empty one is never full. */
+	private isFull(fd: number, bytes: number, limit: number): boolean {
+		const { size } = fstatSync(fd);
 		return size > 0 && size + bytes > limit;
 	}
 
 	/** Run `use` on the file, opened for appending and checked, and close it. Throws as `open` does. */
-	private withFile(use: (fd: number) => void): void {
+	private withFile<T>(use: (fd: number) => T): T {
 		try {
-			// On Windows, where O_NOFOLLOW does nothing, this is the check for a link.
-			const st = lstatSync(this.path, { throwIfNoEntry: false });
-			this.requireUsable(st);
 			const fd = openSync(this.path, APPEND_FLAGS, 0o600);
 			try {
 				this.requireUsable(fstatSync(fd));
-				use(fd);
+				// The path itself, for a link Windows followed. None when another process has just renamed the file.
+				this.requireUsable(lstatSync(this.path, { throwIfNoEntry: false }));
+				return use(fd);
 			} finally {
 				closeSync(fd);
 			}
 		} catch (err) {
 			if (err instanceof EmailMcpError) throw err;
+			if (NOT_A_FILE_CODES.has(getErrorField(err, "code")))
+				throw new EmailMcpError(`${LOG_VAR} ${NOT_A_FILE}`, { cause: err });
 			throw new EmailMcpError(`${LOG_VAR} can't be written (${getErrorField(err, "code") || "error"})`, { cause: err });
 		}
 	}
@@ -174,23 +194,22 @@ export class LogFile {
 	}
 
 	/**
-	 * Rename a file the line would make too large to `<name>.1`, over the last one. Only the process that made the marker renames, and it looks at the
+	 * Rename the file, which a line would make too large, to `<name>.1`, over the last one. Only the process that made the marker renames, and it looks at the
 	 * size again first: another may have renamed the file since, and the new one must not replace the full one. It never
 	 * throws: a file that couldn't be renamed is written on, up to MAX_OVERSIZE times its limit.
 	 *
 	 * @param bytes The length of the line.
 	 */
-	private rotateIfFull(bytes: number): void {
+	private rotate(bytes: number): void {
 		const marker = `${this.path}${ROTATING_SUFFIX}`;
 		try {
-			if (!this.isFull(bytes, this.maxBytes)) return;
 			closeSync(openSync(marker, "wx", 0o600));
 		} catch {
 			this.removeMarker(marker, STALE_MARKER_MS);
 			return;
 		}
 		try {
-			if (this.isFull(bytes, this.maxBytes)) renameSync(this.path, `${this.path}.1`);
+			if (this.withFile((fd) => this.isFull(fd, bytes, this.maxBytes))) renameSync(this.path, `${this.path}.1`);
 		} catch {
 			/* Something has it open (Windows), or `<name>.1` is a folder: tried again at the next line. */
 		} finally {

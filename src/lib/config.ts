@@ -674,7 +674,8 @@ function configProblems(config: Config, { account = true, server = true }: Probl
 		// An accounts file's settings are keys, not variables.
 		const what = config.label && !config.prefix ? "settings" : "environment variables";
 		if (missing.length) problems.push(`Missing required ${what}: ${missing.join(", ")}`);
-		for (const kind of config.passwordConflicts || []) {
+		for (const kind of ["IMAP", "SMTP"] as const) {
+			if (!config.passwordConflicts?.includes(kind)) continue;
 			problems.push(`${kind}_PASSWORD and ${kind}_PASSWORD_CREDENTIAL are both set: set only one`);
 		}
 		for (const [variable, name] of [

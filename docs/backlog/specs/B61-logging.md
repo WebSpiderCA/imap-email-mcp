@@ -78,6 +78,8 @@ Checked against a5a7aad (B60's head).
 - **The file, stricter than the spec:** one that others can read is refused too (the goal says only the user can read it),
   and so is one with another hard link, or that is the accounts file, a `SIGNATURE_FILE` or `state.json` (or would
   replace one when renamed). Its folder must exist and pass `othersMayWrite`, for a new file as well.
+- **A link** put in the file's place while the server runs is refused at the next line. On Linux and macOS it is never opened;
+  Windows has no O_NOFOLLOW, so there it is opened, seen and closed: an empty file may be made at its end, nothing written.
 - **Order at startup:** settings, passwords, then the log file, then the attachment folders, so a startup that fails on a
   setting or a password still creates nothing, and the file says why the folders failed.
 - **Rotation.** The file is opened for each line. An empty file, `<name>.rotating`, lets one process at a time rename, and
@@ -90,7 +92,7 @@ Checked against a5a7aad (B60's head).
 ### Proof
 
 - The existing tests pass with one change: the lists of the server's settings have the three new names.
-- test/logging.test.js: 40 tests. Three need Linux or macOS and were run on Linux too.
+- test/logging.test.js: 41 tests. Three are skipped on this Windows machine (modes, links) and were run on Linux too.
 - Mutants: 35 changes to the new code, each caught by a test (four of them on Linux only).
 
 ## Review
