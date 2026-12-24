@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import MarkdownIt from "markdown-it";
 import ts from "typescript";
 import {
+	accountsText,
 	defaultOf,
 	descriptionParts,
 	firstDifference,
@@ -117,6 +118,41 @@ describe("the tool reference (B74)", () => {
 		assert.match(row("| `state_warning`"), /\| string \| no \| `IMAP_STATE_DIR` \|$/);
 	});
 
+	it("shows what several accounts add to a description, or stops", async () => {
+		const settings = { IMAP_STATE_DIR: SWITCHES.IMAP_STATE_DIR };
+		for (const i of [1, 2]) {
+			settings[`IMAP_${i}_NAME`] = `account${i}`;
+			for (const [name, value] of Object.entries(SWITCHES)) {
+				if (Object.hasOwn(ACCOUNT_SETTINGS, name)) settings[`IMAP_${i}_${name}`] = value;
+			}
+		}
+		const tokens = tokensOf(await renderReference());
+		const shown = tokens.filter(({ type }) => type === "inline").map(plain);
+		const longer = [];
+		for (const [name, tool] of toolsFor(settings)) {
+			const single = tools.get(name);
+			const text = accountsText(tool, single);
+			assert.equal(text !== "", tool.description !== single.description, name);
+			if (!text) continue;
+			longer.push(name);
+			assert.equal(tool.description.replace(` ${text}`, ""), single.description, name);
+			assert.ok(shown.includes(text), name);
+		}
+		assert.deepEqual(longer, ["list_emails", "search_emails"]);
+		assert.ok(shown.includes("The text of list_emails, search_emails then also says:"));
+
+		const single = { name: "a_tool", description: "One. Two.", inputSchema: { properties: { uid: {} } } };
+		const other = (changes) => ({ ...single, ...changes });
+		assert.equal(accountsText(other({ description: "One. More. Two." }), single), "More.");
+		assert.throws(() => accountsText(other({ description: "One. Other." }), single), /a_tool's text differs/);
+		const inputSchema = { properties: { uid: { minimum: 1 }, account: {} } };
+		assert.throws(() => accountsText(other({ inputSchema }), single), /a_tool's arguments or effect differ/);
+		assert.throws(
+			() => accountsText(other({ annotations: { readOnlyHint: true } }), single),
+			/arguments or effect differ/,
+		);
+	});
+
 	it("gives the default each description states, and none where it states none", () => {
 		const described = [...tools.values()].flatMap(({ name, inputSchema }) =>
 			Object.entries(inputSchema.properties).map(([key, { description }]) => ({ name, key, description })),
@@ -209,7 +245,11 @@ describe("the messages troubleshooting quotes (B74)", () => {
 		const dir = mkdtempSync(join(tmpdir(), "docs-"));
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		mkdirSync(join(dir, "lib"));
-		writeFileSync(join(dir, "names.ts"), 'export const NAME = "THE_FILE";\nexport const ADVICE = "Make it first.";\n');
+		writeFileSync(
+			join(dir, "names.ts"),
+			'export const NAME = "THE_FILE";\nexport const OTHER = "A_FILE";\nexport const ADVICE = "Make it first.";\n' +
+				"export const MAX_FILES = 20;\nexport const WAIT_MS = 5_000;\n",
+		);
 		writeFileSync(
 			join(dir, "lib", "other.ts"),
 			'export const far = "is far away";\nexport const KINDS = { drafts: 1 };\n' +
@@ -217,10 +257,15 @@ describe("the messages troubleshooting quotes (B74)", () => {
 		);
 		writeFileSync(
 			join(dir, "main.ts"),
-			'import { ADVICE, NAME } from "./names.ts";\nconst MAX = 10 * 1024;\n// It does not exist at all.\n' +
+			'import { ADVICE, MAX_FILES as MOST, NAME, OTHER, WAIT_MS } from "./names.ts";\nconst MAX = 10 * 1024;\n' +
+				"// It does not exist at all.\n" +
 				'const where = (path) => `${NAME} "${path}"`;\n' +
 				'const problem = (path, n) => n ? `${where(path)} is ${n} bytes; the ` + `most is ${MAX}` : where(path) + " does not exist. " + ADVICE;\n' +
-				"const joined = (a, b) => `${a} ${b}`;\n",
+				"const joined = (a, b) => `${a} ${b}`;\n" +
+				"const full = (config) => { const most = config.most ?? MOST; return `${NAME} holds ${most} files, the most`; };\n" +
+				"const late = () => { const NAME = OTHER; return `${NAME} was held for ${WAIT_MS / 1000} seconds`; };\n" +
+				"const wrong = (NAME) => `${NAME} is not a setting`;\n" +
+				"const again = (n) => (n ? again(n - 1) : `no more`);\nconst end = (n) => `There is ${again(n)}`;\n",
 		);
 		const has = (quote) => readMessages(dir).find(quote).size > 0;
 		for (const quote of [
@@ -230,6 +275,10 @@ describe("the messages troubleshooting quotes (B74)", () => {
 			'THE_FILE "<path>" does …',
 			"No drafts folder. Set DRAFTS_DIR",
 			"No <kind> folder. Set <KIND>_DIR",
+			"THE_FILE holds 20 files, the most",
+			"A_FILE was held for 5 seconds",
+			"<name> is not a setting",
+			"A_FILE is not a setting",
 		]) {
 			assert.ok(has(quote), quote);
 		}
@@ -241,6 +290,14 @@ describe("the messages troubleshooting quotes (B74)", () => {
 			'THE_FILE "<path>" is <n> bytes; the most is 10241',
 			'THE_FILE "<path>" does not exist. Do …',
 			"No sent folder. Set SENT_DIR",
+			// Another constant's value, or a marker where there is only one value.
+			'THE_FILE "<path>" is <n> bytes; the most is 20',
+			"THE_FILE holds 10240 files, the most",
+			"THE_FILE holds <n> files, the most",
+			"A_FILE holds 20 files, the most",
+			"<name> holds 20 files, the most",
+			"THE_FILE was held for 5 seconds",
+			"A_FILE was held for 5000 seconds",
 			// In a comment; in a file that this one doesn't import; and too little to go by.
 			"It does not exist at all.",
 			'THE_FILE "<path>" is far away',

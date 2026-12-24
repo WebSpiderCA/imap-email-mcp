@@ -459,6 +459,10 @@ The account (mailbox) to read: work, home; "all" for every account (in that orde
 
 The account (mailbox) to use: work, home. Required: this server has several accounts, and a call acts on the one named only: one account, never "all" or a list (only list_folders, list_emails, search_emails read several). Sending (ALLOW_SEND): work, home. Permanent delete (ALLOW_PERMANENT_DELETE): work, home. Attachments (ATTACHMENT_DIR): work, home. A call that needs one of these for an account without it is refused, nothing done. Every successful result has account, the account's name (list_folders' list is in folders, any other list in result); a call that fails (an error result) does not.
 
+The text of `list_emails`, `search_emails` then also says:
+
+Mail from your other accounts' addresses is left out too, checked here by From: when more than 2,000 messages would need checking, only the newest are, until limit are found, and the result gives scanned instead of total_matches (scan_limit_reached: true when the check stopped before limit were found).
+
 The result's fields that come with it, for the tools that list their fields above. Each entry of `accounts` also has the tool's own fields.
 
 | Field                           | Type            | Tools                                                       |
