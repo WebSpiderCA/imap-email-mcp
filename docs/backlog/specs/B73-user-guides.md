@@ -53,7 +53,6 @@ Written on 2026-12-23 on 2038ccf (backlog-v3.0 with B72), with B74 (PR #88) merg
   `IMAP_PASSWORD`. Both work. The guide is for someone new, who should start with the safer one.
 - **B72's check script isn't used in CI.** B74's `test/docs.test.js` checks the links, headings and names of a list of pages;
   the three new pages are on it. B72's script was run once by hand as well.
-- **`docs/reference/tools.md`** was written again with `npm run docs:tools`, since B74's branch doesn't have the last changes to B67 and B68 yet.
 
 **Where the client facts come from** (read 2026-12-23)
 
