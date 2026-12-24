@@ -32,7 +32,7 @@ $Marker = 'imap-email-mcp mail password (save-password.ps1)'
 
 # A line as UTF-8 bytes on standard output (or with -ToError, standard error), whatever the console code page: a name
 # with non-ASCII characters then reaches a pipe or a file as written (Write-Output and [Console]::Error would encode
-# it in the OEM code page), as credentials.js's reader does, and the same in a failure as in the JSON line.
+# it in the OEM code page), as credentials.ts's reader does, and the same in a failure as in the JSON line.
 function Write-Utf8Line([string]$text, [switch]$ToError) {
   $bytes = [System.Text.Encoding]::UTF8.GetBytes($text + [Environment]::NewLine)
   $out = if ($ToError) { [Console]::OpenStandardError() } else { [Console]::OpenStandardOutput() }

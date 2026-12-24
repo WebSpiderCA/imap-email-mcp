@@ -1,0 +1,14 @@
+// Type-checks the tests and their helpers against src/ (B62): `tsc -p tsconfig.test.json`, part of `npm run typecheck`.
+// Nothing is built from it: Node strips the types when it runs the tests.
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"rootDir": ".",
+		"declaration": false,
+		"declarationMap": false,
+		// For the scripts a test imports (scripts/*.js), which stay JavaScript: their types are inferred.
+		"allowJs": true
+	},
+	"include": ["src", "test/**/*.ts"]
+}

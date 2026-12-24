@@ -1,0 +1,21 @@
+# Kept in sync with the `ignores` in eslint.config.js: a path added or removed here is added or removed there too.
+node_modules/
+dist/
+coverage/
+.run/
+package-lock.json
+# TypeDoc's pages, generated (npm run docs:api).
+docs/api/
+# Plans, specs and review records are records: reformatting their tables would rewrite history.
+docs/backlog/
+# The owner's coding standard, committed verbatim.
+AGENTS.md
+# Its tables are laid out by hand.
+plugin/README.md
+# Local review files and notes, excluded from git in a maintainer's checkout (.git/info/exclude).
+REVIEW_FINDINGS_PR*.md
+REVIEW_PLAN_PR*.md
+docs/ops/
+tools/pi-reviewer.md
+# B26's trimming corpus: its tests count characters (.gitattributes keeps it LF).
+test/fixtures/

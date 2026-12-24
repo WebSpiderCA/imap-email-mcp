@@ -22,6 +22,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         node: [22, 24, 26]
+        # The oldest version package.json's `engines` takes; 22 is the newest 22.
+        include:
+          - os: ubuntu-latest
+            node: 22.18.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,5 +35,161 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      # npm ci's prepare already builds dist/ (a build failure fails that step); this runs the build again as a step of
+      # its own, as B28's spec asks.
+      - run: npm run build
       - run: npm test
-      - run: npm audit --omit=dev
+      # Every npm from 7 on asks the registry's bulk advisory endpoint. When that fails, npm 10 (Node 22's) also tries the old
+      # one, which npm is retiring: its "400 Bad Request" means only that the first one gave no answer. A finding exits with 1
+      # too (npm 10 to 12), so npm's words tell them apart: only a registry without an answer is asked again, three times in
+      # all, and then fails the job. Anything else fails at once.
+      - name: npm audit --omit=dev, asked again when the registry gives no answer
+        shell: bash
+        run: |
+          for seconds in 10 30 0; do
+            if report=$(npm audit --omit=dev 2>&1); then
+              echo "$report"
+              exit 0
+            fi
+            echo "$report"
+            if [[ "$report" != *"audit endpoint returned an error"* ]]; then exit 1; fi
+            sleep "$seconds"
+          done
+          exit 1
+
+  lint:
+    name: lint (format check, ESLint, type check and build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      # docs/reference/tools.md is what the tool definitions give (B74). If not: npm run docs:tools, and commit it.
+      - run: npm run docs:check
+      # The API reference, from the comments in src/ (B65): a link in one that leads nowhere fails it. The pages aren't
+      # committed; they are kept with the run, to be downloaded.
+      - run: npm run docs:api
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-reference
+          path: docs/api/
+          if-no-files-found: error
+          retention-days: 14
+
+  # The shipped dist/ tested, not only the sources: the tests that start the server as a child process start the
+  # built dist/index.js instead (IMAP_MCP_ENTRY, read by test/support/mcp.ts).
+  dist:
+    name: built server (dist/index.js)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # node --check passes any .d.ts, even a broken one, so only the .js files are checked. The grep covers `from`,
+      # `import(` and a side-effect `import "..."`; a comment naming a .ts path fails it too, which is safe and visible.
+      - name: every .js file in dist/ parses, and no file in dist/ imports a .ts path
+        run: |
+          find dist -name '*.js' -print0 | xargs -0 -n1 node --check
+          if grep -rnE "(\bfrom|\bimport\s*\(?)\s*[\"'][^\"']*\.ts[\"']" dist --include='*.js' --include='*.d.ts'; then exit 1; fi
+      - name: the startup tests against dist/index.js
+        env:
+          IMAP_MCP_ENTRY: dist/index.js
+        # node --test says nothing of a file that isn't there; ls fails.
+        run: |
+          tests=$(ls test/{entry,credentials,config,accounts,attachments}.test.ts)
+          node --test --test-timeout=120000 --import ./test/support/nodelay.ts $tests
+
+  # npm test's tests once more, measuring how much of src/ they run (B63). The floor is enforced in this job only, since
+  # the figures differ by Node version and platform. The three numbers are this job's own measured figures, rounded down.
+  # The command is package.json's `test` with the coverage flags added: change the two together.
+  coverage:
+    name: coverage of src/ (Linux, node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # As in the integration job: bash runs with pipefail, and the summary must show tests that passed.
+      - name: the tests, with the coverage floor
+        shell: bash
+        run: |
+          node --test --test-timeout=120000 --import ./test/support/nodelay.ts \
+            --experimental-test-coverage --test-coverage-include='src/**/*.ts' \
+            --test-coverage-lines=99 --test-coverage-branches=92 --test-coverage-functions=99 \
+            --test-reporter=spec 'test/*.test.ts' | tee "$RUNNER_TEMP/coverage.log"
+          grep -qE '^ℹ pass [1-9]' "$RUNNER_TEMP/coverage.log"
+      - name: the coverage table in the job's summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          # No log: an earlier step failed, so no test ran.
+          [ -f "$RUNNER_TEMP/coverage.log" ] || exit 0
+          {
+            echo '### Coverage of src/ by npm test'
+            echo '```text'
+            sed -n '/start of coverage report/,/end of coverage report/{/of coverage report/d; s/^ℹ //; p}' "$RUNNER_TEMP/coverage.log"
+            grep -E '^(ℹ )?Error: .* coverage does not meet' "$RUNNER_TEMP/coverage.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The tools against real servers (B63): two Dovecots and Mailpit, in containers on this runner and reached on localhost
+  # only. The accounts, passwords and certificate are made by servers.sh for this run; none is a repository secret.
+  integration:
+    name: real servers (Dovecot, Mailpit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: start the servers and wait until they answer
+        run: bash test/integration/servers.sh up
+      # node --test succeeds when its pattern finds no file, so the summary must also show tests that passed. bash, named
+      # here, runs with pipefail: a failing test still fails the step.
+      - name: npm run test:integration
+        shell: bash
+        run: |
+          npm run test:integration | tee "$RUNNER_TEMP/integration.log"
+          grep -qE '^(ℹ|#) pass [1-9]' "$RUNNER_TEMP/integration.log"
+      - name: the servers' logs
+        if: failure()
+        run: bash test/integration/servers.sh logs
+      - name: remove the servers
+        if: always()
+        run: bash test/integration/servers.sh down

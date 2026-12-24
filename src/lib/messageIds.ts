@@ -1,0 +1,87 @@
+/**
+ * IMAP Email MCP Server (Enterprise Fork): message IDs in header text: the IDs a header lists, and the ones a reply can
+ * name; a fetched message's Message-ID, and what two copies of one are compared on.
+ *
+ * @license MIT
+ */
+
+import type { FetchMessageObject } from "imapflow";
+import { formatAddresses, isoDate } from "./format.ts";
+
+/**
+ * A fetched message as messageIdOf and copyShape read it: only imapflow's envelope (search.ts, send.ts and thread.ts
+ * pass their fetched rows). Its text is untrusted: an ID is only compared, never interpreted.
+ */
+type Fetched = Pick<FetchMessageObject, "envelope">;
+
+/**
+ * The message IDs a header's text lists: each `<…>` with no `<`, `>` or white space inside (so an ID with a line break
+ * in it is never one), in the order they appear, duplicates kept. The text comes from the message (untrusted): an ID is
+ * only matched here, never interpreted.
+ *
+ * @param value The header's text, a list of texts (mailparser's References), joined with spaces, or nothing. Header
+ *   values arrive untyped (imapflow's envelope, mailparser's headers), so any other value is read as `String(value)`.
+ * @return The IDs with their angle brackets; `[]` when the value is empty or nothing, or lists none. A value that
+ *   `String` can't convert (an object with no `toString`, which no header value is) throws TypeError.
+ */
+export function extractMessageIds(value: unknown): string[] {
+	if (!value) return [];
+	const s = Array.isArray(value) ? value.join(" ") : String(value);
+	return s.match(/<[^<>\s]+>/g) || [];
+}
+
+/**
+ * The most bytes a message ID a reply names may have: at most 900, so no header line passes RFC 5322's 998 (R2.2, SE4,
+ * SE7).
+ */
+const MAX_REPLY_ID_BYTES = 900;
+
+/**
+ * Whether a message ID (one extractMessageIds found) can be named in a reply's In-Reply-To or References, or reported as
+ * get_thread's message_id and in_reply_to: at most 900 bytes (MAX_REPLY_ID_BYTES), so no header line passes RFC 5322's
+ * 998 (R2.2, SE4, SE7), and no control or format character (\p{Cf}: a bidi override or a zero-width character would
+ * show an ID other than the one it is, as the forwarded block's header lines already drop them; 2.2's R2.2 fix check).
+ * Non-ASCII IDs (RFC 6532), quotes and backslashes are kept, as replies kept them before (D33's check); only a forward's
+ * X-Forwarded-Message-Id is printable ASCII (FORWARDED_ID).
+ *
+ * @param id The message ID, from the message (untrusted).
+ * @return `true` when a reply can name it, `false` when it is longer than 900 bytes in UTF-8 or holds a control
+ *   (\p{Cc}) or format (\p{Cf}) character.
+ */
+export const replyableId = (id: string): boolean =>
+	Buffer.byteLength(id) <= MAX_REPLY_ID_BYTES && !/[\p{Cc}\p{Cf}]/u.test(id);
+
+/**
+ * The first message ID in a header's text that a reply can name (replyableId: at most 900 bytes).
+ *
+ * @param value The header's text, a list of texts, or nothing, as extractMessageIds takes it.
+ * @return The ID with its angle brackets, or `undefined` when the text lists none that replyableId passes. A value
+ *   that `String` can't convert throws TypeError, as in extractMessageIds.
+ */
+export const firstId = (value: unknown): string | undefined => extractMessageIds(value).find(replyableId);
+
+/**
+ * A fetched message's Message-ID, trimmed, or '' without one.
+ *
+ * @param msg The fetched message (its envelope is read).
+ * @return The envelope's Message-ID as `String` writes it, trimmed; `''` when there is no envelope or no Message-ID
+ *   (or only white space).
+ */
+export const messageIdOf = (msg: Fetched): string =>
+	msg.envelope?.messageId ? String(msg.envelope.messageId).trim() : "";
+
+/**
+ * What copies of one Message-ID are compared on: From, Subject and Date as listed. get_thread and an all_folders search
+ * (R2.2, SE1; B20) treat copies with the same shape as one message (Gmail's labels) and flag the others
+ * duplicate_message_id.
+ *
+ * @param msg The fetched message (its envelope's From, Subject and Date are read).
+ * @return A JSON array of the From as formatAddresses writes it, the Subject, and the Date as isoDate writes it, each
+ *   `""` when it is missing, so two copies have the same shape exactly when the strings are equal.
+ */
+export const copyShape = (msg: Fetched): string =>
+	JSON.stringify([
+		formatAddresses(msg.envelope?.from) ?? "",
+		msg.envelope?.subject ?? "",
+		isoDate(msg.envelope?.date) ?? "",
+	]);

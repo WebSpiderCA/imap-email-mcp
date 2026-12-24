@@ -1,0 +1,13 @@
+{
+	"$schema": "https://typedoc.org/schema.json",
+	"name": "IMAP Email MCP Server (Enterprise Fork)",
+	"entryPoints": ["src"],
+	"entryPointStrategy": "expand",
+	"tsconfig": "tsconfig.json",
+	"out": "docs/api",
+	"readme": "none",
+	"markdownItOptions": { "html": false, "linkify": true },
+	"validation": { "invalidLink": true, "notExported": false, "notDocumented": false },
+	"treatWarningsAsErrors": true,
+	"treatValidationWarningsAsErrors": true
+}

@@ -1,0 +1,4 @@
+// For editors and ESLint, which look for a tsconfig.json beside the file or above it: the same settings and files.
+{
+	"extends": "../tsconfig.test.json"
+}
