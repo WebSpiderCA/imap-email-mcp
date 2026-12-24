@@ -196,8 +196,15 @@ function splitExtension(name) {
   return m && m.index > 0 ? [name.slice(0, m.index), m[0]] : [name, ''];
 }
 
-/** Leading dots and spaces, and trailing dots and spaces (which Windows drops), removed. */
-const trimName = (name) => name.replace(/^[.\s]+/u, '').replace(/[.\s]+$/u, '');
+/**
+ * Leading dots and spaces, and trailing dots and spaces (which Windows drops), removed. A loop from the end, not a
+ * pattern with `$`, whose time isn't in proportion to every name's length.
+ */
+function trimName(name) {
+  let end = name.length;
+  while (end > 0 && /[.\s]/u.test(name[end - 1])) end--;
+  return name.slice(0, end).replace(/^[.\s]+/u, '');
+}
 
 const nameFits = (name) => Buffer.byteLength(name) <= MAX_NAME_BYTES && [...name].length <= MAX_NAME_CHARS;
 

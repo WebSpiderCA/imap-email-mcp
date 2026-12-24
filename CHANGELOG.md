@@ -26,9 +26,12 @@ isn't in the text.
 - **An email with HTML built for it could make the server stop answering, or end it,** when the email was read, quoted
   in a reply or forwarded. Everyone who uses 2.3.0 or earlier should update, because anyone who can send you an email
   could do this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped`, and a line
-  in a quote or a forward, say so, and `include_html: true` still gives the HTML. Some plain texts could hold up a reply
-  or a forward in the same way; that is fixed too. The text of ordinary mail is unchanged. See
+  in a quote or a forward, say so, and `include_html: true` still gives the HTML. Some plain texts and some attachments
+  could hold up a reply, a forward or a download in the same way, and some HTML a listing's previews where the mail
+  server sends more than it is asked for; that is fixed too. The text of ordinary mail is unchanged. See
   [The text of an email](README.md#available-tools).
+- **`htmlparser2` is now named in `package.json`.** It was installed already, through `mailparser`: the server now uses it
+  itself, to measure an email's HTML with the same parser that turns it into text. No package is added.
 - **This repository's `npm audit` findings of 2026-12-22 are cleared.** `hono` (through the MCP SDK) goes to 4.13.28, and
   `domutils` (through `mailparser` and `htmlparser2`) to 4.1.2 with an `overrides` entry in `package.json`, since
   `mailparser` pins an `htmlparser2` that asks for the old one. The server calls none of the affected functions. npm

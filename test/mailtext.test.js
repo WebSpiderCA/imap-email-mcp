@@ -3,10 +3,12 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { simpleParser } from 'mailparser';
+import { createRequire } from 'node:module';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { withoutFinalBreaks } from '../src/lib/format.js';
+import { fetchPreviews } from '../src/lib/messageParts.js';
 import { isNestedTooDeep, MAX_HTML_CHARS, MAX_HTML_NESTING, readMail } from '../src/lib/mailText.js';
 import { call, connectMcp, envFor, indexEnv } from './support/mcp.js';
 import { appendRaw, inspect, LAYOUTS, mime, startImap } from './support/mocks.js';
@@ -29,6 +31,17 @@ const quotes = (levels, inside) => '<blockquote>'.repeat(levels) + inside + '</b
 
 const deep = quotes(990, 'a<br>'.repeat(35_000));
 const long = '<b>x</b>'.repeat(500_000);
+const PLAIN = 'Content-Type: text/plain\r\n\r\n';
+/**
+ * Messages whose nesting can be missed: when the parts are read together, though each is turned into text on its own,
+ * and where a tag that closes itself does close (inside an svg).
+ */
+const hidden = [
+  mime('mixed', [`${PLAIN}Plain`, `${HTML}<p>One</p><!--`, HTML + deep]),
+  mime('mixed', [`${PLAIN}Plain`, `${HTML}<p>One</p>${'<i>'.repeat(990)}`, `${HTML}${'<blockquote></i>'.repeat(990)}${'a<br>'.repeat(35_000)}`]),
+  mime('mixed', [`${HTML}<p>One</p><title `, `${HTML}<html><p>Two</p><!--</title>${deep}`, HTML + deep]),
+  `${HTML}<svg>${`<ul/>${'<blockquote>'.repeat(24)}</ul>`.repeat(41)}${'a<br>'.repeat(35_000)}`,
+];
 const plainText = `Content-Type: text/plain\r\n\r\nfirst${'\r\n'.repeat(400_000)}last`;
 
 describe('HTML built to be slow to turn into text', () => {
@@ -52,6 +65,7 @@ describe('HTML built to be slow to turn into text', () => {
       ['long', HTML + long],
       ['plain', plainText],
       ['fine', `${HTML}<p>Fine</p>`],
+      ...hidden.map((body, i) => [`hidden${i}`, body]),
     ])
       await appendRaw(port, 'Archive', message(id, body), []);
     client = new Client({ name: 'test', version: '1.0.0' });
@@ -127,6 +141,14 @@ describe('HTML built to be slow to turn into text', () => {
     assert.equal((await quick(client, 'create_draft', forward)).created, true);
   });
 
+  it('nesting is found where a part or a tag could hide it, and the text of the other parts is given', async () => {
+    for (const [i, expected] of [/^Plain\s+One\s*$/, /^Plain\s+One\s*$/, /^One\s+Two\s*$/, /^$/].entries()) {
+      const email = await quick(client, 'get_email', { uid: 5 + i, folder: 'Archive' });
+      assert.match(email.text, expected);
+      assert.match(email.html_skipped ?? '', /^nested too deeply/);
+    }
+  });
+
   it('the server is still there afterwards', async () => {
     assert.equal((await quick(client, 'get_email', { uid: 4, folder: 'Archive' })).text, 'Fine');
   });
@@ -159,11 +181,50 @@ describe('which HTML is turned into text', () => {
     assert.equal(alternative.htmlSkipped, undefined);
   });
 
+  it("several parts are in the text in mailparser's order, a forwarded message's headers too", async () => {
+    const forwarded = `Content-Type: message/rfc822\r\nContent-Disposition: inline\r\n\r\nFrom: Al <al@example.com>\r\nSubject: In\r\n${HTML}<p>Four</p>`;
+    const [one, three] = ['One', 'Three'].map((word) => `${PLAIN}${word}`);
+    const two = `${HTML}<html><body><p>Two</p><ul><li>a</li></ul></body></html>`;
+    for (const parts of [
+      [one, two, three],
+      [two, three, `${HTML}<p>Footer</p>`],
+      [mime('alternative', [one, two]), `${HTML}<p>Footer</p>`, three],
+      [one, two, forwarded],
+      [one, `${HTML}<p> </p>`, three],
+    ]) {
+      const raw = Buffer.from(mime('mixed', parts));
+      const { mail, text, htmlSkipped } = await readMail(raw, { html: true });
+      const was = await simpleParser(raw);
+      assert.equal(text, was.text);
+      assert.equal(mail.text, was.text);
+      assert.equal(mail.html, was.html);
+      assert.equal(htmlSkipped, undefined);
+    }
+  });
+
+  it('no HTML is made of a very long plain text beside HTML', async () => {
+    const parts = [`${PLAIN}${'x\r\n'.repeat(MAX_HTML_CHARS / 2 + 1)}`, `${HTML}<p>Two</p>`];
+    const { mail, text } = await readMail(Buffer.from(mime('mixed', parts)), { html: true });
+    assert.equal(mail.html.trim().replace(/^<br\/>\s*/, ''), '<p>Two</p>');
+    assert.match(text, /^x\n[^]*x\n+Two$/);
+  });
+
+  it('a preview is made of the first 4 KB, also when the server gives the whole part', async () => {
+    const bodyStructure = { type: 'text/html', part: '1' };
+    const whole = Buffer.from(`<p>Hello</p>${'<head'.repeat(60_000)}`);
+    const client = {
+      fetchAll: async () => [{ uid: 1, bodyParts: new Map([['1', whole]]) }],
+    };
+    const start = Date.now();
+    assert.deepEqual([...(await fetchPreviews(client, [{ uid: 1, bodyStructure }]))], [[1, 'Hello']]);
+    assert.ok(Date.now() - start < 1000);
+  });
+
   it("a picture, a style sheet or a comment in the HTML doesn't count, and the words around it are read", async () => {
     const picture = `<img src="data:image/png;base64,${'iVBO'.repeat(MAX_HTML_CHARS / 2)}">`;
     const style = `<style>${'p { color: red } '.repeat(MAX_HTML_CHARS / 8)}</style>`;
-    const comment = `<!-- ${'x '.repeat(MAX_HTML_CHARS)} -->`;
-    const html = `<p>Before</p>${style}${picture}${comment}<p>After</p>`;
+    const comment = `<!--><!-- ${'x '.repeat(MAX_HTML_CHARS)} -->`;
+    const html = `${comment}<p>Before</p>${style}${picture}${comment}<p>After</p>`;
     const expected = /^Before\s+\[data:image\/png;base64,\]\s+After$/;
     for (const raw of [HTML + html, mime('related', [HTML + html, PNG])]) {
       const { text, htmlSkipped, mail } = await readMail(Buffer.from(raw), { html: true });
@@ -171,8 +232,9 @@ describe('which HTML is turned into text', () => {
       assert.equal(htmlSkipped, undefined);
       assert.equal(mail.html, html);
     }
-    const { text } = await readMail(Buffer.from(mime('mixed', ['Content-Type: text/plain\r\n\r\nPlain', HTML + html])));
-    assert.match(text, /^Plain\s+Before/);
+    const { text, mail } = await readMail(Buffer.from(mime('mixed', [`${PLAIN}Plain`, HTML + html])));
+    assert.match(text, /^Plain\nBefore/);
+    assert.equal(mail.text, text);
   });
 
   it('an end tag counts only where the parser takes it for one', () => {
@@ -189,6 +251,7 @@ describe('which HTML is turned into text', () => {
       `<title>${open}</title>`,
       '<li><a name=x></li>',
       '<p>x<h1>y</h1>',
+      '<svg><a/><blockquote/></svg>',
     ])
       assert.equal(isNestedTooDeep(`<ul>${flat.repeat(many * 4)}`), false, flat);
     for (const nested of [
@@ -207,9 +270,27 @@ describe('which HTML is turned into text', () => {
       `${open}<script>${end}</script >`,
       `${open}<p><h1></p>`,
       `${open}</blockquote/>`,
+      `<svg><ul/>${open}</ul>`,
     ])
       assert.equal(isNestedTooDeep(nested.repeat(many)), true, nested);
+    assert.equal(isNestedTooDeep('<div>'.repeat(1000)), false);
+    assert.equal(isNestedTooDeep('<div>'.repeat(1001)), true, 'more than mailparser converts');
     assert.equal(isNestedTooDeep(`<!--${open.repeat(many)}`), false, 'a comment that never ends');
+  });
+
+  it('many lines inside many levels are too much, by elements and by line breaks', () => {
+    for (const lines of ['x<br>', '\n'])
+      for (const [levels, count, expected] of [[20, 1000, false], [2, 100_000, false], [20, 100_000, true]])
+        assert.equal(isNestedTooDeep(quotes(levels, `<pre>${lines.repeat(count)}</pre>`)), expected, `${levels} ${count}`);
+  });
+
+  it('the parser that counts is the one that the converter uses', () => {
+    const from = (path) => createRequire(path).resolve;
+    const mailparser = from(import.meta.url)('mailparser');
+    const converter = from(mailparser)('html-to-text');
+    const parser = from(import.meta.url)('htmlparser2');
+    assert.equal(from(mailparser)('htmlparser2'), parser);
+    assert.equal(from(converter)('htmlparser2'), parser);
   });
 
   it('withoutFinalBreaks takes off the line breaks at the end only', () => {
@@ -229,6 +310,7 @@ describe('an email with only HTML inside a multipart', () => {
     ['alone in an alternative', mime('alternative', [html]), text],
     ['beside a blank plain text', mime('alternative', ['Content-Type: text/plain\r\n\r\n', html]), text],
     ['with a second part after it', mime('mixed', [html, PDF, footer]), `${text}\n\nThe list's footer`],
+    ['with a part after its body', mime('mixed', [`${HTML}<body><p>${text}</p></body>`, footer]), `${text}\n\nThe list's footer`],
     ['with a second part before it', mime('mixed', [footer, PDF, html]), `The list's footer\n\n${text}`],
   ];
   let imap;

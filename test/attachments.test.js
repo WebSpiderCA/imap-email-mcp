@@ -135,6 +135,10 @@ describe('safeFileName: an attachment filename becomes one safe name', () => {
     // two code points, 3 bytes) and a thumbs-up with a skin-tone modifier (two code points, 8 bytes)
     assert.equal(safeFileName(`aa${'x\u0301'.repeat(100)}.txt`, 0), `aa${'x\u0301'.repeat(64)}.txt`, 'the accent is not cut off');
     assert.equal(safeFileName(`${'\u{1F44D}\u{1F3FD}'.repeat(100)}.png`, 0), `${'\u{1F44D}\u{1F3FD}'.repeat(24)}.png`, 'the modifier is not cut off');
+    // A long run of spaces or dots inside a name takes no longer than any other text of its length (2.3.1)
+    const start = Date.now();
+    for (const run of [' ', '.']) assert.equal(safeFileName(`a${run.repeat(200_000)}b.pdf`, 0), 'a.pdf');
+    assert.ok(Date.now() - start < 2000, `${Date.now() - start} ms`);
     const longExt = safeFileName(`a.${'e'.repeat(300)}`, 0);
     assert.equal([...longExt].length, 150, 'a 300-character "extension" is not kept whole');
     for (const [name] of HOSTILE) {
