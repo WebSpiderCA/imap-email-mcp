@@ -9,8 +9,9 @@ import type { ImapFlow } from "imapflow";
 
 import type { BulkMoveResult } from "../types/index.ts";
 import { ImapError, InputError } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
-import { hasCap, openFolder, searchUids } from "./imapClient.ts";
+import { hasCap, searchUids } from "./imapClient.ts";
 
 /**
  * A failed tryMove as moveMany's catch reads it: tryMove's own refusal is an ImapError marked `unchanged: true`, and

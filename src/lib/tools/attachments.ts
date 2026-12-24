@@ -20,8 +20,9 @@ import {
 } from "../attachments.ts";
 import { FolderChanged, InputError } from "../errors.ts";
 import { MAX_NAME_CHARS } from "../fileNames.ts";
+import { openFolder } from "../folderCommands.ts";
 import { shortFilename } from "../format.ts";
-import { openFolder, withImap } from "../imapClient.ts";
+import { withImap } from "../imapClient.ts";
 import { messageParts, notAttachment } from "../messageParts.ts";
 import { parseFolder, parseUid, parseWholeNumber } from "../validation.ts";
 import { folderProp, uidProp, UNTRUSTED } from "./common.ts";

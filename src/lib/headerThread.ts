@@ -9,7 +9,8 @@
 import type { FetchMessageObject, FetchQueryObject, ImapFlow, SearchObject } from "imapflow";
 
 import { getErrorMessage } from "./errors.ts";
-import { openFolder, searchUids } from "./imapClient.ts";
+import { openFolder } from "./folderCommands.ts";
+import { searchUids } from "./imapClient.ts";
 import { SCAN_BATCH } from "./matchScan.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";

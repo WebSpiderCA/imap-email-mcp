@@ -10,8 +10,8 @@ import { simpleParser } from "mailparser";
 import type { AddressObject, ParsedMail } from "mailparser";
 
 import { InputError } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from "./format.ts";
-import { openFolder } from "./imapClient.ts";
 import type { HtmlSkipReason } from "./mailText.ts";
 import { readMail } from "./mailText.ts";
 import { attachmentList } from "./messageParts.ts";

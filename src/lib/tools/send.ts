@@ -23,8 +23,9 @@ import {
 } from "../compose.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
 import { getErrorField, InputError, SendOutcomeUnknownError } from "../errors.ts";
+import { openFolder } from "../folderCommands.ts";
 import { hasFlag } from "../format.ts";
-import { openFolder, requireSpecialFolder, withImap, withShortTimeout } from "../imapClient.ts";
+import { requireSpecialFolder, withImap, withShortTimeout } from "../imapClient.ts";
 import { assertExists, removeOne } from "../move.ts";
 import {
 	appendSent,

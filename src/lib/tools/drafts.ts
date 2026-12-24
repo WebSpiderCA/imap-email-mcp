@@ -29,8 +29,9 @@ import {
 } from "../compose.ts";
 import { NO_CONTENT_ACCESS } from "../constants.ts";
 import { ImapError, InputError } from "../errors.ts";
+import { openFolder, saveMessage } from "../folderCommands.ts";
 import { formatAddresses, hasFlag } from "../format.ts";
-import { openFolder, requireSpecialFolder, saveMessage, withImap } from "../imapClient.ts";
+import { requireSpecialFolder, withImap } from "../imapClient.ts";
 import { textOfHtml } from "../mailText.ts";
 import type { HtmlSkipReason } from "../mailText.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";

@@ -24,6 +24,7 @@ import { compactList } from "./compact.ts";
 import { ownSearchAddresses } from "./compose.ts";
 import { MAX_UID } from "./constants.ts";
 import { getErrorMessage } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
 import {
 	hasFlag,
 	isoDate,
@@ -33,7 +34,7 @@ import {
 	shortAddresses,
 	shortText,
 } from "./format.ts";
-import { hasCap, listedFolder, openFolder, searchUids } from "./imapClient.ts";
+import { hasCap, listedFolder, searchUids } from "./imapClient.ts";
 import { DATE_BATCH, type MatchCounts, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";

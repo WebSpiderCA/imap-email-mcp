@@ -10,6 +10,7 @@ import type { FetchMessageObject, ImapFlow, MessageAddressObject } from "imapflo
 import type { AccountConfig } from "../types/index.ts";
 import { fromOwner, ownAddresses, ownerAddresses } from "./compose.ts";
 import { getErrorMessage, InputError } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import {
 	fetchThreadRows,
@@ -20,7 +21,7 @@ import {
 	THREAD_FETCH,
 	type ThreadRow,
 } from "./headerThread.ts";
-import { hasCap, openFolder, resolveSpecialFolder, searchUids } from "./imapClient.ts";
+import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
 import { readMail } from "./mailText.ts";
 import { htmlSkippedHint, messageText } from "./message.ts";
 import { copyShape, firstId, messageIdOf } from "./messageIds.ts";

@@ -11,7 +11,8 @@ import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from
 import { accountName } from "../config.ts";
 import { MAX_UID } from "../constants.ts";
 import { InputError } from "../errors.ts";
-import { hasCap, openFolder, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
+import { openFolder } from "../folderCommands.ts";
+import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
 import type { LogFields } from "../logger.ts";
 import { loggerOf } from "../logger.ts";
 import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from "../move.ts";
