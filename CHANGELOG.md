@@ -34,6 +34,9 @@ cut with.
   the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
   `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
   about twice the tokens on such a result.
+- **Releases that can be checked.** GitHub Actions builds, tests and publishes each release from its tag, and the GitHub
+  Release holds the tarball and an SPDX list of its dependencies, both attested. See
+  [Verify a release](README.md#verify-a-release).
 
 ### Changed
 
