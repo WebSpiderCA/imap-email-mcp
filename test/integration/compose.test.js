@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { call } from "../support/mcp.js";
-import { attachmentsOf } from "../support/mocks.js";
+import { call } from "../support/mcp.ts";
+import { attachmentsOf } from "../support/mocks.ts";
 import { accountEnv, clearReceived, connect, contents, fromOf, mail, received, reset, seed } from "./servers.js";
 
 const addresses = (field) => (field?.value ?? []).map((a) => a.address);

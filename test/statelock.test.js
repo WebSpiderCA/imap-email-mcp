@@ -1,5 +1,5 @@
 // B66: several server processes sharing one IMAP_STATE_DIR. A mark that says it was made is in the file afterwards,
-// whatever another process did meanwhile; one that couldn't be made says so. Real processes (support/marker.js) race for
+// whatever another process did meanwhile; one that couldn't be made says so. Real processes (support/marker.ts) race for
 // the lock, and a hook on node:fs runs a second mark between any two file steps of a first one.
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import { markChecked, readState, STATE_FILE } from "../src/lib/checkState.ts";
 import { LOCK_FOLDER } from "../src/lib/stateLock.ts";
 
-const MARKER = fileURLToPath(new URL("support/marker.js", import.meta.url));
+const MARKER = fileURLToPath(new URL("support/marker.ts", import.meta.url));
 const HOST = createHash("sha256").update(hostname()).digest("hex").slice(0, 16);
 const MINUTE = 60_000;
 
@@ -53,7 +53,7 @@ function stateFolder() {
 	return dir;
 }
 
-/** A process that marks (support/marker.js), ready; it is killed at the end if it still runs. */
+/** A process that marks (support/marker.ts), ready; it is killed at the end if it still runs. */
 async function startMarker(options = {}) {
 	const child = fork(MARKER, [JSON.stringify(options)], { execArgv: [], stdio: ["ignore", "pipe", "inherit", "ipc"] });
 	children.add(child);

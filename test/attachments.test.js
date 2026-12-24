@@ -30,7 +30,7 @@ import { basename, dirname, join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
 import { FolderChanged } from "../src/lib/errors.ts";
 import { createServer } from "../src/lib/server.ts";
-import { call, connectMcp, envFor, escapeRegExp, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.js";
+import { call, connectMcp, envFor, escapeRegExp, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.ts";
 import {
 	appendRaw,
 	attachmentRoot,
@@ -42,7 +42,7 @@ import {
 	mime,
 	startImap,
 	startSmtp,
-} from "./support/mocks.js";
+} from "./support/mocks.ts";
 
 const require = createRequire(import.meta.url);
 

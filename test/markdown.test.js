@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bodyArgs } from "../src/lib/compose.ts";
 import { MAX_MARKDOWN_CHARS, renderMarkdown } from "../src/lib/markdown.ts";
-import { call, connectMcp, envFor, sendEnv } from "./support/mcp.js";
-import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.js";
+import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
+import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.ts";
 
 // The HTML parser mailparser brings with it.
 const { parseDocument } = createRequire(createRequire(import.meta.url).resolve("mailparser"))("htmlparser2");

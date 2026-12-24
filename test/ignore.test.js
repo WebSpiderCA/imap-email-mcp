@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactList } from "../src/lib/compact.ts";
 import { loadConfig, MAX_IGNORE_SENDERS, validateConfig } from "../src/lib/config.ts";
-import { call, connectConfig, connectMcp, envFor } from "./support/mcp.js";
-import { accountImap, appendRaw, encodedWord, hoodiecrow, mime, refuse, startImap } from "./support/mocks.js";
+import { call, connectConfig, connectMcp, envFor } from "./support/mcp.ts";
+import { accountImap, appendRaw, encodedWord, hoodiecrow, mime, refuse, startImap } from "./support/mocks.ts";
 
 /** Message i's arrival: 2026-12-01 08:00 plus i minutes, so the order is the UID order. */
 const at = (i) => new Date(Date.UTC(2026, 11, 1, 8, i));
