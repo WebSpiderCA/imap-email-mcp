@@ -33,8 +33,8 @@ import {
 } from "../src/lib/checkState.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { InputError } from "../src/lib/errors.ts";
-import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv } from "./support/mcp.js";
-import { accountImap, appendRaw, startImap, unsolicitedFetch } from "./support/mocks.js";
+import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv } from "./support/mcp.ts";
+import { accountImap, appendRaw, startImap, unsolicitedFetch } from "./support/mocks.ts";
 
 /** A fresh temporary directory for `fn(base)`, removed afterwards whatever happens. */
 async function inTempDir(fn) {

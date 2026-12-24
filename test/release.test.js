@@ -11,7 +11,7 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findSection, formatNotes, joinWrapped, parsePullRequests, pinLinks } from "../scripts/changelog-section.js";
 import { findProblems, getTarballName, needsApproval } from "../scripts/release-check.js";
-import { BASH } from "./support/bash.js";
+import { BASH } from "./support/bash.ts";
 
 const readProjectFile = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const URL_BASE = "https://github.com/Owner/some-pkg";

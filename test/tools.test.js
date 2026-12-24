@@ -11,8 +11,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loginError, withImap } from "../src/lib/imapClient.ts";
-import { assertQuotesValue, call, connectMcp, envFor } from "./support/mcp.js";
-import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.js";
+import { assertQuotesValue, call, connectMcp, envFor } from "./support/mcp.ts";
+import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.ts";
 
 /** A raw message without the named header fields (each with its folded lines); the body is left alone. */
 function withoutFields(raw, names) {

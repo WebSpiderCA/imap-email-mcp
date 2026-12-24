@@ -155,7 +155,7 @@ jobs:
         run: |
           command="$RUNNER_TEMP/try/node_modules/.bin/$(node -p 'Object.keys(require("./package.json").bin)[0]')"
           timeout 60 "$command" < /dev/null 2>&1 | grep 'running on stdio'
-          IMAP_MCP_ENTRY="$command" node --test --test-timeout=120000 --import ./test/support/nodelay.js test/entry.test.js
+          IMAP_MCP_ENTRY="$command" node --test --test-timeout=120000 --import ./test/support/nodelay.ts test/entry.test.ts
 
   # Has no checkout and installs nothing: the only file it handles is the tarball.
   publish:

@@ -76,7 +76,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B59** | Tool schemas defined once in zod (D35); the existing validators kept on top. `outputSchema` and `structuredContent` for the list and search tools (D46) | L | a: PR #76, b: PR #80 |
 | **B60** | A typed error hierarchy (D29): config, validation, IMAP, SMTP and "unknown whether sent" (D13) errors, with `cause` chains. Tool results unchanged | M | PR #81 |
 | **B61** | Logging (D29): structured stderr, never stdout. An optional owner-only log file. Passwords and email content redacted by one replacer; a debug setting, off by default, may log content, with a startup warning. `process.exit(0)` on pipe close kept as a recorded exception | M | PR #83 |
-| **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | To do |
+| **B62** | Tests to TypeScript (D50), behaviour unchanged. Then the class refactors of `AGENTS.md` step 2 (D50), as items listed here when B58 is done | M | B62a: PR #91 |
 
 ### D. Quality gates
 
@@ -177,3 +177,4 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D55 | 2026-12-23 | The owner ("Keep them private"): another account's addresses are never sent to a mail server. `unanswered` with several accounts (B67, PR #82) names only the account's own addresses in the search; mail from the owner's other accounts is left out by this server, from the From of the messages found. |
 | D56 | 2026-12-23 | The owner: three items may be built at a time ("Add a third builder"), replacing D52's two. The rest of D52 is unchanged: each item in its own worktree and its own PR, stacked so the stack still merges in order, each PR with its own omp review and fix checks. |
 | D57 | 2026-12-23 | The owner ("Fix it in this sprint in a branch"): installers get the fixed `domutils` in 3.0, by bundling `mailparser` (B91), the only way that works on npm 10, 11 and 12 (B71's spec). Users then get fixes to `mailparser`, `nodemailer` and what they need only with our releases. |
+| D58 | 2026-12-23 | The owner ("Do the cleanup here"): the class refactors that B62d lists (`AGENTS.md` step 2; D50 (2)) stay in 3.0, each its own PR after B62d; they don't move to 3.1. |

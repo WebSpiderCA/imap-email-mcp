@@ -11,8 +11,8 @@ import * as errors from "../src/lib/errors.ts";
 import { withImap } from "../src/lib/imapClient.ts";
 import { readSignature } from "../src/lib/signatureFile.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
-import { assertNoSecret, startEchoImap, startEchoSmtp } from "./support/echo.js";
-import { call, connectMcp, INDEX_PATH, indexEnv } from "./support/mcp.js";
+import { assertNoSecret, startEchoImap, startEchoSmtp } from "./support/echo.ts";
+import { call, connectMcp, INDEX_PATH, indexEnv } from "./support/mcp.ts";
 
 const { describeError, EmailMcpError, getErrorField, getErrorMessage, ImapError, redactSecret, SmtpError } = errors;
 
@@ -337,7 +337,7 @@ describe("a server that echoes the password (B60)", () => {
 		];
 		const { status, stdout, stderr } = spawnSync(
 			process.execPath,
-			["--import", new URL("./support/fatal.js", import.meta.url).href, INDEX_PATH],
+			["--import", new URL("./support/fatal.ts", import.meta.url).href, INDEX_PATH],
 			{
 				env: indexEnv({ ...twoAccounts(ports), FATAL_ECHO: JSON.stringify(echoes) }),
 				encoding: "utf8",
