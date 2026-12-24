@@ -20,6 +20,19 @@ A good review reads the actual source rather than the README. It should also con
 
 The review that produced this fork found a delete that could empty a whole folder, header injection, and 20+ known vulnerabilities in its dependencies. None of these were visible from the README.
 
+### Verify a release
+
+From 3.0.0 on, GitHub Actions builds, tests and publishes each release ([`release.yml`](.github/workflows/release.yml)), and the [GitHub Release](https://github.com/WebSpiderCA/imap-email-mcp/releases) holds the tarball npm got and a list of its dependencies (an SPDX SBOM). To check that a tarball was built by that workflow from the tag, and not by someone else, use the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh release download v3.0.0 -R WebSpiderCA/imap-email-mcp
+gh attestation verify webspiderca-imap-email-mcp-3.0.0.tgz -R WebSpiderCA/imap-email-mcp --signer-workflow WebSpiderCA/imap-email-mcp/.github/workflows/release.yml --source-ref refs/tags/v3.0.0
+```
+
+Add `--predicate-type https://spdx.dev/Document/v2.3` to check the SBOM the same way. It names the versions the release was built and tested with; an install may pick newer ones. `npm pack @webspiderca/imap-email-mcp@3.0.0` downloads npm's copy, which passes the same check.
+
+In a project that has the package installed, `npm audit signatures` checks npm's signature on every package, and the provenance of those that have one. These checks say where a release was built, not that its code is safe: still review it.
+
 ## Quick Start
 
 Requires Node.js 22.18 or later (`node --version`). There is nothing to install first: your MCP client starts the server from npm with this command, as the examples below set up.
@@ -838,6 +851,8 @@ Embedding the server (`loadConfig`, `validateConfig` and `prepareAttachments` ar
 The code is in `src/`: `src/index.js` is the stdio entry and the only place the pieces are put together (configuration, its checks, the stored passwords, the attachment folders, the server). `src/lib/` holds the modules, one responsibility each: `config.js` (the environment, `IMAP_TOOLS`, the startup checks), `credentials.js`, `validation.js` (tool arguments), `imapClient.js` and `smtpClient.js` (the connections; no tool rules), `search.js`, `thread.js`, `message.js`, `messageParts.js`, `move.js`, `compose.js`, `send.js`, `attachments.js`, `logger.js` and `logFile.js` (the only place that prints) and a few small shared ones, and `tools/` the tools by group (`read.js`, `drafts.js`, `organise.js`, `attachments.js`, `send.js`, and `common.js` for what they share); `server.js` assembles the tool list and handlers and makes the MCP server. A module imports only from modules below it (tools from the feature modules, those from the clients), never in a cycle, and exports only what another module or a test uses. The rules every change keeps: arguments are validated before anything is sent to a server; every loop over the server's data is bounded; a lost connection in a bulk operation reports the rest as `not_attempted`. `scripts/` holds the password scripts. The tests are split the same way (`test/read.test.js`, `test/drafts.test.js`, ..., `test/config.test.js`, `test/credentials.test.js`, and `test/tools.test.js` for every tool end to end), with the mock servers and the MCP client helpers in `test/support/`.
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the build, the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 22, 24 and 26; the format check, ESLint, the type check, the build and whether the tool reference is current; and the startup tests against the built `dist/index.js`.
+
+A pushed tag `v1.2.3` runs [`.github/workflows/release.yml`](.github/workflows/release.yml): it checks that the tag is `package.json`'s version, on `main` and in the changelog with a date, runs the tests, packs once, installs and starts that tarball, publishes it to npm after an approval, and makes the GitHub Release. A push that changes that file or its scripts, or a run started by hand, is a dry run that publishes nothing. `node scripts/changelog-section.js 2.3.0 v2.3.0` prints a release's text.
 
 ## License
 

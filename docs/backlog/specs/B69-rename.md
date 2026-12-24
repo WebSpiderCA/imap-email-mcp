@@ -54,7 +54,7 @@ Checked against 50b203e (B61). The spec holds; no open question.
 | README: the title, the fork note, Quick Start and the three clients' configs | change |
 | README: the credential's name and mark, the clone's folder, the IMAP ID, the repository's links | stay |
 | `.env.example`: line 1 | changes; its credential names, paths and the mark stay |
-| The header comments in `src/` and `scripts/fix-dts-imports.js` (35 files, and `markdown.ts` after merging B68) | change, each first paragraph wrapped again at 120 |
+| The header comments in `src/` and `scripts/fix-dts-imports.js` (35 files, and after the merges B68's `markdown.ts` and B71's two scripts) | change, each first paragraph wrapped again at 120 |
 | `src/index.ts`: the startup line; `src/lib/server.ts`: `title` | change, both from the new `DISPLAY_NAME` in `constants.ts` |
 | `src/lib/server.ts`: the server info's `name` | stays |
 | `src/lib/credentials.ts`: `MARKER`, `IMAP_EMAIL_MCP_CREDENTIAL_NAME`, the reader, the messages | stay |
@@ -68,6 +68,10 @@ Checked against 50b203e (B61). The spec holds; no open question.
 
 **Decided while building**
 
+- **The base is B71** (its order changed while this was built), so its two scripts' headers change too. Its README section
+  already had the new name and the tarball's; `scripts/release-check.js` now finds nothing wrong with `package.json`.
+- **The release check refuses a commit that isn't on `main`**, so the README does reach `main` before the package is on npm,
+  for the length of the run and its approval. The plan's close says how to keep that short.
 - **`title` is sent.** The SDK's type (1.32.2, `BaseMetadataSchema`) and the MCP specification (2025-11-25, Lifecycle:
   `serverInfo.title`) both have it.
 - **Without a clone there is no `scripts/` folder to run**, so the Quick Start gives the system's own command for each OS
@@ -92,7 +96,7 @@ posts report trouble both with and without the wrapper.
 
 **Proof**
 
-| Check (the last run after merging B68, ed85b31) | Result |
+| Check (the last run after merging B71, 66acb6d) | Result |
 |---|---|
 | `save-password.ps1` and `.sh` against the base | the same |
 | `credentials.ts` against the base | line 2 only, the header comment |
@@ -100,7 +104,7 @@ posts report trouble both with and without the wrapper.
 | The built `.js` files without comments, against the base | only `index.js`, `constants.js` and `server.js` differ |
 | `tools/list` over stdio, base and new, with the default settings, everything on, and `IMAP_TOOLS=read` | the same text |
 | The startup line in those runs | differs only in the name |
-| `npm pack` | `webspiderca-imap-email-mcp-2.3.0.tgz`; the same 148 paths |
+| `npm pack` | `webspiderca-imap-email-mcp-2.3.0.tgz`; the same 150 paths |
 | `npx -y file:<that tarball>` started by the MCP SDK's client on Windows, `command: "npx"` | connects, 12 tools. From npm itself: not possible before the release |
 | The new and changed tests on the base | fail |
 

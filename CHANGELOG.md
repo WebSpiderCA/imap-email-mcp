@@ -58,6 +58,9 @@ cut with.
 - **[Troubleshooting](docs/guide/troubleshooting.md) and an [FAQ](docs/guide/faq.md)** in `docs/guide/`. Troubleshooting
   moved there from the README, and now has every message that stops the server at startup and the common ones after that,
   quoted as they are printed so that a search finds them. The README keeps a pointer.
+- **Releases that can be checked.** GitHub Actions builds, tests and publishes each release from its tag, and the GitHub
+  Release holds the tarball and an SPDX list of its dependencies, both attested. See
+  [Verify a release](README.md#verify-a-release).
 
 ### Changed
 
