@@ -99,7 +99,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 |---|---|---|---|
 | **B68** | Markdown bodies rendered to text and HTML (D33; a new dependency, chosen in its Step 0) | S–M | PR #84 |
 | **B69** | The rename (D44) in D28's places. The npm name `@webspiderca/imap-email-mcp` (D48); the `bin` stays `imap-email-mcp`. README install lines and client configs follow | S | PR #85 |
-| **B70** | The Claude Code plugin (D33, D47): `.claude-plugin/plugin.json` with `userConfig` for credential *names* and hosts, never passwords; `.mcp.json` pinning the npm version; a skill with the usage rules; a "Data and credentials" section | M | To do |
+| **B70** | The Claude Code plugin (D33, D47): `.claude-plugin/plugin.json` with `userConfig` for credential *names* and hosts, never passwords; `.mcp.json` pinning the npm version; a skill with the usage rules; a "Data and credentials" section | M | PR #89 |
 
 ### G. Release engineering
 
@@ -141,6 +141,8 @@ finished code.
 ## Close (after B74; the owner starts it, D36)
 
 1. **Nits sweep** `SWEEP-3.0`. Every `Leftover nits` line, the version 3.0.0, and `CHANGELOG.md`'s `[3.0.0]`.
+   The version changes in every place at once: `package.json`, the lock file, `plugin/.claude-plugin/plugin.json` and the
+   pinned package in `plugin/.mcp.json` (B70; `test/plugin.test.js` fails when one is forgotten).
    Under Breaking: the npm name, the `dist/` entry point, the Node minimum, and the 2.3 upgrade note (AC4, ST8).
 2. **README review and rework** (D29). Checked line by line against the server. It is reordered for a new reader:
    what it is and why it is safe, then a quick start, then reference. It gains the "What makes it enterprise"

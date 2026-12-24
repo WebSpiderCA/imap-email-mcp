@@ -1,0 +1,18 @@
+{
+	"mcpServers": {
+		"imap-email": {
+			"command": "npx",
+			"args": ["-y", "@webspiderca/imap-email-mcp@2.3.0"],
+			"env": {
+				"IMAP_HOST": "${user_config.imap_host}",
+				"IMAP_USER": "${user_config.imap_user}",
+				"IMAP_PASSWORD_CREDENTIAL": "${user_config.imap_credential}",
+				"IMAP_PORT": "${user_config.imap_port}",
+				"SMTP_HOST": "${user_config.smtp_host}",
+				"SMTP_PORT": "${user_config.smtp_port}",
+				"SMTP_PASSWORD_CREDENTIAL": "${user_config.smtp_credential}",
+				"EMAIL_FROM": "${user_config.email_from}"
+			}
+		}
+	}
+}
