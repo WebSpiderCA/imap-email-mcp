@@ -171,8 +171,14 @@ cut with.
   `domutils` (through `mailparser` and `htmlparser2`) goes to 4.1.2 with an `overrides` entry, since `mailparser` pins an
   `htmlparser2` that asks for the old one. The server calls none of the affected functions: `htmlparser2` calls
   `domutils` only in its feed reader, which nothing here uses, and the `hono` flaw is in its AWS Lambda adapters. npm
-  ignores a dependency's `overrides`, so a project that installs this package still gets the old `domutils`, and its own
-  audit reports it, until `mailparser` moves.
+  ignores a dependency's `overrides`, so this reaches a clone of this repository only (next entry).
+- **`npm audit` shows 5 high findings where this package is installed from npm.** All five are one package, `domutils`, and
+  the four that lead to it, this one included. HTML or a feed that is nested extremely deeply can make it very slow, run out
+  of memory or fail; none of its advisories is about reading or leaking data. No test email reached that code, hostile ones
+  among them; that doesn't prove that none can. The fix is waiting on
+  [mailparser](https://github.com/nodemailer/mailparser/issues/490) and
+  [html-to-text](https://github.com/html-to-text/node-html-to-text/issues/332). 3.0.1 is planned to settle it, by taking their
+  fix or with another parser. The README says how your own project can take the fixed version now.
 
 ## [2.3.0] - 2026-12-14
 
