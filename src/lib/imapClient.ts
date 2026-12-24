@@ -18,6 +18,7 @@ import { VERSION } from "./constants.ts";
 import {
 	certificateAdvice,
 	getErrorField,
+	getErrorKind,
 	ImapError,
 	InputError,
 	redactSecret,
@@ -25,6 +26,7 @@ import {
 	TLS_CERT_ERROR,
 } from "./errors.ts";
 import { hasFlag } from "./format.ts";
+import { loggerOf } from "./logger.ts";
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = "Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.";
@@ -120,8 +122,8 @@ export function loginError<E>(config: AccountConfig, capabilities: ImapFlow["cap
  * with IMAP_TLS; else, with IMAP_REQUIRE_TLS, the login only after STARTTLS (imapTlsError reports a refusal), and
  * without it imapflow's opportunistic STARTTLS. The certificate is checked unless IMAP_TLS_REJECT_UNAUTHORIZED is
  * false. The client identifies itself (IMAP ID) by name and version only. A refused login is reported by loginError,
- * and a connection's 'error' event is logged to stderr with the password replaced (redactSecret): no password reaches
- * a result or a log.
+ * and a connection's 'error' event is printed on stderr with the password replaced (redactSecret): no password reaches
+ * a result or a log. Both are events of the log too (loggerOf).
  *
  * @param config The account's config: its IMAP settings and name.
  * @param fn What to do on the connection, given the connected client.
@@ -143,6 +145,7 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 		tls: { rejectUnauthorized: config.imap.rejectUnauthorized },
 		connectionTimeout: config.imap.connectionTimeout,
 		socketTimeout: config.imap.socketTimeout,
+		// imapflow's own log has every command with its content, which only this server's logger may decide to show.
 		logger: false,
 		// Sent as IMAP ID (RFC 2971) when the server advertises it (imapflow does this itself, after STARTTLS): some
 		// servers (163.com and other NetEase hosts) refuse SELECT from a client that hasn't identified itself. Only the
@@ -158,9 +161,14 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 	// An 'error' event with no listener would crash the process. The awaited command reports the
 	// failure to the caller; the event is logged to stderr for the operator, an echoed password replaced as in
 	// loginError.
+	const logger = loggerOf(config);
 	client.on("error", (err) => {
-		console.error(
-			`[imap-email-mcp] IMAP connection error: ${redactSecret(err?.message || err, { user: config.imap.user, pass: config.imap.pass })}`,
+		const reason = redactSecret(err?.message || err, { user: config.imap.user, pass: config.imap.pass });
+		logger.write(
+			"error",
+			"imap_connection_error",
+			() => ({ account: accountName(config), ...getErrorKind(err), reason }),
+			`[imap-email-mcp] IMAP connection error: ${reason}`,
 		);
 	});
 	try {
@@ -169,7 +177,14 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 		let failure = err;
 		if (requireStartTls) failure = imapTlsError(client, err);
 		else if (config.imap.secure) failure = imapCertificateError(err);
-		throw loginError(config, client.capabilities, failure);
+		const refused = loginError(config, client.capabilities, failure);
+		if (getErrorField(failure, "authenticationFailed"))
+			logger.write("warn", "login_refused", () => ({
+				account: accountName(config),
+				protocol: "imap",
+				reason: String(getErrorField(refused, "message")),
+			}));
+		throw refused;
 	}
 	try {
 		return await fn(client);

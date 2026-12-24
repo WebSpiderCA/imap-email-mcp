@@ -13,6 +13,7 @@ import type { z } from "zod";
 import type { ACCOUNT_SETTINGS } from "../lib/accounts.ts";
 import type { TOOL_GROUPS } from "../lib/config.ts";
 import type { SpecialFolder } from "../lib/imapClient.ts";
+import type { Logger, LogLevel } from "../lib/logger.ts";
 
 // The fixed value sets that several modules share, as string-literal unions.
 
@@ -38,6 +39,9 @@ export type { SpecialFolder };
  * value added there is one here; send.ts reads it.
  */
 export type { SaveSent } from "../lib/config.ts";
+
+/** A log line's level: IMAP_LOG_LEVEL's values, derived in logger.ts from its LOG_LEVELS. */
+export type { LogLevel };
 
 /**
  * list_emails' and search_emails' `format` (B24): `json` (the default), an object per message, or `compact`, one
@@ -181,6 +185,16 @@ type TestSettings = {
 	markOptions?: { platform?: NodeJS.Platform; execFile?: MarkExecFile };
 };
 
+/** The log settings (B61), server-wide. */
+export type LogSettings = {
+	/** IMAP_LOG_LEVEL; null when unset: structured lines then go to the file only, at `info`. */
+	level: LogLevel | null;
+	/** IMAP_LOG_FILE as written, trimmed; null when unset. validateConfig requires an absolute path. */
+	file: string | null;
+	/** IMAP_LOG_CONTENT: whether email content is logged. */
+	content: boolean;
+};
+
 /**
  * The execFile markFromInternet (attachments.ts) calls to set macOS's quarantine attribute, as it calls it: Node's
  * child_process.execFile, or a test's stand-in that takes the same call. Its result is not read.
@@ -249,6 +263,10 @@ export type AccountConfig = TestSettings & {
 	accountsFile?: string;
 	/** Several accounts from a file: the accounts file's device and file id as read. */
 	accountsFileId?: FileId;
+	/** The three log settings: server-wide. */
+	log: LogSettings;
+	/** Where this account's events are logged: one logger for the whole server, made by loadConfig (logger.ts). */
+	logger?: Logger;
 	/** Never set: so `config.accounts` tells the single account's config from a ServerConfig, as the code does today. */
 	accounts?: never;
 };
@@ -273,6 +291,10 @@ export type ServerConfig = Pick<TestSettings, "accountResultLimit"> & {
 	tools: string[] | null;
 	/** IMAP_STATE_DIR, as AccountConfig's `stateDir`. */
 	stateDir: string | null;
+	/** The three log settings. */
+	log: LogSettings;
+	/** The server's logger, as every account's `logger`. */
+	logger?: Logger;
 };
 
 /** loadConfig's result (config.ts): the single account's config, or the server's with several accounts. */
