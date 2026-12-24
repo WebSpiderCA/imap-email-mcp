@@ -118,19 +118,49 @@ export function loginError<E>(config: AccountConfig, capabilities: ImapFlow["cap
 }
 
 /**
+ * Wait for a connection's work, but no longer than a limit: a server that keeps sending without ever answering the command
+ * is never idle, so no socket timeout ends it.
+ *
+ * @param client The work's client, closed at the limit.
+ * @param work The work. After the limit it is no longer waited for; on a closed connection it fails, unheard.
+ * @param limit The limit, in ms.
+ * @return A promise that settles as `work` does, or rejects with an ImapError at the limit.
+ */
+async function withinLimit<T>(client: Pick<ImapFlow, "close">, work: Promise<T>, limit: number): Promise<T> {
+	let timer: NodeJS.Timeout | undefined;
+	const late = new Promise<never>((_resolve, reject) => {
+		timer = setTimeout(() => {
+			reject(
+				new ImapError(
+					`timed out: the IMAP server kept sending, but this account's read wasn't done after ${limit / 1000} s, the most ` +
+						"an account gets in a read across accounts; a call for this account alone has no such limit",
+				),
+			);
+			client.close();
+		}, limit);
+	});
+	try {
+		return await Promise.race([work, late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
  * Connect to the account's IMAP server, run `fn` with the client, and log out whatever `fn` does. TLS from the start
  * with IMAP_TLS; else, with IMAP_REQUIRE_TLS, the login only after STARTTLS (imapTlsError reports a refusal), and
  * without it imapflow's opportunistic STARTTLS. The certificate is checked unless IMAP_TLS_REJECT_UNAUTHORIZED is
  * false. The client identifies itself (IMAP ID) by name and version only. A refused login is reported by loginError,
  * and a connection's 'error' event is printed on stderr with the password replaced (redactSecret): no password reaches
- * a result or a log. Both are events of the log too (loggerOf).
+ * a result or a log. Both are events of the log too (loggerOf). With the config's `readLimit` all of it, the connect
+ * included, takes no longer than that (withinLimit).
  *
  * @param config The account's config: its IMAP settings and name.
  * @param fn What to do on the connection, given the connected client.
  * @return A promise that resolves to what `fn` resolves to, once the client has logged out (or closed, when LOGOUT
  *   fails). It rejects with `fn`'s error after the same logout; or, when connect fails (nothing to log out), with
  *   imapTlsError's, imapCertificateError's or loginError's error (or the TypeError one throws), else imapflow's as it
- *   is.
+ *   is; or with withinLimit's at the limit.
  */
 export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
 	const requireStartTls = !config.imap.secure && config.imap.requireTls;
@@ -171,26 +201,31 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 			`[imap-email-mcp] IMAP connection error: ${reason}`,
 		);
 	});
-	try {
-		await client.connect();
-	} catch (err) {
-		let failure = err;
-		if (requireStartTls) failure = imapTlsError(client, err);
-		else if (config.imap.secure) failure = imapCertificateError(err);
-		const refused = loginError(config, client.capabilities, failure);
-		if (getErrorField(failure, "authenticationFailed"))
-			logger.write("warn", "login_refused", () => ({
-				account: accountName(config),
-				protocol: "imap",
-				reason: String(getErrorField(refused, "message")),
-			}));
-		throw refused;
-	}
-	try {
-		return await fn(client);
-	} finally {
-		await client.logout().catch(() => client.close());
-	}
+	/** The connection's whole work. */
+	const run = async (): Promise<T> => {
+		try {
+			await client.connect();
+		} catch (err) {
+			let failure = err;
+			if (requireStartTls) failure = imapTlsError(client, err);
+			else if (config.imap.secure) failure = imapCertificateError(err);
+			const refused = loginError(config, client.capabilities, failure);
+			if (getErrorField(failure, "authenticationFailed"))
+				logger.write("warn", "login_refused", () => ({
+					account: accountName(config),
+					protocol: "imap",
+					reason: String(getErrorField(refused, "message")),
+				}));
+			throw refused;
+		}
+		try {
+			return await fn(client);
+		} finally {
+			await client.logout().catch(() => client.close());
+		}
+	};
+	const { readLimit } = config.imap;
+	return readLimit === undefined ? run() : withinLimit(client, run(), readLimit);
 }
 
 /**

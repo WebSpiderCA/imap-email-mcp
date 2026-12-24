@@ -146,6 +146,10 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **`move_email` and `delete_email` with one `uid` no longer say "nothing changed" when the connection was lost.** The
   server may have copied or moved the email before that, so a retry could make a second copy. The error now says that its
   state is unknown and to check both folders, as with `uids`. In 2.3.0 too.
+- **In a read across accounts, a mail server that keeps sending without ever answering no longer holds up the other
+  accounts for ever.** Its account fails after 10 minutes, or after `IMAP_SOCKET_TIMEOUT` when that is longer. In 2.3.0
+  too. See [Reading several accounts in one
+  call](docs/reference/configuration.md#reading-several-accounts-in-one-call).
 - **`get_email` and `get_draft` no longer make up a date.** For a Date header that isn't a date they gave the time of the
   call, so an old or forged email looked as if it had just been sent. They now give the header's text, as the listings do.
   In 2.3.0 too.

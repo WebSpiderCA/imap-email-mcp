@@ -131,6 +131,11 @@ type ImapSettings = {
 	connectionTimeout: number;
 	/** IMAP_SOCKET_TIMEOUT, in milliseconds: 300000 by default. */
 	socketTimeout: number;
+	/**
+	 * The most time a connection has for all of its work, in ms: only for an account's part of a read across accounts
+	 * (server.ts's acrossAccounts), or a test. Undefined: no such limit.
+	 */
+	readLimit?: number;
 };
 
 /** The SMTP connection's settings (config.ts's loadOne), as smtpClient.ts opens it. */

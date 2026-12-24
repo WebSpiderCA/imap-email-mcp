@@ -580,6 +580,73 @@ describe("reads across accounts: a server that stops answering fails only its ow
 	});
 });
 
+describe("reads across accounts: a server that keeps sending fails only its own account (R3.0a)", () => {
+	const servers: AccountImap[] = [];
+	const state = { talking: false };
+	/** Answers these commands, while `talking`, with untagged lines without end, never with the tagged one. */
+	const talk: MockPlugin = (server) => {
+		for (const command of ["EXAMINE", "LIST", "LSUB"]) {
+			const original = server.getCommandHandler(command);
+			if (!original) continue;
+			server.setCommandHandler(command, (connection, parsed, data, callback) => {
+				if (!state.talking) return original(connection, parsed, data, callback);
+				const timer = setInterval(() => connection.socket.write("* OK still working\r\n"), 50);
+				connection.socket.once("close", () => clearInterval(timer));
+				return undefined;
+			});
+		}
+	};
+	let mcp: Client;
+	let config: ServerConfig;
+	before(async () => {
+		const list: TestAccount[] = [];
+		for (const [name, user, plugins] of [
+			["endless", "alice", [talk]],
+			["quick", "bob", []],
+		] as [string, string, MockPlugin[]][]) {
+			const password = `pw-${name}-${randomUUID()}`;
+			const imap = await accountImap("gmail", user, password, plugins);
+			servers.push(imap);
+			list.push({ name, imap, user, password, extra: { CONNECTION_TIMEOUT: "1000", SOCKET_TIMEOUT: "20000" } });
+		}
+		config = configFor(list);
+		mcp = await connectConfig(config);
+	});
+	after(async () => {
+		await mcp?.close();
+		for (const s of servers) await new Promise<void>((resolve) => s.server.close(resolve));
+	});
+
+	for (const tool of ["list_emails", "list_folders"] as const) {
+		it(`${tool}: a server that keeps sending without answering is given up at the limit`, async () => {
+			const endless = config.accounts?.[0];
+			assert.ok(endless);
+			state.talking = true;
+			endless.imap.readLimit = 1_500;
+			try {
+				const late = AbortSignal.timeout(8_000);
+				const res = (await Promise.race([
+					call(mcp, tool, { account: "all" }),
+					new Promise<never>((_resolve, reject) => {
+						late.addEventListener("abort", () => reject(new Error("no answer after 8 s")), { once: true });
+					}),
+				])) as unknown as { accounts_failed: string[]; accounts: [AnyEntry, AnyEntry] };
+				assert.deepEqual(res.accounts_failed, ["endless"]);
+				assert.match(
+					res.accounts[0].error,
+					/^timed out: the IMAP server kept sending, but this account's read wasn't done after 1\.5 s, the most an account gets in a read across accounts; a call for this account alone has no such limit$/,
+				);
+				assert.equal(res.accounts[1].error, undefined);
+			} finally {
+				state.talking = false;
+				delete endless.imap.readLimit;
+			}
+			const again = await call(mcp, tool, { account: "all" });
+			assert.equal(again.accounts_failed, undefined);
+		});
+	}
+});
+
 describe("reads across accounts with one account (B22)", () => {
 	let imap: MockImapServer;
 	before(async () => {

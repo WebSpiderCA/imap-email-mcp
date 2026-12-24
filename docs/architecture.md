@@ -248,10 +248,10 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   Tests: [`organise.test.ts`](../test/organise.test.ts), "reports a copy that could not flag its original instead of failing
   after the copy", "a connection lost mid-run stops it: that UID is of unknown state, the rest not_attempted".
 - **It stops answering.** An IMAP server that sends nothing is given up after a time limit. In a read across accounts that is
-  the connection's limit, 15 seconds unless set otherwise, so the other accounts are still read
-  ([`server.ts`](../src/lib/server.ts), `acrossAccounts`).
+  the connection's limit, 15 seconds unless set otherwise, so the other accounts are still read. There, a server that keeps
+  sending without getting done is given up too, after 10 minutes ([`server.ts`](../src/lib/server.ts), `acrossAccounts`).
   Test: [`multiread.test.ts`](../test/multiread.test.ts), "the stalled account fails after its connection timeout, and the next
-  is still read".
+  is still read", "a server that keeps sending without answering is given up at the limit".
 
 ### Another user of this computer
 
@@ -361,6 +361,9 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   `unanswered: true` leaves that mail out on this side
   ([`answered.test.ts`](../test/answered.test.ts), "reply_all keeps the owner's other address in To and Cc", "every tool, with
   every byte each server got").
+- **A mail server can hold up a call for its own account for as long as it keeps sending.** Only a silent one is given up. An
+  honest server can be busy for a long time with a large mailbox or a large attachment, so no limit is safe for every call.
+  Other calls go on meanwhile.
 - **The log holds email text when you let it.** With `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, results are written
   to it with only the passwords replaced (a very long one is cut). The server warns at startup while that is on
   ([`logging.test.ts`](../test/logging.test.ts), "with IMAP_LOG_CONTENT").

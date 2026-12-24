@@ -433,19 +433,29 @@ function singleAccountOnly(tool: string, accounts: readonly AccountConfig[], arg
 }
 
 /**
+ * The most time one account has in a read across accounts, 10 minutes: a server that keeps sending but never answers would
+ * otherwise hold up the accounts after it for ever. A listing takes seconds. An honest server can be busy for minutes with
+ * a search of a very large mailbox, and says so meanwhile, so the limit is well above that.
+ */
+const MAX_ACCOUNT_READ_MS = 10 * 60 * 1000;
+
+/**
  * An account's config for its part of a read across accounts (2.3 audit, AC1): its IMAP socket timeout (how long a
  * command may wait with nothing from the server) no longer than its connection timeout, so a server that greets and
  * then stalls ends only its own part, as failed, after IMAP_CONNECTION_TIMEOUT (15 s by default) instead of holding up
- * every account after it for IMAP_SOCKET_TIMEOUT (5 minutes). A server that keeps answering is never cut short.
+ * every account after it for IMAP_SOCKET_TIMEOUT (5 minutes). A server that keeps answering has MAX_ACCOUNT_READ_MS, or
+ * IMAP_SOCKET_TIMEOUT when that is longer.
  *
  * @param account The account's config, which is not changed.
- * @return A copy with the shorter socket timeout; the config itself when its socket timeout is no longer than its
- *   connection timeout.
+ * @return A copy with the shorter of the two timeouts as its socket timeout, and the limit (a test's own is kept).
  */
 function acrossAccounts(account: AccountConfig): AccountConfig {
 	const { connectionTimeout, socketTimeout } = account.imap;
-	if (!(connectionTimeout < socketTimeout)) return account;
-	return { ...account, imap: { ...account.imap, socketTimeout: connectionTimeout } };
+	const { readLimit = Math.max(MAX_ACCOUNT_READ_MS, socketTimeout) } = account.imap;
+	return {
+		...account,
+		imap: { ...account.imap, socketTimeout: Math.min(connectionTimeout, socketTimeout), readLimit },
+	};
 }
 
 /** The error of an account whose read threw a value with no text. */
@@ -482,7 +492,7 @@ function acrossError(account: AccountConfig, err: unknown): string {
  * One of the MULTI_ACCOUNT_TOOLS across `chosen` (B22, D34 4): its arguments are checked once, before any connection
  * (a problem refuses the call), then each account is read in turn over its own connection, closed before the next
  * opens, so there is one connection at a time. A server that stops answering ends its account's part after its
- * connection timeout (acrossAccounts). An account whose read throws, whatever the Error, is `{ account, error }` (the
+ * connection timeout, and one that never gets done after MAX_ACCOUNT_READ_MS (acrossAccounts). An account whose read throws, whatever the Error, is `{ account, error }` (the
  * message a call for it alone would give, as that call reports any error, or the timeout's) and is listed in
  * accounts_failed, never shown as empty.
  *
