@@ -131,3 +131,7 @@ omp on 6c7ab67: 6 minutes, 47 turns, 60,864 tokens in, 40,926 out, 3,266,304 cac
 
 - `src/lib/errors.ts`, `describeOne`: a stack read before the message changed, whose old message had a line like a frame, still prints
   the rest of that old message among the frames. Nothing tells the two apart, and the passwords are taken out all the same.
+
+### B60 review (PR #81), fix check 2
+
+omp on a6014f4: 2 minutes, 13 turns, 17,324 tokens in, 9,509 out, 366,208 cached, $0.01. **Confirmed**: both fixes hold, no new finding.
