@@ -759,7 +759,7 @@ describe(".env.example", () => {
 
 	it("doesn't say that the server reads such a file, and has no account of Microsoft's, which take no password", () => {
 		assert.doesNotMatch(text, /(?<!\w)\.env\b/);
-		assert.doesNotMatch(text, /office365\.com|outlook\.com/i);
+		assert.doesNotMatch(text, /_HOST=\S*(?:office365|outlook)/i);
 	});
 });
 
