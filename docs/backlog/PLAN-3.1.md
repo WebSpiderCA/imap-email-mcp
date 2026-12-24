@@ -16,7 +16,7 @@ The safety model is unchanged:
 - email is treated as untrusted;
 - the model never changes its own account setup.
 
-**Not started until 3.0 is released.** The owner starts 3.0 (D42). This plan is committed when 3.0's backlog branch
+**Not started until 3.0 is released and the owner says so** (3.0's D65). The owner starts 3.0 (D42). This plan is committed when 3.0's backlog branch
 is cut, alongside 3.0's own plan, and its items were renumbered then from P1–P16 to B75–B90, to follow 3.0's last
 item (B74). 3.0 moves the code to TypeScript, built by `tsc` with zod schemas (D35). The specs are written for that layout,
 each just before its build, and each one's Step 0 checks it against 3.0's actual code.
@@ -301,6 +301,25 @@ something.
   replies, trimmed reading and conversations, all on the Workspace test account, and two accounts at once. Reading comes first; every send needs the owner's OK.
 - **Fixes:** each goes in a 3.0.x patch release from `main`, with its test and an omp review, and `main` is then merged into `backlog-v3.1`.
 
+### First publish on npm
+
+Moved here from 3.0's close (3.0's D64). 3.0.0 is a GitHub Release only, and `"private": true` in `package.json` keeps the package off npm. The release workflow
+has all the rest ready.
+
+What it needs, in this order:
+
+1. **The owner:** the npm organization `webspiderca`. Until it is registered, anyone else can take the name and publish under it, so the sooner the better.
+2. **The owner:** the GitHub environment `npm`, with a required reviewer (themself, with "Prevent self-review" off), and deployment from tags `v*` only.
+   `npm login` on the owner's machine.
+3. **A PR:** `private` goes out of `package.json`. The documents and the plugin go back to the package's name in place of the release's address,
+   and "it isn't on npm yet" goes (`test/naming.test.ts` has the places). How people change from the address to the name is in the CHANGELOG. With `npx` and a
+   name, new versions come by themselves again, and what a project folder can do differs a little: R3.0c's spec has what was tried.
+4. **The first publish,** by hand, from the tarball that the tag's own run built, while its `publish` job waits for approval: npm takes no trusted publisher for a
+   package that doesn't exist. The steps are in [B71's spec](specs/B71-release-workflow.md), "For the close: the first publish", with 3.0.0's names.
+5. **The owner:** the trusted publisher, within the 2 days before the release after that one.
+
+Look up B71's facts about npm again before starting: they are of 2026-12-23.
+
 ## Sweep, audit and close
 
 - **Sweep:** after B89, one PR: every `Leftover nits` line in 3.1's specs, the version 3.1.0, `CHANGELOG.md`'s
@@ -319,7 +338,7 @@ From the same comparison (D45):
 - **HTML to Markdown:** belongs with D33's 3.0 Markdown item.
 - **Per-account default BCC.**
 - **A file-upload tool for attachments.**
-- **The MCP registry listing:** with 3.0's npm publishing.
+- **The MCP registry listing:** with the first publish on npm.
 
 From codefuturist/email-mcp (D46):
 

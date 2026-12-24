@@ -179,8 +179,14 @@ A maintainer pushes a tag such as `v1.2.3`. That runs [the release workflow](.gi
 
 1. checks that the tag is the version in `package.json`, is on `main`, and has a dated section in the changelog;
 2. runs the tests, packs the package once, and installs and starts that tarball;
-3. publishes the tarball to npm after a maintainer has approved it;
-4. attests it, and makes the GitHub Release with the changelog's section as its text.
+3. attests the tarball, and makes the GitHub Release with it and with the changelog's section as its text.
+
+Nothing goes to npm yet: `"private": true` in `package.json` says so, to the workflow and to npm itself, which refuses to publish such a
+package. Once that line is taken out (planned for 3.1), the workflow first publishes the tarball to npm, after a maintainer has
+approved it in the GitHub environment `npm`, and makes the GitHub Release only if that worked.
+
+The README, the guide and the plugin start the server from the release's address, which has the version in it. So a new version
+in `package.json` needs the new address in all of them: `npm test` names each one that was forgotten.
 
 A run started by hand, or by a push that changes the workflow, its scripts or `package.json`, is a dry run: it does the first two steps and
 publishes nothing. To see the text of a release:

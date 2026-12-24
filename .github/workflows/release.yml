@@ -1,11 +1,15 @@
-# B71: a pushed tag v1.2.3 publishes to npm the tarball this run built and tested, then makes the GitHub Release with that
-# tarball and its SBOM. npm takes this repository's OIDC token (trusted publishing), so no npm token is stored anywhere.
+# B71: a pushed tag v1.2.3 makes the GitHub Release, with the tarball this run built and tested and its SBOM.
+#
+# Nothing goes to npm while package.json has "private": true (R3.0c). The publish job is then skipped, and nobody has to
+# approve anything. Without that line (planned for 3.1), publish first gives npm the same tarball, once a person has approved
+# it in the environment npm, and there is no release unless that worked. npm takes this repository's OIDC token (trusted
+# publishing), so no npm token is stored anywhere.
 #
 # Every other run is a dry run: check and build only, neither of which may write or ask for an OIDC token. A dry run starts
 # by hand, or when a push to any branch changes this file, its scripts or package.json (by hand works only once this file
 # is on main).
 #
-# npm's trusted publisher names this file: renaming it stops publishing.
+# npm's trusted publisher will name this file: renaming it then stops publishing.
 name: Release
 
 on:
@@ -45,6 +49,7 @@ jobs:
       name: ${{ steps.check.outputs.name }}
       version: ${{ steps.check.outputs.version }}
       commit: ${{ steps.check.outputs.commit }}
+      publish: ${{ steps.check.outputs.publish }} # true, or false for a private package
       tarball: ${{ steps.check.outputs.tarball }}
       sbom: ${{ steps.check.outputs.sbom }}
       sbom-sha256: ${{ steps.text.outputs.sbom-sha256 }}
@@ -163,15 +168,20 @@ jobs:
           timeout 60 "$command" < /dev/null 2>&1 | grep 'running on stdio'
           IMAP_MCP_ENTRY="$command" node --test --test-timeout=120000 --import ./test/support/nodelay.ts test/entry.test.ts
 
-  # Has no checkout and installs nothing: the only file it handles is the tarball.
+  # Has no checkout and installs nothing: the only file it handles is the tarball. Skipped for a private package.
   publish:
     name: publish to npm
     needs: [check, build]
-    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+      && needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Named only for a tag, so a dry run can't make GitHub create the environment.
-    environment: ${{ github.ref_type == 'tag' && 'npm' || '' }}
+    # Named only when it publishes (the condition above, after a build that worked), so no other run can make GitHub create the
+    # environment.
+    environment: >-
+      ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+      && needs.check.outputs.publish == 'true' && needs.build.result == 'success' && 'npm' || '' }}
     permissions:
       id-token: write # npm's trusted publishing
     steps:
@@ -235,7 +245,13 @@ jobs:
   release:
     name: attest, and make the GitHub Release
     needs: [check, build, publish]
-    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    # By itself GitHub skips a job when one that it needs was skipped. A condition with cancelled() in it takes the decision over,
+    # so it names all that must have worked: check, build, and publish too, unless check said that npm gets nothing.
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+      && !cancelled() && needs.check.result == 'success' && needs.build.result == 'success'
+      && (needs.check.outputs.publish == 'true' && needs.publish.result == 'success'
+      || needs.check.outputs.publish == 'false' && needs.publish.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

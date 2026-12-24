@@ -1,7 +1,8 @@
 # Backlog 3.0.1: plan
 
 **Focus:** dependencies only. A patch release after 3.0.0 and before 3.1, so that 3.1 holds features only (D60, the owner,
-2026-12-24: "Make it a 3.0.1 release so 3.1 is just features not dependants"). No new feature, and no tool changes.
+2026-12-24: "Make it a 3.0.1 release so 3.1 is just features not dependants"). No new feature, and no tool changes. It starts when the
+owner says so (3.0's D65).
 
 **Why:** an install of 3.0.0 shows 5 high `npm audit` findings, all from `domutils` under `mailparser`. This repository's
 `overrides` don't reach an install, and packing `mailparser` inside the package broke npm commands for users
@@ -19,7 +20,7 @@
 **First choice: `mailparser`'s own fix,** if it is released by then
 ([mailparser#490](https://github.com/nodemailer/mailparser/issues/490), which waits for
 [html-to-text#332](https://github.com/html-to-text/node-html-to-text/issues/332)). Then `overrides` goes from `package.json`, and
-an install from npm must show 0 findings.
+an install of the release's tarball must show 0 findings.
 
 **Otherwise `postal-mime`** (4.3.0 on 2026-12-24, no dependencies, MIT-0), but a comparison comes before any change:
 
@@ -42,5 +43,5 @@ converter. Another converter needs its own measurements; `htmlparser2` goes when
 ## Close
 
 The version in every place at once, as in [3.0's close](PLAN-3.0.md#close-after-b95-the-owner-starts-it-d36), then the merge, the tag
-`v3.0.1`, the GitHub Release and the email. It is the first release through npm's trusted publisher, which the owner sets up
-within the 2 days before it; 3.0.0 is published by hand.
+`v3.0.1`, the GitHub Release and the email. The release's address changes with the version, in the README, the guide and the plugin
+(`npm test` names each one that was forgotten). Nothing goes to npm, as with 3.0.0 (3.0's D64).

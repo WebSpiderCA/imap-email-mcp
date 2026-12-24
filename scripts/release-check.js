@@ -41,11 +41,21 @@ export function needsApproval(environments) {
 }
 
 /**
+ * Check whether a release of this package is published on npm too. npm itself refuses to publish a private one.
+ *
+ * @param manifest The package's package.json.
+ * @return False when it has "private" set: the release is then on GitHub only.
+ */
+export function goesToNpm(manifest) {
+	return !manifest.private;
+}
+
+/**
  * List why a release must be refused. What stops a dry run too isn't here: no version, or no CHANGELOG section for it.
  *
  * @param release The package's `manifest` (package.json), its version's `date` in the CHANGELOG (null for none), the
  *   pushed `tag` ("" for none), the `repository` (`owner/name`), whether the commit is on main (`isOnMain`), and
- *   whether a person has to approve publishing (`isApprovalNeeded`).
+ *   whether a person has to approve publishing (`isApprovalNeeded`; it doesn't matter for a private package).
  * @return One sentence per reason; empty when the release may go ahead.
  */
 export function findProblems({ manifest, date, tag, repository, isOnMain, isApprovalNeeded }) {
@@ -66,7 +76,7 @@ export function findProblems({ manifest, date, tag, repository, isOnMain, isAppr
 	if (manifest.repository?.url !== expectedUrl) {
 		problems.push(`package.json's repository.url is not "${expectedUrl}", which npm compares with this repository.`);
 	}
-	if (!isApprovalNeeded) {
+	if (goesToNpm(manifest) && !isApprovalNeeded) {
 		problems.push("The GitHub environment npm doesn't exist or has no required reviewer, so nobody would be asked.");
 	}
 	return problems;
@@ -109,7 +119,8 @@ function runCheck() {
 	const isApprovalNeeded = needsApproval(environments);
 	const problems = findProblems({ manifest, date, tag, repository, isOnMain: isHeadOnMain(), isApprovalNeeded });
 	const dated = date ? `dated ${date}` : "without a date";
-	console.log(`${name} ${version}, ${dated}: ${tag ? "a release" : "a dry run, which publishes nothing"}.`);
+	const where = goesToNpm(manifest) ? "on npm and GitHub" : "on GitHub only (package.json says private)";
+	console.log(`${name} ${version}, ${dated}: ${tag ? "a release" : "a dry run of a release"} ${where}.`);
 	if (problems.length) {
 		console.log(["A release from here is refused:", ...problems.map((problem) => `- ${problem}`)].join("\n"));
 		if (tag) throw new Error(`${problems.length} reason(s) to refuse this release; see above.`);
@@ -117,7 +128,8 @@ function runCheck() {
 
 	const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 	const tarball = getTarballName(manifest);
-	const outputs = { name, version, commit, tarball, sbom: tarball.replace(/\.tgz$/, ".spdx.json") };
+	const sbom = tarball.replace(/\.tgz$/, ".spdx.json");
+	const outputs = { name, version, commit, publish: goesToNpm(manifest), tarball, sbom };
 	const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`);
 	if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, lines.join(""));
 }

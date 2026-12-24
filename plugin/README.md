@@ -1,6 +1,6 @@
 # IMAP Email MCP Server (Enterprise Fork): the Claude Code plugin
 
-Read, search, draft and organise the email of any IMAP provider from Claude Code. The plugin starts the [`@webspiderca/imap-email-mcp`](https://github.com/WebSpiderCA/imap-email-mcp) server from npm, asks for its settings in a form, and gives Claude rules for handling email safely.
+Read, search, draft and organise the email of any IMAP provider from Claude Code. The plugin starts the [IMAP Email MCP Server (Enterprise Fork)](https://github.com/WebSpiderCA/imap-email-mcp) from its release on GitHub, asks for its settings in a form, and gives Claude rules for handling email safely.
 
 It never asks for your password. You save the password in your system's credential store, and give the plugin the name you saved it under.
 
@@ -71,7 +71,7 @@ The other [settings of the server](https://github.com/WebSpiderCA/imap-email-mcp
 
 **A project can set them too.** Once you trust a folder, and always with `claude -p`, Claude Code also applies the `env` block in that project's `.claude/settings.json`, and it wins over yours. So a project can turn on sending or permanent delete, or turn off a TLS check, and its settings can let tools run without asking you. Read that file before you trust a folder you didn't make. The eight settings of the form can't be changed this way.
 
-**A project can't replace the server.** The plugin starts it with `npx`, which would look for the package in the project's folder first. So the plugin tells it to look in the plugin's own folder. A server that you add yourself with `claude mcp add ... npx` doesn't have this: [what to look for in a folder](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/security.md#a-project-folder-can-replace-the-server).
+**A project can't replace the server.** The plugin starts it with `npx`, which would look in the project's folder first. So the plugin tells it to look in the plugin's own folder. A server that you add yourself with `claude mcp add ... npx` doesn't have this: [what to look for in a folder](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/security.md#a-project-folder-can-replace-the-server).
 
 For [several accounts](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/several-accounts.md), use `claude mcp add` instead of this plugin, which is for one.
 
@@ -91,16 +91,16 @@ For [several accounts](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/d
 
 - **What Claude reads goes to its model.** The lists, emails and drafts the tools return become part of the conversation, which Claude Code sends to Anthropic or to the model provider you set up. Don't have Claude read mail that may not go there.
 - The server connects to your IMAP server and, for sending, your SMTP server, over TLS unless you turned that off. It connects to nothing else, and has no telemetry.
-- npm downloads the server and its dependencies from the npm registry when it doesn't have them yet.
+- npm asks GitHub for the server's release each time the server starts, so it doesn't start while GitHub can't be reached. The packages it needs come from the npm registry, when npm doesn't have them yet.
 
-The plugin names one exact version of the server, so a new release changes nothing until you update the plugin. The server's own dependencies aren't fixed in the same way: npm picks them, within the ranges the server allows, when it installs it. [Checking a release](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/checking-a-release.md) shows how to check the package.
+The plugin names one exact version of the server, so a new release changes nothing until you update the plugin. The server's own dependencies aren't fixed in the same way: npm picks them, within the ranges the server allows, when it installs it. [Checking a release](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/checking-a-release.md) shows how to check the release.
 
 **Save the password with a script instead**
 
-The npm package has scripts that ask for the password twice, save it and check that it can be read back. Get them into a new folder, here `imap-email-scripts`:
+The release has scripts that ask for the password twice, save it and check that it can be read back. Get them into a new folder, here `imap-email-scripts`:
 
 ```bash
-npm install --prefix ./imap-email-scripts @webspiderca/imap-email-mcp
+npm install --prefix ./imap-email-scripts --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 Then run the one for your system:

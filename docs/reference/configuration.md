@@ -128,7 +128,7 @@ On Windows you can also use Control Panel > Credential Manager > Windows Credent
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp   # Windows
 ```
 
-- The npm package has the scripts too: the [plugin's README](../../plugin/README.md#data-and-credentials) shows how to get them.
+- Each release has the scripts too: the [plugin's README](../../plugin/README.md#data-and-credentials) shows how to get them.
 - A script replaces and removes only entries it made itself. It refuses a name that another program's entry has. On Windows, that includes an entry you made with `cmdkey`. On macOS and Linux it goes by the mark, so an entry you made as above counts as its own.
 - On Windows and Linux a script can also read the password as one line from its input, for a setup without questions. Windows PowerShell 5.1 turns letters outside ASCII into `?` on the way, and the script warns when it sees a `?`. Type the password instead, or first set `$OutputEncoding = New-Object System.Text.UTF8Encoding $false`.
 

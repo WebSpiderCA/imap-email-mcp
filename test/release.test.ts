@@ -10,19 +10,26 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findSection, formatNotes, joinWrapped, parsePullRequests, pinLinks } from "../scripts/changelog-section.js";
-import { findProblems, getTarballName, needsApproval } from "../scripts/release-check.js";
+import { findProblems, getTarballName, goesToNpm, needsApproval } from "../scripts/release-check.js";
 import { BASH } from "./support/bash.ts";
 
 /** package.json, as far as the release check reads it. */
 type PackageManifest = {
 	name: string;
 	version: string;
+	private?: boolean;
 	publishConfig?: { access: string } | undefined;
 	repository: { type?: string; url: string };
 };
 
 /** What release.yml's expressions read of GitHub's `github`. */
 type GithubContext = { event_name: string; ref_type: string; ref?: string; ref_name?: string };
+
+/** What they read of a job that they need: its result, and check's answer to whether npm gets the package. */
+type NeededJob = { result: string; outputs: { publish?: string } };
+
+/** What they read of the run besides `github`. */
+type RunState = { needs?: Record<"check" | "build" | "publish", NeededJob>; isCancelled?: boolean };
 
 /** What a step's script did (runStep). */
 type StepResult = { status: number | null; output: string; calls: string[]; outputs: string[] };
@@ -225,6 +232,18 @@ describe("release-check: what stops a release (B71)", () => {
 		});
 	}
 
+	it("wants no approval for a private package, which npm doesn't get, and refuses it for every other reason (R3.0c)", () => {
+		const isPrivate = { ...good, ...withManifest({ private: true }) };
+		assert.deepEqual([goesToNpm(MANIFEST), goesToNpm(isPrivate.manifest)], [true, false]);
+		assert.deepEqual(findProblems({ ...isPrivate, isApprovalNeeded: false }), []);
+		for (const [what, change, reason] of refused.filter(([, { isApprovalNeeded }]) => isApprovalNeeded === undefined)) {
+			const manifest = { ...good.manifest, ...change.manifest, private: true };
+			const problems = findProblems({ ...good, ...change, manifest, isApprovalNeeded: false });
+			assert.equal(problems.length, 1, `${what}: ${problems.join("\n")}`);
+			assert.match(problems[0] ?? "", reason);
+		}
+	});
+
 	it("knows that a person is asked only when the npm environment names a reviewer", () => {
 		const reviewed = { type: "required_reviewers", reviewers: [{ type: "User", reviewer: { login: "someone" } }] };
 		const wait = { type: "wait_timer", wait_timer: 30 };
@@ -310,7 +329,17 @@ describe("the release scripts in a repository (B71)", () => {
 		const { status, outputs, stdout } = runScript(cwd, "release-check.js", [], release);
 		assert.equal(status, 0, stdout);
 		const files = "tarball=owner-some-pkg-1.1.0.tgz\nsbom=owner-some-pkg-1.1.0.spdx.json\n";
-		assert.equal(outputs, `name=@owner/some-pkg\nversion=1.1.0\ncommit=${merged}\n${files}`);
+		assert.equal(outputs, `name=@owner/some-pkg\nversion=1.1.0\ncommit=${merged}\npublish=true\n${files}`);
+		assert.match(stdout, /a release on npm and GitHub\./);
+	});
+
+	it("release-check lets a private package's tag through with no environment, and says that npm gets nothing", (t) => {
+		t.after(() => writeFileSync(join(cwd, "package.json"), JSON.stringify(MANIFEST)));
+		writeFileSync(join(cwd, "package.json"), JSON.stringify({ ...MANIFEST, private: true }));
+		const { status, outputs, stdout } = runScript(cwd, "release-check.js", [], { ...release, ENVIRONMENTS_FILE: "" });
+		assert.equal(status, 0, stdout);
+		assert.match(outputs ?? "", /^publish=false$/m);
+		assert.match(stdout, /a release on GitHub only \(package\.json says private\)\.\n$/);
 	});
 
 	it("release-check refuses a tag while nobody has to approve publishing", () => {
@@ -336,7 +365,10 @@ describe("the release scripts in a repository (B71)", () => {
 		writeFileSync(join(cwd, "CHANGELOG.md"), CHANGELOG.replace("## [1.1.0] - 2026-02-03", "## [1.1.0]"));
 		const refused = runScript(cwd, "release-check.js", [], release);
 		assert.deepEqual([refused.status, refused.outputs], [1, null]);
-		assert.match(refused.stdout, /1\.1\.0, without a date: a release\.[^]*- CHANGELOG\.md gives 1\.1\.0 no date\./);
+		assert.match(
+			refused.stdout,
+			/1\.1\.0, without a date: a release on npm and GitHub\.[^]*- CHANGELOG\.md gives 1\.1\.0 no date\./,
+		);
 		const dry = runScript(cwd, "release-check.js", [], env);
 		assert.equal(dry.status, 0);
 		assert.match(dry.stdout, /a dry run[^]*- CHANGELOG\.md gives 1\.1\.0 no date\./);
@@ -395,11 +427,29 @@ const permissionsOf = (job: string): string[] =>
 		.split("\n")
 		.map((line) => line.replace(/#.*/, "").trim());
 
-/** A GitHub expression as a function of `github`: ==, &&, || and startsWith mean the same in JavaScript for these strings. */
-function evaluator(expression: string): (github: GithubContext) => unknown {
-	const evaluate = new Function("github", "startsWith", `return ${expression}`);
-	return (github): unknown => evaluate(github, (text: string, start: string) => text.startsWith(start));
+/** A job that worked, in a run that publishes on npm. */
+const WORKED: NeededJob = { result: "success", outputs: { publish: "true" } };
+
+/**
+ * A GitHub expression as a function of `github`, the jobs before it and whether the run was cancelled: ==, !, &&, || and
+ * startsWith mean the same in JavaScript for these strings.
+ */
+function evaluator(expression: string): (github: GithubContext, run?: RunState) => unknown {
+	const evaluate = new Function("github", "needs", "cancelled", "startsWith", `return (${expression})`);
+	return (github, { needs = { check: WORKED, build: WORKED, publish: WORKED }, isCancelled = false } = {}): unknown =>
+		evaluate(
+			github,
+			needs,
+			() => isCancelled,
+			(text: string, start: string) => text.startsWith(start),
+		);
 }
+
+/** A job's condition, which release.yml writes over several lines. */
+const conditionOf = (job: string): string => groupOf(jobText(job), /\n {4}if: >-\n((?: {6}.*\n)+)/);
+
+/** A pushed tag that starts with v, as GitHub gives it. */
+const PUSHED_TAG: GithubContext = { event_name: "push", ref_type: "tag", ref: "refs/tags/v1.1.0", ref_name: "v1.1.0" };
 
 describe("release.yml (B71)", () => {
 	it("starts a dry run when its own file, one of its scripts or package.json changes", () => {
@@ -421,10 +471,9 @@ describe("release.yml (B71)", () => {
 	});
 
 	it("publishes and releases only for a pushed tag that starts with v", () => {
-		const push = { event_name: "push", ref_type: "tag", ref: "refs/tags/v1.1.0" };
 		for (const job of ["publish", "release"]) {
-			const evaluate = evaluator(groupOf(jobText(job), /\n {4}if: (.*)\n/));
-			assert.equal(evaluate(push), true, job);
+			const evaluate = evaluator(conditionOf(job));
+			assert.equal(evaluate(PUSHED_TAG), true, job);
 			for (const change of [
 				{ event_name: "workflow_dispatch" },
 				{ event_name: "pull_request", ref_type: "branch", ref: "refs/pull/1/merge" },
@@ -432,19 +481,49 @@ describe("release.yml (B71)", () => {
 				{ ref_type: "branch", ref: "refs/heads/main" },
 				{ ref: "refs/tags/x1.1.0" },
 			]) {
-				assert.equal(evaluate({ ...push, ...change }), false, `${job}: ${JSON.stringify(change)}`);
+				assert.equal(evaluate({ ...PUSHED_TAG, ...change }), false, `${job}: ${JSON.stringify(change)}`);
 			}
 		}
 	});
 
+	it("publishes only when check says so, and never releases after a job that had to work and didn't (R3.0c)", () => {
+		assert.match(jobText("check"), /\n {6}publish: \$\{\{ steps\.check\.outputs\.publish \}\}/);
+		assert.match(jobText("release"), /\n {4}needs: \[check, build, publish\]\n/);
+		const [publishes, releases] = ["publish", "release"].map((job) => evaluator(conditionOf(job)));
+		const results = ["success", "failure", "cancelled", "skipped"];
+		const allowed: string[] = [];
+		for (const answer of ["true", "false", ""]) {
+			for (const check of results) {
+				for (const build of results) {
+					for (const publish of results) {
+						for (const isCancelled of [false, true]) {
+							const job = (result: string): NeededJob => ({ result, outputs: { publish: answer } });
+							const needs = { check: job(check), build: job(build), publish: job(publish) };
+							assert.equal(publishes?.(PUSHED_TAG, { needs }), answer === "true");
+							if (releases?.(PUSHED_TAG, { needs, isCancelled }))
+								allowed.push([answer, check, build, publish, isCancelled].join());
+						}
+					}
+				}
+			}
+		}
+		assert.deepEqual(allowed, ["true,success,success,success,false", "false,success,success,skipped,false"]);
+	});
+
 	it("takes a tag's name, and the npm environment, only for a pushed tag", () => {
 		const tag = evaluator(groupOf(WORKFLOW, /RELEASE_TAG: \$\{\{ (.*) \}\}/));
-		const push = { event_name: "push", ref_type: "tag", ref_name: "v1.1.0" };
-		assert.equal(tag(push), "v1.1.0");
-		assert.equal(tag({ ...push, event_name: "workflow_dispatch" }), "");
-		assert.equal(tag({ ...push, ref_type: "branch" }), "");
-		const environment = evaluator(groupOf(jobText("publish"), /\n {4}environment: \$\{\{ (.*) \}\}/));
-		assert.deepEqual([environment(push), environment({ ...push, ref_type: "branch" })], ["npm", ""]);
+		assert.equal(tag(PUSHED_TAG), "v1.1.0");
+		assert.equal(tag({ ...PUSHED_TAG, event_name: "workflow_dispatch" }), "");
+		assert.equal(tag({ ...PUSHED_TAG, ref_type: "branch" }), "");
+		const environment = evaluator(groupOf(jobText("publish"), /\n {4}environment: >-\n {6}\$\{\{ ([^}]*) \}\}\n/));
+		const isPrivate = { ...WORKED, outputs: { publish: "false" } };
+		const needs = { check: WORKED, build: WORKED, publish: WORKED };
+		assert.equal(environment(PUSHED_TAG, { needs }), "npm");
+		for (const change of [{ ref_type: "branch" }, { event_name: "workflow_dispatch" }, { ref: "refs/tags/x1.1.0" }])
+			assert.equal(environment({ ...PUSHED_TAG, ...change }, { needs }), "", JSON.stringify(change));
+		assert.equal(environment(PUSHED_TAG, { needs: { ...needs, check: isPrivate } }), "");
+		for (const result of ["failure", "cancelled", "skipped"])
+			assert.equal(environment(PUSHED_TAG, { needs: { ...needs, build: { ...WORKED, result } } }), "", result);
 	});
 
 	it("puts no expression into a shell script, and pins every action to a commit", () => {

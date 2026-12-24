@@ -355,9 +355,10 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **A sent draft is remembered only until the server restarts,** and only by the process that sent it. If such a draft is
   still in Drafts, a restarted server or a second one would send it again. The result of the first send says to delete it.
 - **`send_email` doesn't notice a repeat.** Each call sends, also when the text is the same as before.
-- **With `npx`, the folder that the client starts the server in decides too.** npm looks there first: a `.npmrc`, a package in
-  `node_modules` or, on Windows, a file named like the command can put another program in the server's place, with the
-  server's settings. A client that starts its servers in the project's folder should only be started in folders you trust.
+- **With `npx`, the folder that the client starts the server in decides too.** npm looks there first, also when it is given the
+  address of a release. A `.npmrc`, a package in `node_modules` that says it came from that address, a file named like the command
+  (on Windows) or a folder named `https:` (on Linux and macOS) can put another program in the server's place, with the server's
+  settings. A client that starts its servers in the project's folder should only be started in folders you trust.
   A copy started by its full path isn't affected, nor is the plugin, which gives npm its own folder
   ([`plugin.test.ts`](../test/plugin.test.ts), "a folder can't put a package of its own in the server's place";
   [Security](guide/security.md#a-project-folder-can-replace-the-server)).

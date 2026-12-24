@@ -15,7 +15,7 @@ cut with.
 
 ## [3.0.0] - 2026-12-24
 
-PR [#109](https://github.com/WebSpiderCA/imap-email-mcp/pull/109), merging [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references), [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) and [#107](https://github.com/WebSpiderCA/imap-email-mcp/pull/107) (fixes from the 3.0 audit), and [#108](https://github.com/WebSpiderCA/imap-email-mcp/pull/108) (2.3.1's changelog); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
+PR [#109](https://github.com/WebSpiderCA/imap-email-mcp/pull/109), merging [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references), [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) and [#107](https://github.com/WebSpiderCA/imap-email-mcp/pull/107) (fixes from the 3.0 audit), [#108](https://github.com/WebSpiderCA/imap-email-mcp/pull/108) (2.3.1's changelog), and [#110](https://github.com/WebSpiderCA/imap-email-mcp/pull/110) (a release on GitHub, not on npm); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
 
 **Compatibility:** no tool, argument, result field or setting was renamed or removed. Four things can stop an existing
 setup from starting (Breaking below): a client config that names `src/index.js`, a Node.js older than 22.18, a
@@ -30,11 +30,14 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Breaking
 
-- **The npm package is `@webspiderca/imap-email-mcp`**, this fork's first on npm; `package.json`'s name used to be
-  `imap-email-mcp`, which on npm is the original project. MCP clients can start it with
-  `npx -y @webspiderca/imap-email-mcp` (see [Quick start](README.md#quick-start)). If you run a clone, the new name
-  changes nothing for you. If your client runs `npx -y github:WebSpiderCA/imap-email-mcp`, change it to the npm package:
-  the GitHub form still works with npm 10 and 11, but it now downloads the development tools and builds the server before
+- **`package.json`'s name is now `@webspiderca/imap-email-mcp`.** It used to be `imap-email-mcp`, which on npm is the
+  original project. This fork isn't on npm yet: that is planned for 3.1, and a package of the new name on npm before then
+  isn't from here. MCP clients can start 3.0.0 from its GitHub Release with
+  `npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz`
+  (see [Quick start](README.md#quick-start)). The address names one version, so nothing updates itself; [Getting
+  started](docs/guide/getting-started.md#what-to-do-next) says how to change to a new one. If you run a clone, the new name
+  changes nothing for you. If your client runs `npx -y github:WebSpiderCA/imap-email-mcp`, change it to the line above:
+  the `github:` form still works with npm 10 and 11, but it now downloads the development tools and builds the server before
   the first start, which can take longer than a client waits. npm 12 refuses packages from Git (`EALLOWGIT`). The command is still `imap-email-mcp`, and saved passwords, settings and
   state files keep working.
 - **The entry point is now `dist/index.js`**, built by `npm install` (or `npm run build`) from `src/`, which is TypeScript
@@ -71,7 +74,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 ### Added
 
 - **A Claude Code plugin**, in [`plugin/`](plugin/README.md), with this repository as its marketplace. It asks for the
-  settings in a form (the name of a saved credential, never a password), starts one exact version of the npm package, and
+  settings in a form (the name of a saved credential, never a password), starts the server from the release of its own version, and
   brings a skill with rules for handling email safely. Sending, permanent delete and attachments stay off until you turn
   them on. See [its README](plugin/README.md).
 - **Structured results** for `list_emails`, `search_emails`, `list_drafts` and `get_thread`: each has an `outputSchema` in
@@ -106,7 +109,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   moved there from the README, and now has every message that stops the server at startup and the common ones after that,
   quoted as they are printed so that a search finds them.
 - **Releases that can be checked.** GitHub Actions builds, tests and packs each release from its tag. The GitHub Release
-  holds the tarball npm got and an SPDX list of its dependencies. The tarball is attested, and so is the list, as a
+  holds the tarball, which is what the documents' lines start, and an SPDX list of its dependencies. The tarball is attested, and so is the list, as a
   statement about the tarball. See [Checking a release](docs/guide/checking-a-release.md).
 - **A security policy, a guide for contributors and an architecture document:** [SECURITY.md](SECURITY.md) (which
   versions are supported, how to report a vulnerability privately), [CONTRIBUTING.md](CONTRIBUTING.md), and
@@ -278,7 +281,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   `htmlparser2` that asks for the old one. The server calls none of the affected functions: `htmlparser2` calls
   `domutils` only in its feed reader, which nothing here uses, and the `hono` flaw is in its AWS Lambda adapters. npm
   ignores a dependency's `overrides`, so this reaches a clone of this repository only (next entry).
-- **`npm audit` shows 5 high findings where this package is installed from npm.** All five are one package, `domutils`,
+- **`npm audit` shows 5 high findings where the release's tarball is installed.** All five are one package, `domutils`,
   and the four that lead to it, this one included. HTML or a feed that is nested extremely deeply can make it very slow,
   run out of memory or fail; none of its advisories is about reading or leaking data. No test email reached that code,
   hostile ones among them; that doesn't prove that none can. The fix is waiting on

@@ -25,7 +25,7 @@ You should see `v22.18.0` or a higher number. If the number is lower, or the com
 Now see whether the server itself starts:
 
 ```bash
-npx -y @webspiderca/imap-email-mcp
+npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 The first time, this downloads the server. Then you should see:
@@ -39,7 +39,7 @@ That is the right answer here. The server runs, and it has no settings yet.
 
 If PowerShell says that running scripts is disabled, add `.cmd` to the first word of the line: `npx.cmd` here, and `claude.cmd` later on. In a client's settings, `npx` stays as it is.
 
-If you see that `imap-email-mcp` isn't recognized or wasn't found, you are probably in a folder with a copy (a clone) of this project's code. Go to another folder and try again. The same goes for your client: don't start it in that folder.
+The long address is the server's [release on GitHub](https://github.com/WebSpiderCA/imap-email-mcp/releases), since it isn't on npm yet. `--allow-remote=root` lets npm 12 take a package from an address, and older versions work with it too. If npm says `EALLOWREMOTE`, that part is missing from the line. Some versions of npm 11 warn about an `Unknown cli config`, and npm 12 first prints lines that start with `npm notice`. Both do no harm.
 
 ## 2. Get your mail settings
 
@@ -94,13 +94,13 @@ Run one line in a terminal.
 On **Windows**, in PowerShell. Keep the quotes around `--`:
 
 ```powershell
-claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false '--' npx -y "@webspiderca/imap-email-mcp"
+claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 On **macOS and Linux**:
 
 ```bash
-claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false -- npx -y @webspiderca/imap-email-mcp
+claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 Each `-e` is one setting. `-s user` makes the server available in all your projects.
@@ -134,7 +134,7 @@ There is also a [plugin](../../plugin/README.md) for Claude Code, which asks for
      "mcpServers": {
        "imap-email": {
          "command": "npx",
-         "args": ["-y", "@webspiderca/imap-email-mcp"],
+         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz"],
          "env": {
            "IMAP_HOST": "imap.example.com",
            "IMAP_USER": "you@example.com",
@@ -177,7 +177,7 @@ Cursor's own help now calls it Grok Build. Its settings folder is still named `.
        "imap-email": {
          "type": "stdio",
          "command": "npx",
-         "args": ["-y", "@webspiderca/imap-email-mcp"],
+         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz"],
          "env": {
            "IMAP_HOST": "imap.example.com",
            "IMAP_USER": "you@example.com",
@@ -200,23 +200,23 @@ These steps follow [Grok Build's MCP page](https://docs.grok.com/build/agents-wi
 
 Any client that can start a local MCP server will do. Such a server is also called a "stdio" server. Look in the client's help for where to add one, and give it these values:
 
-| The client asks for   | Enter                                                    |
-| --------------------- | -------------------------------------------------------- |
-| Name                  | `imap-email`                                             |
-| Type or transport     | `stdio`                                                  |
-| Command               | `npx`                                                    |
-| Arguments             | `-y` and `@webspiderca/imap-email-mcp`, as two arguments |
-| Environment variables | `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD_CREDENTIAL`  |
+| The client asks for   | Enter                                                                                                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name                  | `imap-email`                                                                                                                                         |
+| Type or transport     | `stdio`                                                                                                                                              |
+| Command               | `npx`                                                                                                                                                |
+| Arguments             | Three: `-y`, `--allow-remote=root` and `https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz` |
+| Environment variables | `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD_CREDENTIAL`                                                                                              |
 
 Many clients read a JSON file like the one under [Claude Desktop](#claude-desktop). Some use another word than `mcpServers`, so follow your client's own example.
 
 **What you should see:** 12 tools, `list_folders` and `list_emails` among them.
 
-**If you don't:** on Windows, some programs can't start `npx` by that name. Then use `cmd` as the command, and `/c`, `npx`, `-y` and `@webspiderca/imap-email-mcp` as four arguments.
+**If you don't:** on Windows, some programs can't start `npx` by that name. Then use `cmd` as the command, and put `/c` and `npx` in front of the three arguments.
 
 ### Run it from a copy of the code
 
-You can run the server from a copy (a clone) of this project instead of from npm, to read or change the code that you run. You need [Git](https://git-scm.com/):
+You can run the server from a copy (a clone) of this project instead of a release, to read or change the code that you run. You need [Git](https://git-scm.com/):
 
 ```bash
 git clone https://github.com/WebSpiderCA/imap-email-mcp.git
@@ -226,7 +226,7 @@ npm install
 
 `npm install` also builds the server, into the folder `dist`. Then follow the part for your client, with these changes:
 
-- In Claude Code's line, write `node /full/path/to/imap-email-mcp/dist/index.js` in place of `npx -y @webspiderca/imap-email-mcp`, with the path of your copy.
+- In Claude Code's line, write `node /full/path/to/imap-email-mcp/dist/index.js` in place of `npx` and all that comes after it, with the path of your copy.
 - In a JSON file, write `"command": "node"` and `"args": ["/full/path/to/imap-email-mcp/dist/index.js"]`.
 
 On Windows, write the path with `/`, as in `C:/Users/you/imap-email-mcp/dist/index.js`.
@@ -246,7 +246,7 @@ A file can have only one `mcpServers`. If yours has one, add only the `imap-emai
     },
     "imap-email": {
       "command": "npx",
-      "args": ["-y", "@webspiderca/imap-email-mcp"],
+      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz"],
       "env": {
         "IMAP_HOST": "imap.example.com",
         "IMAP_USER": "you@example.com",
@@ -287,13 +287,13 @@ In PowerShell:
 $env:IMAP_HOST = "imap.example.com"
 $env:IMAP_USER = "you@example.com"
 $env:IMAP_PASSWORD_CREDENTIAL = "imap-email-mcp"
-npx -y "@webspiderca/imap-email-mcp"
+npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 On macOS and Linux:
 
 ```bash
-IMAP_HOST=imap.example.com IMAP_USER=you@example.com IMAP_PASSWORD_CREDENTIAL=imap-email-mcp npx -y @webspiderca/imap-email-mcp
+IMAP_HOST=imap.example.com IMAP_USER=you@example.com IMAP_PASSWORD_CREDENTIAL=imap-email-mcp npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 If all is well, you see this line, and the server waits:
@@ -326,7 +326,13 @@ If you see another message, search [Troubleshooting](troubleshooting.md) for it.
 
 **More mailboxes.** One server can serve them all: see [Several accounts](several-accounts.md).
 
-**New versions.** With the lines on this page, `npx` looks for a new version each time the server starts. To stay on one version, put it after the name, as in `@webspiderca/imap-email-mcp@<version>`.
+**New versions.** The address in the lines on this page names one version, so your server doesn't update itself. New versions are in the [list of releases](https://github.com/WebSpiderCA/imap-email-mcp/releases). GitHub can tell you about them: on the project's page, choose **Watch**, **Custom** and then **Releases**. To change to a new version:
+
+1. Read what the [changelog](../../CHANGELOG.md) says about it, above all under "Breaking".
+2. Copy the new version's address: on its page in that list, under **Assets**, it is the link of the file that ends in `.tgz`. Put it in your client's settings in place of the old one. In Claude Code, [remove the server and add it again](#claude-code).
+3. Restart the client.
+
+**Without GitHub.** `npx` asks GitHub for the release each time the server starts, so the server doesn't start while GitHub can't be reached. [An installed copy](checking-a-release.md#an-installed-copy-with-a-full-path) does.
 
 **Removing it.** Take the server out of the client: use the `claude mcp remove` line above, or delete the `imap-email` part from the file. Then delete the saved password, with the line for your system:
 

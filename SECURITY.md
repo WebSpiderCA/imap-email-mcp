@@ -17,7 +17,7 @@ Only the newest release gets security fixes. A fix is made in the next release, 
 3.0 needs Node.js 22.18 or later, and an MCP client's configuration that runs a clone must name the new entry point: see
 [the changelog](CHANGELOG.md).
 
-The npm package `imap-email-mcp`, without a scope, is the original project, not this one. Report a problem in it to
+This project isn't on npm yet. The npm package `imap-email-mcp`, without a scope, is the original project, not this one. Report a problem in it to
 [its author](https://github.com/jdickey1/imap-email-mcp), and here too if this server has it.
 
 ## Reporting a vulnerability
