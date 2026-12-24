@@ -160,7 +160,7 @@ Add to your config file:
 | `HIDE_AUTOMATED` | `false` | `true` makes `hide_automated` the default for this account: mail with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or `Precedence: bulk`, `list` or `junk`, is left out unless a call says `hide_automated: false`. Only `true` or `false`. See [Ignoring automated senders](#ignoring-automated-senders) |
 | `IMAP_ACCOUNTS_FILE` | none | Absolute path of a JSON file of accounts, for one server serving several mailboxes; see [Several accounts](#several-accounts), which also gives the numbered form of each setting above (`IMAP_1_HOST`, …) |
 | `IMAP_STATE_DIR` | none (off) | Absolute path of a folder only your account can read, where `list_emails`' `new_only` keeps what each folder was last marked checked up to (`state.json`; the folder is made on the first mark). Adds `new_only` and `mark_checked` to `list_emails`; see [New mail since the last check](#new-mail-since-the-last-check). A relative path, one that exists and isn't a folder, one that can't be checked (on Linux and macOS, for example a path through a file), or on Linux and macOS one that group or others can write (or, while it doesn't exist, one that would be made in such a folder) stops the server at startup. Server-wide |
-| `IMAP_LOG_FILE` | none (off) | Absolute path of a log file, made readable by your user only; see [Logging](#logging). Server-wide |
+| `IMAP_LOG_FILE` | none (off) | Absolute path of a log file, made readable by your user only on Linux and macOS (on Windows its folder decides who can read it); see [Logging](#logging). Server-wide |
 | `IMAP_LOG_LEVEL` | none | `error`, `warn`, `info` or `debug` (any case): how much is logged, on stderr too once this is set. The file's level is `info` without it. Any other value stops the server at startup. Server-wide |
 | `IMAP_LOG_CONTENT` | `false` | `true` lets the log hold email content, at `IMAP_LOG_LEVEL=debug`; only for debugging. Only `true` or `false`. Server-wide |
 | `IMAP_TOOLS` | every tool | The tools to expose, as a comma-separated list of tool names and groups (`read`, `organise`, `drafts`, `send`, `attachments`; spaces ignored, any case); see [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens). It only narrows what `ALLOW_SEND` and `ATTACHMENT_DIR` allow: naming `send_email`, `send_draft`, `list_attachments` or `download_attachment` without its setting, an unknown name, or a list that leaves no tool stops the server at startup |
@@ -591,7 +591,8 @@ results; one `get_thread` with `include_text` is about 1,850.
 
 The server prints a few plain messages on stderr: that it is running, why it can't start, and IMAP connection errors.
 Many MCP clients keep those in a log of their own. For more, set `IMAP_LOG_FILE` to a file, or `IMAP_LOG_LEVEL` to get
-the same lines on stderr. There is one line per event:
+the same lines on stderr, where the messages above stay plain. If your client leaves stderr open but never reads it, use
+the file: the server waits once stderr is full. There is one line per event:
 
 ```text
 2026-12-23T10:15:02.114Z info tool_call tool="send_email" account="work" ms=412 outcome="ok"
@@ -601,7 +602,7 @@ the same lines on stderr. There is one line per event:
 | Level | What it adds |
 |-------|--------------|
 | `error` | `startup_failed` and `imap_connection_error` |
-| `warn` | `login_refused` with the server's reason, a `send` that failed or whose outcome is unknown, a `tool_call` that failed |
+| `warn` | `content_logged` (the warning below), `login_refused` with the server's reason, a `send` that failed or whose outcome is unknown, a `tool_call` that failed |
 | `info` | `startup`, every other `tool_call`, accepted `send`s and each `delete`, with counts |
 | `debug` | `tool_result`: how long each call's result was |
 
@@ -610,13 +611,15 @@ arguments of a tool call. A failed call has the kind of error (`error="InputErro
 
 **Email content** is left out: a result is logged as `<content: 5120 chars>`. To see it while debugging, set
 `IMAP_LOG_CONTENT=true` with `IMAP_LOG_LEVEL=debug`. The server warns at startup while it is on. The log then holds what
-your mail holds, so turn it off and delete the file afterwards. Passwords are still replaced by `[password]`.
+your mail holds, and the text of errors, which can quote an argument, so turn it off and delete the file afterwards.
+Passwords are still replaced by `[password]`.
 
 **The file:** its folder must exist. On Linux and macOS the file is made with mode 600, and the server doesn't start when
-others can read or write it, or can write its folder or one above it. On Windows choose a folder only your account can
-read. A link, a file with another hard link, a file inside an `ATTACHMENT_DIR` or one another setting uses is refused. At
-10 MiB the file is renamed to `<name>.1`, replacing the last one. Several servers can share one file. If a line can't be
-written, stderr says so once and the tools go on.
+others can read or write it, or can write its folder or one above it. On Windows none of that is set or checked: whoever
+can read the folder can read the file, so choose one only your account can read. A link, a file with another hard link, a
+file inside an `ATTACHMENT_DIR` or one another setting uses is refused. At 10 MiB the file is renamed to `<name>.1`,
+replacing the last one. Several servers can share one file. If a line can't be written, stderr says so once and the tools
+go on.
 
 ### Keeping your password out of the config
 
@@ -873,7 +876,7 @@ The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://g
 
 `test/credentials.test.js` covers the credential-store reader (`src/lib/credentials.js`) with a stand-in for `execFile` on every OS, and `save-password.sh`'s Linux path under bash with stand-ins for `uname` and `secret-tool` (on Windows, Git for Windows' bash); on Windows it also writes uniquely named test credentials to Credential Manager (directly and through `save-password.ps1`), reads them back with the server's reader, starts `src/index.js` with one, and deletes them.
 
-Embedding the server (`loadConfig`, `validateConfig` and `prepareAttachments` are in `src/lib/config.js`, `createServer` in `src/lib/server.js`): `loadConfig` only records `IMAP_PASSWORD_CREDENTIAL` / `SMTP_PASSWORD_CREDENTIAL`; call `resolvePasswords(config)` from `src/lib/credentials.js` between `validateConfig` and `createServer`, as `src/index.js` does, or the server has no password; then `config.logger.openFile()`, which makes `IMAP_LOG_FILE` and returns the problem or null (without it nothing goes to the file); then `prepareAttachments(config)`, which creates `ATTACHMENT_DIR`'s `outbox/` and `received/` and returns any problems as `validateConfig` does (`validateConfig` only checks the folder, so a startup that stops on its password creates nothing).
+Embedding the server (`loadConfig`, `validateConfig` and `prepareAttachments` are in `src/lib/config.js`, `createServer` in `src/lib/server.js`): `loadConfig` only records `IMAP_PASSWORD_CREDENTIAL` / `SMTP_PASSWORD_CREDENTIAL`; call `resolvePasswords(config)` from `src/lib/credentials.js` between `validateConfig` and `createServer`, as `src/index.js` does, or the server has no password; then `config.logger?.openFile()`, which makes `IMAP_LOG_FILE` and returns the problem or null (without it nothing goes to the file); then `prepareAttachments(config)`, which creates `ATTACHMENT_DIR`'s `outbox/` and `received/` and returns any problems as `validateConfig` does (`validateConfig` only checks the folder, so a startup that stops on its password creates nothing).
 
 The code is in `src/`: `src/index.js` is the stdio entry and the only place the pieces are put together (configuration, its checks, the stored passwords, the attachment folders, the server). `src/lib/` holds the modules, one responsibility each: `config.js` (the environment, `IMAP_TOOLS`, the startup checks), `credentials.js`, `validation.js` (tool arguments), `imapClient.js` and `smtpClient.js` (the connections; no tool rules), `search.js`, `thread.js`, `message.js`, `messageParts.js`, `move.js`, `compose.js`, `send.js`, `attachments.js`, `logger.js` and `logFile.js` (the only place that prints) and a few small shared ones, and `tools/` the tools by group (`read.js`, `drafts.js`, `organise.js`, `attachments.js`, `send.js`, and `common.js` for what they share); `server.js` assembles the tool list and handlers and makes the MCP server. A module imports only from modules below it (tools from the feature modules, those from the clients), never in a cycle, and exports only what another module or a test uses. The rules every change keeps: arguments are validated before anything is sent to a server; every loop over the server's data is bounded; a lost connection in a bulk operation reports the rest as `not_attempted`. `scripts/` holds the password scripts. The tests are split the same way (`test/read.test.js`, `test/drafts.test.js`, ..., `test/config.test.js`, `test/credentials.test.js`, and `test/tools.test.js` for every tool end to end), with the mock servers and the MCP client helpers in `test/support/`.
 

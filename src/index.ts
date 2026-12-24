@@ -51,6 +51,9 @@ const CONTENT_WARNING =
  *   anything else thrown, connecting included.
  */
 async function main(): Promise<void> {
+	// A client may close stderr. Each line written to it is then an 'error' event, which would end the server, even between
+	// a send the server accepted and its answer.
+	process.stderr.on("error", () => {});
 	const config = loadConfig();
 	loaded = config;
 	logger = config.logger ?? logger;

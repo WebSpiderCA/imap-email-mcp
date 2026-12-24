@@ -24,7 +24,7 @@ import {
 import { attachmentFolders, checkAttachmentDir } from "./attachments.ts";
 import { STATE_FILE, stateDirProblem } from "./checkState.ts";
 import { ownAddresses } from "./compose.ts";
-import { logFileProblem } from "./logFile.ts";
+import { logFileNames, logFileProblem } from "./logFile.ts";
 import { LOG_LEVELS, Logger } from "./logger.ts";
 import { readSignature } from "./signatureFile.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
@@ -267,9 +267,9 @@ const DEFAULT_ACCOUNT = "default";
  * @return The single account's AccountConfig; or, with an accounts file, numbered variables or more than one way set,
  *   a ServerConfig: `way`, `invalid` (findAccounts' problems, then the server-wide settings'), `accounts` (each one's
  *   config with the server-wide settings, its name, label and prefix, the other accounts' ATTACHMENT_DIRs and addresses
- *   and, from a file, the file's path and id), the file's path (from a file) and the server-wide settings. Throws TypeError when
- *   `env` is null, or (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is a truthy value other
- *   than text (a falsy one, such as false or 0, gives auto).
+ *   and, from a file, the file's path and id), the file's path (from a file) and the server-wide settings. Throws
+ *   TypeError when `env` is null, or (outside its type) a value in it can't be made text or SMTP_SAVE_SENT is a truthy
+ *   value other than text (a falsy one, such as false or 0, gives auto).
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 	// IMAP_ACCOUNTS_FILE: the accounts file's absolute path (accounts.ts reads it).
@@ -652,17 +652,17 @@ export function validateConfig(config: Config): string[] {
 
 /**
  * One config's problems, in the order they have always been listed: `account` the per-account checks, `server` the
- * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, IMAP_STATE_DIR, IMAP_LOG_FILE). The single account's config has
- * both. validateConfig gives a ServerConfig only with `account` false, so the per-account checks that read an
- * account's settings also check `!config.accounts`, which is true for every account's config.
+ * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, IMAP_STATE_DIR, IMAP_LOG_FILE). The single
+ * account's config has both. validateConfig gives a ServerConfig only with `account` false, so the per-account checks
+ * that read an account's settings also check `!config.accounts`, which is true for every account's config.
  *
  * @param config An account's config, or a ServerConfig for its server-wide checks.
  * @param options `account` and `server`: which checks run; both by default.
  * @return The problems: the missing IMAP_HOST, IMAP_USER and password; a password set twice; a credential name starting
  *   with "-" or holding NUL; `invalid`; IMAP_TOOLS' problems; MAX_BODY_CHARS outside MIN_CHARS to MAX_CHARS_CEILING;
  *   SMTP_SAVE_SENT not auto, true or false; sending to another SMTP host without its own password; SIGNATURE_FILE's
- *   error; MAX_ATTACHMENT_BYTES over 100 MiB; IMAP_STATE_DIR's problem; IMAP_LOG_FILE's (logProblems); ATTACHMENT_DIR's error. Throws as
- *   validateConfig does, and TypeError when `options` is null.
+ *   error; MAX_ATTACHMENT_BYTES over 100 MiB; IMAP_STATE_DIR's problem; IMAP_LOG_FILE's (logProblems);
+ *   ATTACHMENT_DIR's error. Throws as validateConfig does, and TypeError when `options` is null.
  */
 function configProblems(config: Config, { account = true, server = true }: ProblemsOptions = {}): string[] {
 	const problems: string[] = [];
@@ -744,8 +744,9 @@ function configProblems(config: Config, { account = true, server = true }: Probl
  * IMAP_LOG_FILE's problems (B61). Only checked: index.ts makes the file once nothing else can stop the server.
  *
  * @param config The config (loadConfig's).
- * @return logFileProblem's; else one for each ATTACHMENT_DIR it is in, and one when it, or the name it is renamed to, is
- *   a file another setting names, which the log would then be written into or replace. None when it isn't set.
+ * @return logFileProblem's; else one for each ATTACHMENT_DIR it is in, and one when a name the log takes
+ *   (logFileNames) is a file another setting names, which the log would then be written into, replace or remove. None
+ *   when it isn't set.
  */
 function logProblems(config: Config): string[] {
 	const { file } = config.log;
@@ -758,7 +759,7 @@ function logProblems(config: Config): string[] {
 		...accounts.map((a): [string, string | null] => ["SIGNATURE_FILE", a.signatureFile]),
 		["IMAP_STATE_DIR", config.stateDir && join(config.stateDir, STATE_FILE)],
 	];
-	const clash = taken.find(([, path]) => path && [file, `${file}.1`].some((name) => isSamePath(name, path)));
+	const clash = taken.find(([, path]) => path && logFileNames(file).some((name) => isSamePath(name, path)));
 	return [
 		...insideAttachmentDirProblems("IMAP_LOG_FILE", file, accounts),
 		...(clash ? [`IMAP_LOG_FILE "${file}" is a file ${clash[0]} uses: give the log a file of its own`] : []),
