@@ -3,6 +3,8 @@
 // capturing SMTP servers: each call reaches only its account's servers, with only its account's password.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { SMTPServerAddress } from "smtp-server";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -23,17 +25,39 @@ import { loadConfig, prepareAttachments, validateConfig } from "../src/lib/confi
 import { resolvePasswords } from "../src/lib/credentials.ts";
 import { readSignature } from "../src/lib/signatureFile.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { call, connectConfig, connectMcp, envFor, INDEX_PATH, indexEnv, SERVER_SETTINGS } from "./support/mcp.ts";
-import { accountImap, inspect, startImap, startSmtp } from "./support/mocks.ts";
+import type { AccountConfig, ServerConfig, ToolDefinition } from "../src/types/index.ts";
+import type { MockImapServer } from "./support/hoodiecrow.ts";
+import {
+	call,
+	connectConfig,
+	connectMcp,
+	envFor,
+	INDEX_PATH,
+	indexEnv,
+	type ListedTool,
+	SERVER_SETTINGS,
+} from "./support/mcp.ts";
+import {
+	type AccountImap,
+	accountImap,
+	type CapturingSmtp,
+	inspect,
+	type InspectedMessage,
+	startImap,
+	startSmtp,
+} from "./support/mocks.ts";
+
+/** A temporary folder (tempDir). */
+type TempDir = { dir: string; done: () => void };
 
 /** A temp folder for one test; removed by `done`. */
-function tempDir() {
+function tempDir(): TempDir {
 	const dir = mkdtempSync(join(tmpdir(), "imap-mcp-b21-"));
 	return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 /** IMAP_ACCOUNTS_FILE written with `json` (an object, or text as is) in a fresh temp folder; `fn(path)`, then removed. */
-function withFile(json, fn) {
+function withFile<T>(json: unknown, fn: (path: string, dir: string) => T): T {
 	const t = tempDir();
 	const path = join(t.dir, "accounts.json");
 	writeFileSync(path, typeof json === "string" || Buffer.isBuffer(json) ? json : JSON.stringify(json));
@@ -44,7 +68,8 @@ function withFile(json, fn) {
 	}
 }
 
-const fileProblems = (json) => withFile(json, (path) => validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: path })));
+const fileProblems = (json: unknown): string[] =>
+	withFile(json, (path) => validateConfig(loadConfig({ IMAP_ACCOUNTS_FILE: path })));
 
 const fileAccount = {
 	IMAP_HOST: "imap.example.com",
@@ -84,10 +109,10 @@ describe("several accounts: the settings (B21)", () => {
 			IMAP_2_ATTACHMENT_DIR: "",
 			MAX_BODY_CHARS: "500",
 			IMAP_TOOLS: "read,send",
-		});
+		}) as ServerConfig;
 		assert.equal(config.way, "numbered");
 		assert.deepEqual(validateConfig(config), []);
-		const [work, home] = config.accounts;
+		const [work, home] = config.accounts as [AccountConfig, AccountConfig];
 		assert.deepEqual([work.name, home.name], ["work", "home"]);
 		assert.deepEqual(
 			[work.imap.host, work.imap.port, work.imap.user, work.imap.pass],
@@ -114,7 +139,7 @@ describe("several accounts: the settings (B21)", () => {
 			IMAP_3_HOST: "h3",
 			IMAP_3_USER: "u",
 			IMAP_3_PASSWORD: "p",
-		});
+		}) as ServerConfig;
 		assert.deepEqual(validateConfig(config), []);
 		assert.deepEqual(
 			config.accounts.map((a) => [a.name, a.imap.host]),
@@ -226,7 +251,7 @@ describe("several accounts: the settings (B21)", () => {
 	});
 
 	it("at most 20 accounts", () => {
-		const many = {};
+		const many: Record<string, string> = {};
 		for (let i = 1; i <= 20; i++)
 			Object.assign(many, {
 				[`IMAP_${i}_NAME`]: `a${i}`,
@@ -234,14 +259,14 @@ describe("several accounts: the settings (B21)", () => {
 				[`IMAP_${i}_USER`]: "u",
 				[`IMAP_${i}_PASSWORD`]: "p",
 			});
-		assert.equal(loadConfig(many).accounts.length, 20);
+		assert.equal((loadConfig(many) as ServerConfig).accounts.length, 20);
 		assert.deepEqual(validateConfig(loadConfig(many)), []);
 		const accounts = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`a${i}`, fileAccount]));
 		assert.match(fileProblems({ accounts }).join("\n"), /lists 21 accounts; the most is 20/);
 		assert.equal(
 			withFile(
 				{ accounts: Object.fromEntries(Object.entries(accounts).slice(1)) },
-				(path) => loadConfig({ IMAP_ACCOUNTS_FILE: path }).accounts.length,
+				(path) => (loadConfig({ IMAP_ACCOUNTS_FILE: path }) as ServerConfig).accounts.length,
 			),
 			20,
 		);
@@ -249,7 +274,7 @@ describe("several accounts: the settings (B21)", () => {
 
 	it("more than one way set is refused, naming what was found; a server-wide setting is never another way", () => {
 		withFile({ accounts: { work: fileAccount } }, (path) => {
-			const pairs = [
+			const pairs: [env: NodeJS.ProcessEnv, re: RegExp][] = [
 				[
 					{ IMAP_ACCOUNTS_FILE: path, ...numbered },
 					/IMAP_ACCOUNTS_FILE and numbered account variables \(IMAP_1_HOST, IMAP_1_NAME, IMAP_1_PASSWORD, IMAP_1_USER, IMAP_2_HOST and 3 more\)\./,
@@ -270,7 +295,7 @@ describe("several accounts: the settings (B21)", () => {
 			for (const [env, re] of pairs) {
 				const problems = validateConfig(loadConfig(env));
 				assert.match(problems.join("\n"), /^Accounts are configured more than one way: /);
-				assert.match(problems[0], re);
+				assert.match(problems[0] as string, re);
 				assert.doesNotMatch(problems.join("\n"), /pw-|imap\.(work|home)\.example/, "names only, never values");
 			}
 			assert.deepEqual(
@@ -304,10 +329,10 @@ describe("several accounts: the accounts file (B21)", () => {
 				},
 			},
 			(path) => {
-				const config = loadConfig({ IMAP_ACCOUNTS_FILE: `  ${path} ` });
+				const config = loadConfig({ IMAP_ACCOUNTS_FILE: `  ${path} ` }) as ServerConfig;
 				assert.equal(config.way, "file");
 				assert.deepEqual(validateConfig(config), []);
-				const [work, home] = config.accounts;
+				const [work, home] = config.accounts as [AccountConfig, AccountConfig];
 				assert.deepEqual(
 					[work.imap.port, work.imap.secure, work.allowSend, work.saveSent, work.imap.passCredential],
 					[1993, false, true, "false", "imap-email-mcp-test-x"],
@@ -386,7 +411,7 @@ describe("several accounts: the accounts file (B21)", () => {
 	});
 
 	it("a relative, missing, unreadable, oversized, non-UTF-8 or invalid file, or the wrong shape, is refused", () => {
-		const only = (env) => validateConfig(loadConfig(env));
+		const only = (env: NodeJS.ProcessEnv): string[] => validateConfig(loadConfig(env));
 		assert.deepEqual(only({ IMAP_ACCOUNTS_FILE: "accounts.json" }), [
 			'IMAP_ACCOUNTS_FILE "accounts.json" must be an absolute path',
 		]);
@@ -405,17 +430,24 @@ describe("several accounts: the accounts file (B21)", () => {
 		} finally {
 			t.done();
 		}
-		const strip = (problems) => problems.map((p) => p.replace(/"[^"]*accounts\.json"/, "<file>"));
+		const strip = (problems: string[]): string[] => problems.map((p) => p.replace(/"[^"]*accounts\.json"/, "<file>"));
 		assert.deepEqual(strip(fileProblems(Buffer.from([0x7b, 0xff, 0x7d]))), [
 			"IMAP_ACCOUNTS_FILE <file> is not UTF-8 text",
 		]);
 		const invalid = strip(fileProblems('{"accounts": {"work": {"IMAP_HOST": "secret-value" "x"}}}'));
 		assert.equal(invalid.length, 1);
-		assert.match(invalid[0], /^IMAP_ACCOUNTS_FILE <file> is not valid JSON( at (line \d+ column \d+|character \d+))?$/);
-		assert.doesNotMatch(invalid[0], /secret-value/, "the parser's message, which may quote the file, is not shown");
+		assert.match(
+			invalid[0] as string,
+			/^IMAP_ACCOUNTS_FILE <file> is not valid JSON( at (line \d+ column \d+|character \d+))?$/,
+		);
+		assert.doesNotMatch(
+			invalid[0] as string,
+			/secret-value/,
+			"the parser's message, which may quote the file, is not shown",
+		);
 		for (const shape of [[], "x", null, { accounts: [] }, { accounts: "x" }, {}]) {
 			assert.match(
-				strip(fileProblems(JSON.stringify(shape)))[0],
+				strip(fileProblems(JSON.stringify(shape)))[0] as string,
 				/^IMAP_ACCOUNTS_FILE <file> must hold \{ "accounts": /,
 				JSON.stringify(shape),
 			);
@@ -457,7 +489,8 @@ describe("several accounts: the accounts file (B21)", () => {
 
 describe("several accounts: the tool list (B21)", () => {
 	it("a tool is listed when any account allows it, then narrowed by IMAP_TOOLS for the whole server", () => {
-		const names = (env) => toolDefinitions(loadConfig({ ...numbered, ...env })).map((t) => t.name);
+		const names = (env: Record<string, string>): string[] =>
+			toolDefinitions(loadConfig({ ...numbered, ...env })).map((t) => t.name);
 		assert.ok(!names({}).includes("send_email"));
 		assert.ok(names({ IMAP_2_ALLOW_SEND: "true" }).includes("send_email"));
 		assert.deepEqual(names({ IMAP_2_ALLOW_SEND: "true", IMAP_TOOLS: "send_email,list_folders" }).sort(), [
@@ -476,10 +509,10 @@ describe("several accounts: the tool list (B21)", () => {
 	});
 
 	it("download_attachment states each account's MAX_RECEIVED_BYTES when they differ", () => {
-		const tool = (env) =>
+		const tool = (env: Record<string, string>): ToolDefinition =>
 			toolDefinitions(
 				loadConfig({ ...numbered, IMAP_1_ATTACHMENT_DIR: "/a", IMAP_2_ATTACHMENT_DIR: "/b", ...env }),
-			).find((t) => t.name === "download_attachment");
+			).find((t) => t.name === "download_attachment") as ToolDefinition;
 		assert.match(
 			tool({ IMAP_1_MAX_RECEIVED_BYTES: "100", IMAP_2_MAX_RECEIVED_BYTES: "200" }).description,
 			/take received\/ over each account's MAX_RECEIVED_BYTES \(work: 100, home: 200 bytes\) or /,
@@ -492,7 +525,7 @@ describe("several accounts: the tool list (B21)", () => {
 
 	// 2.3 review (omp F1): toolView carried no ignore list, so with several accounts the sentence was never shown.
 	it("list_emails and search_emails explain IGNORE_SENDERS when any account has it", () => {
-		const said = (env) =>
+		const said = (env: Record<string, string>): boolean[] =>
 			toolDefinitions(loadConfig({ ...numbered, ...env }))
 				.filter((t) => t.name === "list_emails" || t.name === "search_emails")
 				.map((t) => t.description.includes("The account's IGNORE_SENDERS"));
@@ -510,14 +543,18 @@ describe("several accounts: attachment folders and signatures (B21)", () => {
 			const b = join(t.dir, "b");
 			mkdirSync(inner, { recursive: true });
 			mkdirSync(b);
-			const env = (d1, d2) => ({ ...numbered, IMAP_1_ATTACHMENT_DIR: d1, IMAP_2_ATTACHMENT_DIR: d2 });
+			const env = (d1: string, d2: string): NodeJS.ProcessEnv => ({
+				...numbered,
+				IMAP_1_ATTACHMENT_DIR: d1,
+				IMAP_2_ATTACHMENT_DIR: d2,
+			});
 			assert.deepEqual(validateConfig(loadConfig(env(a, b))), []);
 			for (const [d1, d2] of [
 				[a, a],
 				[a, inner],
 				[inner, a],
 				[a, `${inner}${sep}..`],
-			]) {
+			] as const) {
 				const problems = validateConfig(loadConfig(env(d1, d2)));
 				assert.ok(
 					problems.includes(
@@ -546,7 +583,7 @@ describe("several accounts: attachment folders and signatures (B21)", () => {
 			const outside = join(t.dir, "sig.txt");
 			writeFileSync(inB, "Sig");
 			writeFileSync(outside, "Sig");
-			const env = (sig) => ({
+			const env = (sig: string): NodeJS.ProcessEnv => ({
 				...numbered,
 				IMAP_1_ATTACHMENT_DIR: a,
 				IMAP_1_SIGNATURE_FILE: sig,
@@ -558,12 +595,12 @@ describe("several accounts: attachment folders and signatures (B21)", () => {
 					`account "work" (IMAP_1_*): IMAP_1_SIGNATURE_FILE "${inB}" is inside another account's attachment folder; keep the signature outside every attachment folder`,
 				),
 			);
-			const config = loadConfig(env(outside));
-			assert.deepEqual(config.accounts[0].otherAttachmentDirs, [b], "only the paths");
-			assert.equal(readSignature(config.accounts[0]), "Sig");
+			const [work] = (loadConfig(env(outside)) as ServerConfig).accounts as [AccountConfig, AccountConfig];
+			assert.deepEqual(work.otherAttachmentDirs, [b], "only the paths");
+			assert.equal(readSignature(work), "Sig");
 			// A signature that comes to be inside another account's folder later is refused when a message is composed.
 			assert.throws(
-				() => readSignature({ ...config.accounts[0], signatureFile: inB }),
+				() => readSignature({ ...work, signatureFile: inB }),
 				/^ConfigError: SIGNATURE_FILE is inside another account's attachment folder/,
 			);
 		} finally {
@@ -621,11 +658,11 @@ describe("several accounts: the accounts file's own safety (2.3 audit)", () => {
 			mkdirSync(join(att, "outbox"), { recursive: true });
 			const path = join(t.dir, "accounts.json");
 			writeFileSync(path, JSON.stringify({ accounts: { work: { ...fileAccount, ATTACHMENT_DIR: att } } }));
-			const config = loadConfig({ IMAP_ACCOUNTS_FILE: path });
+			const config = loadConfig({ IMAP_ACCOUNTS_FILE: path }) as ServerConfig;
 			assert.deepEqual([...validateConfig(config), ...prepareAttachments(config)], []);
-			const work = config.accounts[0];
+			const work = config.accounts[0] as AccountConfig;
 			writeFileSync(join(att, "outbox", "note.txt"), "a note");
-			assert.equal(outboxAttachments(work, { attachments: ["note.txt"] })[0].size, 6, "another file is attached");
+			assert.equal(outboxAttachments(work, { attachments: ["note.txt"] })?.[0]?.size, 6, "another file is attached");
 			renameSync(path, join(att, "outbox", "accounts.json"));
 			assert.throws(() => outboxAttachments(work, { attachments: ["accounts.json"] }), {
 				message:
@@ -638,8 +675,9 @@ describe("several accounts: the accounts file's own safety (2.3 audit)", () => {
 
 	// AC4: the file decides which host each stored password is sent to; anyone who can write it can redirect them.
 	it("othersMayWrite: the file and every folder above it owned by this user or root, writable only by the owner", () => {
-		const dir = (uid, mode) => ({ uid, mode: 0o40000 | mode, isDirectory: () => true });
-		const file = (uid, mode) => ({ uid, mode: 0o100000 | mode, isDirectory: () => false });
+		type Stat = { uid: number; mode: number; isDirectory: () => boolean };
+		const dir = (uid: number, mode: number): Stat => ({ uid, mode: 0o40000 | mode, isDirectory: () => true });
+		const file = (uid: number, mode: number): Stat => ({ uid, mode: 0o100000 | mode, isDirectory: () => false });
 		/** othersMayWrite on /home/me/cfg/accounts.json with these stats (uid 1000 is this user). */
 		const check = ({
 			f = file(1000, 0o600),
@@ -647,13 +685,19 @@ describe("several accounts: the accounts file's own safety (2.3 audit)", () => {
 			home = dir(1000, 0o755),
 			up = dir(0, 0o755),
 			root = dir(0, 0o755),
-		} = {}) => {
-			const stats = { "/home/me/cfg/accounts.json": f, "/home/me/cfg": cfg, "/home/me": home, "/home": up, "/": root };
+		}: { f?: Stat; cfg?: Stat; home?: Stat; up?: Stat; root?: Stat } = {}): ReturnType<typeof othersMayWrite> => {
+			const stats: Record<string, Stat> = {
+				"/home/me/cfg/accounts.json": f,
+				"/home/me/cfg": cfg,
+				"/home/me": home,
+				"/home": up,
+				"/": root,
+			};
 			return othersMayWrite("/home/me/cfg/accounts.json", {
 				platform: "linux",
 				uid: 1000,
 				realpath: (p) => p,
-				stat: (p) => stats[p],
+				stat: (p) => stats[p] as Stat,
 			});
 		};
 		assert.equal(check(), null);
@@ -679,7 +723,7 @@ describe("several accounts: the accounts file's own safety (2.3 audit)", () => {
 			"the sticky bit never excuses the file",
 		);
 		// The real path is checked, so a link to a safe-looking place is followed.
-		const seen = [];
+		const seen: string[] = [];
 		othersMayWrite("/link", {
 			platform: "darwin",
 			uid: 1000,
@@ -691,7 +735,7 @@ describe("several accounts: the accounts file's own safety (2.3 audit)", () => {
 		});
 		assert.deepEqual(seen, ["/home/me/cfg/accounts.json", "/home/me/cfg", "/home/me", "/home", "/"]);
 		// 2.3 review (omp note 2): the folders that hold the link count too, as someone who may write one can swap the link.
-		const viaLink = (shared) =>
+		const viaLink = (shared: Stat): ReturnType<typeof othersMayWrite> =>
 			othersMayWrite("/shared/in/link", {
 				platform: "linux",
 				uid: 1000,
@@ -765,8 +809,18 @@ describe("several accounts: the accounts file's own safety (2.3 audit)", () => {
 	);
 });
 
+/** An account's servers, its attachment folder if it has one, and what else sets it apart. */
+type AccountSetup = {
+	imap: AccountImap;
+	smtp: CapturingSmtp;
+	dir?: string;
+	user: string;
+	from: string;
+	extra: Record<string, boolean>;
+};
+
 /** Each account's settings by their single-account names (typed, as an accounts file holds them). */
-function accountSettings({ imap, smtp, dir, user, from, extra }) {
+function accountSettings({ imap, smtp, dir, user, from, extra }: AccountSetup): Record<string, unknown> {
 	return {
 		IMAP_HOST: "127.0.0.1",
 		IMAP_PORT: imap.port,
@@ -786,14 +840,14 @@ function accountSettings({ imap, smtp, dir, user, from, extra }) {
 
 for (const way of ["numbered", "file"]) {
 	describe(`two accounts end to end, ${way} configuration (B21)`, () => {
-		let work;
-		let home;
-		let smtpWork;
-		let smtpHome;
-		let dirs;
-		let mcp;
-		let config;
-		const creds = {};
+		let work: AccountImap;
+		let home: AccountImap;
+		let smtpWork: CapturingSmtp;
+		let smtpHome: CapturingSmtp;
+		let dirs: TempDir;
+		let mcp: Client;
+		let config: ServerConfig;
+		const creds: Record<string, string> = {};
 
 		before(async () => {
 			work = await accountImap("gmail", "alice", `pw-a-${randomUUID()}`);
@@ -818,39 +872,41 @@ for (const way of ["numbered", "file"]) {
 				from: "Bob <bob@home.example>",
 				extra: {},
 			});
-			const passwords = { work: work.server.users.alice.password, home: home.server.users.bob.password };
+			const { alice } = work.server.users as { alice: { password: string } };
+			const { bob } = home.server.users as { bob: { password: string } };
+			const passwords = { work: alice.password, home: bob.password };
 			if (way === "numbered") {
-				const env = {};
+				const env: Record<string, string> = {};
 				for (const [n, name, settings] of [
 					[1, "work", workSettings],
 					[2, "home", homeSettings],
-				]) {
+				] as const) {
 					env[`IMAP_${n}_NAME`] = name;
 					for (const [k, v] of Object.entries(settings))
 						env[`IMAP_${n}_${k.startsWith("IMAP_") ? k.slice(5) : k}`] = String(v);
 					env[`IMAP_${n}_PASSWORD`] = passwords[name];
 				}
-				config = loadConfig(env);
+				config = loadConfig(env) as ServerConfig;
 			} else {
 				// No password in the file: credential names, read here by a stand-in for the store (as index.ts reads them).
-				const accounts = {};
+				const accounts: Record<string, unknown> = {};
 				for (const [name, settings] of [
 					["work", workSettings],
 					["home", homeSettings],
-				]) {
+				] as const) {
 					const credential = `imap-email-mcp-test-${randomUUID()}`;
 					creds[credential] = passwords[name];
 					accounts[name] = { ...settings, IMAP_PASSWORD_CREDENTIAL: credential };
 				}
 				const path = join(dirs.dir, "accounts.json");
 				writeFileSync(path, JSON.stringify({ accounts }));
-				config = loadConfig({ IMAP_ACCOUNTS_FILE: path });
+				config = loadConfig({ IMAP_ACCOUNTS_FILE: path }) as ServerConfig;
 			}
 			assert.deepEqual(validateConfig(config), []);
 			for (const account of config.accounts) {
 				await resolvePasswords(account, {
 					read: async (name) =>
-						Object.hasOwn(creds, name) ? creds[name] : Promise.reject(new Error("no such credential")),
+						Object.hasOwn(creds, name) ? (creds[name] as string) : Promise.reject(new Error("no such credential")),
 				});
 			}
 			assert.deepEqual(prepareAttachments(config), []);
@@ -860,14 +916,14 @@ for (const way of ["numbered", "file"]) {
 		after(async () => {
 			await mcp?.close();
 			for (const s of [work, home, smtpWork, smtpHome].filter(Boolean))
-				await new Promise((resolve) => s.server.close(resolve));
+				await new Promise<void>((resolve) => s.server.close(resolve));
 			dirs?.done();
 		});
 
 		/** `fn`'s call reached only `target`'s IMAP server (at least once) and never the other's. */
-		async function only(target, fn) {
+		async function only<T>(target: AccountImap, fn: () => Promise<T>): Promise<T> {
 			const other = target === work ? home : work;
-			const before = [target.connections, other.connections];
+			const before = [target.connections, other.connections] as const;
 			const out = await fn();
 			assert.ok(target.connections > before[0], "the account's own server was used");
 			assert.equal(other.connections, before[1], "the other account's server was never reached");
@@ -875,7 +931,7 @@ for (const way of ["numbered", "file"]) {
 		}
 
 		it("every tool takes account: required, the names as an enum, saying which accounts allow what", async () => {
-			const { tools } = await mcp.listTools();
+			const tools = (await mcp.listTools()).tools as ListedTool[];
 			const names = tools.map((t) => t.name).sort();
 			assert.deepEqual(
 				names,
@@ -883,7 +939,7 @@ for (const way of ["numbered", "file"]) {
 					.map((t) => t.name)
 					.sort(),
 			);
-			for (const name of ["send_email", "send_draft", "list_attachments", "download_attachment"])
+			for (const name of ["send_email", "send_draft", "list_attachments", "download_attachment"] as const)
 				assert.ok(names.includes(name), `${name}: allowed by work, so listed`);
 			for (const tool of tools) {
 				const prop = tool.inputSchema.properties.account;
@@ -897,7 +953,7 @@ for (const way of ["numbered", "file"]) {
 				);
 			}
 			assert.ok(
-				tools.find((t) => t.name === "delete_email").inputSchema.properties.permanent,
+				tools.find((t) => t.name === "delete_email")?.inputSchema.properties.permanent,
 				"permanent is offered: work allows it",
 			);
 		});
@@ -971,8 +1027,9 @@ for (const way of ["numbered", "file"]) {
 			const marked = await only(home, () => call(mcp, "mark_email", { account: "home", uid: 1, seen: true }));
 			assert.equal(marked.account, "home");
 			assert.ok(!marked.error, JSON.stringify(marked));
-			assert.ok((await inspect(home.port, "INBOX")).find((m) => m.uid === 1).flags.includes("\\Seen"));
-			assert.ok(!(await inspect(work.port, "INBOX")).find((m) => m.uid === 1).flags.includes("\\Seen"));
+			assert.ok((await inspect(home.port, "INBOX")).find((m) => m.uid === 1)?.flags.includes("\\Seen"));
+			const same = (await inspect(work.port, "INBOX")).find((m) => m.uid === 1) as InspectedMessage;
+			assert.ok(!same.flags.includes("\\Seen"));
 			const moved = await only(work, () =>
 				call(mcp, "move_email", { account: "work", uid: 7, target_folder: "Archive" }),
 			);
@@ -1004,12 +1061,12 @@ for (const way of ["numbered", "file"]) {
 			);
 			assert.equal(draft.account, "home");
 			const saved = (await inspect(home.port, "INBOX.Drafts")).find((m) => m.parsed.subject === "home draft");
-			assert.equal(saved.parsed.from.value[0].address, "bob@home.example");
+			assert.equal(saved?.parsed.from?.value[0]?.address, "bob@home.example");
 			assert.equal((await inspect(work.port, "[Gmail]/Drafts")).length, 0);
 			const drafts = await only(work, () => call(mcp, "list_drafts", { account: "work" }));
 			assert.deepEqual([drafts.account, drafts.messages.length], ["work", 0]);
 			const homeDrafts = await only(home, () => call(mcp, "list_drafts", { account: "home" }));
-			const uid = homeDrafts.messages.find((m) => m.subject === "home draft").uid;
+			const uid = homeDrafts.messages.find((m) => m.subject === "home draft")?.uid;
 			const got = await only(home, () => call(mcp, "get_draft", { account: "home", uid }));
 			assert.deepEqual([got.account, got.subject], ["home", "home draft"]);
 			const updated = await only(home, () =>
@@ -1039,7 +1096,7 @@ for (const way of ["numbered", "file"]) {
 			assert.equal(sent.account, "work");
 			assert.ok(!sent.error, JSON.stringify(sent));
 			assert.deepEqual([smtpWork.received.length, smtpHome.received.length], [1, 0]);
-			assert.equal(smtpWork.received[0].envelope.mailFrom.address, "alice@work.example");
+			assert.equal((smtpWork.received[0]?.envelope.mailFrom as SMTPServerAddress).address, "alice@work.example");
 		});
 
 		it("attachments: the account's own folder; an account without ATTACHMENT_DIR is refused, also for attachments in a draft", async () => {
@@ -1091,7 +1148,7 @@ for (const way of ["numbered", "file"]) {
 				downloaded.result.map((a) => a.filename),
 				["report.txt"],
 			);
-			assert.match(downloaded.result[0].saved_as, /^received\/report/);
+			assert.match(downloaded.result[0]?.saved_as as string, /^received\/report/);
 		});
 
 		it("each server saw only its own account's user", () => {
@@ -1104,12 +1161,12 @@ for (const way of ["numbered", "file"]) {
 }
 
 describe("one account (B21)", () => {
-	let imap;
+	let imap: MockImapServer;
 	before(async () => {
 		imap = await startImap("gmail");
 	});
 	after(async () => {
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 	});
 
 	it('the single account is "default": account may be left out or named, nothing else', async () => {
@@ -1122,7 +1179,7 @@ describe("one account (B21)", () => {
 				(await call(mcp, "list_emails", { account: "work" })).error,
 				'Error: Unknown account "work": the accounts are default',
 			);
-			for (const tool of (await mcp.listTools()).tools)
+			for (const tool of (await mcp.listTools()).tools as ListedTool[])
 				assert.equal(tool.inputSchema.properties.account, undefined, tool.name);
 		} finally {
 			await mcp.close();
@@ -1130,9 +1187,8 @@ describe("one account (B21)", () => {
 	});
 
 	it("one numbered account: the same tools and results as the single account, under its own name", async () => {
-		const port = String(imap.address().port);
-		const single = envFor(port, { ALLOW_SEND: "true", SMTP_PORT: "1" });
-		const one = { IMAP_1_NAME: "work" };
+		const single = envFor(imap.address().port, { ALLOW_SEND: "true", SMTP_PORT: "1" });
+		const one: Record<string, string> = { IMAP_1_NAME: "work" };
 		for (const [k, v] of Object.entries(single)) one[`IMAP_1_${k.startsWith("IMAP_") ? k.slice(5) : k}`] = v;
 		const a = await connectMcp(single);
 		const b = await connectMcp(one);
@@ -1155,7 +1211,7 @@ describe("one account (B21)", () => {
 });
 
 /** index.ts started with `settings` (nothing inherited); stdin closed once it runs; resolves { code, stderr }. */
-function startIndex(settings) {
+function startIndex(settings: Record<string, string>): Promise<{ code: number | null; stderr: string }> {
 	const child = spawn(process.execPath, [INDEX_PATH], {
 		env: indexEnv(settings),
 		stdio: ["pipe", "pipe", "pipe"],
@@ -1175,16 +1231,16 @@ function startIndex(settings) {
 }
 
 describe("startup with several accounts (B21, index.js)", () => {
-	let imap;
+	let imap: MockImapServer;
 	let connections = 0;
 	before(async () => {
 		imap = await startImap("gmail");
 		imap.server.on("connection", () => connections++);
 	});
 	after(async () => {
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 	});
-	const account = (n, name, extra = {}) => ({
+	const account = (n: number, name: string, extra: Record<string, string> = {}): Record<string, string> => ({
 		[`IMAP_${n}_NAME`]: name,
 		[`IMAP_${n}_HOST`]: "127.0.0.1",
 		[`IMAP_${n}_PORT`]: String(imap.address().port),
