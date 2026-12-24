@@ -105,8 +105,17 @@ export function safeFileName(filename: string | undefined, index?: number, conte
 /**
  * Extensions that run code when opened (Windows executables, scripts, shortcuts and installers; macOS apps and
  * installers; Office files that can hold macros, the 97-2003 formats (.doc, .xls, .ppt) too; disk images that hide
- * what they hold), compared without case. A saved file keeps the sender's extension, but download_attachment says
+ * what they hold), change the system's settings, or lead elsewhere as a shortcut does; compared without case. A saved file keeps the sender's extension, but download_attachment says
  * risky: true for one of these (2.1.1, FS1).
+ *
+ * The first group is 2.1.1's. The second (R3.0a) was chosen from the vendors' own lists as they were on 2026-12-24:
+ * Outlook's blocked attachments (https://support.microsoft.com/en-us/office/blocked-attachments-in-outlook-434752e1-02d3-4e90-9124-8b81e49a8519),
+ * Defender for Office 365's attachment filter (https://learn.microsoft.com/en-us/defender-office-365/anti-malware-protection-about),
+ * Firefox's sExecutableExts (xpcom/io/nsLocalFileCommon.cpp) and kBinaryFileExtensions (ApplicationReputation.cpp,
+ * https://github.com/mozilla-firefox/firefox) and Chromium's download_file_types.asciipb
+ * (https://github.com/chromium/chromium/tree/main/components/safe_browsing/content/resources/download_file_types). Left
+ * out of those: archives, certificates, web pages, documents without macros, and data. The last line is on none of them:
+ * a remote desktop connection, a Linux program, an editor extension and Word's backup format.
  */
 const RISKY_EXTENSIONS = new Set(
 	(
@@ -115,7 +124,21 @@ const RISKY_EXTENSIONS = new Set(
 		"msix msixbundle jar jnlp dll ocx sys drv xll xlam xla ppam docm dotm xlsm xltm xlsb pptm potm ppsm sldm doc dot xls xlt " +
 		"ppt pot pps iso img " +
 		"vhd vhdx udf app command tool pkg mpkg dmg terminal workflow action scpt applescript sh bash zsh csh ksh py pyw " +
-		"pl rb php run apk deb rpm desktop"
+		"pl rb php run apk deb rpm desktop " +
+		// Windows: programs, scripts, settings and shortcuts
+		"appcontent-ms asx bas bgi cdxml cpi diagcab diagcfg diagpkg fxp hpj htc ins inx isp isu job mmc mof msh msh1 msh2 " +
+		"mshxml msh1xml msh2xml msu ops osd pcd plg prf prg printerexport ps2 ps2xml psc2 psdm1 pssc rgs sct search-ms shb " +
+		"shs theme u3p udl vb vbp vbscript vsmacros vsw vxd webpnp website wsb xbap xnk xrm-ms " +
+		// Office: Access, macros in Visio's and older formats, queries, OneNote
+		"accda accdb accde accdr ade adp mad maf mag mam maq mar mas mat mau mav maw mda mdb mde mdt mdw mdz docb iqy one oxt " +
+		"ppa slk vsd vsdm vss vssm vst vstm xlm xlw " +
+		// macOS: scripts, shortcuts, profiles and disk images
+		"afploc atloc caction cdr configprofile dart dc42 definition diskcopy42 dmgpart dvdr dylib fileloc ftploc imgpart " +
+		"inetloc internetconnect kext mobileconfig ndif networkconnect osas osax scptd seplugin smi sparsebundle sparseimage " +
+		"toast udif webloc wflow xip " +
+		// Linux, and what runs on several systems
+		"air class crx dex efi elf out pet pup pyc pyd pyo pyz pyzw service shar slp spl swf tcsh " +
+		"appimage rdp vsix wbk"
 	).split(" "),
 );
 

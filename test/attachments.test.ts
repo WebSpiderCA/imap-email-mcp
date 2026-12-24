@@ -2144,6 +2144,13 @@ describe("2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
 			for (const n of ["old.doc", "old.XLS", "old.ppt", "t.dot", "t.xlt", "t.pot", "s.pps"])
 				assert.equal(riskyName(n), true, n);
 			for (const n of ["new.docx", "new.xlsx", "new.pptx"]) assert.equal(riskyName(n), false, n);
+			// The endings of 3.0's audit, then some of each vendor's list (R3.0a)
+			const endings =
+				"diagcab msu sct xbap vb shb ade mde accde accdb mdb slk iqy rdp one theme website pyz pyc appimage webloc inetloc " +
+				"fileloc mobileconfig vsix xlw wbk search-ms msh1xml printerexport vsdm afploc osax sparseimage swf WEBSITE Rdp";
+			for (const ending of endings.split(" ")) assert.equal(riskyName(`file.pdf.${ending}`), true, ending);
+			for (const n of ["a.pdf", "a.csv", "a.zip", "a.txt", "a.jpg", "a.html", "a.eml", "a.ics", "a.vsdx", "a.crt"])
+				assert.equal(riskyName(n), false, n);
 			assert.equal(safeFileName(undefined, 4, "application/vnd.ms-excel"), "attachment-4", "no .xls from Content-Type");
 			assert.equal(safeFileName(undefined, 4, "application/msword"), "attachment-4", "no .doc from Content-Type");
 			if (process.platform === "win32") {
