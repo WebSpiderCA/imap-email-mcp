@@ -82,7 +82,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B63** | Integration tests against real servers in containers: Dovecot (IMAP) and Mailpit (SMTP), in a Linux CI job (Windows runners have no service containers), beside the mocks. A coverage report with a floor at the measured figure rounded down (D35) | L | To do |
-| **B64** | CodeQL. The TLS lint (D47): a test that every ImapFlow and nodemailer transport keeps certificate checking on unless `*_TLS_REJECT_UNAUTHORIZED=false` is set | S | To do |
+| **B64** | CodeQL. The TLS lint (D47): a test that every ImapFlow and nodemailer transport keeps certificate checking on unless `*_TLS_REJECT_UNAUTHORIZED=false` is set | S | PR #73 |
 | **B65** | TSDoc checked in CI (every exported and internal function documented). TypeDoc reference generated | S–M | To do |
 
 ### E. Behaviour changes deferred from the 2.3 audit
