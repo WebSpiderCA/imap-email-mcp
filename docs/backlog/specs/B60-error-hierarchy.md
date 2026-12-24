@@ -75,8 +75,9 @@ Checked against c915b68 (B66's head, with B59a, FIX-B56 and FIX-LOWS in it).
 - **Found while proving the secrets: a leak that was there before.** An SMTP server that echoes the password in a refusal
   other than the login's (the greeting, EHLO, MAIL, RCPT, DATA, the message), or in an answer that is no SMTP reply, had
   it shown in `send_email`'s and `send_draft`'s error: nodemailer's message carries the whole reply and was passed on.
-  Fixed in a commit of its own: `[password]` in its place, every other text as it was. IMAP had no such path (imapflow
-  keeps the reply beside its message).
+  Fixed in a commit of its own: `[password]` in its place, in the server's reply only, so nodemailer's own words stay as
+  they are whatever the password is, and every other text as it was. IMAP had no such path (imapflow keeps the reply
+  beside its message).
 - **B59b** names 4294967295 (`MAX_UID` in constants.ts), so nothing was left to do for B32 here.
 - **The certificate wording** (B64's finding) is a commit of its own. test/tls.test.js needed no change: the names come
   from `certificateAdvice`'s template, as STARTTLS's already do.

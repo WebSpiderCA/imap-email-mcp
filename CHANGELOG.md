@@ -58,6 +58,9 @@ cut with.
 
 ### Fixed
 
+- **A password an SMTP server echoes when it refuses a message no longer reaches the error.** `send_email` and
+  `send_draft` replaced it only in a refused login's error. A server that put it in another refusal (of its greeting, a
+  sender, a recipient or the message) had its whole reply shown. The error now has `[password]` in its place.
 - **Server processes sharing one `IMAP_STATE_DIR` no longer lose each other's marks.** When two marked mail checked at the
   same moment, the later one could write over the earlier one, and the next check then passed over mail or listed it
   again. A mark now takes a lock in the folder (`state.lock`), waiting for it at most 5 seconds, and fails, saying nothing

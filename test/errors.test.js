@@ -238,6 +238,52 @@ describe("a server that echoes the password (B60)", () => {
 		});
 	}
 
+	// What nodemailer put in the message was passed on: the server's whole reply, password and all.
+	for (const at of ["greeting", "EHLO", "MAIL", "RCPT", "DATA", "message", "no code"]) {
+		it(`SMTP, refusing at ${at}: not in a result, on stderr, or in the error with its causes`, async () => {
+			const servers = await Promise.all(LOGINS.map((login, i) => startEchoSmtp(login, ["PLAIN", "LOGIN"][i], at)));
+			const env = twoAccounts(servers.map(({ port }) => ({ imap: 1, smtp: port })));
+			const mcp = await connectMcp(env);
+			try {
+				for (const account of loadConfig(env).accounts) {
+					let res;
+					const stderr = await withStderr(async () => {
+						res = await call(mcp, "send_email", {
+							account: account.name,
+							to: "a@example.com",
+							subject: "s",
+							body: "b",
+						});
+					});
+					assert.match(res.error, /you said \[password\] and .* there/);
+					assert.equal(/unknown whether it was sent/.test(res.error), at === "no code", res.error);
+					assertNoSecret(res.error + stderr, LOGINS, "result and stderr");
+					const err = await rejection(sendMessage(account, MAIL));
+					assert.equal(err.name, at === "no code" ? "SendOutcomeUnknownError" : "SmtpError");
+					assert.ok(err.cause.message.includes(account.smtp.pass), "the cause has the echo");
+					assertNoSecret(describeError(err, LOGINS), LOGINS, "the chain");
+				}
+			} finally {
+				await mcp.close();
+				await Promise.all(servers.map((server) => server.close()));
+			}
+		});
+	}
+
+	it("only the server's reply is changed: nodemailer's own words are not, whatever the password", async () => {
+		const login = { user: "u", pass: "command" };
+		const server = await startEchoSmtp(login, "PLAIN", "MAIL");
+		const smtp = { host: "127.0.0.1", port: server.port, secure: false, requireTls: false, ...login };
+		try {
+			const err = await rejection(sendMessage({ smtp }, MAIL));
+			assert.match(err.message, /^Mail command failed: 550-you said \[password\] and /);
+		} finally {
+			await server.close();
+		}
+		const closed = await rejection(sendMessage({ smtp: { ...smtp, pass: "p" } }, MAIL));
+		assert.doesNotMatch(closed.message, /\[password\]/);
+	});
+
 	it("a fatal error prints its causes with every account's password taken out, and exits 1", () => {
 		const base64 = (s) => Buffer.from(s).toString("base64");
 		const echoes = LOGINS.flatMap(({ user, pass }) => [pass, base64(pass), base64(`\0${user}\0${pass}`)]);
