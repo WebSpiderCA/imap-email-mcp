@@ -328,6 +328,10 @@ describe("AttachmentFolder (B95)", () => {
 		const { opened } = record(t, base);
 		assert.throws(() => save(folder, "../x.pdf"), { name: "EmailMcpError", message: "unsafe file name" });
 		assert.throws(() => attach(folder, "../doc.txt"), { name: "InputError", message: "unsafe file name" });
+		assert.throws(() => folder.markReceived("../doc.txt", { platform: "win32" }), {
+			name: "EmailMcpError",
+			message: "unsafe file name",
+		});
 		assert.deepEqual(opened, []);
 		assert.ok(!existsSync(join(dir, "x.pdf")));
 	});

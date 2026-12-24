@@ -99,3 +99,29 @@ diagram and the table) and the links. `tools/send.ts` and
     tests of the order compare the flags, and "saved files are owner-only" the modes, so CI checks them there.
 - **Only on Linux** a link to a file is made in "refuses what is not a regular file of its own directly in outbox/" (Windows needs a
   privilege); elsewhere the tests use junctions, or a stand-in for the system call.
+
+## Review
+
+### B95 review (PR #100), step 1
+
+omp on 1fec7a3 (2026-12-24, 05:23:03 to 05:28:45; 109,401 tokens in, 3,857,792 from the cache, 37,562 out; $0.03): three findings, none a defect.
+Its probe made a folder in the system's temp folder, which its rules forbid; the owner accepted the run.
+
+| Finding | Outcome |
+| ------- | ------- |
+| 1 (low): `markReceived` joins the name to the path of `received/` without the guard `writeReceived` and `readOutboxFile` have | Fixed: the same guard, which no caller can reach (the name is the one `writeReceived` returned). "a name that leads out of its folder is refused before anything is opened" fails without it |
+| 2 (nit): the class's comment says nothing takes a path, but the constructor does | Fixed: "no method" |
+| 3 (nit): `AttachmentSubfolder` is exported and imported nowhere; `tools/attachments.ts` has the same type again | Fixed: imported there, the copy removed |
+
+One test failed in omp's run only ("a save: the folder is checked, then the file created, ..."): omp loads a script of its own into every Node it starts,
+and that script's file system calls are in the test's list. It passes outside omp and in CI.
+
+The review stage compared old and new again, with a comparison of its own: of 91 declarations 85 are the same, statement by statement and in the same
+order, and 6 differ only by the object. No import in `src/` makes a cycle. A startup message changed in `attachmentFolder.ts` fails
+`docs.test.ts`; without the new file in its list it passes. CodeQL's alert 7 (`js/file-system-race`, the open after the `lstat` in
+`readOutboxFile`) is a false positive for the race it names, a file changed between the two: the handle's device and file id must be the `lstat`'s.
+Dismissed with that reason.
+
+### B95 review (PR #100), step 3: fix check 1
+
+omp on b365620: confirmed, nothing new. 1 minute, 18 K tokens in (0.3 M cached), 5 K out, under $0.01. No nit is left over.
