@@ -94,7 +94,8 @@
 		"CHANGELOG.md"
 	],
 	"bundleDependencies": [
-		"mailparser"
+		"mailparser",
+		"nodemailer"
 	],
 	"overrides": {
 		"htmlparser2": {
