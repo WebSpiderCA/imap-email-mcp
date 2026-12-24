@@ -118,7 +118,7 @@ Released 2026-02-03 on \`01234567\`.
 		const section = findSection(CHANGELOG, "0.9.0");
 		assert.deepEqual(section, { date: null, text: "No date.", previous: null });
 		const release = { url: URL_BASE, version: "0.9.0", commit: "0123456789abcdef", pullRequests: [] };
-		assert.equal(formatNotes(section, release), "No date.\n\nNot released yet: on `01234567`.\n");
+		assert.equal(formatNotes(section, release), "No date.\n\nNot released yet; made from `01234567`.\n");
 	});
 
 	it("refuses a version that is missing, is there twice, or says nothing", () => {
@@ -610,15 +610,27 @@ describe("release.yml's SBOM (B91)", { skip: !BASH }, () => {
 describe("ci.yml's npm audit", { skip: !BASH && "no bash found" }, () => {
 	const script = scriptOfStep(
 		readProjectFile(".github/workflows/ci.yml"),
-		"npm audit --omit=dev, asked again when it fails",
+		"npm audit --omit=dev, asked again when the registry gives no answer",
 	);
 
-	/** The step's exit code and npm's calls, with an npm that exits with each of `codes` in turn. */
-	const audit = (codes: number[]): [number | null, string[]] => {
+	/** What npm prints for each answer. It exits with 1 for a finding and for no answer alike. */
+	const ANSWERS = {
+		clean: "found 0 vulnerabilities",
+		finding: "1 high severity vulnerability",
+		silent: "npm error audit endpoint returned an error",
+	};
+
+	/** The step's exit code and what it printed, with an npm that gives each of `answers` in turn. */
+	const audit = (answers: (keyof typeof ANSWERS)[]): [number | null, string[]] => {
+		// The step calls npm in a subshell, so the calls are counted by the pauses between them.
 		const standIns = `
-			sleep() { :; }
-			codes=(${codes.join(" ")})
-			npm() { echo "npm $*"; local code=${"$"}{codes[0]}; codes=("${"$"}{codes[@]:1}"); return "$code"; }
+			tries=0
+			sleep() { tries=$((tries + 1)); }
+			answers=(${answers.map((answer) => `"${ANSWERS[answer]}"`).join(" ")})
+			npm() {
+				echo "npm $*: ${"$"}{answers[tries]}" >&2
+				[[ "${"$"}{answers[tries]}" == "${ANSWERS.clean}" ]]
+			}
 		`;
 		const bash = BASH as string;
 		const { status, stdout } = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", standIns + script], {
@@ -629,16 +641,21 @@ describe("ci.yml's npm audit", { skip: !BASH && "no bash found" }, () => {
 		});
 		return [status, stdout.trim().split("\n")];
 	};
-	const call = "npm audit --omit=dev";
+	const [clean, finding, silent] = Object.values(ANSWERS).map((text) => `npm audit --omit=dev: ${text}`);
 
 	it("passes at the first answer without a finding, also after a registry that didn't answer", () => {
-		assert.deepEqual(audit([0]), [0, [call]]);
-		assert.deepEqual(audit([1, 0]), [0, [call, call]]);
-		assert.deepEqual(audit([1, 1, 0]), [0, [call, call, call]]);
+		assert.deepEqual(audit(["clean"]), [0, [clean]]);
+		assert.deepEqual(audit(["silent", "clean"]), [0, [silent, clean]]);
+		assert.deepEqual(audit(["silent", "silent", "clean"]), [0, [silent, silent, clean]]);
 	});
 
-	it("fails when every try does: a finding, or no answer at all", () => {
-		assert.deepEqual(audit([1, 1, 1]), [1, [call, call, call]]);
+	it("fails at once for a finding, also after a registry that didn't answer", () => {
+		assert.deepEqual(audit(["finding", "clean"]), [1, [finding]]);
+		assert.deepEqual(audit(["silent", "finding", "clean"]), [1, [silent, finding]]);
+	});
+
+	it("fails when the registry never answers", () => {
+		assert.deepEqual(audit(["silent", "silent", "silent"]), [1, [silent, silent, silent]]);
 	});
 });
 

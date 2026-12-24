@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** A version's heading, `## [2.3.0] - 2026-12-14`: the version and its date, which a version not released yet can lack. */
+/** A version's heading, `## [2.3.0] - 2026-12-14`: the version, and its date, which one not released yet can lack. */
 const RELEASE_HEADING = /^## \[(\d+\.\d+\.\d+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/;
 
 /** What ends a section: the next `## ` heading, or the link definitions at the end of the file (`[2.3.0]: https://…`). */
@@ -68,8 +68,8 @@ function markCode(lines) {
  *
  * @param changelog CHANGELOG.md's text.
  * @param version The version, `3.0.0`.
- * @return Its date (null when its heading has none yet), its text without the heading, and the version listed next (null
- *   for the oldest). Throws when the version has no heading, has two, or its section is empty.
+ * @return Its date (null when its heading has none yet), its text without the heading, and the version listed next
+ *   (null for the oldest). Throws when the version has no heading, has two, or its section is empty.
  */
 export function findSection(changelog, version) {
 	const lines = markCode(changelog.replaceAll("\r\n", "\n").split("\n"));
@@ -162,7 +162,7 @@ export function formatNotes(section, { url, version, commit, pullRequests }) {
 	const text = PULL_REQUEST_LINE.test(first) && others.length ? others.join("\n\n") : section.text;
 	const parts = [
 		pinLinks(joinWrapped(text), `${url}/blob/v${version}/`),
-		`${section.date ? `Released ${section.date}` : "Not released yet:"} on \`${commit.slice(0, 8)}\`.`,
+		`${section.date ? `Released ${section.date} on` : "Not released yet; made from"} \`${commit.slice(0, 8)}\`.`,
 	];
 	if (pullRequests.length) {
 		const list = pullRequests.map(({ number, title }) => `- #${number} ${title}`.trimEnd());

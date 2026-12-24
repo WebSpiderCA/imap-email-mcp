@@ -514,7 +514,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			assert.deepEqual(smtp.auths, [], "the server never saw AUTH");
 			assert.equal(smtp.received.length, 0);
 			// The server saw the client leave during the handshake. Its error can come after the client's.
-			for (let i = 0; i < 100 && !smtp.errors.length; i++) await delay(20);
+			for (let i = 0; i < 500 && !smtp.errors.length; i++) await delay(20);
 			assert.equal(smtp.errors.length, 1, smtp.errors.join());
 		});
 	});

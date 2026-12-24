@@ -809,14 +809,15 @@ describe(".env.example", () => {
 	const text = read(".env.example");
 
 	it("shows only settings there are, and each account setting", () => {
-		const named = new Set(text.match(/^(?:# )?[A-Z][A-Z0-9_]*(?==)/gm)?.map((name) => name.replace("# ", "")));
+		// Whole names, before their "=": IMAP_PASSWORD isn't there because IMAP_PASSWORD_CREDENTIAL is.
+		const named = new Set([...text.matchAll(/^(?:# *)?([A-Z][A-Z0-9_]*)=/gm)].map(([, name]) => name as string));
 		const known = [...Object.keys(ACCOUNT_SETTINGS), ...SERVER_WIDE_SETTINGS] as string[];
 		assert.deepEqual(
 			[...named].filter((name) => !known.includes(name) && !/^IMAP_\d_/.test(name)),
 			[],
 		);
 		assert.deepEqual(
-			known.filter((name) => !text.includes(name)),
+			known.filter((name) => !named.has(name)),
 			["IMAP_AUTH_TIMEOUT"],
 			"but for the old name of IMAP_CONNECTION_TIMEOUT",
 		);

@@ -41,11 +41,11 @@ export function needsApproval(environments) {
 }
 
 /**
- * List why a release must be refused. What a dry run needs too (the version and its CHANGELOG section) isn't here.
+ * List why a release must be refused. What stops a dry run too isn't here: no version, or no CHANGELOG section for it.
  *
- * @param release The package's `manifest` (package.json), its version's `date` in the CHANGELOG (null for none), the pushed
- *   `tag` ("" for none), the `repository` (`owner/name`), whether the commit is on main (`isOnMain`), and whether a person has to approve publishing
- *   (`isApprovalNeeded`).
+ * @param release The package's `manifest` (package.json), its version's `date` in the CHANGELOG (null for none), the
+ *   pushed `tag` ("" for none), the `repository` (`owner/name`), whether the commit is on main (`isOnMain`), and
+ *   whether a person has to approve publishing (`isApprovalNeeded`).
  * @return One sentence per reason; empty when the release may go ahead.
  */
 export function findProblems({ manifest, date, tag, repository, isOnMain, isApprovalNeeded }) {
@@ -108,9 +108,8 @@ function runCheck() {
 		: { environments: [] };
 	const isApprovalNeeded = needsApproval(environments);
 	const problems = findProblems({ manifest, date, tag, repository, isOnMain: isHeadOnMain(), isApprovalNeeded });
-	console.log(
-		`${name} ${version}, ${date ? `dated ${date}` : "without a date"}: ${tag ? "a release" : "a dry run, which publishes nothing"}.`,
-	);
+	const dated = date ? `dated ${date}` : "without a date";
+	console.log(`${name} ${version}, ${dated}: ${tag ? "a release" : "a dry run, which publishes nothing"}.`);
 	if (problems.length) {
 		console.log(["A release from here is refused:", ...problems.map((problem) => `- ${problem}`)].join("\n"));
 		if (tag) throw new Error(`${problems.length} reason(s) to refuse this release; see above.`);

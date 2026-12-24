@@ -36,16 +36,22 @@ jobs:
       - run: npm run build
       - run: npm test
       # Every npm from 7 on asks the registry's bulk advisory endpoint. When that fails, npm 10 (Node 22's) also tries the old
-      # one, which npm is retiring: its "400 Bad Request" means only that the first one gave no answer. That and a finding both
-      # exit with 1 (npm 10 to 12), so any failure is tried again: a finding fails each time, and no answer never passes.
-      - name: npm audit --omit=dev, asked again when it fails
+      # one, which npm is retiring: its "400 Bad Request" means only that the first one gave no answer. A finding exits with 1
+      # too (npm 10 to 12), so npm's words tell them apart: only a registry without an answer is asked again, three times in
+      # all, and then fails the job. Anything else fails at once.
+      - name: npm audit --omit=dev, asked again when the registry gives no answer
         shell: bash
         run: |
-          for seconds in 10 30; do
-            if npm audit --omit=dev; then exit 0; fi
+          for seconds in 10 30 0; do
+            if report=$(npm audit --omit=dev 2>&1); then
+              echo "$report"
+              exit 0
+            fi
+            echo "$report"
+            if [[ "$report" != *"audit endpoint returned an error"* ]]; then exit 1; fi
             sleep "$seconds"
           done
-          npm audit --omit=dev
+          exit 1
 
   lint:
     name: lint (format check, ESLint, type check and build)

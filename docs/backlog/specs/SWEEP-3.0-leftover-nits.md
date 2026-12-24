@@ -118,6 +118,11 @@ made here; the proposals are below the table. FOUND is `FOUND-DURING-CONVERSION.
 | 90 | FIX-B56 | Recorded: another name of one server counts as another mailbox; a draft whose flag a user takes off | True | By design (that spec) |
 | 91 | B73c | The sizes in Saving tokens aren't renewed by a test | True | Fixed: measured again with 3.0.0; no figure changed. README's own, older figures too |
 
+FOUND also holds five notes that aren't nits, so they have no row. For the close, and in B71's spec: npm taking this repository's OIDC token
+is unproved until 3.0.1, and a tag's run that packs other bytes than the tarball published by hand can't attest 3.0.0. Documented, in the
+plugin's README and the guide on security: a trusted project's `env` block can turn on sending. Settled in their items: `getErrorField`'s copies
+(row 3), and the CodeQL run on B69's last commit.
+
 **Own items, proposed for 3.1** (each a few lines):
 
 - **22:** a state-folder lock that Windows keeps refusing to rename is reported as "held for all of 5 seconds". Give the system's code instead.
@@ -134,8 +139,9 @@ made here; the proposals are below the table. FOUND is `FOUND-DURING-CONVERSION.
   old endpoint, and nothing breaks when it is gone; in that job the bulk endpoint had failed first, and npm 10 hides that behind the 400.
 - Tried with a stand-in registry that answers 503, 400 or no JSON: npm 10.9.8, 11.21.3 and 12.2.3 all exit with 1 ("audit endpoint returned
   an error"), and with 0 only for a real answer without findings. A fault never passed as "no findings".
-- A finding exits with 1 too, so CI can't tell the two apart by the code. It now asks up to three times: a fault that passes doesn't fail the
-  job, a finding fails every time. `release.yml` asks once: a person reruns it.
+- A finding exits with 1 too, so CI tells the two apart by npm's words, "audit endpoint returned an error", the same in all three. Only that
+  is asked again, three times in all, and then the job fails. A finding, or anything else, fails at once. `release.yml` asks once: a person
+  reruns it.
 
 **The changelog's date.** `[3.0.0]` has none until the release pull request. `release-check.js` and `changelog-section.js` stopped at such a
 heading, in a dry run too, and a version bump now starts one. They take it now, and a pushed tag is still refused for it.
@@ -186,3 +192,29 @@ sources are named where the entry point is.
 ## Tests
 
 One for each fixed nit that a test would have caught; say in the table where none makes sense.
+
+## Review
+
+### SWEEP-3.0 review (PR #103), step 1
+
+omp on bbaeefb, 2026-12-24 08:34 to 08:43: 156,645 tokens in, 65,470 out, 10,787,840 cached, $0.07. No defect; five low findings and a nit.
+The rows marked "own" are the review stage's.
+
+| Finding | Outcome |
+|---|---|
+| 1. CHANGELOG: "tells no mail server another account's:" has no noun | Fixed: "address" |
+| 2. "Not released yet: on `01234567`." reads badly | Fixed: "Not released yet; made from ..." |
+| 3. `findProblems`' comment is out of date; new lines over 120 columns in the two release scripts | Fixed. Older long lines stay |
+| 4. The `.env.example` test looks for names as parts of the text, so a deleted `IMAP_TLS` or `IMAP_PASSWORD` isn't missed; the indented examples aren't read | Fixed: whole names before their `=`, indented ones too |
+| 5. The wait for the test server's TLS error is 2 seconds | Fixed: 10 seconds; it ends as soon as the error is there |
+| 6. `LogFile` asks for the file's size twice per line | Fixed: once. The buffer made only for its length at a rotation stays: a rotation is rare |
+| One test of `attachmentfolder.test.ts` failed in omp's run | Not the code: alone it passes, 30 of 30, in omp's worktree and in the PR's |
+| Own: CI's `npm audit` asked again for a finding too, 40 seconds and two runs for nothing | Fixed: only "audit endpoint returned an error" is asked again. Tests; and the step tried with npm 10 and a stand-in registry that is clean, has a finding, or doesn't answer |
+| Own: README's 50,000 characters for "every tool" is with `IMAP_STATE_DIR` too, which it didn't name | Fixed |
+| Own: CHANGELOG didn't say that the tool list is a fifth larger than 2.3.0's (28,500 to 34,100 characters, measured with v2.3.0's code) | Fixed: under structured results, which are most of it |
+| Own: CHANGELOG didn't say that the move to TypeScript changed nothing by itself | Fixed: one clause at the entry point |
+| Own: 2.1.1's CHANGELOG entry said that a folder swapped "can't redirect a write or an attachment", as the README did (row 86) | Fixed |
+| Own: five notes in FOUND have no row | Named below the table: none is a nit |
+
+Rows marked "gone" checked again in the code by the review stage: 2, 3, 6, 7, 47, 48, 50, 51, 52, 55, 56, 57, 58, 60, 61, 65, 66, 70, 71, 73, 74, 75
+and 76. All are right.
