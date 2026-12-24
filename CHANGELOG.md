@@ -39,6 +39,11 @@ cut with.
   the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
   `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
   about twice the tokens on such a result.
+- **A log**, off by default. `IMAP_LOG_FILE` names a file that gets one line per tool call, send, delete, refused login and
+  connection error; `IMAP_LOG_LEVEL` (`error`, `warn`, `info`, `debug`) sets how much, and puts the same lines on stderr.
+  No password, no argument of a call and no email content is logged; `IMAP_LOG_CONTENT=true` lets the content in, for
+  debugging, with a warning at startup. The file is your user's only, and is renamed to `<name>.1` at 10 MiB. Without
+  these settings nothing changes on stderr. See [Logging](README.md#logging).
 
 ### Changed
 

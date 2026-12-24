@@ -11,7 +11,7 @@ import { codePointCut } from "./format.ts";
  * A login's user name and password, as imapClient.ts and smtpClient.ts pass them (from `config.imap` or
  * `config.smtp`): either may be unset. The password is a secret: it is only ever matched and replaced, never written.
  */
-type Secret = { user?: string | undefined; pass?: string | undefined };
+export type Secret = { user?: string | undefined; pass?: string | undefined };
 
 /** The client whose certificate setting the advice names (`IMAP_TLS_REJECT_UNAUTHORIZED`, `SMTP_…`). */
 type ClientPrefix = "IMAP" | "SMTP";
@@ -98,6 +98,22 @@ export const getErrorField = (err: unknown, field: string): unknown =>
  *   the value then can't be made text (an object with no prototype).
  */
 export const getErrorMessage = (err: unknown): unknown => getErrorField(err, "message") || String(err);
+
+/** An error's `code` as a log line may have it: a short word, such as ETIMEDOUT. */
+const ERROR_CODE = /^\w{1,40}$/;
+
+/**
+ * What kind of failure a caught value is, for a log line: none of its text, which may quote an argument or an email.
+ *
+ * @param err The caught value.
+ * @return `error`: an Error's class name, or else the value's type; `code`: its code, or its cause's, when that is a
+ *   short word.
+ */
+export function getErrorKind(err: unknown): { error: string; code?: string } {
+	const error = err instanceof Error ? err.name : typeof err;
+	const code = getErrorField(err, "code") ?? getErrorField(getErrorField(err, "cause"), "code");
+	return typeof code === "string" && ERROR_CODE.test(code) ? { error, code } : { error };
+}
 
 /** The most of the server's text a refused login's error quotes, in code points. */
 const MAX_SERVER_TEXT = 300;
