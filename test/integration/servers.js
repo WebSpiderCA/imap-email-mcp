@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import tls from "node:tls";
 import { accountsOf, loadConfig, validateConfig } from "../../src/lib/config.ts";
-import { connectConfig } from "../support/mcp.js";
+import { connectConfig } from "../support/mcp.ts";
 
 /** The servers' host: the only name their certificate has. */
 export const HOST = "localhost";

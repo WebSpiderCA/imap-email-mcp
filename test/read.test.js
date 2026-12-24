@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 import { loadConfig } from "../src/lib/config.ts";
 import { resolveSpecialFolder, searchUids } from "../src/lib/imapClient.ts";
 import { createServer } from "../src/lib/server.ts";
-import { call, connectMcp, envFor } from "./support/mcp.js";
-import { appendRaw, hoodiecrow, inspect, LAYOUTS, mime, recordCommands, refuse, startImap } from "./support/mocks.js";
+import { call, connectMcp, envFor } from "./support/mcp.ts";
+import { appendRaw, hoodiecrow, inspect, LAYOUTS, mime, recordCommands, refuse, startImap } from "./support/mocks.ts";
 
 const LONG_WORDS = "lorem ".repeat(2000);
 

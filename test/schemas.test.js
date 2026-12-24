@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { loadConfig } from "../src/lib/config.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { call, connectMcp, envFor } from "./support/mcp.js";
-import { attachmentRoot, startImap } from "./support/mocks.js";
+import { call, connectMcp, envFor } from "./support/mcp.ts";
+import { attachmentRoot, startImap } from "./support/mocks.ts";
 
 /** Every switch that adds a tool or an argument, for one account. `dir` is any absolute path: nothing reads it here. */
 const everything = (dir) => ({

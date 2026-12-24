@@ -25,7 +25,7 @@ npm test
 | `npm test`                 | Every test that needs no Docker, against `src/`. About a minute              |
 | `npm run lint`             | ESLint; `npm run lint:fix` also fixes what it can                            |
 | `npm run format:check`     | Whether Prettier would change a file; `npm run format` changes it            |
-| `npm run typecheck`        | The type check, without building                                             |
+| `npm run typecheck`        | The type check of `src/` and the tests, without building                     |
 | `npm run build`            | ESLint, then `dist/` built anew from `src/` with `tsc`                       |
 | `npm run docs:tools`       | Writes `docs/reference/tools.md` from the tool definitions                   |
 | `npm run docs:check`       | Whether that file is what the tool definitions give                          |
@@ -63,14 +63,15 @@ After a change in [`plugin/`](plugin), the Claude Code plugin, or in `.claude-pl
 
 ## The tests
 
-The tests are in [`test/`](test), split as the code is, and use Node's own test runner. They are JavaScript.
+The tests are in [`test/`](test), split as the code is, and use Node's own test runner. They are
+TypeScript, which Node runs as it is; those still in JavaScript are being converted.
 
 **With the mocks (`npm test`).** The tests call the tools through an MCP client in the same process, connected to a mock IMAP
 server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) and an SMTP server that keeps what it receives. No real
-mailbox is touched. The helpers are in [`test/support/`](test/support): `mcp.js` (the client, and `call`) and `mocks.js` (the
+mailbox is touched. The helpers are in [`test/support/`](test/support): `mcp.ts` (the client, and `call`) and `mocks.ts` (the
 servers and their mail).
 
-Many tests run once for each of two mailbox layouts, `LAYOUTS` in [`mocks.js`](test/support/mocks.js):
+Many tests run once for each of two mailbox layouts, `LAYOUTS` in [`mocks.ts`](test/support/mocks.ts):
 
 - `gmail` has MOVE, UIDPLUS and marked special folders;
 - `plain` has none of them, so moving copies and flags, and folders are found by their names.
@@ -80,11 +81,11 @@ A change to moving, deleting, drafts or sending must hold in both.
 To run one file, or the tests whose title matches:
 
 ```bash
-node --test --import ./test/support/nodelay.js test/organise.test.js
-node --test --import ./test/support/nodelay.js --test-name-pattern "rejects UID ranges" test/tools.test.js
+node --test --import ./test/support/nodelay.ts test/organise.test.js
+node --test --import ./test/support/nodelay.ts --test-name-pattern "rejects UID ranges" test/tools.test.js
 ```
 
-`nodelay.js` only makes the mock connections faster. A few tests are skipped on Windows, which has no file modes, and a few
+`nodelay.ts` only makes the mock connections faster. A few tests are skipped on Windows, which has no file modes, and a few
 others run only there. On Windows `npm test` also writes test credentials with names of their own to Credential Manager, and
 deletes them.
 
@@ -92,7 +93,7 @@ To test the built server's start instead of the sources', name it in `IMAP_MCP_E
 
 ```bash
 npm run build
-IMAP_MCP_ENTRY=dist/index.js node --test --import ./test/support/nodelay.js test/entry.test.js
+IMAP_MCP_ENTRY=dist/index.js node --test --import ./test/support/nodelay.ts test/entry.test.ts
 ```
 
 **With real servers.** Two Dovecots, one with MOVE and UIDPLUS and one that lists neither, and Mailpit for SMTP run in Docker, on

@@ -60,7 +60,7 @@ jobs:
       - run: npm run docs:check
 
   # The shipped dist/ tested, not only the sources: the tests that start the server as a child process start the
-  # built dist/index.js instead (IMAP_MCP_ENTRY, read by test/support/mcp.js).
+  # built dist/index.js instead (IMAP_MCP_ENTRY, read by test/support/mcp.ts).
   dist:
     name: built server (dist/index.js)
     runs-on: ubuntu-latest
@@ -86,9 +86,10 @@ jobs:
       - name: the startup tests against dist/index.js
         env:
           IMAP_MCP_ENTRY: dist/index.js
-        run: >-
-          node --test --test-timeout=120000 --import ./test/support/nodelay.js test/entry.test.js test/credentials.test.js test/config.test.js
-          test/accounts.test.js test/attachments.test.js
+        # A test is in JavaScript or TypeScript (B62). node --test says nothing of a pattern that finds no file; ls fails.
+        run: |
+          tests=$(ls test/{entry,credentials,config,accounts,attachments}.test.[jt]s)
+          node --test --test-timeout=120000 --import ./test/support/nodelay.ts $tests
 
   # npm test's tests once more, measuring how much of src/ they run (B63). The floor is enforced in this job only, since
   # the figures differ by Node version and platform. The three numbers are this job's own measured figures, rounded down.
@@ -112,10 +113,10 @@ jobs:
       - name: the tests, with the coverage floor
         shell: bash
         run: |
-          node --test --test-timeout=120000 --import ./test/support/nodelay.js \
+          node --test --test-timeout=120000 --import ./test/support/nodelay.ts \
             --experimental-test-coverage --test-coverage-include='src/**/*.ts' \
             --test-coverage-lines=99 --test-coverage-branches=92 --test-coverage-functions=99 \
-            --test-reporter=spec 'test/*.test.js' | tee "$RUNNER_TEMP/coverage.log"
+            --test-reporter=spec 'test/*.test.{js,ts}' | tee "$RUNNER_TEMP/coverage.log"
           grep -qE '^ℹ pass [1-9]' "$RUNNER_TEMP/coverage.log"
       - name: the coverage table in the job's summary
         if: ${{ !cancelled() }}
