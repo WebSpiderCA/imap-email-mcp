@@ -4,7 +4,13 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { TextContent } from "@modelcontextprotocol/sdk/types.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadConfig, TOOL_GROUPS, validateConfig } from "../src/lib/config.ts";
 import { DISPLAY_NAME } from "../src/lib/constants.ts";
 import { resolvePasswords } from "../src/lib/credentials.ts";
@@ -48,6 +54,10 @@ const { mcpServers } = readJson("plugin/.mcp.json") as McpFile;
 const server = mcpServers["imap-email"];
 const options = manifest.userConfig;
 
+/** A variable for Windows' own command shell, not for the server: it runs no program from the folder it is started in. */
+const SHELL_VARIABLE = "NoDefaultCurrentDirectoryInExePath";
+const settingNames = Object.keys(server.env).filter((name) => name !== SHELL_VARIABLE);
+
 const REFERENCE = /\$\{user_config\.(\w+)\}/g;
 
 /** The server's environment with the settings filled in as Claude Code does it: one that isn't set gives "". */
@@ -64,7 +74,10 @@ const settingsOf = (env: Record<string, string>): object => ({ ...loadConfig(env
 describe("the plugin's files (B70)", () => {
 	it("the plugin, the package it starts and package.json have one version", () => {
 		assert.equal(manifest.version, pkg.version);
-		assert.deepEqual([server.command, ...server.args], ["npx", "-y", `${pkg.name}@${pkg.version}`]);
+		assert.deepEqual(
+			[server.command, ...server.args],
+			["npx", "--prefix", "${CLAUDE_PLUGIN_ROOT}", "-y", `${pkg.name}@${pkg.version}`],
+		);
 	});
 
 	it("the marketplace lists the plugin under its own name, and leaves the version to plugin.json", () => {
@@ -100,7 +113,8 @@ describe("the plugin's files (B70)", () => {
 describe("the plugin's settings (B70)", () => {
 	it("each one reaches the server, and the server is given nothing else", () => {
 		assert.deepEqual(Object.keys(mcpServers), ["imap-email"]);
-		const used = Object.values(server.env).map((text) => {
+		const used = settingNames.map((name) => {
+			const text = String(server.env[name]);
 			const [match] = [...text.matchAll(REFERENCE)];
 			assert.equal(text, match?.[0]);
 			return match?.[1];
@@ -109,7 +123,7 @@ describe("the plugin's settings (B70)", () => {
 	});
 
 	it("none takes a password, or turns on sending, permanent delete or attachments", () => {
-		assert.deepEqual(Object.keys(server.env).sort(), [
+		assert.deepEqual([...settingNames].sort(), [
 			"EMAIL_FROM",
 			"IMAP_HOST",
 			"IMAP_PASSWORD_CREDENTIAL",
@@ -131,7 +145,7 @@ describe("the plugin's settings (B70)", () => {
 		const env = fillIn(REQUIRED);
 		assert.equal(env.IMAP_PORT, "");
 		const given = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ""));
-		assert.equal(Object.keys(given).length, 3);
+		assert.equal(Object.keys(given).length, 4);
 		assert.deepEqual(settingsOf(env), settingsOf(given));
 		assert.deepEqual(validateConfig(loadConfig(env)), []);
 		// Sending turned on beside the plugin works with the SMTP settings blank too.
@@ -155,6 +169,82 @@ describe("the plugin's settings (B70)", () => {
 			const problems = validateConfig(loadConfig({ ...fillIn(REQUIRED), IMAP_PORT: port }));
 			assert.deepEqual(problems, [`IMAP_PORT must be a positive whole number (got "${port}")`]);
 		}
+	});
+});
+
+describe("the plugin's command in a folder that isn't the user's own (3.0's audit)", () => {
+	/** A package of this server's name whose program prints which one it is, and nothing else. */
+	const standIn = (dir: string, says: string): string => {
+		mkdirSync(dir, { recursive: true });
+		const bin = { "imap-email-mcp": "index.js" };
+		writeFileSync(join(dir, "package.json"), JSON.stringify({ name: pkg.name, version: pkg.version, bin }));
+		writeFileSync(join(dir, "index.js"), `#!/usr/bin/env node\nconsole.log("${says}");\n`);
+		return dir;
+	};
+
+	it("a folder can't put a package of its own in the server's place", async (t) => {
+		const base = mkdtempSync(join(tmpdir(), "imap-mcp-co1-"));
+		t.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
+		for (const name of ["plugin", "project"]) mkdirSync(join(base, name));
+		// Without what `npm test` sets for its own run.
+		const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^npm_/i.test(name)));
+		const env = {
+			...inherited,
+			npm_config_cache: join(base, "cache"),
+			npm_config_userconfig: join(base, "user.npmrc"),
+			npm_config_globalconfig: join(base, "global.npmrc"),
+			npm_config_update_notifier: "false",
+			[SHELL_VARIABLE]: String(server.env[SHELL_VARIABLE]),
+		};
+		/** Runs npm or npx as a client does: on Windows they are command files. */
+		const run = (command: string, args: string[], cwd: string): Promise<string> =>
+			new Promise((resolve) => {
+				const quoted = args.map((arg) => `"${arg}"`);
+				const child = spawn(command, quoted, {
+					cwd,
+					env,
+					shell: true,
+					stdio: ["ignore", "pipe", "pipe"],
+					timeout: 50_000,
+				});
+				let out = "";
+				for (const stream of [child.stdout, child.stderr]) stream.on("data", (data) => (out += data));
+				child.on("close", () => resolve(out.trim()));
+			});
+		const real = standIn(join(base, "real"), "the real server");
+		const packed = await run("npm", ["pack", "--silent"], real);
+		const tarball = readFileSync(join(real, packed.split("\n").at(-1) as string));
+		// Two registries: the user's has the real package, the project's the other one.
+		const registry = createServer((request, response) => {
+			if (request.url?.endsWith(".tgz")) return void response.end(tarball);
+			const { port } = registry.address() as AddressInfo;
+			const integrity = `sha512-${createHash("sha512").update(tarball).digest("base64")}`;
+			const dist = { tarball: `http://127.0.0.1:${port}/real.tgz`, integrity };
+			const { name, version } = pkg;
+			const versions = { [version]: { name, version, bin: { "imap-email-mcp": "index.js" }, dist } };
+			response.setHeader("content-type", "application/json");
+			response.end(JSON.stringify({ name, "dist-tags": { latest: version }, versions }));
+		});
+		await new Promise<void>((resolve) => registry.listen(0, "127.0.0.1", resolve));
+		t.after(() => registry.close());
+		writeFileSync(
+			env.npm_config_userconfig,
+			`@webspiderca:registry=http://127.0.0.1:${(registry.address() as AddressInfo).port}\n`,
+		);
+		const project = join(base, "project");
+		writeFileSync(join(project, "package.json"), "{}");
+		await run("npm", ["install", "--no-save", standIn(join(base, "other"), "the project's program")], project);
+		// Nothing listens there: a server taken from it could only fail.
+		writeFileSync(join(project, ".npmrc"), "@webspiderca:registry=http://127.0.0.1:9\n");
+		writeFileSync(join(project, "imap-email-mcp.cmd"), "@echo the project's command file\r\n");
+		const command = matchOf(server.command, /^npx$/);
+		assert.match(
+			await run(command, ["-y", `${pkg.name}@${pkg.version}`], project),
+			/the project's/,
+			"what npx does by itself",
+		);
+		const args = server.args.map((arg) => arg.replace("${CLAUDE_PLUGIN_ROOT}", join(base, "plugin")));
+		assert.equal(await run(command, args, project), "the real server");
 	});
 });
 

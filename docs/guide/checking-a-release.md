@@ -38,3 +38,13 @@ In a project that has 3.0.0 installed, `npm audit` shows 5 high findings (seen o
 
 2. Run `npm install @webspiderca/imap-email-mcp` there. (Tried with npm 10, 11 and 12.)
 3. Let your MCP client start `node` with the full path of `node_modules/@webspiderca/imap-email-mcp/dist/index.js` in that folder.
+
+## An installed copy with a full path
+
+With `npx`, npm looks for the server in the folder that your client starts it in, then downloads the newest version. A copy that you installed yourself stays at its version, and [no project folder can replace it](security.md#a-project-folder-can-replace-the-server).
+
+1. Make a folder for it that only you can write in, such as `imap-email` in your home folder, and open a terminal there.
+2. Run `npm install @webspiderca/imap-email-mcp`.
+3. In your client's settings, use `node` as the command, and one argument in place of `-y` and `@webspiderca/imap-email-mcp`: the full path of `node_modules/@webspiderca/imap-email-mcp/dist/index.js` in that folder.
+
+To update it, run the second step again in the same folder, with `@latest` after the name, and restart your client.

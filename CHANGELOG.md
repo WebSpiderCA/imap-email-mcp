@@ -247,6 +247,10 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Security
 
+- **The documents say that with `npx` the project folder decides too which program is started as the server,** and what to look
+  for before you trust a folder. They recommend an installed copy, started by its full path, for jobs that nobody watches.
+  The Claude Code plugin makes npm look in the plugin's own folder instead. See [A project folder can replace the
+  server](docs/guide/security.md#a-project-folder-can-replace-the-server).
 - **An email with HTML built for it could make the server stop answering, or end it,** when the email was read, quoted in a
   reply or forwarded. Everyone who uses 2.3.0 or earlier should update, because anyone who can send you an email could do
   this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped` in `get_email`,
