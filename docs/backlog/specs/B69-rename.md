@@ -70,8 +70,8 @@ Checked against 50b203e (B61). The spec holds; no open question.
 
 - **The base is B71** (its order changed while this was built), so its two scripts' headers change too. Its README section
   already had the new name and the tarball's; `scripts/release-check.js` now finds nothing wrong with `package.json`.
-- **The release check refuses a commit that isn't on `main`**, so the README does reach `main` before the package is on npm,
-  for the length of the run and its approval. The plan's close says how to keep that short.
+- **The release check refuses a commit that isn't on `main`**, so a release made only by the workflow would put the README on
+  `main` before the package is on npm. The plan's close tags at once after the merge, so the gap is minutes (B71's order; changed again after the review).
 - **`title` is sent.** The SDK's type (1.32.2, `BaseMetadataSchema`) and the MCP specification (2025-11-25, Lifecycle:
   `serverInfo.title`) both have it.
 - **Without a clone there is no `scripts/` folder to run**, so the Quick Start gives the system's own command for each OS
@@ -86,8 +86,8 @@ Checked against 50b203e (B61). The spec holds; no open question.
 | Client | Page | What it says | In the README |
 |---|---|---|---|
 | Claude Code | <https://code.claude.com/docs/en/mcp> | `claude mcp add <name> --env KEY=value -- npx -y <package>` | this form, with `-e` and `-s` as before |
-| Cursor | <https://cursor.com/docs/context/mcp>, which now redirects to <https://docs.grok.com/build/agents-window/mcp> and calls the product Grok Build | `~/.cursor/mcp.json`: `mcpServers`, `command`, `args`, `env`; the table requires `type: "stdio"`, the examples leave it out | this file, with `type`. It replaces the settings form, which the page no longer describes. The heading stays Cursor |
-| Claude Desktop | <https://modelcontextprotocol.io/docs/develop/connect-local-servers> | `claude_desktop_config.json`, the same two paths, `"command": "npx"` | this form. Claude's own help page on local servers doesn't show the file |
+| Cursor | <https://cursor.com/docs/context/mcp>, which now redirects to <https://docs.grok.com/build/agents-window/mcp> and calls the product Grok Build | `~/.cursor/mcp.json`: `mcpServers`, `command`, `args`, `env`; the table requires `type: "stdio"`, the examples leave it out | this file, with `type`. It replaces the settings form, which the page no longer describes. The page names only Grok Build, Cursor's name since 2026-11-30, and still the folder `.cursor`; the heading has both (changed in the review) |
+| Claude Desktop | <https://modelcontextprotocol.io/docs/develop/connect-local-servers> | `claude_desktop_config.json`, the same two paths and one for Linux (added in the review), `"command": "npx"` | this form. Claude's own help page on local servers doesn't show the file |
 
 **Windows and `cmd /c npx`:** none of these pages asks for it. The MCP page's Windows example is plain `npx`, and Claude
 Code's changelog (2026-04-23) removed its "Windows requires 'cmd /c' wrapper" warning as a false positive. The README gives
@@ -110,4 +110,35 @@ posts report trouble both with and without the wrapper.
 
 ## Review
 
-(Filled in by the review stage.)
+### B69 review (PR #85), step 1
+
+omp on 44afbca, 2026-12-23, 6 minutes, 2.69M tokens (2.59M of them cached), $0.03: no findings. Claude read the whole diff and
+tried the README's lines; its own findings:
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | **Defect.** The Claude Code command fails in PowerShell where Claude Code was installed with npm. npm's `claude.ps1` passes `$args`, from which PowerShell drops a bare `--`; without it `claude mcp add … npx -y …` ends with `error: unknown option '-y'` (both tried). The old `node /path` had no option to trip over. The backslashes don't work in PowerShell or cmd either | Fixed: a note for Windows |
+| 2 | **Defect.** The CHANGELOG tells people who run `npx -y github:WebSpiderCA/imap-email-mcp`, which 2.3.0's README gave, nothing. The form still works on this branch, but its first start took 48 s (17 s for 2.3.0), because it builds the server | Fixed: the CHANGELOG says to change to the npm package, and why |
+| 3 | The CHANGELOG says a clone has "nothing to do", and the next point says its entry point moved | Fixed |
+| 4 | Without a clone: Quick Start's Linux command needs a package that only the later section names; on macOS saving a second time fails without `-U` (the script has it); nothing says how to delete the password | Fixed, all three |
+| 5 | Cursor is now called Grok Build, and the README doesn't say so | Fixed: heading and a sentence |
+| 6 | Claude Desktop runs on Linux too; its config path is missing | Fixed |
+| 7 | `naming.test.js` fails on any other tool's `npx` line and on a line break inside the name, prints a whole file without naming it, and doesn't check the by-hand password commands | Fixed. The new test compares each command with `MARKER` and the config's credential name. Seven wrong names, each in a copy, each failed a test; the two harmless texts pass |
+| 8 | The plan's close needs a trusted publisher before the package exists, which npm refuses, and leaves the README on `main` ahead of the package | Fixed: the first publish by hand, before the merge, with the steps and what they rest on |
+
+**Checked, nothing to change:** `credentials.ts` differs only in a comment and the scripts not at all. On Windows a test
+credential made with `cmdkey` and the mark was read back, and one with another user name was refused. The macOS and Linux
+commands were compared with the scripts and the reader, not run. The packed list is the same 150 paths.
+
+**Recorded:** `.env.example` says to copy it to `.env`, which nothing in the server reads (older than this item).
+
+### B69 review (PR #85), fix check 1
+
+omp on 919f896, 2026-12-23, 5 minutes, 0.98M tokens (0.90M of them cached), $0.02: **confirmed**, all eight fixed, no defect.
+
+#### Leftover nits (fix check 1)
+
+- `docs/backlog/PLAN-3.0.md`, the close's step 5, point 1: "so merging it changes no file" should say that the merge commit
+  then has the same files as the PR's last commit (point 4 checks that).
+- `test/naming.test.js`, the display name's check: a line break inside "(Enterprise Fork)" still fails it, though its comment
+  says a line break inside the name is fine.

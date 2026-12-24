@@ -850,8 +850,8 @@ async function threadTexts(
  * B25's check before a reply to `uid` in `folder` is sent or saved: whether a newer message in its conversation, from
  * anyone but the owner, is there to reply to instead. The conversation is found as get_thread finds it (findThread),
  * within its bounds, on the reply's own connection. Every message found counts except the original (and its copies,
- * by Message-ID), the owner's own (From one of ownerAddresses, every account's: a follow-up after the owner's reply is the usual case) and
- * drafts; the newest of them by get_thread's order (INTERNALDATE, else the Date header) that arrived after the
+ * by Message-ID), the owner's own (From one of ownerAddresses, every account's: a follow-up after the owner's reply is
+ * the usual case; judged here, so no server is told another account's address) and drafts; the newest of them by get_thread's order (INTERNALDATE, else the Date header) that arrived after the
  * original is `newer`, as a listing shows it (folder, uid, date, from, subject). A check that can't decide never
  * refuses: when the lookup fails, a folder can't be searched, a bound left links unfollowed or the original has no ID
  * to link by, `status` is "not checked: <why>"; with nothing newer, "checked". The newer message's addresses and text

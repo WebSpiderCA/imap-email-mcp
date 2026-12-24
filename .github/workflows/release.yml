@@ -56,19 +56,15 @@ jobs:
           node-version: 24
           package-manager-cache: false
       # GitHub makes a missing environment, without rules, when a job names it: publishing would then ask nobody.
-      - name: read the npm environment's rules
-        id: environment
+      - name: read the repository's environments and their rules
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments?per_page=100" \
-            --jq '[.environments[] | select(.name == "npm") | .protection_rules[].type] | join(" ")')
-          echo "rules=$rules" >> "$GITHUB_OUTPUT"
+        run: gh api "repos/$GITHUB_REPOSITORY/environments?per_page=100" > "$RUNNER_TEMP/environments.json"
       - name: check the tag, the commit, the CHANGELOG and package.json
         id: check
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
-          ENVIRONMENT_RULES: ${{ steps.environment.outputs.rules }}
+          ENVIRONMENTS_FILE: ${{ runner.temp }}/environments.json
         run: node scripts/release-check.js
       # The text goes to files only: a line of it in the log could be read as a workflow command.
       - name: write the SBOM and the release's text
@@ -179,6 +175,7 @@ jobs:
         env:
           NAME: ${{ needs.check.outputs.name }}
           VERSION: ${{ needs.check.outputs.version }}
+          COMMIT: ${{ needs.check.outputs.commit }}
           TARBALL: ${{ needs.check.outputs.tarball }}
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
@@ -187,7 +184,19 @@ jobs:
             exit 1
           fi
           cd release
+          # The hash covers the tarball only, and npm would take its settings from an .npmrc beside it.
+          if [[ "$(ls -A)" != "$TARBALL" ]]; then
+            echo "The artifact doesn't hold $TARBALL alone."
+            exit 1
+          fi
           echo "$SHA256  $TARBALL" | sha256sum --check --strict -
+          # The tag can be moved or deleted while the run waits for approval. The last line is the commit of an annotated tag.
+          tagged=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}" |
+            tail -n 1 | cut -f 1)
+          if [[ "$tagged" != "$COMMIT" ]]; then
+            echo "The tag v$VERSION is now on ${tagged:-nothing}, not on $COMMIT, which this run built."
+            exit 1
+          fi
           status=$(curl --silent --show-error --max-time 60 --retry 3 --output published.json --write-out '%{http_code}' \
             "https://registry.npmjs.org/${NAME/\//%2f}/$VERSION")
           case "$status" in
@@ -247,20 +256,16 @@ jobs:
           fi
           cd release
           printf '%s  %s\n' "$TARBALL_SHA256" "$TARBALL" "$SBOM_SHA256" "$SBOM" "$NOTES_SHA256" notes.md | sha256sum --check --strict -
-          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)
+          tagged=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}" |
+            tail -n 1 | cut -f 1)
           if [[ "$tagged" != "$COMMIT" ]]; then
-            echo "The tag v$VERSION is now on $tagged, not on $COMMIT, which this run built."
+            echo "The tag v$VERSION is now on ${tagged:-nothing}, not on $COMMIT, which this run built."
             exit 1
           fi
-          # "true" is a draft, which gh leaves when it is stopped half-way; "false" is a published release.
-          if draft=$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> "$RUNNER_TEMP/view.txt"); then
-            echo "draft=$draft" >> "$GITHUB_OUTPUT"
-          elif grep -q 'release not found' "$RUNNER_TEMP/view.txt"; then
-            echo "draft=none" >> "$GITHUB_OUTPUT"
-          else
-            cat "$RUNNER_TEMP/view.txt"
-            exit 1
-          fi
+          # "true" is a draft, which gh leaves when it is stopped half-way; "false" is a published release, which counts first.
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq ".[] | select(.tag_name == \"v$VERSION\") | .draft" | sort | head -n 1)
+          echo "draft=${draft:-none}" >> "$GITHUB_OUTPUT"
       - name: attest where the tarball was built
         if: steps.state.outputs.draft != 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

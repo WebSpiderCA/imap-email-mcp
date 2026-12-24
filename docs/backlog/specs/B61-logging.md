@@ -92,9 +92,46 @@ Checked against a5a7aad (B60's head).
 ### Proof
 
 - The existing tests pass with one change: the lists of the server's settings have the three new names.
-- test/logging.test.js: 41 tests. Three are skipped on this Windows machine (modes, links) and were run on Linux too.
+- test/logging.test.js: 44 tests. Three are skipped on this Windows machine (modes, links) and were run on Linux too.
 - Mutants: 35 changes to the new code, each caught by a test (four of them on Linux only).
 
 ## Review
 
-(Filled in by the review stage.)
+### B61 review (PR #83), step 2
+
+omp on 50b203e: 2026-12-23 21:04 to 21:24, $0.09 (109,024 tokens in, 11,425,664 cached, 162,419 out). R: found by the review stage, not omp.
+
+| Finding | Outcome |
+|---|---|
+| R1. **Defect.** A client that has closed stderr ended the server at the second line written to it (an uncaught EPIPE), with `IMAP_LOG_LEVEL` set on the first calls: an accepted send never got its answer | Fixed in index.ts; test: three sends after stderr is closed |
+| 1. A stderr that throws kept the line from the file | Fixed (`print`); test |
+| 2. `imap_connection_error` untested | Test added, with an echoed password and a line break |
+| 3. The `quote` spelling of a password untested | Added to the spellings |
+| 4. README: "no argument" isn't true of errors' text with `IMAP_LOG_CONTENT`; `content_logged` missing | README and CHANGELOG say so |
+| R2. README, CHANGELOG and `.env.example` said the file is the user's only, on every system | They say what Windows does: the folder decides |
+| R3. A client that keeps stderr open and never reads it stops the server once the pipe is full (tried on Windows: 12 calls with content) | README says to use the file there. Not reading it at the client is its fault, and writing without waiting would lose lines at exit |
+| Note: a password that is part of `[password]` is "in" the replaced text | By design: only the replacement is shown, as in every redacted text since 2.3 |
+| Note: a line cut by a full disk took the next one with it | Fixed; test |
+| Note: `config.logger` may be undefined for an embedder | README: `config.logger?.openFile()` |
+| Note: `<name>.rotating` not checked against the other settings' files | Fixed (`logFileNames`); test |
+| R4. Comment lines over 120 characters | Wrapped |
+
+Looked for and not found:
+
+- A password or a forged line on stderr or in the file, in 117 sessions with IMAP and SMTP servers that echo it in the greeting, the login,
+  each command and broken replies, at three settings; none ended the server. Node prints an uncaught exception itself, unredacted, as
+  before: no way to one that holds a server's text was found (imapflow and nodemailer give theirs to the call).
+- A password in a plain startup message: 39 broken configurations, with it as a variable, in the accounts file, and in JSON that
+  doesn't parse. A setting's bad value is quoted, never a password setting's; no server has been spoken to yet.
+- Another way to the logins from a handler's config (inspection, JSON).
+
+### B61 review (PR #83), step 3
+
+omp's fix check 1 on f553ec1: 2026-12-23 21:30 to 21:35, $0.02 (50,075 tokens in, 1,944,320 cached, 29,519 out). **Confirmed**: every
+finding fixed, no new defect. The head after it only merges B67 (confirmed) and has this section.
+
+#### Leftover nits (fix check 1)
+
+- src/lib/logFile.ts, `append`: after a cut line, a next line that makes the file rotate starts the new file with an empty line.
+- test/logging.test.js, "a connection error, plain on stderr ...": it checks the file's line only; test/tools.test.js checks the plain one.
+- src/index.ts, the comment on `process.stderr.on`: a line of 121 characters.
