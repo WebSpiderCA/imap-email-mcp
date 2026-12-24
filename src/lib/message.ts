@@ -159,6 +159,31 @@ function addressText(value: AddressObject | AddressObject[] | undefined): string
 	return texts.length ? texts.join(", ") : undefined;
 }
 
+/**
+ * Give a header's lines as the message has them, without the header's name.
+ * @param mail The message as mailparser parsed it.
+ * @param key The header's name, in lower case.
+ * @return Each line's value, in the message's order: folded lines as one, trimmed; [] for a header it doesn't have.
+ */
+const headerValues = (mail: Pick<ParsedMail, "headerLines">, key: string): string[] =>
+	mail.headerLines
+		.filter((header) => header.key === key)
+		// mailparser keeps the bytes of a line as Latin-1 characters.
+		.map(({ line }) => Buffer.from(line.slice(line.indexOf(":") + 1), "latin1").toString())
+		.map((value) => value.replace(/\r?\n/g, "").trim());
+
+/**
+ * Give a message's Date header as the listings give it. mailparser's own date is the time of the call for a header it
+ * can't read, which would look like the message's.
+ * @param mail The message as mailparser parsed it.
+ * @return The date (isoDate's), or the header's text when it isn't a date; undefined without a Date header, or for a
+ *   blank one.
+ */
+function sentDate(mail: Pick<ParsedMail, "date" | "headerLines">): string | undefined {
+	const [text] = headerValues(mail, "date");
+	return isoDate(text === undefined || Number.isNaN(Date.parse(text)) ? text : mail.date);
+}
+
 /** The largest message get_email, get_draft and update_draft read: its whole source is held and parsed in memory. */
 export const MAX_READ_BYTES = 50 * 1024 * 1024;
 
@@ -254,7 +279,7 @@ export async function readMessage(
 		cc: addressText(parsed.cc),
 		bcc: addressText(parsed.bcc),
 		subject: parsed.subject,
-		date: isoDate(parsed.date),
+		date: sentDate(parsed),
 		flags: msg.flags ? [...msg.flags] : [],
 		in_reply_to: parsed.inReplyTo,
 	};

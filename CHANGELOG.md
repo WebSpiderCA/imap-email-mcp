@@ -138,6 +138,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.
+- **`get_email` and `get_draft` no longer make up a date.** For a Date header that isn't a date they gave the time of the
+  call, so an old or forged email looked as if it had just been sent. They now give the header's text, as the listings do.
+  In 2.3.0 too.
 - **A password an SMTP server echoes when it refuses a message no longer reaches the error.** `send_email` and
   `send_draft` replaced it only in a refused login's error. A server that put it in another refusal (of its greeting, a
   sender, a recipient or the message) had its whole reply shown. The error now has `[password]` in its place.
