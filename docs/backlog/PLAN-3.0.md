@@ -115,7 +115,7 @@ its trusted publisher.
 | Item | What | Size | Status |
 |---|---|---|---|
 | **B72** | `SECURITY.md`, `CONTRIBUTING.md`, and `docs/architecture.md`: the architecture and the threat model of the safety model | M | PR #87 |
-| **B73** | `docs/guide/`: getting started per client, providers, recipes with prompts, saving tokens (measured sizes), security (incl. the `Received` header's public IP, D33), several accounts end to end (memory per server copy measured, D33), instructions for the AI | L | B73a: PR #90 |
+| **B73** | `docs/guide/`: getting started per client, providers, recipes with prompts, saving tokens (measured sizes), security (incl. the `Received` header's public IP, D33), several accounts end to end (memory per server copy measured, D33), instructions for the AI | L | B73a: PR #90; B73b: PR #94 |
 | **B74** | The tool reference generated from B59's definitions, which CI fails when stale. Troubleshooting and the FAQ moved out of the README and expanded | M | PR #88 |
 
 ## Order
