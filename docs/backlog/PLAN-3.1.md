@@ -290,6 +290,17 @@ display name (`Sales <sales@example.com>`). At most 20.
 - **Results:** pass or fail per tool, with no content and no addresses, so they can be pasted into a PR.
 - It is run by hand against the owner's test accounts before each release (Gmail on Workspace, and WHC).
 
+### Gmail live validation
+
+Moved here from 3.0's close (3.0's D63, the owner, 2026-12-24: "We can do Gmail in v3.1 and backport any fixes"). It has no PR of its own unless it finds
+something.
+
+- **When:** as early in 3.1 as it can be, before its first item if the owner has saved the app password by then, so that what is wrong in 3.0 is fixed
+  there soon. B89 makes it repeatable later.
+- **What:** login, the special-use folders, reading across accounts, new mail since the last check, the ignore list, unanswered mail and
+  replies, trimmed reading and conversations, all on the Workspace test account, and two accounts at once. Reading comes first; every send needs the owner's OK.
+- **Fixes:** each goes in a 3.0.x patch release from `main`, with its test and an omp review, and `main` is then merged into `backlog-v3.1`.
+
 ## Sweep, audit and close
 
 - **Sweep:** after B89, one PR: every `Leftover nits` line in 3.1's specs, the version 3.1.0, `CHANGELOG.md`'s

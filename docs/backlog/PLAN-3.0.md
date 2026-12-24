@@ -156,11 +156,10 @@ B62's spec, "The list of refactors".
 2. **README review and rework** (D29) `README-3.0`: PR #104. Checked line by line against the server. It is reordered for a new reader:
    what it is and why it is safe, then a quick start, then reference. It gains the "What makes it enterprise"
    section, where every claim is backed by something a reader can check.
-3. **Gmail live validation** on the Workspace test account, once the owner saves its app password. It covers
-   login, special-use folders, B22–B26 on Gmail, and two accounts. Every send needs the owner's OK.
+3. **Gmail live validation**: moved to 3.1 (D63). [3.1's plan](PLAN-3.1.md#gmail-live-validation) says what it covers.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PRs, reviewed by omp: reading and files
    `R3.0a`: PR #105; sending, accounts, settings and the package `R3.0b`: PR #107.
-5. **Release**. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
+5. **Release**: PR #109. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
    publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
    npm takes no trusted publisher for a package that doesn't exist, so the owner publishes 3.0.0 by hand, from the tarball
    that the tag's own run built, while its `publish` job waits for approval. The steps are in B71's spec, "For the close".
@@ -190,3 +189,5 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D59 | 2026-12-23 | The owner ("Go down to 1 builder"): one item is built at a time again, replacing D56's three. |
 | D60 | 2026-12-24 | The owner ("Make it a 3.0.1 release so 3.1 is just features not dependants"): `mailparser` isn't bundled in 3.0. It is replaced, or its fixed release taken, in a release of its own, 3.0.1 (`PLAN-3.0.1.md`, B96), before 3.1. Replaces D57. |
 | D61 | 2026-12-24 | The owner ("Drop old HTML"): a new `body` for a draft, without `html` or `body_format: "markdown"`, removes the draft's HTML, whoever made it. Claude's defaults with it: `html` alone gets the plain text made from it; the images embedded in the removed HTML go with it, since they were part of the text the user replaced, and attached files stay; the result says each of these. |
+| D62 | 2026-12-24 | The owner ("Also fix the issue in a 2.3.1 release"): the fix for email that can stop the server is released for 2.3 too, before 3.0.0: PR #106, tag `v2.3.1`, a GitHub Release and nothing on npm, where the name without a scope is the original project's. |
+| D63 | 2026-12-24 | The owner ("We can do Gmail in v3.1 and backport any fixes"): the live test with Gmail doesn't hold up 3.0.0. It is done in 3.1, and what it finds is fixed in a 3.0.x release as well. |
