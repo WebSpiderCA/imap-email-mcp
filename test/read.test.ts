@@ -1626,6 +1626,26 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 	});
 });
 
+describe("previews from a server that ignores the partial fetch (R3.0a)", () => {
+	it("read the first 4 KB of what it sends, in time", async () => {
+		const { fetchPreviews } = await import("../src/lib/messageParts.ts");
+		const body = Buffer.from(`<p>Start</p>${"<head".repeat(80_000)}`);
+		/** The preview of a message whose only part the server answers with `bytes`. */
+		const previewOf = async (bytes: Buffer): Promise<string | undefined> => {
+			const row = { seq: 1, uid: 1, bodyParts: new Map([["1", bytes]]) };
+			const client = { fetchAll: () => Promise.resolve([row]) };
+			const bodyStructure = { part: "1", type: "text/html", encoding: "7bit", size: body.length };
+			return (await fetchPreviews(client, [{ uid: 1, bodyStructure }])).get(1);
+		};
+		const start = Date.now();
+		const preview = await previewOf(body);
+		const took = Date.now() - start;
+		assert.ok(took < 3_000, `the preview took ${took} ms`);
+		assert.match(preview ?? "", /^Start/);
+		assert.equal(preview, await previewOf(body.subarray(0, 4096)));
+	});
+});
+
 describe("one email can't make a result too long to use (R3.0a)", () => {
 	const L = LAYOUTS.gmail;
 	/** The most characters one message may take in a listing, and one read with a short text. */

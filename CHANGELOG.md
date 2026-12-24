@@ -196,6 +196,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   `get_draft` and `get_thread`, and a line in a quote or a forward, say so, and `include_html: true` still gives the HTML.
   Some plain texts could hold up a reply or a forward in the same way; that is fixed too. The text of ordinary mail is
   unchanged. See [The text of an email](docs/reference/tool-behaviour.md#the-text-of-an-email).
+- **A preview reads at most 4 KB of an email, also when the mail server sends more than it was asked for.** Such a server
+  could make a list with a hostile email in it very slow. In 2.3.0 too.
 - **macOS: the program that marks a download as come from the internet no longer gets your password.**
   `download_attachment` starts `/usr/bin/xattr`, which was given the server's whole environment, `IMAP_PASSWORD`
   included. It now gets no variable whose name ends in `PASSWORD`, like the program that reads the credential store. In
