@@ -87,6 +87,8 @@ export type CommandHandler = (
 export type MockImapServer = EventEmitter & {
 	/** The TCP server under it. */
 	server: Server;
+	/** The users it lets in, by name. */
+	users: Record<string, { password: string }>;
 	listen: (port: number, host: string, callback: () => void) => void;
 	/** Stops listening and ends every connection; `callback` runs once they are gone. */
 	close: (callback?: () => void) => void;
