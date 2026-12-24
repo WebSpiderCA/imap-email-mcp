@@ -123,3 +123,12 @@ omp's review of cd872c4 (2026-12-23, 13 min 43 s, $0.07; 156,668 tokens in, 9,53
 | 2. The generator passed over a changed `required`, a changed or removed result field, and other differences by a setting or by several accounts | Fixed: `requireSameRest` stops it at any difference that isn't text or something only one of the two has. A test for each kind |
 | 3. The tests didn't check the type, bounds and default cells, the "Needs" and "Its numbers depend on" lines, or the section on several accounts | Fixed: all are compared with the definitions |
 | 4. The same `<n>` twice in one message for two values | Fixed in 9 messages, and a test finds a repeated marker |
+
+### B74 review (PR #88), fix check 1
+
+omp on 5070740 (2026-12-23, 8 min 9 s, $0.03; 55,468 tokens in, 2,109,696 cached, 60,312 out): all four fixed, no new finding. Confirmed.
+
+#### Leftover nits (fix check 1)
+
+- `test/docs.test.js`, "shows what several accounts add": the Type column of the added fields, and the type and bounds beside each group of tools, are not compared with the definitions.
+- `test/docs.test.js`, "shows every description word for word": a bounds cell is compared by its numbers, not its words (`items`, `characters`, `no item twice`).
