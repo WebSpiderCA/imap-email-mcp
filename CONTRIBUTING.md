@@ -27,6 +27,8 @@ npm test
 | `npm run format:check`     | Whether Prettier would change a file; `npm run format` changes it            |
 | `npm run typecheck`        | The type check of `src/` and the tests, without building                     |
 | `npm run build`            | ESLint, then `dist/` built anew from `src/` with `tsc`                       |
+| `npm run docs:tools`       | Writes `docs/reference/tools.md` from the tool definitions                   |
+| `npm run docs:check`       | Whether that file is what the tool definitions give                          |
 | `npm run dev`              | The server from `src/`: Node runs the TypeScript itself, so nothing is built |
 | `npm start`                | The server from `dist/`                                                      |
 | `npm run test:integration` | The tests against real mail servers, which must be running (below)           |
@@ -45,8 +47,13 @@ npm run format:check
 npm run lint
 npm run typecheck
 npm run build
+npm run docs:check
 npm audit --omit=dev
 ```
+
+After a change to a tool's description, arguments or result, run `npm run docs:tools` and commit
+[the tool reference](docs/reference/tools.md) with it. A new message that stops the server at startup, or a changed message that
+[Troubleshooting](docs/guide/troubleshooting.md) quotes, goes on that page as it is printed: `npm test` compares the two.
 
 CI also runs the startup tests against the built server, the tests against real mail servers, and a coverage check that fails
 below 99% of lines, 92% of branches or 99% of functions. [CodeQL](.github/workflows/codeql.yml) scans the code.
