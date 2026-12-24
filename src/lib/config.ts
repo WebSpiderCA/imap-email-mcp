@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: the environment read into a config (loadConfig), IMAP_TOOLS's groups (toolSelection), the
- * startup checks (validateConfig) and the attachment folders made at startup (prepareAttachments).
+ * IMAP Email MCP Server (Enterprise Fork): the environment read into a config (loadConfig), IMAP_TOOLS's groups
+ * (toolSelection), the startup checks (validateConfig) and the attachment folders made at startup (prepareAttachments).
  *
  * Several accounts (B21): with only the single-account variables, the config is today's, one account named `default`.
  * With an accounts file or numbered variables (accounts.ts finds them), it is `{ accounts: [...], ...server-wide }`:

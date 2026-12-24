@@ -24,7 +24,12 @@ describe("the entry point over stdio (B28)", () => {
 		const client = new Client({ name: "test", version: "1.0.0" });
 		try {
 			await client.connect(transport);
-			assert.equal(client.getServerVersion()?.version, VERSION);
+			// title is the name people see; name is what clients have always been given, and doesn't change (B69).
+			assert.deepEqual(client.getServerVersion(), {
+				name: "imap-email-mcp",
+				title: "IMAP Email MCP Server (Enterprise Fork)",
+				version: VERSION,
+			});
 			// The whole definitions (descriptions, input schemas, annotations), not only the names, so a stale or
 			// mis-built dist/ fails here; the round trip through JSON is what the client receives.
 			const listed = (await client.listTools()).tools;
@@ -37,6 +42,10 @@ describe("the entry point over stdio (B28)", () => {
 		} finally {
 			await client.close();
 		}
-		assert.match(stderr, new RegExp(`^IMAP Email MCP Server ${VERSION.replace(/\./g, "\\.")} running on stdio`, "m"));
+		const line = `IMAP Email MCP Server (Enterprise Fork) ${VERSION} running on stdio`;
+		assert.ok(
+			stderr.split(/\r?\n/).some((l) => l.startsWith(line)),
+			stderr,
+		);
 	});
 });

@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: tool argument parsers. Every argument is checked here before anything reaches a server: a UID
- * is a single positive integer, never a range or "*".
+ * IMAP Email MCP Server (Enterprise Fork): tool argument parsers. Every argument is checked here before anything
+ * reaches a server: a UID is a single positive integer, never a range or "*".
  *
  * @license MIT
  */

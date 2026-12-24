@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: the IMAP connection (withImap: TLS, the client ID, logout), capabilities, the special folders
- * and folder comparison, and UID SEARCH. No tool rules.
+ * IMAP Email MCP Server (Enterprise Fork): the IMAP connection (withImap: TLS, the client ID, logout), capabilities,
+ * the special folders and folder comparison, and UID SEARCH. No tool rules.
  *
  * @license MIT
  */

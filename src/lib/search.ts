@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: listing and search: one folder's newest matches, the all-folder merge by arrival,
- * has_attachment's scan.
+ * IMAP Email MCP Server (Enterprise Fork): listing and search: one folder's newest matches, the all-folder merge by
+ * arrival, has_attachment's scan.
  *
  * @license MIT
  */

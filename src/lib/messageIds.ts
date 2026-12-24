@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: message IDs in header text: the IDs a header lists, and the ones a reply can name; a fetched
- * message's Message-ID, and what two copies of one are compared on.
+ * IMAP Email MCP Server (Enterprise Fork): message IDs in header text: the IDs a header lists, and the ones a reply can
+ * name; a fetched message's Message-ID, and what two copies of one are compared on.
  *
  * @license MIT
  */

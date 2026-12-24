@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: the attachment folder (ATTACHMENT_DIR, D3): received/ (download_attachment's saves, safe
- * names, Mark-of-the-Web) and outbox/ (the files a message attaches, B10).
+ * IMAP Email MCP Server (Enterprise Fork): the attachment folder (ATTACHMENT_DIR, D3): received/ (download_attachment's
+ * saves, safe names, Mark-of-the-Web) and outbox/ (the files a message attaches, B10).
  *
  * @license MIT
  */

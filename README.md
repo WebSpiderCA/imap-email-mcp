@@ -1,8 +1,8 @@
-# IMAP Email MCP Server
+# IMAP Email MCP Server (Enterprise Fork)
 
 A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that provides email capabilities to Claude Code, Claude Desktop, Cursor, and other MCP-compatible AI tools. Connect to any IMAP/SMTP email provider to read, search, compose, and manage emails directly from your AI assistant.
 
-> **This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp) with safety and correctness fixes. The npm package `imap-email-mcp` is the original, so `npx -y imap-email-mcp` does **not** run this fork. Run it from a clone (below) or with `npx -y github:WebSpiderCA/imap-email-mcp`.
+> **This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp) with safety and correctness fixes. This fork's npm package is `@webspiderca/imap-email-mcp`. The one without the scope, `imap-email-mcp`, is the original, so `npx -y imap-email-mcp` does **not** run this fork.
 
 > **What's new:** 2.3.0 adds [several accounts](#several-accounts) in one server (read together with `account: "all"`), [new mail since the last check](#new-mail-since-the-last-check), an [ignore list for automated senders](#ignoring-automated-senders), [compact lists](#compact-lists), [unanswered mail and safer replies](#unanswered-mail-and-safe-replies), and [trimmed reading](#reading-less) with a whole conversation's text in one `get_thread` call. **The entry point moved to `dist/index.js`:** change your MCP client's config (see [Quick Start](#quick-start)). See the [changelog](CHANGELOG.md) for every release.
 
@@ -16,13 +16,19 @@ Before installing, have Claude review the code. For example, in Claude Code:
 
 > Review https://github.com/WebSpiderCA/imap-email-mcp before I install it. Check what it sends where, what it can do to my mailbox and files, whether email content could trick you into harmful actions, and whether its dependencies have known vulnerabilities.
 
-A good review reads the actual source rather than the README. It should also confirm that what you're about to run is that same code. A package published to npm can differ from its GitHub repository, and the original `imap-email-mcp` on npm is not this fork. Re-check after updates, because a server you reviewed once can change.
+A good review reads the actual source rather than the README. It should also confirm that what you're about to run is that same code. A package published to npm can differ from its GitHub repository, and the original `imap-email-mcp` on npm is not this fork. Re-check after updates, because a server you reviewed once can change. To stay on the version you reviewed, name it: `@webspiderca/imap-email-mcp@<version>`.
 
 The review that produced this fork found a delete that could empty a whole folder, header injection, and 20+ known vulnerabilities in its dependencies. None of these were visible from the README.
 
 ## Quick Start
 
-Requires Node.js 22.18 or later (`node --version`). Clone and install once; `npm install` also builds the server into `dist/`:
+Requires Node.js 22.18 or later (`node --version`). There is nothing to install first: your MCP client starts the server from npm with this command, as the examples below set up.
+
+```bash
+npx -y @webspiderca/imap-email-mcp
+```
+
+**Or run it from a clone**, to read or change the code you run. Clone and install once; `npm install` also builds the server into `dist/`:
 
 ```bash
 git clone https://github.com/WebSpiderCA/imap-email-mcp.git
@@ -30,13 +36,19 @@ cd imap-email-mcp
 npm install
 ```
 
-The examples below run `node /path/to/imap-email-mcp/dist/index.js`; use the full path of your clone. After a `git pull`, run `npm install` (or `npm run build`) again to rebuild `dist/`.
+Then, in the examples below, use `node /path/to/imap-email-mcp/dist/index.js`, with the full path of your clone, instead of `npx -y @webspiderca/imap-email-mcp`. In a JSON config that is `"command": "node"` and `"args": ["/path/to/imap-email-mcp/dist/index.js"]`. After a `git pull`, run `npm install` (or `npm run build`) again to rebuild `dist/`.
 
 ### Claude Code (CLI)
 
 **Important:** Claude Code CLI uses `claude mcp add`, not config files.
 
-First save the mail password in your OS credential store, from the folder of your clone (the script asks for it without echo, so it never reaches your shell history; see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
+First save the mail password in your OS credential store. The command asks for it, so it never reaches your shell history (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)):
+
+- **Windows:** `cmdkey /generic:imap-email-mcp /user:imap-email-mcp /pass`
+- **macOS:** `security add-generic-password -s imap-email-mcp -a imap-email-mcp -w`
+- **Linux:** `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp`
+
+With a clone, use its script instead, from the clone's folder. It also checks that the password can be read back:
 
 ```bash
 ./scripts/save-password.sh imap-email-mcp                                                      # macOS, Linux
@@ -50,7 +62,7 @@ claude mcp add imap-email -s user \
   -e IMAP_USER=you@example.com \
   -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp \
   -e IMAP_HOST=imap.example.com \
-  -- node /path/to/imap-email-mcp/dist/index.js
+  -- npx -y @webspiderca/imap-email-mcp
 ```
 
 > **Warning:** `-e IMAP_PASSWORD='your-app-password'` instead also works, but the password then sits in your shell's history and in plain text in Claude Code's config. If you use it, wrap a password with special shell characters (`%`, `^`, `*`, `$`, `!`, etc.) in single quotes, and clear the line from your history afterwards.
@@ -72,16 +84,23 @@ claude mcp remove imap-email -s user
 
 ### Cursor
 
-Add new MCP server:
-- **Name:** `imap-email`
-- **Type:** `command`
-- **Command:** `node /path/to/imap-email-mcp/dist/index.js`
+Add to `~/.cursor/mcp.json` in your home folder:
 
-Then set environment variables in Cursor's MCP settings:
-```
-IMAP_USER=your-email@example.com
-IMAP_PASSWORD=your-app-password
-IMAP_HOST=imap.example.com
+```json
+{
+  "mcpServers": {
+    "imap-email": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@webspiderca/imap-email-mcp"],
+      "env": {
+        "IMAP_USER": "your-email@example.com",
+        "IMAP_PASSWORD": "your-app-password",
+        "IMAP_HOST": "imap.example.com"
+      }
+    }
+  }
+}
 ```
 
 ### Claude Desktop
@@ -94,8 +113,8 @@ Add to your config file:
 {
   "mcpServers": {
     "imap-email": {
-      "command": "node",
-      "args": ["/path/to/imap-email-mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "@webspiderca/imap-email-mcp"],
       "env": {
         "IMAP_USER": "your-email@example.com",
         "IMAP_PASSWORD": "your-app-password",
@@ -622,7 +641,7 @@ written, stderr says so once and the tools go on.
 
 `IMAP_PASSWORD` sits in plain text in your MCP client's config file. Instead, store the password in your operating system's credential store and give the server only its name:
 
-1. From the folder of your clone, save it under a name of your choice (here `imap-email-mcp`). The script asks for the password twice without echo (it is never a command-line argument), saves it, checks it can be read back without printing it, and prints the setting to use (as a JSON string, for the client's config file):
+1. From the folder of your clone, save it under a name of your choice (here `imap-email-mcp`); without a clone, create it by hand (see below). The script asks for the password twice without echo (it is never a command-line argument), saves it, checks it can be read back without printing it, and prints the setting to use (as a JSON string, for the client's config file):
    - **Windows** (Credential Manager, a Generic credential):
      ```powershell
      powershell -NoProfile -ExecutionPolicy Bypass -File scripts/save-password.ps1 imap-email-mcp
