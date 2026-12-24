@@ -96,7 +96,8 @@ account after another, and an account that fails is named in the result.
 - **The mailbox:** no message is deleted, moved, changed or marked read unless a tool was called to do it.
 - **The password:** it goes to its own mail server only, and never into a result, an error or the log.
 - **Your files:** the server reads and writes only the files and folders you set up for it.
-- **Your name as a sender:** nothing is sent unless you allowed sending, and a message goes once, to the recipients given.
+- **Your name as a sender:** nothing is sent unless you allowed sending, a message goes only to the recipients
+  given, and a draft is sent once.
 
 ### Who may attack
 
@@ -276,7 +277,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   they will be sent, and names that differ only in case count as one unless the mail server lists both
   ([`imapClient.ts`](../src/lib/imapClient.ts), `sameFolder`).
   Test: [`organise.test.js`](../test/organise.test.js), "refused by name with and without the prefix, and in another case".
-- **It sends a message twice.** A draft being sent, already sent, or whose outcome is unknown is refused. When the connection
+- **It sends a draft twice, or repeats a send that looks failed.** A draft being sent, already sent, or whose outcome is unknown is refused. When the connection
   drops after the message was handed over, the error says that it may have gone out. Once the SMTP server has accepted a
   message, what fails afterwards is in the result beside `sent: true` ([`tools/send.ts`](../src/lib/tools/send.ts),
   [`smtpClient.ts`](../src/lib/smtpClient.ts)).
@@ -319,6 +320,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   DMARC result. `unanswered: true` takes a message with your address in its From for your own and leaves it out.
 - **A sent draft is remembered only until the server restarts,** and only by the process that sent it. If such a draft is
   still in Drafts, a restarted server or a second one would send it again. The result of the first send says to delete it.
+- **`send_email` doesn't notice a repeat.** Each call sends, also when the text is the same as before.
 - **Whoever can change your settings or your files, or run programs as you, has already won.** They can read the MCP client's
   configuration, the credential store and the mail itself.
 - **Not every folder is checked for other users.** On Linux and macOS `ATTACHMENT_DIR` and `SIGNATURE_FILE` aren't, and on
@@ -331,7 +333,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   accounts, in its search ([`answered.test.js`](../test/answered.test.js), "reply_all keeps the owner's other address in To and
   Cc", "leaves out every account's addresses in each account").
 - **The log holds email text when you let it.** With `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, results are written
-  to it whole, only the passwords replaced. The server warns at startup while that is on
+  to it with only the passwords replaced (a very long one is cut). The server warns at startup while that is on
   ([`logging.test.js`](../test/logging.test.js), "with IMAP_LOG_CONTENT").
 - **A password that a server repeats in part, or in another encoding, isn't recognised** ([`errors.ts`](../src/lib/errors.ts),
   `serverText`).
