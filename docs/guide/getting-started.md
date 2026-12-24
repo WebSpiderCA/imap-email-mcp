@@ -256,7 +256,7 @@ Reading an email this way doesn't mark it as read.
 
 ## If it doesn't connect
 
-Start the server by hand with the same settings. It then tells you what is wrong.
+Start the server by hand, in a new terminal, with the same settings. It then tells you what is wrong.
 
 In PowerShell:
 
@@ -279,7 +279,7 @@ If all is well, you see this line, and the server waits:
 IMAP Email MCP Server (Enterprise Fork) <version> running on stdio (send and permanent delete disabled)
 ```
 
-Press Ctrl+C to stop it. The settings are then right, and the problem is in the client:
+Press Ctrl+C to stop it, and close this terminal. The server can start with these settings, so the problem is in the client:
 
 - Compare the settings in the client with the ones you just used, letter by letter.
 - If you installed Node.js while the client was open, quit the client completely and start it again.
