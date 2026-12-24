@@ -20,7 +20,7 @@ describe("the entry point over stdio (B28)", () => {
 			stderr: "pipe",
 		});
 		let stderr = "";
-		transport.stderr.on("data", (d) => (stderr += d));
+		transport.stderr?.on("data", (d: Buffer) => (stderr += d));
 		const client = new Client({ name: "test", version: "1.0.0" });
 		try {
 			await client.connect(transport);

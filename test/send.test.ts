@@ -4,26 +4,49 @@
 // UIDPLUS and MOVE) only, as B18's send tests were.
 import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
-import { ImapFlow } from "imapflow";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { type FetchMessageObject, ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { SMTPServer } from "smtp-server";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer as createNetServer } from "node:net";
+import { type AddressInfo, createServer as createNetServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildRaw } from "../src/lib/compose.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
-import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
-import { appendRaw, inspect, LAYOUTS, refuse, startImap, startSmtp } from "./support/mocks.ts";
+import type { AccountConfig } from "../src/types/index.ts";
+import type { CommandHandler, MockImapServer, MockPlugin, StoredMessage } from "./support/hoodiecrow.ts";
+import { call, connectMcp, envFor, type Reply, sendEnv } from "./support/mcp.ts";
+import {
+	appendRaw,
+	type CapturingSmtp,
+	inspect,
+	type InspectedMessage,
+	type LayoutName,
+	LAYOUTS,
+	refuse,
+	type SmtpOptions,
+	startImap,
+	startSmtp,
+} from "./support/mocks.ts";
+
+/** How startFailingSmtp's server fails. */
+type SmtpFailure = "drop-after-data" | "drop-before-data" | "refuse-rcpt";
+
+/** startFailingSmtp's server, and what it has seen. */
+type FailingSmtp = { server: Server; state: { messages: number; commands: string[] }; port: number };
+
+/** A method of ImapFlow's as a test replaces it: its arguments are only passed on. */
+type Method = (this: ImapFlow, ...args: unknown[]) => unknown;
 
 /**
  * A bare SMTP server for the failures smtp-server can't stage: 'drop-after-data' reads the whole message (through the
  * final ".") and drops the connection without a reply; 'drop-before-data' drops it on DATA; 'refuse-rcpt' answers
  * RCPT TO with 550. `messages` counts the whole messages that arrived.
  */
-async function startFailingSmtp(fail) {
-	const state = { messages: 0, commands: [] };
+async function startFailingSmtp(fail: SmtpFailure): Promise<FailingSmtp> {
+	const state: FailingSmtp["state"] = { messages: 0, commands: [] };
 	const server = createNetServer((socket) => {
 		let buf = "";
 		let inData = false;
@@ -44,7 +67,8 @@ async function startFailingSmtp(fail) {
 				}
 				const i = buf.indexOf("\r\n");
 				if (i === -1) return;
-				const verb = buf.slice(0, i).split(" ")[0].toUpperCase();
+				// split gives at least one.
+				const verb = (buf.slice(0, i).split(" ")[0] as string).toUpperCase();
 				buf = buf.slice(i + 2);
 				state.commands.push(verb);
 				if (verb === "EHLO" || verb === "HELO") socket.write("250 test\r\n");
@@ -58,12 +82,17 @@ async function startFailingSmtp(fail) {
 			}
 		});
 	});
-	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-	return { server, state, port: server.address().port };
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	// Listening on TCP, so the address is an AddressInfo.
+	return { server, state, port: (server.address() as AddressInfo).port };
 }
 
 describe("send_draft after the send", () => {
-	const run = async (plugins, test, { mutate } = {}) => {
+	const run = async (
+		plugins: MockPlugin[],
+		test: (res: Reply<"send_draft">, left: InspectedMessage | undefined) => unknown,
+		{ mutate }: { mutate?: (imap: MockImapServer) => void } = {},
+	): Promise<void> => {
 		const imap = await startImap("gmail", plugins);
 		const port = imap.address().port;
 		const smtp = await startSmtp({ onMessage: () => mutate?.(imap) });
@@ -72,7 +101,7 @@ describe("send_draft after the send", () => {
 		);
 		try {
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "partial", body: "x" });
-			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "partial").uid;
+			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "partial")?.uid;
 			const res = await call(mcp, "send_draft", { uid });
 			assert.ok(!res.error, res.error);
 			assert.equal(res.sent, true, "sent stays true: the message went out");
@@ -83,8 +112,8 @@ describe("send_draft after the send", () => {
 			);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	};
 
@@ -121,7 +150,7 @@ describe("send_draft after the send", () => {
 	});
 
 	it("does not remove a UID whose folder changed UIDVALIDITY during the send", async () => {
-		const mutate = (imap) => {
+		const mutate = (imap: MockImapServer) => {
 			imap.getMailbox(LAYOUTS.gmail.drafts).uidvalidity += 1000;
 		};
 		await run(
@@ -143,40 +172,67 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		/^Error: Draft UID \d+ was already sent by this server at \d{4}-\d\d-\d\dT[\d:.]+Z \(the same message, by its UID or byte for byte\); it is not sent again\. The copy left in Drafts can be deleted\.$/;
 	const IN_FLIGHT = /^Error: Draft UID \d+ is already being sent by another send_draft call; not sending it again$/;
 	const refuseDeleted = refuse("UID STORE", (data) => /\\Deleted/i.test(data));
-	const rawDraft = (subject) => `From: me@example.com\r\nTo: a@example.com\r\nSubject: ${subject}\r\n\r\nx\r\n`;
+	const rawDraft = (subject: string): string =>
+		`From: me@example.com\r\nTo: a@example.com\r\nSubject: ${subject}\r\n\r\nx\r\n`;
 
 	/** A UIDVALIDITY change after which the first two drafts have each other's UID. */
-	function swapFirstTwo(imap) {
+	function swapFirstTwo(imap: MockImapServer): void {
 		const box = imap.getMailbox(drafts);
 		box.uidvalidity += 1000;
-		const [one, two] = box.messages;
+		const [one, two] = box.messages as [StoredMessage, StoredMessage];
 		[one.uid, two.uid] = [two.uid, one.uid];
 		box.messages.reverse();
 	}
+
+	/** The servers a test runs with, the client connected to them, and a draft's UID by its subject. */
+	type Servers = {
+		mcp: Client;
+		smtp: CapturingSmtp;
+		imap: MockImapServer;
+		port: number;
+		uidOf: (subject: string) => Promise<number | undefined>;
+	};
+
+	/** What withServers starts, and the server's settings. */
+	type ServersOptions = {
+		layout?: LayoutName;
+		plugins?: MockPlugin[];
+		smtpOptions?: SmtpOptions;
+		onMessage?: (imap: MockImapServer) => unknown;
+		env?: Record<string, string>;
+	};
 
 	/**
 	 * `fn({ mcp, smtp, imap, port, uidOf })` with a mock IMAP server (`plugins` added) and a capturing SMTP server; `env`
 	 * overrides the server's settings.
 	 */
-	async function withServers({ layout = "gmail", plugins = [], smtpOptions, onMessage, env }, fn) {
+	async function withServers(
+		{ layout = "gmail", plugins = [], smtpOptions, onMessage, env }: ServersOptions,
+		fn: (servers: Servers) => Promise<void>,
+	): Promise<void> {
 		const imap = await startImap(layout, plugins);
 		const port = imap.address().port;
 		const smtp = await startSmtp({ ...smtpOptions, onMessage: () => onMessage?.(imap) });
 		const mcp = await connectMcp(envFor(port, { ...sendEnv(smtp), ...env }));
-		const uidOf = async (subject) =>
+		const uidOf = async (subject: string): Promise<number | undefined> =>
 			(await call(mcp, "list_drafts", { limit: 100 })).messages.find((m) => m.subject === subject)?.uid;
 		try {
 			await fn({ mcp, smtp, imap, port, uidOf });
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	}
 
 	/** `fn()` with ImapFlow's `method` replaced by `make(original)`; restored whatever happens. */
-	async function patched(method, make, fn) {
-		const original = ImapFlow.prototype[method];
+	async function patched<T>(
+		method:
+			"append" | "close" | "connect" | "fetchOne" | "logout" | "mailboxOpen" | "messageDelete" | "messageFlagsAdd",
+		make: (original: Method) => Method,
+		fn: () => Promise<T>,
+	): Promise<T> {
+		const original = ImapFlow.prototype[method] as unknown as Method;
 		const patch = mock.method(ImapFlow.prototype, method, make(original));
 		try {
 			return await fn();
@@ -185,7 +241,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		}
 	}
 
-	for (const [why, options] of Object.entries({
+	for (const [why, options] of Object.entries<ServersOptions>({
 		"the server refused to flag it": { plugins: [refuseDeleted] },
 		"Drafts could not be reopened": { plugins: [refuse("SELECT", (data) => /Drafts/.test(data))] },
 		"the UIDVALIDITY changed": { onMessage: (imap) => (imap.getMailbox(drafts).uidvalidity += 1000) },
@@ -209,7 +265,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 	it("after a UIDVALIDITY change, refuses the draft under its new UID and sends another draft under the old one", async () => {
 		// The two drafts swap UIDs while the first is being sent.
 		let swapped = false;
-		const onMessage = (imap) => {
+		const onMessage = (imap: MockImapServer) => {
 			if (swapped) return;
 			swapped = true;
 			swapFirstTwo(imap);
@@ -226,23 +282,23 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			const other = await call(mcp, "send_draft", { uid: old });
 			assert.equal(other.sent, true, other.error);
 			assert.deepEqual(
-				smtp.received.map((m) => /^Subject: (.*)$/m.exec(m.raw)[1].trim()),
+				smtp.received.map((m) => /^Subject: (.*)$/m.exec(m.raw)?.[1]?.trim()),
 				["first", "second"],
 			);
 		});
 	});
 
 	it("refuses the draft under its new UID while it is still being sent under the old one", async () => {
-		const during = [];
-		let mcpClient;
+		const during: Reply<"send_draft">[] = [];
+		let mcpClient: Client;
 		let isFirst = true;
 		// The server has the message and has not accepted it yet.
-		const onMessage = async (imap) => {
+		const onMessage = async (imap: MockImapServer) => {
 			if (!isFirst) return;
 			isFirst = false;
 			const box = imap.getMailbox(drafts);
 			box.uidvalidity += 1000;
-			box.messages[0].uid = 50;
+			(box.messages[0] as StoredMessage).uid = 50;
 			// Twice: a refused call must not release the claim of the one that is sending.
 			for (let i = 0; i < 2; i++) during.push(await call(mcpClient, "send_draft", { uid: 50 }));
 		};
@@ -260,8 +316,8 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 
 	// By UID and before reading: a call that had read the draft could otherwise send it once the first has removed it.
 	it("refuses a second call for a UID that is being sent before it connects", async () => {
-		let during;
-		let again;
+		let during!: Reply<"send_draft">;
+		let again: () => Promise<Reply<"send_draft">>;
 		await withServers({ onMessage: async () => (during ??= await again()) }, async ({ mcp, smtp, uidOf }) => {
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "same uid", body: "x" });
 			const uid = await uidOf("same uid");
@@ -325,7 +381,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 	});
 
 	it("sends byte-identical drafts of two accounts, each once, the second while the first is being sent", async () => {
-		let whileSending;
+		let whileSending: (() => Promise<unknown>) | undefined;
 		await withServers({ plugins: [refuseDeleted], onMessage: () => whileSending?.() }, async (work) => {
 			await withServers({ plugins: [refuseDeleted] }, async (home) => {
 				const accounts = [work, home].map(({ port, smtp }, i) =>
@@ -339,7 +395,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 					for (const { port } of [work, home]) await appendRaw(port, drafts, rawDraft("same"));
 					const uid = await work.uidOf("same");
 					assert.equal(await home.uidOf("same"), uid);
-					let other;
+					let other!: Reply<"send_draft">;
 					whileSending = async () => (other = await call(mcp, "send_draft", { account: "a2", uid }));
 					const res = await call(mcp, "send_draft", { account: "a1", uid });
 					assert.equal(res.sent, true, res.error);
@@ -356,8 +412,8 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 	});
 
 	it("takes two accounts whose host or user differ only in letter case as one mailbox", async () => {
-		let during;
-		let again;
+		let during!: Reply<"send_draft">[];
+		let again: (account: string) => Promise<Reply<"send_draft">>;
 		const onMessage = async () => (during ??= [await again("a2"), await again("a3")]);
 		await withServers({ plugins: [refuseDeleted], onMessage }, async ({ smtp, port, uidOf }) => {
 			const settings = [{}, { IMAP_HOST: "LocalHost" }, { IMAP_USER: "TestUser" }].map((own, i) =>
@@ -383,11 +439,11 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 	});
 
 	/** ImapFlow's fetchOne on a server that gives a message other bytes at each read. */
-	const otherBytesEachRead = (original) => {
+	const otherBytesEachRead = (original: Method): Method => {
 		let reads = 0;
 		return async function (...args) {
-			const msg = await original.apply(this, args);
-			if (msg?.source) msg.source = Buffer.concat([Buffer.from(`X-Read: ${++reads}\r\n`), msg.source]);
+			const msg = (await original.apply(this, args)) as FetchMessageObject | false | undefined;
+			if (msg && msg.source) msg.source = Buffer.concat([Buffer.from(`X-Read: ${++reads}\r\n`), msg.source]);
 			return msg;
 		};
 	};
@@ -428,7 +484,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 				await call(mcp, "create_draft", { to: "a@example.com", subject: "unknown", body: "x" });
 				const uid = await uidOf("unknown");
 				const noLogout = () => () => Promise.reject(new Error("no logout"));
-				const noClose = (original) =>
+				const noClose = (original: Method): Method =>
 					function () {
 						original.call(this);
 						throw new Error("no close");
@@ -443,12 +499,12 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		}
 	});
 
-	for (const layout of ["gmail", "plain"]) {
+	for (const layout of ["gmail", "plain"] as const) {
 		it(`${layout} layout: forgets a draft that is gone or flagged \\Deleted, so the same text can be saved and sent again`, async () => {
 			await withServers({ layout }, async ({ mcp, smtp, port }) => {
 				for (let i = 1; i <= 2; i++) {
 					await appendRaw(port, LAYOUTS[layout].drafts, rawDraft("weekly"));
-					const { uid } = (await inspect(port, LAYOUTS[layout].drafts)).at(-1);
+					const { uid } = (await inspect(port, LAYOUTS[layout].drafts)).at(-1) as InspectedMessage;
 					const res = await call(mcp, "send_draft", { uid });
 					assert.equal(res.sent, true, res.error);
 					assert.match(res.draft, layout === "gmail" ? /^removed$/ : /^flagged \\Deleted/);
@@ -462,9 +518,9 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		await withServers({ layout: "plain" }, async ({ mcp, smtp, imap, port }) => {
 			const folder = LAYOUTS.plain.drafts;
 			await appendRaw(port, folder, rawDraft("undeleted"));
-			const { uid } = (await inspect(port, folder)).at(-1);
+			const { uid } = (await inspect(port, folder)).at(-1) as InspectedMessage;
 			assert.match((await call(mcp, "send_draft", { uid })).draft, /^flagged \\Deleted/);
-			const stored = imap.getMailbox(folder).messages.find((m) => m.uid === uid);
+			const stored = imap.getMailbox(folder).messages.find((m) => m.uid === uid) as StoredMessage;
 			stored.flags = stored.flags.filter((flag) => flag !== "\\Deleted");
 			const again = await call(mcp, "send_draft", { uid });
 			assert.equal(again.sent, true, again.error);
@@ -476,7 +532,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		await withServers({}, async ({ mcp, smtp, port }) => {
 			for (let i = 0; i < 2; i++) await appendRaw(port, drafts, rawDraft("twins"));
 			const uids = (await inspect(port, drafts)).map((m) => m.uid);
-			let during;
+			let during!: Reply<"send_draft">;
 			const res = await patched(
 				"append",
 				(original) =>
@@ -498,19 +554,23 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 	describe("once the server has accepted the message, no call fails", () => {
 		/** A method that rejects with `value` when `when` holds for its arguments, else does what it did. */
 		const rejecting =
-			(value, when = () => true) =>
-			(original) =>
+			(value: unknown, when: (...args: never[]) => boolean = () => true) =>
+			(original: Method): Method =>
 				function (...args) {
-					return when(...args) ? Promise.reject(value) : original.apply(this, args);
+					return when(...(args as never[])) ? Promise.reject(value) : original.apply(this, args);
 				};
 
 		for (const value of [null, undefined]) {
 			it(`send_draft reports a thrown ${value} from the Sent copy, the reopening or the removal`, async () => {
 				for (const [method, when, field] of [
 					["append", undefined, "sent_copy"],
-					["mailboxOpen", (path, options) => path === drafts && !options?.readOnly, "draft"],
+					[
+						"mailboxOpen",
+						(path: string, options?: { readOnly?: boolean }) => path === drafts && !options?.readOnly,
+						"draft",
+					],
 					["messageDelete", undefined, "draft"],
-				]) {
+				] as const) {
 					await withServers({}, async ({ mcp, smtp, uidOf }) => {
 						await call(mcp, "create_draft", { to: "a@example.com", subject: "no value", body: "x" });
 						const uid = await uidOf("no value");
@@ -528,7 +588,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			});
 
 			it(`send_email reports a thrown ${value} from the Sent copy or the connection made for it`, async () => {
-				for (const method of ["append", "connect"]) {
+				for (const method of ["append", "connect"] as const) {
 					await withServers({}, async ({ mcp, smtp }) => {
 						const res = await patched(method, rejecting(value), () =>
 							call(mcp, "send_email", { to: "a@example.com", subject: "no value", body: "x" }),
@@ -548,7 +608,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 				const odd = Object.create(null);
 				const res = await patched(
 					"messageFlagsAdd",
-					rejecting(odd, (range, flags) => flags.includes("\\Answered")),
+					rejecting(odd, (range: string, flags: string[]) => flags.includes("\\Answered")),
 					() => patched("append", rejecting({ message: odd }), () => call(mcp, "send_draft", { uid })),
 				);
 				assert.equal(res.sent, true, res.error);
@@ -563,7 +623,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 			await withServers({}, async ({ mcp, smtp, uidOf }) => {
 				await call(mcp, "create_draft", { to: "a@example.com", subject: "unclosed", body: "x" });
 				const uid = await uidOf("unclosed");
-				const failing = (fn) =>
+				const failing = <T>(fn: () => Promise<T>): Promise<T> =>
 					patched("logout", rejecting(new Error("no logout")), () =>
 						patched(
 							"close",
@@ -591,7 +651,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 
 		it("an SMTP transport that throws while closing doesn't fail an accepted send", async () => {
 			const createTransport = nodemailer.createTransport;
-			const patch = mock.method(nodemailer, "createTransport", (...args) => {
+			const patch = mock.method(nodemailer, "createTransport", (...args: Parameters<typeof createTransport>) => {
 				const transporter = createTransport(...args);
 				transporter.close = () => {
 					throw new Error("no close");
@@ -666,7 +726,7 @@ describe("nodemailer content access", () => {
 		try {
 			const config = loadConfig(
 				envFor(1, { SMTP_HOST: "127.0.0.1", SMTP_PORT: String(smtp.port), SMTP_SECURE: "false" }),
-			);
+			) as AccountConfig;
 			const base = { from: "me@example.com", to: "x@example.com", subject: "s" };
 			await assert.rejects(sendMessage(config, { ...base, text: { path: secretFile } }), /File access rejected/i);
 			await assert.rejects(
@@ -682,7 +742,7 @@ describe("nodemailer content access", () => {
 			await sendMessage(config, { ...base, text: "plain" });
 			assert.equal(smtp.received.length, 1, "a text message is sent");
 		} finally {
-			await new Promise((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
@@ -691,17 +751,17 @@ describe("nodemailer content access", () => {
 describe("SMTP failure after the message was handed over (D13)", () => {
 	const UNKNOWN =
 		/^Error: The SMTP connection failed after the message was handed over \(.+\), so it is unknown whether it was sent\. Check the Sent folder .* before retrying: a retry may send it twice\.$/;
-	let imap;
-	let port;
+	let imap: MockImapServer;
+	let port: number;
 	before(async () => {
 		imap = await startImap("gmail");
 		port = imap.address().port;
 	});
 	after(async () => {
-		await new Promise((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => imap.close(resolve));
 	});
 	/** `fn(mcp, smtp)` with an MCP client sending through a startFailingSmtp(fail) server. */
-	async function through(fail, fn) {
+	async function through(fail: SmtpFailure, fn: (mcp: Client, smtp: FailingSmtp) => Promise<void>): Promise<void> {
 		const smtp = await startFailingSmtp(fail);
 		const mcp = await connectMcp(
 			envFor(port, { ALLOW_SEND: "true", SMTP_HOST: "127.0.0.1", SMTP_PORT: String(smtp.port), SMTP_SECURE: "false" }),
@@ -713,7 +773,7 @@ describe("SMTP failure after the message was handed over (D13)", () => {
 			await new Promise((resolve) => smtp.server.close(resolve));
 		}
 	}
-	const draftLeft = async (subject) =>
+	const draftLeft = async (subject: string): Promise<InspectedMessage[]> =>
 		(await inspect(port, LAYOUTS.gmail.drafts)).filter(
 			(m) => m.parsed.subject === subject && !m.flags.includes("\\Deleted"),
 		);
@@ -724,24 +784,27 @@ describe("SMTP failure after the message was handed over (D13)", () => {
 			assert.match(sent.error ?? JSON.stringify(sent), UNKNOWN);
 			assert.equal(smtp.state.messages, 1, "the whole message reached the server");
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "d13 draft", body: "x" });
-			const [draft] = await draftLeft("d13 draft");
+			const [draft] = (await draftLeft("d13 draft")) as [InspectedMessage];
 			const res = await call(mcp, "send_draft", { uid: draft.uid });
 			assert.match(res.error ?? JSON.stringify(res), UNKNOWN);
 			assert.equal(smtp.state.messages, 2);
 			assert.equal((await draftLeft("d13 draft")).length, 1, "the draft is left as it was");
-			assert.ok(!(await inspect(port, LAYOUTS.gmail.sent)).some((m) => /^d13 /.test(m.parsed.subject)), "no Sent copy");
+			assert.ok(
+				!(await inspect(port, LAYOUTS.gmail.sent)).some((m) => /^d13 /.test(String(m.parsed.subject))),
+				"no Sent copy",
+			);
 		});
 	});
 
 	it("a refusal before DATA, or a connection dropped on DATA, stays a plain error (nothing was handed over)", async () => {
-		for (const fail of ["refuse-rcpt", "drop-before-data"]) {
+		for (const fail of ["refuse-rcpt", "drop-before-data"] as const) {
 			await through(fail, async (mcp, smtp) => {
 				const sent = await call(mcp, "send_email", { to: "a@example.com", subject: `d13 ${fail}`, body: "x" });
 				assert.ok(sent.error, JSON.stringify(sent));
 				assert.doesNotMatch(sent.error, /unknown whether/, fail);
 				if (fail === "refuse-rcpt") assert.match(sent.error, /550 No such user/);
 				await call(mcp, "create_draft", { to: "a@example.com", subject: `d13 draft ${fail}`, body: "x" });
-				const [draft] = await draftLeft(`d13 draft ${fail}`);
+				const [draft] = (await draftLeft(`d13 draft ${fail}`)) as [InspectedMessage];
 				const res = await call(mcp, "send_draft", { uid: draft.uid });
 				assert.ok(res.error && !/unknown whether/.test(res.error), `${fail}: ${res.error}`);
 				assert.equal(smtp.state.messages, 0, `${fail}: no message reached the server`);
@@ -770,14 +833,14 @@ describe("SMTP failure after the message was handed over (D13)", () => {
 				subject: "d13 some draft",
 				body: "x",
 			});
-			const [draft] = await draftLeft("d13 some draft");
+			const [draft] = (await draftLeft("d13 some draft")) as [InspectedMessage];
 			const res = await call(mcp, "send_draft", { uid: draft.uid });
 			assert.equal(res.sent, true, res.error);
 			assert.deepEqual([res.accepted, res.rejected], [["b@example.com"], ["nobody@example.com"]]);
 			assert.equal(smtp.received.length, 2);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
 		}
 	});
 
@@ -797,7 +860,7 @@ describe("SMTP failure after the message was handed over (D13)", () => {
 			assert.doesNotMatch(sent.error, /unknown whether/);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => refusing.server.close(resolve));
+			await new Promise<void>((resolve) => refusing.server.close(resolve));
 		}
 	});
 });
@@ -812,7 +875,7 @@ describe("2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch
 		);
 		try {
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "once", body: "x" });
-			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "once").uid;
+			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "once")?.uid;
 			assert.match((await call(mcp, "send_draft", { uid })).error, /unknown whether it was sent/);
 			assert.equal(smtp.state.messages, 1);
 			const again = await call(mcp, "send_draft", { uid });
@@ -823,7 +886,7 @@ describe("2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch
 			assert.equal(smtp.state.messages, 1, "not sent twice");
 			// Another draft is not affected.
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "other", body: "x" });
-			const other = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "other").uid;
+			const other = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "other")?.uid;
 			assert.match(
 				(await call(mcp, "send_draft", { uid: other })).error,
 				/unknown whether it was sent/,
@@ -833,14 +896,14 @@ describe("2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch
 		} finally {
 			await mcp.close();
 			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 
 	it("send_draft fetches at most 25 MiB + 1 byte of the source, whatever size the server reported", async () => {
-		const fetches = [];
-		const record = (s) => {
-			const original = s.getCommandHandler("UID FETCH");
+		const fetches: string[] = [];
+		const record = (s: MockImapServer) => {
+			const original = s.getCommandHandler("UID FETCH") as CommandHandler;
 			s.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
 				fetches.push(String(data));
 				return original(connection, parsed, data, callback);
@@ -858,7 +921,7 @@ describe("2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch
 		);
 		try {
 			await call(mcp, "create_draft", { to: "a@example.com", subject: "bounded", body: "x" });
-			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "bounded").uid;
+			const uid = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "bounded")?.uid;
 			fetches.length = 0;
 			assert.equal((await call(mcp, "send_draft", { uid })).sent, true);
 			const source = fetches.filter((f) => /BODY(\.PEEK)?\[\]/i.test(f));
@@ -866,8 +929,8 @@ describe("2.1.1: send_draft after an unknown outcome (CS5) and its bounded fetch
 			for (const f of source) assert.match(f, /BODY\.PEEK\[\]<0\.26214401>/i, f);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => smtp.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => smtp.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 });
@@ -879,10 +942,10 @@ describe("the Sent copy when the server's connection is not logged in", () => {
 		const mcp = await connectMcp(envFor(imap.address().port, sendEnv(out)));
 		const sent = LAYOUTS.gmail.sent;
 		const failed = `failed: the copy was not saved to "${sent}": the IMAP connection is not logged in`;
-		const append = ImapFlow.prototype.append;
+		const append = ImapFlow.prototype.append as unknown as Method;
 		try {
 			const draft = await call(mcp, "create_draft", { to: "a@example.com", subject: "d", body: "x" });
-			mock.method(ImapFlow.prototype, "append", function (path, ...rest) {
+			mock.method(ImapFlow.prototype, "append", function (this: ImapFlow, path: string, ...rest: unknown[]) {
 				return path === sent ? false : append.call(this, path, ...rest);
 			});
 			const email = await call(mcp, "send_email", { to: "a@example.com", subject: "s", body: "x" });
@@ -893,8 +956,8 @@ describe("the Sent copy when the server's connection is not logged in", () => {
 		} finally {
 			mock.restoreAll();
 			await mcp.close();
-			await new Promise((resolve) => out.server.close(resolve));
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => out.server.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 });
@@ -902,7 +965,7 @@ describe("the Sent copy when the server's connection is not logged in", () => {
 // 2.3 audit, AC2: nodemailer's "Invalid login: <the server's whole reply>" was the error, password and all.
 describe("a refused SMTP login (2.3 audit, AC2)", () => {
 	const PASS = "Hunter2-Secret";
-	let smtp;
+	let smtp: SMTPServer;
 	before(async () => {
 		smtp = new SMTPServer({
 			authOptional: false,
@@ -911,16 +974,19 @@ describe("a refused SMTP login (2.3 audit, AC2)", () => {
 			logger: false,
 			onAuth(auth, session, cb) {
 				const plain = Buffer.from(`\0${auth.username}\0${auth.password}`).toString("base64");
-				const text = `bad credentials for ${auth.username}: ${auth.password.toUpperCase()} (${plain})\u001b[2J\r\nnext ${"x".repeat(2000)}`;
+				// AUTH PLAIN and LOGIN, which this server offers, give a password.
+				const password = auth.password as string;
+				const text = `bad credentials for ${auth.username}: ${password.toUpperCase()} (${plain})\u001b[2J\r\nnext ${"x".repeat(2000)}`;
 				cb(Object.assign(new Error(text), { responseCode: 535 }));
 			},
 		});
-		await new Promise((resolve) => smtp.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => smtp.listen(0, "127.0.0.1", resolve));
 	});
-	after(() => new Promise((resolve) => smtp.close(resolve)));
+	after(() => new Promise<void>((resolve) => smtp.close(resolve)));
 
 	it("names the account and SMTP, replaces the password in any form, and is one line of at most 300 characters", async () => {
-		const port = smtp.server.address().port;
+		const { port } = smtp.server.address() as AddressInfo;
+		// Only what sendMessage reads.
 		const config = {
 			name: "work",
 			smtp: {
@@ -932,7 +998,7 @@ describe("a refused SMTP login (2.3 audit, AC2)", () => {
 				pass: PASS,
 				rejectUnauthorized: true,
 			},
-		};
+		} as AccountConfig;
 		const err = await sendMessage(config, {
 			from: "me@example.com",
 			to: "you@example.com",
@@ -955,7 +1021,7 @@ describe("a refused SMTP login (2.3 audit, AC2)", () => {
 
 	it("through send_email: the same error, for the single account", async () => {
 		const imap = await startImap("gmail");
-		const port = smtp.server.address().port;
+		const { port } = smtp.server.address() as AddressInfo;
 		const env = envFor(imap.address().port, {
 			ALLOW_SEND: "true",
 			SMTP_HOST: "127.0.0.1",
@@ -974,7 +1040,7 @@ describe("a refused SMTP login (2.3 audit, AC2)", () => {
 			assert.doesNotMatch(res.error, /hunter2/i);
 		} finally {
 			await mcp.close();
-			await new Promise((resolve) => imap.close(resolve));
+			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	});
 });
