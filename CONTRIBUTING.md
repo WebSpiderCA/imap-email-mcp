@@ -72,7 +72,7 @@ To run one file, or the tests whose title matches:
 
 ```bash
 node --test --import ./test/support/nodelay.ts test/organise.test.js
-node --test --import ./test/support/nodelay.ts --test-name-pattern "rejects UID ranges" test/tools.test.js
+node --test --import ./test/support/nodelay.ts --test-name-pattern "rejects UID ranges" test/tools.test.ts
 ```
 
 `nodelay.ts` only makes the mock connections faster. A few tests are skipped on Windows, which has no file modes, and a few

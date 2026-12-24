@@ -1,6 +1,6 @@
 // The names (B69, D28, D48): the npm package's, which the README's configs start, and the one people see. What keeps the
-// old name on purpose is checked where it is used: the credential marker (credentials.test.js), the handshake's name
-// (entry.test.ts) and the IMAP ID (config.test.js).
+// old name on purpose is checked where it is used: the credential marker (credentials.test.ts), the handshake's name
+// (entry.test.ts) and the IMAP ID (config.test.ts).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";

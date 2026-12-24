@@ -713,7 +713,7 @@ describe("configuration", () => {
 				"kept as written (trimmed)",
 			);
 			assert.deepEqual(check(" sig.txt "), ['SIGNATURE_FILE "sig.txt" must be an absolute path']);
-			const existing = join(".", "test", "config.test.js");
+			const existing = join(".", "test", "config.test.ts");
 			assert.ok(
 				existsSync(join(fileURLToPath(new URL("..", import.meta.url)), existing)),
 				"the relative path names a file that exists",

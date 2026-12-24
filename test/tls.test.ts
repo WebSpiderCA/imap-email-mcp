@@ -1,5 +1,5 @@
 // B64: certificate checking stays on unless *_TLS_REJECT_UNAUTHORIZED=false. This half reads the source; the half that
-// runs the server against untrusted certificates is in test/config.test.js ('STARTTLS required').
+// runs the server against untrusted certificates is in test/config.test.ts ('STARTTLS required').
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
