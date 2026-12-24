@@ -243,6 +243,20 @@ describe('which HTML is turned into text', () => {
     }
   });
 
+  it('a pasted picture is left out wherever its address stands in the tag', async () => {
+    const bytes = 'iVBO'.repeat(MAX_HTML_CHARS / 2);
+    const src = `src="data:image/png;base64,${bytes}"`;
+    for (const tag of [
+      `<img ${src} alt="Photo" width=9>`,
+      `<img alt="Photo" ${src}>`,
+      `<img ${src} style="background: url(data:image/png;base64,${bytes})" alt='Photo'/>`,
+    ]) {
+      const { text, htmlSkipped } = await readMail(Buffer.from(`${HTML}<p>Before</p>${tag}<p>After</p>`));
+      assert.equal(text.replace(/\s+/g, ' '), 'Before Photo [data:image/png;base64,] After');
+      assert.equal(htmlSkipped, undefined);
+    }
+  });
+
   it('no HTML is made of a very long plain text beside HTML', async () => {
     const parts = [`${PLAIN}${'x\r\n'.repeat(MAX_HTML_CHARS / 2 + 1)}`, `${HTML}<p>Two</p>`];
     const { mail, text } = await readMail(Buffer.from(mime('mixed', parts)), { html: true });

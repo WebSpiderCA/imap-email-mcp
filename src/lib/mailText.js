@@ -106,6 +106,7 @@ function withoutBulk(html) {
   let length = 0;
   let from = 0;
   let elements = 0;
+  let attributes = 0;
   /** The HIDDEN element being read: the index after its start tag, and how many elements are open with it. */
   let hidden;
   /** Keeps the HTML up to `to`, then `instead` for what stands there up to `next`. */
@@ -121,7 +122,13 @@ function withoutBulk(html) {
   };
   const parser = new Parser({
     ontext: check,
-    onattribute: check,
+    /**
+     * Stops at more attributes than MAX_HTML_CHARS has room for (each takes 2 characters or more). Where the tag has got to
+     * says nothing yet: a picture in it is only shortened at its end.
+     */
+    onattribute() {
+      if (!hidden && ++attributes > MAX_HTML_CHARS / 2) parser.pause();
+    },
     /** Empties a comment. */
     oncomment() {
       if (!hidden) replace(parser.startIndex, '<!---->', parser.endIndex + 1);
