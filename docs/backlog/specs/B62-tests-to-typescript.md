@@ -290,3 +290,7 @@ back it is 306, and 16 to 18: both fail.
 | Nit: `trimStorage` in `test/trim.test.ts` names the folder `Archive` itself, not by the layout's `archive` | Fixed: the old test's own lines, with a cast |
 | Nit: `test/read.test.ts`, the cast of an attachment to `{ embedded?: boolean }` has no comment | Fixed |
 | Nit: `test/newsince.test.ts`, the kept copies are typed as a list of one before their number is checked | Fixed: after it |
+
+### B62c review (PR #95), step 3: fix check 1
+
+omp on af24c7c: confirmed, nothing new. 2 minutes, 28 K tokens in (0.4 M cached), 10 K out, under $0.01. No nit is left over.
