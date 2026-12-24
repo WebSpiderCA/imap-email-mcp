@@ -74,7 +74,12 @@ jobs:
           SBOM: ${{ steps.check.outputs.sbom }}
         run: |
           mkdir release-text
-          npm sbom --package-lock-only --omit=dev --sbom-format=spdx > "release-text/$SBOM"
+          # npm 10 and 11 call a package invalid that is both bundled and overridden (domutils), and then write no SBOM. So
+          # it is made from a copy that doesn't say what is bundled: the packages and versions are the same.
+          mkdir "$RUNNER_TEMP/sbom"
+          cp package.json package-lock.json "$RUNNER_TEMP/sbom"
+          (cd "$RUNNER_TEMP/sbom" && npm pkg delete bundleDependencies &&
+            npm sbom --package-lock-only --omit=dev --sbom-format=spdx) > "release-text/$SBOM"
           node scripts/changelog-section.js "$VERSION" "$GITHUB_SHA" > release-text/notes.md
           cat release-text/notes.md >> "$GITHUB_STEP_SUMMARY"
           cd release-text
@@ -140,6 +145,8 @@ jobs:
           npm install --no-audit "$GITHUB_WORKSPACE/$TARBALL"
           # Not a check: what npm audit tells someone who installs the package goes into the run's summary.
           { echo '### npm audit for someone who installs the package'; echo '```text'; npm audit || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: check that the installed server loads the fixed domutils
+        run: node scripts/check-bundle.js "$RUNNER_TEMP/try/node_modules/$(node -p 'require("./package.json").name')"
       - name: start its command, and list its tools as an MCP client does
         env:
           IMAP_HOST: 127.0.0.1

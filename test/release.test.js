@@ -397,6 +397,12 @@ const TARBALL = "owner-some-pkg-1.1.0.tgz";
 const SBOM = "owner-some-pkg-1.1.0.spdx.json";
 const hash = (algorithm, text, encoding) => createHash(algorithm).update(text).digest(encoding);
 
+/** This process's environment, with bash's and Node's folders first on PATH. */
+function bashEnv() {
+	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
+	return { ...inherited, PATH: [dirname(BASH), dirname(process.execPath), process.env.PATH].join(delimiter) };
+}
+
 /**
  * Runs a step's script as GitHub does, in a folder whose release/ holds `files`, with stand-ins for npm, curl, git and gh:
  * each call of npm and gh goes to calls.txt, gh answers from GH_DRAFTS (one line per release of the tag, or "broken"), curl
@@ -427,12 +433,10 @@ function runStep(script, env = {}, files = [TARBALL, SBOM, "notes.md"]) {
 		}
 	`;
 	writeFileSync(join(cwd, "step.sh"), `${standIns}\n${script}`);
-	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
 	const { status, stdout, stderr } = spawnSync(BASH, ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], {
 		cwd,
 		env: {
-			...inherited,
-			PATH: [dirname(BASH), dirname(process.execPath), process.env.PATH].join(delimiter),
+			...bashEnv(),
 			GITHUB_EVENT_NAME: "push",
 			GITHUB_REF: "refs/tags/v1.1.0",
 			GITHUB_REPOSITORY: "Owner/some-pkg",
@@ -509,6 +513,30 @@ describe("release.yml's steps, with stand-ins for its programs (B71)", { skip: !
 		assert.match(broken.output, /answered 503/);
 		assert.deepEqual([other.status, broken.status], [1, 1]);
 		assert.deepEqual([...same.calls, ...other.calls, ...broken.calls], []);
+	});
+
+	it("writes an SBOM with the versions of the lock file, though npm 10 and 11 refuse one with a bundled override (B91)", () => {
+		const cwd = makeFolder();
+		const files = ["package.json", "package-lock.json"];
+		for (const file of files) writeFileSync(join(cwd, file), readProjectFile(file));
+		mkdirSync(join(cwd, "temp"));
+		const script = stepScript("check", "write the SBOM and the release's text");
+		writeFileSync(join(cwd, "step.sh"), script.slice(0, script.indexOf("node scripts/changelog-section.js")));
+		const { status, stdout, stderr } = spawnSync(BASH, ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], {
+			cwd,
+			env: { ...bashEnv(), RUNNER_TEMP: "temp", SBOM },
+			encoding: "utf8",
+			timeout: 60000,
+			windowsHide: true,
+		});
+		assert.equal(status, 0, stdout + stderr);
+		const { packages } = JSON.parse(readFileSync(join(cwd, "release-text", SBOM), "utf8"));
+		const locked = JSON.parse(readProjectFile("package-lock.json")).packages["node_modules/domutils"].version;
+		assert.deepEqual(
+			packages.filter(({ name }) => name === "domutils").map(({ versionInfo }) => versionInfo),
+			[locked],
+		);
+		assert.equal(readFileSync(join(cwd, "package.json"), "utf8"), readProjectFile("package.json"));
 	});
 
 	it("says whether the release exists, once the files and the tag are right", () => {

@@ -87,6 +87,16 @@ jobs:
         run: >-
           node --test --test-timeout=120000 --import ./test/support/nodelay.js test/entry.test.js test/credentials.test.js test/config.test.js
           test/accounts.test.js test/attachments.test.js
+      # mailparser is packed inside the package (B91), so what a user gets differs from this checkout's node_modules.
+      - name: the packed tarball, installed in an empty folder, loads the fixed domutils and starts
+        shell: bash
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/try"
+          (cd "$RUNNER_TEMP/try" && echo '{ "private": true }' > package.json && npm install --no-audit "$RUNNER_TEMP"/*.tgz)
+          installed="$RUNNER_TEMP/try/node_modules/$(node -p 'require("./package.json").name')"
+          node scripts/check-bundle.js "$installed"
+          IMAP_MCP_ENTRY="$installed/dist/index.js" node --test --test-timeout=120000 --import ./test/support/nodelay.js test/entry.test.js
 
   # npm test's tests once more, measuring how much of src/ they run (B63). The floor is enforced in this job only, since
   # the figures differ by Node version and platform. The three numbers are this job's own measured figures, rounded down.
