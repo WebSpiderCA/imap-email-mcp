@@ -17,9 +17,9 @@ cut with.
 
 PRs [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references) and [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) (fixes from the 3.0 audit); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
 
-**Compatibility:** no tool, argument, result field or setting was renamed or removed. Three things can stop an existing
-setup from starting (Breaking below): a client config that names `src/index.js`, a Node.js older than 22.18, and a
-setting or a state folder that the server used to accept and now refuses, saying which. Some arguments that used to be
+**Compatibility:** no tool, argument, result field or setting was renamed or removed. Four things can stop an existing
+setup from starting (Breaking below): a client config that names `src/index.js`, a Node.js older than 22.18, a
+setting or a state folder that the server used to accept and now refuses, saying which, and sending turned on without an address to send from. Some arguments that used to be
 guessed at or ignored are now errors, and nothing is changed then: a recipient that can't be read, `include_html`, `seen`, `flagged` and `permanent`
 with anything but `true` or `false`, and dates before 1900. Results have more in them: `structuredContent` on four
 tools, `not_updated` for one `uid` too, `disconnect` after a send, a draft's `bcc` and what became of its other text part, `html_skipped` and `has_html` for HTML that isn't in the text, and, with several accounts, `scanned` in more cases.
@@ -50,6 +50,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   doesn't start. A blank setting still counts as not set; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no
   longer hides a set `IMAP_AUTH_TIMEOUT`. See [How to give a
   setting](docs/reference/configuration.md#how-to-give-a-setting).
+- **`ALLOW_SEND` needs an address to send from.** With a login that isn't an address (`jsmith`), or an `EMAIL_FROM` that is
+  only a name, and `ALLOW_SEND=true`, the server doesn't start, and says so: set `EMAIL_FROM` to an address, such as
+  `Your Name <you@example.com>`. `send_email` used to send such an email without a sender (see Fixed).
 - **On Linux and macOS an `IMAP_STATE_DIR` that doesn't exist yet can stop the server at startup.** The nearest folder
   above it that exists, and every folder above that, must be yours (or root's) and writable only by its owner. 2.3.0
   already asks that of an `IMAP_STATE_DIR` that exists, and of the accounts file. Run `chmod go-w` on the folder at
@@ -152,6 +155,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   sent it again. A server that stops answering then now has 15 seconds (`IMAP_CONNECTION_TIMEOUT`), and longer for a large
   message; the result has `sent: true`, and `sent_copy` says that the copy may be missing. The tools' descriptions now say that a
   call without an answer may have sent the email. In 2.3.0 too.
+- **`send_email` no longer sends an email without a sender.** With a login that isn't an address and no `EMAIL_FROM`, it sent
+  the email without a From and said `sent: true`; the reader saw no sender, and no refusal could come back. It is now
+  refused, as `send_draft` always did. `create_draft` and `update_draft` say `no_from` when the draft has no sender. In 2.3.0 too.
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.

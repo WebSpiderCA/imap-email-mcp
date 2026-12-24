@@ -13,7 +13,7 @@ import { type AddressInfo, connect, createServer as createNetServer, type Server
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildRaw } from "../src/lib/compose.ts";
-import { loadConfig } from "../src/lib/config.ts";
+import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
 import type { AccountConfig } from "../src/types/index.ts";
 import type { CommandHandler, MockImapServer, MockPlugin, StoredMessage } from "./support/hoodiecrow.ts";
@@ -1179,6 +1179,44 @@ describe("send_email's answer when the IMAP server is slow or silent after the s
 				tools.find((tool) => tool.name === name)?.description ?? "",
 				/no answer in time .* may have been sent/,
 			);
+		}
+	});
+});
+
+describe("no address to send from: EMAIL_FROM without one, or a login that isn't an address", () => {
+	it("send_email and send_draft are refused before any connection, and a draft says that it has no sender", async (t) => {
+		const imap = await startImap("gmail");
+		t.after(() => imap.close());
+		const smtp = await startSmtp();
+		t.after(() => smtp.server.close());
+		let connections = 0;
+		smtp.server.server.on("connection", () => connections++);
+		const { port } = imap.address() as AddressInfo;
+		// The login is testuser.
+		const { EMAIL_FROM: _, ...login } = envFor(port, sendEnv(smtp));
+		const message = { to: "a@example.com", subject: "s", body: "b" };
+		for (const env of [login, { ...login, EMAIL_FROM: "Jane Doe" }]) {
+			const mcp = await connectMcp(env);
+			t.after(() => mcp.close());
+			const none = "Error: EMAIL_FROM has no address to send from";
+			assert.equal((await call(mcp, "send_email", message)).error, none);
+			const draft = await call(mcp, "create_draft", message);
+			assert.match(draft.no_from, /^the draft has no sender: EMAIL_FROM /);
+			const updated = await call(mcp, "update_draft", { uid: draft.uid, subject: "t" });
+			assert.match(updated.no_from, /^the draft has no sender: EMAIL_FROM /);
+			assert.equal((await call(mcp, "send_draft", { uid: updated.new_uid })).error, none);
+			assert.match(
+				validateConfig(loadConfig(env)).join(),
+				/^EMAIL_FROM must hold an address while ALLOW_SEND is on, [^,]+$/,
+			);
+			assert.deepEqual(validateConfig(loadConfig({ ...env, ALLOW_SEND: "false" })), [], "reading needs none");
+		}
+		assert.equal(connections, 0);
+		for (const change of [{ EMAIL_FROM: "Jane <jane@example.com>" }, { SMTP_USER: "jane@example.com" }]) {
+			assert.deepEqual(validateConfig(loadConfig({ ...login, ...change })), []);
+			const mcp = await connectMcp({ ...login, ...change });
+			t.after(() => mcp.close());
+			assert.equal((await call(mcp, "create_draft", message)).no_from, undefined);
 		}
 	});
 });

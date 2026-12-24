@@ -12,7 +12,7 @@ import { INDEX_PATH, indexEnv } from "./support/mcp.ts";
 describe("the entry point over stdio (B28)", () => {
 	it("starts, says it is running, and lists the tools the sources define for the same settings", async () => {
 		// Nothing listens on this host: listing tools opens no IMAP connection.
-		const settings = { IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD: "p", ALLOW_SEND: "true" };
+		const settings = { IMAP_HOST: "127.0.0.1", IMAP_USER: "u@x.example", IMAP_PASSWORD: "p", ALLOW_SEND: "true" };
 		const transport = new StdioClientTransport({
 			command: process.execPath,
 			args: [INDEX_PATH],

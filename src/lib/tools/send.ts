@@ -264,8 +264,8 @@ export const sendHandlers = {
 	 * @param given The call's arguments (untrusted). A Markdown body (bodyArgs), a forward's (forwardOptions, which also
 	 *   needs a `to`) and attachments (outboxAttachments) are checked first, before any connection; so are the others of a
 	 *   new message (replyOptions, mailFromArgs). For a reply or a forward the others are checked after connecting (draftFromArgs).
-	 * @return A promise of SendEmailResult. Rejects, nothing sent, in this order: with InputError when sending is off or
-	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST); as bodyArgs, forwardOptions and outboxAttachments throw; for a
+	 * @return A promise of SendEmailResult. Rejects, nothing sent, in this order: with InputError when sending is off,
+	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST) or EMAIL_FROM has no address; as bodyArgs, forwardOptions and outboxAttachments throw; for a
 	 *   reply or a forward, as withImap and draftFromArgs reject; for a new message, as replyOptions and mailFromArgs throw; as
 	 *   buildRaw rejects and checkMessageSize throws. Then rejects as sendMessage does when the send fails: with "unknown
 	 *   whether it was sent" (D13) when the connection failed after the server had the message.
@@ -273,6 +273,8 @@ export const sendHandlers = {
 	async send_email(config: AccountConfig, given: ArgsOf<typeof SEND_EMAIL_INPUT>): Promise<SendEmailResult> {
 		if (!config.allowSend) throw new InputError(SEND_DISABLED.send_email);
 		if (!config.smtp.host) throw new InputError("SMTP_HOST is not configured");
+		// As send_draft: without an address the email would go out without a From, and no refusal could come back.
+		envelopeSender(config);
 		const args = bodyArgs(given);
 		const forward = forwardOptions(args);
 		// Read once, only now that sending is allowed: the message sent and its Sent copy are built from these bytes.

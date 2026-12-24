@@ -868,7 +868,7 @@ describe("configuration", () => {
 			["ALLOW_PERMANENT_DELETE", "allowPermanentDelete"],
 		] as const) {
 			for (const value of ["ture", "enabled", "2", "y"]) {
-				const config = loadAccount({ ...base, [name]: value });
+				const config = loadAccount({ ...base, EMAIL_FROM: "u@x.example", [name]: value });
 				assert.deepEqual(validateConfig(config), [
 					`${name} must be true, yes, on or 1, or false, no, off or 0 (got "${value}")`,
 				]);
@@ -879,7 +879,7 @@ describe("configuration", () => {
 				[["false", "No", " off ", "0", "", " "], false],
 			] as const)
 				for (const value of values) {
-					const config = loadAccount({ ...base, [name]: value });
+					const config = loadAccount({ ...base, EMAIL_FROM: "u@x.example", [name]: value });
 					assert.deepEqual([config[key], validateConfig(config)], [on, []], `${name}="${value}"`);
 				}
 		}
@@ -1275,7 +1275,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.deepEqual(problems({ IMAP_TOOLS: "read,Download_Attachment" }), [
 			"IMAP_TOOLS: download_attachment needs ATTACHMENT_DIR",
 		]);
-		assert.deepEqual(problems({ IMAP_TOOLS: "read,send_email", ALLOW_SEND: "true" }), []);
+		assert.deepEqual(problems({ IMAP_TOOLS: "read,send_email", ALLOW_SEND: "true", EMAIL_FROM: "u@x.example" }), []);
 		assert.deepEqual(problems({ IMAP_TOOLS: "read,send,attachments" }), []);
 		assert.deepEqual(names({ IMAP_TOOLS: "read,send,attachments" }), [
 			"list_folders",
@@ -1386,7 +1386,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 
 	/** index.ts run with `extra`; resolves with its exit code and stderr once it has started (stdin then closed) or stopped. */
 	async function startIndex(extra: Settings): Promise<{ code: number | null; stderr: string }> {
-		const env = indexEnv({ IMAP_HOST: "127.0.0.1", IMAP_USER: "u", IMAP_PASSWORD: "p", ...extra });
+		const env = indexEnv({ IMAP_HOST: "127.0.0.1", IMAP_USER: "u@x.example", IMAP_PASSWORD: "p", ...extra });
 		const child = spawn(process.execPath, [INDEX_PATH], {
 			env,
 			stdio: ["pipe", "pipe", "pipe"],

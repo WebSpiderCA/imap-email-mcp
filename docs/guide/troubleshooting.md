@@ -164,6 +164,14 @@ SMTP_HOST "<host>" is not IMAP_HOST, so the IMAP password is not sent to it: set
 
 With `ALLOW_SEND=true`, an SMTP server under another name needs its own password setting. If it is the same password, set `SMTP_PASSWORD_CREDENTIAL` to the same name as `IMAP_PASSWORD_CREDENTIAL`.
 
+### There is no address to send from
+
+```text
+EMAIL_FROM must hold an address while ALLOW_SEND is on, such as Your Name <you@example.com> …
+```
+
+Your login isn't an address, or `EMAIL_FROM` is only a name. Set `EMAIL_FROM` to your name and address.
+
 ### The stored password can't be read
 
 ```text

@@ -26,6 +26,7 @@ import { STATE_FILE, stateDirProblem } from "./checkState.ts";
 import { ownAddresses } from "./compose.ts";
 import { logFileNames, logFileProblem } from "./logFile.ts";
 import { LOG_LEVELS, Logger } from "./logger.ts";
+import { senderAddress } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
 
@@ -663,7 +664,7 @@ export function validateConfig(config: Config): string[] {
  * @param options `account` and `server`: which checks run; both by default.
  * @return The problems: the missing IMAP_HOST, IMAP_USER and password; a password set twice; a credential name starting
  *   with "-" or holding NUL; `invalid`; IMAP_TOOLS' problems; MAX_BODY_CHARS outside MIN_CHARS to MAX_CHARS_CEILING;
- *   SMTP_SAVE_SENT not auto, true or false; sending to another SMTP host without its own password; SIGNATURE_FILE's
+ *   SMTP_SAVE_SENT not auto, true or false; sending to another SMTP host without its own password, or without an address to send from; SIGNATURE_FILE's
  *   error; MAX_ATTACHMENT_BYTES over 100 MiB; IMAP_STATE_DIR's problem; IMAP_LOG_FILE's (logProblems);
  *   ATTACHMENT_DIR's error. Throws as validateConfig does, and TypeError when `options` is null.
  */
@@ -708,6 +709,13 @@ function configProblems(config: Config, { account = true, server = true }: Probl
 				`SMTP_HOST "${config.smtp.host}" is not IMAP_HOST, so the IMAP password is not sent to it: set SMTP_PASSWORD or ` +
 					"SMTP_PASSWORD_CREDENTIAL (it may name the same credential as IMAP_PASSWORD_CREDENTIAL), or leave SMTP_HOST unset " +
 					"to send through IMAP_HOST",
+			);
+		}
+		// Without a login there is no sender either, which is reported as missing already.
+		if (config.allowSend && config.imap.user && !senderAddress(config.from)) {
+			problems.push(
+				"EMAIL_FROM must hold an address while ALLOW_SEND is on, such as Your Name <you@example.com> (when it isn't set, the " +
+					"sender is SMTP_USER or IMAP_USER, which must then be an address)",
 			);
 		}
 		if (config.signatureFile) {

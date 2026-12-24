@@ -7,7 +7,6 @@
 
 import type { ImapFlow } from "imapflow";
 import type { AddressObject, EmailAddress, ParsedMail } from "mailparser";
-import addressparser from "nodemailer/lib/addressparser";
 
 import type { AccountConfig } from "../types/index.ts";
 import type { replyContext } from "./compose.ts";
@@ -17,6 +16,7 @@ import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
+import { senderAddress } from "./recipients.ts";
 import { parseUid } from "./validation.ts";
 
 /** The client markAnswered flags with: imapflow's, of which mailboxOpen, search (searchUids) and messageFlagsAdd are used. */
@@ -339,7 +339,7 @@ export function envelopeRecipients(parsed: RecipientHeaders): string[] {
  *   is null or undefined.
  */
 export function envelopeSender(config: Pick<AccountConfig, "from">): string {
-	const first = addressparser(config.from || "", { flatten: true }).find((a) => a.address);
-	if (!first) throw new InputError("EMAIL_FROM has no address to send from");
-	return first.address;
+	const address = senderAddress(config.from);
+	if (!address) throw new InputError("EMAIL_FROM has no address to send from");
+	return address;
 }

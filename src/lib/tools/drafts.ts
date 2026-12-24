@@ -83,8 +83,11 @@ type DraftToolsConfig = Pick<ToolConfig, "maxBodyChars" | "attachmentDir" | "max
  */
 type OldDraftState = OriginalState | "not-opened" | "unknown";
 
-/** The recipients of a draft as it was saved, for a result: each header's addresses as one line, when it has any. */
-type SavedRecipients = Partial<Record<RecipientField, string>>;
+/**
+ * What a result says of a draft's addresses as it was saved: each recipient header's as one line, when it has any, and
+ * no_from (NO_FROM) when it has no sender.
+ */
+type SavedAddresses = Partial<Record<RecipientField | "no_from", string>>;
 
 /**
  * update_draft's message, for MailComposer (buildRaw): the draft's headers, bodies and threading, each kept or
@@ -132,7 +135,7 @@ type CreatedDraft = {
 	folder: string;
 	uid: number | null;
 	subject: string;
-} & SavedRecipients &
+} & SavedAddresses &
 	ReturnType<typeof replyResult> &
 	ReturnType<typeof forwardedResult> & {
 		reply_to_differs?: ReplyToDiffers;
@@ -154,7 +157,7 @@ type UpdatedDraft = {
 	new_uid: number | null;
 	old_uid: number;
 	old_draft: string;
-} & SavedRecipients & {
+} & SavedAddresses & {
 		text?: string;
 		html?: string;
 		removed_images?: KeptDraftAttachment[];
@@ -178,6 +181,11 @@ const OLD_DRAFT_MESSAGES: Record<OldDraftState, string> = {
 	unknown:
 		"may still be in Drafts: the new version was saved, but removing the old one failed part-way (the connection was lost, or the server failed) (do not retry: check Drafts and delete the old draft in your mail client)",
 };
+
+/** A draft's no_from: EMAIL_FROM, or the login used without one, holds no address. */
+const NO_FROM =
+	"the draft has no sender: EMAIL_FROM (or the login, when it isn't set) holds no address. Most mail programs fill in their " +
+	"own; send_draft refuses it";
 
 /** update_draft's html when a draft that had HTML has none now (D61). */
 const HTML_REMOVED =
@@ -225,16 +233,17 @@ function keptAddresses(value: AddressObject | AddressObject[] | null | undefined
 }
 
 /**
- * A draft's recipients as they were written, read back from its bytes as send_draft will read them, so what a result says
+ * A draft's addresses as they were written, read back from its bytes as send_draft will read them, so what a result says
  * is who the draft goes to, also when a computed address reads back differently.
  *
  * @param raw The draft as it is saved.
- * @return A promise of to, cc and bcc, each only when the draft has it: its addresses, or a group without any as written.
+ * @return A promise of to, cc and bcc, each only when the draft has it: its addresses, or a group without any as written;
+ *   and no_from.
  */
-async function savedRecipients(raw: Buffer): Promise<SavedRecipients> {
+async function savedAddresses(raw: Buffer): Promise<SavedAddresses> {
 	const { header } = splitHeaders(raw);
 	const saved = await simpleParser(Buffer.from(`${header}\r\n`, "latin1"));
-	const out: SavedRecipients = {};
+	const out: SavedAddresses = saved.from?.value.some((a) => a.address) ? {} : { no_from: NO_FROM };
 	for (const field of ["to", "cc", "bcc"] as const) {
 		// Without an address there are only groups that name no one.
 		const text =
@@ -445,7 +454,7 @@ export const draftHandlers = {
 			const folder = await requireSpecialFolder(client, config, "drafts");
 			const raw = await buildRaw(mail, { keepBcc: true });
 			checkMessageSize(raw, files, mail.forwardedAttachments?.length);
-			const recipients = await savedRecipients(raw);
+			const addresses = await savedAddresses(raw);
 			const res = await client.append(folder, raw, ["\\Draft", "\\Seen"], mail.date);
 			if (!res) throw new ImapError(`Server refused to save the draft in "${folder}"`);
 			return {
@@ -453,7 +462,7 @@ export const draftHandlers = {
 				folder,
 				uid: res.uid ?? null,
 				subject: mail.subject,
-				...recipients,
+				...addresses,
 				...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
 				...replyResult(mail),
 				...forwardedResult(mail),
@@ -568,7 +577,7 @@ export const draftHandlers = {
 			if (parts.length) mail.attachments = parts;
 			const raw = await buildRaw(mail, { keepBcc: true });
 			checkMessageSize(raw, files);
-			const saved = await savedRecipients(raw);
+			const saved = await savedAddresses(raw);
 			// Save the new version first, so a failure can never lose the draft. Appended while Drafts is still open
 			// read-only (readMessage), so imapflow passes the flags to the server as they are: with Drafts open read-write
 			// it drops any flag the folder's PERMANENTFLAGS leaves out, \Draft included (2.2 sweep, 2.1.1's X1). Then

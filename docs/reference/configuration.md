@@ -63,20 +63,20 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 
 ### Writing and sending
 
-| Setting                        | Default                         | What it is                                                                                                                          |
-| ------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_SEND`                   | `false`                         | Adds `send_email` and `send_draft`                                                                                                  |
-| `EMAIL_FROM`                   | `SMTP_USER` or `IMAP_USER`      | The sender of what the assistant writes, such as `Your Name <you@example.com>`                                                      |
-| `SMTP_HOST`                    | `IMAP_HOST`                     | The name of your sending server                                                                                                     |
-| `SMTP_PORT`                    | `465`                           | Its port                                                                                                                            |
-| `SMTP_SECURE`                  | `true`                          | Encrypt from the start. `false`: switch to encryption with STARTTLS, as port 587 needs                                              |
-| `SMTP_REQUIRE_TLS`             | `true`                          | With `SMTP_SECURE=false`: log in and send only once STARTTLS has worked. `false` allows plain text: only for a trusted local server |
-| `SMTP_TLS_REJECT_UNAUTHORIZED` | `true`                          | Check the sending server's certificate, as for IMAP                                                                                 |
-| `SMTP_USER`                    | `IMAP_USER`                     | The user name there                                                                                                                 |
-| `SMTP_PASSWORD`                | [see below](#the-smtp-password) | The password there. Not together with the next one                                                                                  |
-| `SMTP_PASSWORD_CREDENTIAL`     | none                            | The name of a [stored password](#passwords), instead of the password itself. It may be the same name as for IMAP                    |
-| `SMTP_SAVE_SENT`               | `auto`                          | Whether to put a copy of sent mail in Sent: `true`, `false`, or [`auto`](#the-copy-in-sent)                                         |
-| `SIGNATURE_FILE`               | none                            | A text file with [your signature](#signature)                                                                                       |
+| Setting                        | Default                         | What it is                                                                                                                                      |
+| ------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALLOW_SEND`                   | `false`                         | Adds `send_email` and `send_draft`                                                                                                              |
+| `EMAIL_FROM`                   | `SMTP_USER` or `IMAP_USER`      | The sender of what the assistant writes, such as `Your Name <you@example.com>`. Set it when your login isn't an address: `ALLOW_SEND` needs one |
+| `SMTP_HOST`                    | `IMAP_HOST`                     | The name of your sending server                                                                                                                 |
+| `SMTP_PORT`                    | `465`                           | Its port                                                                                                                                        |
+| `SMTP_SECURE`                  | `true`                          | Encrypt from the start. `false`: switch to encryption with STARTTLS, as port 587 needs                                                          |
+| `SMTP_REQUIRE_TLS`             | `true`                          | With `SMTP_SECURE=false`: log in and send only once STARTTLS has worked. `false` allows plain text: only for a trusted local server             |
+| `SMTP_TLS_REJECT_UNAUTHORIZED` | `true`                          | Check the sending server's certificate, as for IMAP                                                                                             |
+| `SMTP_USER`                    | `IMAP_USER`                     | The user name there                                                                                                                             |
+| `SMTP_PASSWORD`                | [see below](#the-smtp-password) | The password there. Not together with the next one                                                                                              |
+| `SMTP_PASSWORD_CREDENTIAL`     | none                            | The name of a [stored password](#passwords), instead of the password itself. It may be the same name as for IMAP                                |
+| `SMTP_SAVE_SENT`               | `auto`                          | Whether to put a copy of sent mail in Sent: `true`, `false`, or [`auto`](#the-copy-in-sent)                                                     |
+| `SIGNATURE_FILE`               | none                            | A text file with [your signature](#signature)                                                                                                   |
 
 ### What the assistant may do
 
