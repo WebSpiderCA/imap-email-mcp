@@ -90,7 +90,7 @@ Checked against a5a7aad (B60's head).
 ### Proof
 
 - The existing tests pass with one change: the lists of the server's settings have the three new names.
-- test/logging.test.js: 40 tests. Three need Linux or macOS and were run on Linux too.
+- test/logging.test.js: 40 tests. Four need Linux or macOS and were run on Linux too.
 - Mutants: 35 changes to the new code, each caught by a test (four of them on Linux only).
 
 ## Review
