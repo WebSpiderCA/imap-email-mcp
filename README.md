@@ -365,10 +365,16 @@ someone who could write there could put a `state.json` with high marks in place 
 when, plus a 16-character hash of the account's host, port and user: no password, no message content, no subjects and
 no addresses. Nothing is stored on the mail server and nothing is changed there: folders are opened read-only and no
 message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID while the UIDVALIDITY is
-the same), writes a temporary file in the same folder and renames it over `state.json`, so a reader never sees half a
-file. **One state folder is for one server process:** two processes sharing it can lose each other's mark when they
-write at the same moment, and a lost first mark (or a re-baseline after a UIDVALIDITY change) makes the next check a
-first check again, which passes over new mail beyond the newest `limit`. Give each server process its own folder.
+the same), writes a new file and renames it over `state.json`, so a reader never sees half a file.
+
+**Several server processes can share the folder** (two MCP clients on one computer, say), all of version 3.0 or later: a
+mark takes a lock, the folder `state.lock`, while it reads and writes, so no process loses another's mark. It waits for
+the lock at most 5 seconds and then fails, saying nothing was marked; the next check lists the same mail again. The lock
+of a process that has ended, or one more than 30 seconds old, is taken over. If a mark says `state.lock` is not a lock
+this server made, something else put it there: look at it, then remove it. A folder on a network drive isn't covered:
+the lock is only for processes using one local disk, so give each computer its own folder. A process killed in the middle
+of a mark can leave an empty `state.lock.….tmp` folder, which you can delete when no server is running.
+
 Entries for accounts you no longer configure are kept. At most 20 accounts and 500 folders per account (a mark past that is refused,
 naming the cap), and 1 MiB. A folder whose name is over 1,000 characters or holds a line break can be listed with
 `new_only` but not marked checked.

@@ -1,35 +1,34 @@
 /**
  * IMAP Email MCP Server: the state of "new mail since the last check" (B23, D33, D41). IMAP_STATE_DIR's state.json
  * holds, per account and folder, the folder's UIDVALIDITY and the highest UID marked checked. It is read on every call
- * that uses it and written only by mark_checked: re-read, merged (the stored UID never moves backward), written to a
- * temporary file in the same folder, fsynced, and renamed over state.json, so a reader never sees half a file. It holds
- * no password, no message content, no subject and no address. A corrupt file is reported and treated as empty, never
- * trusted in part; a mark keeps it as state.json.corrupt-<time> and writes a fresh one. Nothing is stored on the mail
- * server.
+ * that uses it and written only by mark_checked, under the lock in stateLock.ts (B66): re-read, merged (the stored UID
+ * never moves backward), written to a new file, fsynced, and renamed over state.json, so a reader, which takes no lock,
+ * never sees half a file. It holds no password, no message content, no subject and no address. A corrupt file is
+ * reported and treated as empty, never trusted in part; a mark keeps it as state.json.corrupt-<time> and writes a fresh
+ * one. Nothing is stored on the mail server.
  *
  * @license MIT
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import {
 	closeSync,
 	constants as fsConstants,
+	copyFileSync,
 	fstatSync,
-	fsyncSync,
 	mkdirSync,
 	openSync,
 	readSync,
-	renameSync,
 	statSync,
 	unlinkSync,
-	writeSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 import type { AccountConfig } from "../types/index.ts";
 import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.ts";
-import { InputError } from "./errors.ts";
+import { getErrorField, InputError } from "./errors.ts";
+import { withStateLock } from "./stateLock.ts";
 
 /**
  * stateDirProblem's options, passed on to othersMayWrite (accounts.ts) as they are: for the tests, its `platform`,
@@ -96,6 +95,9 @@ export const MAX_STATE_BYTES = 1024 * 1024;
 /** The most folders kept per account. */
 export const MAX_STATE_FOLDERS = 500;
 
+/** The most names tried for one kept corrupt file: the time alone, then -1 to -99. */
+const MAX_CORRUPT_NAMES = 100;
+
 /** A folder name in the file: what parseFolder takes (no line break or NUL), at most this long. */
 const MAX_FOLDER_NAME = 1000;
 
@@ -132,18 +134,6 @@ const MAX_UID = 4294967295;
 
 /** The file is opened read-only and never waits on a FIFO (where the platform has O_NONBLOCK). */
 const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
-
-/**
- * Read a field of a thrown value as `err.code`, `err?.code` and `err?.message` read it: Node's file system errors
- * carry a `code` (ENOENT, ENOTDIR, EEXIST, EACCES), this module's own errors only a message.
- *
- * @param err The thrown value.
- * @param field The field to read.
- * @return The field (own or inherited, a getter's result), or undefined when the value is null, undefined or a
- *   primitive.
- */
-const getErrorField = (err: unknown, field: "code" | "message"): unknown =>
-	(typeof err === "object" && err !== null) || typeof err === "function" ? Reflect.get(err, field) : undefined;
 
 /**
  * Why IMAP_STATE_DIR can't be used, for startup, or null. It need not exist yet: the first mark creates it, owner-only.
@@ -351,70 +341,35 @@ function serialize(accounts: StateAccounts): string {
 }
 
 /**
- * Keep a corrupt state.json beside it as state.json.corrupt-<ISO time, colons replaced>, never deleted or overwritten.
- * The name is claimed first by creating it exclusively (a taken one gets -1, -2, …), so another process keeping its
- * own copy at the same moment can't take the same name; the file is then renamed over its own empty claim. The claim
- * loop ends at the first name not taken: it passes only names that exist.
+ * Keep a corrupt state.json: copy it to state.json.corrupt-<ISO time, colons replaced>, or to that name with -1, -2, …
+ * when it is taken; no file is ever overwritten. It is copied, not renamed, so a process that lost the lock without
+ * knowing can't move another's good file away; the new file then replaces the corrupt one.
  *
  * @param dir IMAP_STATE_DIR.
  * @param now The time in the name.
- * Throws what the claim's open or close throws (other than EEXIST) and what the rename throws (the empty claim is then
- * removed if it can be; a failure to remove it is ignored); RangeError when `now` is an invalid Date.
+ * @return The copy's path. Throws what the copy throws (other than EEXIST), Error when all MAX_CORRUPT_NAMES names are
+ *   taken, and RangeError when `now` is an invalid Date.
  */
-function keepCorrupt(dir: string, now: Date): void {
+function keepCorrupt(dir: string, now: Date): string {
 	const base = join(dir, `${STATE_FILE}.corrupt-${now.toISOString().replace(/:/g, "-")}`);
-	let target = base;
-	for (let n = 1; ; n++) {
+	for (let n = 0; n < MAX_CORRUPT_NAMES; n++) {
+		const target = n === 0 ? base : `${base}-${n}`;
 		try {
-			closeSync(openSync(target, "wx", 0o600));
-			break;
+			copyFileSync(join(dir, STATE_FILE), target, fsConstants.COPYFILE_EXCL);
+			return target;
 		} catch (err) {
 			if (getErrorField(err, "code") !== "EEXIST") throw err;
-			target = `${base}-${n}`;
 		}
 	}
-	try {
-		renameSync(join(dir, STATE_FILE), target);
-	} catch (err) {
-		try {
-			unlinkSync(target);
-		} catch {
-			// Already gone.
-		}
-		throw err;
-	}
+	throw new Error(`${MAX_CORRUPT_NAMES} corrupt files of this moment are kept already`);
 }
 
-/**
- * Write `text` to a temporary file in `dir` (owner-only, created exclusively, its name the process id and 12 random
- * hex characters), fsync it, and rename it over state.json, so a reader sees the old file or the new one, never half.
- *
- * @param dir IMAP_STATE_DIR (it exists).
- * @param text The file's text.
- * Throws what the open, a write, the fsync, the close or the rename throws; the temporary file is then closed if still
- * open (a failing close throws its own error instead, and the file is left) and removed if it can be (a failure to
- * remove it is ignored). Bounded: each pass of the write loop writes at least one byte or writeSync throws.
- */
-function writeAtomically(dir: string, text: string): void {
-	const tmp = join(dir, `${STATE_FILE}.${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
-	const data = Buffer.from(text, "utf8");
-	let fd: number | undefined;
+/** Delete a copy keepCorrupt just made, if it can be: one left behind does no harm. */
+function removeCopy(path: string): void {
 	try {
-		fd = openSync(tmp, "wx", 0o600);
-		let written = 0;
-		while (written < data.length) written += writeSync(fd, data, written, data.length - written);
-		fsyncSync(fd);
-		closeSync(fd);
-		fd = undefined;
-		renameSync(tmp, join(dir, STATE_FILE));
-	} catch (err) {
-		if (fd !== undefined) closeSync(fd);
-		try {
-			unlinkSync(tmp);
-		} catch {
-			// Not made, or already renamed.
-		}
-		throw err;
+		unlinkSync(path);
+	} catch {
+		// Left: a second copy of the same corrupt file.
 	}
 }
 
@@ -425,23 +380,24 @@ function writeAtomically(dir: string, text: string): void {
  * another server is replaced whole. Refused, nothing written, past MAX_ACCOUNTS accounts, MAX_STATE_FOLDERS folders or
  * MAX_STATE_BYTES; a file or folder that can't be written fails naming IMAP_STATE_DIR, saying nothing was marked.
  * The folder name, UID and UIDVALIDITY (the server's answers) are checked before anything is made; IMAP_STATE_DIR is
- * then made if missing (owner-only, 0700) and the file re-read, and the caps are checked before anything is written.
- * A corrupt file is kept (keepCorrupt) just before the new one is written (writeAtomically, owner-only, 0600).
+ * then made if missing (owner-only, 0700). From the re-read to the write it holds the lock (withStateLock), waiting for
+ * it at most 5 seconds. The caps are checked before anything is written, and a corrupt file is kept (keepCorrupt) just
+ * before the new one (owner-only, 0600) replaces it.
  *
  * @param dir IMAP_STATE_DIR.
  * @param options The entry: `account`, `server` (serverId), `folder`, `uidvalidity` and `uid`; `now` for the tests.
- * @return The UID stored: `uid`, or the stored one when it is larger under the same server and UIDVALIDITY. Throws
- *   InputError, nothing made, for a folder name the file can't hold or a UID or UIDVALIDITY it can't hold; InputError,
- *   nothing written, for a new account past MAX_ACCOUNTS, a new folder past MAX_STATE_FOLDERS, or a file that would
- *   pass MAX_STATE_BYTES; Error "IMAP_STATE_DIR: the state could not be written (CODE, else the message, else
- *   "error"), so nothing was marked checked" when IMAP_STATE_DIR can't be made or the corrupt file kept or the new one
- *   written; readState's Errors as they are; RangeError when `now` is an invalid Date; TypeError when `options` is
- *   null or undefined.
+ * @return A promise of the UID stored: `uid`, or the stored one when it is larger under the same server and
+ *   UIDVALIDITY. It rejects with InputError, nothing made, for a folder name the file can't hold or a UID or
+ *   UIDVALIDITY it can't hold; InputError, nothing written, for a new account past MAX_ACCOUNTS, a new folder past
+ *   MAX_STATE_FOLDERS, or a file that would pass MAX_STATE_BYTES; Error "IMAP_STATE_DIR: the state could not be written
+ *   (CODE, else the message, else "error"), so nothing was marked checked" when IMAP_STATE_DIR can't be made, the lock
+ *   had, the corrupt file kept or the new one written; readState's Errors as they are; RangeError when `now` is an
+ *   invalid Date; TypeError when `options` is null or undefined.
  */
-export function markChecked(
+export async function markChecked(
 	dir: string,
 	{ account, server, folder, uidvalidity, uid, now = new Date() }: MarkCheckedOptions,
-): number {
+): Promise<number> {
 	const failed = (err: unknown): Error =>
 		new Error(
 			`${STATE_VAR}: the state could not be written (${getErrorField(err, "code") || getErrorField(err, "message") || "error"}), so nothing was marked checked`,
@@ -467,37 +423,49 @@ export function markChecked(
 	} catch (err) {
 		throw failed(err);
 	}
-	const current = readState(dir);
-	const accounts = current.accounts;
-	let entry = accounts.get(account);
-	if (!entry || entry.server !== server) {
-		if (!entry && accounts.size >= MAX_ACCOUNTS) {
+	const mark = (replace: (text: string) => void): number => {
+		const current = readState(dir);
+		const accounts = current.accounts;
+		let entry = accounts.get(account);
+		if (!entry || entry.server !== server) {
+			if (!entry && accounts.size >= MAX_ACCOUNTS) {
+				throw new InputError(
+					`${STATE_VAR} holds ${MAX_ACCOUNTS} accounts, the most, so account "${account}" was not marked checked`,
+				);
+			}
+			entry = { server, folders: new Map() };
+		}
+		const old = entry.folders.get(folder);
+		if (!old && entry.folders.size >= MAX_STATE_FOLDERS) {
 			throw new InputError(
-				`${STATE_VAR} holds ${MAX_ACCOUNTS} accounts, the most, so account "${account}" was not marked checked`,
+				`${STATE_VAR} holds ${MAX_STATE_FOLDERS} folders for account "${account}", the most, so this folder was not marked checked`,
 			);
 		}
-		entry = { server, folders: new Map() };
-	}
-	const old = entry.folders.get(folder);
-	if (!old && entry.folders.size >= MAX_STATE_FOLDERS) {
-		throw new InputError(
-			`${STATE_VAR} holds ${MAX_STATE_FOLDERS} folders for account "${account}", the most, so this folder was not marked checked`,
-		);
-	}
-	const lastUid = old && old.uidvalidity === uidvalidity ? Math.max(old.last_uid, uid) : uid;
-	entry.folders.set(folder, { uidvalidity, last_uid: lastUid, checked_at: now.toISOString() });
-	accounts.set(account, entry);
-	const text = serialize(accounts);
-	if (Buffer.byteLength(text) > MAX_STATE_BYTES) {
-		throw new InputError(
-			`${STATE_VAR}: the state would pass ${MAX_STATE_BYTES} bytes (1 MiB), so nothing was marked checked`,
-		);
-	}
-	try {
-		if (current.warning) keepCorrupt(dir, now);
-		writeAtomically(dir, text);
-	} catch (err) {
-		throw failed(err);
-	}
-	return lastUid;
+		const lastUid = old && old.uidvalidity === uidvalidity ? Math.max(old.last_uid, uid) : uid;
+		entry.folders.set(folder, { uidvalidity, last_uid: lastUid, checked_at: now.toISOString() });
+		accounts.set(account, entry);
+		const text = serialize(accounts);
+		if (Buffer.byteLength(text) > MAX_STATE_BYTES) {
+			throw new InputError(
+				`${STATE_VAR}: the state would pass ${MAX_STATE_BYTES} bytes (1 MiB), so nothing was marked checked`,
+			);
+		}
+		let kept: string | undefined;
+		if (current.warning) {
+			try {
+				kept = keepCorrupt(dir, now);
+			} catch (err) {
+				throw failed(err);
+			}
+		}
+		try {
+			replace(text);
+		} catch (err) {
+			// Nothing was replaced, so this copy is one too many: the next try makes its own.
+			if (kept !== undefined) removeCopy(kept);
+			throw err;
+		}
+		return lastUid;
+	};
+	return withStateLock(dir, STATE_FILE, mark, failed);
 }

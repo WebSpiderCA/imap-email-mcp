@@ -23,6 +23,18 @@ type ClientPrefix = "IMAP" | "SMTP";
  */
 export class InputError extends Error {}
 
+/**
+ * Read a field of a thrown value as `err?.code` and `err?.message` read it: Node's file system errors carry a `code`
+ * (ENOENT, EEXIST, EACCES), this server's own errors only a message.
+ *
+ * @param err The thrown value.
+ * @param field The field to read.
+ * @return The field (own or inherited, a getter's result), or undefined when the value is null, undefined or a
+ *   primitive.
+ */
+export const getErrorField = (err: unknown, field: "code" | "message"): unknown =>
+	(typeof err === "object" && err !== null) || typeof err === "function" ? Reflect.get(err, field) : undefined;
+
 /** The most of the server's text a refused login's error quotes, in code points. */
 const MAX_SERVER_TEXT = 300;
 

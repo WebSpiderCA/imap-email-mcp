@@ -126,7 +126,7 @@ const deliverBeforeSecondSearch = (subject) => (server) => {
 
 /** `fn` throws an InputError (a refusal, shown as given) whose message matches `re`. */
 const refused = (fn, re, message) =>
-	assert.throws(fn, (err) => err instanceof InputError && re.test(err.message), message);
+	assert.rejects(fn, (err) => err instanceof InputError && re.test(err.message), message);
 
 /** Make `folder` on the mock, as another mail client would. */
 async function createFolder(port, folder) {
@@ -557,13 +557,13 @@ describe("new mail since the last check (B23)", () => {
 			const dir = join(base, "state");
 			const mark = (uid, uidvalidity = "1") =>
 				markChecked(dir, { account: "work", server: "0123456789abcdef", folder: "INBOX", uidvalidity, uid });
-			assert.equal(mark(40), 40);
+			assert.equal(await mark(40), 40);
 			// Another process, which read the state when it was lower, marks 25: the file keeps 40.
-			assert.equal(mark(25), 40);
+			assert.equal(await mark(25), 40);
 			assert.equal(readState(dir).accounts.get("work").folders.get("INBOX").last_uid, 40);
-			assert.equal(mark(41), 41);
+			assert.equal(await mark(41), 41);
 			// A new UIDVALIDITY is a new numbering: its baseline replaces the old one.
-			assert.equal(mark(3, "2"), 3);
+			assert.equal(await mark(3, "2"), 3);
 			assert.deepEqual(readdirSync(dir), [STATE_FILE], "no temporary file left");
 		});
 	});
@@ -627,14 +627,14 @@ describe("new mail since the last check (B23)", () => {
 			const mark = (folder) =>
 				markChecked(dir, { account: "work", server: "0123456789abcdef", folder, uidvalidity: "1", uid: 5 });
 			for (const folder of ["F".repeat(1001), "a\nb", "a\rb", "a\0b", ""]) {
-				refused(
+				await refused(
 					() => mark(folder),
 					/^IMAP_STATE_DIR can't store this folder's name \(at most 1000 characters, no line break or NUL\), so nothing was marked checked$/,
 					JSON.stringify(folder.slice(0, 5)),
 				);
 				assert.equal(existsSync(dir), false, "nothing made");
 			}
-			assert.equal(mark("F".repeat(1000)), 5);
+			assert.equal(await mark("F".repeat(1000)), 5);
 			const state = readState(dir);
 			assert.equal(state.warning, undefined, "what a mark writes, the next read takes");
 			assert.equal(state.accounts.get("work").folders.get("F".repeat(1000)).last_uid, 5);
@@ -669,13 +669,13 @@ describe("new mail since the last check (B23)", () => {
 			const copy = join(dir, `${STATE_FILE}.corrupt-2026-12-14T08-00-00.000Z`);
 			writeState(dir, "not json");
 			writeFileSync(copy, "another process's copy");
-			// The writer doesn't check for the name: it claims it by creating it exclusively ('wx'), taking -1 when it is
+			// The writer doesn't check for the name: it copies the file to it exclusively (COPYFILE_EXCL), taking -1 when it is
 			// there. The stub (existsSync never sees a file) is only for the old check-then-rename, which would overwrite the
 			// other process's copy: it keeps this test failing if that ever comes back.
 			mock.method(fs, "existsSync", () => false);
 			syncBuiltinESMExports();
 			try {
-				markChecked(dir, {
+				await markChecked(dir, {
 					account: "work",
 					server: "0123456789abcdef",
 					folder: "INBOX",
@@ -715,7 +715,7 @@ describe("new mail since the last check (B23)", () => {
 			rmSync(join(dir, STATE_FILE));
 			mkdirSync(join(dir, STATE_FILE));
 			assert.throws(() => readState(dir), /^Error: IMAP_STATE_DIR: state\.json (is not a file|can't be read \(\w+\))$/);
-			assert.throws(
+			await assert.rejects(
 				() => mark("work"),
 				/^Error: IMAP_STATE_DIR: state\.json (is not a file|can't be read \(\w+\))$/,
 				"a mark fails too",
@@ -728,12 +728,12 @@ describe("new mail since the last check (B23)", () => {
 				accounts: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`a${i}`, entry])),
 			});
 			const twenty = readFileSync(join(dir, STATE_FILE), "utf8");
-			refused(
+			await refused(
 				() => mark("a20"),
 				/^IMAP_STATE_DIR holds 20 accounts, the most, so account "a20" was not marked checked$/,
 			);
 			assert.equal(readFileSync(join(dir, STATE_FILE), "utf8"), twenty);
-			assert.equal(mark("a0"), 5);
+			assert.equal(await mark("a0"), 5);
 			// Just under 1 MiB as a mark writes it: one more long folder name would pass it.
 			const name = (i) => `${String(i).padStart(4, "0")}${"n".repeat(990)}`;
 			const accounts = {};
@@ -756,7 +756,7 @@ describe("new mail since the last check (B23)", () => {
 			writeFileSync(join(dir, STATE_FILE), `${JSON.stringify({ version: 1, accounts }, null, 2)}\n`);
 			const full = readFileSync(join(dir, STATE_FILE), "utf8");
 			assert.equal(readState(dir).warning, undefined, "still readable");
-			refused(
+			await refused(
 				() => mark(lastName, "X".repeat(1000)),
 				/^IMAP_STATE_DIR: the state would pass 1048576 bytes \(1 MiB\), so nothing was marked checked$/,
 			);
@@ -974,10 +974,10 @@ describe("new mail since the last check: what the server sends and what a mark m
 					uid: 5,
 					...over,
 				});
-			assert.equal(mark({}), 5);
+			assert.equal(await mark({}), 5);
 			const before = readFileSync(join(dir, STATE_FILE), "utf8");
 			for (const uid of [Number.NaN, null, undefined, -1, 1.5, 4294967296, "6", Number.MAX_SAFE_INTEGER + 1]) {
-				assert.throws(
+				await assert.rejects(
 					() => mark({ uid }),
 					(err) =>
 						err instanceof InputError &&
@@ -986,10 +986,10 @@ describe("new mail since the last check: what the server sends and what a mark m
 				);
 			}
 			for (const uidvalidity of [undefined, 7, "", "x1", "1".repeat(21)]) {
-				assert.throws(() => mark({ uid: 9, uidvalidity }), InputError, String(uidvalidity));
+				await assert.rejects(() => mark({ uid: 9, uidvalidity }), InputError, String(uidvalidity));
 			}
 			assert.equal(readFileSync(join(dir, STATE_FILE), "utf8"), before, "nothing written");
-			assert.equal(mark({ uid: 4294967295 }), 4294967295, "the highest UID is stored");
+			assert.equal(await mark({ uid: 4294967295 }), 4294967295, "the highest UID is stored");
 		});
 	});
 
