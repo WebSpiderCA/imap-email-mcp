@@ -293,11 +293,13 @@ If you see another message, search [Troubleshooting](troubleshooting.md) for it.
 
 ## What to do next
 
-**Keep the client's questions on.** Clients can ask you before the assistant uses a tool. Keep that for `move_email` and `delete_email`: anyone can send you an email with text that tries to give your assistant orders. The FAQ has [more on this](faq.md#can-an-email-tell-the-assistant-what-to-do).
+**Keep the client's questions on.** Clients can ask you before the assistant uses a tool. Keep that for `move_email` and `delete_email`: anyone can send you an email with text that tries to give your assistant orders. [Security](security.md) has more on this, and [Texts for the AI](for-the-ai.md) has rules you can give the assistant.
 
 **Sending is off.** The assistant can write a draft, which you send from your own mail program. To let it send, set `ALLOW_SEND` to `true`. It can then send email in your name to anyone, and the server doesn't ask you first, so let your client ask every time. Sending also needs the settings for your provider's sending server, which are in [Mail providers](providers.md).
 
-**More settings.** The README describes them all, for example [several accounts](../../README.md#several-accounts) in one server, [attachments](../../README.md#attachments) and [a signature](../../README.md#signature).
+**More settings.** The README describes them all, for example [attachments](../../README.md#attachments) and [a signature](../../README.md#signature).
+
+**More mailboxes.** One server can serve them all: see [Several accounts](several-accounts.md).
 
 **New versions.** With the lines on this page, `npx` looks for a new version each time the server starts. To stay on one version, put it after the name, as in `@webspiderca/imap-email-mcp@<version>`.
 

@@ -63,7 +63,10 @@ cut with.
 - **A [user guide](docs/guide/index.md)** in `docs/guide/`: [getting started](docs/guide/getting-started.md) with Claude Code,
   Claude Desktop, Cursor or another client, and the settings for each [mail provider](docs/guide/providers.md), from the
   providers' own pages. The README's provider table is corrected with it: Outlook.com and Microsoft 365 no longer take a
-  password for IMAP, so they don't work with this server, and iCloud sends through port 587.
+  password for IMAP, so they don't work with this server, and iCloud sends through port 587. Three more pages:
+  [Security](docs/guide/security.md), with what each setting opens, what none prevents, and settings for a job that runs
+  without you; [Several accounts](docs/guide/several-accounts.md) from start to finish, with the memory measured; and
+  [Texts for the AI](docs/guide/for-the-ai.md), rules to paste into `CLAUDE.md` or a system prompt.
 - **A tool reference**, [docs/reference/tools.md](docs/reference/tools.md): every tool with its arguments, their limits and
   defaults, the fields of its results, what it may change, and the setting each part needs. It is written from the tool
   definitions, and CI fails when it is out of date.
