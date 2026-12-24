@@ -159,7 +159,7 @@ B62's spec, "The list of refactors".
 3. **Gmail live validation**: moved to 3.1 (D63). [3.1's plan](PLAN-3.1.md#gmail-live-validation) says what it covers.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PRs, reviewed by omp: reading and files
    `R3.0a`: PR #105; sending, accounts, settings and the package `R3.0b`: PR #107.
-   Last, `R3.0c`: PR #NNN, into the release's branch: 3.0.0 is released on GitHub, not on npm (D64).
+   Last, `R3.0c`: PR #110, into the release's branch: 3.0.0 is released on GitHub, not on npm (D64).
 5. **Release**: PR #109. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, the GitHub Release
    that B71's workflow makes from it, and the email. Nothing goes to npm (D64): `package.json` is `private`, so the workflow skips its
    `publish` job and waits for no approval. The npm steps are [3.1's](PLAN-3.1.md#first-publish-on-npm).
