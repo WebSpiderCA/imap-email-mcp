@@ -2214,3 +2214,22 @@ describe("one new part of a draft never leaves the other's old text (D61)", () =
 		assert.equal(plain.html, undefined, "a draft without HTML loses none");
 	});
 });
+
+describe("update_draft on a draft from another of the user's addresses", () => {
+	it("says that the sender is EMAIL_FROM now, and only then", async (t) => {
+		const imap = await startImap("gmail");
+		t.after(() => imap.close());
+		const { port } = imap.address() as AddressInfo;
+		const mcp = await connectMcp(envFor(port));
+		t.after(() => mcp.close());
+		const { drafts } = LAYOUTS.gmail;
+		for (const [from, expected] of [
+			["Support <support@example.com>", { from: "Support <support@example.com>", to: "me@example.com" }],
+			["Another Name <ME@example.com>", undefined],
+		] as const) {
+			await appendRaw(port, drafts, `From: ${from}\r\nTo: a@example.com\r\nSubject: s\r\n\r\nx\r\n`, ["\\Draft"]);
+			const uid = (await inspect(port, drafts)).at(-1)?.uid;
+			assert.deepEqual((await call(mcp, "update_draft", { uid, subject: "t" })).from_changed, expected);
+		}
+	});
+});

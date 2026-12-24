@@ -37,11 +37,11 @@ import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
 import { removeOne } from "../move.ts";
-import { sentDrafts } from "../sentDrafts.ts";
-import { recipientsArg } from "../recipients.ts";
+import { recipientsArg, senderAddress } from "../recipients.ts";
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
 import { splitHeaders } from "../send.ts";
+import { sentDrafts } from "../sentDrafts.ts";
 import { oneLine, optionalBool, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
 	attachmentsInput,
@@ -159,6 +159,7 @@ type UpdatedDraft = {
 	old_uid: number;
 	old_draft: string;
 	sent_before?: string;
+	from_changed?: { from: string; to: string | null };
 } & SavedAddresses & {
 		text?: string;
 		html?: string;
@@ -532,18 +533,22 @@ export const draftHandlers = {
 			requireDraftFlag(old.flags, uid);
 			// UIDs are only unique within one UIDVALIDITY: checked again before the old one is removed (CS7).
 			const validity = uidValidityOf(client.mailbox);
+			const p: ParsedMail = old._raw;
+			// A draft another program saved may be from another of the user's addresses; every draft here is from EMAIL_FROM.
+			const oldFrom = keptAddresses(p.from)?.[0];
+			const isFromChanged =
+				oldFrom !== undefined && oldFrom.address.toLowerCase() !== senderAddress(config.from)?.toLowerCase();
 			// The new version is a new message to every mail program, and send_draft would send it.
 			const sentBefore =
 				sentDrafts.describeSend(claim, { folder, uidValidity: validity }) ??
 				(hasFlag(old.flags, "\\Deleted")
-					? `Draft UID ${uid} is flagged \\Deleted: it was sent or deleted already`
+					? `Draft UID ${uid} is flagged \\Deleted: it was sent, replaced or deleted already`
 					: undefined);
 			if (sentBefore && !isChange) {
 				throw new InputError(
 					`${sentBefore}. No change was given, so it was not saved again as a draft that could be sent`,
 				);
 			}
-			const p: ParsedMail = old._raw;
 			/** The call's text for a field, or the stored draft's when the call gives none. */
 			const pick = (key: "subject" | "body", current: string | undefined): string | undefined =>
 				textArg(args, key) ?? current;
@@ -634,6 +639,9 @@ export const draftHandlers = {
 					? `not removed: the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)`
 					: OLD_DRAFT_MESSAGES[removed],
 				...(sentBefore ? { sent_before: `${sentBefore}. Sending the new version sends a second email` } : {}),
+				...(isFromChanged
+					? { from_changed: { from: formatAddresses([oldFrom]) ?? "", to: senderAddress(config.from) ?? null } }
+					: {}),
 				...saved,
 				...(made ? { text: textFromHtml(made.text, made.htmlSkipped) } : {}),
 				...(isHtmlRemoved ? { html: HTML_REMOVED } : {}),

@@ -178,7 +178,7 @@ Each email is changed on its own, so the result has the outcome of each UID:
 
 **Recipients are read whole, or refused.** In `to`, `cc` and `bcc`, separate addresses with commas or give each its own line. When one can't be read, nothing is saved or sent, and the error names it: a name without an address (`Bob`), or two addresses with only a space between them. Put a name that holds an address in double quotes: `"ann@example.com" <ann@example.org>`. `create_draft` and `update_draft` answer with the draft's `to`, `cc` and `bcc` as they were saved, which is who `send_draft` sends it to.
 
-**`update_draft`** changes only an email that is marked as a draft. What you leave out stays: recipients, Reply-To and attachments too. The new version is saved before the old one is removed.
+**`update_draft`** changes only an email that is marked as a draft. What you leave out stays: recipients, Reply-To and attachments too. Not so the sender: a draft that you began in your mail program from another address gets `EMAIL_FROM`, and `from_changed` says so. Its importance and a request for a read receipt go too. The new version is saved before the old one is removed.
 
 **`send_draft`** sends only an email that is marked as a draft, exactly as it was saved, and then removes it from Drafts. Only the date changes, and Bcc isn't shown to the others.
 

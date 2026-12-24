@@ -275,7 +275,7 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		assert.match((await call(mcp, "update_draft", { uid, subject: "t" })).sent_before, maybe);
 		await appendRaw(port, drafts, rawDraft("gone"), ["\\Draft", "\\Deleted"]);
 		const gone = (await inspect(port, drafts)).find((m) => m.parsed.subject === "gone")?.uid;
-		const deleted = /Draft UID \d+ is flagged \\Deleted: it was sent or deleted already/;
+		const deleted = /Draft UID \d+ is flagged \\Deleted: it was sent, replaced or deleted already/;
 		assert.match((await call(mcp, "update_draft", { uid: gone })).error, deleted);
 		assert.match((await call(mcp, "update_draft", { uid: gone, subject: "back" })).sent_before, deleted);
 	});

@@ -161,6 +161,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **`update_draft` no longer makes a sent draft look unsent.** For a draft that was sent, or may have been, and is still in
   Drafts, a call that changes nothing is refused: it made a new draft that `send_draft` sent again. With a change, the
   result says so (`sent_before`). A draft that is being sent can't be changed meanwhile. In 2.3.0 too.
+- **`update_draft` says when it changes the sender.** A draft saved by a mail program from another of your addresses gets
+  `EMAIL_FROM`, as before, and the result now has `from_changed`. In 2.3.0 too.
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.
