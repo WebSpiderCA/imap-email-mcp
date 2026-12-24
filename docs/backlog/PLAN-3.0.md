@@ -153,7 +153,7 @@ B62's spec, "The list of refactors".
    The version changes in every place at once: `package.json`, the lock file, `plugin/.claude-plugin/plugin.json` and the
    pinned package in `plugin/.mcp.json` (B70; `test/plugin.test.ts` fails when one is forgotten).
    Under Breaking: the npm name, the `dist/` entry point, the Node minimum, and the 2.3 upgrade note (AC4, ST8).
-2. **README review and rework** (D29). Checked line by line against the server. It is reordered for a new reader:
+2. **README review and rework** (D29) `README-3.0`: PR #104. Checked line by line against the server. It is reordered for a new reader:
    what it is and why it is safe, then a quick start, then reference. It gains the "What makes it enterprise"
    section, where every claim is backed by something a reader can check.
 3. **Gmail live validation** on the Workspace test account, once the owner saves its app password. It covers
