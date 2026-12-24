@@ -178,6 +178,30 @@ add that test first.
   the draft fetched without a limit. The helpers: no `structuredContent` (`call`), `nodelay` without its setting, passwords not
   taken out (`echo`), an old lock's file left (`marker`), the log's rotation (`logwriter`).
 
+### B62c's record
+
+Built on B62a at 628b47d, with backlog-v3.0 (B62a, B70, B73, B74 merged) merged in. The steps above were followed as they are.
+
+- **What the code runs is as it was.** With the types taken out, each new file differs from the old one only where a type needed it:
+  `?.` where the test fails without the item, a value or a table given a name so that it has a type, the folders of a layout's
+  storage changed in place (`storage.INBOX.messages = …`), and two checks in `read` with their halves swapped, since after
+  `!("preview" in msg)` the compiler takes `msg` for impossible. The timing tests in `markdown` and `trim` have types only.
+  `trim`'s fixture (`outlook-thread.ts`) gives the same texts and messages as before.
+- **Shared types added,** in commits of their own: `ListedTool` and `JsonSchema` (`mcp.ts`: B62b's text), `LayoutStorage` and
+  `LayoutFolder` (`mocks.ts`: a layout's storage as a test changes it, each folder by its name) and `fetchFilters` (`hoodiecrow.ts`).
+- **Names:** 1,145 tests in 176 suites before (backlog-v3.0 at 94b9d77) and after, 1,135 pass and 10 skip on Windows outside
+  `npm test`: the same names, nesting and outcomes.
+- **Broken code, each time caught** (three for each file):
+  - `read`: a preview of 200 characters, a \Noselect folder taken for Trash, two copies that differ not flagged.
+  - `thread`: 60 messages listed, 1,000 searches a folder, `links_not_followed` left out.
+  - `trim`: a forward trimmed, an Outlook header block kept, a source fetched though its size is over the limit.
+  - `ignore`: `include_ignored` without effect, no `dup` column, a compact preview of 200 characters.
+  - `answered`: answered mail listed as unanswered, the owner's other accounts' mail too, the original not flagged.
+  - `multiread`: a stalled account waited for up to the socket timeout, `accounts_failed` left out, a cap of any type.
+  - `newsince`: the mark moved back, a UID that is no number stored, a refusal that doesn't say the folder is one above.
+  - `markdown`: raw HTML let through, links to any address, line breaks lost.
+- **Left for B62d:** two comments in `accounts` name `multiread.test.js`.
+
 ## Review
 
 ### B62a review (PR #91), step 1
