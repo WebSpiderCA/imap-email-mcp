@@ -416,6 +416,20 @@ describe("AttachmentFolder (B95)", () => {
 		assert.equal(readFileSync(join(received, "x.pdf"), "utf8"), "");
 	});
 
+	it("a save: a name that resolves to another file of received/ is not written", (t) => {
+		const { received, folder } = make(t);
+		writeFileSync(join(received, "other.pdf"), "MINE");
+		replaceFs(t, {
+			realpath: (path: string) => real.realpath(basename(path) === "x.pdf" ? join(received, "other.pdf") : path),
+		});
+		assert.throws(
+			() => save(folder),
+			(err) => err instanceof FolderChanged && err.message.includes(NOT_CREATED),
+		);
+		assert.equal(readFileSync(join(received, "other.pdf"), "utf8"), "MINE");
+		assert.deepEqual(readdirSync(received), ["other.pdf"], "the file created is removed");
+	});
+
 	it("a file attached: the handle must hold the file that was checked, and a regular file with an id", (t) => {
 		const { folder } = make(t, { "doc.txt": "DOC" });
 		let byName: Change | undefined;
