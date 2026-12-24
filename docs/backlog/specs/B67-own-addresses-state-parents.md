@@ -139,3 +139,20 @@ and the message still shows in every listing without `unanswered` and in `get_th
 Proof for this step: 26 mutants of the changed code, all caught (one only on Linux). With one account, and with two without
 `unanswered`, 1,440 listing calls (both layouts, with and without SORT, lowered bounds, `new_only`, `all_folders`,
 `has_attachment`) send the same bytes and return the same results as the base's code.
+
+### B67 review (PR #82), step 3: fix check 1, confirmed
+
+omp on d63e8b6, 2026-12-23, 13 min, 97,338 tokens in (6,512,640 cached), 76,529 out, $0.05. All three findings fixed; no defect, no
+failing gate.
+
+#### Leftover nits (fix check 1)
+
+- README.md:465, CHANGELOG.md:47 and the title at test/answered.test.js:1195 say no mail server is ever told another account's
+  address. That holds for what the server sends by itself. A recipient is sent, as before: `reply_all` keeps the other account's
+  address in To or Cc, a reply to its mail goes to it, and so does mail the user addresses to it. Say so.
+- src/lib/tools/read.ts:249 and README.md:468: past 2,000 matches "only the newest are" checked. With `new_only` and a stored UID
+  it is the oldest of the new ones, the order they are listed in.
+- test/answered.test.js:890: the title says 20 accounts with three addresses each; the first has two.
+- README.md:468: the 2,000 is twice a budget (for an exact total, and for a scan that stops at `limit`), so one `all_folders` call
+  can check up to 4,000.
+- `more_new` is absent when the scan stops at its bound first, though more may be new; `scan_limit_reached` says so. README could too.
