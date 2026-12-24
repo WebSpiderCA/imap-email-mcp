@@ -76,3 +76,13 @@ to what moved.
   - *The UID claimed after an await that reads nothing:* the claim is still one step. Claimed after connecting, it is caught.
   - *"Sent" recorded only after the Sent copy, or only at the end:* no test fails. Until the call ends its two claims refuse the draft, and
     nothing after the send throws. The early record is a second guard, for a later change to either; keep it first.
+
+## Review
+
+### B92 review (PR #97), step 1
+
+omp on 49fa854, 2026-12-24, 01:44 to 01:46 (2.5 minutes; 36.7K tokens in, 882K cached, 10.5K out; $0.01): **no issues found**. Nothing to fix.
+
+The review stage's own reading, the old handler against the new line by line: no finding either. The three breaks no test catches can't be
+seen from outside: `withImap` waits for its callback before `finally` releases the claims, and every step after the send is caught, so no
+call ends between the send and the late record.
