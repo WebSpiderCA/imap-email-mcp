@@ -91,7 +91,7 @@ type HidingOptions = Required<NonNullable<Parameters<typeof hidingRules>[1]>>;
 /** The arguments list_emails and search_emails share (listingOptions): what is hidden, and the format. */
 type ListingOptions = HidingOptions & { format: ListingFormat };
 
-/** What unansweredQuery reads of an account's config: its own addresses. */
+/** What unansweredQuery reads of an account's config: the owner's addresses. */
 type OwnAddressConfig = Parameters<typeof unansweredQuery>[1];
 
 /** has_attachment's state for one account's search (search.ts's scan), shared by every folder it searches. */
@@ -467,8 +467,8 @@ function listingOptions(args: ListingArgs): ListingOptions {
 }
 
 /**
- * The query one account searches (B25): with unanswered, its own addresses are that account's (unansweredQuery), so a
- * call across accounts leaves out each account's own mail.
+ * The query one account searches (B25): with unanswered, the owner's addresses, every account's, are left out
+ * (unansweredQuery).
  *
  * @param query The search the arguments ask for, the same for every account.
  * @param unanswered Whether unanswered: true was given.

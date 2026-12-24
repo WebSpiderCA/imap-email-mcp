@@ -293,9 +293,9 @@ const shownOnly = (query: SearchObject, rules: readonly HidingRule[]): SearchObj
 };
 
 /**
- * `query` with unanswered: true (B25, D33) for one account: UNANSWERED, UNDRAFT and, when the account has any own
- * address a SEARCH FROM can take (ownSearchAddresses), NOT (OR FROM ...) of them, so the server leaves out the
- * account's own mail. Part of the search, as the hiding rules are: limit, the counts and paging see only these.
+ * `query` with unanswered: true (B25, D33) for one account: UNANSWERED, UNDRAFT and, when the owner has any
+ * address a SEARCH FROM can take (ownSearchAddresses: every account's), NOT (OR FROM ...) of them, so the server leaves
+ * out the owner's own mail. Part of the search, as the hiding rules are: limit, the counts and paging see only these.
  *
  * @param query The search, as imapflow takes it (its `all` is dropped: the criteria added replace it).
  * @param config The account's config, as ownSearchAddresses reads it.
