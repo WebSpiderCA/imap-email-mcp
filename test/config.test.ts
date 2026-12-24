@@ -156,6 +156,17 @@ describe("version", () => {
 	});
 });
 
+describe("package-lock.json", () => {
+	it("is indented as package.json is, as npm writes it, so npm install in a clone changes nothing (3.0's audit)", () => {
+		const [own, lock] = ["package.json", "package-lock.json"].map((name) => {
+			const text = readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
+			return /^\{\r?\n([ \t]+)"/.exec(text)?.[1];
+		});
+		assert.ok(own);
+		assert.equal(lock, own);
+	});
+});
+
 describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	/** env without envFor's IMAP_REQUIRE_TLS/SMTP_REQUIRE_TLS (so both are at their default, true), plus `set`. */
 	const tlsEnv = (env: Settings, set: Settings = {}): Settings => {
