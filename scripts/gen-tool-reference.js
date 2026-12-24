@@ -436,7 +436,7 @@ function accountsSection(tools) {
 	const names = (list) => list.map(code).join(", ");
 	return [
 		"## With several accounts",
-		`With [several accounts](../../README.md#several-accounts) every tool also takes \`account\`, and it is required. This is it for two accounts, ${ACCOUNTS.map(code).join(" and ")}, that both have every setting on.`,
+		`With [several accounts](configuration.md#several-accounts) every tool also takes \`account\`, and it is required. This is it for two accounts, ${ACCOUNTS.map(code).join(" and ")}, that both have every setting on.`,
 		...[...groups.values()].flatMap(({ account, names: list }) => [
 			`${names(list)} (${[typeOf(account), boundsOf(account)].filter(Boolean).join("; ")}):`,
 			escapeMarkdown(account.description),
@@ -475,8 +475,8 @@ export async function renderReference() {
 		"<!-- Written by `npm run docs:tools` from the definitions in src/lib/tools/. Change those, not this file. -->",
 		"# Tool reference",
 		"Every tool of the server, with every setting on. The text under a tool, and the meaning of an argument, are what the server tells the AI, word for word; that is why some of it speaks to the AI.",
-		"- **Needs** names the setting without which the tool isn't there. See [the settings](../../README.md#optional-environment-variables).\n" +
-			"- **Group** is the name `IMAP_TOOLS` takes for the tools together. See [Fewer tools, fewer tokens](../../README.md#fewer-tools-fewer-tokens).\n" +
+		"- **Needs** names the setting without which the tool isn't there. See [the settings](configuration.md#every-setting).\n" +
+			"- **Group** is the name `IMAP_TOOLS` takes for the tools together. See [Fewer tools, fewer tokens](configuration.md#fewer-tools-fewer-tokens).\n" +
 			"- **Effect** comes from the hints the server gives your MCP client about each tool.\n" +
 			"- **Default** is the default the meaning states. It is empty when the meaning states none.\n" +
 			"- A tool without a table of result fields describes its result in its text.\n" +

@@ -1,4 +1,4 @@
-// The names (B69, D28, D48): the npm package's, which the README's configs start, and the one people see. What keeps the
+// The names (B69, D28, D48): the npm package's, which the README's and the guide's configs start, and the one people see. What keeps the
 // old name on purpose is checked where it is used: the credential marker (credentials.test.ts), the handshake's name
 // (entry.test.ts) and the IMAP ID (config.test.ts).
 import { describe, it } from "node:test";
@@ -14,6 +14,8 @@ const read = (path: string): string => readFileSync(new URL(`../${path}`, import
 describe("the names", () => {
 	const pkg = JSON.parse(read("package.json"));
 	const readme = read("README.md");
+	const guide = read("docs/guide/getting-started.md");
+	const configuration = read("docs/reference/configuration.md");
 
 	it("package.json and the lock file have the npm name; the command is still imap-email-mcp", () => {
 		const lock = JSON.parse(read("package-lock.json"));
@@ -24,37 +26,48 @@ describe("the names", () => {
 		assert.deepEqual(pkg.publishConfig, { access: "public" });
 	});
 
-	it("the release check takes this package, and the README checks a release of it (B71)", () => {
+	it("the release check takes this package, and the guide checks a release of it (B71)", () => {
 		const release = { tag: `v${pkg.version}`, date: "2026-01-02", isOnMain: true, isApprovalNeeded: true };
 		assert.deepEqual(findProblems({ manifest: pkg, repository: "WebSpiderCA/imap-email-mcp", ...release }), []);
-		const verify = readme.slice(readme.indexOf("### Verify a release"), readme.indexOf("## Quick Start"));
+		const verify = read("docs/guide/checking-a-release.md");
 		const [, version] = verify.match(/gh release download v(\S+)/) as RegExpMatchArray;
 		assert.ok(verify.includes(`gh attestation verify ${getTarballName({ name: pkg.name, version })} `), verify);
 		assert.ok(verify.includes(`npm pack ${PACKAGE}@${version}\``), verify);
 	});
 
-	it("the README's commands and client configs start that package", () => {
-		const blocks = [...readme.matchAll(/^```(\w*)\r?\n([\s\S]*?)^```/gm)].map(([, language, text]) => ({
-			language,
-			// The pattern has this group in every match.
-			text: text as string,
-		}));
+	it("the README's and the guide's commands and client configs start that package", () => {
+		// A block in a list is indented.
+		const blocks = [...`${readme}\n${guide}`.matchAll(/^ *```(\w*)\r?\n([\s\S]*?)^ *```/gm)].map(
+			([, language, text]) => ({
+				language,
+				// The pattern has this group in every match.
+				text: text as string,
+			}),
+		);
 		// Another tool's npx line is no concern of this test.
 		const commands = blocks.flatMap(({ text }) =>
-			[...text.matchAll(/npx .*imap-email.*/g)].map(([line]) => line.trim()),
+			// In PowerShell the name is in quotes.
+			[...text.matchAll(/npx .*imap-email.*/g)].map(([line]) => line.trim().replaceAll('"', "")),
 		);
-		// The command alone, and in claude mcp add.
-		assert.ok(commands.length >= 2, `${commands.length} npx commands`);
+		// In claude mcp add for Windows and for the others, in both; and in the guide the command alone.
+		assert.ok(commands.length >= 5, `${commands.length} npx commands`);
 		for (const command of commands) assert.equal(command, `npx -y ${PACKAGE}`);
 		const servers = blocks
 			.filter(({ language, text }) => language === "json" && text.includes('"mcpServers"'))
 			.map(({ text }) => JSON.parse(text).mcpServers["imap-email"]);
-		// Cursor and Claude Desktop.
-		assert.equal(servers.length, 2);
+		// Claude Desktop, Cursor, and a file that has another server too.
+		assert.equal(servers.length, 3);
 		for (const { command, args } of servers) assert.deepEqual([command, ...args], ["npx", "-y", PACKAGE]);
 	});
 
-	it("the READMEs' by-hand commands save a password where the server looks for it, under the name the config gives", () => {
+	it("claude mcp add gives both switches as false, so that a project's settings can't turn them on", () => {
+		const lines = `${readme}\n${guide}`.replace(/\\\r?\n/g, " ").match(/^claude mcp add .*$/gm) ?? [];
+		assert.equal(lines.length, 4);
+		for (const line of lines)
+			assert.match(line, / -e ALLOW_SEND=false\s+-e ALLOW_PERMANENT_DELETE=false\s+(?:--|'--') npx /);
+	});
+
+	it("the documents' by-hand commands save a password where the server looks for it, under the name the config gives", () => {
 		const [, name] = readme.match(/-e IMAP_PASSWORD_CREDENTIAL=(\S+)/) as RegExpMatchArray;
 		const pluginReadme = read("plugin/README.md");
 		assert.equal((pluginReadme.match(/--config imap_credential=(\S+)/) as RegExpMatchArray)[1], name);
@@ -64,15 +77,10 @@ describe("the names", () => {
 			linux: /`secret-tool store --label="[^"]*" service (\S+) application (\S+)`/g,
 		};
 		for (const [system, command] of Object.entries(commands)) {
-			const saved = [...readme.matchAll(command)].map(([, ...stored]) => stored);
-			// In Quick Start, and in "Keeping your password out of the config".
-			const expected = [
-				[name, MARKER],
-				[name, MARKER],
-			];
-			assert.deepEqual(saved, expected, system);
-			const savedForPlugin = [...pluginReadme.matchAll(command)].map(([, ...stored]) => stored);
-			assert.deepEqual(savedForPlugin, [[name, MARKER]], `${system}, the plugin's README`);
+			for (const [file, text] of Object.entries({ readme, configuration, pluginReadme })) {
+				const saved = [...text.matchAll(command)].map(([, ...stored]) => stored);
+				assert.deepEqual(saved, [[name, MARKER]], `${system}, ${file}`);
+			}
 		}
 	});
 

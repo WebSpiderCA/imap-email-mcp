@@ -17,8 +17,10 @@ When something goes wrong:
 
 - [Troubleshooting](troubleshooting.md): what each error message means and what to do.
 - [FAQ](faq.md): what the assistant can and can't do, finding email, privacy.
+- [Checking a release](checking-a-release.md): that the package was built from this code, and what `npm audit` shows.
 
 To look something up:
 
+- [Configuration](../reference/configuration.md): every setting.
 - [Tool reference](../reference/tools.md): every tool and its arguments.
-- [Configuration](../../README.md#configuration) in the README: every setting.
+- [How the tools work](../reference/tool-behaviour.md): the rules behind them, for when a result isn't what you expected.

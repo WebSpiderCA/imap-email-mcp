@@ -474,8 +474,8 @@ function readSmallFile(path: string, where: string, id: FileId = {}): Buffer {
  *   (realpathSync.native) and `stat` (statSync).
  * @return `{ problem, at }`, `at` being the folder above it at fault (null for the path itself): "is owned by another
  *   user", "is writable by group or others", or "can't be checked (CODE)" when a stat, or the real path of a folder
- *   holding a step, fails. Null when nothing is wrong; on Windows, which has no such modes (the README says to check
- *   the file's ACL), and where there is no uid; and for a path that can't be resolved (missing: the caller's own
+ *   holding a step, fails. Null when nothing is wrong; on Windows, which has no such modes (docs/reference/
+ *   configuration.md says to check the file's ACL), and where there is no uid; and for a path that can't be resolved (missing: the caller's own
  *   check says so). Throws TypeError when `options` is null.
  */
 export function othersMayWrite(

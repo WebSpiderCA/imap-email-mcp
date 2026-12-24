@@ -260,7 +260,7 @@ describe("trimText rule by rule (B26)", () => {
 		assert.equal(trimText(long).text, long, "a line of 41 characters below it: left alone");
 		const inSentence = "Body.\n\nThanks for the update.\nBob\n";
 		assert.equal(trimText(inSentence).text, inSentence, "a sign-off word in a sentence is not a sign-off");
-		// As the README says: a short line below the sign-off is in the block, a blank line before it or not.
+		// As docs/reference/configuration.md says: a short line below the sign-off is in the block, a blank line before it or not.
 		const question = "Body.\n\nThanks,\nBob\n\nCan you send the invoice?\n";
 		assert.deepEqual(trimText(question).cut, {
 			...NONE,

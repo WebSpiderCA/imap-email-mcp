@@ -213,7 +213,7 @@ const NEW_ONLY_PROPS = {
 
 /**
  * list_emails' and search_emails' word on hiding and the compact format (B24, D33). The ignore list's sentence only
- * when an account has IGNORE_SENDERS (2.3 audit, CO1: the README has the rest): the single account's own list, or with
+ * when an account has IGNORE_SENDERS (2.3 audit, CO1: docs/reference/configuration.md has the rest): the single account's own list, or with
  * several accounts toolView's anyIgnoreSenders.
  *
  * @param config The tool list's config.

@@ -1,45 +1,159 @@
 # How the tools work
 
-## Available Tools
+The rules behind the tools, for when a result isn't what you expected. The [tool reference](tools.md) lists every argument, its limits and the fields of the results. What a setting changes is in [Configuration](configuration.md).
 
-The [tool reference](docs/reference/tools.md) has every tool's arguments, their limits and defaults, and the fields of the results.
+- [Listing and searching](#listing-and-searching)
+- [Conversations](#conversations)
+- [Replies](#replies)
+- [Forwards](#forwards)
+- [Markdown](#markdown)
+- [Many emails at once](#many-emails-at-once)
+- [Moving, deleting and sending drafts](#moving-deleting-and-sending-drafts)
 
-| Tool | Description |
-|------|-------------|
-| `list_folders` | List folders with their special use (Drafts, Sent, Trash...). Takes `account: "all"` or a list of accounts (see [Several accounts](#several-accounts)) |
-| `list_emails` | Most recently received emails in a folder; `unseen_only`, `since_date` and `before_date` combine. Each has `seen`, `flagged`, `has_attachments` and a `preview` (up to 160 characters of its text; `previews: false` leaves it out). Takes `account: "all"` or a list of accounts, the result grouped by account (see [Several accounts](#several-accounts)). With `IMAP_STATE_DIR`, `new_only: true` lists only what arrived since the folder was last marked checked, and `mark_checked: true` marks it (see [New mail since the last check](#new-mail-since-the-last-check)). Leaves out the account's `IGNORE_SENDERS` (`include_ignored: true` shows them) and, with `hide_automated: true`, automated mail, counting each in `ignored_hidden` and `automated_hidden` (see [Ignoring automated senders](#ignoring-automated-senders)); `format: "compact"` gives one line per message (see [Compact lists](#compact-lists)); `unanswered: true` lists only mail nobody has answered (see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies)) |
-| `get_email` | Read one email (text, optional HTML, attachments with an `index` and the `content_type` the message declares, embedded images marked `embedded: true`); long bodies are read in windows (`max_chars`, `offset`, and `html_offset` for the HTML); `trim: true` cuts the quoted history, Outlook header blocks, signature and mobile footer from the text, counting what it cut (see [Reading less](#reading-less)); an email over 50 MiB is refused (its attachments can still be saved with `download_attachment`); does not mark it read |
-| `search_emails` | Search by subject, from, to, body, `text` (anywhere), dates, unread, `flagged`, `has_attachment`; `all_folders: true` searches every folder except Trash and Junk (`folders_by_uid` names any folder taken newest by UID rather than by date, see Listing and search). Results as in `list_emails`; takes `account: "all"` or a list of accounts, `unanswered`, `include_ignored`, `hide_automated` and `format` as `list_emails` does |
-| `get_thread` | The conversation a message is in, oldest first, at most 50 (the 50 newest with `truncated: true` and `total`), each as in `list_emails` with its `folder`, `message_id` and `in_reply_to`. On Gmail (`X-GM-EXT-1`) one search by its thread ID in All Mail (UIDs and `folder` are All Mail's; a start message All Mail leaves out, in Spam or Trash, is listed from its own folder). Elsewhere, or when Gmail has no All Mail folder, it can't be searched or the search finds nothing (`method: "headers"`), only the message's folder, Sent and INBOX are searched: for messages with the same subject (`Re:`, `Fwd:`, `Fw:`, `AW:`, `SV:`, `Antw:` ignored) and by Message-ID, In-Reply-To, References and `X-Forwarded-Message-Id` (forwards), following every link found, so a long Outlook conversation (each reply citing only its parent) is found whole. Only messages linked to this one through message IDs are listed: another conversation with the same subject never is. `links_not_followed: true` means a bound left some out and messages may be missing: by thread ID (`method: "gmail_thread_id"`), a thread of more than 1,000 messages (the newest 1,000 are read); by headers (`method: "headers"`, on Gmail too), 500 IDs, 1,000 messages kept or read by ID, 1,000 same-subject messages or 100 searches per folder, or IDs not followed: a found message's References past its first and newest 50 (so a stranger's message with thousands of IDs holds only those), and IDs no search can take (a quote, a backslash, non-ASCII, over 900 characters). A message in two folders is listed once (by Message-ID), from the copy that arrived first, so a later message reusing an ID (a stranger's, say, copying your reply's Message-ID into your INBOX) never replaces your copy in Sent; when copies of one Message-ID differ in From, Subject or Date, the listed ones carry `duplicate_message_id: true` (and the start message is listed too when it is the later one). `message_id` and `in_reply_to` are the first ID of each header of at most 900 bytes. `folders_searched` lists the folders searched, `folders_failed` any where a search failed. `include_text: true` adds each message's text, trimmed unless `trim: false`, within one `MAX_BODY_CHARS` budget filled newest first (see [Reading less](#reading-less)); does not mark anything read |
-| `list_drafts` | List drafts, with the same fields as `list_emails` |
-| `get_draft` | Read one draft, with its HTML; attachments as in `get_email` |
-| `create_draft` | New draft; `reply_to_uid` makes it a threaded reply that quotes the original's text (`quote_original: false` to leave it out); `reply_all: true` also addresses the original's To and Cc, leaving out the account's own addresses; signed from `SIGNATURE_FILE` when set (`signature: false` to leave it out); `body_format: "markdown"` makes the HTML part from the body (see Markdown); `attachments` attaches files from `outbox/` by name (only with `ATTACHMENT_DIR`); `forward_uid` forwards a message instead, with its attachments (`include_attachments: false` to leave them out; see Forwarding); a reply to a message that isn't the newest in its conversation from someone else is refused unless `reply_to_latest: false` (see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies)) |
-| `update_draft` | Replace a draft (only a message flagged `\Draft`); omitted fields keep their values, recipients, Reply-To and attachments included; a new body gets the signature unless it already has one; `body_format: "markdown"` as in `create_draft`, replacing the text and the HTML; `attachments` replaces the draft's attachments with files from `outbox/` (`[]` removes them) |
-| `move_email` | Move one email, or many (`uids`, up to 200), to another folder; each UID's outcome is reported |
-| `mark_email` | Mark one email, or many (`uids`, up to 200), read/unread, flagged/unflagged; `not_updated` when the server refused a change |
-| `delete_email` | Move one email, or many (`uids`, up to 200), to Trash; each UID's outcome is reported (`permanent: true` takes one `uid` only, and only with `ALLOW_PERMANENT_DELETE`) |
-| `list_attachments` | The files in the attachment folder's `outbox/` and `received/`: name, size, modified, newest first, at most 500 each (`*_total` and `*_truncated` when there are more; `outbox_not_attachable` counts outbox files that can never be attached, left out) (only with `ATTACHMENT_DIR`) |
-| `download_attachment` | Save one attachment (`index` from `get_email`) or every attachment (not embedded images, body text parts or signatures) into `received/`, under a safe name made from its filename, marked as downloaded from the internet, `risky: true` for a type that runs code; never overwrites; does not mark the email read (only with `ATTACHMENT_DIR`) |
-| `send_email` | Send now, optionally as a threaded reply with `reply_all` and `quote_original`, or as a forward with `forward_uid`, as in `create_draft`; signed like `create_draft`, and so is its Sent copy; `body_format` and `attachments` as in `create_draft`; `accepted` and `rejected` list the recipient addresses the SMTP server took and refused; a reply is checked against its conversation's latest message as in `create_draft`, and once sent its original is flagged `\Answered` (`answered`) (only with `ALLOW_SEND`) |
-| `send_draft` | Send a saved draft (only a message flagged `\Draft`) exactly as written, its attachments as saved (only the `Date` changes; `Bcc` stays off the headers sent), then remove it from Drafts; `accepted` and `rejected` as for `send_email`; a draft with `In-Reply-To` has its original in INBOX flagged `\Answered` (`answered`, see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies)) (only with `ALLOW_SEND`) |
+Three things hold for all of them:
 
-`list_emails`, `search_emails`, `list_drafts` and `get_thread` return their result twice: as JSON text, and as MCP structured content (`structuredContent`, described by the tool's `outputSchema`) for clients that use it.
+- **An email is named by its UID,** one whole number. A range such as `1:*` is refused.
+- **Reading marks nothing as read.** The folder is opened read-only.
+- **With [several accounts](configuration.md#several-accounts),** every tool also needs `account`.
 
-Every `uid` must be a single message UID; ranges such as `1:*` are rejected. With [several accounts](#several-accounts), every tool also takes `account`, the account's name, and requires it; `list_emails`, `search_emails` and `list_folders` also take `"all"` or a list of names.
+`list_emails`, `search_emails`, `list_drafts` and `get_thread` give their result twice: as JSON text, and as structured content (`structuredContent`, described by the tool's `outputSchema`) for clients that use it. [Saving tokens](../guide/saving-tokens.md#the-second-copy) says what that costs.
 
-**Many at once.** `mark_email`, `move_email` and `delete_email` take `uids`, a list of 1 to 200 UIDs, instead of `uid` (give one or the other). Each entry must be a single UID (an error names the bad entry's position, and nothing is changed), and duplicates count once. UIDs not in the folder are skipped and listed in `not_found` (none found is an error). The change is made one message at a time, so each UID's outcome is its own: `mark_email` returns `updated`, `not_found`, `flags_added` and `flags_removed` (the changes asked for, made on the `updated` UIDs), plus, when any, `not_updated` (the server refused a change, or the connection was lost during it; the other change may have been made) and `not_attempted` (the connection was lost first), both safe to mark again; `move_email` returns `moved`, `not_found`, `new_uids` (old UID to new, or `null` without UIDPLUS) and `source_message` per UID, plus, when any, `partial: true` with `partial_uids` (copied but still in the source folder: do not retry those), `failed` (a reason per UID: "nothing changed" where the server refused it, or "its state is unknown" where the connection was lost during it, so check both folders before retrying that one) and `not_attempted` (the connection was lost first). `delete_email` with `uids` moves each one to Trash the same way and returns `move_email`'s fields, with `deleted_to` (the Trash folder) in place of `to`; `permanent: true` takes one `uid` only, so it is refused with `uids` (even with `ALLOW_PERMANENT_DELETE`), and so are `uids` in the Trash folder itself, where the only deletion left would be a permanent one. The Trash folder (and, for `move_email`, a target that is the source) is recognised by any spelling of its name, as the server would open it: with or without the namespace prefix some servers add (`Trash` and `INBOX.Trash` on Courier or a cPanel Dovecot), or in another case.
+## Listing and searching
 
-**Listing and search.** Previews are read without marking anything read: the folder is opened read-only and at most 4 KB of the first text part (text/plain, else the HTML's text) is fetched per message. They are the sender's text, like the rest of an email. An attachment is any part that isn't the body text, except an image with a Content-ID inside `multipart/related` (shown in the HTML), which `get_email` and `get_draft` list as `embedded: true` and `has_attachments` doesn't count; likewise a further `text/plain` or `text/html` part with no filename that isn't marked attachment (a mailing list's footer, Apple Mail's HTML split around an image), listed as `body_part: true` (its text is part of the body), and a signed message's signature (`application/pkcs7-signature`, `application/pgp-signature` in `multipart/signed`), listed as `signature: true`. Each keeps its `index`, so a real attachment's index is the same as in 2.1.0 (`has_attachments` is left out for a message whose structure the server doesn't give, and `get_email`/`get_draft` then list mailparser's attachments without `index` or `embedded`, so an embedded image shows as an attachment). IMAP can't search for attachments, so `has_attachment` checks the newest matches' structure, within a budget of 2,000 messages per call (with `all_folders`, where a folder isn't put in order by `UID SORT`, the dates that put it in order count against it too, see below); the result gives `scanned` (and `scan_limit_reached: true` when the cap stopped it, and, only when there are any, `structure_unavailable: <n>` for the messages the server gave no structure for, which are neither listed nor ruled out) instead of `total_matches`. `all_folders` searches up to 100 selectable folders, INBOX first, skipping Trash and Junk (`folder_limit_reached: true` when there were more); the results carry their `folder`, are merged newest first by received date (each folder gives its `limit` newest matches by received date: `UID SORT` where the server offers SORT, else from the matches' INTERNALDATE, so older mail moved into a folder doesn't crowd out newer mail), and identical copies of a message in several folders (same Message-ID, as with Gmail labels) are listed once, from the copy that arrived first among the copies read (each folder gives only its `limit` newest matches, so an older copy beyond them isn't seen), so a later message reusing an ID (a stranger's, say, copying your sent message's Message-ID into your INBOX) never replaces yours (`duplicates_skipped` counts the copies left out of the messages listed, while `total_matches` adds up each folder's matches, so such a message counts once per folder); a copy that differs in From, Subject or Date is listed as well, and every listed copy of that Message-ID carries `duplicate_message_id: true`. A folder that can't be searched is listed in `folders_failed`. With `has_attachment` the 2,000 cap is spent folder by folder, INBOX first, and `folders_not_scanned` lists the folders it never reached. Where a folder isn't put in date order by `UID SORT` (a server without SORT or that refuses it, or a folder of more than 500,000 messages), its matches count against the cap to be put in date order; a folder with more than `limit` matches whose matches, plus `limit` structure checks, are more than the cap has left, or with more matches than the cap has left, gives its newest by UID instead, as 2.1 did, checked as far as the cap goes, and is listed in `folders_by_uid` (older mail in it may be missing, and older mail moved into it may stand in for newer). Without `has_attachment`, a folder whose matches would need more than 10,000 dates fetched is taken by UID the same way and listed there, and a folder of more than 500,000 messages is put in order from its dates rather than by `UID SORT`. A one-folder `list_emails` or `search_emails` result names its `folder`.
+**One folder.** `list_emails` and `search_emails` look in `INBOX` unless another folder is named, and give the emails that arrived last, by UID. `total_matches` counts all that matched.
 
-**Markdown.** With `body_format: "markdown"`, `create_draft`, `update_draft` and `send_email` read `body` as Markdown and send it twice: as HTML, and as plain text, which is the Markdown itself with each link as `text (url)`. `body` is then required, and `html` can't be given. The default, `"text"`, sends the body as typed.
+**Previews.** A preview has up to 160 characters. For it, at most 4 KB of the first text part of the email are read (plain text if there is one, else the HTML's text). It is the sender's text, like the rest of an email.
 
-- Headings, lists, quotes, code, tables, emphasis and links are supported; each line break is kept. The HTML has no styles, classes or scripts, and raw HTML in the body is shown as text.
-- A link goes only to an `http:`, `https:` or `mailto:` address; any other is left as text. An image becomes a link with its alt text, so opening the mail loads nothing (one whose alt text holds a link stays as typed). A bare address (not in a Markdown link, and without `<` and `>` around it) stays text.
-- Your signature, a reply's quote and a forwarded text are never read as Markdown. That holds when you give `update_draft` a draft's own text back too: from the first `-- ` line or `---------- Forwarded message ----------` line on, or for a quote at the very end (`... wrote:`, then lines starting with `>`), the body stays as typed. In a new body too, wherever such a line is: a lone `-- ` in a code block, or a quote you end your mail with.
-- **Give `body_format: "markdown"` again each time you give `update_draft` a new body** for a draft made with it. A new `body` alone changes only the plain text, as it always has: the draft keeps its old HTML, which is what most mail programs show.
-- `update_draft` with Markdown replaces both parts, so an image embedded in the old HTML is no longer shown. It stays attached unless you give `attachments`. `get_draft` gives the plain text, where the links are no longer Markdown: write them again to keep them as links.
-- At most 1,000,000 characters of Markdown (what stays as typed isn't counted), and lists and quotes nested at most 99 levels deep (a list counts as two); over either, or when a body takes over 5 seconds to read (only text built to be slow does), nothing is saved or sent.
+### Emails with attachments
 
-**Replies.** With `reply_to_uid`, To is the original's Reply-To (or From); `reply_all: true` adds its To, and Cc gets its Cc. The account's own addresses (the address in its `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`; not those of your other accounts) are left out and each address appears once; if only Cc is left, its first address moves to To. An explicit `to` or `cc` replaces that computed field (a blank one counts as not given); in a reply to your own message where only an explicit `cc` is left, its first address moves to To. When the computed To is the original's Reply-To and that isn't its From, the result has `reply_to_differs: { from, reply_to }`: the sender chose where your reply goes, so check it. Recipients come from the original's address headers, never from its text or display names. In-Reply-To and References name the original's Message-ID and its References' IDs, each at most 900 bytes (a longer one is left out, so no header line passes RFC 5322's 998), and References keeps the thread's first ID and the newest 19. The original's plain text is quoted below your body (`On <date>, <sender> wrote:`, each line prefixed `> `, at most 50,000 characters, counted as Unicode code points); with `html`, the same text is added as escaped HTML (the attribution in a `<p>`, the text in a `<blockquote>`). The original's HTML is never copied, so its remote images and scripts stay out of your mail. A reply is refused when its conversation has a newer message from someone else (`reply_to_latest: false` replies anyway), and a sent reply flags its original `\Answered`; see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies).
+An attachment is every part of an email that isn't its text. These parts aren't counted in `has_attachments`. `get_email` and `get_draft` list them with a mark, and they can still be saved by their `index`:
 
-**Forwarding.** With `forward_uid` (and `forward_folder`, default INBOX), `create_draft` and `send_email` forward that message: your body and signature, then a `---------- Forwarded message ----------` block with the original's From, Date, Subject, To and Cc (each on one line: control characters, line and paragraph separators and bidi controls in them become spaces), then its plain text, unquoted (at most 50,000 characters; `[forwarded text truncated]` marks a cut). The subject is `Fwd: <original subject>` (not doubled; a `subject` you give wins, a blank one doesn't). `to` is required: a forward is never addressed from the original, and it can't be combined with `reply_to_uid`, `reply_to_folder`, `reply_all`, `quote_original` or `reply_to_latest`. With `html`, or when the original has HTML, the message also has an HTML part: your HTML (or your text) and the same block as escaped text; the original's HTML, its scripts and its images are never copied. The original's attachments come along, as `download_attachment` counts them (not embedded images, body text parts or signatures), each with its filename and type, before any `attachments` from `outbox/`; the result's `forwarded_attachments` lists them (`filename`, `size`, and `risky: true` for a type that runs code when opened, as `download_attachment` flags it: it goes out from your address, so check it). A forwarded message (`.eml`, `message/rfc822`) whose bytes can't be sent as 8-bit text (a NUL, a bare CR, a line over 998 bytes) goes as `application/octet-stream` (base64) under the same name. A bare LF is a line break and stays 7bit or 8bit: the saved draft and the Sent copy keep it, and sending makes it CRLF. A forward carries at most 100 attachments, and with the `outbox/` files the message is at most 25 MiB once encoded; over either nothing is saved or sent (an original with more parts is refused from its structure, before any is fetched) and the error says so, and `include_attachments: false` forwards without them. An original over 50 MiB is refused, as `get_email` refuses it, and so is one whose structure the server doesn't give unless `include_attachments: false`. The forward starts a new conversation (no In-Reply-To or References); the original's Message-ID, when it is exactly one ID, is kept in `X-Forwarded-Message-Id` so `get_thread` can link the forward back to it. That header goes to the forward's recipients too, and a Message-ID can name the original sender's mail host (`...@mail.corp.example`): little next to the forwarded headers and text themselves, but leave the forward out if that host must stay private. `update_draft` on a forwarded draft keeps its attachments and that header, but a new `body` replaces the whole body, the forwarded block included, as for any draft. Reading the original doesn't mark it read.
+| Mark              | What it is                                                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `embedded: true`  | An image that the HTML shows                                                                                      |
+| `body_part: true` | A further text or HTML part without a file name, such as a mailing list's footer. Its text is in the email's text |
+| `signature: true` | The signature of a signed email (S/MIME or PGP)                                                                   |
+
+When the mail server doesn't give an email's structure, `has_attachments` is missing. `get_email` then lists what it finds in the email itself, without `index` and without these marks.
+
+**Searching with `has_attachment`.** A mail server can't search for attachments. So the server checks the newest matches itself, at most 2,000 in a call. The result then has:
+
+- `scanned`, how many were checked, in place of `total_matches`;
+- `scan_limit_reached: true`, when it stopped at 2,000 before it had enough;
+- `structure_unavailable`, how many emails came without a structure. They aren't listed, but may have an attachment.
+
+### All folders
+
+`all_folders: true` in `search_emails` searches up to 100 folders, `INBOX` first, without Trash and Junk (`folder_limit_reached: true` when there are more). Each folder gives its newest matches, up to `limit`. They are put together by the date they were received, and each has its `folder`. `total_matches` adds up all the folders. A folder that can't be searched is in `folders_failed`.
+
+**Order.** The newest are found by the date received, not by UID, so old mail that was moved into a folder doesn't push out newer mail. The mail server sorts them when it offers that (`UID SORT`). If not, or for a folder of over 500,000 emails, this server asks for the dates of the matches. When those are too many, it takes the folder's newest by UID and names the folder in `folders_by_uid`: older mail can then be missing, or stand in for newer. "Too many" is:
+
+- over 10,000 dates to fetch in a folder;
+- with `has_attachment`, where the dates count against the 2,000 too: more matches than are left of them, or, in a folder with more than `limit` matches, no room left to check `limit` emails after the dates. What is left is then used to check that folder.
+
+With `has_attachment`, the 2,000 are used up folder by folder. `folders_not_scanned` names the folders that weren't reached.
+
+### Copies of one email
+
+An email can be in several folders, as with Gmail's labels. Copies with the same Message-ID, From, Subject and Date are listed once. `duplicates_skipped` counts the copies left out, while `total_matches` counts the email in each folder.
+
+A sender can also reuse the Message-ID of another email, such as one that you sent. So **the copy that arrived first is the one listed,** and a later one never takes its place. A copy that differs in From, Subject or Date is listed as well, and all listed copies then have `duplicate_message_id: true`. "First" is among the emails read, which are each folder's newest up to `limit`.
+
+## Conversations
+
+`get_thread` gives the conversation that an email is in, the oldest first. It lists at most 50 emails: with more, the 50 newest, `truncated: true`, and their number in `total`. [Reading less](configuration.md#a-whole-conversation) says how to get their texts too.
+
+**On Gmail** (`method: "gmail_thread_id"`) it asks for Gmail's own conversation, in All Mail. The UIDs and folders in the result are those of All Mail. If you start from an email in Spam or Trash, which All Mail leaves out, that email is listed from its own folder.
+
+**Elsewhere** (`method: "headers"`), and on Gmail when All Mail is missing or gives nothing, it searches the email's own folder, Sent and `INBOX`. It looks for the same subject, without `Re:`, `Fwd:`, `Fw:`, `AW:`, `SV:` and `Antw:`, and for the IDs in Message-ID, In-Reply-To, References and X-Forwarded-Message-Id. It follows every ID it finds. So a long Outlook conversation, where each reply names only the one before, is found whole. **Only emails that are linked by an ID are listed,** never another conversation with the same subject.
+
+`folders_searched` names the folders, and `folders_failed` those where a search failed.
+
+**When emails may be missing,** the result has `links_not_followed: true`. That is so when one of these limits was reached:
+
+- on Gmail: 1,000 emails in the conversation. The newest 1,000 are read.
+- elsewhere: 500 IDs, 1,000 emails, 1,000 emails with the same subject in a folder, or 100 searches in a folder;
+- an email with a longer list of References than its first ID and its newest 50;
+- an ID that a search can't take: with a quote, a backslash or a letter outside ASCII, or over 900 characters.
+
+An email in two folders is listed once, by its Message-ID, from the copy that arrived first. When a copy differs in From, Subject or Date, the listed one has `duplicate_message_id: true`, and the email you started from is listed too if it is the later copy. `message_id` and `in_reply_to` are the first ID of each line, of at most 900 bytes.
+
+## Replies
+
+With `reply_to_uid`, `create_draft` and `send_email` write a reply to that email, in the same conversation.
+
+**Who gets it:**
+
+- To is the original's Reply-To, or its From when it has none. When that Reply-To isn't the From, the result has `reply_to_differs`: the sender chose where your reply goes, so check it.
+- `reply_all: true` adds the original's To to To, and its Cc to Cc.
+- The account's own addresses are left out (those in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`), and each address is there once. The addresses of your other accounts stay.
+- A `to` or `cc` that you give takes the place of that line. An empty one counts as not given.
+- When only Cc is left, its first address moves to To.
+- The addresses come from the original's address lines, never from its text or from a sender's name.
+
+**The quote.** The original's plain text stands below yours, with `On <date>, <sender> wrote:` above it and `> ` before each line. It has at most 50,000 characters, and `[quoted text truncated]` marks a cut. With `html`, the same text is added there too, as text. The original's own HTML is never copied, so its images and scripts stay out of your mail. `quote_original: false` leaves the quote out.
+
+**The conversation.** In-Reply-To names the original. References keeps the first ID of the conversation and the newest 19. An ID of over 900 bytes is left out, so that no line gets too long for a mail server.
+
+A reply to an email that isn't the newest of its conversation [is refused](configuration.md#a-reply-to-an-email-that-isnt-the-newest), and a sent reply [marks its original as answered](configuration.md#the-original-is-marked-as-answered).
+
+## Forwards
+
+With `forward_uid`, and `forward_folder` when it isn't in `INBOX`, `create_draft` and `send_email` forward that email. You must give `to`: it is never taken from the original. A forward doesn't go together with the arguments of a reply.
+
+**The text** is yours, then your signature, then a line `---------- Forwarded message ----------` with the original's From, Date, Subject, To, Cc and plain text. That text isn't quoted, and has at most 50,000 characters; `[forwarded text truncated]` marks a cut. The subject is `Fwd: <original subject>`, unless you give one. If you give `html`, or the original has HTML, there is an HTML part too, with the same block as text. The original's HTML, images and scripts are never copied, and a line break or a hidden character in its headers becomes a space.
+
+**The attachments** of the original come along, as `download_attachment` would save them, each with its name and type. They stand before any files from `outbox/`. `forwarded_attachments` lists them, with `risky: true` for a type that runs code: it goes out from your address, so check it. `include_attachments: false` leaves them out.
+
+- At most 100 attachments, and 25 MiB for the whole email once it is encoded. Over either, nothing is saved or sent.
+- An original of over 50 MiB is refused. So is one whose structure the mail server doesn't give, unless `include_attachments` is `false`.
+- An attached email (`.eml`) that can't travel as it is, for example because of a line of over 998 bytes, goes as a plain file of the same name. In one that can, a line break that is only LF becomes CRLF when it is sent. The draft and the copy in Sent keep it.
+
+**The conversation.** A forward starts a new one. The original's Message-ID is kept in the header X-Forwarded-Message-Id, so that `get_thread` can link the two. The people who get the forward see that header, and an ID can name the sender's mail server. Don't forward an email if that must stay private.
+
+`update_draft` on a forward keeps its attachments and that header. A new `body` replaces the whole text, the forwarded part too. Reading the original doesn't mark it as read.
+
+## Markdown
+
+With `body_format: "markdown"`, `create_draft`, `update_draft` and `send_email` read `body` as Markdown. The email then has it twice: as HTML, and as plain text, which is the Markdown itself with each link as `text (address)`. You must give `body`, and can't give `html`. The default, `"text"`, sends the body as you typed it.
+
+- **It knows** headings, lists, quotes, code, tables, emphasis and links. Each line break is kept. The HTML has no styles, classes or scripts, and HTML in the body is shown as text.
+- **A link** goes only to an `http:`, `https:` or `mailto:` address. Another one is left as text, and so is an address that stands alone without `<` and `>`.
+- **An image** becomes a link with its description, so opening the email loads nothing. One whose description has a link in it stays as typed.
+- **Your signature, a quote and a forwarded text are never read as Markdown.** So the body stays as typed from the first line that is `-- ` or `---------- Forwarded message ----------` on, and in a quote at its very end (`… wrote:`, then lines with `>`). That is so wherever such a line comes from: a lone `-- ` in a code block too.
+- **It has limits:** 1,000,000 characters (what stays as typed isn't counted), lists and quotes nested 99 levels deep (a list counts as two), and 5 seconds to read, which only a text built to be slow needs. Over one, nothing is saved or sent.
+
+**Changing a draft made with Markdown.** Give `body_format: "markdown"` again with each new `body`. Without it, only the plain text changes, and most mail programs show the HTML, which is still the old one.
+
+- With it, both parts are replaced. An image in the old HTML is then no longer shown, but stays attached unless you give `attachments`.
+- `get_draft` gives the plain text, in which the links are no longer Markdown. Write them again to keep them as links.
+
+## Many emails at once
+
+`move_email`, `mark_email` and `delete_email` take `uids`, a list of 1 to 200 UIDs, in place of `uid`. A bad entry is refused before anything is changed, and the error gives its position. One that is there twice counts once.
+
+Each email is changed on its own, so the result has the outcome of each UID:
+
+| Field                           | Tools        | What it lists                                                                                                                                                                              |
+| ------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `updated`                       | mark         | Changed. `flags_added` and `flags_removed` say what was asked for                                                                                                                          |
+| `moved`                         | move, delete | Moved. `new_uids` has their new UIDs, or `null` when the mail server doesn't give them. `source_message` says what became of each original                                                 |
+| `not_found`                     | all          | Not in the folder. When none is there, the call is an error                                                                                                                                |
+| `not_updated`                   | mark         | The mail server refused a change, or the connection was lost during it. The other change may have been made. Marking again is safe                                                         |
+| `partial: true`, `partial_uids` | move, delete | Copied, but still in the old folder too. **Don't try these again,** or there will be one more copy                                                                                         |
+| `failed`                        | move, delete | A reason for each. `nothing changed` means that the mail server refused it. `its state is unknown` means that the connection was lost during it: look in both folders before you try again |
+| `not_attempted`                 | all          | Not reached, since the connection was lost                                                                                                                                                 |
+
+`delete_email` with `uids` only ever moves to Trash, and names that folder in `deleted_to`. `permanent: true` isn't allowed with `uids`, not even with `ALLOW_PERMANENT_DELETE`. Neither are `uids` that are already in Trash.
+
+## Moving, deleting and sending drafts
+
+**A folder is known by any spelling that the mail server would take:** with or without the prefix that some servers add (`Trash` and `INBOX.Trash`), and in another letter case, unless the server has both. So a move into the same folder, or a "deletion" from Trash to Trash, is refused under every name.
+
+**Removing one email** never removes another. When the mail server can't remove a single email (it lacks UIDPLUS), the server only marks the old one as deleted, and a permanent delete is refused. [Troubleshooting](../guide/troubleshooting.md) explains the messages.
+
+**`update_draft`** changes only an email that is marked as a draft. What you leave out stays: recipients, Reply-To and attachments too. The new version is saved before the old one is removed.
+
+**`send_draft`** sends only an email that is marked as a draft, exactly as it was saved, and then removes it from Drafts. Only the date changes, and Bcc isn't shown to the others.
+
+**After a send,** `accepted` and `rejected` list the addresses that the sending server took and refused.

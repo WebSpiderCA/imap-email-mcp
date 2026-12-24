@@ -5,7 +5,8 @@ What changed in each release of this fork, newest first. The format is based on
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each version is tagged (`v2.1.1`, …) on `main`.
 
 Each release starts with what it means for an existing setup (whether any tool, argument, result, setting or entry
-point was renamed, removed or changed meaning), then its changes by kind. Links point into the [README](README.md).
+point was renamed, removed or changed meaning), then its changes by kind. In the
+releases up to 2.3.0, a link into the README is to the README of that time: open it from the release's tag.
 Up to 2.1.1 these notes were the README's "What changed" sections; each tag up to `v2.1.1` still has them there. The
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
@@ -29,14 +30,15 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 - **The npm package is `@webspiderca/imap-email-mcp`**, this fork's first on npm; `package.json`'s name used to be
   `imap-email-mcp`, which on npm is the original project. MCP clients can start it with
-  `npx -y @webspiderca/imap-email-mcp` (see [Quick Start](README.md#quick-start)). If you run a clone, the new name
+  `npx -y @webspiderca/imap-email-mcp` (see [Quick start](README.md#quick-start)). If you run a clone, the new name
   changes nothing for you. If your client runs `npx -y github:WebSpiderCA/imap-email-mcp`, change it to the npm package:
   the GitHub form still works, but it now downloads the development tools and builds the server before the first start,
   which can take longer than a client waits. The command is still `imap-email-mcp`, and saved passwords, settings and
   state files keep working.
 - **The entry point is now `dist/index.js`**, built by `npm install` (or `npm run build`) from `src/`, which is TypeScript
   now. An MCP client config that runs `node /path/to/imap-email-mcp/src/index.js` must change to
-  `node /path/to/imap-email-mcp/dist/index.js` (see [Quick Start](README.md#quick-start)); `package.json`'s `main` and
+  `node /path/to/imap-email-mcp/dist/index.js` (see [Run it from a copy of the
+  code](docs/guide/getting-started.md#run-it-from-a-copy-of-the-code)); `package.json`'s `main` and
   `bin` point there, and the package ships `dist/`, not `src/`.
 - **Node.js 22.18 or later** (`engines` `>=22.18.0`), the first Node 22 release that runs TypeScript without a flag.
 - **A setting whose value isn't one it takes stops the server at startup**, naming the setting and the values it takes,
@@ -46,21 +48,21 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   anything else used to count as off. Ports, timeouts and the other numbers are digits only, at most 9007199254740991:
   `0x10` and `1e3` used to be read as 16 and 1000. No value changes its meaning; the server either reads it as before or
   doesn't start. A blank setting still counts as not set; a blank `IMAP_CONNECTION_TIMEOUT` now does too, so it no
-  longer hides a set `IMAP_AUTH_TIMEOUT`. See [Optional Environment
-  Variables](README.md#optional-environment-variables).
+  longer hides a set `IMAP_AUTH_TIMEOUT`. See [How to give a
+  setting](docs/reference/configuration.md#how-to-give-a-setting).
 - **On Linux and macOS an `IMAP_STATE_DIR` that doesn't exist yet can stop the server at startup.** The nearest folder
   above it that exists, and every folder above that, must be yours (or root's) and writable only by its owner. 2.3.0
   already asks that of an `IMAP_STATE_DIR` that exists, and of the accounts file. Run `chmod go-w` on the folder at
   fault, or choose a place only you can write; for a folder directly in `/tmp`, make it yourself first (`mkdir -m 700`).
   A path through a symlink whose target is missing stops it too. See [New mail since the last
-  check](README.md#new-mail-since-the-last-check).
+  check](docs/reference/configuration.md#new-mail-since-the-last-check).
 
 ### Added
 
 - **A Claude Code plugin**, in [`plugin/`](plugin/README.md), with this repository as its marketplace. It asks for the
   settings in a form (the name of a saved credential, never a password), starts one exact version of the npm package, and
   brings a skill with rules for handling email safely. Sending, permanent delete and attachments stay off until you turn
-  them on. See [Quick Start](README.md#claude-code-cli).
+  them on. See [its README](plugin/README.md).
 - **Structured results** for `list_emails`, `search_emails`, `list_drafts` and `get_thread`: each has an `outputSchema` in
   the tool list and returns its result as `structuredContent` too, in every form (one account, several, and
   `format: "compact"`). The text is unchanged, and an error is text only. A client that gives the model both copies spends
@@ -70,15 +72,14 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   stderr. No password, no argument of a call and no email content is logged; `IMAP_LOG_CONTENT=true` lets the content
   in, and errors' text, which can quote an argument: for debugging, with a warning at startup. On Linux and macOS the
   file is your user's only; on Windows its folder decides. It is renamed to `<name>.1` at 10 MiB. Without these settings
-  nothing changes on stderr. See [Logging](README.md#logging).
+  nothing changes on stderr. See [Logging](docs/reference/configuration.md#logging).
 - **Markdown bodies**: `body_format: "markdown"` on `create_draft`, `update_draft` and `send_email` makes a proper HTML
   part from the body and keeps readable plain text beside it, each link as `text (url)`. Raw HTML is shown as text,
   links go only to `http:`, `https:` and `mailto:`, and an image becomes a link. The default, `"text"`, sends what it
-  always has. A new dependency, `markdown-it`, does the rendering. See [Available Tools](README.md#available-tools),
-  under Markdown.
+  always has. A new dependency, `markdown-it`, does the rendering. See [Markdown](docs/reference/tool-behaviour.md#markdown).
 - **A [user guide](docs/guide/index.md)** in `docs/guide/`: [getting started](docs/guide/getting-started.md) with Claude
   Code, Claude Desktop, Cursor or another client, and the settings for each [mail provider](docs/guide/providers.md),
-  from the providers' own pages. The README's provider table is corrected with it: Outlook.com and Microsoft 365 no
+  from the providers' own pages. The table of providers is corrected with it: Outlook.com and Microsoft 365 no
   longer take a password for IMAP, so they don't work with this server, and iCloud sends through port 587. Five more
   pages: [Security](docs/guide/security.md), with what each setting opens, what none prevents, and settings for a job
   that runs without you; [Several accounts](docs/guide/several-accounts.md) from start to finish, with the memory
@@ -90,10 +91,10 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   tool definitions, and CI fails when it is out of date.
 - **[Troubleshooting](docs/guide/troubleshooting.md) and an [FAQ](docs/guide/faq.md)** in `docs/guide/`. Troubleshooting
   moved there from the README, and now has every message that stops the server at startup and the common ones after that,
-  quoted as they are printed so that a search finds them. The README keeps a pointer.
+  quoted as they are printed so that a search finds them.
 - **Releases that can be checked.** GitHub Actions builds, tests and packs each release from its tag. The GitHub Release
   holds the tarball npm got and an SPDX list of its dependencies. The tarball is attested, and so is the list, as a
-  statement about the tarball. See [Verify a release](README.md#verify-a-release).
+  statement about the tarball. See [Checking a release](docs/guide/checking-a-release.md).
 - **A security policy, a guide for contributors and an architecture document:** [SECURITY.md](SECURITY.md) (which
   versions are supported, how to report a vulnerability privately), [CONTRIBUTING.md](CONTRIBUTING.md), and
   [docs/architecture.md](docs/architecture.md) with the threat model: each attack, what stops it and the test that shows
@@ -101,6 +102,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Changed
 
+- **The README is short, and new.** Every setting is now described in [docs/reference/configuration.md](docs/reference/configuration.md), and the
+  rules behind the tools in [docs/reference/tool-behaviour.md](docs/reference/tool-behaviour.md). The lines for `claude mcp add`
+  give `ALLOW_SEND=false` and `ALLOW_PERMANENT_DELETE=false`, so that a project folder's settings can't turn them on.
 - **The server is called "IMAP Email MCP Server (Enterprise Fork)"**: in the startup message on stderr, and as the
   `title` a client may show. The `name` a client is given is still `imap-email-mcp`.
 - **With several accounts, mail from any of your accounts' addresses counts as yours**, in `unanswered: true` and in the
@@ -109,7 +113,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   by itself the server tells no mail server another account's: it checks the From of the messages found, up to 2,000 a
   call, and past that gives `scanned` instead of `total_matches`, as `has_attachment` does. Who a reply goes to is
   unchanged: `reply_all` still keeps your other address in To or Cc, where the recipients and their mail servers see it.
-  With one account nothing changes. See [Unanswered mail and safe replies](README.md#unanswered-mail-and-safe-replies).
+  With one account nothing changes. See [Unanswered mail and safe replies](docs/reference/configuration.md#unanswered-mail-and-safe-replies).
 - **`get_email`'s `include_html` must be `true` or `false`**, as every other flag. The text `"true"` used to work, and so
   did `"false"`, which gave the HTML too; both are now an error.
 - **`since_date` and `before_date` take dates from 1900-01-01 on.** An earlier year is an error; `0050-01-01` used to be
@@ -137,7 +141,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   again. A mark now takes a lock in the folder (`state.lock`), waiting for it at most 5 seconds, and fails, saying
   nothing was marked, when it can't have it. On Windows a mark also waits while another program has `state.json` open,
   where it used to fail at once. Every process must be this version, and network drives aren't covered. See [New mail
-  since the last check](README.md#new-mail-since-the-last-check). In 2.3.0 too.
+  since the last check](docs/reference/configuration.md#new-mail-since-the-last-check). In 2.3.0 too.
 - **`get_email` and `get_draft` show every recipient when a message repeats its To, Cc or Bcc header.** Such a field was
   left out of the result, so a sender could hide recipients from the reader by writing the header twice. The addresses
   of every such header are now shown, in the message's order. In 2.3.0 too.
@@ -185,7 +189,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   hostile ones among them; that doesn't prove that none can. The fix is waiting on
   [mailparser](https://github.com/nodemailer/mailparser/issues/490) and
   [html-to-text](https://github.com/html-to-text/node-html-to-text/issues/332). 3.0.1 is planned to settle it, by taking
-  their fix or with another parser. The README says how your own project can take the fixed version now.
+  their fix or with another parser. [Checking a release](docs/guide/checking-a-release.md#what-npm-audit-shows)
+  says how your own project can take the fixed version now.
 
 ## [2.3.0] - 2026-12-14
 

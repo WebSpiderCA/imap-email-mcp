@@ -32,7 +32,8 @@ import {
 import { ACCOUNT_SETTINGS, othersMayWrite, OWNER_ONLY_ADVICE, SERVER_WIDE_SETTINGS } from "../src/lib/accounts.ts";
 import { checkAttachmentDir } from "../src/lib/attachmentFolder.ts";
 import { stateDirProblem } from "../src/lib/checkState.ts";
-import type { ToolDefinition } from "../src/types/index.ts";
+import { loadConfig, TOOL_GROUPS } from "../src/lib/config.ts";
+import type { AccountConfig, ToolDefinition } from "../src/types/index.ts";
 import { readMessages, type SourceFile } from "./support/messages.ts";
 
 /** A JSON Schema of a tool list, as far as the reference shows it. */
@@ -75,6 +76,8 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8").replaceAll("\r\n", "\n");
 
 const REFERENCE = "docs/reference/tools.md";
+const CONFIGURATION = "docs/reference/configuration.md";
+const BEHAVIOUR = "docs/reference/tool-behaviour.md";
 const TROUBLESHOOTING = "docs/guide/troubleshooting.md";
 const SAVING_TOKENS = "docs/guide/saving-tokens.md";
 const GUIDES = [
@@ -87,6 +90,7 @@ const GUIDES = [
 	"docs/guide/several-accounts.md",
 	"docs/guide/for-the-ai.md",
 	"docs/guide/recipes.md",
+	"docs/guide/checking-a-release.md",
 	SAVING_TOKENS,
 ];
 
@@ -740,6 +744,67 @@ describe("the files and tests that the project's documents name (B72)", () => {
 	});
 });
 
+describe("the configuration reference and the README (README-3.0)", () => {
+	/** The rows of a document's tables, each as its cells' texts. */
+	const rowsOf = (path: string): string[][] => {
+		const tokens = tokensOf(read(path));
+		const rows: string[][] = [];
+		for (const [i, token] of tokens.entries()) {
+			if (token.type === "tr_open") rows.push([]);
+			else if (token.type === "inline" && tokens[i - 1]?.type === "td_open") rows.at(-1)?.push(plain(token));
+		}
+		return rows.filter((row) => row.length > 0);
+	};
+
+	it("have each setting once in the tables, with the default the server uses", () => {
+		const known = [...Object.keys(ACCOUNT_SETTINGS), ...SERVER_WIDE_SETTINGS] as string[];
+		const text = read(CONFIGURATION);
+		const section = text.slice(text.indexOf("\n## Every setting\n"), text.indexOf("\n## Passwords\n"));
+		const rows = rowsOf(CONFIGURATION).filter(
+			([name = ""]) => known.includes(name) && section.includes(`\n| \`${name}\` `),
+		);
+		const defaults = new Map(rows.filter((row) => row.length === 3).map(([name, value]) => [name as string, value]));
+		assert.deepEqual([...defaults.keys()].sort(), [...known].sort());
+		for (const name of known) assert.equal(section.split(`\n| \`${name}\` `).length, 2, name);
+
+		const { imap, smtp, ...config } = loadConfig({}) as AccountConfig;
+		const used: Record<string, unknown> = {
+			IMAP_PORT: imap.port,
+			IMAP_TLS: imap.secure,
+			IMAP_REQUIRE_TLS: imap.requireTls,
+			IMAP_TLS_REJECT_UNAUTHORIZED: imap.rejectUnauthorized,
+			IMAP_CONNECTION_TIMEOUT: imap.connectionTimeout,
+			IMAP_SOCKET_TIMEOUT: imap.socketTimeout,
+			SMTP_PORT: smtp.port,
+			SMTP_SECURE: smtp.secure,
+			SMTP_REQUIRE_TLS: smtp.requireTls,
+			SMTP_TLS_REJECT_UNAUTHORIZED: smtp.rejectUnauthorized,
+			SMTP_SAVE_SENT: config.saveSent,
+			HIDE_AUTOMATED: config.hideAutomated,
+			ALLOW_SEND: config.allowSend,
+			ALLOW_PERMANENT_DELETE: config.allowPermanentDelete,
+			MAX_BODY_CHARS: config.maxBodyChars,
+			MAX_ATTACHMENT_BYTES: config.maxAttachmentBytes,
+			MAX_RECEIVED_BYTES: config.maxReceivedBytes,
+			IMAP_LOG_CONTENT: config.log.content,
+		};
+		for (const [name, value] of Object.entries(used)) assert.equal(defaults.get(name), String(value), name);
+		// The rest has no value of its own: text, not a number or a switch.
+		for (const name of known.filter((key) => !(key in used)))
+			assert.doesNotMatch(defaults.get(name) ?? "", /^(?:\d+|true|false|auto)$/, name);
+	});
+
+	it("give each group's tools", () => {
+		for (const file of ["README.md", CONFIGURATION]) {
+			const shown = rowsOf(file)
+				.filter(([group = ""]) => Object.hasOwn(TOOL_GROUPS, group))
+				.map(([group, tools = ""]) => [group, tools.match(/[a-z]+_[a-z]+/g)?.sort()]);
+			const groups = Object.entries(TOOL_GROUPS).map(([group, tools]) => [group, [...tools].sort()]);
+			assert.deepEqual(shown.sort(), groups.sort(), file);
+		}
+	});
+});
+
 describe(".env.example", () => {
 	const text = read(".env.example");
 
@@ -784,13 +849,19 @@ describe("the guides' links and names (B74)", () => {
 	it("lead to a file and a heading that are there", () => {
 		let count = 0;
 		const others = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "docs/architecture.md"];
-		for (const file of [...others, REFERENCE, ...GUIDES]) {
-			const links = tokensOf(read(file)).flatMap(({ children }) =>
+		const own = "https://github.com/WebSpiderCA/imap-email-mcp";
+		for (const file of [...others, "plugin/README.md", REFERENCE, CONFIGURATION, BEHAVIOUR, ...GUIDES]) {
+			// The changelog's entries up to 2.3.0 link into the README of their time, which their tags have.
+			const text = file === "CHANGELOG.md" ? (read(file).split("\n## [2.3.0]")[0] as string) : read(file);
+			const links = tokensOf(text).flatMap(({ children }) =>
 				(children ?? []).filter(({ type }) => type === "link_open").map((token) => token.attrGet("href") as string),
 			);
-			for (const link of links.filter((href) => !/^[a-z]+:/i.test(href))) {
-				const [path, anchor] = link.split("#");
-				const target = path ? join(ROOT, dirname(file), path) : join(ROOT, file);
+			for (const link of links) {
+				// A full address of this repository's files, as the plugin's README has them, or of its README on the front page.
+				const isOwn = link.startsWith(`${own}/blob/main/`) || link.startsWith(`${own}#`);
+				if (/^[a-z]+:/i.test(link) && !isOwn) continue;
+				const [path = "", anchor] = link.replace(`${own}/blob/main/`, "").replace(`${own}#`, "README.md#").split("#");
+				const target = path ? join(ROOT, isOwn ? "" : dirname(file), path) : join(ROOT, file);
 				assert.ok(existsSync(target), `${file}: ${link}`);
 				if (anchor)
 					assert.ok(anchorsOf(target).has(anchor), `${file}: ${link} (${relative(ROOT, target)} has no such heading)`);
@@ -802,14 +873,16 @@ describe("the guides' links and names (B74)", () => {
 
 	it("are the code's: each setting, tool, argument and result field", () => {
 		const source = [...readMessages().files.keys()].map((path) => readFileSync(path, "utf8")).join("\n");
-		const known = new Set(source.match(/\w+/g));
+		// Names of Node.js and npm, and two fields whose names the code puts together.
+		const others = ["NODE_EXTRA_CA_CERTS", "node_modules", "outbox_truncated", "received_truncated"];
+		const known = new Set([...(source.match(/\w+/g) ?? []), ...others]);
 		// A numbered account's variable: the setting's name after IMAP_<n>_, without its own IMAP_.
 		const isNumbered = (name: string): boolean => {
 			const rest = /^IMAP_\d_(\w+)$/.exec(name)?.[1] ?? "";
 			return [rest, `IMAP_${rest}`].some((setting) => Object.hasOwn(ACCOUNT_SETTINGS, setting));
 		};
 		let count = 0;
-		for (const file of GUIDES) {
+		for (const file of ["README.md", CONFIGURATION, BEHAVIOUR, ...GUIDES]) {
 			for (const { children } of tokensOf(read(file))) {
 				for (const { content } of (children ?? []).filter(({ type }) => type === "code_inline")) {
 					for (const name of content.match(/\b[A-Za-z]+_\w+/g) ?? []) {

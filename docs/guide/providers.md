@@ -182,7 +182,7 @@ SMTP_SECURE=false
 - On Windows, write each `\` in the certificate's path twice in a JSON file: `C:\\Users\\you\\cert.pem`.
 - Reading and sending use the same host here, so the password isn't named a second time.
 
-The README has more on [Bridge's certificate and the Sent folder](../../README.md#proton-mail-bridge).
+The configuration reference has more on [Bridge's certificate](../reference/configuration.md#proton-mail-bridge) and [the copy in Sent](../reference/configuration.md#the-copy-in-sent).
 
 Proton's pages: [installing Bridge](https://proton.me/support/protonmail-bridge-install), [what Bridge shows for an account](https://proton.me/support/lumo-code-mcp), [sending without Bridge](https://proton.me/support/smtp-submission), [Bridge needs a paid plan](https://proton.me/support/imap-smtp-and-pop3-setup), [the default ports](https://proton.me/support/port-already-occupied-error), [Bridge's settings](https://proton.me/support/comprehensive-guide-to-bridge-settings), [its certificate](https://proton.me/support/bridge-ssl-connection-issue).
 
@@ -207,4 +207,4 @@ Search your provider's help for "IMAP settings". You are looking for a server na
 
 With `IMAP_TLS=false` or `SMTP_SECURE=false` the server still insists on encryption: it stops before it sends the password if the mail server doesn't offer STARTTLS.
 
-The README has the settings for [163.com](../../README.md#provider-settings).
+The configuration reference has the settings for [163.com](../reference/configuration.md#provider-settings).

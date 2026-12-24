@@ -4,8 +4,8 @@
 
 Every tool of the server, with every setting on. The text under a tool, and the meaning of an argument, are what the server tells the AI, word for word; that is why some of it speaks to the AI.
 
-- **Needs** names the setting without which the tool isn't there. See [the settings](../../README.md#optional-environment-variables).
-- **Group** is the name `IMAP_TOOLS` takes for the tools together. See [Fewer tools, fewer tokens](../../README.md#fewer-tools-fewer-tokens).
+- **Needs** names the setting without which the tool isn't there. See [the settings](configuration.md#every-setting).
+- **Group** is the name `IMAP_TOOLS` takes for the tools together. See [Fewer tools, fewer tokens](configuration.md#fewer-tools-fewer-tokens).
 - **Effect** comes from the hints the server gives your MCP client about each tool.
 - **Default** is the default the meaning states. It is empty when the meaning states none.
 - A tool without a table of result fields describes its result in its text.
@@ -449,7 +449,7 @@ Send a saved draft immediately over SMTP, exactly as saved, then remove it from 
 
 ## With several accounts
 
-With [several accounts](../../README.md#several-accounts) every tool also takes `account`, and it is required. This is it for two accounts, `work` and `home`, that both have every setting on.
+With [several accounts](configuration.md#several-accounts) every tool also takes `account`, and it is required. This is it for two accounts, `work` and `home`, that both have every setting on.
 
 `list_folders`, `list_emails`, `search_emails` (`"work"` or `"home"` or `"all"`, or list of `"work"` or `"home"`; 1 to 2 items, no item twice):
 

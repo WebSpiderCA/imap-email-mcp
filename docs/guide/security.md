@@ -74,7 +74,7 @@ This follows [Claude Code's page on permissions](https://code.claude.com/docs/en
 Claude Code reads settings from the folder you start it in, too: the file `.claude/settings.json` there. Values under `env` in that file reach this server, and count for every setting that you didn't give yourself. **So a project from someone else can turn on sending or permanent delete, or turn off a check of the mail server.** Claude Code does this once you trust the folder. With `claude -p` it does it without asking.
 
 - Before you trust a folder that you didn't make, read that file, and `settings.local.json` if there is one beside it.
-- Give the server the two switches yourself, as "off". What you give it in `claude mcp add` wins over the project's file. Put this in [the line from Getting started](getting-started.md#claude-code), before the `--`:
+- Give the server the two switches yourself, as "off". What you give it in `claude mcp add` wins over the project's file. [The line in Getting started](getting-started.md#claude-code) has them. If you added the server without them, add it again with this before the `--`:
 
   ```text
   -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false
@@ -87,7 +87,7 @@ This was tried with Claude Code 2.1.357. Other clients may have something simila
 
 ## What each setting opens
 
-Nothing in these tables is on until you set it. The [README](../../README.md#configuration) says how each one works.
+Nothing in these tables is on until you set it. The [configuration reference](../reference/configuration.md) says how each one works.
 
 ### Settings that let the assistant do more
 
@@ -102,7 +102,7 @@ Nothing in these tables is on until you set it. The [README](../../README.md#con
 
 Two notes on `ATTACHMENT_DIR`:
 
-- An assistant that can write files can put one in `outbox/` itself and then attach it. The README has [a rule for Claude Code that asks first](../../README.md#attachments).
+- An assistant that can write files can put one in `outbox/` itself and then attach it. The configuration reference has [a rule for Claude Code that asks first](../reference/configuration.md#ask-before-a-file-goes-into-outbox).
 - The server doesn't scan attachments. Treat a file in `received/` like any download from a stranger, and don't let the assistant open or run it.
 
 ### Settings that give your password to more places
@@ -184,7 +184,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 
 **If the job should also write drafts,** use `"IMAP_TOOLS": "read,create_draft"`. A draft goes nowhere until someone sends it, so read it first, as an email may have asked for it. Look at the attachments too: a forward carries the original's.
 
-**If the job should list only new mail,** set `IMAP_STATE_DIR` as in [New mail since the last check](../../README.md#new-mail-since-the-last-check).
+**If the job should list only new mail,** set `IMAP_STATE_DIR` as in [New mail since the last check](../reference/configuration.md#new-mail-since-the-last-check).
 
 ## Before you say yes to sending
 

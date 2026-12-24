@@ -116,7 +116,7 @@ export const SECRET_TOOL_PATHS: readonly [string, ...string[]] = [
 
 /** How every read error says to create the credential. */
 const HOW_TO_CREATE =
-	'Create it with save-password.ps1 (Windows) or save-password.sh (macOS, Linux), or by hand with the mark imap-email-mcp; see the README, "Keeping your password out of the config"';
+	'Create it with save-password.ps1 (Windows) or save-password.sh (macOS, Linux), or by hand with the mark imap-email-mcp; see "Passwords" in docs/reference/configuration.md';
 
 /**
  * The Windows reader. It reads the name from $env:IMAP_EMAIL_MCP_CREDENTIAL_NAME, so no value is ever part of the

@@ -203,7 +203,7 @@ Good to know:
 - **Your other addresses in a reply.** A `reply_all` from `work` leaves out the addresses of `work`. If your `home` address is also on the email, it stays, and the others see it.
 - **Mail between your own accounts.** With `unanswered: true`, email that you wrote from another of your accounts isn't listed as waiting for an answer.
 
-You can also do without the accounts file and put everything in the client, with numbered settings such as `IMAP_1_HOST` and `IMAP_2_HOST`. The [README](../../README.md#several-accounts) shows how. Use one way or the other: the server doesn't start with both.
+You can also do without the accounts file and put everything in the client, with numbered settings such as `IMAP_1_HOST` and `IMAP_2_HOST`. The [configuration reference](../reference/configuration.md#several-accounts) shows how. Use one way or the other: the server doesn't start with both.
 
 ## One server or several?
 

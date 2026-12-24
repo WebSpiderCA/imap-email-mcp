@@ -4,7 +4,7 @@ Search this page for the message you see. In a message quoted here, `<...>` stan
 
 - A **startup message** stops the server before your MCP client can use it. The client then says that the server failed or closed the connection. The reason is on the server's stderr, which many clients keep in a log. You can also start the server in a terminal with the same settings and read it there.
 - A **tool's error** starts with `Error: ` and reaches the assistant, which should tell you.
-- To record more, see [Logging](../../README.md#logging).
+- To record more, see [Logging](../reference/configuration.md#logging).
 
 Your question may be in the [FAQ](faq.md) instead. Every tool and argument is in the [tool reference](../reference/tools.md).
 
@@ -18,9 +18,9 @@ Please set these variables before starting the server.
 
 A stored password, the log file and the attachment folders come after that check. A problem with one of them is printed alone.
 
-With [several accounts](../../README.md#several-accounts) a line starts with the account it is about, and names the variable as you set it: `IMAP_2_HOST`, say.
+With [several accounts](../reference/configuration.md#several-accounts) a line starts with the account it is about, and names the variable as you set it: `IMAP_2_HOST`, say.
 
-The settings are described in the README, under [Configuration](../../README.md#configuration). Restart the server after a change: it reads its settings only when it starts.
+The settings are described in the [configuration reference](../reference/configuration.md). Restart the server after a change: it reads its settings only when it starts.
 
 ### A required setting is missing
 
@@ -58,7 +58,7 @@ IGNORE_SENDERS entry <n> holds a quote
 IGNORE_SENDERS entry <n> starts with a backslash
 ```
 
-The number is the entry's position in the list, counted from 1. See [Ignoring automated senders](../../README.md#ignoring-automated-senders).
+The number is the entry's position in the list, counted from 1. See [Ignoring automated senders](../reference/configuration.md#ignoring-automated-senders).
 
 ### `IMAP_TOOLS` names a tool that isn't there
 
@@ -135,7 +135,7 @@ account "<name>" (IMAP_ACCOUNTS_FILE): <setting> must be a positive whole number
 account "<name>" (IMAP_ACCOUNTS_FILE): IMAP_PASSWORD is not allowed in the file (no passwords in it): set IMAP_PASSWORD_CREDENTIAL to a stored credential's name
 ```
 
-Correct the file as the message says. [Several accounts](../../README.md#several-accounts) has an example, and says which settings take a string, a number, or `true` or `false`.
+Correct the file as the message says. [Several accounts](../reference/configuration.md#several-accounts) has an example, and says which settings take a string, a number, or `true` or `false`.
 
 ### A file is inside an attachment folder
 
@@ -171,7 +171,7 @@ IMAP_PASSWORD_CREDENTIAL: Could not read the credential "<name>" from <store>: <
 SMTP_PASSWORD_CREDENTIAL: Could not read the credential "<name>" from <store>: <reason>. Create it with save-password.ps1 (Windows) or save-password.sh (macOS, Linux), or by hand …
 ```
 
-The reason after the store's name says what to do. [Keeping your password out of the config](../../README.md#keeping-your-password-out-of-the-config) says how to store a password.
+The reason after the store's name says what to do. [Passwords](../reference/configuration.md#passwords) says how to store a password.
 
 ```text
 no Generic credential has this name
@@ -213,7 +213,7 @@ the command failed
 it is empty
 ```
 
-Store the password again, with the script for your system or as the README says.
+Store the password again, with the script for your system or [by hand](../reference/configuration.md#save-it).
 
 ```text
 IMAP_PASSWORD_CREDENTIAL must not start with "-" or contain a NUL character
@@ -329,7 +329,7 @@ Gmail needs an app password (2-step verification on); see the README
 
 The mail server refused the user name or the password. `(SMTP)` means that the server for sending refused it. An account set up without a name is called `default`.
 
-- Check the user name, and use an app password where your provider has them. Gmail does, with 2-step verification on. See [Provider Settings](../../README.md#provider-settings).
+- Check the user name, and use an app password where your provider has them. Gmail does, with 2-step verification on. See [Mail providers](providers.md).
 - Turn on IMAP access in your provider's settings.
 - After a new password, store it again and restart the server: it reads the password only when it starts.
 
@@ -362,7 +362,7 @@ The SMTP server's certificate was refused (<reason>), so neither the password no
 
 The certificate is self-signed, has expired, or is for another name; the reason in brackets says which. Check the host name in your settings first, then who issued the certificate.
 
-Set `IMAP_TLS_REJECT_UNAUTHORIZED=false` or `SMTP_TLS_REJECT_UNAUTHORIZED=false` only for a server whose certificate you know to be self-signed. With the check off, anyone between you and the server can read your password. For Proton Mail Bridge there is a [better way](../../README.md#proton-mail-bridge).
+Set `IMAP_TLS_REJECT_UNAUTHORIZED=false` or `SMTP_TLS_REJECT_UNAUTHORIZED=false` only for a server whose certificate you know to be self-signed. With the check off, anyone between you and the server can read your password. For Proton Mail Bridge there is a [better way](../reference/configuration.md#proton-mail-bridge).
 
 ### The connection fails or times out
 
@@ -560,7 +560,7 @@ A received message that was moved to Drafts isn't a draft, and is never changed 
 UID <n> in "<folder>" is not the latest message in its conversation: a newer one from someone else is UID <m> in "<other folder>". …
 ```
 
-Someone else wrote after the message you are replying to. Decide which one to answer. To answer the older one, ask for `reply_to_latest: false`. See [Unanswered mail and safe replies](../../README.md#unanswered-mail-and-safe-replies).
+Someone else wrote after the message you are replying to. Decide which one to answer. To answer the older one, ask for `reply_to_latest: false`. See [Unanswered mail and safe replies](../reference/configuration.md#a-reply-to-an-email-that-isnt-the-newest).
 
 ### There is no one to send it to
 
@@ -622,7 +622,7 @@ outbox/<name> has <n> hard links: only a file with no other link can be attached
 attachments takes at most 10 files (got <n>); nothing was saved or sent
 ```
 
-Only files that you put in `outbox/` can be attached, by their names alone. Copy the file there, as a real file. See [Attachments](../../README.md#attachments).
+Only files that you put in `outbox/` can be attached, by their names alone. Copy the file there, as a real file. See [Attachments](../reference/configuration.md#attaching-files).
 
 ### An attachment isn't saved
 

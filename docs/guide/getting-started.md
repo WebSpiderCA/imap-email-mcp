@@ -94,16 +94,18 @@ Run one line in a terminal.
 On **Windows**, in PowerShell. Keep the quotes around `--`:
 
 ```powershell
-claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp '--' npx -y "@webspiderca/imap-email-mcp"
+claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false '--' npx -y "@webspiderca/imap-email-mcp"
 ```
 
 On **macOS and Linux**:
 
 ```bash
-claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -- npx -y @webspiderca/imap-email-mcp
+claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false -- npx -y @webspiderca/imap-email-mcp
 ```
 
 Each `-e` is one setting. `-s user` makes the server available in all your projects.
+
+Sending and permanent delete are off without the last two settings too. The settings make sure that they stay off: the files of a project that you open can otherwise [turn them on](security.md#a-project-folder-can-turn-sending-on).
 
 **What you should see:** `Added stdio MCP server imap-email`. Close Claude Code if it is open, start it again with `claude`, and type `/mcp`. The list should have `imap-email` as connected.
 
@@ -113,15 +115,17 @@ Each `-e` is one setting. `-s user` makes the server available in all your proje
 - The server is listed as failed: see [If it doesn't connect](#if-it-doesnt-connect).
 - `claude mcp list` says `Not checked (folder not trusted…)`: that isn't an error. Run `claude` in that folder and answer its question about trusting it, or use `/mcp`.
 
-To change a setting, remove the server and add it again:
+To change a setting, remove the server and add it again with the new value. To turn on sending, for example, that is `ALLOW_SEND=true` in place of `ALLOW_SEND=false`.
 
 ```bash
 claude mcp remove imap-email -s user
 ```
 
+There is also a [plugin](../../plugin/README.md) for Claude Code, which asks for the settings in a form. Use it or the line above, not both, or Claude gets every tool twice.
+
 ### Claude Desktop
 
-1. Open **Settings** from the app's own **Claude** menu (on a Mac, in the bar at the top of the screen), not the settings of your Claude account. Choose **Developer**, then **Edit Config**. This opens the settings file, **claude_desktop_config.json**.
+1. Open **Settings** from the app's own **Claude** menu (on a Mac, in the bar at the top of the screen), not the settings of your Claude account. Choose **Developer**, then **Edit Config**. This opens the settings file, **claude_desktop_config.json**. (It is in `%APPDATA%\Claude` on Windows, `~/Library/Application Support/Claude` on macOS and `~/.config/Claude` on Linux.)
 2. If the file is empty or holds only `{}`, replace all of it with this:
 
    <!-- prettier-ignore -->
@@ -210,6 +214,25 @@ Many clients read a JSON file like the one under [Claude Desktop](#claude-deskto
 
 **If you don't:** on Windows, some programs can't start `npx` by that name. Then use `cmd` as the command, and `/c`, `npx`, `-y` and `@webspiderca/imap-email-mcp` as four arguments.
 
+### Run it from a copy of the code
+
+You can run the server from a copy (a clone) of this project instead of from npm, to read or change the code that you run. You need [Git](https://git-scm.com/):
+
+```bash
+git clone https://github.com/WebSpiderCA/imap-email-mcp.git
+cd imap-email-mcp
+npm install
+```
+
+`npm install` also builds the server, into the folder `dist`. Then follow the part for your client, with these changes:
+
+- In Claude Code's line, write `node /full/path/to/imap-email-mcp/dist/index.js` in place of `npx -y @webspiderca/imap-email-mcp`, with the path of your copy.
+- In a JSON file, write `"command": "node"` and `"args": ["/full/path/to/imap-email-mcp/dist/index.js"]`.
+
+On Windows, write the path with `/`, as in `C:/Users/you/imap-email-mcp/dist/index.js`.
+
+To update it, run `git pull` and then `npm install` again.
+
 ### Adding to a file that isn't empty
 
 A file can have only one `mcpServers`. If yours has one, add only the `imap-email` part inside it, with a comma between the servers:
@@ -295,11 +318,11 @@ If you see another message, search [Troubleshooting](troubleshooting.md) for it.
 
 **Keep the client's questions on.** Clients can ask you before the assistant uses a tool. Keep that for `move_email` and `delete_email`: anyone can send you an email with text that tries to give your assistant orders. [Security](security.md) has more on this, and [Texts for the AI](for-the-ai.md) has rules you can give the assistant.
 
-**Sending is off.** The assistant can write a draft, which you send from your own mail program. To let it send, set `ALLOW_SEND` to `true`. It can then send email in your name to anyone, and the server doesn't ask you first, so let your client ask every time. Sending also needs the settings for your provider's sending server, which are in [Mail providers](providers.md).
+**Sending is off.** The assistant can write a draft, which you send from your own mail program. To let it send, set `ALLOW_SEND` to `true` (in Claude Code, [add the server again](#claude-code)). It can then send email in your name to anyone, and the server doesn't ask you first, so let your client ask every time. Sending also needs the settings for your provider's sending server, which are in [Mail providers](providers.md).
 
 **Things to ask.** [Recipes](recipes.md) has prompts to paste, for example for a daily check or a reply.
 
-**More settings.** The README describes them all, for example [attachments](../../README.md#attachments) and [a signature](../../README.md#signature).
+**More settings.** The [configuration reference](../reference/configuration.md) describes them all, for example [attachments](../reference/configuration.md#attachments) and [a signature](../reference/configuration.md#signature).
 
 **More mailboxes.** One server can serve them all: see [Several accounts](several-accounts.md).
 

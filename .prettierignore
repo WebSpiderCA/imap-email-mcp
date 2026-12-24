@@ -10,9 +10,8 @@ docs/api/
 docs/backlog/
 # The owner's coding standard, committed verbatim.
 AGENTS.md
-# The README's JSON examples are laid out by hand (compact one-line accounts, two-space indent inside numbered
-# lists); Prettier would rewrite the code blocks' content, which users copy (B27 Step 0).
-README.md
+# Its tables are laid out by hand.
+plugin/README.md
 # Local review files and notes, excluded from git in a maintainer's checkout (.git/info/exclude).
 REVIEW_FINDINGS_PR*.md
 REVIEW_PLAN_PR*.md
@@ -20,8 +19,3 @@ docs/ops/
 tools/pi-reviewer.md
 # B26's trimming corpus: its tests count characters (.gitattributes keeps it LF).
 test/fixtures/
-# For one commit: the text moved out of the README, unchanged.
-docs/reference/configuration.md
-docs/reference/tool-behaviour.md
-docs/guide/checking-a-release.md
-CONTRIBUTING.md

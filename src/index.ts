@@ -4,7 +4,7 @@
  * IMAP Email MCP Server (Enterprise Fork): stdio entry point.
  *
  * The tools and handlers are in lib/ (lib/server.ts assembles them). Configuration comes from environment variables;
- * see README.md and .env.example.
+ * see docs/reference/configuration.md and .env.example.
  *
  * @license MIT
  */

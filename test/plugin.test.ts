@@ -143,7 +143,7 @@ describe("the plugin's settings (B70)", () => {
 		const config = loadAccount(env);
 		assert.deepEqual(validateConfig(config), []);
 		assert.deepEqual([config.smtp.port, config.smtp.secure, config.smtp.requireTls], [587, false, true]);
-		const icloud = matchOf(read("README.md"), /^\| \*\*iCloud\*\*.*$/m);
+		const icloud = matchOf(read("docs/reference/configuration.md"), /^\| \*\*iCloud\*\*.*$/m);
 		const skillRow = matchOf(read("plugin/skills/email/SKILL.md"), /^\| "wrong version number".*$/m);
 		const bullet = matchOf(read("plugin/README.md"), /^- \*\*`ALLOW_SEND`\*\*.*$/m);
 		for (const text of [options.smtp_port?.description ?? "", icloud, skillRow, bullet])

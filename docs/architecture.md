@@ -4,8 +4,9 @@ How the server is built, what happens during one tool call, and the [threat mode
 whom, and what isn't.
 
 Each claim names the file that holds it or a test that shows it. Tests are in [`test/`](../test) and are named by their
-title, or by the part of it given in quotes. The settings are described in the [README](../README.md#configuration),
-and every tool, argument and result field in the [tool reference](reference/tools.md).
+title, or by the part of it given in quotes. The settings are described in the
+[configuration reference](reference/configuration.md), and every tool, argument and result field in the
+[tool reference](reference/tools.md).
 
 ## The modules
 
@@ -65,6 +66,16 @@ automatic check holds it, so a reviewer does.
 
 So a start that fails on a setting or a password leaves no file behind ([`attachments.test.ts`](../test/attachments.test.ts),
 "stopped by a credential it cannot read creates neither outbox/ nor received/").
+
+### Starting it from your own code
+
+`main` is also the example for a program that starts the server itself, from `dist/lib/` of the package. After `loadConfig` and
+`validateConfig` (in `config.ts`), and before `createServer` (in `server.ts`), call these in this order:
+
+1. `resolvePasswords` (in `credentials.ts`) for each account. `loadConfig` only notes the names of stored passwords, so without this the
+   server has none.
+2. `config.logger?.openFile()`. It makes the log file, and returns the problem or `null`. Without it nothing goes to the file.
+3. `prepareAttachments` (in `config.ts`). It makes `outbox/` and `received/`, and returns the problems as `validateConfig` does.
 
 ## One call, from arguments to result
 
@@ -323,7 +334,7 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 - **What the assistant has read can leave by another way.** The server has no say over the assistant's other tools, such as a
   browser or a shell.
 - **`outbox/` is only as closed as your client keeps it.** An assistant that can write files can put one there and attach it.
-  The README shows [the rule that asks first](../README.md#attachments).
+  The configuration reference shows [the rule that asks first](reference/configuration.md#ask-before-a-file-goes-into-outbox).
 - **`IMAP_TOOLS` is not a permission.** The tools you keep do all they do: with the drafts alone, any message can be read by
   forwarding it into a draft.
 - **Who really wrote an email isn't checked.** The server shows the From as it is and looks at no signature or SPF, DKIM or

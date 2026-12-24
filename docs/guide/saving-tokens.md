@@ -32,7 +32,7 @@ Before the assistant can use a tool, your client gives it the tool's name and de
 | The usual tools and sending                  | 14       | 42,105     | 10,530        |
 | Everything on                                | 16       | 50,038     | 12,510        |
 
-**To make it less,** set `IMAP_TOOLS` in your client. For example, `read` leaves only the reading tools. `read,create_draft` also lets the assistant write a new draft. The README has [the names you can use](../../README.md#fewer-tools-fewer-tokens). Restart the client after the change.
+**To make it less,** set `IMAP_TOOLS` in your client. For example, `read` leaves only the reading tools. `read,create_draft` also lets the assistant write a new draft. The configuration reference has [the names you can use](../reference/configuration.md#fewer-tools-fewer-tokens). Restart the client after the change.
 
 **What you lose:** the assistant can't use the other tools. With `read`, it can't write a draft or move an email until you change the setting back.
 
@@ -82,7 +82,7 @@ The whole texts would be longer still. The texts in one answer may have 20,000 c
 
 **What you lose:** the quoted text, the signature, and lines such as "Sent from my iPhone". The result says how many characters were cut. Sometimes that is something the sender wrote: a short line below "Thanks," goes with the signature. A sender can also make their own text look like a quote. So before you rely on the exact words, let the assistant read the email again without `trim`.
 
-It knows only the English forms. In an email from a mail program in another language, "On … wrote:" looks different, and more of the text stays. The README has [all the rules](../../README.md#reading-less).
+It knows only the English forms. In an email from a mail program in another language, "On … wrote:" looks different, and more of the text stays. The configuration reference has [all the rules](../reference/configuration.md#what-is-cut).
 
 ## The second copy
 
