@@ -12,6 +12,7 @@ import type {
 	AccountRead,
 	ArgsOf,
 	Config,
+	Fits,
 	ListingFormat,
 	ToolConfig,
 	ToolSpec,
@@ -57,9 +58,12 @@ import {
 	searchText,
 } from "../validation.ts";
 import {
+	failedFolders,
 	folderProp,
 	limitProp,
 	LISTED,
+	listedMessage,
+	onlyTrue,
 	previewsProp,
 	switchProp,
 	textProp,
@@ -142,17 +146,19 @@ type NewMessages = {
 	AfterListing["shown"];
 
 /** list_emails' result: with new_only (`new_only: true`), or the folder's newest. */
-type EmailsResult = NewMessages | (FolderMessages & { new_only?: never });
+type EmailsResult = Fits<NewMessages | (FolderMessages & { new_only?: never }), typeof LIST_EMAILS_OUTPUT>;
 
 /** search_emails' result: one folder's, or with all_folders every folder's (`folders_searched`, no `folder`). */
-type SearchResult =
-	(FolderMessages & { folders_searched?: never }) | (Awaited<ReturnType<typeof searchAllFolders>> & { folder?: never });
+type SearchResult = Fits<
+	(FolderMessages & { folders_searched?: never }) | (Awaited<ReturnType<typeof searchAllFolders>> & { folder?: never }),
+	typeof SEARCH_EMAILS_OUTPUT
+>;
 
 /** get_email's result: the message, without mailparser's own object. */
 type EmailResult = ReturnType<typeof publicMessage>;
 
 /** get_thread's result: the conversation. */
-type ThreadResult = Awaited<ReturnType<typeof readThread>>;
+type ThreadResult = Fits<Awaited<ReturnType<typeof readThread>>, typeof GET_THREAD_OUTPUT>;
 
 /** list_folders' arguments (untrusted): none. */
 type ListFoldersArgs = ArgsOf<typeof LIST_FOLDERS_INPUT>;
@@ -350,6 +356,87 @@ const GET_THREAD_INPUT = z.object({
 	...THREAD_TEXT_PROPS,
 });
 
+/** One message of a read of several folders: with all_folders, and get_thread's. */
+const FOUND_MESSAGE = listedMessage.extend({ folder: z.string().optional(), duplicate_message_id: onlyTrue });
+
+/** What list_emails and search_emails both return: how many messages were hidden, and the compact format's fields. */
+const LISTING_OUTPUT = {
+	ignored_hidden: z.int().optional(),
+	automated_hidden: z.int().optional(),
+	format: z.literal("compact").optional(),
+	columns: z.array(z.string()).optional(),
+	lines: z.array(z.string()).optional(),
+};
+
+/** list_emails' result for one account without new_only: all of it without IMAP_STATE_DIR. */
+const FOLDER_OUTPUT = z.object({
+	folder: z.string(),
+	total_matches: z.int().optional(),
+	messages: z.array(listedMessage).optional(),
+	...LISTING_OUTPUT,
+});
+
+/** list_emails' result for one account with IMAP_STATE_DIR: new_only's fields too. */
+const LIST_EMAILS_OUTPUT = FOLDER_OUTPUT.extend({
+	new_only: onlyTrue,
+	first_check: onlyTrue,
+	uidvalidity_changed: onlyTrue,
+	stored_uid: z.int().optional(),
+	more_new: onlyTrue,
+	marked_checked_uid: z.int().optional(),
+	state_warning: z.string().optional(),
+});
+
+/** search_emails' result for one account: `folder`, or with all_folders `folders_searched` and the other folder lists. */
+const SEARCH_EMAILS_OUTPUT = z.object({
+	folder: z.string().optional(),
+	folders_searched: z.array(z.string()).optional(),
+	folder_limit_reached: onlyTrue,
+	folders_failed: failedFolders,
+	folders_not_scanned: z.array(z.string()).optional(),
+	folders_by_uid: z.array(z.string()).optional(),
+	total_matches: z.int().optional(),
+	scanned: z.int().optional(),
+	scan_limit_reached: onlyTrue,
+	structure_unavailable: z.int().optional(),
+	duplicates_skipped: z.int().optional(),
+	messages: z.array(FOUND_MESSAGE).optional(),
+	...LISTING_OUTPUT,
+});
+
+/** get_thread's result; `text` and the fields after it only with include_text. */
+const GET_THREAD_OUTPUT = z.object({
+	folder: z.string(),
+	uid: z.int(),
+	method: z.enum(["headers", "gmail_thread_id"]),
+	folders_searched: z.array(z.string()),
+	folders_failed: failedFolders,
+	total: z.int(),
+	truncated: onlyTrue,
+	links_not_followed: onlyTrue,
+	text_budget_reached: onlyTrue,
+	messages: z.array(
+		FOUND_MESSAGE.extend({
+			message_id: z.string().optional(),
+			in_reply_to: z.string().optional(),
+			text: z.string().optional(),
+			text_truncated: onlyTrue,
+			text_omitted: z.string().optional(),
+			trimmed: z
+				.object({
+					quoted: z.int().optional(),
+					header_block: z.int().optional(),
+					signature: z.int().optional(),
+					footer: z.int().optional(),
+				})
+				.optional(),
+			text_untrimmed_chars: z.int().optional(),
+			kept_inline_quotes: onlyTrue,
+			trim_skipped: z.string().optional(),
+		}),
+	),
+});
+
 /**
  * format: "json" (the default) or "compact" (B24).
  *
@@ -422,6 +509,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				hidingHint(config) +
 				UNTRUSTED,
 			input: config.stateDir ? LIST_EMAILS_INPUT : LIST_EMAILS_INPUT.omit({ new_only: true, mark_checked: true }),
+			output: config.stateDir ? LIST_EMAILS_OUTPUT : FOLDER_OUTPUT,
 			annotations: { readOnlyHint: true },
 		},
 		{
@@ -476,6 +564,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				hidingHint(config) +
 				UNTRUSTED,
 			input: SEARCH_EMAILS_INPUT,
+			output: SEARCH_EMAILS_OUTPUT,
 			annotations: { readOnlyHint: true },
 		},
 		{
@@ -507,6 +596,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				includeTextHint(config) +
 				UNTRUSTED,
 			input: GET_THREAD_INPUT,
+			output: GET_THREAD_OUTPUT,
 			annotations: { readOnlyHint: true },
 		},
 	];

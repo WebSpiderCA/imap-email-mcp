@@ -372,8 +372,8 @@ mark takes a lock, the folder `state.lock`, while it reads and writes, so no pro
 the lock at most 5 seconds and then fails, saying nothing was marked; the next check lists the same mail again. The lock
 of a process that has ended, or one more than 30 seconds old, is taken over. If a mark says `state.lock` is not a lock
 this server made, something else put it there: look at it, then remove it. A folder on a network drive isn't covered:
-the lock is only for processes using one local disk, so give each computer its own folder. A process killed in the middle
-of a mark can leave an empty `state.lock.….tmp` folder, which you can delete when no server is running.
+the lock is only for processes using one local disk, so give each computer its own folder. A mark that is cut short can
+leave a `state.lock.….tmp` folder with only an empty folder in it, which you can delete when no server is running.
 
 Entries for accounts you no longer configure are kept. At most 20 accounts and 500 folders per account (a mark past that is refused,
 naming the cap), and 1 MiB. A folder whose name is over 1,000 characters or holds a line break can be listed with
@@ -660,6 +660,8 @@ Bridge's certificate is self-signed. Trusting it with `NODE_EXTRA_CA_CERTS` (set
 | `download_attachment` | Save one attachment (`index` from `get_email`) or every attachment (not embedded images, body text parts or signatures) into `received/`, under a safe name made from its filename, marked as downloaded from the internet, `risky: true` for a type that runs code; never overwrites; does not mark the email read (only with `ATTACHMENT_DIR`) |
 | `send_email` | Send now, optionally as a threaded reply with `reply_all` and `quote_original`, or as a forward with `forward_uid`, as in `create_draft`; signed like `create_draft`, and so is its Sent copy; `attachments` as in `create_draft`; `accepted` and `rejected` list the recipient addresses the SMTP server took and refused; a reply is checked against its conversation's latest message as in `create_draft`, and once sent its original is flagged `\Answered` (`answered`) (only with `ALLOW_SEND`) |
 | `send_draft` | Send a saved draft (only a message flagged `\Draft`) exactly as written, its attachments as saved (only the `Date` changes; `Bcc` stays off the headers sent), then remove it from Drafts; `accepted` and `rejected` as for `send_email`; a draft with `In-Reply-To` has its original in INBOX flagged `\Answered` (`answered`, see [Unanswered mail and safe replies](#unanswered-mail-and-safe-replies)) (only with `ALLOW_SEND`) |
+
+`list_emails`, `search_emails`, `list_drafts` and `get_thread` return their result twice: as JSON text, and as MCP structured content (`structuredContent`, described by the tool's `outputSchema`) for clients that use it.
 
 Every `uid` must be a single message UID; ranges such as `1:*` are rejected. With [several accounts](#several-accounts), every tool also takes `account`, the account's name, and requires it; `list_emails`, `search_emails` and `list_folders` also take `"all"` or a list of names.
 

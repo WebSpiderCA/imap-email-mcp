@@ -22,6 +22,7 @@ import { searchCompiler } from "imapflow/lib/search-compiler.js";
 import type { AccountConfig, ListingFormat } from "../types/index.ts";
 import { compactList } from "./compact.ts";
 import { ownSearchAddresses } from "./compose.ts";
+import { MAX_UID } from "./constants.ts";
 import { ConfigError, getErrorMessage } from "./errors.ts";
 import { formatAddresses, hasFlag, isoDate } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
@@ -693,9 +694,6 @@ async function presentFolder(
 		{ format, previews },
 	);
 }
-
-/** The highest UID IMAP has (RFC 3501: a UID is a 32-bit unsigned number). */
-const MAX_UID = 4294967295;
 
 /**
  * list_emails with new_only (B23): one folder's listing, as listMessages gives it, but compared with a stored UID.

@@ -114,10 +114,18 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 		const markers = await Promise.all([1, 2, 3, 4].map(() => startMarker()));
 		const folders = (p) => Array.from({ length: 25 }, (_, i) => `p${p}-${i}`);
 		const answers = await Promise.all(markers.map((child, p) => markIn(child, dir, folders(p))));
-		assert.deepEqual(
-			answers.flatMap((a) => a.errors),
-			[],
-		);
+		// On a slow disk one process can wait its 5 seconds out while the others mark without a pause. It is then told so,
+		// which loses nothing; those folders are marked again, one process at a time.
+		for (const [p, { marked, errors }] of answers.entries()) {
+			for (const message of errors) assert.match(message, HELD);
+			assert.equal(marked.length + errors.length, 25);
+			const stored = Object.keys(marks(dir)).filter((folder) => folder.startsWith(`p${p}-`));
+			assert.deepEqual(stored, [...marked].sort(), "exactly those it was told are marked");
+		}
+		for (const [p, { marked }] of answers.entries()) {
+			const refused = folders(p).filter((folder) => !marked.includes(folder));
+			assert.deepEqual(await markIn(markers[p], dir, refused), { marked: refused, errors: [] });
+		}
 		assert.deepEqual(Object.keys(marks(dir)), markers.flatMap((_, p) => folders(p)).sort());
 		assert.deepEqual(readdirSync(dir), [STATE_FILE]);
 		await Promise.all(markers.map(end));
@@ -248,6 +256,23 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 			},
 			"a stale lock with something else in it": (lock) => {
 				writeFileSync(join(plantLock(join(lock, ".."), { pid: gone }), "notes.txt"), "mine");
+			},
+			// One name before the holder's and one after it, in name order.
+			"a stale lock with a file before its holder": (lock) => {
+				plantLock(join(lock, ".."), { pid: gone });
+				writeFileSync(join(lock, ".notes"), "mine");
+			},
+			"a stale lock with a file after its holder": (lock) => {
+				plantLock(join(lock, ".."), { pid: gone });
+				writeFileSync(join(lock, "notes.txt"), "mine");
+			},
+			"a link named as a holder": (lock) => {
+				mkdirSync(lock);
+				symlinkSync(outside, join(lock, `${gone}.1.${HOST}.${"ab".repeat(12)}`), "junction");
+			},
+			"a link named as a new file": (lock) => {
+				const folder = plantLock(join(lock, ".."), { pid: gone, file: false });
+				symlinkSync(outside, join(folder, `${"cd".repeat(12)}.tmp`), "junction");
 			},
 		};
 		for (const [name, make] of Object.entries(cases)) {
@@ -388,6 +413,88 @@ function asIfLater(fn) {
 		Date.now = now;
 	}
 }
+
+/** Run `fn` with some of node:fs's functions replaced: `make` gets the originals and gives the replacements. */
+async function withFs(make, fn) {
+	const originals = Object.fromEntries(FS_CALLS.map((name) => [name, fs[name]]));
+	Object.assign(fs, make(originals));
+	syncBuiltinESMExports();
+	try {
+		return await fn();
+	} finally {
+		Object.assign(fs, originals);
+		syncBuiltinESMExports();
+	}
+}
+
+/** An error as node:fs throws it. */
+const systemError = (code) => Object.assign(new Error(code), { code });
+
+describe("file steps that fail, and their order (B66)", () => {
+	const corruptFolder = () => {
+		const dir = stateFolder();
+		writeFileSync(join(dir, STATE_FILE), "not json");
+		return dir;
+	};
+
+	it("the copy of a corrupt file is on the disk before the new file replaces the corrupt one", async () => {
+		const dir = corruptFolder();
+		const steps = [];
+		const paths = new Map();
+		await withFs(
+			(real) => ({
+				openSync: (path, ...rest) => {
+					const fd = real.openSync(path, ...rest);
+					paths.set(fd, basename(path));
+					return fd;
+				},
+				fsyncSync: (fd) => {
+					real.fsyncSync(fd);
+					steps.push(`fsync ${paths.get(fd).replace(/corrupt-.*/, "corrupt")}`);
+				},
+				renameSync: (from, to) => {
+					real.renameSync(from, to);
+					steps.push(`rename to ${basename(to)}`);
+				},
+			}),
+			() => mark(dir, "a"),
+		);
+		const copied = steps.indexOf(`fsync ${STATE_FILE}.corrupt`);
+		assert.ok(copied >= 0 && copied < steps.indexOf(`rename to ${STATE_FILE}`), steps.join(", "));
+	});
+
+	it("a copy that can't be put on the disk fails the mark: the corrupt file stays, no copy and no lock do", async () => {
+		const dir = corruptFolder();
+		const failing = () => ({
+			fsyncSync: () => {
+				throw systemError("EIO");
+			},
+		});
+		await assert.rejects(
+			withFs(failing, () => mark(dir, "a")),
+			{ message: "IMAP_STATE_DIR: the state could not be written (EIO), so nothing was marked checked" },
+		);
+		assert.equal(readFileSync(join(dir, STATE_FILE), "utf8"), "not json");
+		assert.deepEqual(readdirSync(dir), [STATE_FILE]);
+	});
+
+	it("a lock that can't be put in place, nor its folder removed: the error is the first one's", async () => {
+		const dir = stateFolder();
+		const failing = () => ({
+			renameSync: () => {
+				throw systemError("EXDEV");
+			},
+			rmdirSync: () => {
+				throw systemError("ENOTEMPTY");
+			},
+		});
+		await assert.rejects(
+			withFs(failing, () => mark(dir, "a")),
+			{ message: "IMAP_STATE_DIR: the state could not be written (EXDEV), so nothing was marked checked" },
+		);
+		assert.equal(existsSync(join(dir, STATE_FILE)), false);
+	});
+});
 
 describe("a second mark between any two file steps of a first one (B66)", () => {
 	const starts = {

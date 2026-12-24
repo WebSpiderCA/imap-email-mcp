@@ -87,6 +87,7 @@ file again, and its last rename must fail. Judging a lock stale can then be wron
 - **`keepCorrupt` copies the corrupt file, and no longer renames it.** A paused holder that had read a corrupt file could
   rename away the good one written since. The new file then replaces the corrupt one, so there is also no moment without
   a `state.json`. If the write then fails, the copy is deleted again.
+  The copy is fsynced before the corrupt file is replaced, so a power cut can't take both.
 - **A `state.lock` that isn't ours is refused at once**, with a message that says so, whatever its age: a file, a link, a
   folder with anything else in it. On Windows, Node's rename of a folder over a file replaces the file, so it is looked at
   first.
@@ -98,8 +99,9 @@ file again, and its last rename must fail. Judging a lock stale can then be wron
 
 **What stays open**
 
-- A process killed between making a lock and putting it in place leaves an empty `state.lock.<token>.tmp` folder. Nothing
-  deletes it, since it isn't the next process's to delete; the README says it can be deleted.
+- A process killed between making a lock and putting it in place leaves a `state.lock.<token>.tmp` folder with only an
+  empty folder in it (on Windows, so can a program that has it open just then). Nothing deletes it, since it isn't the
+  next process's to delete; the README says it can be deleted.
 - A power cut can still undo the last write, as before: the folder isn't fsynced.
 - 2.3 and older take no lock, so every process must be 3.0 or later. Network drives aren't covered.
 - On Windows a corrupt `state.json` that is also read-only now fails the mark, as a good read-only one always has.
@@ -125,4 +127,28 @@ file again, and its last rename must fail. Judging a lock stale can then be wron
 
 ## Review
 
-(Filled in by the review stage.)
+### B66 review (PR #79), step 1
+
+omp on c915b68: 19:20–19:28, 2,538,102 tokens, $0.03; three findings, one of them medium. The builder's protocol was also gone
+through step by step by the reviewer, for Windows and Linux: no way to lose a mark was found.
+
+| Finding | Outcome |
+|---|---|
+| 1 (medium). `state.lock` with something else beside its holder was "held" for good, unless the file system listed the other thing first | Fixed: every entry is checked, and it is refused at once. Tests: a file before the holder and one after it, a link as the holder, a link as the new file |
+| 1, second part: two holders' folders should be refused at once too | By design, now said in the code: a listing during a takeover's rename may show the old name and the new one, so refusing at once could fail a good mark |
+| 2 (nit). The left `state.lock.….tmp` folder isn't empty: it has an empty folder in it | Fixed: README and this spec |
+| 3 (nit). A failed clean-up of that folder hid the rename's error | Fixed, with a test |
+| Reviewer: the race test could fail at random. Four processes that mark without a pause can starve one for its 5 seconds: with 40 ms added to each fsync, 1 of 200 marks was refused, with 80 ms 3 of 200 | Fixed: a mark refused after 5 seconds is allowed there and made afterwards; the test compares the file with what each process was told |
+| Reviewer: the kept copy of a corrupt file wasn't fsynced before the corrupt one was replaced, so a power cut could take both (renaming it, as before, couldn't) | Fixed: fsynced first; a copy that can't be is deleted and the mark fails. Two tests |
+
+### B66 review (PR #79), step 3: fix check 1
+
+omp on 1a72a5a: 19:35–19:37, 282,214 tokens, $0.01. **Confirmed:** all three findings fixed, no new defect. CI green on Linux and
+Windows with Node 22, 24 and 26. The test file was run 20 times, 15 of them five at once: no failure.
+
+#### Leftover nits (fix check 1)
+
+- This spec's `keepCorrupt` line and `src/lib/checkState.ts`, keepCorrupt's comment: "a power cut can't take both" says too much
+  for Linux, where the state folder itself isn't fsynced, so the copy's name could still be lost; its content can't.
+- `src/lib/stateLock.ts`, takeLock (the reviewer's): on Windows a rename of the lock that keeps failing with `EPERM` (a folder that
+  allows making but not renaming) is reported as "held for all of 5 seconds", not with its code.
