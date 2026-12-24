@@ -21,7 +21,8 @@
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
 		"prepare": "husky && npm run build",
-		"prepack": "npm run build"
+		"prepack": "node scripts/pack.js --check && npm run build",
+		"package": "node scripts/pack.js"
 	},
 	"keywords": [
 		"mcp",
