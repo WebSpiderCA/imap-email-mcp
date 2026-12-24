@@ -636,7 +636,8 @@ async function runSession(server) {
 	const draft = await callTool("create_draft", { ...mail, attachments: [`${MARK}.txt`] });
 	await callTool("list_drafts", {});
 	await callTool("get_draft", { uid: draft.uid });
-	const updated = await callTool("update_draft", { uid: draft.uid, body: `${MARK} again` });
+	const again = `**${MARK}** [again](https://example.com/${MARK})`;
+	const updated = await callTool("update_draft", { uid: draft.uid, body: again, body_format: "markdown" });
 	await callTool("send_draft", { uid: updated.new_uid });
 	await callTool("send_email", { account: "home", ...mail });
 	assert.deepEqual(Object.keys(results).sort(), tools.map((t) => t.name).sort(), "every tool was called");

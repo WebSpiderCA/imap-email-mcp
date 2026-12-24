@@ -13,6 +13,7 @@ import type { AccountConfig, ArgsOf, Fits, OriginalState, ToolConfig, ToolSpec }
 import { attachedList, keptAttachments, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
+	bodyArgs,
 	buildRaw,
 	checkMessageSize,
 	composeSignature,
@@ -37,6 +38,7 @@ import { oneLine, optionalBool, parseLimit, parseUid, parseWindow, textArg } fro
 import {
 	attachmentsInput,
 	attachmentsProp,
+	bodyFormatProp,
 	composeProps,
 	draftFromArgs,
 	flaggedHint,
@@ -228,6 +230,7 @@ const CREATE_DRAFT_INPUT = z.object({
 const UPDATE_DRAFT_INPUT = z.object({
 	uid: uidProp("UID of the draft to replace (from list_drafts)"),
 	...composeProps,
+	body_format: bodyFormatProp("; both parts are replaced, so an image embedded in the old HTML is no longer shown"),
 	signature: switchProp(
 		"With a new body or html: append the user's signature (SIGNATURE_FILE) unless that body already holds the " +
 			'block this server writes ("-- " then the current signature, or the draft\'s own block as saved), so it never ' +
@@ -356,16 +359,18 @@ export const draftHandlers = {
 	 *
 	 * @param config The account's config: its IMAP settings, the Drafts and Sent folders' overrides, EMAIL_FROM and the
 	 *   signature's settings (draftFromArgs).
-	 * @param args The call's arguments (untrusted). Checked before connecting: a forward's (forwardOptions, which also
-	 *   needs a `to`) and attachments (outboxAttachments). Checked after connecting, for every kind of message: the
-	 *   reply's switches and UID (draftFromArgs) and the message's own fields and signature (mailFromArgs).
+	 * @param given The call's arguments (untrusted). Checked before connecting: a Markdown body (bodyArgs), a forward's
+	 *   (forwardOptions, which also needs a `to`) and attachments (outboxAttachments). Checked after connecting, for every
+	 *   kind of message: the reply's switches and UID (draftFromArgs) and the message's own fields and signature
+	 *   (mailFromArgs).
 	 * @return A promise of CreatedDraft; its `uid` is null when the server didn't give the new UID. Rejects, before
-	 *   connecting, as forwardOptions and outboxAttachments throw; then, in this order, as withImap, draftFromArgs,
-	 *   requireSpecialFolder (no Drafts folder), buildRaw, checkMessageSize and the APPEND reject, and with Error when
+	 *   connecting, as bodyArgs, forwardOptions and outboxAttachments throw; then, in this order, as withImap,
+	 *   draftFromArgs, requireSpecialFolder (no Drafts folder), buildRaw, checkMessageSize and the APPEND reject, and with Error when
 	 *   the APPEND gives no result. After a refused APPEND nothing was saved; when the connection is lost during it, the
 	 *   draft may have been.
 	 */
-	async create_draft(config: AccountConfig, args: ArgsOf<typeof CREATE_DRAFT_INPUT>): Promise<CreatedDraft> {
+	async create_draft(config: AccountConfig, given: ArgsOf<typeof CREATE_DRAFT_INPUT>): Promise<CreatedDraft> {
+		const args = bodyArgs(given);
 		const forward = forwardOptions(args);
 		// Read once, before connecting: the draft is built from these bytes.
 		const files = outboxAttachments(config, args);
@@ -402,18 +407,20 @@ export const draftHandlers = {
 	 *
 	 * @param config The account's config: its IMAP settings, the Drafts folder's override, EMAIL_FROM, the signature's
 	 *   settings and ATTACHMENT_DIR's.
-	 * @param args The call's arguments (untrusted). Checked before connecting: uid (parseUid), body, html, attachments
-	 *   (outboxAttachments: files replace the draft's, [] removes them, left out keeps them) and signature. Checked after
-	 *   the stored draft has been read: subject, to, cc and bcc.
+	 * @param given The call's arguments (untrusted). Checked before connecting: uid (parseUid), body, html, body_format
+	 *   (bodyArgs: a Markdown body replaces the text and the HTML), attachments (outboxAttachments: files replace the
+	 *   draft's, [] removes them, left out keeps them) and signature. Checked after the stored draft has been read:
+	 *   subject, to, cc and bcc.
 	 * @return A promise of UpdatedDraft. Rejects, before connecting, with InputError for one of the arguments checked then,
-	 *   and as outboxAttachments and composeSignature throw; then as withImap, requireSpecialFolder (no Drafts folder) and
-	 *   readMessage reject (over MAX_READ_BYTES: InputError); with InputError when there is no such draft, when it isn't
+	 *   and as bodyArgs, outboxAttachments and composeSignature throw; then as withImap, requireSpecialFolder (no Drafts
+	 *   folder) and readMessage reject (over MAX_READ_BYTES: InputError); with InputError when there is no such draft, when it isn't
 	 *   flagged \Draft, or for a subject, to, cc or bcc that isn't text; as buildRaw and checkMessageSize reject; and as the
 	 *   APPEND rejects, or with Error when it gives no result. When the connection is lost during the APPEND, the new
 	 *   version may have been saved.
 	 */
-	async update_draft(config: AccountConfig, args: ArgsOf<typeof UPDATE_DRAFT_INPUT>): Promise<UpdatedDraft> {
-		const uid = parseUid(args.uid);
+	async update_draft(config: AccountConfig, given: ArgsOf<typeof UPDATE_DRAFT_INPUT>): Promise<UpdatedDraft> {
+		const uid = parseUid(given.uid);
+		const args = bodyArgs(given);
 		const newBody = textArg(args, "body") !== undefined;
 		const newHtml = textArg(args, "html") !== undefined;
 		// Given: these files replace the draft's attachments ([] removes them), read once, now. Not given: kept as stored.
@@ -460,8 +467,12 @@ export const draftHandlers = {
 				// A body that already has a signature (say, the draft's own body, edited, even if the file changed since) doesn't get a second one.
 				const signed = withSignature(mail, signature);
 				const own = storedSignatureBlocks(p);
-				if (newBody && !textHasSignature(mail.text, signature, own.text)) mail.text = signed.text;
-				if (newHtml && !htmlHasSignature(mail.html, signature, own.html)) mail.html = signed.html;
+				const isTextSigned = textHasSignature(mail.text, signature, own.text);
+				// Markdown's HTML is made from the same body, so it has the signature when the text has.
+				const isHtmlSigned =
+					args.body_format === "markdown" ? isTextSigned : htmlHasSignature(mail.html, signature, own.html);
+				if (newBody && !isTextSigned) mail.text = signed.text;
+				if (newHtml && !isHtmlSigned) mail.html = signed.html;
 			}
 			// Not given: every stored attachment is kept. Given: the files replace the draft's own, but an image the HTML
 			// (as it will be saved) still shows stays, so the body never points at nothing.
