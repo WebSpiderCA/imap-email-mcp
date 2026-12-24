@@ -82,6 +82,22 @@ Checked against c915b68 (B66's head, with B59a, FIX-B56 and FIX-LOWS in it).
 - **The certificate wording** (B64's finding) is a commit of its own. test/tls.test.js needed no change: the names come
   from `certificateAdvice`'s template, as STARTTLS's already do.
 
+### Proof
+
+Base ca3996a (B59b, merged in) against this branch, on the mock servers:
+
+- **Messages.** 100,649 results of calls against a server that closes every connection, 99,195 of them errors, are the
+  same. So are 1,429 calls where a server refuses, garbles or drops one IMAP or SMTP step (775 errors), but for one
+  successful `search_emails` with `all_folders`. So are 118 of 120 connection failures (TLS on, required or not;
+  refused, reset, silent, closed, not TLS, an untrusted certificate); the other two are the certificate wording.
+- **Real calls.** 366 results, the sent messages and the folders afterwards are the same in the gmail layout; in the plain
+  one a single `all_folders` search differs, and it does so as well with the base compared with itself (6 of 6 runs):
+  the merge goes by the second a message arrived in, which is chance for messages the run saves.
+- **Secrets.** The same 1,429 calls with servers that answer with the password as it is, quoted, and in the base64 of AUTH
+  PLAIN and LOGIN, two accounts: none in a result or on stderr. Before this item 32 of the 48 SMTP ones showed it.
+- **Mutants.** 16 of 17 changes to the new code fail a test. The one that doesn't is older code: `acrossError`'s ETIMEOUT
+  check, whose message check alone catches imapflow's timeout.
+
 ## Review
 
 (Filled in by the review stage.)
