@@ -281,7 +281,8 @@ export const bodyFormatProp = (extra: string = ""): z.ZodOptional<z.ZodEnum<{ te
 		.enum(["text", "markdown"])
 		.describe(
 			'"text" (default), or "markdown": the server makes the HTML part from body (not with html; raw HTML shows as ' +
-				`text, images become links)${extra}`,
+				'text, images become links); from a "-- " line, a forwarded block or a closing quote on, body stays as typed' +
+				extra,
 		)
 		.optional();
 
@@ -289,7 +290,7 @@ export const bodyFormatProp = (extra: string = ""): z.ZodOptional<z.ZodEnum<{ te
 export const composeProps = {
 	to: textProp("Recipient address(es), comma-separated"),
 	subject: textProp("Subject line"),
-	body: textProp("Plain-text body"),
+	body: textProp("Plain-text body, or Markdown with body_format"),
 	html: textProp("HTML body (optional; sent alongside the plain text)"),
 	body_format: bodyFormatProp(),
 	cc: textProp("CC recipients, comma-separated"),
@@ -314,8 +315,8 @@ export const replyProps = {
 	).optional(),
 	reply_to_folder: folderProp("Folder holding the message being replied to (default: INBOX)").optional(),
 	reply_all: switchProp(
-		"Only with reply_to_uid: also send to the original's To, and Cc its Cc. Your own addresses are left out and " +
-			"each address appears once. An explicit to or cc replaces that computed field. Default false.",
+		"Only with reply_to_uid: also send to the original's To, and Cc its Cc. This account's own addresses are left out " +
+			"and each address appears once. An explicit to or cc replaces that computed field. Default false.",
 	),
 	quote_original: switchProp(
 		'Only with reply_to_uid: quote the original\'s plain text below the body ("On <date>, <sender> wrote:", each ' +
@@ -458,8 +459,8 @@ const MAX_REFUSAL_QUOTE = 200;
  * B25's check before a reply to `uid` in `folder` is sent or saved (newerInThread): "checked" or "not checked: <why>",
  * or an InputError naming the newer message when the original is not the newest in its conversation from someone else.
  * Anyone who knows one of the conversation's Message-IDs can send that newer message, so the refusal never only steers
- * the reply to it (2.3 audit, RS2): it says where a reply to it would go (its Reply-To, else its From, less the owner's own addresses, and when that
- * Reply-To isn't its From), tells the client to confirm with the user before replying to another message and to
+ * the reply to it (2.3 audit, RS2): it says where a reply to it would go (its Reply-To, else its From, less this
+ * account's own addresses, and when that Reply-To isn't its From), tells the client to confirm with the user before replying to another message and to
  * prefer a draft, and labels the newer message's Date (kept as written when it isn't a date), From and Subject as the
  * sender's text: each on one line (blockLine), cut at MAX_REFUSAL_QUOTE code points and quoted as a JSON string. The
  * reply is never switched to the newer message.

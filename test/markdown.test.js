@@ -3,10 +3,11 @@
 import { simpleParser } from "mailparser";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bodyArgs } from "../src/lib/compose.ts";
 import { MAX_MARKDOWN_CHARS, renderMarkdown } from "../src/lib/markdown.ts";
 import { call, connectMcp, envFor, sendEnv } from "./support/mcp.js";
 import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.js";
@@ -52,9 +53,9 @@ function render(source) {
 	const { text, html } = renderMarkdown(source);
 	const read = readHtml(html);
 	for (const { href, text: shown } of read.links) {
-		assert.match(href, /^(https?|mailto):[\x21-\x7e]+$/i, source);
+		assert.match(href, /^(https?|mailto):[\x21-\x7e]*$/i, source);
 		assert.ok(shown.trim(), `a link that shows nothing: ${source}`);
-		assert.ok(text.includes(href.replace(/^mailto:/, "")), `the text shows ${href}: ${text}`);
+		assert.ok(text.includes(href.replace(/^mailto:/i, "")), `the text shows ${href}: ${text}`);
 	}
 	return { text, html, shown: read.text, links: read.links };
 }
@@ -112,6 +113,8 @@ describe("renderMarkdown: links (B68)", () => {
 		// Nothing is written twice.
 		["<https://b.c> <x@y.z>", "https://b.c x@y.z", ["https://b.c", "https://b.c"], ["mailto:x@y.z", "x@y.z"]],
 		["[https://b.c](https://b.c)", "https://b.c", ["https://b.c", "https://b.c"]],
+		["[](MAILTO:) [](mailto:)", "MAILTO: mailto:", ["MAILTO:", "MAILTO:"], ["mailto:", "mailto:"]],
+		["[x@y.z](MAILTO:x@y.z)", "x@y.z", ["MAILTO:x@y.z", "x@y.z"]],
 		// Titles, quotes and tags in them.
 		[
 			`[a](https://b.c "x\\"><img src=y>\nz")`,
@@ -128,9 +131,12 @@ describe("renderMarkdown: links (B68)", () => {
 		],
 		// An image is a link: with its alt text, or its address without one; in a link, only its alt text.
 		['![a "b" <c>](https://b.c/d.png)', 'a "b" <c> (https://b.c/d.png)', ["https://b.c/d.png", 'a "b" <c>']],
+		["![a [b](https://b.c) c](https://d.e)", "![a b (https://b.c) c](https://d.e)", ["https://b.c", "b"]],
 		["![](https://b.c/d.png)", "https://b.c/d.png", ["https://b.c/d.png", "https://b.c/d.png"]],
 		["[![a](https://i.c/d.png)](https://b.c)", "a (https://b.c)", ["https://b.c", "a"]],
 		["[![](https://i.c/d.png)](https://b.c)", "https://b.c", ["https://b.c", "https://b.c"]],
+		["[ \n ](https://b.c)", " \n https://b.c", ["https://b.c", "https://b.c\n"]],
+		["[*` `*](https://b.c)", "*` `*https://b.c", ["https://b.c", "https://b.c "]],
 		// In a table, whose cells escape "|"; in a list in a quote, over several lines; in a heading.
 		[
 			"|x|y|\n|-|-|\n|a\\|b [p\\|q](https://b.c) z|[p](https://b.c)|\n|[p](https://b.c)||",
@@ -272,7 +278,7 @@ describe("renderMarkdown: raw HTML is text (B68)", () => {
 });
 
 describe("renderMarkdown: its limits (B68)", () => {
-	const nested = /^body nests lists or quotes too deep: Markdown takes at most 100 levels/;
+	const nested = /^body nests lists or quotes too deep: Markdown takes at most 99 levels/;
 
 	it("nothing is left out unseen: what is nested too deep is refused", () => {
 		for (const [mark, most] of [
@@ -288,7 +294,7 @@ describe("renderMarkdown: its limits (B68)", () => {
 		assert.equal(renderMarkdown("a".repeat(MAX_MARKDOWN_CHARS)).text.length, MAX_MARKDOWN_CHARS);
 		assert.throws(() => renderMarkdown("a".repeat(MAX_MARKDOWN_CHARS + 1)), {
 			name: "InputError",
-			message: "body is 1000001 characters; as Markdown it takes at most 1000000. Nothing was saved or sent.",
+			message: "body has 1000001 characters of Markdown; at most 1000000 are taken. Nothing was saved or sent.",
 		});
 	});
 
@@ -301,10 +307,68 @@ describe("renderMarkdown: its limits (B68)", () => {
 		}
 	});
 
-	it("a long hostile source takes seconds, not minutes", { timeout: 60_000 }, () => {
+	/** How long `run` takes, in seconds, the better of two runs: a test's timeout can't stop code that never waits. */
+	const secondsOf = (run) => {
+		const once = () => {
+			const start = process.hrtime.bigint();
+			run();
+			return Number(process.hrtime.bigint() - start) / 1e9;
+		};
+		return Math.min(once(), once());
+	};
+
+	/** Stop the module's clock for a test (a mock would keep a record of each of the many looks at it). */
+	const stopClock = (t) => {
+		Object.defineProperty(performance, "now", { value: () => 0, configurable: true });
+		t.after(() => delete performance.now);
+	};
+
+	// These compare two times, with the module's clock stopped, so that a slow machine or a coverage run changes nothing.
+	it("a long hostile source takes time in proportion to its length", (t) => {
+		stopClock(t);
 		for (const part of ["*", "[", "`", "`a``", "[a](", "![", "*[a_ ", "- a\n", "[a](https://b.c)\n", "|a", "<a"]) {
-			assert.ok(renderMarkdown(part.repeat(200_000 / part.length)).text.length > 0);
+			const [short, long] = [25_000, 100_000].map((length) =>
+				secondsOf(() => assert.ok(renderMarkdown(part.repeat(length / part.length)).text.length > 0)),
+			);
+			assert.ok(long < 8 * short + 0.05, `${part}: ${short} s, and ${long} s for 4 times the length`);
 		}
+	});
+
+	it("many images in one link, or many quoted attributions, are read once each", (t) => {
+		stopClock(t);
+		const images = "![](https://b.c)".repeat(40_000);
+		const apart = secondsOf(() => renderMarkdown(images));
+		const inLink = secondsOf(() => assert.equal(renderMarkdown(`[${images}](https://d.e)`).text, "https://d.e"));
+		assert.ok(inLink < 8 * apart, `${inLink} s in a link, ${apart} s apart`);
+		const quoted = (line) => {
+			const body = `${line.repeat(20_000)}x`;
+			return secondsOf(() => assert.equal(bodyArgs({ body, body_format: "markdown" }).body, body));
+		};
+		const [other, wrote] = [quoted("> written\n"), quoted("> wrote:\n")];
+		assert.ok(wrote < 8 * other, `${wrote} s with attributions, ${other} s without`);
+	});
+
+	const slow = {
+		name: "InputError",
+		message:
+			'body takes over 5 seconds to read as Markdown: shorten it, or send it as "text". Nothing was saved or sent.',
+	};
+
+	it("a source markdown-it reads in quadratic time is stopped", () => {
+		const source = ">-\nb\n".repeat(MAX_MARKDOWN_CHARS / 5);
+		const start = performance.now();
+		assert.throws(() => renderMarkdown(source), slow);
+		assert.ok(performance.now() - start < 15_000);
+	});
+
+	it("the time is checked at blocks, at the lines of one, and in a line", (t) => {
+		let now = 0;
+		// Each look at the clock is 0.1 seconds after the one before.
+		t.mock.method(performance, "now", () => (now += 100));
+		for (const part of ["a\n\n", "a\n", "> a\nb\n", "*a* "]) {
+			assert.throws(() => renderMarkdown(part.repeat(100)), slow, part);
+		}
+		assert.equal(renderMarkdown("a").html, "<p>a</p>\n");
 	});
 });
 
@@ -415,6 +479,9 @@ for (const layout of Object.keys(LAYOUTS)) {
 				text: `*x*\n\n${quote}`,
 				html: "<p><em>x</em></p>\n<br><br>On 2026-01-01, Bob wrote:<br>&gt; *a*<br>&gt; [b](https://b.c)",
 			});
+			// The attribution of a message without a date, from a sender whose name starts with ">".
+			await done("create_draft", { ...markdown, signature: false, body: "*x*\r\n\r\n> Bob wrote:\r\n> *a*\r\n> *b*" });
+			assert.equal((await newest()).html, "<p><em>x</em></p>\n<br><br>&gt; Bob wrote:<br>&gt; *a*<br>&gt; *b*");
 			await done("create_draft", { ...markdown, signature: false, body: `${quote}\n\n*x*` });
 			assert.match((await newest()).html, /<blockquote>\n<p><em>a<\/em><br>\n<a href="https:\/\/b\.c">b<\/a>/);
 		});
@@ -458,6 +525,12 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.equal((await newest()).html, '<p><a href="https://b.c/x.png">x</a></p>\n');
 		});
 
+		it("update_draft: a new body without body_format leaves the HTML as it was, as for any draft with HTML", async () => {
+			await done("create_draft", { ...markdown, body: "*a*", signature: false });
+			await update({ body: "*b*", body_format: undefined, signature: false });
+			assert.deepEqual(await newest(), { text: "*b*", html: "<p><em>a</em></p>\n" });
+		});
+
 		it('"text", null and no body_format are the same: the body is sent as typed, without HTML', async () => {
 			for (const body_format of ["text", null, undefined]) {
 				await done("create_draft", { ...markdown, body: "**a** [b](https://b.c)", body_format, signature: false });
@@ -486,7 +559,7 @@ describe("body_format is checked before any connection (B68)", () => {
 		[{ body: "a", body_format: ["markdown"] }, FORMAT],
 		[
 			{ body: ">".repeat(200) },
-			"body nests lists or quotes too deep: Markdown takes at most 100 levels (a list is two). Nothing was saved or sent.",
+			"body nests lists or quotes too deep: Markdown takes at most 99 levels (a list is two). Nothing was saved or sent.",
 		],
 	];
 	for (const tool of ["create_draft", "update_draft", "send_email"]) {
@@ -498,4 +571,9 @@ describe("body_format is checked before any connection (B68)", () => {
 			}
 		});
 	}
+});
+
+it("markdown-it has an exact version: the module leans on its inside, and an installed package has no lock file (B68)", () => {
+	const { dependencies } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+	assert.match(dependencies["markdown-it"], /^\d+\.\d+\.\d+$/);
 });
