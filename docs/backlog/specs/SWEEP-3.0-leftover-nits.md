@@ -218,3 +218,16 @@ The rows marked "own" are the review stage's.
 
 Rows marked "gone" checked again in the code by the review stage: 2, 3, 6, 7, 47, 48, 50, 51, 52, 55, 56, 57, 58, 60, 61, 65, 66, 70, 71, 73, 74, 75
 and 76. All are right.
+
+### SWEEP-3.0 review (PR #103), fix check 1
+
+omp on 57b5461, 2026-12-24 08:47 to 08:50: 44,783 tokens in, 22,348 out, 1,199,744 cached, $0.01. **Confirmed**: no defect, no failing gate.
+
+| Finding | Outcome |
+|---|---|
+| `changelog-section.js:83` is still over 120 columns, and it is a line of this PR | True: recorded below |
+| Note: a network error (DNS, a reset) prints another message, so CI wouldn't ask again | Wrong: npm ends every failed request with "audit endpoint returned an error". Tried with a closed port and an unknown host |
+
+#### Leftover nits (fix check 1)
+
+- `scripts/changelog-section.js:83`: the error's text makes the line 123 characters.
