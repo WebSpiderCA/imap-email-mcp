@@ -560,9 +560,14 @@ the copy was not saved to "<folder>": the IMAP connection is not logged in
 Draft UID <n> was already sent by this server at <time> (the same message, by its UID or byte for byte); it is not sent again. The copy left in Drafts can be deleted.
 Draft UID <n> is flagged \Deleted (already sent, or deleted); not sending it
 Draft UID <n> is already being sent by another send_draft call; not sending it again
+Draft UID <n> is already being sent by another send_draft call; not changing it
+Draft UID <n> is being replaced by another update_draft call; nothing was sent or changed. That call's result has the new UID
+Draft UID <n> was already sent by this server at <time>. No change was given, so it was not saved again as a draft that could be sent
+Draft UID <n> may have gone out already: when this server sent it, the connection failed before the answer. No change was given, …
+Draft UID <n> is flagged \Deleted: it was sent or deleted already. No change was given, …
 ```
 
-The server refuses to send the same draft twice. It forgets what it sent when it restarts, so delete the draft.
+The server refuses to send the same draft twice. It forgets what it sent when it restarts, so delete the draft. A draft that you change can be sent as a new email: `sent_before` in the result of `update_draft` says that the old version was sent, or may have been.
 
 ### It isn't a draft
 

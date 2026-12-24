@@ -1,6 +1,7 @@
 /**
  * IMAP Email MCP Server (Enterprise Fork): the rule that a draft is never sent twice (CS5, FIX-B56): which drafts this
- * process is sending, has sent, or sent with an unknown outcome. Only send_draft (tools/send.ts) uses it.
+ * process is sending, has sent, or sent with an unknown outcome. send_draft (tools/send.ts) uses it, and update_draft
+ * (tools/drafts.ts), which would otherwise give such a draft a new identity.
  *
  * @license MIT
  */
@@ -9,6 +10,9 @@ import { createHash } from "node:crypto";
 
 import type { AccountConfig } from "../types/index.ts";
 import { InputError } from "./errors.ts";
+
+/** What a call does with the draft it has claimed. */
+type DraftUse = "send" | "update";
 
 /** A call's claim on the UID it was given (claimUid): the mailbox (mailboxKey), the UID, and the key claimed. */
 type UidClaim = { readonly mailbox: string; readonly uid: number; readonly key: string };
@@ -68,12 +72,12 @@ const storedKey = (mailbox: string, folder: string, uidValidity: unknown, uid: n
  * With several accounts (B21) the key is the mailbox, not the account's name, so two accounts configured for one mailbox
  * share it and can't send one draft twice. A false refusal is possible, never a double send: two such accounts with
  * different IMAP_DRAFTS_FOLDER settings can each have a draft with the same UID, and two drafts can be byte-identical. It
- * covers send_draft against send_draft only: send_email sends new text, never a stored draft, and another process (a
+ * covers send_draft and update_draft only: send_email sends new text, never a stored draft, and another process (a
  * second server on the same account) isn't seen; the \Deleted check covers a draft it sent.
  */
 export class SentDrafts {
-	/** The keys claimed by the calls that are sending now. */
-	private readonly inFlight: Set<string>;
+	/** The keys claimed by the calls that are sending or updating a draft now, and which of the two. */
+	private readonly inFlight: Map<string, DraftUse>;
 	/**
 	 * The drafts whose send ended with D13's "unknown whether it was sent", each by contentKey and by storedKey: one that
 	 * either key names is refused from then on, so a retry can't send one twice (2.1.1, CS5; FIX-B56). It lasts until the
@@ -89,7 +93,7 @@ export class SentDrafts {
 
 	/** Create it, knowing no draft. */
 	public constructor() {
-		this.inFlight = new Set();
+		this.inFlight = new Map();
 		this.outcomeUnknown = new Set();
 		this.sent = new Map();
 	}
@@ -101,13 +105,14 @@ export class SentDrafts {
 	 *
 	 * @param config The account's config: its IMAP host, port and user.
 	 * @param uid The draft's UID.
-	 * @return The claim, for claimContent and release.
+	 * @param use What the call does: "send" (the default) or "update".
+	 * @return The claim, for claimContent, describeSend and release.
 	 */
-	public claimUid(config: Pick<AccountConfig, "imap">, uid: number): UidClaim {
+	public claimUid(config: Pick<AccountConfig, "imap">, uid: number, use: DraftUse = "send"): UidClaim {
 		const mailbox = mailboxKey(config);
 		const key = `${mailbox}:${uid}`;
-		this.refuseInFlight(key, uid);
-		this.inFlight.add(key);
+		this.refuseInFlight(key, uid, use);
+		this.inFlight.set(key, use);
 		return { mailbox, uid, key };
 	}
 
@@ -122,7 +127,7 @@ export class SentDrafts {
 	 */
 	public claimContent({ mailbox, uid }: UidClaim, { folder, uidValidity, source }: ReadDraft): ContentClaim {
 		const content = contentKey(mailbox, source);
-		this.refuseInFlight(content, uid);
+		this.refuseInFlight(content, uid, "send");
 		const stored = storedKey(mailbox, folder, uidValidity, uid);
 		const keys = [content, stored];
 		if (keys.some((key) => this.outcomeUnknown.has(key))) {
@@ -139,8 +144,27 @@ export class SentDrafts {
 					"byte for byte); it is not sent again. The copy left in Drafts can be deleted.",
 			);
 		}
-		this.inFlight.add(content);
+		this.inFlight.set(content, "send");
 		return { content, stored };
+	}
+
+	/**
+	 * Tell whether a draft that update_draft is about to replace has been sent, by where it is stored.
+	 *
+	 * @param claim The call's claimUid.
+	 * @param draft The draft's folder, and its UIDVALIDITY when it was read.
+	 * @return A sentence for the result or an error; undefined when this process knows of no send.
+	 */
+	public describeSend(
+		{ mailbox, uid }: UidClaim,
+		{ folder, uidValidity }: Pick<ReadDraft, "folder" | "uidValidity">,
+	): string | undefined {
+		const key = storedKey(mailbox, folder, uidValidity, uid);
+		if (this.outcomeUnknown.has(key)) {
+			return `Draft UID ${uid} may have gone out already: when this server sent it, the connection failed before the answer`;
+		}
+		const sentAt = this.sent.get(key);
+		return sentAt && `Draft UID ${uid} was already sent by this server at ${sentAt.toISOString()}`;
 	}
 
 	/**
@@ -184,10 +208,18 @@ export class SentDrafts {
 		for (const key of [content, stored]) this.sent.delete(key);
 	}
 
-	/** Throw InputError, naming the draft's UID, when a call has claimed the key. */
-	private refuseInFlight(key: string, uid: number): void {
-		if (!this.inFlight.has(key)) return;
-		throw new InputError(`Draft UID ${uid} is already being sent by another send_draft call; not sending it again`);
+	/** Throw InputError, naming the draft's UID, when a call has claimed the key. `use` is what the refused call wants. */
+	private refuseInFlight(key: string, uid: number, use: DraftUse): void {
+		const claimedFor = this.inFlight.get(key);
+		if (!claimedFor) return;
+		if (claimedFor === "update") {
+			throw new InputError(
+				`Draft UID ${uid} is being replaced by another update_draft call; nothing was sent or changed. That call's result has the new UID`,
+			);
+		}
+		throw new InputError(
+			`Draft UID ${uid} is already being sent by another send_draft call; not ${use === "send" ? "sending it again" : "changing it"}`,
+		);
 	}
 }
 

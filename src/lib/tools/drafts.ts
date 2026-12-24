@@ -29,7 +29,7 @@ import {
 } from "../compose.ts";
 import { NO_CONTENT_ACCESS } from "../constants.ts";
 import { ImapError, InputError } from "../errors.ts";
-import { formatAddresses } from "../format.ts";
+import { formatAddresses, hasFlag } from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.ts";
 import { textOfHtml } from "../mailText.ts";
 import type { HtmlSkipReason } from "../mailText.ts";
@@ -37,6 +37,7 @@ import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
 import { removeOne } from "../move.ts";
+import { sentDrafts } from "../sentDrafts.ts";
 import { recipientsArg } from "../recipients.ts";
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
@@ -157,6 +158,7 @@ type UpdatedDraft = {
 	new_uid: number | null;
 	old_uid: number;
 	old_draft: string;
+	sent_before?: string;
 } & SavedAddresses & {
 		text?: string;
 		html?: string;
@@ -488,9 +490,9 @@ export const draftHandlers = {
 	 *   draft's, [] removes them, left out keeps them), to, cc, bcc (recipientsArg; a blank one empties the field) and
 	 *   signature. Checked after the stored draft has been read: subject.
 	 * @return A promise of UpdatedDraft. Rejects, before connecting, with InputError for one of the arguments checked then,
-	 *   and as bodyArgs, recipientsArg, outboxAttachments and composeSignature throw; then as withImap, requireSpecialFolder (no Drafts
+	 *   and as bodyArgs, recipientsArg, outboxAttachments, composeSignature and claimUid throw; then as withImap, requireSpecialFolder (no Drafts
 	 *   folder) and readMessage reject (over MAX_READ_BYTES: InputError); with InputError when there is no such draft, when
-	 *   it isn't flagged \Draft, or for a subject that isn't text; as buildRaw and checkMessageSize reject; and as the
+	 *   it isn't flagged \Draft, when it was sent or is flagged \Deleted and the call changes nothing, or for a subject that isn't text; as buildRaw and checkMessageSize reject; and as the
 	 *   APPEND rejects, or with ImapError when it gives no result. When the connection is lost during the APPEND, the
 	 *   new version may have been saved.
 	 */
@@ -512,7 +514,12 @@ export const draftHandlers = {
 		const files = outboxAttachments(config, args);
 		// Only a new body or html gets the signature; a kept body is kept as stored.
 		const signature = signatureOption(args) && (newBody || newHtml) ? composeSignature(config) : null;
-		return withImap(config, async (client: ImapFlow): Promise<UpdatedDraft> => {
+		const isChange = Object.entries(given).some(
+			([name, value]) => name !== "uid" && (value ?? undefined) !== undefined,
+		);
+		// A draft that is being sent isn't replaced, nor sent while it is replaced: a copy that looks unsent would be left.
+		const claim = sentDrafts.claimUid(config, uid, "update");
+		const work = withImap(config, async (client: ImapFlow): Promise<UpdatedDraft> => {
 			const folder = await requireSpecialFolder(client, config, "drafts");
 			const old = await readMessage(client, folder, uid, {
 				maxChars: Infinity,
@@ -525,6 +532,17 @@ export const draftHandlers = {
 			requireDraftFlag(old.flags, uid);
 			// UIDs are only unique within one UIDVALIDITY: checked again before the old one is removed (CS7).
 			const validity = uidValidityOf(client.mailbox);
+			// The new version is a new message to every mail program, and send_draft would send it.
+			const sentBefore =
+				sentDrafts.describeSend(claim, { folder, uidValidity: validity }) ??
+				(hasFlag(old.flags, "\\Deleted")
+					? `Draft UID ${uid} is flagged \\Deleted: it was sent or deleted already`
+					: undefined);
+			if (sentBefore && !isChange) {
+				throw new InputError(
+					`${sentBefore}. No change was given, so it was not saved again as a draft that could be sent`,
+				);
+			}
 			const p: ParsedMail = old._raw;
 			/** The call's text for a field, or the stored draft's when the call gives none. */
 			const pick = (key: "subject" | "body", current: string | undefined): string | undefined =>
@@ -615,6 +633,7 @@ export const draftHandlers = {
 				old_draft: changed
 					? `not removed: the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)`
 					: OLD_DRAFT_MESSAGES[removed],
+				...(sentBefore ? { sent_before: `${sentBefore}. Sending the new version sends a second email` } : {}),
 				...saved,
 				...(made ? { text: textFromHtml(made.text, made.htmlSkipped) } : {}),
 				...(isHtmlRemoved ? { html: HTML_REMOVED } : {}),
@@ -623,5 +642,6 @@ export const draftHandlers = {
 				...(kept.length ? { kept_attachments: attachmentEntries(kept) } : {}),
 			};
 		});
+		return work.finally(() => sentDrafts.release(claim, undefined));
 	},
 };

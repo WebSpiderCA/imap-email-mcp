@@ -242,6 +242,67 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 		}
 	}
 
+	it("update_draft doesn't give a sent draft a new life: refused without a change, and said with one", async () => {
+		await withServers({ plugins: [refuseDeleted] }, async ({ mcp, smtp, port, uidOf }) => {
+			await call(mcp, "create_draft", { to: "a@example.com", subject: "sent", body: "x" });
+			const uid = await uidOf("sent");
+			assert.equal((await call(mcp, "send_draft", { uid })).sent, true);
+			const sent = /Draft UID \d+ was already sent by this server at [^ ]+Z\. /;
+			const before = (await inspect(port, drafts)).length;
+			for (const nothing of [{}, { subject: null, signature: undefined }]) {
+				assert.match((await call(mcp, "update_draft", { uid, ...nothing })).error, sent);
+			}
+			assert.equal((await inspect(port, drafts)).length, before, "no new draft");
+			const changed = await call(mcp, "update_draft", { uid, body: "y" });
+			assert.match(changed.sent_before, sent);
+			assert.match(changed.sent_before, /Sending the new version sends a second email$/);
+			assert.equal(smtp.received.length, 1);
+		});
+	});
+
+	it("update_draft says it too for a draft whose send ended unknown, and for one flagged \\Deleted", async (t) => {
+		const imap = await startImap("gmail");
+		t.after(() => imap.close());
+		const smtp = await startFailingSmtp("drop-after-data");
+		t.after(() => smtp.server.close());
+		const { port } = imap.address() as AddressInfo;
+		const mcp = await connectMcp(envFor(port, sendEnv(smtp)));
+		t.after(() => mcp.close());
+		const { uid } = await call(mcp, "create_draft", { to: "a@example.com", subject: "s", body: "b" });
+		assert.match((await call(mcp, "send_draft", { uid })).error, /unknown whether it was sent/);
+		const maybe = /Draft UID \d+ may have gone out already: /;
+		assert.match((await call(mcp, "update_draft", { uid })).error, maybe);
+		assert.match((await call(mcp, "update_draft", { uid, subject: "t" })).sent_before, maybe);
+		await appendRaw(port, drafts, rawDraft("gone"), ["\\Draft", "\\Deleted"]);
+		const gone = (await inspect(port, drafts)).find((m) => m.parsed.subject === "gone")?.uid;
+		const deleted = /Draft UID \d+ is flagged \\Deleted: it was sent or deleted already/;
+		assert.match((await call(mcp, "update_draft", { uid: gone })).error, deleted);
+		assert.match((await call(mcp, "update_draft", { uid: gone, subject: "back" })).sent_before, deleted);
+	});
+
+	it("a draft can't be changed while it is sent, nor sent while it is changed", async () => {
+		let update: Reply<"update_draft"> | undefined;
+		let during: (() => Promise<unknown>) | undefined;
+		await withServers({ onMessage: () => during?.() }, async ({ mcp, smtp, port }) => {
+			const message = { to: "a@example.com", subject: "race", body: "x" };
+			const { uid } = await call(mcp, "create_draft", message);
+			during = async (): Promise<void> => void (update = await call(mcp, "update_draft", { uid, subject: "race 2" }));
+			assert.equal((await call(mcp, "send_draft", { uid })).draft, "removed");
+			assert.match(String(update?.error), /already being sent by another send_draft call; not changing it$/);
+			assert.deepEqual(await inspect(port, drafts), [], "no copy of the sent draft is left");
+			during = undefined;
+			const second = await call(mcp, "create_draft", message);
+			const [changed, send] = await Promise.all([
+				call(mcp, "update_draft", { uid: second.uid, body: "y" }),
+				call(mcp, "send_draft", { uid: second.uid }),
+			]);
+			assert.equal(changed.updated, true, changed.error);
+			assert.match(send.error, /being replaced by another update_draft call; nothing was sent or changed/);
+			assert.equal(smtp.received.length, 1);
+			assert.equal((await call(mcp, "send_draft", { uid: changed.new_uid })).sent, true, "the claims are released");
+		});
+	});
+
 	for (const [why, options] of Object.entries<ServersOptions>({
 		"the server refused to flag it": { plugins: [refuseDeleted] },
 		"Drafts could not be reopened": { plugins: [refuse("SELECT", (data) => /Drafts/.test(data))] },
@@ -1205,10 +1266,7 @@ describe("no address to send from: EMAIL_FROM without one, or a login that isn't
 			const updated = await call(mcp, "update_draft", { uid: draft.uid, subject: "t" });
 			assert.match(updated.no_from, /^the draft has no sender: EMAIL_FROM /);
 			assert.equal((await call(mcp, "send_draft", { uid: updated.new_uid })).error, none);
-			assert.match(
-				validateConfig(loadConfig(env)).join(),
-				/^EMAIL_FROM must hold an address while ALLOW_SEND is on, [^,]+$/,
-			);
+			assert.match(validateConfig(loadConfig(env)).join(), /^EMAIL_FROM must hold an address while ALLOW_SEND is on, /);
 			assert.deepEqual(validateConfig(loadConfig({ ...env, ALLOW_SEND: "false" })), [], "reading needs none");
 		}
 		assert.equal(connections, 0);

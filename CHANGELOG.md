@@ -158,6 +158,9 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 - **`send_email` no longer sends an email without a sender.** With a login that isn't an address and no `EMAIL_FROM`, it sent
   the email without a From and said `sent: true`; the reader saw no sender, and no refusal could come back. It is now
   refused, as `send_draft` always did. `create_draft` and `update_draft` say `no_from` when the draft has no sender. In 2.3.0 too.
+- **`update_draft` no longer makes a sent draft look unsent.** For a draft that was sent, or may have been, and is still in
+  Drafts, a call that changes nothing is refused: it made a new draft that `send_draft` sent again. With a change, the
+  result says so (`sent_before`). A draft that is being sent can't be changed meanwhile. In 2.3.0 too.
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`, `get_draft`
   and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and newsletters. They now give
   the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text. In 2.3.0 too.
