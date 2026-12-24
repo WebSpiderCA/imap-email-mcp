@@ -60,6 +60,10 @@ cut with.
   from the body and keeps readable plain text beside it, each link as `text (url)`. Raw HTML is shown as text, links go only
   to `http:`, `https:` and `mailto:`, and an image becomes a link. The default, `"text"`, sends what it always has. A new
   dependency, `markdown-it`, does the rendering. See [Available Tools](README.md#available-tools), under Markdown.
+- **A [user guide](docs/guide/index.md)** in `docs/guide/`: [getting started](docs/guide/getting-started.md) with Claude Code,
+  Claude Desktop, Cursor or another client, and the settings for each [mail provider](docs/guide/providers.md), from the
+  providers' own pages. The README's provider table is corrected with it: Outlook.com and Microsoft 365 no longer take a
+  password for IMAP, so they don't work with this server, and iCloud sends through port 587.
 - **A tool reference**, [docs/reference/tools.md](docs/reference/tools.md): every tool with its arguments, their limits and
   defaults, the fields of its results, what it may change, and the setting each part needs. It is written from the tool
   definitions, and CI fails when it is out of date.
