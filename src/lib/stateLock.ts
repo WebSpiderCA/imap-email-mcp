@@ -102,6 +102,7 @@ function isProcessGone(pid: number): boolean {
  *   its age.
  */
 function findHolder(lock: string): LockState {
+	/** The error for a state.lock that this module didn't make. */
 	const foreign = (): Error =>
 		new EmailMcpError(`${LOCK_FOLDER} is not a lock this server made; look at it and remove it`);
 	try {
@@ -126,6 +127,7 @@ function findHolder(lock: string): LockState {
 	// More than one holder is never made here, but a listing during a takeover's rename may show the old name and the new
 	// one, so it isn't refused at once: it counts as held (for good, if someone copied a second one in).
 	if (entries.length > 1) return { kind: "held" };
+	/** Whether a time is over STALE_MS from now; one in the future is a clock that was wrong. */
 	const isOld = (time: number): boolean => Math.abs(Date.now() - time) > STALE_MS;
 	const isAbandoned = match[3] === getHostId() && isProcessGone(Number(match[1]));
 	const isStale = isAbandoned || (isOld(Number(match[2])) && isOld(lstatSync(folder).mtimeMs));
@@ -208,12 +210,12 @@ async function releaseLock(folder: string): Promise<void> {
 /**
  * Write `text` to a new file in the holder's folder (owner-only, created exclusively), fsync it, and rename it over
  * `target`, so a reader sees the old file or the new one, never half.
+ * Throws what a step throws; the new file is then left for releaseLock. Bounded: each pass of the write loop writes at
+ * least one byte or writeSync throws.
  *
  * @param folder The holder's folder. When the lock has been taken over it is gone, and so is the new file: ENOENT.
  * @param target The file to replace.
  * @param text Its new text.
- * Throws what a step throws; the new file is then left for releaseLock. Bounded: each pass of the write loop writes at
- * least one byte or writeSync throws.
  */
 function replaceFile(folder: string, target: string, text: string): void {
 	const path = join(folder, `${createToken()}.tmp`);

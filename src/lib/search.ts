@@ -426,6 +426,7 @@ async function sortByArrival(client: ImapFlow, query: SearchObject): Promise<num
 			],
 			{
 				untagged: {
+					/** Collects the UIDs of an untagged SORT response, up to EXPANDED_RANGE_LIMIT in all. */
 					SORT: async (untagged) => {
 						answered = true;
 						for (const n of untagged?.numbers || (untagged?.attributes || []).map((a) => Number(a?.value))) {
@@ -477,7 +478,7 @@ async function newestByArrival(
 	scan: MatchScan | undefined,
 	dateLimit: number,
 ): Promise<ArrivalOrder> {
-	// Newest by UID, built only on the paths that use it.
+	/** Every match, the highest UID first: a function, so it is built only on the paths that use it. */
 	const reversed = (byUid: boolean): ArrivalOrder => ({ newest: [...uids].reverse(), byUid });
 	if (scan) {
 		if (uids.length <= limit) return reversed(!scan.covers(uids.length));
@@ -743,6 +744,7 @@ async function searchableFolders(
 			b.specialUse !== "\\Junk" &&
 			b.path !== config.folders.trash,
 	);
+	/** Whether a folder is INBOX, a name that counts in any case. */
 	const isInbox = (b: { path: string }): boolean => String(b.path).toUpperCase() === "INBOX";
 	const ordered = [...boxes.filter(isInbox), ...boxes.filter((b) => !isInbox(b))].map((b) => b.path);
 	return { folders: ordered.slice(0, MAX_SEARCH_FOLDERS), more: ordered.length > MAX_SEARCH_FOLDERS };

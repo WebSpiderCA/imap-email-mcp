@@ -237,6 +237,13 @@ export async function saveAttachment(
 	const max = config.maxAttachmentBytes;
 	const entry: SaveEntry = { index: a.index, ...(a.filename !== undefined ? { filename: a.filename } : {}) };
 	const limit = `the most is ${max} bytes (MAX_ATTACHMENT_BYTES)`;
+	/**
+	 * Why there is no room for one more file: in received/ (files, then bytes), or in what one call may save.
+	 *
+	 * @param bytes The file's size: the least it can be before it is fetched, its real one after.
+	 * @param usage What received/ holds, this call's own saves counted.
+	 * @return The reason, for the result's `refused`; null when there is room.
+	 */
 	const quota = (bytes: number, usage: ReceivedUsage): string | null => {
 		const maxFiles = config.maxReceivedFiles ?? MAX_RECEIVED_FILES;
 		if (usage.files >= maxFiles)

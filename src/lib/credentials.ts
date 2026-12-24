@@ -218,7 +218,7 @@ const childEnvDropped = (name: string): boolean => /PASSWORD$/i.test(name) || na
  * Name the store each platform reads, as the errors name it.
  *
  * @param platform The platform (process.platform by default): win32, darwin, or any other for the Secret Service.
- * @return The store's name.
+ * @return The words an error uses for it, such as "the macOS Keychain".
  */
 function storeName(platform: NodeJS.Platform = process.platform): string {
 	if (platform === "win32") return "Windows Credential Manager";
@@ -402,7 +402,7 @@ function utf8Value(bytes: Buffer): string | null {
  * (Node's signature: file, args, options, callback(err, stdout, stderr)). Rejects with a ConfigError that names the
  * credential and never holds the value or the command's output.
  *
- * @param name The credential's name.
+ * @param name The credential's name, as IMAP_PASSWORD_CREDENTIAL or SMTP_PASSWORD_CREDENTIAL gives it.
  * @param options `platform` and `env` (process.platform and process.env by default), as credentialCommand takes
  *   them, and `execFile` (child_process.execFile by default).
  * @return A promise that resolves to the password as stored: on Windows and the Secret Service the command's stdout as
@@ -420,6 +420,7 @@ export function readCredential(
 	const { file, args, options } = credentialCommand(name, { platform, env });
 	const store = storeName(platform);
 	return new Promise<string>((resolve, reject) => {
+		/** Rejects with an error that names the credential and the store, says why, and how to create the credential. */
 		const fail = (reason: string): void =>
 			reject(
 				new ConfigError(`Could not read the credential ${shown(name)} from ${store}: ${reason}. ${HOW_TO_CREATE}.`),
@@ -427,6 +428,7 @@ export function readCredential(
 		try {
 			execFile(file, args, options, (err, stdout, stderr) => {
 				if (err) return fail(failureReason(err, platform));
+				/** The command's output as text, one character a byte (Latin-1), as parseMacPassword takes it. */
 				const asText = (b: unknown): string => (Buffer.isBuffer(b) ? b.toString("latin1") : String(b ?? ""));
 				// macOS: the password line on stderr, as parseMacPassword reads it; elsewhere stdout is the value, as stored.
 				const text =
@@ -469,6 +471,7 @@ export async function resolvePasswords<T extends PasswordConfig>(
 	{ read = readCredential }: ResolvePasswordsOptions = {},
 ): Promise<T> {
 	const cache = new Map<string, Promise<string>>();
+	/** The credential's value, each name read once; an error starts with the variable that named it. */
 	const get = async (variable: string, name: string): Promise<string> => {
 		if (!cache.has(name)) {
 			cache.set(

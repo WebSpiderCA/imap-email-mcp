@@ -26,7 +26,7 @@ export type ContentClaim = { readonly content: string; readonly stored: string }
  * the same server is another mailbox: nothing in the settings says they are one.
  *
  * @param config The account's config: its IMAP host, port and user.
- * @return The key.
+ * @return The three, joined by colons.
  */
 const mailboxKey = ({ imap }: Pick<AccountConfig, "imap">): string =>
 	`${imap.host}:${imap.port}:${imap.user}`.toLowerCase();
@@ -35,7 +35,7 @@ const mailboxKey = ({ imap }: Pick<AccountConfig, "imap">): string =>
  * A draft's key by what it holds: after a UIDVALIDITY change it has another UID, and its old one may name another draft.
  * An edited draft has other bytes, so another key.
  *
- * @param mailbox The mailbox (mailboxKey).
+ * @param mailbox The mailbox it is in, as mailboxKey names it.
  * @param source The draft's source as read.
  * @return The mailbox and the source's SHA-256.
  */
@@ -47,7 +47,7 @@ const contentKey = (mailbox: string, source: Buffer): string =>
  * this never refuses another draft, and it still knows the draft on a server that gives it other bytes at each read,
  * where contentKey doesn't.
  *
- * @param mailbox The mailbox (mailboxKey).
+ * @param mailbox The mailbox it is in, as mailboxKey names it.
  * @param folder The Drafts folder.
  * @param uidValidity The folder's UIDVALIDITY when the draft was read.
  * @param uid The draft's UID.

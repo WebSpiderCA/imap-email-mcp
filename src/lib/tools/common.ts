@@ -143,6 +143,7 @@ export function toToolSchema(fields: z.ZodObject): ToolDefinition["inputSchema"]
 	const { $schema: _dialect, ...schema } = z.toJSONSchema(fields, {
 		// z.object's output form would add additionalProperties: false, so a client would refuse a result with a new field.
 		io: "input",
+		/** Leaves out the safe-integer bounds, which zod gives every whole number that has none of its own. */
 		override: ({ jsonSchema }): void => {
 			// Told from a field's own bounds only by their value, so no field may state one of these two itself.
 			if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum;
@@ -478,6 +479,7 @@ const MAX_REFUSAL_QUOTE = 200;
 async function latestCheck(client: ImapFlow, config: LatestConfig, folder: string, uid: number): Promise<ReplyStatus> {
 	const { status, newer } = await newerInThread(client, config, folder, uid);
 	if (!newer) return status;
+	/** Text from the message, for the error: on one line, cut to MAX_REFUSAL_QUOTE characters, in JSON quotes. */
 	const quote = (v: string | undefined): string => {
 		const text = blockLine(v ?? "");
 		const end = codePointCut(text, MAX_REFUSAL_QUOTE);

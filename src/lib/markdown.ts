@@ -73,12 +73,11 @@ const parseAutolink = inlineRule("autolink");
 
 /**
  * Note where the link stands that a rule has just read. A link inside another's text is hidden, since an <a> can't hold
- * another: its text stays.
+ * another: its text stays. Throws InputError when the addresses and titles come to over MAX_LINK_CHARS.
  *
  * @param state The inline state, right after the rule.
  * @param tokenCount How many tokens the state had before it.
  * @param place The link's start and its label.
- * Throws InputError when the addresses and titles come to over MAX_LINK_CHARS.
  */
 function recordLink(state: StateInline, tokenCount: number, place: Omit<LinkPlace, "end">): void {
 	// The text before the link may have become a token of its own first.
@@ -206,6 +205,7 @@ const markdown = new MarkdownIt({
 	breaks: true,
 	maxNesting: MAX_NESTING,
 });
+/** Whether a link may have this address (LINK_ADDRESS), instead of markdown-it's own check. */
 markdown.validateLink = (url: string): boolean => LINK_ADDRESS.test(url);
 markdown.inline.ruler.at("link", (state, silent) => readLink(state, silent));
 markdown.inline.ruler.at("image", readImage);
@@ -246,7 +246,7 @@ function lineShifts(content: string, firstLine: number, lines: string[], lineSta
 /**
  * Where a table cell's content is in the source, which has a backslash before each "|" of it.
  *
- * @param content The cell's content.
+ * @param content The cell's content as markdown-it gives it, without those backslashes.
  * @param position Where the cell is in the source.
  * @return A shift for its start and one for each "|".
  */

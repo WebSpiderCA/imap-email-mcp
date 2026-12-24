@@ -134,6 +134,7 @@ function switchState(
 			],
 		] satisfies AccountSwitch[]
 	).filter(([on]) => on);
+	/** Whether any of a setting's tools is exposed. */
 	const shown = (tools: ToolName[]): boolean => tools.some((name) => exposed.has(name));
 	const enabled = switches.filter(([, , tools]) => shown(tools)).map(([, name]) => name);
 	const hidden = switches.filter(([, , tools]) => !shown(tools)).map(([, name]) => name);

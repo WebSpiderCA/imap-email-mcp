@@ -385,6 +385,7 @@ export const sendHandlers = {
 					throw new InputError(`Draft UID ${uid} is flagged \\Deleted (already sent, or deleted); not sending it`);
 				}
 				requireDraftFlag(meta.flags, uid);
+				/** The error for a draft over MAX_SEND_BYTES. */
 				const tooBig = (bytes: number): InputError =>
 					new InputError(
 						`Draft UID ${uid} is ${bytes} bytes; send_draft sends at most ${MAX_SEND_BYTES} bytes (${MAX_SEND_MIB})`,

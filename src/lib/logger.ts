@@ -155,6 +155,11 @@ export class Logger {
 	/**
 	 * An event as its line: time, level, name, then `key=value` pairs. The whole line goes through the redactor once it is
 	 * built, so no field can go round it.
+	 *
+	 * @param level The event's level.
+	 * @param event The event's name.
+	 * @param fields Its fields, written in their order; one that is undefined is left out.
+	 * @return The line, without a line break at its end.
 	 */
 	private formatLine(level: LogLevel, event: string, fields: LogFields): string {
 		const pairs = Object.entries(fields)
@@ -167,7 +172,7 @@ export class Logger {
 	 * A field's value as the line has it. Text is redacted before it is cut and quoted, so neither can split a password.
 	 *
 	 * @param key The field's name: one that names a secret has its value replaced.
-	 * @param value The value.
+	 * @param value What the event gives for it.
 	 * @return A number or a boolean as it is, text quoted, content as its length unless it may be logged.
 	 */
 	private formatValue(key: string, value: LogValue): string {

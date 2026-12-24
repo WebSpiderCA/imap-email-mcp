@@ -166,6 +166,13 @@ export const PART_NUMBER = /^[1-9]\d*(\.[1-9]\d*)*$/;
  */
 export function messageParts(structure: MessageStructureObject | undefined): MessageParts {
 	const out: MessageParts = { text: null, html: null, attachments: [] };
+	/**
+	 * Put a part in `out`, or each part of a multipart, in order and at any depth.
+	 *
+	 * @param node The part; anything but an object is passed over.
+	 * @param inRelated Whether a multipart/related is above it: an image with a Content-ID there is an embedded one.
+	 * @param parent The type of the multipart right above it; null for the message itself.
+	 */
 	const walk = (node: MessageStructureObject | undefined, inRelated: boolean, parent: string | null): void => {
 		if (!node || typeof node !== "object") return;
 		const type = String(node.type || "text/plain").toLowerCase();

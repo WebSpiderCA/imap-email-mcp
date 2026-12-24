@@ -99,11 +99,11 @@ const ZONE_IDENTIFIER = "[ZoneTransfer]\r\nZoneId=3\r\n";
 
 /**
  * `path` is a real folder: not a link or junction (lstat), not a file.
- *
- * @param path The folder's path.
- * @param label How an error names it ("ATTACHMENT_DIR", `ATTACHMENT_DIR "<dir>": outbox`, "received", ...).
  * Throws ConfigError starting with `label` when nothing is there ("does not exist"), it can't be read (the system
  * error's code, else its message, in brackets), it is a symbolic link or junction, or it is not a folder.
+ *
+ * @param path The folder to look at.
+ * @param label How an error names it ("ATTACHMENT_DIR", `ATTACHMENT_DIR "<dir>": outbox`, "received", ...).
  */
 function requireRealFolder(path: string, label: string): void {
 	let st: Stats;
@@ -348,6 +348,7 @@ function readHandle(fd: number, size: number): Buffer | null {
  * @return True when the device and file id match either; false otherwise, and when the path can't be read now.
  */
 function isAccountsFile(config: Pick<AccountConfig, "accountsFile" | "accountsFileId">, fst: BigIntStats): boolean {
+	/** Whether an id is the handle's file; false when there is none to compare. */
 	const same = (id: FileId | undefined): boolean => id?.ino !== undefined && id.dev === fst.dev && id.ino === fst.ino;
 	if (same(config.accountsFileId)) return true;
 	if (!config.accountsFile) return false;
@@ -380,10 +381,10 @@ export class AttachmentFolder {
 	/**
 	 * Check that `sub` (outbox or received) is still a real folder at the real path found at startup, and that
 	 * ATTACHMENT_DIR is.
-	 *
-	 * @param sub The subfolder to check.
 	 * Throws FolderChanged (folderChanged's message) when ATTACHMENT_DIR or `sub` is no longer a real folder at its
 	 * configured path, its real path is not the one found at startup, or the check fails in any other way.
+	 *
+	 * @param sub The subfolder to check.
 	 */
 	public check(sub: AttachmentSubfolder): void {
 		const { paths } = this;
@@ -606,6 +607,7 @@ export class AttachmentFolder {
 		const path = join(this.paths.outbox, name);
 		if (dirname(path) !== this.paths.outbox) throw new InputError("unsafe file name"); // unreachable: no separator
 		const label = `outbox/${name}`;
+		/** The error for a file that can't be attached: which one and why, and that nothing was saved or sent. */
 		const refuse = (reason: string, cause?: unknown): InputError =>
 			new InputError(`${label} ${reason}; nothing was saved or sent`, { cause });
 		const linked = "is a symbolic link or junction: only a real file in outbox/ can be attached";

@@ -500,7 +500,7 @@ export class HeaderThread {
 	 * Note that a folder couldn't be opened or searched by ID, so it is left out from then on. Throws `err` instead when
 	 * the connection was lost: no other folder can be searched either.
 	 *
-	 * @param folder The folder.
+	 * @param folder The one that failed.
 	 * @param err What was thrown.
 	 */
 	private fail(folder: string, err: unknown): void {

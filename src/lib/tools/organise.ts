@@ -281,6 +281,7 @@ export const organiseHandlers = {
 		const { uid, uids } = parseUidTarget(args);
 		const source = parseFolder(args.source_folder, "INBOX", "source_folder");
 		const target = parseFolder(args.target_folder, undefined, "target_folder");
+		/** The error for a move whose source and target are given alike. */
 		const same = (): InputError => new InputError("source_folder and target_folder are the same");
 		if (source === target) throw same();
 		return withImap(config, async (client: ImapFlow): Promise<MoveResult> => {

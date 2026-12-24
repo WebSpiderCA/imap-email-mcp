@@ -65,6 +65,7 @@ export const MAX_BULK = 200;
  *   too, as undefined).
  */
 export function parseUidTarget(args: ToolArgs): UidTarget {
+	/** Whether the call gives an argument: null counts as not given. */
 	const given = (key: string): boolean => args[key] !== undefined && args[key] !== null;
 	if (given("uid") && given("uids")) throw new InputError("Give uid or uids, not both");
 	if (given("uid")) return { uid: parseUid(args.uid) };
@@ -156,6 +157,7 @@ export function parseWholeNumber(
  *   to MAX_OFFSET; 0 when not given). Throws InputError (parseWholeNumber) for a value out of its range.
  */
 export function parseWindow(config: Pick<AccountConfig, "maxBodyChars">, args: ToolArgs): BodyWindow {
+	/** Whether the call gives an argument: null counts as not given. */
 	const given = (key: string): boolean => args[key] !== undefined && args[key] !== null;
 	const maxChars = given("max_chars")
 		? parseWholeNumber(args.max_chars, "max_chars", MIN_CHARS, MAX_CHARS_CEILING)

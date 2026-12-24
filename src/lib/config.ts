@@ -566,7 +566,7 @@ const isListedTool = (all: readonly string[], key: string): key is ToolName => a
  * Whether the settings other than IMAP_TOOLS allow the tool (ALLOW_SEND, ATTACHMENT_DIR).
  *
  * @param config The single account's config, or the ToolView of several (any account's switch).
- * @param name The tool.
+ * @param name The tool to look up in TOOL_NEEDS.
  * @return True for a tool TOOL_NEEDS doesn't list, or whose setting is set (truthy); false otherwise.
  */
 function toolAllowed(config: ToolConfig, name: ToolName): boolean {
