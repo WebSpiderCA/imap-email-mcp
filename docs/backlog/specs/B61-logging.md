@@ -124,3 +124,14 @@ Looked for and not found:
 - A password in a plain startup message: 39 broken configurations, with it as a variable, in the accounts file, and in JSON that
   doesn't parse. A setting's bad value is quoted, never a password setting's; no server has been spoken to yet.
 - Another way to the logins from a handler's config (inspection, JSON).
+
+### B61 review (PR #83), step 3
+
+omp's fix check 1 on f553ec1: 2026-12-23 21:30 to 21:35, $0.02 (50,075 tokens in, 1,944,320 cached, 29,519 out). **Confirmed**: every
+finding fixed, no new defect. The head after it only merges B67 (confirmed) and has this section.
+
+#### Leftover nits (fix check 1)
+
+- src/lib/logFile.ts, `append`: after a cut line, a next line that makes the file rotate starts the new file with an empty line.
+- test/logging.test.js, "a connection error, plain on stderr ...": it checks the file's line only; test/tools.test.js checks the plain one.
+- src/index.ts, the comment on `process.stderr.on`: a line of 121 characters.
