@@ -36,6 +36,9 @@ cut with.
   read as 1950.
 - **`mark_email` with one `uid` says when the server refused a change**: `not_updated: [uid]`, as with `uids`, next to the
   flags as they are now. The refusal used to show only in the flags.
+- **`mark_email`'s `seen` and `flagged` and `delete_email`'s `permanent` must be `true` or `false`**, as every other flag.
+  Anything else used to count as not given: `mark_email` with `flagged: true` and `seen: "true"` changed only the flag, and
+  `delete_email` with `permanent: "true"` moved the email to Trash. Both are now an error, and nothing is changed.
 - **The tools' arguments state their largest value** where only the check knew it: 4294967295 for a UID and 1000000000 for
   `offset` and `html_offset`. What is accepted is unchanged.
 - Development only: the TypeScript toolchain. `tsc` type-checks `src/` and builds `dist/` with type declarations;

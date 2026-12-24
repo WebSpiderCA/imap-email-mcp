@@ -12,7 +12,7 @@ import { MAX_UID } from "../constants.ts";
 import { InputError } from "../errors.ts";
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
 import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from "../move.ts";
-import { MAX_BULK, parseFolder, parseUidTarget } from "../validation.ts";
+import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import { flaggedHint, folderProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
 
 /** What organiseTools reads of the config: ALLOW_PERMANENT_DELETE (with several accounts, any account's). */
@@ -287,27 +287,27 @@ export const organiseHandlers = {
 	 * not_updated and the rest not_attempted; a connection found lost before a UID leaves it and the rest not_attempted.
 	 *
 	 * @param config The account's config.
-	 * @param args The call's arguments (untrusted): uid or uids, folder, and seen and/or flagged (only a boolean counts).
+	 * @param args The call's arguments (untrusted): uid or uids, folder, and seen and/or flagged.
 	 * @return A promise of MarkManyResult for uids; for one uid, MarkOneResult: the flags fetched after the change, []
 	 *   when the fetch gives no flags, and `not_updated` when a STORE was refused (both are tried either way). Rejects,
-	 *   in this order: with InputError as parseUidTarget throws, when folder isn't valid, and when neither seen nor
-	 *   flagged is a boolean ("Give seen and/or flagged"), all before connecting; then as withImap's connect and
-	 *   mailboxOpen reject. Then for uids as partitionExisting rejects (InputError when none of them is in the folder);
+	 *   in this order: with InputError as parseUidTarget throws, when folder isn't valid, when seen, then flagged, isn't
+	 *   true or false, and when neither is given ("Give seen and/or flagged"), all before connecting; then as withImap's
+	 *   connect and mailboxOpen reject. Then for uids as partitionExisting rejects (InputError when none of them is in the folder);
 	 *   for one uid with InputError when the UID isn't in the folder (assertExists), then as either STORE or the fetch
 	 *   rejects.
 	 */
 	async mark_email(config: AccountConfig, args: ArgsOf<typeof MARK_EMAIL_INPUT>): Promise<MarkResult> {
 		const { uid, uids } = parseUidTarget(args);
 		const folder = parseFolder(args.folder, "INBOX");
-		if (typeof args.seen !== "boolean" && typeof args.flagged !== "boolean") {
-			throw new InputError("Give seen and/or flagged");
-		}
+		const seen = optionalBool(args, "seen");
+		const flagged = optionalBool(args, "flagged");
+		if (seen === undefined && flagged === undefined) throw new InputError("Give seen and/or flagged");
 		const add: MarkFlag[] = [];
 		const remove: MarkFlag[] = [];
-		if (args.seen === true) add.push("\\Seen");
-		if (args.seen === false) remove.push("\\Seen");
-		if (args.flagged === true) add.push("\\Flagged");
-		if (args.flagged === false) remove.push("\\Flagged");
+		if (seen === true) add.push("\\Seen");
+		if (seen === false) remove.push("\\Seen");
+		if (flagged === true) add.push("\\Flagged");
+		if (flagged === false) remove.push("\\Flagged");
 		return withImap(config, async (client: ImapFlow): Promise<MarkResult> => {
 			await client.mailboxOpen(folder);
 			if (uids) {
@@ -366,10 +366,10 @@ export const organiseHandlers = {
 	 * purged.
 	 *
 	 * @param config The account's config: ALLOW_PERMANENT_DELETE and the Trash folder's override.
-	 * @param args The call's arguments (untrusted): uid or uids, folder, permanent (only the boolean true counts).
+	 * @param args The call's arguments (untrusted): uid or uids, folder, permanent (default false).
 	 * @return A promise of DeleteManyResult for uids; DeletedForGood or NotDeletedForGood for permanent=true;
 	 *   DeletedToTrash otherwise. Rejects, in this order: with InputError as parseUidTarget throws, when folder isn't
-	 *   valid, and for uids with permanent=true ("uids are never deleted for good"), before the setting is read; all
+	 *   valid, when permanent isn't true or false, and for uids with permanent=true ("uids are never deleted for good"), before the setting is read; all
 	 *   before connecting. For uids then: as withImap's connect rejects; with InputError when no Trash folder is found
 	 *   (requireSpecialFolder), or as its LIST rejects; with InputError when the folder is Trash by any spelling
 	 *   ("These emails are already in Trash"), before anything is opened; then as moveMany rejects. For one uid: with
@@ -381,7 +381,7 @@ export const organiseHandlers = {
 	async delete_email(config: AccountConfig, args: ArgsOf<typeof DELETE_EMAIL_INPUT>): Promise<DeleteResult> {
 		const { uid, uids } = parseUidTarget(args);
 		const folder = parseFolder(args.folder, "INBOX");
-		const permanent = args.permanent === true;
+		const permanent = optionalBool(args, "permanent") === true;
 		// D20: bulk is to Trash only, whatever ALLOW_PERMANENT_DELETE says, so this comes before that setting's check
 		if (uids && permanent) {
 			throw new InputError(

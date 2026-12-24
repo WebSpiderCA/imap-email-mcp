@@ -322,6 +322,32 @@ for (const layout of Object.keys(LAYOUTS)) {
 			assert.deepEqual(await snapshot(), before, "nothing changed");
 		});
 
+		it("a seen, flagged or permanent that isn't true or false is refused, and nothing changes", async () => {
+			const before = await snapshot();
+			const from = mutations.length;
+			for (const target of [{ uid: 9 }, { uids: [9, 11] }]) {
+				for (const bad of ["true", "false", "", 1, 0, [], {}]) {
+					// The other flag is a good one: the call was made without a word about the bad one.
+					for (const [tool, args, key] of [
+						["mark_email", { seen: bad, flagged: true }, "seen"],
+						["mark_email", { seen: true, flagged: bad }, "flagged"],
+						["mark_email", { seen: bad }, "seen"],
+						["delete_email", { permanent: bad }, "permanent"],
+					]) {
+						for (const client of [mcp, permanentMcp]) {
+							const { error } = await call(client, tool, { ...target, ...args });
+							assert.equal(error, `Error: ${key} must be true or false`, `${tool} ${JSON.stringify(args)}`);
+						}
+					}
+				}
+			}
+			assert.equal(mutations.length, from, "no STORE, MOVE, COPY or EXPUNGE was sent");
+			assert.deepEqual(await snapshot(), before, "nothing changed");
+			// null still counts as not given.
+			const { error } = await call(mcp, "mark_email", { uid: 9, seen: null, flagged: null });
+			assert.equal(error, "Error: Give seen and/or flagged");
+		});
+
 		it("uids in the Trash folder itself are refused for the whole call: nothing is expunged", async () => {
 			const trashUids = (await inspect(port, L.trash)).map((m) => m.uid);
 			assert.equal(trashUids.length, 3, "the three deleted above");

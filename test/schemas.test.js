@@ -286,12 +286,9 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 	it("for every switch: neither text nor a number", async () => {
 		// These say something only next to another argument, which each refuses to do without.
 		const WITH = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
-		// These count as not given when they are neither true nor false.
-		const NOT_REFUSED = ["mark_email.seen", "mark_email.flagged", "delete_email.permanent"];
 		const switches = args((p) => p.type === "boolean");
 		assert.equal(switches.length, 35);
 		for (const [tool, key] of switches) {
-			if (NOT_REFUSED.includes(`${tool}.${key}`)) continue;
 			for (const value of ["true", 1]) {
 				const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], uid: 1, ...WITH[key], [key]: value });
 				assert.equal(error, `Error: ${key} must be true or false`, `${tool} ${key}: ${JSON.stringify(value)}`);
