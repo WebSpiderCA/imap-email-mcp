@@ -117,7 +117,7 @@ Bytes with LF line endings, at f183acd (`plugin`, `docs` and `messages` at their
 
    A shared type that lacks something: add it, in a commit of its own, as the other parts may need it too.
 
-5. **The usual errors,** and what `send.test.ts` does for them:
+5. **The usual errors,** and the answer to each (most are in `send.test.ts`):
    - `for (const layout of Object.keys(LAYOUTS))`: `Object.keys(LAYOUTS) as LayoutName[]`.
    - `new Promise((resolve) => server.close(resolve))`: `new Promise<void>`, but not for a `node:net` server's own `close`.
    - `server.address().port` of a `node:net` or SMTP server: `(server.address() as AddressInfo).port`.
@@ -152,7 +152,7 @@ add that test first.
 
 ### Proof (B62a)
 
-- **Names:** 1,114 tests in 168 suites before and after, 1,104 pass and 10 skip on Windows (outside `npm test`, which runs 2 of
+- **Names:** 1,114 tests in 168 suites before and after, 1,104 pass and 10 skip on Windows (outside `npm test`, which runs 1 of
   the 10): the same names, nesting and outcomes. The `dist` job's five files against `dist/index.js`: 226, 223 pass and 3 skip, the same.
 - **`dist/` and the package:** the same 140 files with the same content; `npm pack` lists the same 150.
 - **Coverage** on Windows: 99.5% of lines, 94.0% of branches, 99.3% of functions, as before (the branches of `credentials.ts` and
