@@ -112,6 +112,10 @@ export type MockImapOptions = {
 	plugins?: (string | MockPlugin)[];
 	/** The users it lets in; testuser with testpass by default. */
 	users?: Record<string, { password: string }>;
+	/** Whether it is in TLS from the start. */
+	secureConnection?: boolean;
+	/** What it answers ID with, for the ID plugin; NIL by default. */
+	id?: Record<string, string>;
 };
 
 const require = createRequire(import.meta.url);
