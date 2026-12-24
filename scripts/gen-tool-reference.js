@@ -190,6 +190,53 @@ function fieldsOf(schema, prefix = "") {
 }
 
 /**
+ * An object's schema with only some of its fields.
+ *
+ * @param schema The JSON Schema of the object; undefined for a tool without one.
+ * @param paths The paths to keep, as fieldsOf gives them.
+ * @param prefix The path of the object: "" for the outermost.
+ * @return A new schema, its `required` without the fields left out, and gone when that leaves none.
+ */
+function onlyFields(schema, paths, prefix = "") {
+	if (!schema?.properties) return schema;
+	const { properties, required = [], ...rest } = schema;
+	const kept = Object.keys(properties).filter((key) => paths.has(`${prefix}${key}`));
+	const inner = (field, path) =>
+		field.type === "array"
+			? { ...field, items: onlyFields(field.items, paths, `${path}[].`) }
+			: onlyFields(field, paths, `${path}.`);
+	const isRequired = required.filter((key) => kept.includes(key));
+	return {
+		...rest,
+		properties: Object.fromEntries(kept.map((key) => [key, inner(properties[key], `${prefix}${key}`)])),
+		...(isRequired.length ? { required: isRequired } : {}),
+	};
+}
+
+/**
+ * Stop when two forms of a tool differ in more than their text and what one has besides: the sections show an argument
+ * or a field that is only in one, not one that changes. Throws when they do.
+ *
+ * @param more The tool with more settings, or with several accounts.
+ * @param less The tool without.
+ * @param when When it is as in `less`, for the error: `without ALLOW_SEND`.
+ */
+export function requireSameRest(more, less, when) {
+	for (const [key, what] of [
+		["inputSchema", "arguments"],
+		["outputSchema", "result"],
+	]) {
+		const paths = new Set(less[key] ? fieldsOf(less[key]).map(({ path }) => path) : []);
+		// One with no result schema at all is a difference too.
+		const isSameRest = !more[key] === !less[key] && isSame(onlyFields(more[key], paths), onlyFields(less[key], paths));
+		if (!isSameRest) throw new Error(`${more.name}'s ${what} differ ${when}, which the reference can't show`);
+	}
+	if (!isSame(more.annotations, less.annotations)) {
+		throw new Error(`${more.name}'s effect differs ${when}, which the reference can't show`);
+	}
+}
+
+/**
  * A description in parts: what the tool always says, and what it says only with, or without, a setting.
  *
  * @param full The description with every setting on.
@@ -252,6 +299,7 @@ function toolSection(tool, { off, limits }) {
 		[...off].filter(([key]) => !needs.includes(key)).map(([key, list]) => [key, list.get(name)]),
 	);
 	const settings = [...variants.keys()];
+	for (const [key, variant] of variants) requireSameRest(tool, variant, `without ${key}`);
 
 	const others = settings
 		.map((key) => ({ name: key, text: variants.get(key).description }))
@@ -269,8 +317,6 @@ function toolSection(tool, { off, limits }) {
 	const args = Object.entries(inputSchema.properties).map(([key, schema]) => {
 		const other = (variant) => variants.get(variant).inputSchema.properties[key];
 		const argumentNeeds = neededBy(settings, (variant) => other(variant) !== undefined);
-		const differs = settings.find((variant) => other(variant) !== undefined && !isSame(other(variant), schema));
-		if (differs) throw new Error(`${name}'s ${key} differs without ${differs}, which the reference can't show`);
 		return [
 			code(key),
 			typeOf(schema),
@@ -338,13 +384,14 @@ function severalAccounts() {
  *
  * @param tool The tool with several accounts.
  * @param single The same tool with one.
- * @return The added sentences; "" when there are none. Throws when several accounts change anything but that, the
- *   `account` argument and the result's fields, which the section on them can't show.
+ * @return The added sentences; "" when there are none. Throws when several accounts change anything but that, or add
+ *   an argument besides `account`: the section on them can't show it.
  */
 export function accountsText(tool, single) {
-	const { account: _account, ...properties } = tool.inputSchema.properties;
-	if (!isSame(properties, single.inputSchema.properties) || !isSame(tool.annotations, single.annotations)) {
-		throw new Error(`${tool.name}'s arguments or effect differ with several accounts, which the reference can't show`);
+	requireSameRest(tool, single, "with several accounts");
+	const names = ({ inputSchema }) => Object.keys(inputSchema.properties).filter((key) => key !== "account");
+	if (!isSame(names(tool), names(single)) || !tool.inputSchema.required?.includes("account")) {
+		throw new Error(`${tool.name}'s arguments differ with several accounts, which the reference can't show`);
 	}
 	if (tool.description === single.description) return "";
 	const parts = descriptionParts(tool.description, [{ name: "several accounts", text: single.description }]);
@@ -366,7 +413,11 @@ function accountsSection(tools) {
 	const added = new Map();
 	// The tools whose description says more, by the text added.
 	const texts = new Map();
-	for (const [name, tool] of toolsFor(severalAccounts())) {
+	const several = toolsFor(severalAccounts());
+	if (!isSame([...several.keys()], [...tools.keys()])) {
+		throw new Error("the tools differ with several accounts, which the reference can't show");
+	}
+	for (const [name, tool] of several) {
 		const text = accountsText(tool, tools.get(name));
 		if (text) texts.set(text, [...(texts.get(text) ?? []), name]);
 		const { account } = tool.inputSchema.properties;
