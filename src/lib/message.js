@@ -5,9 +5,9 @@
  * @license MIT
  */
 
-import { simpleParser } from 'mailparser';
 import { InputError } from './errors.js';
 import { isoDate } from './format.js';
+import { readMail } from './mailText.js';
 import { attachmentList } from './messageParts.js';
 import { trimFields, trimText } from './trim.js';
 
@@ -38,19 +38,22 @@ export const MAX_READ_BYTES = 50 * 1024 * 1024;
 export const MAX_READ_MIB = `${MAX_READ_BYTES / (1024 * 1024)} MiB`;
 
 /**
- * A parsed message's plain text as get_email reads it (mailparser's text, '' for none), and with `trim` (B26) trimmed
- * (trimText; the subject tells a forward) with its trimFields. The HTML is never trimmed.
+ * A message's text (readMail's, '' for none) as get_email shows it, and with `trim` (B26) trimmed (trimText; the
+ * subject tells a forward) with its trimFields. The HTML is never trimmed.
  */
-export function messageText(parsed, { trim = false } = {}) {
-  const text = parsed.text || '';
+export function messageText({ text, subject }, { trim = false } = {}) {
   if (!trim) return { text, fields: {} };
-  const result = trimText(text, { subject: parsed.subject });
+  const result = trimText(text, { subject });
   return { text: result.text, fields: trimFields(result, text.length) };
 }
 
+/** `html_skipped` for a result that doesn't have the HTML: readMail's reason, and how to get the HTML. */
+export const htmlSkippedHint = (reason) => `${reason}; get_email with include_html: true gives the HTML`;
+
 /**
  * One message read whole. With `trim` (get_email's, B26) the text is trimmed and `offset` and the text window count in
- * the trimmed text; get_draft and update_draft never pass it.
+ * the trimmed text; get_draft and update_draft never pass it. `html_skipped` says why HTML that belongs in the text isn't
+ * in it (readMail).
  */
 export async function readMessage(client, folder, uid, { maxChars, includeHtml, offset = 0, htmlOffset = 0, structure = true, keepCidLinks = false, trim = false }) {
   await client.mailboxOpen(folder, { readOnly: true });
@@ -69,7 +72,7 @@ export async function readMessage(client, folder, uid, { maxChars, includeHtml, 
     );
   }
   // update_draft keeps the HTML's cid: links (keepCidLinks), so a kept embedded image stays embedded, not a data: URL.
-  const parsed = await simpleParser(msg.source, { keepCidLinks });
+  const { mail: parsed, text: whole, htmlSkipped } = await readMail(msg.source, { html: includeHtml, keepCidLinks });
   const out = {
     uid: msg.uid,
     folder,
@@ -84,9 +87,10 @@ export async function readMessage(client, folder, uid, { maxChars, includeHtml, 
     flags: msg.flags ? [...msg.flags] : [],
     in_reply_to: parsed.inReplyTo,
   };
-  const { text, fields } = messageText(parsed, { trim });
+  const { text, fields } = messageText({ text: whole, subject: parsed.subject }, { trim });
   addWindow(out, 'text', textWindow(text, offset, maxChars), offset);
   Object.assign(out, fields);
+  if (htmlSkipped) out.html_skipped = includeHtml ? htmlSkipped : htmlSkippedHint(htmlSkipped);
   if (includeHtml && parsed.html) {
     addWindow(out, 'html', textWindow(parsed.html, htmlOffset, maxChars), htmlOffset);
   } else if (parsed.html) {

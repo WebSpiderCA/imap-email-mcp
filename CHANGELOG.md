@@ -12,6 +12,38 @@ cut with.
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-24
+
+PR [#106](https://github.com/WebSpiderCA/imap-email-mcp/pull/106); tag [`v2.3.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v2.3.1).
+
+**Compatibility:** nothing to change in an existing setup, and Node.js 22 as before; update the clone and run
+`npm install`. No tool, argument, setting or entry point was renamed, removed or changed meaning. Results have two new
+optional fields: `html_skipped` (`get_email`, `get_draft`, `get_thread`) and `has_html` in `get_thread`, for HTML that
+isn't in the text.
+
+### Security
+
+- **An email with HTML built for it could make the server stop answering, or end it,** when the email was read, quoted
+  in a reply or forwarded. Everyone who uses 2.3.0 or earlier should update, because anyone who can send you an email
+  could do this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped`, and a line
+  in a quote or a forward, say so, and `include_html: true` still gives the HTML. Some plain texts and some attachments
+  could hold up a reply, a forward or a download in the same way, and some HTML a listing's previews where the mail
+  server sends more than it is asked for; that is fixed too. The text of ordinary mail is unchanged. See
+  [The text of an email](README.md#available-tools).
+- **`htmlparser2` is now named in `package.json`.** It was installed already, through `mailparser`: the server now uses it
+  itself, to measure an email's HTML with the same parser that turns it into text. No package is added.
+- **This repository's `npm audit` findings of 2026-12-22 are cleared.** `hono` (through the MCP SDK) goes to 4.13.28, and
+  `domutils` (through `mailparser` and `htmlparser2`) to 4.1.2 with an `overrides` entry in `package.json`, since
+  `mailparser` pins an `htmlparser2` that asks for the old one. The server calls none of the affected functions. npm
+  ignores a dependency's `overrides`, so where this package is installed as one (`npx github:…` too), `npm audit` still
+  shows `domutils`.
+
+### Fixed
+
+- **An email with only HTML and an attachment or an embedded image is no longer read as empty.** `get_email`,
+  `get_draft` and `get_thread` with `include_text` gave `text: ""` for such an email, as for many invoices and
+  newsletters. They now give the HTML's text. `get_thread` says `has_html: true` for an email that has HTML and no text.
+
 ## [2.3.0] - 2026-12-14
 
 PR [#38](https://github.com/WebSpiderCA/imap-email-mcp/pull/38), merging [#27](https://github.com/WebSpiderCA/imap-email-mcp/pull/27)–[#35](https://github.com/WebSpiderCA/imap-email-mcp/pull/35) (B18 to B26), [#36](https://github.com/WebSpiderCA/imap-email-mcp/pull/36) (leftover nits) and [#37](https://github.com/WebSpiderCA/imap-email-mcp/pull/37) (the 2.3 security audit's fixes); tag [`v2.3.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v2.3.0).
@@ -298,7 +330,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Deleting, moving or replacing one message never purges other messages marked deleted (UID EXPUNGE where the server supports it; otherwise the original is only flagged).
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
-[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.1...HEAD
+[2.3.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.1.0...v2.1.1

@@ -249,7 +249,8 @@ export async function fetchPreviews(client, msgs) {
     for (const row of rows) {
       const body = bodies.get(row.uid);
       const buf = row.bodyParts ? [...row.bodyParts.values()][0] : undefined;
-      if (body) previews.set(row.uid, buf ? previewText(buf, body) : '');
+      // Cut here too: some servers give the whole part.
+      if (body) previews.set(row.uid, buf ? previewText(buf.subarray(0, PREVIEW_BYTES), body) : '');
     }
     for (const uid of bodies.keys()) if (!previews.has(uid)) previews.set(uid, '');
   }

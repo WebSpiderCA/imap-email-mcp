@@ -5,12 +5,12 @@
  * @license MIT
  */
 
-import { simpleParser } from 'mailparser';
 import { fromOwner, ownAddresses } from './compose.js';
 import { InputError } from './errors.js';
 import { hasFlag } from './format.js';
 import { hasCap, resolveSpecialFolder, searchUids } from './imapClient.js';
-import { messageText } from './message.js';
+import { readMail } from './mailText.js';
+import { htmlSkippedHint, messageText } from './message.js';
 import { copyShape, extractMessageIds, firstId, messageIdOf } from './messageIds.js';
 import { fetchByUid, fetchPreviews } from './messageParts.js';
 import { arrival, LIST_FETCH, SCAN_BATCH, summarize } from './search.js';
@@ -433,7 +433,8 @@ const TEXT_BATCH = 10;
  * The sizes are fetched first, and a message over MAX_THREAD_TEXT_BYTES gets text_omitted: "too large" without its
  * source fetched; then at most MAX_THREAD_TEXT_BYTES + 1 bytes of each other source. One that can't be read gets
  * text_omitted: "failed: <why>" and the others still come back; a lost connection is an error. Each text is kept to
- * `budget` characters (no message gets more), with its length in `chars` to tell a cut.
+ * `budget` characters (no message gets more), with its length in `chars` to tell a cut. `html_skipped` says why HTML that
+ * belongs in the text isn't in it (readMail), and `has_html` marks an email with HTML that has no text.
  */
 async function batchTexts(client, batch, { trim, budget }) {
   const read = new Map();
@@ -464,8 +465,13 @@ async function batchTexts(client, batch, { trim, budget }) {
           read.set(c, { text_omitted: 'too large' });
         } else {
           try {
-            const { text, fields } = messageText(await simpleParser(row.source), { trim });
-            read.set(c, { text: text.slice(0, budget), chars: text.length, fields });
+            const { mail, text: whole, htmlSkipped } = await readMail(row.source);
+            const { text, fields } = messageText({ text: whole, subject: mail.subject }, { trim });
+            if (htmlSkipped) fields.html_skipped = htmlSkippedHint(htmlSkipped);
+            if (mail.html && !whole.trim()) fields.has_html = true;
+            // A slice of a string keeps the whole string in memory, and a batch of texts made from HTML can be very long.
+            const kept = Buffer.from(text.slice(0, budget), 'utf16le').toString('utf16le');
+            read.set(c, { text: kept, chars: text.length, fields });
           } catch (err) {
             failed(c, err);
           }
