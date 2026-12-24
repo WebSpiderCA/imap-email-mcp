@@ -4,6 +4,7 @@ import addressparser from "nodemailer/lib/addressparser";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { recipientsArg } from "../src/lib/recipients.ts";
 import type { MockImapServer } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
 import { appendRaw, type CapturingSmtp, encodedWord, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.ts";
@@ -63,6 +64,9 @@ describe("the recipients of a draft and a send", () => {
 			// A quoted local part is an address too.
 			[{ to: 'Ann <ann@x.com> <"b b"@x.com>' }, '"b b"@x.com'],
 			[{ to: '"bob"@x.com <ann@x.com>' }, '"bob"@x.com'],
+			// The same letters in another case, or with other quotes, can be someone else.
+			[{ to: "Ann <ann@x.com> ANN <ANN@x.com>" }, "ANN@x.com"],
+			[{ to: '<"a\\"b"@x.com> <ab@x.com>' }, "ab@x.com"],
 			[{ to: 'Ann <"ann"@x.com> Bob <"bob"@x.com>' }, '"bob"@x.com'],
 			[{ to: '\\"ann@x.com\\"' }, '\\"ann@x.com\\"'],
 			[{ to: "ann@x.com (bob@x.com)" }, "bob@x.com"],
@@ -118,6 +122,15 @@ describe("the recipients of a draft and a send", () => {
 		const res = await call(mcp, "send_email", { to, subject: "names", body: "b" });
 		assert.deepEqual(res.accepted, ["ann@x.com", "bob@y.com", "cat@x.com", '"e,f"@x.com', "gus@x.com"], res.error);
 		assert.deepEqual(sentTo(), res.accepted);
+		// The test's SMTP server takes no address with a blank in it.
+		const draft = await call(mcp, "create_draft", { to: '"a\\ b"@x.com', subject: "escaped", body: "b" });
+		assert.equal(draft.to, '"a b"@x.com', draft.error);
+	});
+
+	it("reads a long run of quotes in one pass", () => {
+		const start = performance.now();
+		assert.throws(() => recipientsArg({ to: '\\"'.repeat(100_000) }, "to"), /can't be read as a recipient/);
+		assert.ok(performance.now() - start < 2000);
 	});
 
 	it("reads a line break as a comma", async () => {
