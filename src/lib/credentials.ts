@@ -27,6 +27,7 @@ import { existsSync } from "node:fs";
 import { win32 as winPath } from "node:path";
 
 import type { AccountConfig } from "../types/index.ts";
+import { ConfigError, getErrorField } from "./errors.ts";
 
 /**
  * The options every read's command runs with (credentialCommand): CREDENTIAL_TIMEOUT_MS, no console window, at most
@@ -83,9 +84,6 @@ type PasswordConfig = {
 	imap: Pick<AccountConfig["imap"], "pass" | "passCredential">;
 	smtp: Pick<AccountConfig["smtp"], "pass" | "passCredential" | "sharesImapPassword">;
 };
-
-/** The fields failureReason reads of a failed run's error: Node's `code` (an exit code or a name), `killed`, `signal`. */
-type ErrorField = "code" | "killed" | "signal";
 
 /** How long one read may take: 30 s (a keyring may be waiting to be unlocked). */
 export const CREDENTIAL_TIMEOUT_MS = 30000;
@@ -332,18 +330,6 @@ export function parseMacPassword(stderr: string): string | null {
 }
 
 /**
- * Read a field of a failed run's error as `err.code`, `err.killed` and `err.signal` read it once `err` was truthy:
- * execFile's errors carry them (an exit code or a Node error name; killed once the timeout ended the command; the
- * signal that ended it).
- *
- * @param err The error execFile gave, or the value it threw.
- * @param field The field to read.
- * @return The field (own or inherited), or undefined when the value is falsy or a primitive.
- */
-const getErrorField = (err: unknown, field: ErrorField): unknown =>
-	(typeof err === "object" && err !== null) || typeof err === "function" ? Reflect.get(err, field) : undefined;
-
-/**
  * Why a read failed, without the command's output (which could hold the password).
  *
  * @param err The error execFile gave (or threw): its `code` (ENOENT, ERR_CHILD_PROCESS_STDIO_MAXBUFFER, or the exit
@@ -413,7 +399,7 @@ function utf8Value(bytes: Buffer): string | null {
 
 /**
  * The password stored under `name`, read with the platform's fixed command. `execFile` is injectable for tests
- * (Node's signature: file, args, options, callback(err, stdout, stderr)). Rejects with an Error that names the
+ * (Node's signature: file, args, options, callback(err, stdout, stderr)). Rejects with a ConfigError that names the
  * credential and never holds the value or the command's output.
  *
  * @param name The credential's name.
@@ -421,10 +407,11 @@ function utf8Value(bytes: Buffer): string | null {
  *   them, and `execFile` (child_process.execFile by default).
  * @return A promise that resolves to the password as stored: on Windows and the Secret Service the command's stdout as
  *   UTF-8, a trailing newline kept (neither adds one); on macOS what parseMacPassword reads from stderr. It rejects
- *   with an Error (`Could not read the credential "<name>" from <store>: <reason>. <how to create it>.`, no `cause`)
- *   when the command fails, times out, isn't found or gives too much output, when execFile throws, when macOS's
- *   output isn't in the form expected, when the value isn't UTF-8, and when it is empty. Throws TypeError (before any
- *   promise) when `options` is null.
+ *   with a ConfigError (`Could not read the credential "<name>" from <store>: <reason>. <how to create it>.`, with no
+ *   `cause`: the command's error can hold its output, and so the password, which no redaction knows yet) when the
+ *   command fails, times out, isn't found or gives too much output, when execFile throws, when macOS's output isn't in
+ *   the form expected, when the value isn't UTF-8, and when it is empty. Throws TypeError (before any promise) when
+ *   `options` is null.
  */
 export function readCredential(
 	name: string,
@@ -434,7 +421,9 @@ export function readCredential(
 	const store = storeName(platform);
 	return new Promise<string>((resolve, reject) => {
 		const fail = (reason: string): void =>
-			reject(new Error(`Could not read the credential ${shown(name)} from ${store}: ${reason}. ${HOW_TO_CREATE}.`));
+			reject(
+				new ConfigError(`Could not read the credential ${shown(name)} from ${store}: ${reason}. ${HOW_TO_CREATE}.`),
+			);
 		try {
 			execFile(file, args, options, (err, stdout, stderr) => {
 				if (err) return fail(failureReason(err, platform));
@@ -470,10 +459,10 @@ export function readCredential(
  *
  * @param config One account's config (AccountConfig), changed in place: its `imap.pass` and `smtp.pass` are set.
  * @param options `read` (readCredential by default) reads one credential by name; a name both IMAP and SMTP give is
- *   read once. It rejects with an Error, as readCredential does.
- * @return A promise that resolves to the same config once its passwords are in. It rejects with an Error
- *   (`IMAP_PASSWORD_CREDENTIAL: <read's message>` or `SMTP_PASSWORD_CREDENTIAL: …`) when a read fails, and with
- *   TypeError when `config` (or its `imap` or `smtp`) is null or undefined or `options` is null.
+ *   read once. It rejects with a ConfigError, as readCredential does.
+ * @return A promise that resolves to the same config once its passwords are in. It rejects with a ConfigError
+ *   (`IMAP_PASSWORD_CREDENTIAL: <read's message>` or `SMTP_PASSWORD_CREDENTIAL: …`, read's error its cause) when a read
+ *   fails, and with TypeError when `config` (or its `imap` or `smtp`) is null or undefined or `options` is null.
  */
 export async function resolvePasswords<T extends PasswordConfig>(
 	config: T,
@@ -484,9 +473,9 @@ export async function resolvePasswords<T extends PasswordConfig>(
 		if (!cache.has(name)) {
 			cache.set(
 				name,
-				// read rejects with an Error (its contract above); the reason is read as it always was.
+				// read rejects with a ConfigError (its contract above); the reason is read as it always was.
 				read(name).catch((err: Error) => {
-					throw new Error(`${variable}: ${err.message}`);
+					throw new ConfigError(`${variable}: ${err.message}`, { cause: err });
 				}),
 			);
 		}

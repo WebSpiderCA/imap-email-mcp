@@ -8,15 +8,15 @@
 import type { ImapFlow } from "imapflow";
 
 import type { BulkMoveResult } from "../types/index.ts";
-import { InputError } from "./errors.ts";
+import { ImapError, InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
 
 /**
- * A failed moveOne as moveMany's catch reads it: moveOne's own refusal is an Error marked `unchanged: true`, and
- * imapflow rejects with Errors, but a caught value is unknown, so each field is read as unknown. Not null or undefined,
- * unlike imapClient.ts's ErrorFields: the catch reads `unchanged` without `?.`, so a thrown null or undefined throws
- * TypeError there, as the JavaScript did.
+ * A failed moveOne as moveMany's catch reads it: moveOne's own refusal is an ImapError marked `unchanged: true`, and
+ * imapflow rejects with Errors, but a caught value is unknown, so each field is read as unknown. Not null or undefined:
+ * the catch reads `unchanged` without `?.`, so a thrown null or undefined throws TypeError there, as the JavaScript
+ * did.
  */
 type ErrorFields = Record<string, unknown>;
 
@@ -102,8 +102,8 @@ export type OriginalState = keyof typeof SOURCE_MESSAGES;
  * @param target The folder to move it to.
  * @return A promise that resolves to the new UID (null without COPYUID, or when its map has no entry for this UID)
  *   and the original's state, as removeOne names it: `removed` after a MOVE, and after a refused MOVE that
- *   originalState finds did happen (then nothing is copied). Rejects with an Error marked `unchanged: true` when the
- *   COPY is refused ("Server refused to move or copy UID …" after a refused MOVE, "to copy" without MOVE; "nothing
+ *   originalState finds did happen (then nothing is copied). Rejects with an ImapError marked `unchanged: true` when
+ *   the COPY is refused ("Server refused to move or copy UID …" after a refused MOVE, "to copy" without MOVE; "nothing
  *   changed"); with imapflow's error when the MOVE or COPY rejects; and as removeOne rejects. Once the copy exists, a
  *   refused removal is reported as the original's state, never thrown, so a retry can't duplicate the message.
  */
@@ -118,7 +118,9 @@ export async function moveOne(client: ImapFlow, uid: number, target: string): Pr
 	if (!res) {
 		// unchanged: a bulk move reports this UID as failed and goes on with the next
 		throw Object.assign(
-			new Error(`Server refused to ${triedMove ? "move or copy" : "copy"} UID ${uid} to "${target}"; nothing changed`),
+			new ImapError(
+				`Server refused to ${triedMove ? "move or copy" : "copy"} UID ${uid} to "${target}"; nothing changed`,
+			),
 			{ unchanged: true },
 		);
 	}

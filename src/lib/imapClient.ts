@@ -15,15 +15,16 @@ import { hasCapability, normalizePath } from "imapflow/lib/tools.js";
 import type { AccountConfig } from "../types/index.ts";
 import { accountName } from "./config.ts";
 import { VERSION } from "./constants.ts";
-import { certificateAdvice, InputError, redactSecret, serverText, TLS_CERT_ERROR } from "./errors.ts";
+import {
+	certificateAdvice,
+	getErrorField,
+	ImapError,
+	InputError,
+	redactSecret,
+	serverText,
+	TLS_CERT_ERROR,
+} from "./errors.ts";
 import { hasFlag } from "./format.ts";
-
-/**
- * A failed connect as imapTlsError and loginError read it. imapflow rejects with an Error carrying the ImapFlowError
- * fields it sets (`tlsFailed`, `authenticationFailed`, `code`, `responseText`), but a caught value is unknown, so each
- * field is read as unknown and checked where its type matters; null and undefined have no fields.
- */
-type ErrorFields = Record<string, unknown> | null | undefined;
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = "Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.";
@@ -35,22 +36,42 @@ const IMAP_TLS_ADVICE = "Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=f
  *
  * @param client The client whose connect failed, for the capabilities the server greeted with.
  * @param err What connect rejected with.
- * @return `err` as it is when its `tlsFailed` is falsy (null and undefined included); else a new Error saying the
- *   password was not sent: that the server did not offer STARTTLS, with IMAP_TLS_ADVICE; or that STARTTLS failed, with
- *   `err.message` and certificateAdvice when `err.code` is one of Node's certificate codes (TLS_CERT_ERROR), else
- *   IMAP_TLS_ADVICE. Throws TypeError when `err` has `tlsFailed`, the server offered STARTTLS, and `err.message` can't
- *   be made text (a symbol, an object with no prototype) or `err.code` is an object with no prototype; imapflow's
- *   errors never are.
+ * @return `err` as it is when its `tlsFailed` is falsy (null and undefined included); else an ImapError, `err` its
+ *   cause, saying the password was not sent: that the server did not offer STARTTLS, with IMAP_TLS_ADVICE; or that
+ *   STARTTLS failed, with `err.message` and certificateAdvice when `err.code` is one of Node's certificate codes
+ *   (TLS_CERT_ERROR), else IMAP_TLS_ADVICE. Throws TypeError when `err` has `tlsFailed`, the server offered STARTTLS,
+ *   and `err.message` can't be made text (a symbol, an object with no prototype) or `err.code` is an object with no
+ *   prototype; imapflow's errors never are.
  */
 function imapTlsError(client: Pick<ImapFlow, "capabilities">, err: unknown): unknown {
-	const failure = err as ErrorFields;
-	if (!failure?.tlsFailed) return err;
+	if (!getErrorField(err, "tlsFailed")) return err;
 	if (!client.capabilities?.has("STARTTLS")) {
-		return new Error(`The IMAP server did not offer STARTTLS, so the password was not sent. ${IMAP_TLS_ADVICE}`);
+		return new ImapError(`The IMAP server did not offer STARTTLS, so the password was not sent. ${IMAP_TLS_ADVICE}`, {
+			cause: err,
+		});
 	}
-	const advice = TLS_CERT_ERROR.test(String(failure.code ?? "")) ? certificateAdvice("IMAP") : IMAP_TLS_ADVICE;
-	return new Error(
-		`STARTTLS with the IMAP server failed (${failure.message}), so the password was not sent. ${advice}`,
+	const advice = TLS_CERT_ERROR.test(String(getErrorField(err, "code") ?? ""))
+		? certificateAdvice("IMAP")
+		: IMAP_TLS_ADVICE;
+	return new ImapError(
+		`STARTTLS with the IMAP server failed (${getErrorField(err, "message")}), so the password was not sent. ${advice}`,
+		{ cause: err },
+	);
+}
+
+/**
+ * With IMAP_TLS (TLS from the start), a certificate that failed verification: Node's reason, that the password was not
+ * sent, and certificateAdvice.
+ *
+ * @param err What connect rejected with.
+ * @return `err` as it is when its `code` isn't one of Node's certificate codes (TLS_CERT_ERROR); else an ImapError,
+ *   `err` its cause.
+ */
+function imapCertificateError(err: unknown): unknown {
+	if (!TLS_CERT_ERROR.test(String(getErrorField(err, "code") ?? ""))) return err;
+	return new ImapError(
+		`The IMAP server's certificate was refused (${getErrorField(err, "message")}), so the password was not sent. ${certificateAdvice("IMAP")}`,
+		{ cause: err },
 	);
 }
 
@@ -69,21 +90,19 @@ const GMAIL_LOGIN_ADVICE = "Gmail needs an app password (2-step verification on)
  * @param config The account's config: its IMAP host, user and password, and its name.
  * @param capabilities The server's capabilities as it greeted (X-GM-EXT-1 marks Gmail).
  * @param err What connect rejected with, or imapTlsError's result.
- * @return `err` as it is when its `authenticationFailed` is falsy (null and undefined included); else a new Error
- *   naming the account, with the text: `err.message` when it is text other than "" and "Command failed", else
- *   `err.responseText` when truthy, else "the server refused the login". GMAIL_LOGIN_ADVICE follows (after a full stop
- *   unless the text ends in `.`, `!` or `?`) for a Gmail host (imap.gmail.com or imap.googlemail.com, trimmed, in any
- *   case) or a server listing X-GM-EXT-1. Throws TypeError when `err` has `authenticationFailed` and `config` is null
- *   or undefined, or the text used is `err.responseText` and that is an object with no prototype (imapflow's is text).
+ * @return `err` as it is when its `authenticationFailed` is falsy (null and undefined included); else an ImapError,
+ *   `err` its cause, naming the account, with the text: `err.message` when it is text other than "" and "Command
+ *   failed", else `err.responseText` when truthy, else "the server refused the login". GMAIL_LOGIN_ADVICE follows
+ *   (after a full stop unless the text ends in `.`, `!` or `?`) for a Gmail host (imap.gmail.com or
+ *   imap.googlemail.com, trimmed, in any case) or a server listing X-GM-EXT-1. Throws TypeError when `err` has
+ *   `authenticationFailed` and `config` is null or undefined, or the text used is `err.responseText` and that is an
+ *   object with no prototype (imapflow's is text).
  */
 export function loginError<E>(config: AccountConfig, capabilities: ImapFlow["capabilities"], err: E): E | Error {
-	const failure = err as ErrorFields;
-	if (!failure?.authenticationFailed) return err;
-	const given =
-		typeof failure.message === "string" && failure.message && failure.message !== "Command failed"
-			? failure.message
-			: "";
-	const text = serverText(given || failure.responseText || "the server refused the login", {
+	if (!getErrorField(err, "authenticationFailed")) return err;
+	const message = getErrorField(err, "message");
+	const given = typeof message === "string" && message !== "Command failed" ? message : "";
+	const text = serverText(given || getErrorField(err, "responseText") || "the server refused the login", {
 		user: config.imap?.user,
 		pass: config.imap?.pass,
 	});
@@ -93,7 +112,7 @@ export function loginError<E>(config: AccountConfig, capabilities: ImapFlow["cap
 	const gmail =
 		host === "imap.gmail.com" || host === "imap.googlemail.com" || Boolean(capabilities?.has?.("X-GM-EXT-1"));
 	const advice = gmail ? `${/[.!?]$/.test(text) ? "" : "."} ${GMAIL_LOGIN_ADVICE}` : "";
-	return new Error(`Login failed for account "${accountName(config)}": ${text}${advice}`);
+	return new ImapError(`Login failed for account "${accountName(config)}": ${text}${advice}`, { cause: err });
 }
 
 /**
@@ -108,7 +127,8 @@ export function loginError<E>(config: AccountConfig, capabilities: ImapFlow["cap
  * @param fn What to do on the connection, given the connected client.
  * @return A promise that resolves to what `fn` resolves to, once the client has logged out (or closed, when LOGOUT
  *   fails). It rejects with `fn`'s error after the same logout; or, when connect fails (nothing to log out), with
- *   imapTlsError's or loginError's error (or the TypeError either throws), else imapflow's as it is.
+ *   imapTlsError's, imapCertificateError's or loginError's error (or the TypeError one throws), else imapflow's as it
+ *   is.
  */
 export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
 	const requireStartTls = !config.imap.secure && config.imap.requireTls;
@@ -146,7 +166,10 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 	try {
 		await client.connect();
 	} catch (err) {
-		throw loginError(config, client.capabilities, requireStartTls ? imapTlsError(client, err) : err);
+		let failure = err;
+		if (requireStartTls) failure = imapTlsError(client, err);
+		else if (config.imap.secure) failure = imapCertificateError(err);
+		throw loginError(config, client.capabilities, failure);
 	}
 	try {
 		return await fn(client);
@@ -264,8 +287,8 @@ export function hasCap(client: ImapFlow, name: string): boolean {
  * @param client The connected client, with `folder` open.
  * @param query The search, as imapflow takes it.
  * @param folder The open folder's name, for the error.
- * @return The UIDs found (empty for no matches). Rejects with an Error naming the folder when the server refuses the
- *   search (imapflow's false) or no folder is open (its undefined), and with imapflow's error otherwise.
+ * @return The UIDs found (empty for no matches). Rejects with an ImapError naming the folder when the server refuses
+ *   the search (imapflow's false) or no folder is open (its undefined), and with imapflow's error otherwise.
  */
 export async function searchUids(
 	client: Pick<ImapFlow, "search">,
@@ -273,6 +296,6 @@ export async function searchUids(
 	folder: string,
 ): Promise<number[]> {
 	const uids = await client.search(query, { uid: true });
-	if (!uids) throw new Error(`The server refused to search "${folder}"`);
+	if (!uids) throw new ImapError(`The server refused to search "${folder}"`);
 	return uids;
 }

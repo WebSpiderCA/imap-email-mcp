@@ -20,7 +20,7 @@ import type {
 import { markChecked, readState, serverId } from "../checkState.ts";
 import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
 import { accountName } from "../config.ts";
-import { InputError } from "../errors.ts";
+import { ImapError, InputError } from "../errors.ts";
 import { hasFlag } from "../format.ts";
 import { withImap } from "../imapClient.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
@@ -628,7 +628,7 @@ const newOnlyDisabled = (key: string): string =>
  * @param options `previews`, `mark` (mark_checked), `hiding` and `format`.
  * @return A promise of the listing, its keys in NewMessages' order. It rejects, before connecting, as readState throws
  *   (state.json can't be read; a corrupt one is not an error but `state_warning`); as withImap and listMessagesAfter
- *   reject; with Error when the server gives no UIDVALIDITY (undefined, null or false) for the folder; and, with
+ *   reject; with ImapError when the server gives no UIDVALIDITY (undefined, null or false) for the folder; and, with
  *   `mark`, as markChecked throws, after the listing (the listing is then lost and nothing is marked).
  */
 async function listNew(
@@ -654,7 +654,7 @@ async function listNew(
 			baseline: mark,
 			after: (box: ReportedFolder | null | undefined): number | null => {
 				if (box?.uidValidity === undefined || box?.uidValidity === null || box?.uidValidity === false) {
-					throw new Error(
+					throw new ImapError(
 						`The server gave no UIDVALIDITY for "${folder}", so new_only can't tell which of its messages are new`,
 					);
 				}
@@ -803,8 +803,8 @@ export const accountReads: AccountReads = {
 	 *   (default true), include_ignored, hide_automated, format and unanswered.
 	 * @return `limit` (the parsed limit), and `read`: a promise of the listing, which rejects as withImap and
 	 *   listMessages or searchAllFolders reject; with has_attachment, `read` itself throws, before connecting,
-	 *   attachmentScanBudget's Error for a bad attachmentScanLimit (set only by tests). Throws InputError, before any connection, for the first bad
-	 *   argument in the order above. A since_date after before_date is not refused.
+	 *   attachmentScanBudget's ConfigError for a bad attachmentScanLimit (set only by tests). Throws InputError, before
+	 *   any connection, for the first bad argument in the order above. A since_date after before_date is not refused.
 	 */
 	search_emails(args: SearchEmailsArgs): CheckedRead<SearchResult> {
 		const allFolders = optionalBool(args, "all_folders") === true;

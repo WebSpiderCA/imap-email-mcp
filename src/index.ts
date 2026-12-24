@@ -21,11 +21,15 @@ import {
 } from "./lib/config.ts";
 import { VERSION } from "./lib/constants.ts";
 import { resolvePasswords } from "./lib/credentials.ts";
+import { describeError } from "./lib/errors.ts";
 import { createServer, toolDefinitions } from "./lib/server.ts";
-import type { AccountConfig, ToolName } from "./types/index.ts";
+import type { AccountConfig, Config, ToolName } from "./types/index.ts";
 
 /** One of an account's switches: whether it is on (a path counts as on), its name in the startup line, and its tools. */
 type AccountSwitch = [on: boolean | string | null, name: string, tools: ToolName[]];
+
+/** The settings once main has read them, for the passwords a fatal error's text must not show; undefined before. */
+let loaded: Config | undefined;
 
 /**
  * Starts the server on stdio from the environment's settings. The order is a rule: the settings are checked, then
@@ -39,6 +43,7 @@ type AccountSwitch = [on: boolean | string | null, name: string, tools: ToolName
  */
 async function main(): Promise<void> {
 	const config = loadConfig();
+	loaded = config;
 	const problems = validateConfig(config);
 	if (problems.length) {
 		for (const p of problems) console.error(p);
@@ -120,6 +125,7 @@ function switchState(
 }
 
 main().catch((err: unknown) => {
-	console.error(err);
+	const logins = loaded ? accountsOf(loaded).flatMap(({ imap, smtp }) => [imap, smtp]) : [];
+	console.error(describeError(err, logins));
 	process.exit(1);
 });

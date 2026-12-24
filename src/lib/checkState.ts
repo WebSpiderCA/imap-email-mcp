@@ -29,7 +29,7 @@ import { isAbsolute, join } from "node:path";
 import type { AccountConfig } from "../types/index.ts";
 import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from "./accounts.ts";
 import { MAX_UID } from "./constants.ts";
-import { getErrorField, InputError } from "./errors.ts";
+import { EmailMcpError, getErrorField, InputError } from "./errors.ts";
 import { withStateLock } from "./stateLock.ts";
 
 /**
@@ -269,9 +269,9 @@ function parseState(text: string): ParsedState {
  * @param dir IMAP_STATE_DIR.
  * @return The entries; empty for a missing file or folder (ENOENT, ENOTDIR), and empty with `warning` for a corrupt
  *   file (over 1 MiB, not UTF-8, or parseState's problem): the warning names IMAP_STATE_DIR and state.json, never the
- *   path or anything of the file's text. Throws Error "IMAP_STATE_DIR: state.json can't be read (CODE)" when the open
- *   fails otherwise ("error" for a failure with no code) or the stat or a read fails, and "IMAP_STATE_DIR: state.json
- *   is not a file" for a directory (or FIFO) that opened; Node's TypeError when `dir` isn't a string.
+ *   path or anything of the file's text. Throws EmailMcpError "IMAP_STATE_DIR: state.json can't be read (CODE)" when
+ *   the open fails otherwise ("error" for a failure with no code) or the stat or a read fails, and "IMAP_STATE_DIR:
+ *   state.json is not a file" for a directory (or FIFO) that opened; Node's TypeError when `dir` isn't a string.
  */
 export function readState(dir: string): StoredState {
 	const path = join(dir, STATE_FILE);
@@ -283,12 +283,14 @@ export function readState(dir: string): StoredState {
 		// mark then fails to make the folder and says nothing was marked.
 		if (getErrorField(err, "code") === "ENOENT" || getErrorField(err, "code") === "ENOTDIR")
 			return { accounts: new Map() };
-		throw new Error(`${STATE_VAR}: ${STATE_FILE} can't be read (${getErrorField(err, "code") || "error"})`);
+		throw new EmailMcpError(`${STATE_VAR}: ${STATE_FILE} can't be read (${getErrorField(err, "code") || "error"})`, {
+			cause: err,
+		});
 	}
 	let data: Buffer;
 	try {
 		const st = fstatSync(fd);
-		if (!st.isFile()) throw new Error(`${STATE_VAR}: ${STATE_FILE} is not a file`);
+		if (!st.isFile()) throw new EmailMcpError(`${STATE_VAR}: ${STATE_FILE} is not a file`);
 		const buf = Buffer.alloc(MAX_STATE_BYTES + 1);
 		let length = 0;
 		// Bounded: each pass reads at least one byte into the 1 MiB + 1 byte buffer, or ends the loop.
@@ -300,7 +302,9 @@ export function readState(dir: string): StoredState {
 		data = buf.subarray(0, length);
 	} catch (err) {
 		if (getErrorField(err, "code"))
-			throw new Error(`${STATE_VAR}: ${STATE_FILE} can't be read (${getErrorField(err, "code")})`);
+			throw new EmailMcpError(`${STATE_VAR}: ${STATE_FILE} can't be read (${getErrorField(err, "code")})`, {
+				cause: err,
+			});
 		throw err;
 	} finally {
 		closeSync(fd);
@@ -357,8 +361,8 @@ function flushFile(path: string): void {
  *
  * @param dir IMAP_STATE_DIR.
  * @param now The time in the name.
- * @return The copy's path. Throws what the copy (other than EEXIST) or its fsync throws, the copy then deleted; Error
- *   when all MAX_CORRUPT_NAMES names are taken; and RangeError when `now` is an invalid Date.
+ * @return The copy's path. Throws what the copy (other than EEXIST) or its fsync throws, the copy then deleted;
+ *   EmailMcpError when all MAX_CORRUPT_NAMES names are taken; and RangeError when `now` is an invalid Date.
  */
 function keepCorrupt(dir: string, now: Date): string {
 	const base = join(dir, `${STATE_FILE}.corrupt-${now.toISOString().replace(/:/g, "-")}`);
@@ -378,7 +382,7 @@ function keepCorrupt(dir: string, now: Date): string {
 		}
 		return target;
 	}
-	throw new Error(`${MAX_CORRUPT_NAMES} corrupt files of this moment are kept already`);
+	throw new EmailMcpError(`${MAX_CORRUPT_NAMES} corrupt files of this moment are kept already`);
 }
 
 /** Delete a copy keepCorrupt just made, if it can be: one left behind does no harm. */
@@ -406,18 +410,19 @@ function removeCopy(path: string): void {
  * @return A promise of the UID stored: `uid`, or the stored one when it is larger under the same server and
  *   UIDVALIDITY. It rejects with InputError, nothing made, for a folder name the file can't hold or a UID or
  *   UIDVALIDITY it can't hold; InputError, nothing written, for a new account past MAX_ACCOUNTS, a new folder past
- *   MAX_STATE_FOLDERS, or a file that would pass MAX_STATE_BYTES; Error "IMAP_STATE_DIR: the state could not be written
- *   (CODE, else the message, else "error"), so nothing was marked checked" when IMAP_STATE_DIR can't be made, the lock
- *   had, the corrupt file kept or the new one written; readState's Errors as they are; RangeError when `now` is an
- *   invalid Date; TypeError when `options` is null or undefined.
+ *   MAX_STATE_FOLDERS, or a file that would pass MAX_STATE_BYTES; EmailMcpError "IMAP_STATE_DIR: the state could not be
+ *   written (CODE, else the message, else "error"), so nothing was marked checked" when IMAP_STATE_DIR can't be made,
+ *   the lock had, the corrupt file kept or the new one written; readState's Errors as they are; RangeError when `now`
+ *   is an invalid Date; TypeError when `options` is null or undefined.
  */
 export async function markChecked(
 	dir: string,
 	{ account, server, folder, uidvalidity, uid, now = new Date() }: MarkCheckedOptions,
 ): Promise<number> {
 	const failed = (err: unknown): Error =>
-		new Error(
+		new EmailMcpError(
 			`${STATE_VAR}: the state could not be written (${getErrorField(err, "code") || getErrorField(err, "message") || "error"}), so nothing was marked checked`,
+			{ cause: err },
 		);
 	// The server names the folder (box.path): one the reader would reject is refused here, before anything is made, so
 	// a mark never writes a file the next read calls corrupt.

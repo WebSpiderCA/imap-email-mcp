@@ -714,10 +714,13 @@ describe("new mail since the last check (B23)", () => {
 			);
 			rmSync(join(dir, STATE_FILE));
 			mkdirSync(join(dir, STATE_FILE));
-			assert.throws(() => readState(dir), /^Error: IMAP_STATE_DIR: state\.json (is not a file|can't be read \(\w+\))$/);
+			assert.throws(
+				() => readState(dir),
+				/^EmailMcpError: IMAP_STATE_DIR: state\.json (is not a file|can't be read \(\w+\))$/,
+			);
 			await assert.rejects(
 				() => mark("work"),
-				/^Error: IMAP_STATE_DIR: state\.json (is not a file|can't be read \(\w+\))$/,
+				/^EmailMcpError: IMAP_STATE_DIR: state\.json (is not a file|can't be read \(\w+\))$/,
 				"a mark fails too",
 			);
 			rmSync(join(dir, STATE_FILE), { recursive: true });

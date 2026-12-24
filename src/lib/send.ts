@@ -11,7 +11,7 @@ import addressparser from "nodemailer/lib/addressparser";
 
 import type { AccountConfig } from "../types/index.ts";
 import type { replyContext } from "./compose.ts";
-import { InputError } from "./errors.ts";
+import { getErrorMessage, ImapError, InputError } from "./errors.ts";
 import { dateValue } from "./format.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
@@ -33,12 +33,6 @@ type ServerInfoClient = Pick<ImapFlow, "serverInfo">;
 
 /** The original a sent reply answers (B25): replyContext's `target`, its folder, UID and UIDVALIDITY as read then. */
 type ReplyTarget = Awaited<ReturnType<typeof replyContext>>["target"];
-
-/**
- * A caught failure's fields as this module reads them (its `message`): imapflow rejects with Errors, but a caught
- * value is unknown, so the field is read as unknown; null and undefined have no fields.
- */
-type ErrorFields = Record<string, unknown> | null | undefined;
 
 /** markAnswered's result: `set`, or `failed: <why>`. */
 type AnsweredStatus = "set" | `failed: ${string}`;
@@ -95,7 +89,7 @@ export async function markAnswered(client: AnsweredClient, target: ReplyTarget):
 		}
 		return "set";
 	} catch (err) {
-		return `failed: ${(err as ErrorFields)?.message || String(err)}`;
+		return `failed: ${getErrorMessage(err)}`;
 	}
 }
 
@@ -158,7 +152,7 @@ export async function markAnsweredById(
 			return "failed: the server refused to set the flag";
 		return "set";
 	} catch (err) {
-		return `failed: ${(err as ErrorFields)?.message || String(err)}`;
+		return `failed: ${getErrorMessage(err)}`;
 	}
 }
 
@@ -219,8 +213,8 @@ export function sentCopySkipped(config: SentCopyConfig, client: ServerInfoClient
  * @param raw The message as sent (the Sent copy keeps its Bcc).
  * @param date The message's Date, the APPEND's internal date.
  * @return A promise of `saved to "<the Sent folder>"` once the APPEND succeeded. Rejects with InputError when no Sent
- *   folder is found, with LIST's error, with the APPEND's error, and with an Error naming the folder when the APPEND
- *   gives `false` (imapflow's answer when the connection isn't logged in).
+ *   folder is found, with LIST's error, with the APPEND's error, and with an ImapError naming the folder when the
+ *   APPEND gives `false` (imapflow's answer when the connection isn't logged in).
  */
 export async function appendSent(
 	client: AppendClient,
@@ -230,7 +224,7 @@ export async function appendSent(
 ): Promise<`saved to "${string}"`> {
 	const sent = await requireSpecialFolder(client, config, "sent");
 	if (!(await client.append(sent, raw, ["\\Seen"], date)))
-		throw new Error(`the copy was not saved to "${sent}": the IMAP connection is not logged in`);
+		throw new ImapError(`the copy was not saved to "${sent}": the IMAP connection is not logged in`);
 	return `saved to "${sent}"`;
 }
 

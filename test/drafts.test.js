@@ -1012,7 +1012,7 @@ describe("2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
 			});
 			assert.throws(
 				() => readSignature({ signatureFile: sig, attachmentDir: null, otherAttachmentDirs: [r.dir] }),
-				/^Error: SIGNATURE_FILE is inside another account's attachment folder/,
+				/^ConfigError: SIGNATURE_FILE is inside another account's attachment folder/,
 			);
 			const mine = join(r.base, "mine.txt");
 			writeFileSync(mine, "Mine");

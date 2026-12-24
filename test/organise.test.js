@@ -820,10 +820,10 @@ describe("servers that refuse part of a move", () => {
 it("parseUidTarget refuses a list with a hole: every place in it is checked, not only those set", () => {
 	const sparse = [3];
 	sparse[2] = 5;
-	assert.throws(() => parseUidTarget({ uids: sparse }), /^Error: uids\[1\] must be a single positive integer UID/);
+	assert.throws(() => parseUidTarget({ uids: sparse }), /^InputError: uids\[1\] must be a single positive integer UID/);
 	assert.throws(
 		() => parseUidTarget({ uids: new Array(2) }),
-		/^Error: uids\[0\] must be a single positive integer UID/,
+		/^InputError: uids\[0\] must be a single positive integer UID/,
 	);
 	assert.deepEqual(parseUidTarget({ uids: [3, "5", 3] }), { uids: [3, 5] });
 });

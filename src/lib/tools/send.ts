@@ -22,7 +22,7 @@ import {
 	replyOptions,
 } from "../compose.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
-import { InputError } from "../errors.ts";
+import { getErrorField, InputError, SendOutcomeUnknownError } from "../errors.ts";
 import { hasFlag } from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.ts";
 import { assertExists, removeOne } from "../move.ts";
@@ -63,9 +63,6 @@ type SendToolsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes">;
  * `forwardedAttachments` are not enumerable, so they never reach nodemailer.
  */
 type SentMail = Awaited<ReturnType<typeof draftFromArgs>>;
-
-/** A caught value, for reading its `message` or `outcomeUnknown`. It may be anything, null and undefined included. */
-type ErrorFields = Record<string, unknown> | null | undefined;
 
 /** What a result says of a step that failed after the send. */
 type StepFailed = `failed: ${string}`;
@@ -127,7 +124,7 @@ type SendDraftResult = {
  */
 function failureText(err: unknown): string {
 	try {
-		return err === null || err === undefined ? String(err) : `${(err as ErrorFields)?.message}`;
+		return err === null || err === undefined ? String(err) : `${getErrorField(err, "message")}`;
 	} catch {
 		return "an error without a readable message";
 	}
@@ -508,7 +505,7 @@ export const sendHandlers = {
 					});
 				} catch (err) {
 					// D13's "unknown whether it was sent": never sent again from this process (2.1.1, CS5).
-					if ((err as ErrorFields)?.outcomeUnknown) for (const key of keys) draftsOutcomeUnknown.add(key);
+					if (err instanceof SendOutcomeUnknownError) for (const key of keys) draftsOutcomeUnknown.add(key);
 					done.failed = { error: err };
 					throw err;
 				}

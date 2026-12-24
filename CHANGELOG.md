@@ -48,6 +48,10 @@ cut with.
   `delete_email` with `permanent: "true"` moved the email to Trash. Both are now an error, and nothing is changed.
 - **The tools' arguments state their largest value** where only the check knew it: 4294967295 for a UID and 1000000000 for
   `offset` and `html_offset`. What is accepted is unchanged.
+- **A certificate refused with TLS from the start is explained.** With `IMAP_TLS` or `SMTP_SECURE` on (the default), the
+  error was Node's alone, such as `self-signed certificate`. It now says that the server's certificate was refused, why, and
+  that the password was not sent, and names `IMAP_TLS_REJECT_UNAUTHORIZED` or `SMTP_TLS_REJECT_UNAUTHORIZED` for a
+  certificate you trust, as the error for STARTTLS already did. What is refused has not changed.
 - Development only: the TypeScript toolchain. `tsc` type-checks `src/` and builds `dist/` with type declarations;
   converted `.ts` modules and not-yet-converted `.js` ones build and run together; `npm run dev` and the tests run
   `src/` through Node's own type stripping; typescript-eslint lints `.ts`; CI type-checks, builds and tests the built
@@ -66,6 +70,9 @@ cut with.
 
 ### Fixed
 
+- **A password an SMTP server echoes when it refuses a message no longer reaches the error.** `send_email` and
+  `send_draft` replaced it only in a refused login's error. A server that put it in another refusal (of its greeting, a
+  sender, a recipient or the message) had its whole reply shown. The error now has `[password]` in its place.
 - **Server processes sharing one `IMAP_STATE_DIR` no longer lose each other's marks.** When two marked mail checked at the
   same moment, the later one could write over the earlier one, and the next check then passed over mail or listed it
   again. A mark now takes a lock in the folder (`state.lock`), waiting for it at most 5 seconds, and fails, saying nothing

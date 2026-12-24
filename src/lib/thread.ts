@@ -10,7 +10,7 @@ import { simpleParser } from "mailparser";
 
 import type { AccountConfig } from "../types/index.ts";
 import { fromOwner, ownAddresses } from "./compose.ts";
-import { InputError } from "./errors.ts";
+import { getErrorMessage, InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
 import { messageText } from "./message.ts";
@@ -29,12 +29,6 @@ type SearchClient = Pick<ImapFlow, "mailboxOpen" | "search" | "fetchAll" | "usab
 
 /** The client include_text reads with: imapflow's, of which mailboxOpen, fetchAll (fetchByUid) and usable are used. */
 type TextClient = Pick<ImapFlow, "mailboxOpen" | "fetchAll" | "usable">;
-
-/**
- * A caught failure's fields as this module reads them (its `message`): imapflow rejects with Errors, but a caught
- * value is unknown, so the field is read as unknown; null and undefined have no fields.
- */
-type ErrorFields = Record<string, unknown> | null | undefined;
 
 /**
  * A message's link IDs (linkIds): the IDs that may reach a search; `cut`, the cap left some out; `dropped`, some are
@@ -319,7 +313,7 @@ async function threadByGmailId(
 		await fetchThreadRows(client, uids, msgs);
 	} catch (err) {
 		if (!client.usable) throw err;
-		failed.push({ folder: allMail, error: (err as ErrorFields)?.message || String(err) });
+		failed.push({ folder: allMail, error: getErrorMessage(err) });
 		return null;
 	}
 	return msgs.size ? { msgs, incomplete } : null;
@@ -472,7 +466,7 @@ async function threadByHeaders(
 	const failedHere = new Set<string>();
 	const failure = (folder: string, err: unknown): void => {
 		failedHere.add(folder);
-		failed.push({ folder, error: (err as ErrorFields)?.message || String(err) });
+		failed.push({ folder, error: getErrorMessage(err) });
 	};
 	const usable = (folder: string): boolean => !failedHere.has(folder);
 
@@ -748,7 +742,7 @@ async function batchTexts(
 ): Promise<Map<ThreadMessage, ReadText>> {
 	const read = new Map<ThreadMessage, ReadText>();
 	const failed = (c: ThreadMessage, err: unknown): Map<ThreadMessage, ReadText> =>
-		read.set(c, { text_omitted: `failed: ${(err as ErrorFields)?.message || String(err)}` });
+		read.set(c, { text_omitted: `failed: ${getErrorMessage(err)}` });
 	for (const f of new Set(batch.map((c) => c.folder))) {
 		const here = batch.filter((c) => c.folder === f);
 		try {
@@ -882,7 +876,7 @@ export async function newerInThread(
 		found = await findThread(client, config, folder, uid);
 	} catch (err) {
 		return {
-			status: `not checked: the conversation could not be read (${(err as ErrorFields)?.message || String(err)})`,
+			status: `not checked: the conversation could not be read (${getErrorMessage(err)})`,
 		};
 	}
 	if (found.unlinked)
