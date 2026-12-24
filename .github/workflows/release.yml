@@ -177,8 +177,11 @@ jobs:
       && needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Named only when it publishes, so no other run can make GitHub create the environment.
-    environment: ${{ github.ref_type == 'tag' && needs.check.outputs.publish == 'true' && 'npm' || '' }}
+    # Named only when it publishes (the condition above, after a build that worked), so no other run can make GitHub create the
+    # environment.
+    environment: >-
+      ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+      && needs.check.outputs.publish == 'true' && needs.build.result == 'success' && 'npm' || '' }}
     permissions:
       id-token: write # npm's trusted publishing
     steps:

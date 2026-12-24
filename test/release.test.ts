@@ -515,12 +515,15 @@ describe("release.yml (B71)", () => {
 		assert.equal(tag(PUSHED_TAG), "v1.1.0");
 		assert.equal(tag({ ...PUSHED_TAG, event_name: "workflow_dispatch" }), "");
 		assert.equal(tag({ ...PUSHED_TAG, ref_type: "branch" }), "");
-		const environment = evaluator(groupOf(jobText("publish"), /\n {4}environment: \$\{\{ (.*) \}\}/));
+		const environment = evaluator(groupOf(jobText("publish"), /\n {4}environment: >-\n {6}\$\{\{ ([^}]*) \}\}\n/));
 		const isPrivate = { ...WORKED, outputs: { publish: "false" } };
-		const needs = { check: isPrivate, build: WORKED, publish: WORKED };
-		assert.equal(environment(PUSHED_TAG), "npm");
-		assert.equal(environment({ ...PUSHED_TAG, ref_type: "branch" }), "");
-		assert.equal(environment(PUSHED_TAG, { needs }), "");
+		const needs = { check: WORKED, build: WORKED, publish: WORKED };
+		assert.equal(environment(PUSHED_TAG, { needs }), "npm");
+		for (const change of [{ ref_type: "branch" }, { event_name: "workflow_dispatch" }, { ref: "refs/tags/x1.1.0" }])
+			assert.equal(environment({ ...PUSHED_TAG, ...change }, { needs }), "", JSON.stringify(change));
+		assert.equal(environment(PUSHED_TAG, { needs: { ...needs, check: isPrivate } }), "");
+		for (const result of ["failure", "cancelled", "skipped"])
+			assert.equal(environment(PUSHED_TAG, { needs: { ...needs, build: { ...WORKED, result } } }), "", result);
 	});
 
 	it("puts no expression into a shell script, and pins every action to a commit", () => {

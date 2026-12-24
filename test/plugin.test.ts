@@ -182,8 +182,8 @@ describe("the plugin's command in a folder that isn't the user's own (3.0's audi
 		return dir;
 	};
 
-	/** What a program printed, without the lines in which npm 12 names the command it runs. */
-	const withoutNotice = (output: string): string => output.replace(/^npm notice .*\r?\n/gm, "");
+	/** What a program printed, without npm's own lines: npm 12 names the command it runs, 11.6 warns about --allow-remote. */
+	const withoutNpmLines = (output: string): string => output.replace(/^npm (?:notice|warn) .*\r?\n/gm, "");
 
 	it("a folder can't put a package of its own in the server's place", async (t) => {
 		const base = mkdtempSync(join(tmpdir(), "imap-mcp-co1-"));
@@ -266,7 +266,7 @@ describe("the plugin's command in a folder that isn't the user's own (3.0's audi
 				run(command, args, project),
 			]);
 			assert.match(byItself, /the project's/, `what npx does by itself in ${project}`);
-			assert.equal(withoutNotice(asPlugin), "the real server", project);
+			assert.equal(withoutNpmLines(asPlugin), "the real server", project);
 		}
 	});
 });

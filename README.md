@@ -6,7 +6,7 @@ This program gives an AI assistant, such as Claude, tools for your email. It wor
 
 **This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp). It isn't on npm yet: that is planned for 3.1, and a package named `@webspiderca/imap-email-mcp` on npm before then isn't from here. The npm package without the scope, `imap-email-mcp`, is the original, so `npx -y imap-email-mcp` does **not** run this fork.
 
-**Coming from 2.3 or older?** Three things can stop an existing setup from starting. The [changelog](CHANGELOG.md) says what to change, under "Breaking".
+**Coming from 2.3 or older?** Four things can stop an existing setup from starting. The [changelog](CHANGELOG.md) says what to change, under "Breaking".
 
 ## What it can do
 

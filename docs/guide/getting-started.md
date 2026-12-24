@@ -39,7 +39,7 @@ That is the right answer here. The server runs, and it has no settings yet.
 
 If PowerShell says that running scripts is disabled, add `.cmd` to the first word of the line: `npx.cmd` here, and `claude.cmd` later on. In a client's settings, `npx` stays as it is.
 
-The long address is the server's [release on GitHub](https://github.com/WebSpiderCA/imap-email-mcp/releases), since it isn't on npm yet. `--allow-remote=root` lets npm 12 take a package from an address, and older versions work with it too. If npm says `EALLOWREMOTE`, that part is missing from the line. Some versions of npm 11 warn about an `Unknown cli config`, which does no harm.
+The long address is the server's [release on GitHub](https://github.com/WebSpiderCA/imap-email-mcp/releases), since it isn't on npm yet. `--allow-remote=root` lets npm 12 take a package from an address, and older versions work with it too. If npm says `EALLOWREMOTE`, that part is missing from the line. Some versions of npm 11 warn about an `Unknown cli config`, and npm 12 first prints lines that start with `npm notice`. Both do no harm.
 
 ## 2. Get your mail settings
 
@@ -329,7 +329,7 @@ If you see another message, search [Troubleshooting](troubleshooting.md) for it.
 **New versions.** The address in the lines on this page names one version, so your server doesn't update itself. New versions are in the [list of releases](https://github.com/WebSpiderCA/imap-email-mcp/releases). GitHub can tell you about them: on the project's page, choose **Watch**, **Custom** and then **Releases**. To change to a new version:
 
 1. Read what the [changelog](../../CHANGELOG.md) says about it, above all under "Breaking".
-2. Take the new version's address, which has its number in two places, and put it in your client's settings in place of the old one. In Claude Code, [remove the server and add it again](#claude-code).
+2. Copy the new version's address: on its page in that list, under **Assets**, it is the link of the file that ends in `.tgz`. Put it in your client's settings in place of the old one. In Claude Code, [remove the server and add it again](#claude-code).
 3. Restart the client.
 
 **Without GitHub.** `npx` asks GitHub for the release each time the server starts, so the server doesn't start while GitHub can't be reached. [An installed copy](checking-a-release.md#an-installed-copy-with-a-full-path) does.
