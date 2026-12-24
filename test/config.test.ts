@@ -13,6 +13,7 @@ import { type AddressInfo, connect as connectNet, createServer as createNetServe
 import nodemailer from "nodemailer";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { loadConfig, TOOL_GROUPS, toolSelection, validateConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
@@ -316,7 +317,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	async function sendWith(
 		smtpOptions: SmtpOptions,
 		set: Settings,
-		check: (res: Reply<"send_email">, smtp: CapturingSmtp) => void,
+		check: (res: Reply<"send_email">, smtp: CapturingSmtp) => void | Promise<void>,
 	): Promise<void> {
 		const imap = await startImap("plain");
 		const smtp = await startSmtp(smtpOptions);
@@ -503,7 +504,7 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 	});
 
 	it("SMTP: with SMTP_SECURE=true an untrusted certificate is refused before AUTH, and nothing is sent", async () => {
-		await sendWith({ secure: true }, { SMTP_SECURE: "true" }, (res, smtp) => {
+		await sendWith({ secure: true }, { SMTP_SECURE: "true" }, async (res, smtp) => {
 			// smtp-server's built-in certificate is self-signed and has expired: either may be named, with advice after it
 			assert.match(
 				res.error,
@@ -512,6 +513,9 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 			assert.doesNotMatch(res.error, /testpass/);
 			assert.deepEqual(smtp.auths, [], "the server never saw AUTH");
 			assert.equal(smtp.received.length, 0);
+			// The server saw the client leave during the handshake. Its error can come after the client's.
+			for (let i = 0; i < 100 && !smtp.errors.length; i++) await delay(20);
+			assert.equal(smtp.errors.length, 1, smtp.errors.join());
 		});
 	});
 

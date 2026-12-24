@@ -43,18 +43,19 @@ export function needsApproval(environments) {
 /**
  * List why a release must be refused. What a dry run needs too (the version and its CHANGELOG section) isn't here.
  *
- * @param release The package's `manifest` (package.json), the pushed `tag` ("" for none), the `repository`
- *   (`owner/name`), whether the commit is on main (`isOnMain`), and whether a person has to approve publishing
+ * @param release The package's `manifest` (package.json), its version's `date` in the CHANGELOG (null for none), the pushed
+ *   `tag` ("" for none), the `repository` (`owner/name`), whether the commit is on main (`isOnMain`), and whether a person has to approve publishing
  *   (`isApprovalNeeded`).
  * @return One sentence per reason; empty when the release may go ahead.
  */
-export function findProblems({ manifest, tag, repository, isOnMain, isApprovalNeeded }) {
+export function findProblems({ manifest, date, tag, repository, isOnMain, isApprovalNeeded }) {
 	const problems = [];
 	const expectedName = `@${repository.toLowerCase()}`;
 	const expectedUrl = `git+https://github.com/${repository}.git`;
 	if (tag !== `v${manifest.version}`) {
 		problems.push(`The tag is ${JSON.stringify(tag)}, and package.json's version needs "v${manifest.version}".`);
 	}
+	if (!date) problems.push(`CHANGELOG.md gives ${manifest.version} no date.`);
 	if (!isOnMain) problems.push("The commit is not on main.");
 	if (manifest.name !== expectedName) {
 		problems.push(`package.json's name is ${JSON.stringify(manifest.name)}, not "${expectedName}".`);
@@ -106,8 +107,10 @@ function runCheck() {
 		? JSON.parse(readFileSync(ENVIRONMENTS_FILE, "utf8"))
 		: { environments: [] };
 	const isApprovalNeeded = needsApproval(environments);
-	const problems = findProblems({ manifest, tag, repository, isOnMain: isHeadOnMain(), isApprovalNeeded });
-	console.log(`${name} ${version}, dated ${date}: ${tag ? "a release" : "a dry run, which publishes nothing"}.`);
+	const problems = findProblems({ manifest, date, tag, repository, isOnMain: isHeadOnMain(), isApprovalNeeded });
+	console.log(
+		`${name} ${version}, ${date ? `dated ${date}` : "without a date"}: ${tag ? "a release" : "a dry run, which publishes nothing"}.`,
+	);
 	if (problems.length) {
 		console.log(["A release from here is refused:", ...problems.map((problem) => `- ${problem}`)].join("\n"));
 		if (tag) throw new Error(`${problems.length} reason(s) to refuse this release; see above.`);

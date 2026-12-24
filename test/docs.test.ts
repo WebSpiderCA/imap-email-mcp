@@ -3,7 +3,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +51,7 @@ type Schema = {
 	maxLength?: number;
 	minItems?: number;
 	maxItems?: number;
+	uniqueItems?: boolean;
 };
 
 /** An argument's schema: it always has a description. */
@@ -83,6 +93,35 @@ const GUIDES = [
 /** A Markdown file's tokens, as GitHub reads tables and inline code. */
 const tokensOf = (text: string): Token[] => new MarkdownIt().parse(text, {});
 
+/** An argument's bounds as the reference words them, written apart from the script that makes it. */
+const boundsInWords = (schema: Schema): string => {
+	if (schema.anyOf) return schema.anyOf.map(boundsInWords).filter(Boolean).join("; ");
+	const { minimum, maximum, minLength, maxLength, minItems, maxItems, uniqueItems } = schema;
+	if (schema.items) {
+		const each = boundsInWords(schema.items);
+		return `${minItems === undefined ? "at most" : `${minItems} to`} ${maxItems} items${uniqueItems ? ", no item twice" : ""}${each ? `, each ${each}` : ""}`;
+	}
+	if (maximum !== undefined) return `${minimum} to ${maximum}`;
+	if (maxLength !== undefined)
+		return `${minLength === undefined ? "at most" : `${minLength} to`} ${maxLength} characters`;
+	assert.deepEqual([minimum, minLength], [undefined, undefined], "a lower bound alone has no words here");
+	return "";
+};
+
+/** A type as the reference words it, code spans without their backquotes. */
+const typeInWords = (schema: Schema): string => {
+	if (schema.anyOf) return schema.anyOf.map(typeInWords).join(", or ");
+	const values = valuesOf(schema.items ? {} : schema, ["enum", "const"]);
+	if (values.length)
+		return values
+			.flat()
+			.map((value) => JSON.stringify(value))
+			.join(" or ");
+	if (!schema.items) return schema.type ?? "any";
+	const item = typeInWords(schema.items);
+	return `list of ${item}${/^\w+$/.test(item) ? "s" : ""}`;
+};
+
 /** What a reader sees of an inline token, which always has children. */
 const plain = ({ children }: Token): string => (children as Token[]).map(({ content }) => content).join("");
 
@@ -97,6 +136,15 @@ const fieldPaths = (schema: Schema | undefined, prefix = ""): string[] =>
 		...fieldPaths(field, `${prefix}${key}.`),
 		...fieldPaths(field.items, `${prefix}${key}[].`),
 	]);
+
+/** The field that one of fieldPaths' paths names. */
+const fieldAt = (schema: Schema | undefined, path: string): Schema => {
+	let field = schema;
+	for (const key of path.replaceAll("[].", "[]..").split("."))
+		field = key === "" ? field?.items : field?.properties?.[key.replace("[]", "")];
+	assert.ok(field, path);
+	return field;
+};
 
 /** Every value of the JSON Schema keywords `keys` in a schema, those of its choices and items included. */
 const valuesOf = (schema: Schema, keys: (keyof Schema)[]): unknown[] => [
@@ -200,12 +248,7 @@ describe("the tool reference (B74)", () => {
 				if (values.length) assert.deepEqual(type.match(/"[^"]*"|\b(?:true|false)\b/g), values, `${name}.${key}`);
 				else assert.equal(type, schema.items ? `list of ${schema.items.type}s` : schema.type, `${name}.${key}`);
 				assert.equal(type.startsWith("list of "), schema.type === "array", `${name}.${key}`);
-				const limits: (keyof Schema)[] = ["minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems"];
-				assert.deepEqual(
-					(bounds.match(/\d+/g) ?? []).map(Number).sort(),
-					valuesOf(schema, limits).sort(),
-					`${name}.${key}: ${bounds}`,
-				);
+				assert.equal(bounds, boundsInWords(schema), `${name}.${key}`);
 				assert.equal(byDefault, defaultOf(schema.description), `${name}.${key}`);
 				assert.equal(required, (inputSchema.required ?? []).includes(key) ? "yes" : "no", `${name}.${key}`);
 				assert.equal(meaning.replace(/^Only with [A-Z_]+(?:=true)?\. /, ""), schema.description, `${name}.${key}`);
@@ -253,8 +296,16 @@ describe("the tool reference (B74)", () => {
 			groups.flatMap(([names, meaning]) => names.map((name): [string, string | undefined] => [name, meaning])),
 		);
 		assert.equal(groups.flatMap(([names]) => names).length, several.size);
+		const above = new Map(
+			shown.flatMap((text) => {
+				const [, list, kind] = /^([a-z_, ]+) \((.*)\):$/.exec(text) ?? [];
+				return list && kind ? list.split(", ").map((name): [string, string] => [name, kind]) : [];
+			}),
+		);
 		for (const [name, { inputSchema }] of several) {
-			assert.equal(meanings.get(name), (inputSchema.properties.account as ArgumentSchema).description, name);
+			const account = inputSchema.properties.account as ArgumentSchema;
+			assert.equal(meanings.get(name), account.description, name);
+			assert.equal(above.get(name), [typeInWords(account), boundsInWords(account)].filter(Boolean).join("; "), name);
 		}
 
 		// The sentences added to a description.
@@ -272,16 +323,19 @@ describe("the tool reference (B74)", () => {
 
 		// The fields added to a result, by the tools that have them. An entry of `accounts` repeats the tool's own.
 		const expected = new Map<string | undefined, string[]>();
+		const types = new Map<string | undefined, string>();
 		for (const [name, { outputSchema }] of several) {
 			const own = new Set(fieldPaths(tools.get(name)?.outputSchema));
 			for (const path of fieldPaths(outputSchema)) {
 				if (own.has(path) || own.has(path.replace("accounts[].", ""))) continue;
 				expected.set(path, [...(expected.get(path) ?? []), name]);
+				types.set(path, typeInWords(fieldAt(outputSchema, path)));
 			}
 		}
 		const cells = section.filter((token) => tokens[tokens.indexOf(token) - 1]?.type === "td_open").map(plain);
 		const rows = Array.from({ length: cells.length / 3 }, (_, i) => cells.slice(i * 3, i * 3 + 3));
 		assert.deepEqual(new Map(rows.map(([path, , names]) => [path, names?.split(", ")])), expected);
+		assert.deepEqual(new Map(rows.map(([path, type]) => [path, type])), types);
 	});
 
 	it("stops at a difference it has no place for", () => {
@@ -616,6 +670,73 @@ describe("the sizes in Saving tokens (B73)", () => {
 		assert.ok(json > noPreviews && noPreviews > compact && compact > both, String(listings));
 		const [whole, trimmed, email, trimmedEmail] = readings as [number, number, number, number];
 		assert.ok(whole > trimmed && email > trimmedEmail, String(readings));
+	});
+});
+
+describe("the files and tests that the project's documents name (B72)", () => {
+	const DOCS = ["SECURITY.md", "CONTRIBUTING.md", "docs/architecture.md"];
+	/** Names in backquotes that look like a file's, and are none of this repository's: a user's own, or made and not kept. */
+	const OTHERS = ["state.json", "accounts.json", "docs/api/"];
+	const files = ["src", "test", "scripts", ".github", "docs", "plugin"].flatMap((dir) =>
+		(readdirSync(join(ROOT, dir), { recursive: true }) as string[]).map(
+			(path) => `${dir}/${path.replaceAll("\\", "/")}`,
+		),
+	);
+
+	it("a file named in backquotes is there", () => {
+		let count = 0;
+		for (const doc of DOCS) {
+			const names = tokensOf(read(doc)).flatMap(({ children }) =>
+				(children ?? []).filter(({ type }) => type === "code_inline").map(({ content }) => content),
+			);
+			for (const name of names) {
+				if (!/^(?:[\w./-]+\.(?:ts|js|md|yml|json|sh)|(?:src|test|docs|scripts|plugin)\/[\w./-]*)$/.test(name)) continue;
+				if (OTHERS.includes(name)) continue;
+				assert.ok(existsSync(join(ROOT, name)) || files.some((file) => file.endsWith(`/${name}`)), `${doc}: ${name}`);
+				count++;
+			}
+		}
+		assert.ok(count > 50, `${count} files`);
+	});
+
+	/** The titles of a test file's tests and groups, as the source has them, each on one line. */
+	const titlesOf = (path: string): string[] => {
+		const titles: string[] = [];
+		const visit = (node: ts.Node): void => {
+			if (ts.isCallExpression(node) && /^(?:it|describe)$/.test(node.expression.getText(source))) {
+				const [title] = node.arguments;
+				// A title put together from parts keeps their names: `${tool}: ...`.
+				if (title)
+					titles.push((ts.isStringLiteralLike(title) ? title.text : title.getText(source)).replace(/\s+/g, " "));
+			}
+			ts.forEachChild(node, visit);
+		};
+		const source = ts.createSourceFile(path, read(path), ts.ScriptTarget.Latest, true);
+		visit(source);
+		return titles;
+	};
+
+	it("a test named by its title, or a part of it, is in the file linked before it", () => {
+		let count = 0;
+		for (const doc of DOCS) {
+			for (const { content } of tokensOf(read(doc)).filter(({ type }) => type === "inline")) {
+				const linked = /\[`([\w/]+\.test\.ts)`\]\([^)]*\)((?:,?\s*(?:and the same for SMTP|"[^"]+"),?)*)/g;
+				for (const [, file, quotes = ""] of content.matchAll(linked)) {
+					const titles = titlesOf(`test/${file}`);
+					const named = [...quotes.matchAll(/"([^"]+)"/g)].map(([, title = ""]) =>
+						title.replace(/\s+/g, " ").replaceAll("\\\\", "\\"),
+					);
+					for (const title of named) {
+						assert.ok(
+							titles.some((text) => text.includes(title)),
+							`${doc}: no test in ${file}: ${title}`,
+						);
+						count++;
+					}
+				}
+			}
+		}
+		assert.ok(count > 50, `${count} tests`);
 	});
 });
 

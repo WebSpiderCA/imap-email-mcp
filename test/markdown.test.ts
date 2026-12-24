@@ -82,7 +82,7 @@ function render(source: string): Rendered {
 	const { text, html } = renderMarkdown(source);
 	const read = readHtml(html);
 	for (const { href, text: shown } of read.links) {
-		assert.match(href, /^(https?|mailto):[\x21-\x7e]*$/i, source);
+		assert.match(href, /^(https?:[\x21-\x7e]+|mailto:[\x21-\x7e]*)$/i, source);
 		assert.ok(shown.trim(), `a link that shows nothing: ${source}`);
 		assert.ok(text.includes(href.replace(/^mailto:/i, "")), `the text shows ${href}: ${text}`);
 	}

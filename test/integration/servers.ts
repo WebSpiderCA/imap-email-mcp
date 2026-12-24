@@ -71,8 +71,10 @@ export const HOST = "localhost";
 /** Every host a test may name: HOST, and the address that shows a certificate for another name is refused. */
 const LOCAL_HOSTS = [HOST, "127.0.0.1"];
 
-/** The folder servers.sh keeps the certificate and servers.json in. */
-const SERVERS_DIR = process.env.IMAP_TEST_SERVERS || join(tmpdir(), "imap-mcp-servers");
+const { IMAP_TEST_SERVERS, TMPDIR, TMP, TEMP } = process.env;
+
+/** The folder servers.sh keeps the certificate and servers.json in, looked for as it does. */
+const SERVERS_DIR = IMAP_TEST_SERVERS || join(TMPDIR || TMP || TEMP || tmpdir(), "imap-mcp-servers");
 
 /** The certificate the servers have. */
 export const CERTIFICATE = join(SERVERS_DIR, "tls", "tls.crt");

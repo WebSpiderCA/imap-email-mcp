@@ -933,7 +933,7 @@ describe("several accounts: mail from the owner's other accounts is the owner's 
 		}
 	});
 
-	it("20 accounts with three addresses each: one search, with the account's own two", async () => {
+	it("20 accounts with two or three addresses each: one search, with the account's own two", async () => {
 		const many = Array.from({ length: 19 }, (_, i) => ({
 			name: `n${i}`,
 			...envFor(1, { IMAP_USER: `login${i}@${"d".repeat(60)}.example`, SMTP_USER: `smtp${i}@many.example` }),
@@ -1246,7 +1246,7 @@ for (const sort of [false, true]) {
 	});
 }
 
-describe("no command names another account's address, whatever the tool (B67, D55)", () => {
+describe("by itself the server names another account's address in no command, whatever the tool (B67, D55)", () => {
 	it("every tool, with every byte each server got", async () => {
 		const root = mkdtempSync(join(tmpdir(), "imap-mcp-private-"));
 		type Name = "work" | "home";

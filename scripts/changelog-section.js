@@ -13,8 +13,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** A released version's heading, `## [2.3.0] - 2026-12-14`: the version and its date. */
-const RELEASE_HEADING = /^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})\s*$/;
+/** A version's heading, `## [2.3.0] - 2026-12-14`: the version and its date, which a version not released yet can lack. */
+const RELEASE_HEADING = /^## \[(\d+\.\d+\.\d+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/;
 
 /** What ends a section: the next `## ` heading, or the link definitions at the end of the file (`[2.3.0]: https://…`). */
 const SECTION_END = /^(?:## |\[[^\]]+\]: )/;
@@ -31,14 +31,14 @@ const BLOCK_START = /^\s*(?:[-*+] |\d+[.)] |#{1,6} |>|\|)/;
 /** A heading or a table row: nothing after it continues it. */
 const SINGLE_LINE = /^\s*(?:#{1,6} |\|)/;
 
-/** A line of its own that draws a rule, or makes the line above it a heading: `---`, `* * *`, `===`. */
-const RULE = /^\s*(?:=+|-{2,}|(?:[-*_]\s*){3,})$/;
+/** A line of its own that draws a rule, or makes the line above it a heading: `---`, `* * *`, `===`, `-`. */
+const RULE = /^\s*(?:=+\s*|-+\s*|(?:[-*_]\s*){3,})$/;
 
 /**
- * A Markdown link's target that isn't a full address, and its title: `](README.md#quick-start)`, `](a.md "A title")`. A target
- * in angle brackets isn't found.
+ * A Markdown link's target that isn't a full address, and its title, in any of Markdown's three quotes:
+ * `](README.md#quick-start)`, `](a.md "A title")`. A target in angle brackets isn't found.
  */
-const RELATIVE_LINK = /\]\((?![a-z][a-z0-9+.-]*:|\/\/)(?:\.\/)?([^)\s<]+)(\s+"[^"]*")?\)/gi;
+const RELATIVE_LINK = /\]\((?![a-z][a-z0-9+.-]*:|\/\/)(?:\.\/)?([^)\s<]+)(\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\)/gi;
 
 /** The subject GitHub gives a merged pull request's merge commit. */
 const MERGE_SUBJECT = /^Merge pull request #(\d+) from /;
@@ -68,19 +68,19 @@ function markCode(lines) {
  *
  * @param changelog CHANGELOG.md's text.
  * @param version The version, `3.0.0`.
- * @return Its date, its text without the heading, and the released version listed next (null for the oldest). Throws
- *   when the version has no heading with a date, has two, or its section is empty.
+ * @return Its date (null when its heading has none yet), its text without the heading, and the version listed next (null
+ *   for the oldest). Throws when the version has no heading, has two, or its section is empty.
  */
 export function findSection(changelog, version) {
 	const lines = markCode(changelog.replaceAll("\r\n", "\n").split("\n"));
 	const releases = lines.flatMap(({ line, isCode }, index) => {
 		const match = isCode ? null : RELEASE_HEADING.exec(line);
-		return match ? [{ index, version: match[1], date: match[2] }] : [];
+		return match ? [{ index, version: match[1], date: match[2] ?? null }] : [];
 	});
 	const found = releases.filter((release) => release.version === version);
 	if (found.length !== 1) {
 		throw new Error(
-			`CHANGELOG.md has ${found.length} headings "## [${version}] - YYYY-MM-DD"; it needs exactly one for this version.`,
+			`CHANGELOG.md has ${found.length} headings "## [${version}] - YYYY-MM-DD" (or without the date); it needs exactly one.`,
 		);
 	}
 	const [{ index, date }] = found;
@@ -162,7 +162,7 @@ export function formatNotes(section, { url, version, commit, pullRequests }) {
 	const text = PULL_REQUEST_LINE.test(first) && others.length ? others.join("\n\n") : section.text;
 	const parts = [
 		pinLinks(joinWrapped(text), `${url}/blob/v${version}/`),
-		`Released ${section.date} on \`${commit.slice(0, 8)}\`.`,
+		`${section.date ? `Released ${section.date}` : "Not released yet:"} on \`${commit.slice(0, 8)}\`.`,
 	];
 	if (pullRequests.length) {
 		const list = pullRequests.map(({ number, title }) => `- #${number} ${title}`.trimEnd());

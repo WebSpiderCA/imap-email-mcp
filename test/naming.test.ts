@@ -25,7 +25,7 @@ describe("the names", () => {
 	});
 
 	it("the release check takes this package, and the README checks a release of it (B71)", () => {
-		const release = { tag: `v${pkg.version}`, isOnMain: true, isApprovalNeeded: true };
+		const release = { tag: `v${pkg.version}`, date: "2026-01-02", isOnMain: true, isApprovalNeeded: true };
 		assert.deepEqual(findProblems({ manifest: pkg, repository: "WebSpiderCA/imap-email-mcp", ...release }), []);
 		const verify = readme.slice(readme.indexOf("### Verify a release"), readme.indexOf("## Quick Start"));
 		const [, version] = verify.match(/gh release download v(\S+)/) as RegExpMatchArray;
@@ -87,7 +87,7 @@ describe("the names", () => {
 		);
 		assert.ok(sources.length > 30, `${sources.length} files read`);
 		// A line break inside the name is fine, also in a comment.
-		const short = /IMAP Email MCP Server(?!\s+(?:[*#] )?\(Enterprise Fork\)).*/;
+		const short = /IMAP Email MCP Server(?!\s+(?:[*#] )?\(Enterprise\s+(?:[*#] )?Fork\)).*/;
 		const files: [string, string][] = [["README.md", readme], [".env.example", read(".env.example")], ...sources];
 		for (const [file, text] of files) {
 			assert.equal(text.match(short)?.[0], undefined, `${file} has the name without "(Enterprise Fork)"`);
