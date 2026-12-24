@@ -41,7 +41,7 @@ Then restart the client.
   "mcpServers": {
     "imap-email-check": {
       "command": "npx",
-      "args": ["-y", "@webspiderca/imap-email-mcp"],
+      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz"],
       "env": {
         "IMAP_ACCOUNTS_FILE": "C:/Users/you/imap-accounts.json",
         "IMAP_STATE_DIR": "C:/Users/you/imap-state",

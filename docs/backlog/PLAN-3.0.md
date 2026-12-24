@@ -112,7 +112,7 @@ Order: dependency order, leaves first, so each module's imports are already type
 | **B71** | The release workflow (D29, D43, D47): on a tag, build, test, `npm pack`, then publish that exact tarball with `--provenance` through npm trusted publishing (OIDC, no token). An SPDX SBOM. `actions/attest` for the tarball and the SBOM. The GitHub Release body copied from the version's CHANGELOG section. A README "Verify a release" section (`gh attestation verify`). Dry-run only until the close | M | PR #86 |
 | **B91** | The SBOM lists every production package, and the release stops when it differs from the lock file. The README and CHANGELOG say what `npm audit` shows for 3.0.0. It began as `mailparser` packed inside the npm package (D57); that was built, broke npm commands for users, and was dropped (D60, the spec) | S | PR #92 |
 
-The owner's part, before the close: create the `webspiderca` npm organization and add this repository's workflow as
+The owner's part, moved to 3.1 (D64): create the `webspiderca` npm organization and add this repository's workflow as
 its trusted publisher.
 
 ### H. Documentation (D29)
@@ -159,15 +159,13 @@ B62's spec, "The list of refactors".
 3. **Gmail live validation**: moved to 3.1 (D63). [3.1's plan](PLAN-3.1.md#gmail-live-validation) says what it covers.
 4. **R3.0 audit**: Opus reviews of `main...` the stack head. Its fixes go in their own PRs, reviewed by omp: reading and files
    `R3.0a`: PR #105; sending, accounts, settings and the package `R3.0b`: PR #107.
-5. **Release**: PR #109. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, B71's workflow
-   publishing `@webspiderca/imap-email-mcp`, the GitHub Release, and the email.
-   npm takes no trusted publisher for a package that doesn't exist, so the owner publishes 3.0.0 by hand, from the tarball
-   that the tag's own run built, while its `publish` job waits for approval. The steps are in B71's spec, "For the close".
-   The README's install lines name the package from the merge into `main` on (B69), so the tag follows the merge at once,
-   with the npm organization, the `npm` environment and `npm login` ready before it. B69's review had planned to publish
-   before the merge, from the release PR's dry run; that leaves no gap, but if the tag's run then packed other bytes,
-   the workflow could never attest 3.0.0 or make its GitHub Release. The trusted publisher is set up within the 2 days
-   before 3.0.1.
+   Last, `R3.0c`: PR #NNN, into the release's branch: 3.0.0 is released on GitHub, not on npm (D64).
+5. **Release**: PR #109. The stack is merged bottom-up, then the release PR into `main`. Then the tag `v3.0.0`, the GitHub Release
+   that B71's workflow makes from it, and the email. Nothing goes to npm (D64): `package.json` is `private`, so the workflow skips its
+   `publish` job and waits for no approval. The npm steps are [3.1's](PLAN-3.1.md#first-publish-on-npm).
+   The documents name the release's address from the merge into `main` on, so the tag follows the merge at once. Then try that
+   address with `npx`, once in an empty folder and once through the plugin: it can't be tried before the release is there.
+   3.0 ends there (D65).
 
 ## Decisions
 
@@ -191,3 +189,5 @@ D1–D47 are in `PLAN.md`, `PLAN-2.2.md`, `PLAN-2.3.md` and `PLAN-3.1.md`; they 
 | D61 | 2026-12-24 | The owner ("Drop old HTML"): a new `body` for a draft, without `html` or `body_format: "markdown"`, removes the draft's HTML, whoever made it. Claude's defaults with it: `html` alone gets the plain text made from it; the images embedded in the removed HTML go with it, since they were part of the text the user replaced, and attached files stay; the result says each of these. |
 | D62 | 2026-12-24 | The owner ("Also fix the issue in a 2.3.1 release"): the fix for email that can stop the server is released for 2.3 too, before 3.0.0: PR #106, tag `v2.3.1`, a GitHub Release and nothing on npm, where the name without a scope is the original project's. |
 | D63 | 2026-12-24 | The owner ("We can do Gmail in v3.1 and backport any fixes"): the live test with Gmail doesn't hold up 3.0.0. It is done in 3.1, and what it finds is fixed in a 3.0.x release as well. |
+| D64 | 2026-12-24 | The owner, asked whether to set up GitHub's `npm` environment ("We'll do that is 3.1 which is honestly something I am building for myself"): the npm steps move to 3.1, and 3.0.0 is a GitHub Release. Until then people start the server from the release's tarball (R3.0c). |
+| D65 | 2026-12-24 | The owner ("Stop after 3.0 release"): 3.0.1 and 3.1 wait for the owner's word. |

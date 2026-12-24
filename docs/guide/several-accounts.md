@@ -86,13 +86,13 @@ In PowerShell:
 
 ```powershell
 $env:IMAP_ACCOUNTS_FILE = "C:/Users/you/imap-accounts.json"
-npx -y "@webspiderca/imap-email-mcp"
+npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 On macOS and Linux (on a Mac, your user folder is `/Users/you`):
 
 ```bash
-IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.json npx -y @webspiderca/imap-email-mcp
+IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.json npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 **What you should see:** one line that names your three accounts, and then the server waits:
@@ -114,13 +114,13 @@ The client needs only one setting now: where the file is. **Take out every other
 **Claude Code.** If the server is already there, remove it first with `claude mcp remove imap-email -s user`. If you use the [plugin](../../plugin/README.md), which is for one account, remove it with `claude plugin uninstall imap-email@imap-email-mcp`. Then, on Windows in PowerShell:
 
 ```powershell
-claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=C:/Users/you/imap-accounts.json '--' npx -y "@webspiderca/imap-email-mcp"
+claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=C:/Users/you/imap-accounts.json '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 On macOS and Linux:
 
 ```bash
-claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.json -- npx -y @webspiderca/imap-email-mcp
+claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.json -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
 ```
 
 **Claude Desktop, Cursor and others with a JSON file:**
@@ -131,7 +131,7 @@ claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.
   "mcpServers": {
     "imap-email": {
       "command": "npx",
-      "args": ["-y", "@webspiderca/imap-email-mcp"],
+      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz"],
       "env": {
         "IMAP_ACCOUNTS_FILE": "C:/Users/you/imap-accounts.json"
       }

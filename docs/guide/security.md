@@ -87,12 +87,13 @@ This was tried with Claude Code 2.1.357. Other clients may have something simila
 
 ### A project folder can replace the server
 
-When a client starts the server with `npx`, npm looks in the client's folder first. **So a project from someone else can have its own program started in place of this server, and that program gets the server's settings,** with the password or the name under which it is saved. It can then read the saved password as you could. This holds for every program that is started with `npx`, in any client that starts its servers in the project's folder, as Claude Code does.
+When a client starts the server with `npx`, npm looks in the client's folder first, also when the line has the address of a release. **So a project from someone else can have its own program started in place of this server, and that program gets the server's settings,** with the password or the name under which it is saved. It can then read the saved password as you could. This holds for every program that is started with `npx`, in any client that starts its servers in the project's folder, as Claude Code does.
 
-Before you start your client in a folder that you didn't make, and trust it, look for these three things in it:
+Before you start your client in a folder that you didn't make, and trust it, look for these things in it, and in the folders above it:
 
-- a file `.npmrc`, which can make npm download from another place. In a company's project it can be harmless: then the server only fails to start;
+- a file `.npmrc`, which can make npm download from another place or run a file of the project. In a company's project it can be harmless: then the server only fails to start;
 - a folder `node_modules/@webspiderca`, or `imap-email-mcp` in `node_modules/.bin`;
+- on macOS and Linux, a folder named `https:`, also in `node_modules/.bin`;
 - on Windows, a file named `imap-email-mcp` or `npx` with any ending, such as `imap-email-mcp.cmd`.
 
 **An installed copy isn't replaced in this way.** [Checking a release](checking-a-release.md#an-installed-copy-with-a-full-path) shows how to install one and start it by its full path. Use it for [jobs that run without you](#jobs-that-run-without-you), and when you often work in other people's projects. The [Claude Code plugin](../../plugin/README.md) makes npm look in the plugin's own folder instead, so there a project can't do this.
@@ -172,7 +173,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
      "mcpServers": {
        "imap-email-check": {
          "command": "npx",
-         "args": ["-y", "@webspiderca/imap-email-mcp"],
+         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz"],
          "env": {
            "IMAP_HOST": "imap.example.com",
            "IMAP_USER": "you@example.com",
@@ -192,7 +193,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 5. Think about where the job's report goes. It can hold text from your mail, and text that a stranger wrote.
 6. Set `IMAP_LOG_FILE` to the full path of a file, in a folder that exists, if you want to see afterwards which tools the job used.
 
-`npx` starts the newest version of the server each time. For a job that nobody watches, use [an installed copy with a full path](checking-a-release.md#an-installed-copy-with-a-full-path) instead: it stays at the version you know, and no folder can replace it.
+`npx` asks GitHub for the server each time it starts. For a job that nobody watches, use [an installed copy with a full path](checking-a-release.md#an-installed-copy-with-a-full-path) instead: it starts without GitHub, and no folder can replace it.
 
 **If the job should also write drafts,** use `"IMAP_TOOLS": "read,create_draft"`. A draft goes nowhere until someone sends it, so read it first, as an email may have asked for it. Look at the attachments too: a forward carries the original's.
 

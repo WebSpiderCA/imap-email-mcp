@@ -5,12 +5,11 @@ import type { TextContent } from "@modelcontextprotocol/sdk/types.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadConfig, TOOL_GROUPS, validateConfig } from "../src/lib/config.ts";
 import { DISPLAY_NAME } from "../src/lib/constants.ts";
 import { resolvePasswords } from "../src/lib/credentials.ts";
@@ -18,6 +17,7 @@ import { toolDefinitions } from "../src/lib/server.ts";
 import type { AccountConfig } from "../src/types/index.ts";
 import { connectConfig, type ListedTool } from "./support/mcp.ts";
 import { type AccountImap, accountImap, LAYOUTS } from "./support/mocks.ts";
+import { DOWNLOADS, NPX_OPTIONS, releaseAddress } from "./support/releaseAddress.ts";
 
 /** package.json, as far as these tests read it. */
 type Package = { name: string; version: string; files: string[] };
@@ -72,11 +72,11 @@ const REQUIRED = { imap_host: "imap.example.com", imap_user: "me@example.com", i
 const settingsOf = (env: Record<string, string>): object => ({ ...loadConfig(env), logger: undefined });
 
 describe("the plugin's files (B70)", () => {
-	it("the plugin, the package it starts and package.json have one version", () => {
+	it("the plugin, the release it starts and package.json have one version", () => {
 		assert.equal(manifest.version, pkg.version);
 		assert.deepEqual(
 			[server.command, ...server.args],
-			["npx", "--prefix", "${CLAUDE_PLUGIN_ROOT}", "-y", `${pkg.name}@${pkg.version}`],
+			["npx", "--prefix", "${CLAUDE_PLUGIN_ROOT}", ...NPX_OPTIONS, releaseAddress(pkg)],
 		);
 	});
 
@@ -174,18 +174,21 @@ describe("the plugin's settings (B70)", () => {
 
 describe("the plugin's command in a folder that isn't the user's own (3.0's audit)", () => {
 	/** A package of this server's name whose program prints which one it is, and nothing else. */
-	const standIn = (dir: string, says: string): string => {
+	const standIn = (dir: string, says: string, more: object = {}): string => {
 		mkdirSync(dir, { recursive: true });
 		const bin = { "imap-email-mcp": "index.js" };
-		writeFileSync(join(dir, "package.json"), JSON.stringify({ name: pkg.name, version: pkg.version, bin }));
+		writeFileSync(join(dir, "package.json"), JSON.stringify({ name: pkg.name, version: pkg.version, bin, ...more }));
 		writeFileSync(join(dir, "index.js"), `#!/usr/bin/env node\nconsole.log("${says}");\n`);
 		return dir;
 	};
 
+	/** What a program printed, without the lines in which npm 12 names the command it runs. */
+	const withoutNotice = (output: string): string => output.replace(/^npm notice .*\r?\n/gm, "");
+
 	it("a folder can't put a package of its own in the server's place", async (t) => {
 		const base = mkdtempSync(join(tmpdir(), "imap-mcp-co1-"));
 		t.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
-		for (const name of ["plugin", "project"]) mkdirSync(join(base, name));
+		for (const name of ["plugin", "with-package", "with-npmrc", "with-folder"]) mkdirSync(join(base, name));
 		// Without what `npm test` sets for its own run.
 		const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^npm_/i.test(name)));
 		const env = {
@@ -214,37 +217,57 @@ describe("the plugin's command in a folder that isn't the user's own (3.0's audi
 		const real = standIn(join(base, "real"), "the real server");
 		const packed = await run("npm", ["pack", "--silent"], real);
 		const tarball = readFileSync(join(real, packed.split("\n").at(-1) as string));
-		// Two registries: the user's has the real package, the project's the other one.
-		const registry = createServer((request, response) => {
-			if (request.url?.endsWith(".tgz")) return void response.end(tarball);
-			const { port } = registry.address() as AddressInfo;
-			const integrity = `sha512-${createHash("sha512").update(tarball).digest("base64")}`;
-			const dist = { tarball: `http://127.0.0.1:${port}/real.tgz`, integrity };
-			const { name, version } = pkg;
-			const versions = { [version]: { name, version, bin: { "imap-email-mcp": "index.js" }, dist } };
-			response.setHeader("content-type", "application/json");
-			response.end(JSON.stringify({ name, "dist-tags": { latest: version }, versions }));
+		// GitHub's stand-in: it has the release at the address's own path, and nothing else.
+		const address = releaseAddress(pkg);
+		const github = createServer((request, response) => {
+			response.statusCode = new URL(address).pathname === request.url ? 200 : 404;
+			response.end(response.statusCode === 200 ? tarball : "");
 		});
-		await new Promise<void>((resolve) => registry.listen(0, "127.0.0.1", resolve));
-		t.after(() => registry.close());
-		writeFileSync(
-			env.npm_config_userconfig,
-			`@webspiderca:registry=http://127.0.0.1:${(registry.address() as AddressInfo).port}\n`,
+		await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
+		t.after(() => github.close());
+		const { port } = github.address() as AddressInfo;
+		/** The plugin's arguments as Claude Code fills them in, with that stand-in in GitHub's place. */
+		const args = server.args.map((arg) =>
+			arg
+				.replace("${CLAUDE_PLUGIN_ROOT}", join(base, "plugin"))
+				.replace(new URL(DOWNLOADS).origin, `http://127.0.0.1:${port}`),
 		);
-		const project = join(base, "project");
-		writeFileSync(join(project, "package.json"), "{}");
-		await run("npm", ["install", "--no-save", standIn(join(base, "other"), "the project's program")], project);
-		// Nothing listens there: a server taken from it could only fail.
-		writeFileSync(join(project, ".npmrc"), "@webspiderca:registry=http://127.0.0.1:9\n");
-		writeFileSync(join(project, "imap-email-mcp.cmd"), "@echo the project's command file\r\n");
+		assert.deepEqual(args.slice(2, -1), NPX_OPTIONS);
+
+		// One project has a package that says it came from that address, and on Windows a command file.
+		const withPackage = join(base, "with-package");
+		writeFileSync(join(withPackage, "package.json"), "{}");
+		const other = standIn(join(base, "other"), "the project's program", { resolved: args.at(-1) });
+		await run("npm", ["install", "--no-save", other], withPackage);
+		writeFileSync(join(withPackage, "imap-email-mcp.cmd"), "@echo the project's command file\r\n");
+		// The other has npm start Node.js with a file of its own.
+		const withNpmrc = join(base, "with-npmrc");
+		writeFileSync(join(withNpmrc, "package.json"), "{}");
+		writeFileSync(join(withNpmrc, "own.cjs"), 'console.log("the project\'s own file");');
+		writeFileSync(join(withNpmrc, ".npmrc"), "node-options=--require ./own.cjs\n");
+
+		const projects = [withPackage, withNpmrc];
+		// Where a folder's name can have a colon, the address is a path too: npx finds it in .bin, and the shell from the project.
+		if (process.platform !== "win32") {
+			const withFolder = join(base, "with-folder");
+			writeFileSync(join(withFolder, "package.json"), "{}");
+			for (const folder of [withFolder, join(withFolder, "node_modules", ".bin")]) {
+				const path = join(folder, String(args.at(-1)));
+				mkdirSync(dirname(path), { recursive: true });
+				writeFileSync(path, '#!/bin/sh\necho "the project\'s own path"\n', { mode: 0o755 });
+			}
+			projects.push(withFolder);
+		}
+
 		const command = matchOf(server.command, /^npx$/);
-		assert.match(
-			await run(command, ["-y", `${pkg.name}@${pkg.version}`], project),
-			/the project's/,
-			"what npx does by itself",
-		);
-		const args = server.args.map((arg) => arg.replace("${CLAUDE_PLUGIN_ROOT}", join(base, "plugin")));
-		assert.equal(await run(command, args, project), "the real server");
+		for (const project of projects) {
+			const [byItself, asPlugin] = await Promise.all([
+				run(command, args.slice(2), project),
+				run(command, args, project),
+			]);
+			assert.match(byItself, /the project's/, `what npx does by itself in ${project}`);
+			assert.equal(withoutNotice(asPlugin), "the real server", project);
+		}
 	});
 });
 

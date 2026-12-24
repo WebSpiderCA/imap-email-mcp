@@ -2,7 +2,13 @@
 	"mcpServers": {
 		"imap-email": {
 			"command": "npx",
-			"args": ["--prefix", "${CLAUDE_PLUGIN_ROOT}", "-y", "@webspiderca/imap-email-mcp@3.0.0"],
+			"args": [
+				"--prefix",
+				"${CLAUDE_PLUGIN_ROOT}",
+				"-y",
+				"--allow-remote=root",
+				"https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz"
+			],
 			"env": {
 				"IMAP_HOST": "${user_config.imap_host}",
 				"IMAP_USER": "${user_config.imap_user}",
