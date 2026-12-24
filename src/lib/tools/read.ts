@@ -23,6 +23,13 @@ import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
 import { accountName } from "../config.ts";
 import { ImapError, InputError } from "../errors.ts";
 import { hasFlag } from "../format.ts";
+import {
+	MAX_LINK_IDS,
+	MAX_SUBJECT_SCAN,
+	MAX_THREAD_IDS,
+	MAX_THREAD_SCAN,
+	MAX_THREAD_SEARCHES,
+} from "../headerThread.ts";
 import { withImap } from "../imapClient.ts";
 import { ATTACHMENT_SCAN_LIMIT, matchScan, SCAN_BATCH } from "../matchScan.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
@@ -34,16 +41,7 @@ import {
 	searchAllFolders,
 	unansweredQuery,
 } from "../search.ts";
-import {
-	MAX_LINK_IDS,
-	MAX_SUBJECT_SCAN,
-	MAX_THREAD,
-	MAX_THREAD_IDS,
-	MAX_THREAD_SCAN,
-	MAX_THREAD_SEARCHES,
-	MAX_THREAD_TEXT_BYTES,
-	readThread,
-} from "../thread.ts";
+import { MAX_THREAD, MAX_THREAD_TEXT_BYTES, readThread } from "../thread.ts";
 import { MAX_TRIM_CHARS } from "../trim.ts";
 import {
 	MAX_SEARCH_TEXT,
