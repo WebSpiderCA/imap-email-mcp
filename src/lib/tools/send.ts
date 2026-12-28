@@ -26,7 +26,7 @@ import { getErrorField, InputError, SendOutcomeUnknownError } from "../errors.ts
 import { openFolder } from "../folderCommands.ts";
 import { hasFlag } from "../format.ts";
 import { requireSpecialFolder, withImap, withShortTimeout } from "../imapClient.ts";
-import { assertExists, removeOne } from "../move.ts";
+import { assertExists, originalMessage, removeOne } from "../move.ts";
 import {
 	appendSent,
 	envelopeRecipients,
@@ -468,7 +468,7 @@ export const sendHandlers = {
 						draftLeft = state === "not-flagged";
 						// Gone, or refused as \Deleted from now on. In every other case it stays recorded.
 						if (!draftLeft) sentDrafts.forgetSent(claim);
-						draft = SENT_DRAFT_MESSAGES[state];
+						draft = originalMessage(client, SENT_DRAFT_MESSAGES, state);
 					} else {
 						draft = draftNotRemoved(`the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message`);
 					}

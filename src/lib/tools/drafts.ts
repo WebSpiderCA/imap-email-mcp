@@ -37,7 +37,7 @@ import type { HtmlSkipReason } from "../mailText.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
-import { removeOne } from "../move.ts";
+import { originalMessage, removeOne } from "../move.ts";
 import { emptyGroup, recipientsArg, senderAddress } from "../recipients.ts";
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
@@ -652,7 +652,7 @@ export const draftHandlers = {
 				old_uid: uid,
 				old_draft: changed
 					? `not removed: the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)`
-					: OLD_DRAFT_MESSAGES[removed],
+					: originalMessage(client, OLD_DRAFT_MESSAGES, removed),
 				...(sentBefore ? { sent_before: `${sentBefore}. Sending the new version sends a second email` } : {}),
 				...(isFromChanged
 					? { from_changed: { from: formatAddresses([oldFrom]) ?? "", to: senderAddress(config.from) ?? null } }

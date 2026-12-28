@@ -92,6 +92,7 @@ type ErrorField =
 	| "signal"
 	| "authenticationFailed"
 	| "responseText"
+	| "responseStatus"
 	| "tlsFailed"
 	| "command"
 	| "originalCode"

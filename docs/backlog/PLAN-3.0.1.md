@@ -18,7 +18,7 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 | **B98** | `hide_automated` works on Gmail | S | Built; reviewed by omp |
 | **B99** | Previews of newsletters | S | Built; reviewed by omp |
 | **B100** | `permanent: true` on Gmail really deletes | S | Built |
-| **B101** | A refusal gives the mail server's reason | S | To do |
+| **B101** | A refusal gives the mail server's reason | S | Built |
 
 ## B96
 
@@ -115,6 +115,11 @@ From the same tests. When Gmail refuses a command, the error is only `Command fa
 - Gmail refuses a whole read (`NO Some messages could not be FETCHed`) when another connection removes an email from that folder at that moment. Trying again works, and
   the error should say so.
 - Twice Gmail refused to save a draft, while many connections were open at once. The reason wasn't recorded, and it didn't come back in the later runs.
+
+Now every refusal has the server's words: on one line, at most 300 characters, the password replaced, as a refused login already had. `imapflow` gives only `false` for a
+refused search, flag change, copy, move or expunge, so [`refusals.ts`](../../src/lib/refusals.ts) takes the words where each command ends, on `imapflow`'s internal `exec`
+(`search.ts` calls it too). The advice to read again is only given for a refused read, and speaks only of reading: the result of a sent email can hold that error too.
+Unchanged: `the mailbox is full` and `it is larger than the server takes` stand in place of the words.
 
 ## Tests on real mailboxes
 

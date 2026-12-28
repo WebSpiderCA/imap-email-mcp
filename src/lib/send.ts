@@ -19,6 +19,7 @@ import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
 import { senderAddress } from "./recipients.ts";
 import type { RecipientField } from "./recipients.ts";
+import { serverSaid } from "./refusals.ts";
 import { parseUid } from "./validation.ts";
 
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
@@ -90,7 +91,7 @@ export async function markAnswered(client: AnsweredClient, target: ReplyTarget):
 			return `failed: UID ${uid} is no longer in "${target.folder}"`;
 		}
 		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true }))) {
-			return "failed: the server refused to set the flag";
+			return `failed: the server refused to set the flag${serverSaid(client, "STORE")}`;
 		}
 		return "set";
 	} catch (err) {
@@ -154,7 +155,7 @@ export async function markAnsweredById(
 		if (exact.length > 1) return "more than one message in INBOX has that Message-ID";
 		const uid = parseUid(exact[0]);
 		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true })))
-			return "failed: the server refused to set the flag";
+			return `failed: the server refused to set the flag${serverSaid(client, "STORE")}`;
 		return "set";
 	} catch (err) {
 		return `failed: ${getErrorMessage(err)}`;

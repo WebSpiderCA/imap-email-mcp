@@ -12,6 +12,7 @@ import { ImapError, InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
+import { serverSaid } from "./refusals.ts";
 
 /**
  * A failed tryMove as moveMany's catch reads it: tryMove's own refusal is an ImapError marked `unchanged: true`, and
@@ -99,6 +100,20 @@ export const SOURCE_MESSAGES = {
 export type OriginalState = keyof typeof SOURCE_MESSAGES;
 
 /**
+ * What a result says of the original's state, with the mail server's words when it refused to flag it as deleted.
+ *
+ * @param client The connection that the original was to be removed on.
+ * @param messages The text for each state: SOURCE_MESSAGES, or a tool's own for a draft.
+ * @param state What became of the original: a key of `messages`.
+ * @return The state's text; for `not-flagged` with the server's words (serverSaid) before its "(do not retry".
+ */
+export function originalMessage<S extends string>(client: ImapFlow, messages: Record<S, string>, state: S): string {
+	if (state !== "not-flagged") return messages[state];
+	// A function, so that a $ in the server's words stays as it is.
+	return messages[state].replace(/ \(do not retry/, (advice) => `${serverSaid(client, "STORE")}${advice}`);
+}
+
+/**
  * Move one message: MOVE where the session has it, else COPY and then removeOne (UID EXPUNGE under UIDPLUS,
  * otherwise only the \Deleted flag: a plain EXPUNGE would also purge every other \Deleted message in the folder).
  * A refused MOVE falls through to the copy: RFC 6851 §3.3 says each message SHOULD be moved or unaffected even
@@ -131,7 +146,7 @@ async function tryMove(client: ImapFlow, uid: number, target: string): Promise<M
 		// unchanged: a bulk move reports this UID as failed and goes on with the next
 		throw Object.assign(
 			new ImapError(
-				`Server refused to ${triedMove ? "move or copy" : "copy"} UID ${uid} to "${target}"; nothing changed`,
+				`Server refused to ${triedMove ? "move or copy" : "copy"} UID ${uid} to "${target}"${serverSaid(client, "COPY", "MOVE")}; nothing changed`,
 			),
 			{ unchanged: true },
 		);
@@ -252,7 +267,7 @@ export async function moveMany(
 		}
 		(res.original === "not-flagged" ? partialUids : moved).push(uid);
 		if (res.newUid) newUids[uid] = res.newUid;
-		sourceMessage[uid] = SOURCE_MESSAGES[res.original];
+		sourceMessage[uid] = originalMessage(client, SOURCE_MESSAGES, res.original);
 	}
 	return {
 		moved,

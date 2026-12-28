@@ -235,7 +235,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 			assert.match(
 				tool("mark_email").description,
-				/not_updated \(the server refused a change for those, or the connection was lost during it; the other change may have been made; marking them again is safe\) and not_attempted/,
+				/not_updated \(the server refused a change for those, or the connection was lost during it; the other change may have been made; marking them again is safe\), reason \(what the server said when it refused\) and not_attempted/,
 			);
 			assert.match(
 				tool("mark_email").description,
@@ -693,7 +693,7 @@ describe("a server that refuses to copy", () => {
 			["delete_email", { uid: 9 }, LAYOUTS.plain.trash],
 		] as const) {
 			const res = await call(mcp, tool, args);
-			assert.match(res.error, /Server refused to copy UID 9 to ".*"; nothing changed/, tool);
+			assert.match(res.error, /Server refused to copy UID 9 to ".*" \(it said "No"\); nothing changed/, tool);
 			assert.ok(!byUid(await inspect(port, "INBOX"), 9).flags.includes("\\Deleted"), `${tool}: original not flagged`);
 			assert.ok(!(await inspect(port, target)).some((m) => m.parsed.subject === "Message 9"), `${tool}: no copy`);
 		}
@@ -741,7 +741,7 @@ describe("servers that refuse part of a move", () => {
 	it("a refused MOVE and COPY change nothing", async () => {
 		await withServer("gmail", [refuse("UID MOVE"), refuse("UID COPY")], async (mcp, port) => {
 			const moved = await call(mcp, "move_email", { uid: 9, target_folder: "Archive" });
-			assert.match(moved.error, /Server refused to move or copy UID 9 to "Archive"; nothing changed/);
+			assert.match(moved.error, /Server refused to move or copy UID 9 to "Archive" \(it said "No"\); nothing changed/);
 			assert.ok((await inspect(port, "INBOX")).some((m) => m.uid === 9 && !m.flags.includes("\\Deleted")));
 			assert.ok(!(await inspect(port, "Archive")).some((m) => m.parsed.subject === "Message 9"));
 		});
@@ -894,7 +894,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			const res = await call(mcp, "move_email", { uids: [13, 15, 17], target_folder: LAYOUTS.plain.archive });
 			assert.ok(!res.error, res.error);
 			assert.deepEqual([res.moved, res.partial, res.partial_uids, res.failed], [[13, 17], true, [15], undefined]);
-			assert.match(textFor(res.source_message, 15), /^still in the source folder: copied.*\(do not retry\)$/);
+			assert.match(
+				textFor(res.source_message, 15),
+				/^still in the source folder: copied.*deleted \(it said "No"\) \(do not retry\)$/,
+			);
 			assert.match(textFor(res.source_message, 13), /^flagged \\Deleted in the source folder/);
 			const inbox = await inspect(port, "INBOX");
 			assert.ok(!byUid(inbox, 15).flags.includes("\\Deleted"), "UID 15 is still there, unflagged");
@@ -908,7 +911,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			assert.ok(!res.error, res.error);
 			assert.deepEqual([res.moved, res.partial, res.not_attempted], [[13, 17], undefined, undefined]);
 			assert.deepEqual(Object.keys(res.failed), ["15"]);
-			assert.match(textFor(res.failed, 15), /^Server refused to copy UID 15 to "INBOX\.Archive"; nothing changed$/);
+			assert.match(
+				textFor(res.failed, 15),
+				/^Server refused to copy UID 15 to "INBOX\.Archive" \(it said "No"\); nothing changed$/,
+			);
 			assert.equal(textFor(res.source_message, 15), undefined);
 			assert.ok(!byUid(await inspect(port, "INBOX"), 15).flags.includes("\\Deleted"));
 			assert.deepEqual((await inspect(port, LAYOUTS.plain.archive)).map((m) => m.parsed.subject).sort(), [
@@ -1062,7 +1068,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 				"source_message",
 			]);
 			assert.deepEqual([res.moved, res.partial, res.partial_uids, res.deleted_to], [[13, 17, 19], true, [15], trash]);
-			assert.match(textFor(res.source_message, 15), /^still in the source folder: copied.*\(do not retry\)$/);
+			assert.match(
+				textFor(res.source_message, 15),
+				/^still in the source folder: copied.*deleted \(it said "No"\) \(do not retry\)$/,
+			);
 			assert.match(textFor(res.source_message, 13), /^flagged \\Deleted in the source folder/);
 			assert.ok(
 				!byUid(await inspect(port, "INBOX"), 15).flags.includes("\\Deleted"),
@@ -1127,9 +1136,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 	});
 
 	it("a refused STORE leaves only that UID not_updated", async () => {
-		await withServer("gmail", [refuse("UID STORE", forUid(5))], async (mcp, port) => {
+		await withServer("gmail", [refuse("UID STORE", forUid(5), "Over the limit")], async (mcp, port) => {
 			const res = await call(mcp, "mark_email", { uids: [3, 5, 7], flagged: true });
 			assert.ok(!res.error, res.error);
+			assert.equal(res.reason, 'the server refused (it said "Over the limit")', "kept after UID 7 went well");
 			assert.deepEqual([res.updated, res.not_updated, res.not_found], [[3, 7], [5], []]);
 			const inbox = await inspect(port, "INBOX");
 			assert.deepEqual(
@@ -1144,17 +1154,27 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			const mark = (args: ToolArgs): Promise<Reply<"mark_email">> => call(mcp, "mark_email", { uid: 5, ...args });
 			assert.deepEqual(await mark({ flagged: true }), { uid: 5, folder: "INBOX", flags: ["\\Flagged"] });
 			const res = await mark({ seen: true, flagged: false });
-			assert.deepEqual(res, { uid: 5, folder: "INBOX", flags: [], not_updated: [5] });
+			assert.deepEqual(res, {
+				uid: 5,
+				folder: "INBOX",
+				flags: [],
+				not_updated: [5],
+				reason: 'the server refused (it said "No")',
+			});
 			assert.deepEqual(byUid(await inspect(port, "INBOX"), 5).flags, []);
 		});
 		await withServer("gmail", [refuse("UID STORE", forUid(5, /-FLAGS/i))], async (mcp) => {
 			const res = await call(mcp, "mark_email", { uid: 5, seen: true, flagged: false });
-			assert.deepEqual(res, { uid: 5, folder: "INBOX", flags: ["\\Seen"], not_updated: [5] }, "a refused removal too");
+			assert.deepEqual(
+				res,
+				{ uid: 5, folder: "INBOX", flags: ["\\Seen"], not_updated: [5], reason: 'the server refused (it said "No")' },
+				"a refused removal too",
+			);
 		});
 		assert.match(
 			// No setting changes mark_email's text.
 			organiseTools({ allowPermanentDelete: false }).find((t) => t.name === "mark_email")?.description ?? "",
-			/With uid the result has the email's flags as they are now, and not_updated/,
+			/With uid the result has the email's flags as they are now, and not_updated and reason/,
 		);
 	});
 });
@@ -1220,7 +1240,7 @@ describe("delete_email permanent=true on Gmail goes by way of Trash (B100)", () 
 			async (mcp, port) => {
 				const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
 				assert.deepEqual([res.deleted, res.partial, res.uid, res.folder], [false, true, 5, "INBOX"]);
-				assert.equal(res.source_message, `moved to "${TRASH}" as UID 1, but not removed there`);
+				assert.equal(res.source_message, `moved to "${TRASH}" as UID 1, but not removed there (it said "No")`);
 				assert.deepEqual(await subjects(port, TRASH), ["Message 5"]);
 			},
 			[refuse("UID EXPUNGE")],

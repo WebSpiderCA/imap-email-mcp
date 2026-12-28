@@ -39,6 +39,11 @@ On Gmail, `list_emails` with `hide_automated` can give `scanned` in place of `to
 - **On Gmail, `permanent: true` really deletes.** `delete_email` said that the email was deleted for good, but it was still in All Mail: when an
   email is removed from a folder there, Gmail only takes the label off. Now the server moves it to Trash first and removes it there, so it is gone from every
   folder. An email that was already in Trash was, and is, deleted for good. If you deleted emails in this way before, search All Mail for them.
+- **When the mail server refuses something, the error says why.** It used to be only `Command failed`, or `Server refused to save the
+draft` without a reason. Now the mail server's own words follow, as in `(it said "Over quota")`, in the errors and in the results that
+  report a refusal (`source_message`, `old_draft`, `draft`, `sent_copy`, `answered`); `mark_email` has a new field, `reason`, for them. When Gmail refuses
+  a read because another program moved or deleted an email at that moment, the error says that reading again usually works. A password
+  in those words is replaced, as in a refused login. See [Troubleshooting](docs/guide/troubleshooting.md#the-mail-server-refused-something).
 - **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first 4 KB of
   HTML hold no text, up to 32 KB are read now. The invisible characters that pad many newsletters (`&zwnj;`, soft hyphens) are left out
   of every preview, so they no longer take its 160 characters.
