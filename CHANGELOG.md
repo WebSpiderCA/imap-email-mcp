@@ -4,7 +4,7 @@ What changed in each release of this fork, newest first. Each version is tagged 
 Links point into the [README](README.md). Up to 2.1.1 these notes were the README's "What changed" sections; each
 tag up to `v2.1.1` still has them there.
 
-## [2.2.1] - Unreleased
+## [2.2.1] - 2026-12-28
 
 Fixes only: those of 2.3.0 to 3.0.1 that 2.2 needs too. It is a **security release**; update from 2.2.0 or earlier.
 
