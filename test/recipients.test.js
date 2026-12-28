@@ -54,12 +54,8 @@ describe('the recipients of a draft and a send', () => {
       [{ to: 'Ann <ann@x.com> bob@x.com, cat@x.com' }, 'Ann <ann@x.com> bob@x.com'],
       [{ to: 'Ann <ann@x.com> Bob <bob@x.com>' }, 'bob@x.com'],
       [{ to: 'bob@x.com Ann <ann@x.com>' }, 'bob@x.com'],
-      [{ to: '"Ann <ann@x.com>, bob@x.com' }, '"Ann <ann@x.com>, bob@x.com'],
-      // Quotes out of place, which hide a recipient from nodemailer or join two into one address.
-      [{ to: '5" pipes <ann@x.com>, 6" pipes <bob@x.com>' }, 'ann@x.com'],
       [{ to: '"Ann <ann@x.com>, "Bob <bob@x.com>' }, 'ann@x.com'],
       [{ to: '"ann@x.com, bob@x.com"' }, '"ann@x.com, bob@x.com"'],
-      [{ to: '["ann@x.com","bob@x.com"]' }, '["ann@x.com","bob@x.com"]'],
       [{ to: 'Ann <"ann@x.com">' }, 'Ann'],
       // A quoted local part is an address too.
       [{ to: 'Ann <ann@x.com> <"b b"@x.com>' }, '"b b"@x.com'],
@@ -68,7 +64,6 @@ describe('the recipients of a draft and a send', () => {
       [{ to: 'Ann <ann@x.com> ANN <ANN@x.com>' }, 'ANN@x.com'],
       [{ to: '<"a\\"b"@x.com> <ab@x.com>' }, 'ab@x.com'],
       [{ to: 'Ann <"ann"@x.com> Bob <"bob"@x.com>' }, '"bob"@x.com'],
-      [{ to: '\\"ann@x.com\\"' }, '\\"ann@x.com\\"'],
       [{ to: 'ann@x.com (bob@x.com)' }, 'bob@x.com'],
       [{ to: 'Bob, cat@x.com' }, 'Bob'],
       [{ to: 'Bob\nCat <cat@x.com>' }, 'Bob'],
@@ -200,6 +195,13 @@ describe('the recipients of a draft and a send', () => {
   it('refuses a double quote out of place, and says how to write such a name', async () => {
     const before = [smtp.received.length, (await inspect(port, drafts)).length];
     for (const to of [
+      '"Ann <ann@x.com>, bob@x.com',
+      '5" pipes <ann@x.com>, 6" pipes <bob@x.com>',
+      '["ann@x.com","bob@x.com"]',
+      '\\"ann@x.com\\"',
+      '"ann"x .a @y.com',
+      '"ann"x (c) . @y.com',
+      '5" pipes <bob@x.com>',
       '5"x 6" monitor <bob@x.com>',
       '5" pipes <"ann x"@x.com>, 6" pipes <bob@x.com>',
       '5ann@z.com, 5" "ann"@x.com',
@@ -237,7 +239,10 @@ describe('the recipients of a draft and a send', () => {
 
   it('reads a long run of quotes in one pass', () => {
     const start = performance.now();
-    assert.throws(() => recipientsArg({ to: '\\"'.repeat(100_000) }, 'to'), /can't be read as a recipient/);
+    assert.throws(() => recipientsArg({ to: '\\"'.repeat(100_000) }, 'to'), /has a double quote out of place/);
+    const name = '"\\"" '.repeat(50_000); // quotes that are all in place
+    assert.throws(() => recipientsArg({ to: name }, 'to'), /can't be read as a recipient/);
+    assert.equal(recipientsArg({ to: `${name}<ann@x.com>` }, 'to')?.length, 1);
     assert.ok(performance.now() - start < 2000);
   });
 

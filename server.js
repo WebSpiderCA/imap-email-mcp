@@ -1992,11 +1992,8 @@ const isWhole = (address, quoted) =>
 /** What may stand before a quoted string, besides another quoted string or a comment. */
 const BEFORE_QUOTED = /^[\s<,;:]?$/;
 
-/** Characters that go on right after a quoted string. */
-const GLUED = /[^\s<>(),;:"@.][^\s<>(),;:"@]*/y;
-
-/** White space, from a place in the text. */
-const BLANKS = /\s*/y;
+/** What stands right after a quoted string when nothing is glued to it, as in `"Ann"Lee`. */
+const AFTER_QUOTED = /^[\s<>(),;:"@.]?$/;
 
 /**
  * Find the end of a quoted string or a comment.
@@ -2018,39 +2015,22 @@ function closedAt(text, start) {
 }
 
 /**
- * Whether more of a local part goes on right after a quoted string: `"ann"x@y.com` would be read as annx@y.com.
- *
- * @param value The text.
- * @param end Where the quoted string ends.
- * @return True when characters stand there and then an "@", with white space and comments between them or not.
- */
-function isGluedLocal(value, end) {
-  GLUED.lastIndex = end;
-  if (!GLUED.test(value)) return false;
-  let i = GLUED.lastIndex;
-  while (i !== -1) {
-    BLANKS.lastIndex = i;
-    BLANKS.test(value);
-    i = BLANKS.lastIndex;
-    if (value.charAt(i) !== '(') return value.charAt(i) === '@';
-    i = closedAt(value, i);
-  }
-  return false;
-}
-
-/**
  * Whether a double quote in a recipient text is out of place, as in `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is
  * read as Bob alone with Ann in the name. What such a text means is a guess, so it is refused as a whole.
  *
  * @param value One header as the message has it, or a line of the caller's recipients.
  * @return True when a quote doesn't stand where a quoted string can start (BEFORE_QUOTED, or after another one or a comment
- *   with nothing or one dot between them), isn't closed, is in a comment that isn't, or goes on (isGluedLocal).
+ *   with nothing, blanks or one dot between them), isn't closed, or is in a comment that isn't. Also when characters are glued
+ *   to a quoted string on the way to an "@", since `"ann"x@y.com` is read as annx@y.com; in a name before a "<" they may be.
  */
 function hasMisplacedQuote(value) {
   let lastEnd = 0; // where the last quoted string or comment ended
+  let isGlued = false; // whether characters are glued to a quoted string of this entry
   for (let i = 0; i < value.length; ) {
     const char = value.charAt(i);
     if (char !== '"' && char !== '(') {
+      if (char === '@' && isGlued) return true;
+      if (/[<,;:]/.test(char)) isGlued = false;
       i++;
       continue;
     }
@@ -2058,7 +2038,7 @@ function hasMisplacedQuote(value) {
     if (char === '"' && !isAfterLast && !BEFORE_QUOTED.test(value.charAt(i - 1))) return true;
     const end = closedAt(value, i);
     if (end === -1) return value.includes('"', i);
-    if (char === '"' && isGluedLocal(value, end)) return true;
+    if (char === '"' && !AFTER_QUOTED.test(value.charAt(end))) isGlued = true;
     i = lastEnd = end;
   }
   return false;
@@ -2093,6 +2073,7 @@ function lostAddress(line, read) {
  *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field, line) {
+  if (hasMisplacedQuote(line)) throw misplacedQuote(field, line.trim());
   const out = [];
   const { quoted } = findAddresses(line);
   const quotedLocals = new Set(quoted.map(unquoted));
@@ -2110,7 +2091,6 @@ function parseLine(field, line) {
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
   const lost = lostAddress(line, read);
   if (lost !== undefined) throw unreadable(field, lost);
-  if (hasMisplacedQuote(line)) throw misplacedQuote(field, line.trim());
   return out;
 }
 
