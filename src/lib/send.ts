@@ -10,7 +10,7 @@ import type { AddressObject, EmailAddress, ParsedMail } from "mailparser";
 
 import type { AccountConfig } from "../types/index.ts";
 import type { replyContext } from "./compose.ts";
-import { getErrorMessage, ImapError, InputError } from "./errors.ts";
+import { ImapError, InputError } from "./errors.ts";
 import { openFolder, saveMessage } from "./folderCommands.ts";
 import { dateValue, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
@@ -19,6 +19,7 @@ import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
 import { senderAddress } from "./recipients.ts";
 import type { RecipientField } from "./recipients.ts";
+import { messageWithoutAdvice, serverSaid } from "./refusals.ts";
 import { parseUid } from "./validation.ts";
 
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
@@ -90,11 +91,11 @@ export async function markAnswered(client: AnsweredClient, target: ReplyTarget):
 			return `failed: UID ${uid} is no longer in "${target.folder}"`;
 		}
 		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true }))) {
-			return "failed: the server refused to set the flag";
+			return `failed: the server refused to set the flag${serverSaid(client, "STORE")}`;
 		}
 		return "set";
 	} catch (err) {
-		return `failed: ${getErrorMessage(err)}`;
+		return `failed: ${messageWithoutAdvice(err)}`;
 	}
 }
 
@@ -154,10 +155,10 @@ export async function markAnsweredById(
 		if (exact.length > 1) return "more than one message in INBOX has that Message-ID";
 		const uid = parseUid(exact[0]);
 		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true })))
-			return "failed: the server refused to set the flag";
+			return `failed: the server refused to set the flag${serverSaid(client, "STORE")}`;
 		return "set";
 	} catch (err) {
-		return `failed: ${getErrorMessage(err)}`;
+		return `failed: ${messageWithoutAdvice(err)}`;
 	}
 }
 

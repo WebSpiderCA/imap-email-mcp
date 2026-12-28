@@ -1968,7 +1968,10 @@ describe("a server that refuses SEARCH", () => {
 			await mcp.close();
 			await new Promise<void>((resolve) => server.close(resolve));
 		});
-		assert.match((await call(mcp, "list_emails")).error, /refused to search "INBOX"/);
+		assert.match(
+			(await call(mcp, "list_emails")).error,
+			/refused to search "INBOX" \(the server said "Search disabled"\)$/,
+		);
 		assert.match((await call(mcp, "search_emails", { subject: "x" })).error, /refused to search/);
 		assert.match((await call(mcp, "mark_email", { uid: 1, seen: true })).error, /refused to search/);
 		assert.match((await call(mcp, "delete_email", { uid: 1 })).error, /refused to search/);

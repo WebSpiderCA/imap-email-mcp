@@ -27,6 +27,7 @@ import {
 } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { loggerOf } from "./logger.ts";
+import { nameRefusals, serverSaid } from "./refusals.ts";
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = "Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.";
@@ -169,8 +170,8 @@ export function withShortTimeout(account: AccountConfig, upload: number = 0): Ac
  * with IMAP_TLS; else, with IMAP_REQUIRE_TLS, the login only after STARTTLS (imapTlsError reports a refusal), and
  * without it imapflow's opportunistic STARTTLS. The certificate is checked unless IMAP_TLS_REJECT_UNAUTHORIZED is
  * false. The client identifies itself (IMAP ID) by name and version only. A refused login is reported by loginError,
- * and a connection's 'error' event is printed on stderr with the password replaced (redactSecret): no password reaches
- * a result or a log. Both are events of the log too (loggerOf). With the config's `readLimit` all of it, the connect
+ * a refused command later on has the server's words in its error (nameRefusals), and a connection's 'error' event is
+ * printed on stderr with the password replaced (redactSecret): no password reaches a result or a log. Both are events of the log too (loggerOf). With the config's `readLimit` all of it, the connect
  * included, takes no longer than that (withinLimit).
  *
  * @param config The account's config: its IMAP settings and name.
@@ -239,6 +240,7 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 				}));
 			throw refused;
 		}
+		nameRefusals(client, { user: config.imap.user, pass: config.imap.pass });
 		try {
 			return await fn(client);
 		} finally {
@@ -372,8 +374,8 @@ export function hasCap(client: ImapFlow, name: string): boolean {
  * @param client The connected client, with `folder` open.
  * @param query The search, as imapflow takes it.
  * @param folder The open folder's name, for the error.
- * @return The UIDs found (empty for no matches). Rejects with an ImapError naming the folder when the server refuses
- *   the search (imapflow's false) or no folder is open (its undefined), and with imapflow's error otherwise.
+ * @return The UIDs found (empty for no matches). Rejects with an ImapError naming the folder, with the server's words, when
+ *   it refuses the search (imapflow's false) or no folder is open (its undefined), and with imapflow's error otherwise.
  */
 export async function searchUids(
 	client: Pick<ImapFlow, "search">,
@@ -381,6 +383,6 @@ export async function searchUids(
 	folder: string,
 ): Promise<number[]> {
 	const uids = await client.search(query, { uid: true });
-	if (!uids) throw new ImapError(`The server refused to search "${folder}"`);
+	if (!uids) throw new ImapError(`The server refused to search "${folder}"${serverSaid(client, "SEARCH")}`);
 	return uids;
 }

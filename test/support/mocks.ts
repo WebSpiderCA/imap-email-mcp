@@ -404,16 +404,17 @@ export async function appendRaw(
  *
  * @param command The command (`UID STORE`), one the server or an earlier plugin has.
  * @param when Whether to refuse the command, given as it was sent; every one by default.
+ * @param text What the server says with the NO.
  * @return The plugin.
  */
 export const refuse =
-	(command: string, when: (data: string) => boolean = () => true): MockPlugin =>
+	(command: string, when: (data: string) => boolean = () => true, text: string = "No"): MockPlugin =>
 	(server) => {
 		const original = server.getCommandHandler(command) as CommandHandler;
 		server.setCommandHandler(command, (connection, parsed, data, callback) => {
 			if (when(data)) {
 				connection.send(
-					{ tag: parsed.tag, command: "NO", attributes: [{ type: "TEXT", value: "No" }] },
+					{ tag: parsed.tag, command: "NO", attributes: [{ type: "TEXT", value: text }] },
 					command,
 					parsed,
 					data,

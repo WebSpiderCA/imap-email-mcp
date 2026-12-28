@@ -26,6 +26,7 @@ import { readMail } from "./mailText.ts";
 import { htmlSkippedHint, messageText } from "./message.ts";
 import { copyShape, firstId, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews } from "./messageParts.ts";
+import { messageWithoutAdvice } from "./refusals.ts";
 import { arrival, summarize } from "./search.ts";
 
 /** The client include_text reads with: imapflow's, of which mailboxOpen, fetchAll (fetchByUid) and usable are used. */
@@ -514,7 +515,7 @@ export async function newerInThread(
 		found = await findThread(client, config, folder, uid);
 	} catch (err) {
 		return {
-			status: `not checked: the conversation could not be read (${getErrorMessage(err)})`,
+			status: `not checked: the conversation could not be read (${messageWithoutAdvice(err)})`,
 		};
 	}
 	if (found.unlinked)

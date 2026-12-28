@@ -8,7 +8,7 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 `overrides` don't reach an install, and packing `mailparser` inside the package broke npm commands for users
 ([B91](specs/B91-bundle-mailparser.md)).
 
-**Base:** branch `backlog-v3.0.1`, cut from `main` at 3.0.0. **Reviewer:** `omp` (D23). The gate is
+**Base:** branch `backlog-v3.0.1`, cut from `main` at 3.0.0. **Reviewer:** `omp` (D23); a task's branch is made once the one before is approved (D69). The gate is
 [3.0's](PLAN-3.0.md#gate-every-item).
 
 | Item | What | Size | Status |
@@ -18,7 +18,7 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 | **B98** | `hide_automated` works on Gmail | S | Built; reviewed by omp |
 | **B99** | Previews of newsletters | S | Built; reviewed by omp |
 | **B100** | `permanent: true` on Gmail really deletes | S | Built; reviewed by omp |
-| **B101** | A refusal gives the mail server's reason | S | To do |
+| **B101** | A refusal gives the mail server's reason | S | Built; reviewed by omp |
 
 ## B96
 
@@ -125,6 +125,19 @@ From the same tests. When Gmail refuses a command, the error is only `Command fa
   the error should say so.
 - Twice Gmail refused to save a draft, while many connections were open at once. The reason wasn't recorded, and it didn't come back in the later runs.
 
+Now every refusal has the server's words: on one line, at most 300 characters, the password replaced, as a refused login already had. `imapflow` gives only `false` for a
+refused search, flag change, copy, move or expunge, so [`refusals.ts`](../../src/lib/refusals.ts) takes the words where each command ends, on `imapflow`'s internal `exec`
+(`search.ts` calls it too). The advice to read again is only given for a refused read, and speaks only of reading.
+Unchanged: `the mailbox is full` and `it is larger than the server takes` stand in place of the words.
+
+**Review (omp):** nothing high. Fixed: each error keeps its own words (a folder whose LIST was refused got an older refusal's, and a COPY refused without words got the MOVE's); the words
+that were still missing for a refused EXPUNGE, for Drafts or Trash that can't be opened again, and for the original of a copy on Gmail; the advice to read again is conditional, and left out of the
+result of a sent email; wording in the docs. Accepted: no extra warning about the words in every tool's description. They are one line in quotes, named as the server's, and a mail server that wants
+to mislead can write the emails themselves. `mark_email` with several UIDs gives the words of one refusal, not one for each UID.
+
+**Fix check (omp):** two leftovers, fixed: an original that had `\Deleted` already lost the words of a refused flag, and one whose EXPUNGE and next read were both refused was said not to be flagged. An operation of `imapflow`
+that gives `false` without sending anything can't get an earlier one's words any more. Accepted: "Check its name" also stands after a refused LIST, and the words are kept by a promise nobody waits for, which can't fail with `imapflow`'s errors.
+
 ## Tests on real mailboxes
 
 What D68 covers, on two of the owner's mailboxes: Gmail (an INBOX of about 62,000 emails) and a Dovecot server at a web host (17). Each result was compared with
@@ -184,6 +197,7 @@ connection lost while sending or moving, and mail servers without UIDPLUS or MOV
 | D66 | 2026-12-27 | The owner ("Accept it"): with the fixed `mailparser`, a stored draft's recipient that can be read in two ways is refused by `send_draft` and `update_draft`, and shown as one text in quotes when read ([B96](specs/B96-mailparser-fixed-release.md)). |
 | D67 | 2026-12-27 | The owner ("Fix it"): `hide_automated` on Gmail is fixed in 3.0.1, as B98, though the release was to hold dependencies only. |
 | D68 | 2026-12-27 | The owner ("We can do more in 3.0.1 better to test existing functionality before 3.1"): the Gmail live validation, planned for 3.1 (3.0's D63), is done in 3.0.1, with its fixes. |
+| D69 | 2026-12-28 | The owner ("Moving forward on this project we branch of the previous task only after it is approved by omp"): the next task's branch is made only once `omp` has approved the previous task, which means that its last check leaves nothing to fix. 3.0.1's four branches were made before this. |
 
 ## Close
 
