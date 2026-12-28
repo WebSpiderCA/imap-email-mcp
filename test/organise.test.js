@@ -1,4 +1,4 @@
-// The organise group: mark_email, move_email and delete_email, one UID and bulk, on servers that refuse part of it.
+// The organise group: mark_email and move_email (one UID and bulk) and delete_email, on servers that refuse part of it.
 // End-to-end: the MCP server runs in-process against a mock IMAP server (hoodiecrow-imap)
 // and a capturing SMTP server (smtp-server). Two IMAP layouts are covered:
 //   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE

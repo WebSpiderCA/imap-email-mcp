@@ -1,12 +1,12 @@
 // 2.1's own features (reply_all and quotes, signatures, attachments, send_draft, uids, all_folders) together with the
 // fixes of 2.1.2: each fix has its own tests elsewhere, mostly on one plain email, and here it meets what 2.1 added.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { call, connectMcp, envFor, sendEnv } from './support/mcp.js';
-import { appendRaw, attachmentRoot, inspect, LAYOUTS, mime, refuse, startImap, startSmtp, unsolicitedFetch } from './support/mocks.js';
+import { appendRaw, attachmentRoot, inspect, LAYOUTS, mime, MUTATING_COMMANDS, recordCommands, refuse, startImap, startSmtp, unsolicitedFetch } from './support/mocks.js';
 
 const { archive, drafts, sent, trash } = LAYOUTS.gmail;
 
@@ -90,20 +90,26 @@ describe('drafts and sending them, with the fixes of 2.1.2', () => {
     });
   });
 
-  it("a forwarded message that a mail program saved as a draft: the signature goes above it, not into the other's text", async () => {
-    const { dir } = attachmentRoot();
+  it("a forwarded message that a mail program saved as a draft: its sender's signature isn't taken for the owner's", async () => {
+    const { base, dir } = attachmentRoot();
     const file = join(dir, 'signature.txt');
     writeFileSync(file, 'Me, Inc.');
     await withServers({ settings: { SIGNATURE_FILE: file } }, async ({ mcp, port }) => {
       const theirs = '---------- Forwarded message ----------\r\nFrom: Ann <ann@example.com>\r\n\r\nhello\r\n\r\n-- \r\nAnn, Ltd.\r\n';
       const raw = `From: testuser@example.com\r\nTo: bob@example.com\r\nSubject: Fwd: plan\r\n\r\nsee below\r\n\r\n${theirs}`;
       const uid = await put(port, drafts, raw, ['\\Draft']);
-      const res = await call(mcp, 'update_draft', { uid, body: 'new text' });
+      const kept = theirs.replaceAll('\r\n', '\n');
+      const res = await call(mcp, 'update_draft', { uid, body: `see page 2\n\n${kept}` });
       assert.ok(!res.error, res.error);
       const { text } = (await inspect(port, drafts)).at(-1).parsed;
-      assert.match(text, /^new text\n/);
-      assert.doesNotMatch(text, /Ann, Ltd\./, "the other's signature isn't taken for the owner's");
+      assert.match(text, /^see page 2\n/);
+      assert.match(text, /\n-- \nAnn, Ltd\.\n\n-- \nMe, Inc\.\n$/, 'the owner has a signature of their own');
+      // The new version has it, so another change doesn't add a second one.
+      const again = await call(mcp, 'update_draft', { uid: res.new_uid, body: text });
+      assert.ok(!again.error, again.error);
+      assert.equal((await inspect(port, drafts)).at(-1).parsed.text.split('Me, Inc.').length, 2);
     });
+    rmSync(base, { recursive: true, force: true });
   });
 });
 
@@ -157,6 +163,34 @@ describe('a server that reports a change by another program in the middle of a l
         const found = await call(mcp, 'search_emails', { unseen_only: false, limit: 2 });
         assert.deepEqual(found.messages.map((m) => m.uid), plain.messages.map((m) => m.uid), found.error);
       }
+    });
+  });
+});
+
+describe('a mail server that ignores the letter case of folder names', () => {
+  it("another spelling of Trash is still Trash, and another spelling of a move's source is the same folder", async () => {
+    const { archive: filed, trash } = LAYOUTS.plain;
+    /** A mock server's plugin: a folder's name is found in any letter case. */
+    const ignoresCase = (server) => {
+      const exact = server.getMailbox;
+      server.getMailbox = function getMailbox(path) {
+        const known = Object.keys(this.folderCache).find((name) => name.toLowerCase() === path.toLowerCase());
+        return exact.call(this, known ?? path);
+      };
+    };
+    const sent = [];
+    await withServers({ layout: 'plain', plugins: ['UIDPLUS', ignoresCase, recordCommands(MUTATING_COMMANDS, sent)] }, async ({ mcp, port }) => {
+      const raw = 'From: ann@example.com\r\nSubject: kept\r\n\r\nhi\r\n';
+      const inTrash = await put(port, trash, raw);
+      const inFiled = await put(port, filed, raw);
+      sent.length = 0;
+      for (const folder of [trash.toUpperCase(), trash.toLowerCase()]) {
+        const { error } = await call(mcp, 'delete_email', { uid: inTrash, folder });
+        assert.ok(error?.startsWith(`Error: The email is already in Trash ("${trash}").`), `${folder}: ${error}`);
+      }
+      const { error } = await call(mcp, 'move_email', { uid: inFiled, source_folder: filed.toUpperCase(), target_folder: filed });
+      assert.match(error ?? '', /^Error: source_folder and target_folder are the same folder on this server/);
+      assert.deepEqual(sent, [], 'nothing was changed');
     });
   });
 });

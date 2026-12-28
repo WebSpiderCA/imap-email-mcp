@@ -14,7 +14,7 @@ describe('the no-delay preload (B18, D40)', () => {
   // process fails the first test below (B18 N2).
   const loaded = process.execArgv.some((arg) => /(^|[\\/])nodelay\.js$/.test(arg));
   const underNpmTest = process.env.npm_lifecycle_event === 'test';
-  // Node keeps a socket's setNoDelay setting under an internal symbol (Node 22, 24 and 26 in CI); undefined if a
+  // Node keeps a socket's setNoDelay setting under an internal symbol (Node 20 and 22 in CI); undefined if a
   // release drops it, which fails the second test rather than passing it.
   const noDelayOf = (socket) => {
     const key = Object.getOwnPropertySymbols(socket).find((s) => s.description === 'kSetNoDelay');

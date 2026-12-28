@@ -390,7 +390,7 @@ Once configured, use natural language:
 - The text after it is the mail server's own reason. Gmail and some other providers need an app password.
 
 **"The connection was lost while moving UID … (its state is unknown: …)"** (`move_email` and `delete_email`)
-- The connection dropped while that email was being moved: it may be in the source folder, the target, or both. Check both folders before moving it again. The UIDs after it are in `not_attempted`, untouched; moving them again is safe.
+- The connection dropped while that email was being moved: it may be in the source folder, the target, or both. Check both folders before moving or deleting it again. With `uids` (`move_email` only), the UIDs after it are in `not_attempted`, untouched; moving them again is safe.
 
 **"unknown whether it was sent"** (`send_email`, `send_draft`)
 - The SMTP connection failed (a timeout, or a dropped connection) after the message data was handed over and before the server answered, so the server may have the message. Check Sent (if your provider files sent mail itself) or ask a recipient before sending again; a retry may send it twice. `send_draft` leaves the draft in Drafts and, until the server restarts, refuses to send that draft again (`was sent earlier by this server ... it is not sent again`): if it didn't go out, send it from your mail client. A refusal (the server's reply, or a failure before the data) is a plain error: nothing was sent.
@@ -512,7 +512,7 @@ drafts that they used to take (all under Changed below). Results have more in th
   for good is an error that says that its state isn't known, on every mail server.
 - **A move or a delete cut off by a lost connection says that its state isn't known.** With one `uid`, `move_email` and
   `delete_email` could say "Server refused to copy …; nothing changed", or only "Connection not available", when the email
-  had been moved or copied already. Now they say to check both folders before trying again, as they did with `uids`. When
+  had been moved or copied already. Now they say to check both folders before trying again, as `move_email` did with `uids`. When
   the copy is known to be made, the result is `partial` and says that the original may still be there, where it said that the
   server refused to flag it; `send_draft` says the same of the draft it sent.
 - **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first
@@ -527,6 +527,8 @@ drafts that they used to take (all under Changed below). Results have more in th
   been moved into a folder took the place of newer mail. A folder that can't be put in that order is in `folders_by_uid`.
 - **`delete_email` and `move_email` know a folder by its other spellings:** `Trash` and `INBOX.Trash` are the same folder on
   some servers, and an email that was in Trash already could be copied into it again. That is refused now.
+- **A forwarded message that a mail program saved as a draft gets your signature** when `update_draft` gives it a new body
+  that keeps the forwarded text. The signature of the forwarded email's sender was taken for yours, so yours was left out.
 - `update_draft` saves the new version with its `\Draft` flag on servers that don't let clients keep it, so `send_draft` takes it.
   When the old draft can't be removed after that, the result is `partial`, not an error that invites a second try.
 - A reply's quote is marked `[quoted text truncated]` only when its text was cut, not when the email had a large attachment.

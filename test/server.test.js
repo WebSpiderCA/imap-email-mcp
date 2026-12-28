@@ -1795,7 +1795,7 @@ for (const layout of Object.keys(LAYOUTS)) {
 
 // R2.2 (DG1, DG3): a server whose personal namespace is "INBOX." (Courier, a cPanel Dovecot). imapflow adds the prefix
 // to a name without it, so "Trash" and "INBOX.Trash" open the same mailbox; a server that ignores case opens "trash"
-// (INBOX.trash) and "INBOX.TRASH" too. Every spelling of Trash is refused by delete_email (bulk and single), and move_email's same-folder check sees
+// (INBOX.trash) and "INBOX.TRASH" too. Every spelling of Trash is refused by delete_email, and move_email's same-folder check sees
 // through it, before any command that changes a message; a real folder that differs only in case is still another one.
 describe('a namespace-prefixed server: Trash and a move\'s source by any spelling (R2.2, DG1, DG3)', () => {
   const msgs = (tag) => Array.from({ length: 3 }, (_, i) => ({ raw: `Subject: ${tag} ${i + 1}\r\nMessage-ID: <${tag}-${i + 1}@example.com>\r\n\r\nbody\r\n` }));
@@ -5862,7 +5862,7 @@ describe('2.2 sweep: update_draft appends before Drafts is opened read-write (2.
   });
 });
 
-// R2.2: a reply's IDs (SE4, SE8), a forward's options (CO9) and signatures (CS7, CS8), and update_draft's removal
+// R2.2: a reply's IDs (SE4, SE8), signatures (CS8), and update_draft's removal
 // (the sweep's leftover). INBOX: UID 1 has a 1,200-character Message-ID, also in its References; UID 2 has 25
 // References; UID 3 ends its text with its sender's own signature; UID 4's Message-ID and References are UTF-8 (RFC 6532).
 describe('plain layout: replies and update_draft (R2.2, SE4, SE8)', () => {

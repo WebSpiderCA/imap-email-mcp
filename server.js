@@ -7,8 +7,8 @@
  * - Email content is untrusted input to the model. Anything that cannot be undone or that sends
  *   data out of the mailbox (send_email, send_draft, permanent delete) is off unless the operator enables it.
  * - Every UID is validated as a single positive integer, so a value like "1:*" (IMAP for
- *   "every message") can never reach a STORE, MOVE or EXPUNGE. mark_email, move_email and delete_email (to Trash only)
- *   also take a list (uids): each entry is validated the same way, and the change is made one UID at a time.
+ *   "every message") can never reach a STORE, MOVE or EXPUNGE. mark_email and move_email also take a list (uids):
+ *   each entry is validated the same way, and the change is made one UID at a time.
  * - Nothing expunges messages other than the one named: permanent removal uses UID EXPUNGE
  *   (UIDPLUS) or is refused.
  * - Messages are built with nodemailer's MailComposer, which encodes headers, so CR/LF in a
@@ -594,11 +594,11 @@ export function parseUid(value, field = 'uid') {
   return n;
 }
 
-/** The most UIDs one mark_email, move_email or delete_email call takes in uids. */
+/** The most UIDs one mark_email or move_email call takes in uids. */
 const MAX_BULK = 200;
 
 /**
- * mark_email's, move_email's and delete_email's target: exactly one of uid (returned as { uid }) and uids (returned
+ * mark_email's and move_email's target: exactly one of uid (returned as { uid }) and uids (returned
  * as { uids }). uids is a list of 1 to MAX_BULK entries, counted as given; each entry passes parseUid on its own (the
  * error names its position), and duplicates are dropped, keeping the order of first appearance. A uid or uids of null
  * counts as not given.
@@ -4079,7 +4079,7 @@ async function partitionExisting(client, uids, folder) {
 }
 
 /**
- * move_email and delete_email with uids: one existence check, then tryMove for each UID found, so every MOVE, COPY,
+ * move_email with uids: one existence check, then tryMove for each UID found, so every MOVE, COPY,
  * STORE and EXPUNGE names one validated UID and each message's outcome is its own. A UID whose original is, or may be, still in
  * the source folder after the copy is partial (do not retry it); one the server refused (tryMove's "nothing changed") is
  * failed and the rest go on, unless it asks to wait. Any other error, or a connection lost, stops the run: that UID is failed with its state
@@ -5158,7 +5158,7 @@ const uidProp = (description = 'Message UID (a single number from list_emails or
   minimum: 1,
   description,
 });
-/** mark_email's, move_email's and delete_email's list of UIDs, the alternative to uid. */
+/** mark_email's and move_email's list of UIDs, the alternative to uid. */
 const uidsProp = (verb) => ({
   type: 'array',
   items: { type: 'integer', minimum: 1 },
@@ -5498,7 +5498,7 @@ export function toolDefinitions(config) {
             ? {
                 permanent: {
                   type: 'boolean',
-                  description: 'Delete for good instead of moving to Trash (default false); one uid only, not with uids',
+                  description: 'Delete for good instead of moving to Trash (default false)',
                 },
               }
             : {}),
