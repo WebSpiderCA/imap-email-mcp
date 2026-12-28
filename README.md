@@ -378,7 +378,7 @@ Once configured, use natural language:
 - Nothing was changed. After the first, turn on *Show in IMAP* for Trash in Gmail's settings, under Labels. After the second, try again later, or delete the email in Gmail.
 
 **"Draft UID ... has "..." in cc, which can't be read as a recipient"** (`send_draft`, `update_draft`)
-- The draft was saved like that, often because you were still typing a name in your mail program: a name without an address, two addresses without a comma between them, or a name with an `@` in it that isn't in double quotes. Nothing was sent or changed. Correct it in your mail program, or have the assistant give `update_draft` that field again, with every address.
+- The draft was saved like that, often because you were still typing a name in your mail program: a name without an address, two addresses without a comma between them, a name with an `@` in it that isn't in double quotes, or a double quote out of place, as in `5" pipes`. Nothing was sent or changed. Correct it in your mail program, or have the assistant give `update_draft` that field again, with every address.
 
 **"flagged \Deleted but not removed ... (do not retry)"** / **"unchanged: the server refused to flag it as deleted"** (`delete_email` with `permanent: true`)
 - The permanent removal didn't happen. With the first message the result has `partial: true` and the email is flagged deleted; your mail client purges it. With the second nothing changed. Either way `deleted` is false.
@@ -406,7 +406,9 @@ Once configured, use natural language:
 
 **"to: "..." can't be read as a recipient, so nothing was saved or sent"** (`create_draft`, `update_draft`, `send_email`; also `cc` and `bcc`)
 - A name without an address, or two addresses without a comma between them. Separate addresses with commas or line breaks, and put a name that holds a comma or an `@` in double quotes: `"Lee, Ann" <ann@example.com>`.
-- "has a double quote out of place": a name with a quote in it, such as `5" pipes`, is written `"5\" pipes" <bob@example.com>`.
+
+**"to: "..." has a double quote out of place, so nothing was saved or sent"** (`create_draft`, `update_draft`, `send_email`; also `cc` and `bcc`)
+- A double quote isn't closed or stands in the middle of a name, such as `5" pipes`. Write it as `"5\" pipes" <bob@example.com>`.
 
 **"Draft UID ... was already sent by this server at ... it is not sent again"** (`send_draft`)
 - This server sent the draft before (the message says when), but it is still in Drafts because it couldn't be removed. Delete it in your mail client. To send it a second time on purpose, change it with `update_draft` first.
