@@ -569,6 +569,28 @@ describe("what an email has in it besides words", () => {
 		assert.equal(String((await last(drafts)).parsed.text).trim(), `See ${picture} here`);
 	});
 
+	it("update_draft keeps such a picture in the text also when it removes or replaces the HTML", async () => {
+		const { drafts } = LAYOUTS.gmail;
+		const both = mime("alternative", [
+			`Content-Type: text/plain\r\n\r\nSee ${picture} here`,
+			"Content-Type: text/html\r\n\r\n<p>See</p>",
+		]);
+		const onlyHtml = `${HTML}<p>See ${picture} here</p>\r\n`;
+		for (const [rest, html] of [
+			[both, ""],
+			[onlyHtml, ""],
+			[both, `<p>See ${picture} here</p>`],
+		] as const) {
+			await appendRaw(port, drafts, message("own", rest), ["\\Draft"]);
+			const res = await call(client, "update_draft", { uid: (await last(drafts)).uid, html });
+			assert.equal(res.updated, true, res.error);
+			const saved = await last(drafts);
+			// Made from HTML, the text is wrapped before and after so long a word.
+			assert.equal(String(saved.parsed.text).trim().replace(/\s+/g, " "), `See ${picture} here`);
+			assert.ok(!saved.raw.includes("[left out]"));
+		}
+	});
+
 	it("an invitation's file still asks for an answer", async () => {
 		const { drafts } = LAYOUTS.gmail;
 		const rest = mime("mixed", ["Content-Type: text/plain\r\n\r\nCome", invitation]);

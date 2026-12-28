@@ -621,7 +621,7 @@ export const draftHandlers = {
 				replyTo: keptAddresses(p.replyTo),
 				subject: oneLine(pick("subject", p.subject || "")),
 				// With html "" the HTML goes and its text stays, also when the draft had no plain text beside it.
-				text: made ? made.text || undefined : pick("body", (newHtml ? old.text : p.text) || ""),
+				text: made ? made.text || undefined : pick("body", (newHtml ? old._fullText : p.text) || ""),
 				html: html ?? (newBody ? undefined : p.html || undefined),
 				// The stored IDs of at most 900 bytes, as a reply writes them (R2.2, SE4)
 				inReplyTo: firstId(p.inReplyTo),

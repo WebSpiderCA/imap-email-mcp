@@ -449,6 +449,20 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
 - **Audit:** an Opus audit of `main...` the stack head (4 lenses), then its fixes in their own PR with an omp review.
 - **Close:** then the close as above.
 
+### Left over from 3.0.1's reviews (D75)
+
+Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch releases found, for the sweep:
+
+- `Ann <ann@x.com (oops <bob>`, with a comment that isn't closed inside the first brackets, is taken as `ann@x.com`; `Ann <foo <bob@x.com>` as `bob@x.com`. The
+  descriptions of `secondAddress` and `parseLine` say otherwise.
+- A picture written into a text or HTML that isn't base64 (an SVG as `data:image/svg+xml,%3Csvg...`) still uses up what is shown. HTML with over 512 KB of
+  such a picture between its tags isn't turned into text.
+- A preview reads only the first 4 KB of a text, so words after a long picture in it are still missing there.
+- An invitation's `method` with a digit in it is dropped. No standard one has a digit.
+- Wording: `messageParts` doesn't name `method`; `storedSignatureBlocks` doesn't name the signature that starts with a forwarded line; the reference says
+  that a table's cells have a space between them, and with a block in each cell it is a line break.
+- B105's tool description can only say that `MOVE_TARGETS` applies, and not name each account's folders.
+
 ## Not in 3.1 (recorded, for a later decision)
 
 From the same comparison (D45):
@@ -520,3 +534,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D72 | 2026-12-28 | The owner: look at nikolausm/imap-mcp-server's latest version (MIT; ideas only, no code taken) for features that are in neither this server nor this plan, then: add the first three ("Lets add the first 3 to 3.1 backlog"). They are B105 (the folders mail can be moved to), B106 (German subject prefixes) and a reason in B88's audit log. The names, bounds and defaults are Claude's, and the owner may change any before an item is built. The DMARC report reader and Outlook's reply format are recorded under "Not in 3.1". |
 | D73 | 2026-12-28 | The owner: look through the forks of nikolausm/imap-mcp-server and their pull requests for features (read only; ideas only, no code taken), then: add the four that Claude recommended ("Add all four"). They are B107 (save an email as a file), B108 (copy an email), B109 (folders outside the account's own tree) and B110 (the installer for Claude Desktop). The names, bounds and defaults are Claude's, and the owner may change any before an item is built. |
 | D74 | 2026-12-28 | The owner: B76 also reports the spam score that the mail server itself wrote into the email ("Add it"). This server still computes none of its own, looks nothing up, and acts on none. |
+| D75 | 2026-12-28 | The owner ("Switch to it"): a review ends when nothing that matters is left. Fixed at once: lost or wrong mail, wrong recipients, security, crashes, and what is noticed in normal use; `omp` then checks only that fix. Rare cases and wording go on a list for the next release's sweep. This replaces the part of 3.0.1's D69 by which a check had to leave nothing at all to fix; a task's branch is still made only once the one before is approved. |

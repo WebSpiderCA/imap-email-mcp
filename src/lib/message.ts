@@ -93,8 +93,8 @@ type MessageHead = {
 /**
  * What readMessage gives after the headers, in this order: the text's window, the trimmed text's fields, why the HTML
  * isn't in the text when it should be (`html_skipped`), the HTML's window (or `has_html` when it isn't asked for), the attachment list (with `structure`), and `_raw`, mailparser's whole
- * result, and `_source`, the message's bytes, for update_draft's own use (publicMessage strips both before a result is
- * returned).
+ * result, `_source`, the message's bytes, and `_fullText`, the whole text with the bytes of pictures written into it, for
+ * update_draft's own use (publicMessage strips the three before a result is returned).
  */
 type MessageBody = { text: string } & WindowFields<"text"> &
 	Partial<TrimFields> & { html?: string } & WindowFields<"html"> & {
@@ -104,13 +104,14 @@ type MessageBody = { text: string } & WindowFields<"text"> &
 		attachments_not_listed?: number;
 		_raw: ParsedMail;
 		_source: Buffer;
+		_fullText: string;
 	};
 
 /** A message read whole (readMessage's result). */
 type ReadMessage = MessageHead & MessageBody;
 
-/** A message read whole as a tool returns it: without `_raw` and `_source` (publicMessage's result). */
-type PublicMessage = Omit<ReadMessage, "_raw" | "_source">;
+/** A message read whole as a tool returns it: without what is for internal use only (publicMessage's result). */
+type PublicMessage = Omit<ReadMessage, "_raw" | "_source" | "_fullText">;
 
 /**
  * Give a window of `text` from `offset`, at most `max` characters.
@@ -270,7 +271,7 @@ export const htmlSkippedHint = (reason: HtmlSkipReason): string =>
  * @param uid The message's UID: one UID, as parseUid validated it.
  * @param options The windows' size and offsets, and what is read (ReadOptions).
  * @return A promise that resolves to the message (its headers, the text's window, the HTML's or `has_html`, the
- *   attachments with `structure`, and `_raw` and `_source`, for publicMessage to strip), or to null when the server gives no such
+ *   attachments with `structure`, and `_raw`, `_source` and `_fullText`, for publicMessage to strip), or to null when the server gives no such
  *   message or no source for it. It rejects with InputError when the message is over MAX_READ_BYTES (by the server's
  *   size or by the bytes fetched); with imapflow's error when the folder can't be opened (it doesn't exist, the
  *   connection is lost) or the FETCH fails; as readMail rejects for a source it can't parse; and with TypeError when
@@ -314,7 +315,8 @@ export async function readMessage(
 		);
 	}
 	// update_draft keeps the HTML's cid: links (keepCidLinks), so a kept embedded image stays embedded, not a data: URL.
-	const { mail: parsed, text: whole, htmlSkipped } = await readMail(msg.source, { html: includeHtml, keepCidLinks });
+	const read = await readMail(msg.source, { html: includeHtml, keepCidLinks });
+	const { mail: parsed, text: whole, htmlSkipped } = read;
 	const out: MessageHead & Partial<MessageBody> = {
 		uid: msg.uid,
 		folder,
@@ -349,16 +351,17 @@ export async function readMessage(
 	// Internal use only; stripped before returning to the client.
 	out._raw = parsed;
 	out._source = msg.source;
-	// addWindow set `text`, and the other two are set just above; tsc doesn't follow either through the mutations.
+	out._fullText = read.fullText;
+	// addWindow set `text`, and the other three are set just above; tsc doesn't follow either through the mutations.
 	return out as ReadMessage;
 }
 
 /**
- * Give a message read whole as a tool returns it: without `_raw` and `_source`, which are for internal use only.
+ * Give a message read whole as a tool returns it: without `_raw`, `_source` and `_fullText`, which are for internal use only.
  * @param m The message, as readMessage gave it.
  * @return Every other field, in the same order. Throws TypeError when `m` is null or undefined.
  */
 export function publicMessage(m: ReadMessage): PublicMessage {
-	const { _raw, _source, ...rest } = m;
+	const { _raw, _source, _fullText, ...rest } = m;
 	return rest;
 }
