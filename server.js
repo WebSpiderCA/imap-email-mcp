@@ -779,7 +779,8 @@ function textArg(args, key) {
  * Whether get_email's include_html asks for the HTML. It takes whatever it took before 2.2.1 but the text "false", which
  * gave the HTML too.
  */
-const htmlAsked = (args) => !!args.include_html && !/^\s*false\s*$/i.test(String(args.include_html));
+const htmlAsked = (args) =>
+  !!args.include_html && !(typeof args.include_html === 'string' && /^\s*false\s*$/i.test(args.include_html));
 
 /** An optional boolean argument: true, false, or undefined when not given; anything else is an error. */
 function optionalBool(args, key) {
@@ -5053,6 +5054,40 @@ const isWhole = (address, quoted) =>
   PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address)));
 
 /**
+ * An address that a line has and a reading of it lacks: two addresses without a comma between them are read as one, or as
+ * none, and a quote out of place hides a recipient in the name of the next.
+ *
+ * @param line One line of recipients, or a header's value.
+ * @param read What the parser made of it: its recipients' addresses, each through `unquoted`.
+ * @return The address as it stands in the line, outside a quoted name (findAddresses); undefined when none is lacking.
+ */
+function lostAddress(line, read) {
+  const { quoted, words } = findAddresses(line);
+  return (
+    quoted.find((text) => !read.has(unquoted(text))) ??
+    words.find(
+      (text) => !(read.has(text) || read.has(text.replace(/^'|'$/g, ''))) || text.indexOf('@') !== text.lastIndexOf('@')
+    )
+  );
+}
+
+/** What is no recipient in a header, and could look like one: a comment and an encoded word. Quoted strings are matched to be kept. */
+const NO_RECIPIENT = /"(?:[^"\\]|\\.)*(?:"|\\?$)|\((?:[^()"\\]|\\.)*\)|=\?[^\s?]+\?[bq]\?[^\s?]*\?=/gis;
+
+/**
+ * A recipient that a stored To, Cc or Bcc header hides from every reader after a quote that is out of place, as in
+ * `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is Bob alone. An address in a quoted name is no recipient.
+ *
+ * @param value The header's value, as the message has it.
+ * @return The address; undefined when there is none, as in any header without a quote.
+ */
+function hiddenRecipient(value) {
+  if (!value.includes('"')) return undefined;
+  const text = value.replace(NO_RECIPIENT, (part) => (part.startsWith('"') ? part : ' '));
+  return lostAddress(text, new Set(addressparser(text, { flatten: true }).map((r) => unquoted(r.address ?? ''))));
+}
+
+/**
  * The recipients in one line, in order, a group's members in its place.
  *
  * @param field The argument, for the error.
@@ -5063,7 +5098,7 @@ const isWhole = (address, quoted) =>
  */
 function parseLine(field, line) {
   const out = [];
-  const { quoted, words } = findAddresses(line);
+  const { quoted } = findAddresses(line);
   const quotedLocals = new Set(quoted.map(unquoted));
   for (const entry of addressparser(line)) {
     if (entry.group && !entry.group.length) {
@@ -5077,11 +5112,7 @@ function parseLine(field, line) {
     }
   }
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-  const lost =
-    quoted.find((text) => !read.has(unquoted(text))) ??
-    words.find(
-      (text) => !(read.has(text) || read.has(text.replace(/^'|'$/g, ''))) || text.indexOf('@') !== text.lastIndexOf('@')
-    );
+  const lost = lostAddress(line, read);
   if (lost !== undefined) throw unreadable(field, lost);
   return out;
 }
@@ -5938,13 +5969,10 @@ function envelopeRecipients(parsed) {
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
 const MAX_QUOTED_NAME = 200;
 
-/** A whole recipient and a separator in a name: `5" pipes <ann@x.com>, 6" pipes <bob@x.com>` is read as one, Bob. */
-const RECIPIENT_IN_NAME = /<[^<>\s]{1,320}@[^<>\s]{1,320}>\s{0,20}[,;]/;
-
 /**
  * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
  * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
- * The same for one inside the name of the next, after a quote that is out of place (RECIPIENT_IN_NAME).
+ * The same for one that a quote out of place hides in the name of the next (hiddenRecipient).
  *
  * @param parsed The draft as mailparser parsed its headers.
  * @param uid The draft's UID, for the error.
@@ -5954,12 +5982,11 @@ const RECIPIENT_IN_NAME = /<[^<>\s]{1,320}@[^<>\s]{1,320}>\s{0,20}[,;]/;
 function refuseNameless(parsed, uid, fields, outcome) {
   for (const field of fields) {
     const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value);
-    const unread = entries
-      .flatMap((a) => a.group ?? [a])
-      .find((a) => a.name && !a.group && (!a.address || RECIPIENT_IN_NAME.test(a.name)));
-    if (!unread) continue;
+    const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
+    const unread = nameless?.name ?? headerValues(parsed, field).map(hiddenRecipient).find((text) => text !== undefined);
+    if (unread === undefined) continue;
     throw new InputError(
-      `Draft UID ${uid} has ${JSON.stringify(shortText(unread.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
+      `Draft UID ${uid} has ${JSON.stringify(shortText(unread, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
         `recipient; ${outcome}. Give update_draft ${field} again, with every recipient's address`
     );
   }
