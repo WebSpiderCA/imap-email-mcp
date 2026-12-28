@@ -237,16 +237,14 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 			name: "delete_email",
 			description:
 				(config.allowPermanentDelete
-					? "Move one email (uid), or many (uids), to Trash. With permanent=true, remove it for good (cannot be undone): there is no copy in Trash, and " +
-						"deleted: false means nothing was removed; partial: true says it is flagged \\Deleted for the " +
+					? "Move one email (uid), or many (uids), to Trash. With permanent=true, remove it for good (cannot be undone): there is no copy in Trash. " +
+						"deleted: false means that it was not; partial: true then says it is flagged \\Deleted for the " +
 						"user's mail client to purge, or on Gmail is now in Trash (source_message says which): do not retry. " +
 						"permanent=true takes one uid only: with uids it is refused."
 					: "Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.") +
 				" For one uid:" +
 				flaggedHint("deleted", ...SOURCE_FLAGGED) +
-				partialHint(
-					"deleted (one uid) is false: the email is still in its folder (source_message says what happened to the original)",
-				) +
+				partialHint("deleted (one uid) is false: the email isn't gone (source_message says where it still is)") +
 				` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
 				"(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; " +
 				"failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in " +
@@ -258,17 +256,31 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 }
 
 /**
+ * Gmail's own ID of a message (X-GM-MSGID, or EMAILID), which it keeps in every folder; imapflow asks for it in each FETCH.
+ *
+ * @param client The connected client, with the message's folder open.
+ * @param uid The message's UID.
+ * @return A promise of the ID, or null when there is no such message, or it came without one. Rejects with imapflow's
+ *   error.
+ */
+async function getEmailId(client: ImapFlow, uid: number): Promise<string | null> {
+	const row = await client.fetchOne(String(uid), { uid: true }, { uid: true });
+	return (row && row.emailId) || null;
+}
+
+/**
  * Delete one message for good on Gmail (B100). There an EXPUNGE only takes the folder's label off, and the message stays
  * in All Mail; only one in Trash (or Spam) is really deleted. So it is moved to Trash first, which takes it out of every
- * other folder, and then UID EXPUNGE there names the UID that the move gave.
+ * other folder, and then UID EXPUNGE there names the UID that the move gave, once the message there is seen to have the
+ * same ID: with a wrong UID, or one from before Trash was numbered anew, another message would be gone for good.
  *
  * @param client The connected client, with `folder` open read-write.
  * @param uid The message's UID, already through parseUid, and in the folder.
  * @param folder The folder it is in.
  * @return A promise of DeletedForGood, or of NotDeletedForGood when the message is in Trash but wasn't removed there, or
  *   is still in its folder too (`partial`), or could not be flagged in Trash itself. Rejects with InputError when Gmail
- *   shows no Trash folder over IMAP, before any change; as moveOne rejects; and with an ImapError that names the unknown
- *   state when the connection is lost after the move.
+ *   shows no Trash folder over IMAP, and with ImapError when it gives no ID, both before any change; as moveOne rejects;
+ *   and with an ImapError that names the unknown state when the connection is lost after the move or the copy.
  */
 async function expungeGmail(
 	client: ImapFlow,
@@ -286,6 +298,11 @@ async function expungeGmail(
 		);
 	}
 	if (await sameFolder(client, trash, folder)) return expunge(client, uid, folder);
+	const emailId = await getEmailId(client, uid);
+	if (emailId === null)
+		throw new ImapError(
+			`Gmail didn't give the ID of UID ${uid}, without which another email could be deleted for good. Nothing was changed.`,
+		);
 	const { newUid, original } = await moveOne(client, uid, trash);
 	/** The result when the message is still somewhere. */
 	const left = (sourceMessage: string): NotDeletedForGood => ({
@@ -296,12 +313,19 @@ async function expungeGmail(
 		folder,
 		source_message: sourceMessage,
 	});
+	// Read off a lost connection, a refusal may not be one (as in expunge).
+	if (original !== "removed" && !client.usable) {
+		throw new ImapError(
+			`The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too`,
+		);
+	}
 	if (original !== "removed") return left(`copied to "${trash}", and still in "${folder}" (do not retry)`);
-	if (newUid === null)
-		return left(`moved to "${trash}", but not removed there: its new UID isn't known (do not retry)`);
+	const uidNotKnown = `moved to "${trash}", but not removed there: its new UID isn't known (do not retry)`;
+	if (newUid === null) return left(uidNotKnown);
 	let outcome: DeletedForGood | NotDeletedForGood;
 	try {
 		await openFolder(client, trash);
+		if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
 		outcome = await expunge(client, newUid, trash);
 	} catch (err) {
 		if (client.usable) return left(`moved to "${trash}" as UID ${newUid}, but not removed there`);

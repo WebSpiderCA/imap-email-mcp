@@ -530,10 +530,20 @@ The email wasn't removed. After the first message it is marked as deleted, and y
 
 ```text
 Gmail deletes for good only from its Trash, which it doesn't show here: turn on Show in IMAP for Trash in Gmail's settings, under Labels. Nothing was changed.
-moved to "<folder>" as UID <n>, but not removed there
+Gmail didn't give the ID of UID <n>, without which another email could be deleted for good. Nothing was changed.
 ```
 
-Only on Gmail, where an email is moved to Trash first and then removed there. After the second message it is in Trash, and Gmail removes it after 30 days.
+Only on Gmail, where an email is moved to Trash first and then removed there. After the second message try again later, or delete the email in Gmail.
+
+```text
+moved to "<folder>" as UID <n>, but not removed there
+moved to "<folder>", but not removed there: its new UID isn't known (do not retry)
+copied to "<trash>", and still in "<folder>" (do not retry)
+The connection was lost while deleting UID <n> for good: it was moved to "<folder>" as UID <m>, and may still be there
+The connection was lost while deleting UID <n> for good: it was copied to "<trash>", and may still be in "<folder>" too
+```
+
+The email is in Trash, or may still be. Gmail removes it from there after 30 days. After the third message it is in its folder too, and after the last it may be: delete it there in Gmail.
 
 ```text
 The email is already in Trash ("<folder>"). Permanent deletion is disabled.
