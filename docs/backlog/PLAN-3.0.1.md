@@ -103,10 +103,39 @@ what the mail server itself says.
 |---|---|---|---|---|
 | Reading: folders, lists, searches, emails, conversations, new mail, the ignore list, automated mail | 2026-12-27 | Passed, but for B98 and B99 | Passed | Passed |
 | Changing: marking, moving, archiving, attachments, drafts (new, updated, reply, forward), deleting to Trash, what is refused | 2026-12-28 | Passed | Passed | To do |
-| Sending: only to the owner's own addresses, each with their OK | | To do | To do | To do |
+| Sending, and the rest of what writes: see "What is left to test" | | To do | To do | To do |
 
 The changing part used only emails that it made itself, in folders of its own. No other email was changed, and what it made is in Trash. Not covered: a Google
 Workspace account, and long conversations with much quoted text, which neither mailbox has.
+
+### What is left to test
+
+The owner, 2026-12-28: send emails back and forth between the two accounts, and plan a test of everything that writes. G is the Gmail account, W the one at the web
+host. Each part runs in both directions where that makes a difference.
+
+| # | Part | What is tested | Emails sent |
+|---|---|---|---|
+| W1 | A new email | Plain text, HTML, Markdown, accents and emoji; Cc and Bcc (Bcc never shown to the others); the signature, and `signature: false`; one copy in Sent, not two and not none (`SMTP_SAVE_SENT` differs between G and W); it arrives in the inbox, not in spam | 8 |
+| W2 | A nested conversation | Ten turns between G and W, by `send_email` and by `create_draft` with `send_draft`. After each: In-Reply-To and References, the growing quote, `\Answered` on the original, `unanswered` before and after. Then a branch from an older email (refused, then with `reply_to_latest: false`), a second email after one's own reply, a changed subject, and a forward out of the conversation with a reply to it. `get_thread` must find the same emails on G (Gmail's conversation) and W (by headers), and `get_email` must cut the long quote rightly | 16 |
+| W3 | Who gets a reply | `reply_all`, own addresses left out, a `to` or `cc` that is given, `quote_original: false`, an HTML reply; a Reply-To that differs (`reply_to_differs`), as a draft only | 3 |
+| W4 | Forwards | With and without attachments, an attached email (`.eml`), embedded images left out, a type that runs code marked `risky` (as a draft only) | 3 |
+| W5 | Attachments | From `outbox/` to the other account and saved there, byte for byte: an accented name, a 5 MB file, several files; a file that isn't in `outbox/` is refused | 2 |
+| W6 | Drafts | Each row of "Changing a draft's text"; attachments, Bcc and signature kept; a draft from another program; the same draft can't be sent twice; an email that isn't a draft is refused | 2 |
+| W7 | Both accounts in one server | Each tool that writes changes only the account it names; each account sends as itself; an account without `ALLOW_SEND` is refused; `unanswered` leaves out the other account's emails; no `account` is refused | 4 |
+| W8 | Many at once | 200 emails marked, moved and deleted in one call on W, 50 on G, all made by the test | 0 |
+| W9 | Deleting for good | `ALLOW_PERMANENT_DELETE` on, for the test's own server only: one test email from a folder and one from Trash, and its neighbours stay. On G: is it really gone, or still in All Mail? The docs don't say | 0 |
+| W10 | Settings and refusals | Sending by STARTTLS on port 587; recipients that can't be read; no recipient; an address given twice | 2 |
+
+About 40 emails in all. The rules:
+
+- **Recipients:** only the two accounts, also as G's address with `+cc` in it, which arrives in G. The test program refuses any other address before it calls the server, also one that a reply works out by itself.
+- **Emails changed:** only those that carry the test's own mark in the subject. Afterwards they go to Trash, the test folders are removed, and the owner's emails
+  are compared with how they were before.
+- **Settings:** sending and deleting for good are on only in the test's own servers. The everyday setups keep both off.
+- **G and W are both the owner's.** With both in one server, neither counts as "someone else", so W2 and W3 use one server for each account.
+
+**Left to the automated tests,** as they need a broken connection, a server that refuses, or a stranger's address: a recipient that the sending server refuses, a
+connection lost while sending or moving, and mail servers without UIDPLUS or MOVE.
 
 ## Decisions
 
