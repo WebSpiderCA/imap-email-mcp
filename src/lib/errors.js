@@ -137,3 +137,14 @@ export class FolderChanged extends EmailMcpError {}
 
 /** The server's part header gave another transfer encoding than its structure: what was decoded can't be trusted. */
 export class EncodingMismatch extends EmailMcpError {}
+
+/** Gmail's advice after a refused login (a Gmail host, or a server listing X-GM-EXT-1). */
+const GMAIL_LOGIN_ADVICE = 'Gmail needs an app password (2-step verification on); see the README';
+
+/**
+ * The text of a refused login at Gmail, with GMAIL_LOGIN_ADVICE as a sentence of its own.
+ *
+ * @param text What the server said.
+ * @return The text, a full stop unless it ends in `.`, `!` or `?`, and the advice.
+ */
+export const withGmailAdvice = (text) => `${text}${/[.!?]$/.test(text) ? '' : '.'} ${GMAIL_LOGIN_ADVICE}`;

@@ -1370,6 +1370,26 @@ describe("one email can't make a result too long to use (R3.0a)", () => {
   });
 });
 
+/** A plugin whose LIST gives \\Noselect in upper case for the folder Upper, else in lower case: the mock knows one spelling. */
+const flagsAsWritten = (server) => {
+  const original = server.getCommandHandler('LIST');
+  server.setCommandHandler('LIST', (connection, parsed, data, callback) => {
+    const { send } = connection;
+    connection.send = (response, ...rest) => {
+      const [flags, , path] = response.attributes ?? [];
+      for (const flag of Array.isArray(flags) ? flags : []) {
+        if (flag.value === '\\Noselect') flag.value = /Upper/.test(JSON.stringify(path)) ? '\\NOSELECT' : '\\noselect';
+      }
+      return send.call(connection, response, ...rest);
+    };
+    try {
+      return original(connection, parsed, data, callback);
+    } finally {
+      connection.send = send;
+    }
+  });
+};
+
 describe('arguments and folder flags read exactly (FIX-LOWS)', () => {
   let server;
   let mcp;
@@ -1386,7 +1406,7 @@ describe('arguments and folder flags read exactly (FIX-LOWS)', () => {
           },
         },
       },
-      plugins: [],
+      plugins: [flagsAsWritten],
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     mcp = await connectMcp(envFor(server.address().port));

@@ -9,15 +9,7 @@ import nodemailer from 'nodemailer';
 
 import { accountName } from './config.js';
 import { NO_CONTENT_ACCESS } from './constants.js';
-import {
-  certificateAdvice,
-  getErrorField,
-  redactSecret,
-  SendOutcomeUnknownError,
-  serverText,
-  SmtpError,
-  TLS_CERT_ERROR,
-} from './errors.js';
+import { certificateAdvice, getErrorField, redactSecret, SendOutcomeUnknownError, serverText, SmtpError, TLS_CERT_ERROR, withGmailAdvice } from './errors.js';
 
 /**
  * STARTTLS is required on a plain-text start (SMTP_SECURE=false) unless SMTP_REQUIRE_TLS=false.
@@ -167,8 +159,9 @@ const isOutcomeUnknown = (err, handedOver) =>
  * one line, at most 300 code points; 2.3 audit, AC2): the server's reply when nodemailer has it, else nodemailer's
  * message (its own "Missing credentials for ..."). nodemailer's message alone ("Invalid login: <the whole reply>") was
  * passed on unbounded, with any password the server echoed. Keeps the rule that no password reaches a result.
+ * A login that Gmail refuses for good gets the same advice as over IMAP (withGmailAdvice).
  *
- * @param config The account's config: its SMTP user and password, and its name.
+ * @param config The account's config: its SMTP host, user and password, and its name.
  * @param err nodemailer's EAUTH error.
  * @return An SmtpError, `err` its cause, naming the account, with the text: `err.response` when it is text other than
  *   "", else `err.message` when truthy, else "the server refused the login". Throws TypeError when the text used is
@@ -181,7 +174,11 @@ function smtpLoginError(config, err) {
     user: config.smtp?.user,
     pass: config.smtp?.pass,
   });
-  return new SmtpError(`Login failed for account "${accountName(config)}" (SMTP): ${text}`, { cause: err });
+  const host = String(config.smtp?.host ?? '').trim().toLowerCase();
+  // A 4xx is a failure for now, such as too many logins: an app password would change nothing.
+  const isRefused = !/^4\d\d$/.test(String(getErrorField(err, 'responseCode')));
+  const gmail = isRefused && (host === 'smtp.gmail.com' || host === 'smtp.googlemail.com');
+  return new SmtpError(`Login failed for account "${accountName(config)}" (SMTP): ${gmail ? withGmailAdvice(text) : text}`, { cause: err });
 }
 
 /**

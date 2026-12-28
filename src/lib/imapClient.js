@@ -12,7 +12,7 @@ import { ImapFlow } from 'imapflow';
 import { hasCapability, normalizePath } from 'imapflow/lib/tools.js';
 import { accountName } from './config.js';
 import { VERSION } from './constants.js';
-import { certificateAdvice, getErrorField, ImapError, InputError, redactSecret, serverText, TLS_CERT_ERROR } from './errors.js';
+import { certificateAdvice, getErrorField, ImapError, InputError, redactSecret, serverText, TLS_CERT_ERROR, withGmailAdvice } from './errors.js';
 import { hasFlag } from './format.js';
 import { isThrottled, loginWaitError, nameRefusals, serverSaid } from './refusals.js';
 
@@ -49,9 +49,6 @@ function imapCertificateError(err) {
   );
 }
 
-/** Gmail's advice after a refused login (a Gmail host, or a server listing X-GM-EXT-1). */
-const GMAIL_LOGIN_ADVICE = 'Gmail needs an app password (2-step verification on); see the README';
-
 /**
  * A refused login (imapflow sets authenticationFailed on a tagged NO or BAD to LOGIN or AUTHENTICATE) as
  * `Login failed for account "<name>": <the server's text>`, instead of imapflow's bare "Command failed". The text is
@@ -67,8 +64,7 @@ export function loginError(config, capabilities, err) {
   const text = serverText(given || err.responseText || 'the server refused the login', { user: config.imap?.user, pass: config.imap?.pass });
   const host = String(config.imap?.host ?? '').trim().toLowerCase();
   const gmail = host === 'imap.gmail.com' || host === 'imap.googlemail.com' || Boolean(capabilities?.has?.('X-GM-EXT-1'));
-  const advice = gmail ? `${/[.!?]$/.test(text) ? '' : '.'} ${GMAIL_LOGIN_ADVICE}` : '';
-  return new Error(`Login failed for account "${accountName(config)}": ${text}${advice}`);
+  return new Error(`Login failed for account "${accountName(config)}": ${gmail ? withGmailAdvice(text) : text}`);
 }
 
 /**

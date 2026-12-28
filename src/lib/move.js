@@ -286,6 +286,11 @@ export async function moveMany(client, uids, source, target) {
     (mayBeLeft(res.original) ? partialUids : moved).push(uid);
     if (res.newUid) newUids[uid] = res.newUid;
     sourceMessage[uid] = originalMessage(client, SOURCE_MESSAGES, res.original);
+    // The copy is made, but the server asks to wait: it would only do so again for the next one.
+    if (res.original !== 'removed' && (askedToWait(client, 'STORE') || askedToWait(client, 'EXPUNGE'))) {
+      notAttempted = present.slice(i + 1);
+      break;
+    }
   }
   return {
     moved,

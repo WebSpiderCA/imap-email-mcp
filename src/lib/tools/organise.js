@@ -38,7 +38,7 @@ export function organiseTools(config) {
         'refused it, that it asks to wait (move it again in a few minutes), or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
         'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
         'have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, ' +
-        'or because the server asked to wait (failed has that for the UID before them): move those again later.',
+        'or because the server asked to wait (failed or source_message has that for the UID before them): move those again later.',
       inputSchema: {
         type: 'object',
         properties: {

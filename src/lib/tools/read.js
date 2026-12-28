@@ -7,6 +7,7 @@
 import { findFolders, markChecked, readState, serverId } from '../checkState.js';
 import { accountName } from '../config.js';
 import { InputError } from '../errors.js';
+import { hasFlag } from '../format.js';
 import { withImap } from '../imapClient.js';
 import { MAX_READ_MIB, publicMessage, readMessage } from '../message.js';
 import { COMPACT_PREVIEW_CHARS } from '../compact.js';
@@ -409,7 +410,7 @@ export const accountReads = {
           return boxes.map((b) => ({
             path: b.path,
             special_use: b.specialUse || undefined,
-            selectable: !b.flags?.has('\\Noselect'),
+            selectable: !hasFlag(b.flags, '\\Noselect'),
           }));
         }),
     };
