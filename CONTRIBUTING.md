@@ -164,12 +164,21 @@ A new dependency needs a reason in the pull request.
 
 1. CI must be green.
 2. A change to the code is read by a reviewer other than its author. For the items of a backlog plan that has been an AI model.
-   Its findings are posted on the pull request.
-3. Each finding is checked against the code before anything is changed, since a finding can be wrong. It is then fixed, or
-   answered with the reason why not.
-4. The fixes are checked again. What is left after that is a defect, which is fixed, or a small remark, which is written down for
-   later.
-5. A maintainer merges.
+   It reads the whole change once.
+3. Each finding is checked against the code before anything is changed, since a finding can be wrong. It is then fixed, small
+   remarks too, or answered with the reason why not.
+4. The fixes are checked again. From here on only two things are changed: a **defect** (the code does the wrong thing, or a test
+   passes when what it tests is broken) and a check that fails. A remark on wording or a rare case is written down in one line in
+   the plan, under `Leftover nits`, and nothing is changed for it.
+5. The review ends when no defect and no failing check is left. After five checks of the fixes it stops, and a maintainer
+   decides about what is still open.
+6. A maintainer merges.
+
+- **The leftover nits** of a version are fixed together, in one pull request at its end.
+- **A second reviewer,** when there is one, reads a version once, after the first. Its defects are fixed together, and its
+  remarks join the leftover nits.
+- **The same fix in several versions** is reviewed in one of them. The tests of each version cover it in the others.
+- **On the pull request** is one comment with the state of the review, changed as it goes on, not one for each round.
 
 For an item of a plan, its file in [`docs/backlog/specs/`](docs/backlog/specs) keeps the findings and what became of them.
 

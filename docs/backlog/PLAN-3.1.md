@@ -28,7 +28,8 @@ each just before its build, and each one's Step 0 checks it against 3.0's actual
 branches off `backlog-v3.1`, and each later item branches off the previous item's branch once that one's review is
 confirmed. 3.1 is built one item at a time, never in parallel (D35).
 
-**Reviewer:** `omp` (D23), one review step at a time. **Emails:** one summary when 3.1.0 is merged and tagged, plus
+**Reviewer:** `omp` (D23), one review step at a time, by the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed) (D75): one full review,
+then only defects are fixed, at most five checks of the fixes, and the nits wait for the sweep. **Emails:** one summary when 3.1.0 is merged and tagged, plus
 one whenever a run stops and needs the owner (D36).
 
 **Close:** like 2.2's and 2.3's (D31, D36), if the owner authorizes it for 3.1 when 3.1 starts. It is a nits sweep
@@ -449,7 +450,7 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
 - **Audit:** an Opus audit of `main...` the stack head (4 lenses), then its fixes in their own PR with an omp review.
 - **Close:** then the close as above.
 
-### Left over from 3.0.1's reviews (D75)
+### Leftover nits from 3.0.1's reviews (D75)
 
 Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch releases found, for the sweep:
 
@@ -535,4 +536,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D72 | 2026-12-28 | The owner: look at nikolausm/imap-mcp-server's latest version (MIT; ideas only, no code taken) for features that are in neither this server nor this plan, then: add the first three ("Lets add the first 3 to 3.1 backlog"). They are B105 (the folders mail can be moved to), B106 (German subject prefixes) and a reason in B88's audit log. The names, bounds and defaults are Claude's, and the owner may change any before an item is built. The DMARC report reader and Outlook's reply format are recorded under "Not in 3.1". |
 | D73 | 2026-12-28 | The owner: look through the forks of nikolausm/imap-mcp-server and their pull requests for features (read only; ideas only, no code taken), then: add the four that Claude recommended ("Add all four"). They are B107 (save an email as a file), B108 (copy an email), B109 (folders outside the account's own tree) and B110 (the installer for Claude Desktop). The names, bounds and defaults are Claude's, and the owner may change any before an item is built. |
 | D74 | 2026-12-28 | The owner: B76 also reports the spam score that the mail server itself wrote into the email ("Add it"). This server still computes none of its own, looks nothing up, and acts on none. |
-| D75 | 2026-12-28 | The owner ("Switch to it"): a review ends when nothing that matters is left. Fixed at once: lost or wrong mail, wrong recipients, security, crashes, and what is noticed in normal use; `omp` then checks only that fix. Rare cases and wording go on a list for the next release's sweep. This replaces the part of 3.0.1's D69 by which a check had to leave nothing at all to fix; a task's branch is still made only once the one before is approved. |
+| D75 | 2026-12-28 | The owner ("Switch to it", then: "The rules state only do fixes and nits until it returns only nits then round them up for end of version. I think we are wasting a lot of tokens here."): reviews follow the rules of the owner's other project, now in `CONTRIBUTING.md`. One full review by `omp`, whose nits are fixed too; after that only defects and failing checks are fixed; at most five checks of the fixes, then the owner decides; the nits are fixed in one sweep at the end of the version; `pi` reads a version once, after `omp`. The same fix in several versions is reviewed in one of them. A pull request has one comment with the state of its review ("there is way too much noise on them"). Why: 3.0.1 and the 2.x patch releases had about 20 rounds each, and small fixes made after a review caused new faults. This replaces the part of 3.0.1's D69 by which a check had to leave nothing at all to fix; a task's branch is still made only once the one before is approved. |

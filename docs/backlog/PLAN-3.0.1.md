@@ -8,7 +8,8 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 `overrides` don't reach an install, and packing `mailparser` inside the package broke npm commands for users
 ([B91](specs/B91-bundle-mailparser.md)).
 
-**Base:** branch `backlog-v3.0.1`, cut from `main` at 3.0.0. **Reviewer:** `omp` (D23); a task's branch is made once the one before is approved (D69). The gate is
+**Base:** branch `backlog-v3.0.1`, cut from `main` at 3.0.0. **Reviewer:** `omp` (D23); a task's branch is made once the one before is approved (D69), and a
+review ends when no defect is left ([D75](PLAN-3.1.md#decisions), the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed)). The gate is
 [3.0's](PLAN-3.0.md#gate-every-item).
 
 | Item | What | Size | Status |
@@ -224,8 +225,8 @@ connection lost while sending or moving, and mail servers without UIDPLUS or MOV
 | D66 | 2026-12-27 | The owner ("Accept it"): with the fixed `mailparser`, a stored draft's recipient that can be read in two ways is refused by `send_draft` and `update_draft`, and shown as one text in quotes when read ([B96](specs/B96-mailparser-fixed-release.md)). |
 | D67 | 2026-12-27 | The owner ("Fix it"): `hide_automated` on Gmail is fixed in 3.0.1, as B98, though the release was to hold dependencies only. |
 | D68 | 2026-12-27 | The owner ("We can do more in 3.0.1 better to test existing functionality before 3.1"): the Gmail live validation, planned for 3.1 (3.0's D63), is done in 3.0.1, with its fixes. |
-| D69 | 2026-12-28 | The owner ("Moving forward on this project we branch of the previous task only after it is approved by omp"): the next task's branch is made only once `omp` has approved the previous task, which means that its last check leaves nothing to fix. 3.0.1's four branches were made before this. |
-| D70 | 2026-12-28 | The owner ("If the older releases need fixes please create backlog branches for them", "Fix any issues not just issues that we are backporting"): 2.3, 2.2, 2.1 and 2.0 get one more release each (2.3.2, 2.2.1, 2.1.2, 2.0.2) with these fixes and those of 3.0, and tests for each version's own features. Every fault found in one version is tried on all. This is an exception to "only the newest release gets fixes", and SECURITY.md says so. |
+| D69 | 2026-12-28 | The owner ("Moving forward on this project we branch of the previous task only after it is approved by omp"): the next task's branch is made only once `omp` has approved the previous task, which means that its last check leaves no defect (D75 in `PLAN-3.1.md`; at first: nothing at all). 3.0.1's four branches were made before this. |
+| D70 | 2026-12-28 | The owner ("If the older releases need fixes please create backlog branches for them", "Fix any issues not just issues that we are backporting"): 2.3, 2.2, 2.1 and 2.0 get one more release each (2.3.2, 2.2.1, 2.1.2, 2.0.2) with these fixes and those of 3.0, and tests for each version's own features. Every fault found in one version is tried on all. This is an exception to "only the newest release gets fixes", and SECURITY.md says so. All four were released on 2026-12-28 ("Merge the approved PRs and create release except for 3.0.1"), each tagged on its own `backlog-v2.x.y` branch; 3.0.0 stays the latest until 3.0.1 is out. |
 | D71 | 2026-12-28 | The owner ("Yes update all packages to latest in 3.1"): 3.1 starts with two items that take every package to its latest version, `nodemailer` 11 included (B103, B104 in `PLAN-3.1.md`). `@types/node` follows the lowest Node.js supported, 22. This changes D60, by which 3.1 has features only. |
 
 ## Close
