@@ -117,6 +117,40 @@ const isWhole = (address, quoted) =>
   PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address)));
 
 /**
+ * An address that a line has and a reading of it lacks: two addresses without a comma between them are read as one, or as
+ * none, and a quote out of place hides a recipient in the name of the next.
+ *
+ * @param line One line of recipients, or a header's value.
+ * @param read What the parser made of it: its recipients' addresses, each through `unquoted`.
+ * @return The address as it stands in the line, outside a quoted name (findAddresses); undefined when none is lacking.
+ */
+function lostAddress(line, read) {
+  const { quoted, words } = findAddresses(line);
+  return (
+    quoted.find((text) => !read.has(unquoted(text))) ??
+    words.find(
+      (text) => !(read.has(text) || read.has(text.replace(/^'|'$/g, ''))) || text.indexOf('@') !== text.lastIndexOf('@')
+    )
+  );
+}
+
+/** What is no recipient in a header, and could look like one: a comment and an encoded word. Quoted strings are matched to be kept. */
+const NO_RECIPIENT = /"(?:[^"\\]|\\.)*(?:"|\\?$)|\((?:[^()"\\]|\\.)*\)|=\?[^\s?]+\?[bq]\?[^\s?]*\?=/gis;
+
+/**
+ * A recipient that a stored To, Cc or Bcc header hides from every reader after a quote that is out of place, as in
+ * `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is Bob alone. An address in a quoted name is no recipient.
+ *
+ * @param value The header's value, as the message has it.
+ * @return The address; undefined when there is none, as in any header without a quote.
+ */
+export function hiddenRecipient(value) {
+  if (!value.includes('"')) return undefined;
+  const text = value.replace(NO_RECIPIENT, (part) => (part.startsWith('"') ? part : ' '));
+  return lostAddress(text, new Set(addressparser(text, { flatten: true }).map((r) => unquoted(r.address ?? ''))));
+}
+
+/**
  * The recipients in one line, in order, a group's members in its place.
  *
  * @param field The argument, for the error.
@@ -127,7 +161,7 @@ const isWhole = (address, quoted) =>
  */
 function parseLine(field, line) {
   const out = [];
-  const { quoted, words } = findAddresses(line);
+  const { quoted } = findAddresses(line);
   const quotedLocals = new Set(quoted.map(unquoted));
   for (const entry of addressparser(line)) {
     if (entry.group && !entry.group.length) {
@@ -141,11 +175,7 @@ function parseLine(field, line) {
     }
   }
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-  const lost =
-    quoted.find((text) => !read.has(unquoted(text))) ??
-    words.find(
-      (text) => !(read.has(text) || read.has(text.replace(/^'|'$/g, ''))) || text.indexOf('@') !== text.lastIndexOf('@')
-    );
+  const lost = lostAddress(line, read);
   if (lost !== undefined) throw unreadable(field, lost);
   return out;
 }

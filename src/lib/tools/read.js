@@ -176,7 +176,8 @@ const accountQuery = (query, unanswered) => (config) => (unanswered ? unanswered
  * Whether get_email's include_html asks for the HTML. It takes whatever it took before 2.3.2 but the text "false", which
  * gave the HTML too.
  */
-const htmlAsked = (args) => !!args.include_html && !/^\s*false\s*$/i.test(String(args.include_html));
+const htmlAsked = (args) =>
+  !!args.include_html && !(typeof args.include_html === 'string' && /^\s*false\s*$/i.test(args.include_html));
 
 export function readTools(config) {
   return [

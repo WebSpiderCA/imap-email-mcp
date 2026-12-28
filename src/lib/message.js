@@ -87,7 +87,7 @@ function shownAddresses(value) {
  * @param key The header's name, in lower case.
  * @return Each line's value, in the message's order: folded lines as one, trimmed; [] for a header it doesn't have.
  */
-const headerValues = (mail, key) =>
+export const headerValues = (mail, key) =>
   mail.headerLines
     .filter((header) => header.key === key)
     // mailparser keeps the bytes of a line as Latin-1 characters.

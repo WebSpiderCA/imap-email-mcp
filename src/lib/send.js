@@ -9,9 +9,10 @@ import { ImapError, InputError } from './errors.js';
 import { openFolder, saveMessage } from './folderCommands.js';
 import { dateValue, shortText } from './format.js';
 import { requireSpecialFolder, searchUids } from './imapClient.js';
+import { headerValues } from './message.js';
 import { extractMessageIds, messageIdOf } from './messageIds.js';
 import { fetchByUid } from './messageParts.js';
-import { senderAddress } from './recipients.js';
+import { hiddenRecipient, senderAddress } from './recipients.js';
 
 import { askedToWait, messageWithoutAdvice, serverSaid } from './refusals.js';
 import { THREAD_ID } from './thread.js';
@@ -297,13 +298,10 @@ export function envelopeRecipients(parsed) {
   return [...seen.values()];
 }
 
-/** A whole recipient and a separator in a name: `5" pipes <ann@x.com>, 6" pipes <bob@x.com>` is read as one, Bob. */
-const RECIPIENT_IN_NAME = /<[^<>\s]{1,320}@[^<>\s]{1,320}>\s{0,20}[,;]/;
-
 /**
  * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
  * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
- * The same for one inside the name of the next, after a quote that is out of place (RECIPIENT_IN_NAME).
+ * The same for one that a quote out of place hides in the name of the next (hiddenRecipient).
  *
  * @param parsed The draft as mailparser parsed its headers.
  * @param uid The draft's UID, for the error.
@@ -313,12 +311,11 @@ const RECIPIENT_IN_NAME = /<[^<>\s]{1,320}@[^<>\s]{1,320}>\s{0,20}[,;]/;
 export function refuseNameless(parsed, uid, fields, outcome) {
   for (const field of fields) {
     const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value);
-    const unread = entries
-      .flatMap((a) => a.group ?? [a])
-      .find((a) => a.name && !a.group && (!a.address || RECIPIENT_IN_NAME.test(a.name)));
-    if (!unread) continue;
+    const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
+    const unread = nameless?.name ?? headerValues(parsed, field).map(hiddenRecipient).find((text) => text !== undefined);
+    if (unread === undefined) continue;
     throw new InputError(
-      `Draft UID ${uid} has ${JSON.stringify(shortText(unread.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
+      `Draft UID ${uid} has ${JSON.stringify(shortText(unread, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
         `recipient; ${outcome}. Give update_draft ${field} again, with every recipient's address`
     );
   }
