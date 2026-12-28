@@ -105,10 +105,12 @@ const EMBEDDED_BYTES = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%-]+/gi;
 const QUOTED_BYTES = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%\s-]+/gi;
 
 /**
- * The bytes of a file written into a text as a `data:` address, also folded into lines of 60 characters or more. Shorter ones do
- * no harm.
+ * The bytes of a file written into a text as a `data:` address: 60 characters or more, also folded into lines, of which only the
+ * first can be shorter, as a short line can be the text after it. Fewer do no harm. A repeat with a count (`{60,}`) isn't used for
+ * the rest: over megabytes it runs out of stack.
  */
-const BYTES_IN_TEXT = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%-]{60,}(?:\r?\n[ \t]{0,20}[\w+/=%-]{60,})*/gi;
+const BYTES_IN_TEXT =
+  /(\bdata:[^:,<>"'\s]{0,200};base64,)(?:[\w+/=%-]{60}[\w+/=%-]*|[\w+/=%-]{0,59}(?=\r?\n[ \t]{0,20}[\w+/=%-]{60}))(?:\r?\n[ \t]{0,20}(?=[\w+/=%-]{60})[\w+/=%-]+)*/gi;
 
 /**
  * A text without the bytes of the files written into it as `data:` addresses: a picture in it can be tens of thousands of
@@ -199,15 +201,36 @@ function withTableBreaks(html) {
     kept.push(html.slice(from, to), instead);
     from = next;
   };
+  /** Where the last piece of text ends. */
+  let textEnd = 0;
+  /** The index after the first `>` from `at` on, or the HTML's end. */
+  const afterTag = (at) => html.indexOf('>', at) + 1 || html.length;
+  /**
+   * Where the tag starts that is being read. After an end tag with more than its name (`</td >`) the parser's own index is in
+   * that tag.
+   *
+   * @return The index of its `<`.
+   */
+  const tagStart = () => {
+    const at = parser.startIndex;
+    return at === 0 || at === textEnd || html[at - 1] === '>' ? at : afterTag(at);
+  };
   const parser = new HtmlParser({
+    /** Notes where a text ends. */
+    ontext() {
+      textEnd = parser.endIndex + 1;
+    },
     /** Starts a row's block. */
     onopentag(name) {
-      if (name === 'tr') replace(parser.startIndex + 1, 'main', parser.startIndex + 1 + name.length);
+      if (name !== 'tr') return;
+      const at = tagStart() + 1;
+      replace(at, 'main', at + name.length);
     },
     /** Ends a cell or a row, also one that ends without an end tag. */
     onclosetag(name, isImplied) {
-      if (name === 'td' || name === 'th') replace(parser.startIndex, ' ', parser.startIndex);
-      if (name === 'tr') replace(parser.startIndex, '</main>', isImplied ? parser.startIndex : parser.endIndex + 1);
+      const at = tagStart();
+      if (name === 'td' || name === 'th') replace(at, ' ', at);
+      if (name === 'tr') replace(at, '</main>', isImplied ? at : afterTag(parser.endIndex));
     },
   });
   parser.end(html);
