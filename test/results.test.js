@@ -292,6 +292,31 @@ describe('a mail server that asks to wait', () => {
   const SAID = '(the server said "Request is throttled. Suggested Backoff Time: 1 milliseconds")';
   const ASKS = `The mail server asks to wait before the next command ${SAID}`;
 
+  it('mark_email says that the server asks to wait, also when it refused something else before', async () => {
+    /** A plugin whose server refuses the first STORE with words, and asks to wait at the next. */
+    const refusedThenBusy = (server) => {
+      busy('UID STORE')(server);
+      const wait = server.getCommandHandler('UID STORE');
+      let calls = 0;
+      server.setCommandHandler('UID STORE', (...args) => {
+        const [connection, parsed, , callback] = args;
+        if (calls++ % 2) return wait(...args);
+        connection.send({ tag: parsed.tag, command: 'NO', attributes: [{ type: 'TEXT', value: 'not allowed' }] });
+        callback();
+      });
+    };
+    await withServers({ plugins: [refusedThenBusy] }, async ({ mcp }) => {
+      const asks = `${ASKS}: try again in a few minutes`;
+      // Both changes of one email, then the only change of two.
+      const one = await call(mcp, 'mark_email', { uid: 1, seen: true, flagged: false });
+      assert.deepEqual([one.not_updated, one.reason], [[1], asks], one.error);
+      const both = await call(mcp, 'mark_email', { uids: [1, 2], seen: true, flagged: false });
+      assert.deepEqual([both.not_updated, both.not_attempted, both.reason], [[1], [2], asks], both.error);
+      const many = await call(mcp, 'mark_email', { uids: [1, 2, 3], seen: true });
+      assert.deepEqual([many.not_updated, many.not_attempted, many.reason], [[1, 2], [3], asks], many.error);
+    });
+  });
+
   it('a change that imapflow gives as refused: nothing was changed, and the result says to try again', async () => {
     await withServers({ plugins: [busy('UID STORE')] }, async ({ mcp, port }) => {
       const res = await call(mcp, 'mark_email', { uid: 1, seen: true, flagged: false });
