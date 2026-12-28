@@ -155,7 +155,7 @@ Add to your config file:
 | `list_drafts` | List drafts |
 | `get_draft` | Read one draft, with its HTML |
 | `create_draft` | New draft; `reply_to_uid` makes it a threaded reply |
-| `update_draft` | Replace a draft; omitted fields keep their values |
+| `update_draft` | Replace a draft; omitted fields keep their values, attachments included |
 | `move_email` | Move one email to another folder |
 | `mark_email` | Mark read/unread, flagged/unflagged |
 | `delete_email` | Move one email to Trash (`permanent: true` only with `ALLOW_PERMANENT_DELETE`) |
@@ -215,6 +215,99 @@ Once configured, use natural language:
 - Verify port 993 is not blocked by firewall
 - A slow server may need a longer `IMAP_CONNECTION_TIMEOUT` (milliseconds)
 
+## What changed in 2.0.2
+
+Fixes only: those of 2.1.0 to 3.0.1 that 2.0 needs too. It is a **security release**; update from 2.0.1 or earlier.
+
+**Compatibility:** nothing to change in an existing setup, and Node.js 20 or later as before; update the clone and run
+`npm install`. No tool, argument, setting or result field was renamed or removed. A few arguments that were guessed at or
+ignored are errors now, and nothing is changed then: a recipient that can't be read, `seen`, `flagged`, `permanent`,
+`unseen_only` and `include_html` with anything but `true` or `false`, dates before 1900, and a search text over 1,000
+characters or with a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_attachments`, `not_updated`,
+`disconnect` after a send, and `attachments_not_listed` for a very long list.
+
+**Some faults of 2.0 can only be fixed by updating to 2.1 or later,** because the fix changes how existing setups work:
+
+- 2.0 sends the password over an unencrypted connection when `IMAP_TLS` or `SMTP_SECURE` is `false` and the server doesn't
+  offer STARTTLS. 2.1 refuses to (`IMAP_REQUIRE_TLS`, `SMTP_REQUIRE_TLS`).
+- 2.0 uses `IMAP_PASSWORD` for the SMTP server too, also when `SMTP_HOST` is another provider's.
+- `update_draft` takes any email that is in Drafts, also one that was moved there and isn't a draft.
+
+**Security:**
+
+- **An email with HTML built for it could make the server stop answering, or end it,** when the email was read. Anyone who can
+  send you an email could do this. HTML that is very large or very deeply nested is no longer turned into text: `html_skipped`
+  says so, and `include_html: true` still gives the HTML.
+- **`npm audit` finds nothing where the server is installed.** 2.0.1's lock file showed 5 findings, 4 of them high.
+  `mailparser` goes to 3.15.15, asked for in that exact version, because the check for HTML that is nested too deeply uses the
+  parser inside it; `imapflow` goes to 2.15.2 and `nodemailer` to 10.6.7 or later. `npm audit` in a clone still names the mock
+  IMAP server that only the tests use.
+- **The mail server is told only this server's name and version.** `imapflow` adds its own, and from 2.14 on the operating
+  system and its version, to the IMAP ID. They are left out now.
+- **A password that a mail server repeats in an answer is replaced by `[password]`,** in errors and in the log.
+
+**Changed:**
+
+- **A recipient that can't be read is refused, not left out.** In `to`, `cc` and `bcc`, two addresses with only a space or a
+  line break between them, or a name without an address (`Bob, cat@example.com`), were dropped, and the email went to the
+  others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read, also an
+  address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft`
+  and `update_draft` answer with `to`, `cc` and `bcc` as saved. `update_draft` refuses a stored draft with such a recipient
+  too, until you give that field again, and keeps a group that names no one (`undisclosed-recipients:;`), which it dropped.
+  A group with addresses in it (`Team: ann@example.com, bob@example.com;`) is saved and sent as its addresses, without its
+  name. A list shows a group without the empty `<>` that followed its name.
+- **`mark_email` says when the server refused a change**: `not_updated: [uid]` and `reason`, next to the flags as they are now.
+  The refusal used to show only in the flags.
+- **`mark_email`'s `seen` and `flagged` and `delete_email`'s `permanent` must be `true` or `false`.** Anything else counted
+  as not given: `flagged: true` with `seen: "true"` changed only the flag.
+- **`since_date` and `before_date` take dates from 1900-01-01 on.** `0050-01-01` was read as 1950.
+- **`update_draft` says when a new `body` leaves the draft's HTML as it was** (`html`): most mail programs show that old
+  text. Give `html` too, or `html: ""` to remove it. What is saved has not changed.
+- **When the mail server refuses something, the error has the server's own reason,** where it was only `Command failed`: a
+  folder that doesn't exist or can't be opened, a full mailbox, a refused copy, flag or delete.
+- **A refused login says why:** `Login failed: <the server's text>`, or `Login failed (SMTP): …`. For Gmail it adds that an app
+  password is needed, also when the sending server refuses the login. A certificate that is refused is explained too, with the setting for one that you trust.
+
+**Fixed:**
+
+- **`update_draft` keeps the draft's attachments,** and lists them in `kept_attachments`. It dropped them without a word.
+- **An email with only HTML and an attachment or an embedded image is no longer read as empty,** as many invoices and
+  newsletters were, in `get_email` and `get_draft`.
+- **On Gmail, `permanent: true` really deletes.** `delete_email` said that the email was deleted for good, but it was still
+  in All Mail: when an email is removed from a folder there, Gmail only takes the label off. Now the server moves it to Trash
+  first and removes it there, so it is gone from every folder. An email that was already in Trash was, and is, deleted for
+  good. If you deleted emails in this way before, search All Mail for them.
+- **A move or a delete cut off by a lost connection says that its state isn't known.** `move_email` and `delete_email` could
+  say "Server refused to copy …; nothing changed", or only "Connection not available", when the email had been moved or copied
+  already. Now they say to check both folders before trying again. When the copy is known to be made, the result is `partial`
+  and says that the original may still be there. `update_draft` says the same of the old draft.
+- **`send_email` no longer sends an email without a sender.** With a login that isn't an address and no address in
+  `EMAIL_FROM`, it sent the email without a From. It is refused now. `create_draft` and `update_draft` say `no_from` for such
+  a draft, and `update_draft` says `from_changed` when the sender changes to `EMAIL_FROM`.
+- **`send_email` answers in time when the IMAP server is silent after the send.** Saving the copy in Sent waited up to 5
+  minutes, but many clients give up after 60 seconds, so that an email that had gone out looked like a failure. The wait is
+  `IMAP_CONNECTION_TIMEOUT` (15 seconds) now, and longer for a large message; `sent_copy` says that the copy may be missing.
+- **After the SMTP server has accepted a message, the result is always `sent: true`.** A few failures after that could make
+  the call fail; they are in the result now (`disconnect: "failed: <why>"` for a connection that couldn't be closed). When the
+  sending server's answer is lost or out of step, the error says "unknown whether it was sent".
+- **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
+  at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
+  attachments, and each says how many it leaves out. So do the results of a draft and a send (`accepted_not_listed`,
+  `kept_attachments_not_listed`). A file name over 255 characters is cut in the middle, so its ending shows.
+- **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
+  recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
+- **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**
+- **A mail server that asks to wait is not said to have refused.** Microsoft 365 does so when commands come too
+  fast. The error, also for a login, says to try again in a few minutes.
+- **A list keeps only the emails it asked for.** When another mail program changed an email during the call, some servers
+  report it unasked, and it was listed as an extra row.
+- **`delete_email` and `move_email` know a folder by its other spellings:** `Trash` and `INBOX.Trash` are the same folder on
+  some servers, and an email that was in Trash already could be copied into it again. That is refused now.
+- A reply's In-Reply-To and References leave out a Message-ID that holds an invisible format character or is longer than 900
+  bytes, and References keeps the conversation's first ID with the newest 19.
+- A blank `IMAP_CONNECTION_TIMEOUT` counts as not set, so it no longer hides `IMAP_AUTH_TIMEOUT`. Spaces around `IMAP_HOST` are
+  ignored. A folder flagged `\Noselect` in another letter case isn't listed as selectable.
+
 ## What changed in 2.0.1
 
 - **Security:** `body`, `html`, `subject`, `to`, `cc` and `bcc` must be text. Before, an object such as `{ "path": "..." }` passed as `body` made nodemailer read that local file into the draft or the sent email, so a prompt injection could leak any file the server can read. nodemailer's file and URL access is now also turned off for every message the server builds or sends.
@@ -241,7 +334,7 @@ npm install
 npm test
 ```
 
-The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched.
+The tests need Node.js 20 or later. They run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched.
 
 ## License
 

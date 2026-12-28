@@ -1,6 +1,6 @@
 {
   "name": "imap-email-mcp",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "MCP server for Claude Code that provides email capabilities through IMAP/SMTP. Read, search, compose, and manage emails from any IMAP provider.",
   "type": "module",
   "main": "index.js",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/server.test.js"
+    "test": "node --test --import ./test/support/nodelay.js test/server.test.js test/config.test.js test/drafts.test.js test/features.test.js test/fixes.test.js test/mailtext.test.js test/organise.test.js test/read.test.js test/recipients.test.js test/refusals.test.js test/results.test.js test/send.test.js test/tools.test.js"
   },
   "keywords": [
     "mcp",
@@ -44,13 +44,13 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "imapflow": "^2.12.2",
-    "mailparser": "^3.15.4",
-    "nodemailer": "^10.6.6"
+    "imapflow": "^2.15.2",
+    "mailparser": "3.15.15",
+    "nodemailer": "^10.6.7"
   },
   "devDependencies": {
     "hoodiecrow-imap": "^3.3.1",
-    "smtp-server": "^3.21.11"
+    "smtp-server": "^3.21.12"
   },
   "files": [
     "index.js",

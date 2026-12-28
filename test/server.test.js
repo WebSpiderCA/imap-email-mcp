@@ -698,8 +698,8 @@ describe('configuration', () => {
     assert.match(tool('update_draft').description, /updated: true with an old_draft of "flagged \\Deleted, not removed" means the old draft was/);
     assert.match(tool('update_draft').description, flaggedCause);
     assert.match(tool('delete_email').description, /permanent=true, remove it for good \(cannot be undone\): there is no copy in Trash/);
-    assert.match(tool('delete_email').description, /\(source_message says what happened to the original\)/);
-    assert.match(tool('delete_email').description, /With permanent=true.*deleted: false means nothing was removed.*partial: true/);
+    assert.match(tool('delete_email').description, /\(source_message says where it still is\)/);
+    assert.match(tool('delete_email').description, /With permanent=true.*deleted: false means that it was not; partial: true/);
     const offTools = toolDefinitions(load(base));
     assert.doesNotMatch(offTools.find((t) => t.name === 'delete_email').description, /With permanent=true/);
   });
@@ -782,7 +782,7 @@ describe('a server that refuses to copy', () => {
       ['delete_email', { uid: 9 }, LAYOUTS.plain.trash],
     ]) {
       const res = await call(mcp, tool, args);
-      assert.match(res.error, /Server refused to copy UID 9 to ".*"; nothing changed/, tool);
+      assert.match(res.error, /Server refused to copy UID 9 to ".*" \(the server said ".*"\); nothing changed/, tool);
       assert.ok(!(await inspect(port, 'INBOX')).find((m) => m.uid === 9).flags.includes('\\Deleted'), `${tool}: original not flagged`);
       assert.ok(!(await inspect(port, target)).some((m) => m.parsed.subject === 'Message 9'), `${tool}: no copy`);
     }
@@ -830,7 +830,7 @@ describe('servers that refuse part of a move', () => {
   it('a refused MOVE and COPY change nothing', async () => {
     await withServer('gmail', [refuse('UID MOVE'), refuse('UID COPY')], async (mcp, port) => {
       const moved = await call(mcp, 'move_email', { uid: 9, target_folder: 'Archive' });
-      assert.match(moved.error, /Server refused to move or copy UID 9 to "Archive"; nothing changed/);
+      assert.match(moved.error, /Server refused to move or copy UID 9 to "Archive" \(the server said ".*"\); nothing changed/);
       assert.ok((await inspect(port, 'INBOX')).some((m) => m.uid === 9 && !m.flags.includes('\\Deleted')));
       assert.ok(!(await inspect(port, 'Archive')).some((m) => m.parsed.subject === 'Message 9'));
     });
