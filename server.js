@@ -1976,9 +1976,8 @@ function emptyGroup(name) {
 const isWhole = (address, quoted) =>
   PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address)));
 
-/** What may stand before a quoted string whose quotes are in place, and after it; "@" follows a quoted local part. */
+/** What may stand before a quoted string (RFC 5322). A quote after anything else, as in `5" pipes`, is out of place. */
 const BEFORE_QUOTED = /^[\s<>(),;:."]?$/;
-const AFTER_QUOTED = /^[\s<>(),;:.@"]?$/;
 
 /** An address to name in an error, more or less: white space may stand around its "@". The bound keeps the search short. */
 const SOME_ADDRESS = /(?:"[^"]{1,64}"|[^\s<>(),;:"@]{1,64})\s{0,9}@\s{0,9}[^\s<>(),;:"@]+/g;
@@ -2006,55 +2005,64 @@ function closedAt(text, start) {
 }
 
 /**
- * Count the recipients in a header whose quotes and comments are all in place (RFC 5322).
+ * Whether a quote in a recipient header is out of place. When none is, the parser reads the header as it is meant.
  *
  * @param value The header's value, or a line of recipients.
- * @return How many entries have an "@" outside quoted strings and comments, so `ann@x.com <ann@x.com>` is one; null when a
- *   quote stands inside a word, as in `5" pipes`, when a quote or a comment isn't closed, or for a stray `)` or backslash.
+ * @return True when a quote stands inside a word, or when it isn't closed or is in a comment that isn't.
  */
-function countRecipients(value) {
-  let count = 0;
-  let hasAt = false; // whether the entry has an "@" already
+function hasMisplacedQuote(value) {
   for (let i = 0; i < value.length; ) {
     const char = value.charAt(i);
-    if (char === '"' || char === '(') {
-      const end = closedAt(value, i);
-      if (end === -1) return null;
-      if (char === '"' && !(BEFORE_QUOTED.test(value.charAt(i - 1)) && AFTER_QUOTED.test(value.charAt(end)))) return null;
-      i = end;
+    if (char !== '"' && char !== '(') {
+      i++;
       continue;
     }
-    // Neither has a place here, and programs differ in what they make of it.
-    if (char === '\\' || char === ')') return null;
-    if (char === '@' && !hasAt) count++;
-    if (char === '@') hasAt = true;
-    else if (char === ',' || char === ';') hasAt = false;
-    i++;
+    if (char === '"' && !BEFORE_QUOTED.test(value.charAt(i - 1))) return true;
+    const end = closedAt(value, i);
+    if (end === -1) return value.includes('"', i);
+    i = end;
   }
-  return count;
+  return false;
+}
+
+/** A local part in a text without white space, from its first character. */
+const LOCAL_PART = /(?<!\\)"(?:[^"\\]|\\.)*"(?=@)|(?<![^<>(),;:"])[^<>(),;:"@]+(?=@)/g;
+
+/**
+ * Whether a text has the local part of every address, with or without quotes around it, and with any white space.
+ *
+ * @param text The text to look in.
+ * @param addresses The addresses, as the parser read them.
+ * @return True when each stands before an `@`; false when one is made of pieces, as 5ann@x.com is of `5" "ann"@x.com`.
+ */
+function hasLocalParts(text, addresses) {
+  const written = new Set(text.replace(/\s/g, '').match(LOCAL_PART));
+  return addresses.every((address) => {
+    const local = address.slice(0, address.lastIndexOf('@')).replace(/\s/g, '');
+    return written.has(local) || written.has(`"${local}"`);
+  });
 }
 
 /**
- * A recipient that the text has and the parser didn't read: a quote out of place hides it in the name of the next, as in
- * `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is Bob alone. Only the numbers are compared, so it doesn't matter how
- * it is written. In a text with a quote out of place every "@" counts, also one in a name or a comment: what is a name
- * there is a guess.
+ * A recipient that the parser didn't read, or not as it is written, because a quote is out of place: in
+ * `5" pipes <ann@x.com>, 6" pipes <bob@x.com>` Ann is in Bob's name, and `5" "ann"@x.com` is 5ann@x.com. In such a text
+ * every "@" counts as a recipient, also one in a name or a comment, since what is a name there is a guess.
  *
- * @param values The field's headers as the message has them, or a line of the caller's recipients.
- * @param read What the parser read from them, a group's members in its place.
- * @return The address, or the whole text when it can't be told which one; undefined when none is hidden, and for a text
- *   without a quote.
+ * @param text One header as the message has it, or a line of the caller's recipients.
+ * @param read What the parser read from it, a group's members in its place.
+ * @return The address, or the whole text when it can't be told which one; undefined when each is read, and for a text
+ *   whose quotes are all in place.
  */
-function hiddenRecipient(values, read) {
-  const text = values.join(', ');
-  if (!text.includes('"')) return undefined;
-  const counts = values.map(countRecipients);
-  const isHidden = counts.includes(null)
-    ? countAts(text) > countAts(read.map((r) => r.address).join()) || read.some((r) => r.name.includes('@'))
-    : counts.reduce((sum, count) => sum + count, 0) > read.filter((r) => r.address.includes('@')).length;
-  if (!isHidden) return undefined;
-  const addresses = new Set(read.map((r) => unquoted(r.address)));
-  return text.match(SOME_ADDRESS)?.find((address) => !addresses.has(unquoted(address))) ?? text;
+function hiddenRecipient(text, read) {
+  if (!hasMisplacedQuote(text)) return undefined;
+  const addresses = read.map((r) => r.address);
+  const isRead =
+    countAts(text) <= countAts(addresses.join()) &&
+    !read.some((r) => r.name.includes('@')) &&
+    hasLocalParts(text, addresses);
+  if (isRead) return undefined;
+  const known = new Set(addresses.map(unquoted));
+  return text.match(SOME_ADDRESS)?.find((address) => !known.has(unquoted(address))) ?? text;
 }
 
 /**
@@ -2100,7 +2108,7 @@ function parseLine(field, line) {
     }
   }
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-  const lost = lostAddress(line, read) ?? hiddenRecipient([line], flatRecipients(out));
+  const lost = lostAddress(line, read) ?? hiddenRecipient(line, flatRecipients(out));
   if (lost !== undefined) throw unreadable(field, lost);
   return out;
 }
@@ -2432,10 +2440,15 @@ const MAX_QUOTED_NAME = 200;
  */
 function refuseNameless(parsed, uid, fields, outcome) {
   for (const field of fields) {
-    const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value);
-    const read = entries.flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
-    const nameless = read.find((a) => a.name && !a.address);
-    const unread = nameless?.name ?? hiddenRecipient(headerValues(parsed, field), read.map((a) => ({ name: a.name, address: a.address ?? '' })));
+    const headers = [].concat(parsed[field] || []);
+    // mailparser gives a repeated header's lines apart, in order.
+    const unread = headerValues(parsed, field)
+      .map((text, i) => {
+        const entries = (headers[i]?.value ?? []).flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
+        const read = entries.map((a) => ({ name: a.name, address: a.address ?? '' }));
+        return read.find((a) => a.name && !a.address)?.name ?? hiddenRecipient(text, read);
+      })
+      .find((text) => text !== undefined);
     if (unread === undefined) continue;
     throw new InputError(
       `Draft UID ${uid} has ${JSON.stringify(shortText(unread, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
