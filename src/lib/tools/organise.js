@@ -33,11 +33,12 @@ export function organiseTools(config) {
         partialHint('moved is false: the email was copied to the target but is still in the source folder') +
         ` With uids (up to ${MAX_BULK}), each email is moved on its own and the result reports each UID: moved lists ` +
         'the moved ones, not_found those not in the source folder (skipped), and source_message and new_uids are ' +
-        'keyed by UID. partial: true there means the UIDs in partial_uids were copied but are still in the source ' +
+        'keyed by UID. partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source ' +
         'folder: do not retry those; tell the user. failed gives a reason per UID: "nothing changed" where the server ' +
         'refused it, or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
         'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
-        'have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost.',
+        'have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, ' +
+        'or because the server asked to wait (failed has that for the UID before them): move those again later.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -56,7 +57,7 @@ export function organiseTools(config) {
         'Mark one email (uid), or many (uids), read/unread and/or flagged/unflagged.' +
         ` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
         'any, not_updated (the server refused a change for those, or the connection was lost during it; the other ' +
-        'change may have been made; marking them again is safe), reason (the server\'s words for the first refusal that had any) and not_attempted (the connection was lost before ' +
+        'change may have been made; marking them again is safe), reason (the server\'s words for the first refusal that had any) and not_attempted (the connection was lost or the server asked to wait before ' +
         'those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the ' +
         'updated UIDs. With uid the result has the email\'s flags as they are now, and not_updated and reason as above when ' +
         'the server refused a change.',

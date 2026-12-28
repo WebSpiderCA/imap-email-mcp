@@ -14,7 +14,7 @@ import { accountName } from './config.js';
 import { VERSION } from './constants.js';
 import { certificateAdvice, getErrorField, ImapError, InputError, redactSecret, serverText, TLS_CERT_ERROR } from './errors.js';
 import { hasFlag } from './format.js';
-import { isThrottled, nameRefusals, serverSaid } from './refusals.js';
+import { isThrottled, loginWaitError, nameRefusals, serverSaid } from './refusals.js';
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = 'Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.';
@@ -61,12 +61,7 @@ const GMAIL_LOGIN_ADVICE = 'Gmail needs an app password (2-step verification on)
  * asks to wait says so. Any other error is returned as it is. `capabilities` is the server's (before login, as it greeted).
  */
 export function loginError(config, capabilities, err) {
-  if (isThrottled(err)) {
-    const said = typeof err.responseText === 'string' ? serverText(err.responseText, { user: config.imap?.user, pass: config.imap?.pass }) : '';
-    return new Error(
-      `The mail server asks to wait before the next login${said && ` (the server said "${said.replaceAll('"', "'")}")`}: try again in a few minutes`
-    );
-  }
+  if (isThrottled(err)) return loginWaitError(err, { user: config.imap?.user, pass: config.imap?.pass });
   if (!err?.authenticationFailed) return err;
   const given = typeof err.message === 'string' && err.message && err.message !== 'Command failed' ? err.message : '';
   const text = serverText(given || err.responseText || 'the server refused the login', { user: config.imap?.user, pass: config.imap?.pass });

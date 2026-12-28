@@ -118,8 +118,13 @@ export const removalWords = (client) => serverSaid(client, 'EXPUNGE') || serverS
  * @param state What became of the original: a key of `messages`.
  * @return The state's text, with removalWords before its advice.
  */
-export const originalMessage = (client, messages, state) =>
-  state === 'removed' ? messages[state] : withWords(messages[state], removalWords(client));
+export const originalMessage = (client, messages, state) => {
+  if (state === 'removed') return messages[state];
+  const text = askedToWait(client, 'STORE')
+    ? messages[state].replace('the server refused to flag', 'the server asked to wait and did not flag')
+    : messages[state];
+  return withWords(text, removalWords(client));
+};
 
 /**
  * Move one message: MOVE where the session has it, else COPY and then removeOne (UID EXPUNGE under UIDPLUS,

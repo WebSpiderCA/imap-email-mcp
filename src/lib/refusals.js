@@ -43,15 +43,29 @@ export function isRefusal(err) {
 }
 
 /**
+ * What the server said with an error, for the text of another.
+ *
+ * @param err The error, as caught.
+ * @param secret The account's user and password, which are replaced.
+ * @return ` (the server said "<text>")`, on one line, a double quote in it made single; "" when it gave no reason.
+ */
+function quotedWords(err, secret) {
+  const text = getErrorField(err, 'responseText');
+  const words = typeof text === 'string' ? serverText(text, secret).replaceAll('"', "'") : '';
+  return words ? ` (the server said "${words}")` : '';
+}
+
+/**
  * The error of a server that asks to wait. A result of something that is done gives it without the advice (messageWithoutAdvice).
  *
  * @param words What the server said: ` (the server said "<text>")`, or "".
  * @param undone What wasn't done for it, such as `UID 5 was not moved`; "" (the default) says nothing of it.
  * @param err The error to word; a new one unless it is given.
+ * @param step What it asks to wait before: a `command`, or the `login`.
  * @return The error.
  */
-function waitError(words, undone = '', err = new ImapError('')) {
-  const message = `The mail server asks to wait before the next command${words}`;
+function waitError(words, undone = '', err = new ImapError(''), step = 'command') {
+  const message = `The mail server asks to wait before the next ${step}${words}`;
   refusedErrors.set(err, { words, message });
   err.message = `${message}${undone && `, so ${undone}`}: try again in a few minutes`;
   return err;
@@ -104,9 +118,7 @@ export function nameRefusals(client, secret) {
     const result = exec(command, ...rest);
     result.catch((err) => {
       if (!hasNoAnswer(err)) return;
-      const text = getErrorField(err, 'responseText');
-      const words = typeof text === 'string' ? serverText(text, secret).replaceAll('"', "'") : '';
-      const quoted = words ? ` (the server said "${words}")` : '';
+      const quoted = quotedWords(err, secret);
       said.set(name, { words: quoted, isWait: isThrottled(err) });
       if (!(err instanceof Error)) return;
       if (isThrottled(err)) {
@@ -140,6 +152,17 @@ export const serverSaid = (client, command) => refusals.get(client)?.get(command
  * @return True when it was refused; false when it went well, wasn't sent, or got no answer (a lost connection).
  */
 export const wasRefused = (client, command) => refusals.get(client)?.has(command) ?? false;
+
+/**
+ * The error for a login that the server only asked to wait before.
+ *
+ * @param err The login's error (isThrottled).
+ * @param secret The account's user and password.
+ * @return The error, `err` its cause.
+ */
+export function loginWaitError(err, secret) {
+  return waitError(quotedWords(err, secret), '', new ImapError('', { cause: err }), 'login');
+}
 
 /**
  * The error for an operation that imapflow gives as refused (just false) where the server only asked to wait.

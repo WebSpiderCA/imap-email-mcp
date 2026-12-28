@@ -15,8 +15,8 @@ import { appendRaw, attachmentRoot, inspect, LAYOUTS, mime, stall, startImap, st
 const { archive, drafts } = LAYOUTS.gmail;
 
 /** Runs `test` with a client on a new mock IMAP server, an SMTP server, and `settings`; closes all of them after it. */
-async function withServers({ plugins = [], settings = {}, onMessage }, test) {
-  const imap = await startImap('gmail', plugins);
+async function withServers({ layout = 'gmail', plugins = [], settings = {}, onMessage }, test) {
+  const imap = await startImap(layout, plugins);
   const smtp = await startSmtp({ onMessage: () => onMessage?.() });
   const { port } = imap.address();
   const mcp = await connectMcp(envFor(port, { ...sendEnv(smtp), ...settings }));
@@ -313,15 +313,19 @@ describe('a mail server that asks to wait', () => {
       assert.deepEqual([list.updated, list.not_updated, list.not_attempted, list.reason], [[], [1], [2, 3], res.reason], list.error);
       assert.deepEqual((await inspect(port, 'INBOX'))[0].flags, []);
     });
-    for (const plugins of [[busy('UID MOVE')], [busy('UID MOVE'), busy('UID COPY')]]) {
-      await withServers({ plugins }, async ({ mcp, port }) => {
+    for (const [layout, command] of [
+      ['gmail', 'UID MOVE'],
+      ['plain', 'UID COPY'],
+    ]) {
+      const { archive: target } = LAYOUTS[layout];
+      await withServers({ layout, plugins: [busy(command)] }, async ({ mcp, port }) => {
         const was = (await inspect(port, 'INBOX')).length;
-        const { error } = await call(mcp, 'move_email', { uid: 1, target_folder: archive });
+        const { error } = await call(mcp, 'move_email', { uid: 1, target_folder: target });
         assert.equal(error, `Error: ${ASKS}, so UID 1 was not moved: try again in a few minutes`);
-        const list = await call(mcp, 'move_email', { uids: [1, 2], target_folder: archive });
+        const list = await call(mcp, 'move_email', { uids: [1, 2], target_folder: target });
         assert.deepEqual([list.moved, list.failed, list.not_attempted], [[], { 1: error.slice('Error: '.length) }, [2]], list.error);
         assert.equal((await inspect(port, 'INBOX')).length, was);
-        assert.equal((await inspect(port, archive)).length, 0);
+        assert.equal((await inspect(port, target)).length, 0);
       });
     }
   });
@@ -371,6 +375,43 @@ describe('a mail server that asks to wait', () => {
       await mcp.close();
       await new Promise((done) => imap.close(done));
     }
+  });
+
+  it('a copy, or a new version, that is made before the server asks: the old one is not said to be refused', async () => {
+    const LEFT = `the server asked to wait and did not flag`;
+    await withServers({ layout: 'plain', plugins: [busy('UID STORE')] }, async ({ mcp }) => {
+      const res = await call(mcp, 'move_email', { uid: 1, target_folder: LAYOUTS.plain.archive });
+      assert.equal(res.partial, true, res.error);
+      assert.equal(res.source_message, `still in the source folder: copied, but ${LEFT} the original as deleted ${SAID} (do not retry)`);
+    });
+    await withServers({ plugins: [busy('UID STORE')] }, async ({ mcp }) => {
+      const { uid } = await call(mcp, 'create_draft', NEW_DRAFT);
+      const res = await call(mcp, 'update_draft', { uid, body: 'y' });
+      assert.equal(res.old_draft, `still in Drafts: the new version was saved, but ${LEFT} the old one ${SAID} (do not retry)`, res.error);
+      const sent = await call(mcp, 'send_draft', { uid: res.new_uid });
+      assert.deepEqual([sent.sent, sent.partial], [true, true], sent.error);
+      assert.ok(sent.draft.startsWith(`not removed: ${LEFT} it as deleted ${SAID} (do not retry: it was sent;`), sent.draft);
+    });
+  });
+
+  it('a login after a send: no advice to try again', async () => {
+    let logins = 0;
+    /** A plugin whose server lets the first login in, and asks to wait before any other. */
+    const busyLater = (server) => {
+      for (const command of ['LOGIN', 'AUTHENTICATE PLAIN']) {
+        const original = server.getCommandHandler(command);
+        busy(command)(server);
+        const refuse = server.getCommandHandler(command);
+        server.setCommandHandler(command, (...args) => (logins++ ? refuse : original)(...args));
+      }
+    };
+    await withServers({ plugins: [busyLater], settings: { SMTP_SAVE_SENT: 'true' } }, async ({ mcp, smtp }) => {
+      const res = await call(mcp, 'send_email', { to: 'ann@x.com', body: 'b', reply_to_uid: 1 });
+      assert.equal(res.sent, true, res.error);
+      assert.equal(smtp.received.length, 1);
+      assert.equal(res.sent_copy, `failed: The mail server asks to wait before the next login ${SAID}`);
+      assert.ok(!JSON.stringify(res).includes('try again'), JSON.stringify(res));
+    });
   });
 
   it('a folder that could not be opened for it is not said to be refused, nor its name wrong', async () => {

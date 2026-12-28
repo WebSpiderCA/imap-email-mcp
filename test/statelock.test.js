@@ -324,15 +324,23 @@ describe('one state folder, several processes (B66)', { concurrency: true }, () 
       unfinished('5', { pid: 1, host: 'f'.repeat(16) }),
       unfinished('6', { holder: false }),
     ];
-    // Not this server's: it stays, with what is in it.
-    const foreign = `${LOCK_FOLDER}.${'0'.repeat(24)}.tmp`;
-    mkdirSync(join(dir, foreign, 'mine'), { recursive: true });
+    // Not only this server's own: they stay, with what is in them, and the others are still removed (they come after).
+    const stale = `1.${Date.now() - MINUTE}.${'f'.repeat(16)}.${'ab'.repeat(12)}`;
     const old = new Date(Date.now() - MINUTE);
-    utimesSync(join(dir, foreign), old, old);
+    const foreign = [
+      ['00', ['mine']],
+      ['01', [stale, 'mine']],
+      ['02', [stale, `${stale}/file`]],
+    ].map(([letters, folders]) => {
+      const name = `${LOCK_FOLDER}.${letters.padStart(24, '0')}.tmp`;
+      for (const folder of folders) mkdirSync(join(dir, name, folder), { recursive: true });
+      utimesSync(join(dir, name), old, old);
+      return { name, folders };
+    });
     await mark(dir, 'a');
     assert.deepEqual(marks(dir), { a: 5 });
-    assert.deepEqual(readdirSync(dir).sort(), [STATE_FILE, ...kept, foreign].sort());
-    assert.deepEqual(readdirSync(join(dir, foreign)), ['mine']);
+    assert.deepEqual(readdirSync(dir).sort(), [STATE_FILE, ...kept, ...foreign.map(({ name }) => name)].sort());
+    for (const { name, folders } of foreign) for (const folder of folders) assert.ok(existsSync(join(dir, name, folder)), folder);
   });
 
   it("a state.json too large to be this server's isn't copied: the mark fails and says so", async () => {

@@ -56,8 +56,8 @@ const storedKey = (mailbox, folder, uidValidity, uid) => `${mailbox}:${uidValidi
  * With several accounts (B21) the key is the mailbox, not the account's name, so two accounts configured for one mailbox
  * share it and can't send one draft twice. A false refusal is possible, never a double send: two such accounts with
  * different IMAP_DRAFTS_FOLDER settings can each have a draft with the same UID, and two drafts can be byte-identical. It
- * covers send_draft and update_draft only. A sent draft that may still be in Drafts, and one
- * whose outcome isn't known, is remembered until the server stops, without a limit: forgotten, it could go out twice, and one
+ * covers send_draft and update_draft only. A sent draft that may still be in Drafts, unflagged,
+ * and one whose outcome isn't known, are remembered until the server stops, without a limit: forgotten, they could go out twice, and one
  * takes a few hundred bytes. send_email sends new text, never a stored draft, and another process (a
  * second server on the same account) isn't seen; the \Deleted check covers a draft it sent.
  */

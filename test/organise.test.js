@@ -172,7 +172,7 @@ for (const layout of Object.keys(LAYOUTS)) {
         assert.match(tool(name).description, /one email \(uid\), or many \(uids\)/, name);
       }
       assert.deepEqual(tool('move_email').inputSchema.required, ['target_folder']);
-      assert.match(tool('move_email').description, /partial: true there means the UIDs in partial_uids were copied but are still in the source folder: do not retry those/);
+      assert.match(tool('move_email').description, /partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source folder: do not retry those/);
       assert.match(tool('move_email').description, /not_attempted lists the UIDs left untouched because the connection was lost/);
       assert.match(tool('move_email').description, /"its state is unknown" where the connection was lost during it \("The connection was lost while moving UID <uid> to "<folder>" \(its state is unknown: check both folders before retrying\)": it may have been copied or moved\)/);
       assert.doesNotMatch(tool('move_email').description, /failed gives the reason for each UID the server refused \(nothing changed/);
