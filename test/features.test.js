@@ -190,3 +190,14 @@ describe('a server that reports a change by another program in the middle of a l
     });
   });
 });
+
+describe("get_email's include_html", () => {
+  it('given as the text "false" doesn\'t give the HTML, and everything else is read as before', async () => {
+    await withServers({}, async ({ mcp, port }) => {
+      const uid = await put(port, archive, 'Subject: page\r\nContent-Type: text/html\r\n\r\n<p>Hi</p>\r\n');
+      const given = async (value) => 'html' in (await call(mcp, 'get_email', { uid, folder: archive, include_html: value }));
+      for (const value of ['false', ' FALSE ', false, null, 0, '']) assert.equal(await given(value), false, JSON.stringify(value));
+      for (const value of [true, 'true', 1]) assert.equal(await given(value), true, JSON.stringify(value));
+    });
+  });
+});

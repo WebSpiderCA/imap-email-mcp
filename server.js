@@ -775,6 +775,12 @@ function textArg(args, key) {
   throw new InputError(`${key} must be text, not ${kind}: give it as plain text (a string)`);
 }
 
+/**
+ * Whether get_email's include_html asks for the HTML. It takes whatever it took before 2.2.1 but the text "false", which
+ * gave the HTML too.
+ */
+const htmlAsked = (args) => !!args.include_html && !/^\s*false\s*$/i.test(String(args.include_html));
+
 /** An optional boolean argument: true, false, or undefined when not given; anything else is an error. */
 function optionalBool(args, key) {
   const v = optionalString(args, key);
@@ -833,8 +839,8 @@ function imapTlsError(client, err) {
 }
 
 /**
- * With IMAP_TLS (TLS from the start), a certificate that failed verification: Node's reason, that the password was not
- * sent, and certificateAdvice.
+ * A certificate that failed verification, with TLS from the start (IMAP_TLS) or in a STARTTLS that isn't required
+ * (IMAP_REQUIRE_TLS=false): Node's reason, that the password was not sent, and certificateAdvice.
  *
  * @param err What connect rejected with.
  * @return `err` as it is when its `code` isn't one of Node's certificate codes (TLS_CERT_ERROR); else an ImapError,
@@ -1201,7 +1207,7 @@ export async function withImap(config, fn) {
   try {
     await client.connect();
   } catch (err) {
-    const failure = requireStartTls ? imapTlsError(client, err) : config.imap.secure ? imapCertificateError(err) : err;
+    const failure = requireStartTls ? imapTlsError(client, err) : imapCertificateError(err);
     throw loginError(config, client.capabilities, failure);
   }
   nameRefusals(client, { user: config.imap.user, pass: config.imap.pass });
@@ -5227,7 +5233,8 @@ const signatureHtml = (signature) => escapeHtml(signature).replace(/\n/g, '<br>'
 
 /**
  * The body with the signature after it: text + a blank line + "-- " + the signature, in the body's line endings
- * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> + the escaped signature. Trailing
+ * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> (only -- <br> when no own words are above a
+ * forwarded text) + the escaped signature. Trailing
  * line breaks of the body are trimmed first. A reply's quote goes after this, below the signature. In a body with a forwarded
  * text the signature goes above that text, with at least one blank line between, under the user's own words, as withForward has it.
  */
@@ -5267,7 +5274,7 @@ const FORWARD_IN_TEXT = new RegExp(`^${FORWARD_STARTS}[ \\t]{0,20}$`, 'im');
 /** The same in HTML, between tags or line breaks, in whatever element it is. */
 const FORWARD_IN_HTML = `(?:^|[>\\n])\\s{0,20}${FORWARD_STARTS}\\s{0,20}(?=[<\\n]|$)`;
 /** A tag in HTML, with its quoted attributes: longer ones than these aren't seen as a tag. */
-const TAG = `</?[a-z](?:[^<>"']|"[^"]{0,5000}"|'[^']{0,5000}'){0,1000}>`;
+const TAG = `</?[a-z](?:[^<>"']|"[^"]{0,5000}"|'[^']{0,5000}'){0,5000}>`;
 /** The line above a signature in HTML: first in it, or right after a tag. */
 const SIGNATURE_IN_HTML = `-- <br>(?<=(?:^\\s*|${TAG}\\s{0,20})-- <br>)`;
 /** The first two line breaks that some HTML starts with. */
@@ -5340,7 +5347,7 @@ function splitForwardInHtml(html) {
 
 /**
  * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
- * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
+ * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML (white space aside) when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
  * through the quote below the signature, which an edit of the draft's own body keeps too. In a draft with a forwarded text, only
  * what is above that text is searched and taken: a "-- " line below it is most likely its sender's (R2.2, CS7).
  */
@@ -5681,7 +5688,7 @@ function messageWithoutPassword(config, err) {
  * @param mail The message, as sendMail takes it.
  * @param isUpgrading Whether STARTTLS is the last command sent, so no AUTH or DATA has been. False when that isn't
  *   known: the error is then passed on, never read as "not sent".
- * @return A promise that resolves to sendMail's result. With SMTP_SECURE, when sendMail rejects with ESOCKET on CONN
+ * @return A promise that resolves to sendMail's result. With SMTP_SECURE, or with STARTTLS not required, when sendMail rejects with ESOCKET on CONN
  *   whose `originalCode` is one of Node's certificate codes, it rejects with an SmtpError, that error its cause: the
  *   certificate was refused, with Node's reason, and neither the password nor the message was sent. When STARTTLS is
  *   required and sendMail rejects with ETLS, with ESOCKET on CONN whose `originalCode` is one of Node's certificate
@@ -5703,7 +5710,7 @@ async function smtpSend(config, transporter, mail, isUpgrading) {
     // nodemailer reports a socket error during the upgrade as ESOCKET on the connection (command CONN).
     const socketCode = code === 'ESOCKET' && command === 'CONN' ? String(getErrorField(err, 'originalCode') ?? '') : '';
     const certificate = TLS_CERT_ERROR.test(socketCode);
-    if (certificate && config.smtp.secure)
+    if (certificate && !smtpRequiresStartTls(config))
       throw new SmtpError(
         `The SMTP server's certificate was refused (${getErrorField(err, 'message')}), so neither the password nor the message was sent. ${certificateAdvice('SMTP')}`,
         { cause: err }
@@ -5931,9 +5938,13 @@ function envelopeRecipients(parsed) {
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
 const MAX_QUOTED_NAME = 200;
 
+/** A whole recipient and a separator in a name: `5" pipes <ann@x.com>, 6" pipes <bob@x.com>` is read as one, Bob. */
+const RECIPIENT_IN_NAME = /<[^<>\s]{1,320}@[^<>\s]{1,320}>\s{0,20}[,;]/;
+
 /**
  * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
  * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
+ * The same for one inside the name of the next, after a quote that is out of place (RECIPIENT_IN_NAME).
  *
  * @param parsed The draft as mailparser parsed its headers.
  * @param uid The draft's UID, for the error.
@@ -5943,10 +5954,12 @@ const MAX_QUOTED_NAME = 200;
 function refuseNameless(parsed, uid, fields, outcome) {
   for (const field of fields) {
     const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value);
-    const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
-    if (!nameless) continue;
+    const unread = entries
+      .flatMap((a) => a.group ?? [a])
+      .find((a) => a.name && !a.group && (!a.address || RECIPIENT_IN_NAME.test(a.name)));
+    if (!unread) continue;
     throw new InputError(
-      `Draft UID ${uid} has ${JSON.stringify(shortText(nameless.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
+      `Draft UID ${uid} has ${JSON.stringify(shortText(unread.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
         `recipient; ${outcome}. Give update_draft ${field} again, with every recipient's address`
     );
   }
@@ -6291,7 +6304,7 @@ export function toolDefinitions(config) {
         'Only a message flagged \\Draft (one a mail client or this server saved as a draft) can be updated. ' +
         `A draft over ${MAX_READ_MIB} is refused.` +
         flaggedHint('updated', 'an old_draft of', quotedKey(OLD_DRAFT_MESSAGES['flagged-deleted']), 'the old draft') +
-        partialHint('the new version was saved but the old one is still in Drafts'),
+        partialHint('the new version was saved, and the old one is or may be still in Drafts (old_draft)'),
       inputSchema: {
         type: 'object',
         properties: {
@@ -6320,7 +6333,7 @@ export function toolDefinitions(config) {
       description:
         'Move one email (uid), or many (uids), to another folder (archive, junk, a custom folder).' +
         flaggedHint('moved', ...SOURCE_FLAGGED) +
-        partialHint('moved is false: the email was copied to the target but is still in the source folder') +
+        partialHint('moved is false: the email was copied to the target, and is or may be still in the source folder (source_message)') +
         ` With uids (up to ${MAX_BULK}), each email is moved on its own and the result reports each UID: moved lists ` +
         'the moved ones, not_found those not in the source folder (skipped), and source_message and new_uids are ' +
         'keyed by UID. partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source ' +
@@ -6373,7 +6386,7 @@ export function toolDefinitions(config) {
           : 'Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.') +
         ' For one uid:' +
         flaggedHint('deleted', ...SOURCE_FLAGGED) +
-        partialHint('deleted (one uid) is false: the email isn\'t gone (source_message says where it still is)') +
+        partialHint('deleted (one uid) is false: the email isn\'t gone, or may not be (source_message says where it is)') +
         ` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
         '(moved, not_found, partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those; ' +
         'failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in ' +
@@ -6470,7 +6483,7 @@ export function toolDefinitions(config) {
         `rather than expunged; the user's mail client purges it later. A draft larger than ${MAX_SEND_MIB} is refused before ` +
         'anything is sent. Its attachments are sent as saved in the draft; no file is read.' +
         SEND_RESULT_HINT +
-        partialHint('the message was sent but its Sent copy failed (sent_copy) or the draft is still in Drafts (draft)'),
+        partialHint('the message was sent but its Sent copy failed (sent_copy) or the draft is or may be still in Drafts (draft)'),
       inputSchema: {
         type: 'object',
         properties: { uid: uidProp('UID of the draft to send (from list_drafts)') },
@@ -6816,7 +6829,7 @@ export const handlers = {
     const folder = parseFolder(args.folder, 'INBOX');
     const { maxChars, offset, htmlOffset } = parseWindow(config, args);
     return withImap(config, async (client) => {
-      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: !!args.include_html });
+      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: htmlAsked(args) });
       if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
       return publicMessage(msg);
     });
