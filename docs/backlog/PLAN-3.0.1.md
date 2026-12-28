@@ -13,9 +13,13 @@ owner says so (3.0's D65).
 
 | Item | What | Size | Status |
 |---|---|---|---|
-| **B96** | Replace `mailparser`, or take its fixed release | M | To do |
+| **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; reviewed by omp |
+| **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; reviewed by omp |
 
 ## B96
+
+Done with the first choice; what was found and decided is in [its spec](specs/B96-mailparser-fixed-release.md). The rest of this section is the
+plan as it was: the converter stays, so its guard and limits do too, and `htmlparser2` is left as a development dependency only.
 
 **First choice: `mailparser`'s own fix,** if it is released by then
 ([mailparser#490](https://github.com/nodemailer/mailparser/issues/490), which waits for
@@ -39,6 +43,23 @@ what brings in `domutils`. `postal-mime` has a converter of its own; the compari
 converter. Another converter needs its own measurements; `htmlparser2` goes when nothing uses it.
 
 **Docs:** the CHANGELOG, and "What `npm audit` shows" in `docs/guide/checking-a-release.md` goes, with the README's words on it.
+
+## B97
+
+Found while testing B96 with the newest versions that an install can pick: `imapflow` 2.14 and later add `os` and `os-version` to the
+IMAP ID by themselves, where the server cleared only `vendor` and `support-url`. The CHANGELOG of 2.1 promises "name and version
+only", and two tests in `config.test.ts` say so, but the lock file had 2.12.4, so they passed. Now `imapClient.ts` clears both fields, and
+`package.json` asks for `imapflow` ^2.15.2: the same two tests fail without the change.
+
+**Left:** `nodemailer` 10.6.11, which an install picks and the lock file (10.6.7) doesn't have, words one refusal differently: for
+`Ann <ann@x.com> Bob <bob@x.com>` in a call it names the whole entry, not the second address. Still refused; a test in
+`recipients.test.ts` has to change when it is raised.
+
+## Decisions
+
+| # | Date | Decision |
+|---|---|---|
+| D66 | 2026-12-27 | The owner ("Accept it"): with the fixed `mailparser`, a stored draft's recipient that can be read in two ways is refused by `send_draft` and `update_draft`, and shown as one text in quotes when read ([B96](specs/B96-mailparser-fixed-release.md)). |
 
 ## Close
 

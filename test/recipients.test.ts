@@ -98,14 +98,26 @@ describe("the recipients of a draft and a send", () => {
 		);
 	});
 
-	it("a stored draft's recipient without an address is refused and named, until its field is given again", async () => {
+	it("a stored draft's recipient without an address, or with more than one reading, is refused and named, until its field is given again", async () => {
 		const sent = smtp.received.length;
-		for (const cc of ["Bob, cat@x.com", "ann@x.com bob@x.com, cat@x.com", "Team: Bob, cat@x.com;"]) {
+		for (const [cc, name] of [
+			["Bob, cat@x.com", "Bob"],
+			["ann@x.com bob@x.com, cat@x.com", "ann@x.com bob@x.com"],
+			["Team: Bob, cat@x.com;", "Bob"],
+			["Bob @ Work <bob@x.com>, cat@x.com", "Bob @ Work <bob@x.com>"],
+			["dan@x.com <bob@x.com>, cat@x.com", "dan@x.com <bob@x.com>"],
+			["<bob@x.com> <dan@x.com>, cat@x.com", "<bob@x.com> <dan@x.com>"],
+		] as const) {
 			const raw = `From: me@example.com\r\nTo: ann@x.com\r\nCc: ${cc}\r\nSubject: typed\r\n\r\nx\r\n`;
 			await appendRaw(port, drafts, raw, ["\\Draft"]);
 			const uid = (await inspect(port, drafts)).at(-1)?.uid;
-			const name = cc.startsWith("ann") ? "ann@x.com bob@x.com" : "Bob";
 			const text = `Error: Draft UID ${uid} has "${name}" in cc, which can't be read as a recipient; `;
+			if (name.includes("<")) {
+				// Shown whole, in quotes, so that no address is picked out of it.
+				const shown = `"${name}", cat@x.com`;
+				assert.equal((await call(mcp, "get_draft", { uid })).cc, shown);
+				assert.equal((await call(mcp, "get_email", { uid, folder: drafts })).cc, shown);
+			}
 			assert.ok((await call(mcp, "send_draft", { uid })).error?.startsWith(`${text}nothing was sent.`));
 			assert.ok(
 				(await call(mcp, "update_draft", { uid, body: "y" })).error?.startsWith(`${text}the draft is unchanged.`),

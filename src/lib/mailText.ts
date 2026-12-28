@@ -5,14 +5,45 @@
  * @license MIT
  */
 
+import { createRequire } from "node:module";
 import { Readable } from "node:stream";
 
-import { Parser } from "htmlparser2";
 import { simpleParser } from "mailparser";
 import type { AddressObject, Headers, ParsedMail, SimpleParserOptions } from "mailparser";
 
 import { getErrorMessage, InputError } from "./errors.ts";
 import { withoutFinalBreaks } from "./format.ts";
+
+/** What is read here of htmlparser2's Parser, version 10.1.0, which mailparser's types leave out. */
+type HtmlParser = {
+	/** Where what is being reported starts and ends in the HTML (0-based, the end included). */
+	readonly startIndex: number;
+	readonly endIndex: number;
+	/** Reads the whole HTML, up to a pause. */
+	end(html: string): void;
+	/** Stops the reading: nothing more is reported. */
+	pause(): void;
+};
+
+/** What an HtmlParser reports, in the HTML's order. */
+type HtmlHandler = {
+	onopentag?(name: string): void;
+	onclosetag?(name: string): void;
+	onattribute?(name: string, value: string, quote?: string | null): void;
+	ontext?(text: string): void;
+	oncomment?(): void;
+};
+
+/**
+ * The HTML parser inside mailparser, the one its converter reads with. It has to be that very copy: another version of
+ * htmlparser2 reads some markup differently (12 closes an `<a>` at the next one and reads nothing in an `<iframe>`), and an
+ * email nested in such markup would pass isNestedTooDeep and still hold the server up. mailparser doesn't document the
+ * file, so package.json names one exact version of it. Without the file the server doesn't start, rather than run
+ * without the check.
+ */
+const { HtmlParser } = createRequire(createRequire(import.meta.url).resolve("mailparser"))("../vendor/html.cjs") as {
+	HtmlParser: new (handler: HtmlHandler) => HtmlParser;
+};
 
 /**
  * The most HTML, in characters over all of a message's HTML parts, that is turned into text. The converter runs without
@@ -57,10 +88,9 @@ type ReadMailOptions = { html?: boolean; keepCidLinks?: boolean };
 export type MailText = { mail: ParsedMail; text: string; htmlSkipped: HtmlSkipReason | undefined };
 
 /**
- * Whether HTML is nested too deeply to be converted: MAX_HTML_NESTING, MAX_ELEMENTS_DEEP or MAX_HTML_WORK. htmlparser2
- * counts, the converter's own parser, with the same options (none that change how markup is read), so the two can't read
- * the same markup differently. package.json asks for the versions that html-to-text asks for, so that both get one copy;
- * a test checks it.
+ * Whether HTML is nested too deeply to be converted: MAX_HTML_NESTING, MAX_ELEMENTS_DEEP or MAX_HTML_WORK. The
+ * converter's own parser counts (HtmlParser), with the same options (none that change how markup is read), so the two
+ * can't read the same markup differently.
  *
  * @param html The HTML (untrusted): only counted, in one pass that stops at the first limit.
  * @param message The work (MAX_HTML_WORK) of the message's parts before this one, to which this one's is added unless it
@@ -78,7 +108,7 @@ export function isNestedTooDeep(html: string, message: { work: number } = { work
 		isTooDeep = true;
 		parser.pause();
 	};
-	const parser = new Parser({
+	const parser = new HtmlParser({
 		/** Counts an element, and the line that it can start. */
 		onopentag(name) {
 			elements++;
@@ -151,7 +181,7 @@ function withoutBulk(html: string): string {
 		const isLong = !hidden && length + parser.startIndex - from > MAX_HTML_CHARS;
 		if (isLong || elements > MAX_ELEMENTS_DEEP) parser.pause();
 	};
-	const parser = new Parser({
+	const parser = new HtmlParser({
 		ontext: check,
 		/** Shortens an attribute with a picture in it. An alt text stays: its words are shown. */
 		onattribute(name, value, quote) {

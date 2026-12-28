@@ -1,11 +1,11 @@
 // Markdown bodies (B68): what renderMarkdown makes of a source, a hostile one too, checked with an HTML parser; and
 // body_format on create_draft, update_draft and send_email.
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { parseDocument as parseHtml } from "htmlparser2";
 import { simpleParser } from "mailparser";
 import { after, before, describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bodyArgs } from "../src/lib/compose.ts";
@@ -39,10 +39,9 @@ type HtmlNode = {
 
 /** renderMarkdown's result, and its HTML as readHtml reads it. */
 type Rendered = { text: string; html: string; shown: string; links: HtmlLink[] };
-// The HTML parser mailparser brings with it.
-const { parseDocument } = createRequire(createRequire(import.meta.url).resolve("mailparser"))("htmlparser2") as {
-	parseDocument: (html: string) => HtmlNode;
-};
+
+/** Reads HTML as a tree. The parser is a development dependency of its own: none of what the server runs is checked with itself. */
+const parseDocument = (html: string): HtmlNode => parseHtml(html) as unknown as HtmlNode;
 
 /** The only elements the HTML may have, each with the only attributes it may have. */
 const ALLOWED: Record<string, string[]> = {
@@ -56,10 +55,24 @@ const ALLOWED: Record<string, string[]> = {
 	a: ["href", "title"],
 };
 
+/**
+ * Fails when a link stands in a link. The tags are read as they are written: the parser, as a browser does, ends a link where the
+ * next one starts, so its tree never shows one. A `<` that isn't a tag's is escaped in this HTML.
+ */
+function checkLinks(html: string): void {
+	let open = 0;
+	for (const [, end] of html.matchAll(/<(\/?)a[\s>]/g)) {
+		open += end ? -1 : 1;
+		assert.ok(open === 0 || open === 1, `a link in a link in ${html}`);
+	}
+	assert.equal(open, 0, `a link without an end in ${html}`);
+}
+
 /** The HTML's text as it is shown, and its links; anything ALLOWED doesn't name fails the test. */
 function readHtml(html: string): { text: string; links: HtmlLink[] } {
+	checkLinks(html);
 	const links: HtmlLink[] = [];
-	const read = (node: HtmlNode, inLink: boolean): string => {
+	const read = (node: HtmlNode): string => {
 		if (node.type === "text") return node.data;
 		assert.ok(["tag", "root"].includes(node.type), `${node.type} in ${html}`);
 		const isLink = node.name === "a";
@@ -69,12 +82,11 @@ function readHtml(html: string): { text: string; links: HtmlLink[] } {
 				assert.ok(ALLOWED[node.name]?.includes(name), `<${node.name} ${name}> in ${html}`);
 			}
 		}
-		assert.ok(!(isLink && inLink), `a link in a link in ${html}`);
-		const text = node.children.map((child) => read(child, inLink || isLink)).join("");
+		const text = node.children.map((child) => read(child)).join("");
 		if (isLink) links.push({ ...node.attribs, text });
 		return text;
 	};
-	return { text: read(parseDocument(html), false), links };
+	return { text: read(parseDocument(html)), links };
 }
 
 /** renderMarkdown's result with the HTML read, after the checks every source must pass. */
@@ -90,6 +102,11 @@ function render(source: string): Rendered {
 }
 
 describe("renderMarkdown: the HTML (B68)", () => {
+	it("a link in a link would fail these tests", () => {
+		assert.throws(() => readHtml('<a href="a">x<a href="b">y</a></a>'), /a link in a link/);
+		assert.equal(readHtml('<a href="a">x</a><a href="b">y</a>').links.length, 2);
+	});
+
 	const CASES: Record<string, [source: string, html: string]> = {
 		"a heading": ["# One\n\nTwo\n===", "<h1>One</h1>\n<h1>Two</h1>\n"],
 		"a paragraph, its line breaks kept": ["Thanks,\nDaryl", "<p>Thanks,<br>\nDaryl</p>\n"],
