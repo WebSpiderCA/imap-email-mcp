@@ -8,9 +8,6 @@ import { call, connectMcp, envFor } from './support/mcp.js';
 import { hoodiecrow, LAYOUTS, startImap, startSmtp } from './support/mocks.js';
 import nodemailer from 'nodemailer';
 import { setTimeout as delay } from 'node:timers/promises';
-/** loadConfig on the variables of one account, which makes that account's config. */
-const loadAccount = (env) => loadConfig(env);
-
 describe('the no-delay preload (B18, D40)', () => {
   // npm test loads test/support/nodelay.js with --import; a run without it (node --test on a file) skips this check.
   // Under npm test (npm sets npm_lifecycle_event) it never skips: a preload that stopped reaching the test file's
@@ -257,9 +254,9 @@ describe('configuration', () => {
   it('a blank IMAP_CONNECTION_TIMEOUT is not set, so IMAP_AUTH_TIMEOUT counts', () => {
     for (const blank of ['', ' '])
       assert.equal(
-        loadAccount({ ...base, IMAP_AUTH_TIMEOUT: '7000', IMAP_CONNECTION_TIMEOUT: blank }).imap.connectionTimeout,
+        loadConfig({ ...base, IMAP_AUTH_TIMEOUT: '7000', IMAP_CONNECTION_TIMEOUT: blank }).imap.connectionTimeout,
         7000
       );
-    assert.equal(loadAccount({ ...base, IMAP_CONNECTION_TIMEOUT: ' ' }).imap.connectionTimeout, 15000);
+    assert.equal(loadConfig({ ...base, IMAP_CONNECTION_TIMEOUT: ' ' }).imap.connectionTimeout, 15000);
   });
 });

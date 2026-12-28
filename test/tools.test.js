@@ -11,10 +11,10 @@ import { call, connectMcp, envFor, sendEnv } from './support/mcp.js';
 import { LAYOUTS, startImap, startSmtp } from './support/mocks.js';
 
 // The 2.3 live check: every tool reported a refused login as only "Error: Command failed". imapflow's error carries
-// authenticationFailed and the server's text; withImap's error names the account and quotes that text, never the
+// authenticationFailed and the server's text; withImap's error says why and quotes that text, never the
 // password.
 for (const layout of Object.keys(LAYOUTS)) {
-  describe(`${layout} layout: a refused login names the account and the server's reason (2.3 live check)`, () => {
+  describe(`${layout} layout: a refused login says why and the server's reason (2.3 live check)`, () => {
     const PASSWORD = 'wrong-Secret-9';
     const TOOLS = [
       ['list_folders', {}],

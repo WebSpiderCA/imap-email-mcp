@@ -154,9 +154,9 @@ describe('a refused SMTP login (2.3 audit, AC2)', () => {
   });
   after(() => new Promise((resolve) => smtp.close(resolve)));
 
-  it('names the account and SMTP, replaces the password in any form, and is one line of at most 300 characters', async () => {
+  it('names SMTP, replaces the password in any form, and is one line of at most 300 characters', async () => {
     const port = smtp.server.address().port;
-    const config = { name: 'work', smtp: { host: '127.0.0.1', port, secure: false, requireTls: false, user: 'me', pass: PASS, rejectUnauthorized: true } };
+    const config = { smtp: { host: '127.0.0.1', port, secure: false, requireTls: false, user: 'me', pass: PASS, rejectUnauthorized: true } };
     const err = await sendMessage(config, { from: 'me@example.com', to: 'you@example.com', subject: 's', text: 't' }).then(
       () => assert.fail('sent'),
       (e) => e
@@ -169,7 +169,30 @@ describe('a refused SMTP login (2.3 audit, AC2)', () => {
     assert.ok(!err.message.includes(Buffer.from(`\0me\0${PASS}`).toString('base64')));
   });
 
-  it('through send_email: the same error, for the single account', async () => {
+  it('at Gmail it adds that an app password is needed, but not when the server only wants fewer logins', async () => {
+    const REFUSED = '535-5.7.8 Username and Password not accepted.';
+    for (const [host, code, response, added] of [
+      ['smtp.gmail.com', 535, REFUSED, true],
+      [' SMTP.GoogleMail.com ', 535, REFUSED, true],
+      ['smtp.gmail.com', 454, '454 4.7.0 Too many login attempts, please try again later.', false],
+      ['smtp.example.com', 535, REFUSED, false],
+    ]) {
+      const sendMail = async () => {
+        throw Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: code, response });
+      };
+      const patch = mock.method(nodemailer, 'createTransport', () => ({ sendMail, close: () => {}, on: () => {}, use: () => {} }));
+      try {
+        const config = { smtp: { host, port: 465, secure: true, user: 'me', pass: PASS, rejectUnauthorized: true } };
+        await assert.rejects(sendMessage(config, { from: 'me@example.com', to: 'you@example.com', subject: 's', text: 't' }), {
+          message: `Login failed (SMTP): ${response}${added ? ' Gmail needs an app password (2-step verification on); see the README' : ''}`,
+        });
+      } finally {
+        patch.mock.restore();
+      }
+    }
+  });
+
+  it('through send_email: the same error', async () => {
     const imap = await startImap('gmail');
     const port = smtp.server.address().port;
     const env = envFor(imap.address().port, { ALLOW_SEND: 'true', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(port), SMTP_SECURE: 'false', SMTP_USER: 'me', SMTP_PASSWORD: PASS });
@@ -365,7 +388,7 @@ describe('a sent draft is never sent again by the same process (FIX-B56)', () =>
       assert.equal((await call(mcp, 'send_draft', { uid })).sent, true);
       const sent = /Draft UID \d+ was already sent by this server at [^ ]+Z\. /;
       const before = (await inspect(port, drafts)).length;
-      for (const nothing of [{}, { subject: null }, { signature: true, body_format: 'text' }]) {
+      for (const nothing of [{}, { subject: null }, { signature: true }]) {
         assert.match((await call(mcp, 'update_draft', { uid, ...nothing })).error, sent);
       }
       assert.equal((await inspect(port, drafts)).length, before, 'no new draft');
@@ -768,6 +791,27 @@ describe("send_email's answer when the IMAP server is slow or silent after the s
         tools.find((tool) => tool.name === name)?.description ?? '',
         /no answer in time .* may have been sent/
       );
+    }
+  });
+});
+
+describe('EMAIL_FROM without an address', () => {
+  it('nothing is sent, and a draft says that it has no sender', async () => {
+    const imap = await startImap('gmail');
+    const smtp = await startSmtp();
+    const mcp = await connectMcp(envFor(imap.address().port, { ...sendEnv(smtp), EMAIL_FROM: 'Just A Name' }));
+    const message = { to: 'you@example.com', subject: 'no sender', body: 'x' };
+    try {
+      assert.equal((await call(mcp, 'send_email', message)).error, 'Error: EMAIL_FROM has no address to send from');
+      const draft = await call(mcp, 'create_draft', message);
+      assert.match(draft.no_from ?? '', /^the draft has no sender/, draft.error);
+      const [{ uid }] = (await call(mcp, 'list_drafts')).messages.filter((m) => m.subject === 'no sender');
+      assert.match((await call(mcp, 'update_draft', { uid, body: 'y' })).no_from ?? '', /^the draft has no sender/);
+      assert.equal(smtp.received.length, 0);
+    } finally {
+      await mcp.close();
+      await new Promise((done) => imap.close(done));
+      await new Promise((done) => smtp.server.close(done));
     }
   });
 });

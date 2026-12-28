@@ -95,10 +95,10 @@ const READ_SIGNATURE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
 /**
  * EmailMcpError: an error this server raises on purpose. Its message can be shown to the client. Its `cause`, when it
  * has one, is the error behind it, which may hold a path or a server's reply with the password in it: it is never put
- * in a tool's result, and printed only by describeError.
+ * in a tool's result.
  *
  * The classes below say what kind of failure it is. It is thrown as itself for one that is none of them: a file or
- * folder that can't be used while a tool runs (received/, state.json and its lock).
+ * folder that can't be used while a tool runs (received/).
  */
 class EmailMcpError extends Error {
   /**
@@ -135,8 +135,6 @@ class SendOutcomeUnknownError extends EmailMcpError {}
  */
 const getErrorField = (err, field) =>
   (typeof err === 'object' && err !== null) || typeof err === 'function' ? Reflect.get(err, field) : undefined;
-
-/**
 
 /**
  * What a result says of a caught value, which may be anything.
@@ -482,15 +480,15 @@ export function prepareAttachments(config) {
  * is read, and a FIFO never blocks. showPath: the error names the path (startup, for the operator); a tool result's
  * error names only SIGNATURE_FILE (FS6).
  *
- * @param config The account's config: SIGNATURE_FILE (`signatureFile`), its ATTACHMENT_DIR (`attachmentDir`) and,
- *   with several accounts, the other accounts' (`otherAttachmentDirs`), none of which may hold the file (B21).
+ * @param config The account's config: SIGNATURE_FILE (`signatureFile`), its ATTACHMENT_DIR (`attachmentDir`), which
+ *   may not hold the file.
  * @param options `showPath`: name the path in an error (validateConfig, at startup); false by default
  *   (composeSignature, for a tool result).
  * @return The signature text, or null when SIGNATURE_FILE is unset (null or "") or the file holds nothing once the BOM
  *   and the trailing line breaks are dropped. Throws ConfigError naming SIGNATURE_FILE (and the path, with showPath)
  *   when the path isn't absolute, the file does not exist, can't be read (the system error's code in brackets: ENOTDIR,
- *   EACCES), isn't a file (a directory or FIFO that opened), is over 10 KB, is inside ATTACHMENT_DIR or another
- *   account's attachment folder (signatureInAttachmentDir), or isn't UTF-8 text; and, with an attachment folder set,
+ *   EACCES), isn't a file (a directory or FIFO that opened), is over 10 KB, is inside ATTACHMENT_DIR
+ *   (signatureInAttachmentDir), or isn't UTF-8 text; and, with an attachment folder set,
  *   when the path no longer leads to the file that was read. Throws TypeError when `config` is null or undefined or
  *   `options` is null, and Node's TypeError when `signatureFile` is truthy but isn't a string (a falsy one, such as 0
  *   or false, is taken as unset: null).
@@ -592,7 +590,7 @@ function realPathOf(file, opened) {
  *
  * @param real SIGNATURE_FILE's real path.
  * @param opened The stats of the file that was read, from its handle.
- * @param dir An ATTACHMENT_DIR: the account's own or another account's.
+ * @param dir The ATTACHMENT_DIR.
  * @param name SIGNATURE_FILE as an error names it: with its path only at startup.
  * @return True when the file's real path is the folder's or below it (compared without case on Windows), or
  *   hasLinkTo finds the file there; false when it is elsewhere or the folder can't be resolved. Throws as hasLinkTo.
@@ -854,6 +852,14 @@ function imapCertificateError(err) {
 const GMAIL_LOGIN_ADVICE = 'Gmail needs an app password (2-step verification on); see the README';
 
 /**
+ * The text of a refused login at Gmail, with GMAIL_LOGIN_ADVICE as a sentence of its own.
+ *
+ * @param text What the server said.
+ * @return The text, a full stop unless it ends in `.`, `!` or `?`, and the advice.
+ */
+const withGmailAdvice = (text) => `${text}${/[.!?]$/.test(text) ? '' : '.'} ${GMAIL_LOGIN_ADVICE}`;
+
+/**
  * A refused login (imapflow sets authenticationFailed on a tagged NO or BAD to LOGIN or AUTHENTICATE) as
  * `Login failed: <the server's text>`, instead of imapflow's bare "Command failed". The text is
  * the server's response text when the message is that bare one (else the message, as imapflow's own "No password
@@ -868,8 +874,7 @@ export function loginError(config, capabilities, err) {
   const text = serverText(given || err.responseText || 'the server refused the login', { user: config.imap?.user, pass: config.imap?.pass });
   const host = String(config.imap?.host ?? '').trim().toLowerCase();
   const gmail = host === 'imap.gmail.com' || host === 'imap.googlemail.com' || Boolean(capabilities?.has?.('X-GM-EXT-1'));
-  const advice = gmail ? `${/[.!?]$/.test(text) ? '' : '.'} ${GMAIL_LOGIN_ADVICE}` : '';
-  return new Error(`Login failed: ${text}${advice}`);
+  return new Error(`Login failed: ${gmail ? withGmailAdvice(text) : text}`);
 }
 
 /** The slowest line, in bytes per ms, on which withShortTimeout lets an upload finish: 512 KiB (about 4 Mbit) a second. */
@@ -2280,7 +2285,7 @@ function listFolderFiles(folders, sub) {
   return { total: files.length, skipped, files: files.slice(0, MAX_LISTED_FILES).map(({ time, ...f }) => f) };
 }
 
-/** What this process has saved in each received/ since it started, by the folder's real path: several accounts, or servers in one process, may share it. */
+/** What this process has saved in each received/ since it started, by the folder's real path: several servers in one process may share it. */
 const savedHere = new Map();
 
 /** That count for one received/: `{ files, bytes }`, the object itself, which writeReceived counts up. */
@@ -4167,7 +4172,7 @@ const SOURCE_MESSAGES = {
 };
 
 /**
- * The mailbox an account's drafts are in, whatever the account's name: IMAP host, port and user, in lower case, so two
+ * The mailbox the drafts are in: IMAP host, port and user, in lower case, so two
  * accounts that write one mailbox's host or user in other letter cases share its claims and records. On a server where
  * the user's case matters this can only refuse a draft that need not be, never send one twice. Another name or port of
  * the same server is another mailbox: nothing in the settings says they are one.
@@ -4209,10 +4214,9 @@ const storedKey = (mailbox, folder, uidValidity, uid) => `${mailbox}:${uidValidi
  * refused too (FIX-B56). It releases both when it ends. The refusals name the draft's UID, never a key: a key holds the
  * user and the host.
  *
- * With several accounts (B21) the key is the mailbox, not the account's name, so two accounts configured for one mailbox
- * share it and can't send one draft twice. A false refusal is possible, never a double send: two such accounts with
- * different IMAP_DRAFTS_FOLDER settings can each have a draft with the same UID, and two drafts can be byte-identical. It
- * covers send_draft and update_draft only. A sent draft that may still be in Drafts, unflagged,
+ * The key is the mailbox, so two servers in one process for the same mailbox share it and can't send one draft twice. A
+ * false refusal is possible, never a double send: two such servers with different IMAP_DRAFTS_FOLDER settings can each have
+ * a draft with the same UID, and two drafts can be byte-identical. It covers send_draft and update_draft only. A sent draft that may still be in Drafts, unflagged,
  * and one whose outcome isn't known, are remembered until the server stops, without a limit: forgotten, they could go out twice, and one
  * takes a few hundred bytes. send_email sends new text, never a stored draft, and another process (a
  * second server on the same account) isn't seen; the \Deleted check covers a draft it sent.
@@ -4598,6 +4602,11 @@ async function moveMany(client, uids, source, target) {
     (mayBeLeft(res.original) ? partialUids : moved).push(uid);
     if (res.newUid) newUids[uid] = res.newUid;
     sourceMessage[uid] = originalMessage(client, SOURCE_MESSAGES, res.original);
+    // The copy is made, but the server asks to wait: it would only do so again for the next one.
+    if (res.original !== 'removed' && (askedToWait(client, 'STORE') || askedToWait(client, 'EXPUNGE'))) {
+      notAttempted = present.slice(i + 1);
+      break;
+    }
   }
   return {
     moved,
@@ -5636,10 +5645,11 @@ const isOutcomeUnknown = (err, handedOver) =>
  * one line, at most 300 code points; 2.3 audit, AC2): the server's reply when nodemailer has it, else nodemailer's
  * message (its own "Missing credentials for ..."). nodemailer's message alone ("Invalid login: <the whole reply>") was
  * passed on unbounded, with any password the server echoed. Keeps the rule that no password reaches a result.
+ * A login that Gmail refuses for good gets the same advice as over IMAP (withGmailAdvice).
  *
- * @param config The account's config: its SMTP user and password, and its name.
+ * @param config The account's config: its SMTP host, user and password.
  * @param err nodemailer's EAUTH error.
- * @return An SmtpError, `err` its cause, naming the account, with the text: `err.response` when it is text other than
+ * @return An SmtpError, `err` its cause, with the text: `err.response` when it is text other than
  *   "", else `err.message` when truthy, else "the server refused the login". Throws TypeError when the text used is
  *   `err.message` and that can't be made text (an object with no prototype; a symbol is made text).
  */
@@ -5650,7 +5660,11 @@ function smtpLoginError(config, err) {
     user: config.smtp?.user,
     pass: config.smtp?.pass,
   });
-  return new SmtpError(`Login failed (SMTP): ${text}`, { cause: err });
+  const host = String(config.smtp?.host ?? '').trim().toLowerCase();
+  // A 4xx is a failure for now, such as too many logins: an app password would change nothing.
+  const isRefused = !/^4\d\d$/.test(String(getErrorField(err, 'responseCode')));
+  const gmail = isRefused && (host === 'smtp.gmail.com' || host === 'smtp.googlemail.com');
+  return new SmtpError(`Login failed (SMTP): ${gmail ? withGmailAdvice(text) : text}`, { cause: err });
 }
 
 /**
@@ -6209,7 +6223,7 @@ export function toolDefinitions(config) {
         'refused it, that it asks to wait (move it again in a few minutes), or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
         'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
         'have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, ' +
-        'or because the server asked to wait (failed has that for the UID before them): move those again later.',
+        'or because the server asked to wait (failed or source_message has that for the UID before them): move those again later.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -6673,7 +6687,7 @@ export const handlers = {
       return boxes.map((b) => ({
         path: b.path,
         special_use: b.specialUse || undefined,
-        selectable: !b.flags?.has('\\Noselect'),
+        selectable: !hasFlag(b.flags, '\\Noselect'),
       }));
     });
   },

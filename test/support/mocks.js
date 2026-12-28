@@ -11,26 +11,6 @@ import { hoodiecrow } from './hoodiecrow.js';
 
 export { hoodiecrow };
 
-/** A mailbox layout of the mock IMAP server (LAYOUTS). */
-
-/** A layout: hoodiecrow-imap's plugins, a new copy of its storage for each server, and its folders' paths. */
-
-/** The folders of the layouts, and those a test adds to one, by the last part of their names. */
-
-/** A folder of a layout's storage as a test changes it: each folder below it as if it were always there. */
-
-/** A layout's storage as a test changes it: `LAYOUTS.gmail.storage() as LayoutStorage`. */
-
-/** A mock IMAP server for one account of several (accountImap). */
-
-/** What startSmtp's server does. */
-
-/** A capturing SMTP server (startSmtp). */
-
-/** A stored message as another mail client sees it (inspect). */
-
-/** What unsolicitedFetch sends, and before which UID FETCH. */
-
 /**
  * Makes the INBOX both layouts have: 30 messages, UID i dated 2026-01-i, the even ones read, and one flagged \Deleted.
  *
@@ -202,29 +182,6 @@ export async function startImap(layout, extraPlugins = []) {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return server;
-}
-
-/**
- * A mock IMAP server for one account of several (B21): it accepts only `user` (and testuser, for inspect), recording
- * each LOGIN and counting connections.
- *
- * @param layout The mailbox layout.
- * @param user The account's user.
- * @param password Its password.
- * @param plugins Plugins added to the layout's.
- * @return A promise of the server, listening, and its counts; close it at the test's end.
- */
-export async function accountImap(layout, user, password, plugins = []) {
-  const logins = [];
-  const server = hoodiecrow({
-    storage: LAYOUTS[layout].storage(),
-    plugins: [...LAYOUTS[layout].plugins, recordCommands(['LOGIN'], logins), ...plugins],
-    users: { [user]: { password }, testuser: { password: 'testpass' } },
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const state = { server, logins, connections: 0, port: server.address().port };
-  server.server.on('connection', () => state.connections++);
-  return state;
 }
 
 /**

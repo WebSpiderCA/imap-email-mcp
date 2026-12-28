@@ -13,7 +13,7 @@ Fixes only: those of 2.3.0 to 3.0.1 that 2.2 needs too. It is a **security relea
 guessed at or ignored are errors now, and nothing is changed then: a recipient that can't be read, `seen`, `flagged` and
 `permanent` with anything but `true` or `false`, and dates before 1900. `send_draft` and `update_draft` refuse some stored
 drafts that they used to take (all under Changed below). Results have more in them: `html_skipped`, a draft's `bcc`,
-`not_updated` for one `uid` too, `disconnect` after a send, and `attachments_not_listed` for a very long list.
+`not_updated` for one `uid` too, `reason` with it, `disconnect` after a send, and `attachments_not_listed` for a very long list.
 
 ### Security
 
@@ -38,7 +38,9 @@ drafts that they used to take (all under Changed below). Results have more in th
   others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read, also an
   address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft`
   and `update_draft` answer with `to`, `cc` and `bcc` as saved, where `create_draft` repeated what was asked for.
-  `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped.
+  `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped. A group with addresses
+  in it (`Team: ann@example.com, bob@example.com;`) is saved and sent as its addresses, without its name. A list shows a
+  group without the empty `<>` that followed its name.
 - **A stored draft's recipient that can't be read is refused, not left out.** `send_draft` left out a name without an address,
   and two addresses without a comma between them, and sent the email to the others; `update_draft` dropped it from the new
   version. Both now say which recipient it is, and nothing is sent or changed: give `update_draft` that field again. A
@@ -47,7 +49,7 @@ drafts that they used to take (all under Changed below). Results have more in th
   with `nodemailer` 11 now; a new install of 2.2.0 can have that `mailparser` already, and then such a recipient was left out.
   Drafts that this server wrote aren't affected, since it puts such names in quotes.
 - **`mark_email` with one `uid` says when the server refused a change**: `not_updated: [uid]`, as with `uids`, next to the
-  flags as they are now. The refusal used to show only in the flags.
+  flags as they are now. The refusal used to show only in the flags. `reason` has the server's words, with `uids` too.
 - **`mark_email`'s `seen` and `flagged` and `delete_email`'s `permanent` must be `true` or `false`.** Anything else counted
   as not given: `flagged: true` with `seen: "true"` changed only the flag. It is an error now, and nothing is changed.
 - **`since_date` and `before_date` take dates from 1900-01-01 on.** `0050-01-01` was read as 1950.
@@ -59,7 +61,7 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **A certificate refused with TLS from the start is explained.** The error was Node's alone, such as `self-signed
   certificate`. It says now that the password wasn't sent, and names the setting for a certificate you trust.
 - **A refused login says why:** `Login failed: <the server's text>`, or `Login failed (SMTP): …`, where it was only `Command
-  failed`. For Gmail it adds that an app password is needed. A password that the server repeats is replaced, also in the log.
+  failed`. For Gmail it adds that an app password is needed, also when the sending server refuses the login. A password that the server repeats is replaced, also in the log.
 - **`search_emails` with `all_folders` lists the copy of an email that arrived first,** as `get_thread` does. A later email
   that reuses the Message-ID no longer stands in for yours: when From, Subject or Date differ, both are listed with
   `duplicate_message_id: true`.
@@ -91,7 +93,7 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **`send_draft` leaves out a mail program's own notes in the draft,** such as Thunderbird's `Fcc` and `X-Identity-Key`.
 - **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
   at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
-  attachments, and each says how many it leaves out. So do the results of a draft and a send, for the addresses and files in
+  attachments, and each says how many it leaves out. A file name over 255 characters is cut in the middle, so its ending shows. So do the results of a draft and a send, for the addresses and files in
   them (`accepted_not_listed`, `kept_attachments_not_listed`). The line above a quote ("... wrote:") is one short line.
 - **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
   recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.

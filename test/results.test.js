@@ -319,7 +319,7 @@ describe('a mail server that asks to wait', () => {
 
   it('a search', async () => {
     await withServers({ plugins: [busy('UID SEARCH')] }, async ({ mcp }) => {
-      const { error } = await call(mcp, 'search_emails', { query: 'x' });
+      const { error } = await call(mcp, 'search_emails', { text: 'x' });
       assert.equal(error, `Error: ${ASKS}: try again in a few minutes`);
     });
   });
@@ -379,6 +379,21 @@ describe('a mail server that asks to wait', () => {
       assert.deepEqual([sent.sent, sent.partial], [true, true], sent.error);
       assert.ok(sent.draft.startsWith(`not removed: ${LEFT} it as deleted ${SAID} (do not retry: it was sent;`), sent.draft);
     });
+  });
+
+  it('many moves on a server without MOVE: once it asks to wait, no other email is copied', async () => {
+    const { archive: target } = LAYOUTS.plain;
+    for (const [plugins, left] of [
+      [[busy('UID STORE')], true],
+      [['UIDPLUS', busy('UID EXPUNGE')], false],
+    ]) {
+      await withServers({ layout: 'plain', plugins }, async ({ mcp, port }) => {
+        const res = await call(mcp, 'move_email', { uids: [1, 2, 3], target_folder: target });
+        assert.deepEqual([res.moved, res.partial_uids, res.not_attempted], [left ? [] : [1], left ? [1] : undefined, [2, 3]], res.error);
+        assert.ok(res.source_message[1].includes('Request is throttled'));
+        assert.equal((await inspect(port, target)).length, 1);
+      });
+    }
   });
 
   it('a login after a send: no advice to try again', async () => {

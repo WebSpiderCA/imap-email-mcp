@@ -3,8 +3,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import assert from 'node:assert/strict';
-import { loadConfig } from '../../server.js';
-import { createServer } from '../../server.js';
+import { createServer, loadConfig } from '../../server.js';
 
 export const connectMcp = (env) => connectConfig(loadConfig(env));
 
@@ -62,7 +61,7 @@ export function showArg(v) {
 
 /**
  * A description quotes a flagged result as `<field> of "<key>"`, where the key is the value up to its parenthetical
- * advice, " (…)" (src/lib/tools/common.js's quotedKey). Pins that the tool's description quotes exactly one key for the field, and
+ * advice, " (…)" (server.js's quotedKey). Pins that the tool's description quotes exactly one key for the field, and
  * that the key is the start of the value. Only for the 'flagged-deleted' entry of SOURCE_MESSAGES/OLD_DRAFT_MESSAGES:
  * the 'removed' and 'not-flagged' values are quoted by no description, and delete_email's permanent branch messages
  * are in no map.
@@ -81,8 +80,7 @@ export async function assertQuotesValue(mcp, tool, field, value) {
 /**
  * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
  * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
- * DG5), then with the test's own settings. This module (for the other test files) and test/credentials.test.js keep
- * the same list, and test/config.test.js and test/credentials.test.js each check it against src/lib/config.js.
+ * DG5), then with the test's own settings. test/credentials.test.js checks the list against server.js.
  */
 export const SERVER_SETTINGS = [
   'IMAP_HOST', 'IMAP_PORT', 'IMAP_TLS', 'IMAP_USER', 'IMAP_PASSWORD', 'IMAP_PASSWORD_CREDENTIAL', 'IMAP_TLS_REJECT_UNAUTHORIZED',
@@ -90,14 +88,10 @@ export const SERVER_SETTINGS = [
   'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_TLS_REJECT_UNAUTHORIZED', 'SMTP_REQUIRE_TLS', 'EMAIL_FROM',
   'ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'SMTP_SAVE_SENT', 'IMAP_DRAFTS_FOLDER', 'IMAP_SENT_FOLDER', 'IMAP_TRASH_FOLDER',
   'MAX_BODY_CHARS', 'SIGNATURE_FILE', 'ATTACHMENT_DIR', 'MAX_ATTACHMENT_BYTES', 'MAX_RECEIVED_BYTES', 'IMAP_TOOLS',
-  'IMAP_ACCOUNTS_FILE', 'IMAP_STATE_DIR', 'IGNORE_SENDERS', 'HIDE_AUTOMATED',
 ];
 
-/**
- * process.env without SERVER_SETTINGS or a numbered account variable (IMAP_<n>_..., B21), then `settings`: the
- * environment index.js is started with.
- */
-export const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k) && !/^IMAP_\d+_/i.test(k))), ...settings });
+/** process.env without SERVER_SETTINGS, then `settings`: the environment index.js is started with. */
+export const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k))), ...settings });
 
 export function envFor(imapPort, extra = {}) {
   return {

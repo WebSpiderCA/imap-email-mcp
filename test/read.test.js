@@ -378,7 +378,7 @@ describe("one email can't make a result too long to use (R3.0a)", () => {
     await new Promise((resolve) => imap.close(resolve));
   });
 
-  it('in a listing, in both formats, and in a conversation', async () => {
+  it('in a listing and in a conversation', async () => {
     const listed = await call(mcp, 'list_emails', { folder: L.archive });
     assert.equal(listed.messages.length, raws.length);
     for (const m of listed.messages) assert.ok(JSON.stringify(m).length < MOST.listed, `UID ${m.uid}`);
@@ -388,8 +388,6 @@ describe("one email can't make a result too long to use (R3.0a)", () => {
     assert.match(byUid.get(3)?.to ?? '', /^(n ){100}… <me@example\.com>$/);
     assert.match(byUid.get(4)?.from ?? '', / \+2980$/);
 
-    const compact = await call(mcp, 'list_emails', { folder: L.archive, format: 'compact' });
-    for (const line of compact.lines ?? []) assert.ok(line.length < MOST.listed, line.slice(0, 80));
     const thread = await call(mcp, 'get_thread', { folder: L.archive, uid: 1 });
     assert.ok(thread.messages.length > 0);
     for (const m of thread.messages) assert.ok(JSON.stringify(m).length < MOST.listed, `UID ${m.uid}`);
@@ -412,6 +410,26 @@ describe("one email can't make a result too long to use (R3.0a)", () => {
   });
 });
 
+/** A plugin whose LIST gives \\Noselect in upper case for the folder Upper, else in lower case: the mock knows one spelling. */
+const flagsAsWritten = (server) => {
+  const original = server.getCommandHandler('LIST');
+  server.setCommandHandler('LIST', (connection, parsed, data, callback) => {
+    const { send } = connection;
+    connection.send = (response, ...rest) => {
+      const [flags, , path] = response.attributes ?? [];
+      for (const flag of Array.isArray(flags) ? flags : []) {
+        if (flag.value === '\\Noselect') flag.value = /Upper/.test(JSON.stringify(path)) ? '\\NOSELECT' : '\\noselect';
+      }
+      return send.call(connection, response, ...rest);
+    };
+    try {
+      return original(connection, parsed, data, callback);
+    } finally {
+      connection.send = send;
+    }
+  });
+};
+
 describe('arguments and folder flags read exactly (FIX-LOWS)', () => {
   let server;
   let mcp;
@@ -428,7 +446,7 @@ describe('arguments and folder flags read exactly (FIX-LOWS)', () => {
           },
         },
       },
-      plugins: [],
+      plugins: [flagsAsWritten],
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     mcp = await connectMcp(envFor(server.address().port));

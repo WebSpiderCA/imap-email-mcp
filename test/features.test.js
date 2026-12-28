@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { call, connectMcp, envFor, sendEnv } from './support/mcp.js';
-import { appendRaw, inspect, LAYOUTS, mime, refuse, startImap, startSmtp } from './support/mocks.js';
+import { appendRaw, inspect, LAYOUTS, mime, refuse, startImap, startSmtp, unsolicitedFetch } from './support/mocks.js';
 
 const { archive, drafts, sent, trash } = LAYOUTS.gmail;
 
@@ -170,6 +170,23 @@ describe('IMAP_TOOLS, with the fixes of 2.2.1', () => {
       const copy = String((await inspect(port, sent)).at(-1).raw);
       assert.match(copy, /^X-Forwarded-Message-Id: <msg7@example\.com>/im);
       assert.doesNotMatch(copy, /^Fcc:/im, "the mail program's own note is left out");
+    });
+  });
+});
+
+describe('a server that reports a change by another program in the middle of a list', () => {
+  it('the list has only the emails it asked for', async () => {
+    const state = {};
+    await withServers({ plugins: [unsolicitedFetch(state)] }, async ({ mcp }) => {
+      const plain = await call(mcp, 'list_emails', { limit: 2 });
+      const [{ uid: first }] = plain.messages;
+      // A row for an email that wasn't asked for, one for a listed email that has only its flags, and one without a UID.
+      for (const row of [{ seq: 99, uid: 99 }, { seq: first, uid: first }, { seq: 1, uid: undefined }]) {
+        state.row = row;
+        assert.deepEqual((await call(mcp, 'list_emails', { limit: 2 })).messages.map((m) => [m.uid, m.subject]), plain.messages.map((m) => [m.uid, m.subject]));
+        const found = await call(mcp, 'search_emails', { unseen_only: false, limit: 2 });
+        assert.deepEqual(found.messages.map((m) => m.uid), plain.messages.map((m) => m.uid), found.error);
+      }
     });
   });
 });
