@@ -5244,7 +5244,7 @@ function withSignature({ text, html }, signature) {
   };
   if (html !== undefined && html !== null && html !== '') {
     const parts = splitForwardInHtml(String(html));
-    const own = parts.own.trim() || !parts.forwarded ? `${parts.own}<br><br>` : '';
+    const own = parts.own.trim() || !parts.forwarded ? `${parts.own}<br><br>` : parts.own;
     // Nothing of the forwarded text is changed: only the line breaks that it lacks for a blank line are added.
     const breaks = BREAKS_FIRST.exec(parts.forwarded)?.[0].match(/<br/gi)?.length ?? 0;
     const space = parts.forwarded ? '<br>'.repeat(2 - breaks) : '';
@@ -5266,12 +5266,14 @@ const FORWARD_STARTS = '-{4,40} Forwarded message -{4,40}';
 const FORWARD_IN_TEXT = new RegExp(`^${FORWARD_STARTS}[ \\t]{0,20}$`, 'im');
 /** The same in HTML, between tags or line breaks, in whatever element it is. */
 const FORWARD_IN_HTML = `(?:^|[>\\n])\\s{0,20}${FORWARD_STARTS}\\s{0,20}(?=[<\\n]|$)`;
+/** A tag in HTML, with its quoted attributes: longer ones than these aren't seen as a tag. */
+const TAG = `</?[a-z](?:[^<>"']|"[^"]{0,5000}"|'[^']{0,5000}'){0,1000}>`;
 /** The line above a signature in HTML: first in it, or right after a tag. */
-const SIGNATURE_IN_HTML = '-- <br>(?<=(?:^|<[^<>]{1,1000}>)\\s{0,20}-- <br>)';
+const SIGNATURE_IN_HTML = `-- <br>(?<=(?:^\\s*|${TAG}\\s{0,20})-- <br>)`;
 /** The first two line breaks that some HTML starts with. */
-const BREAKS_FIRST = /^(?:<br\b[^<>]{0,1000}>\s{0,20}){0,2}/i;
+const BREAKS_FIRST = /^(?:<br(?=[\s/>])[^<>]{0,1000}>\s{0,20}){0,2}/i;
 /** An element's start or a line break at the end of some HTML, as a forwarded text has right before its first line. */
-const ELEMENT_BEFORE = /<(?:div|p|span|font|b|i|strong|em|br)\b[^<>]{0,1000}>\s{0,20}$/i;
+const ELEMENT_BEFORE = /<(?:div|p|span|font|b|i|strong|em|br)(?=[\s/>])[^<>]{0,1000}>\s{0,20}$/i;
 /** How much HTML is given to ELEMENT_BEFORE: more than the longest that it matches. */
 const MAX_ELEMENT_CHARS = 1100;
 /** The most elements looked at before a forwarded text's first line; mail programs have a few. */
@@ -5287,7 +5289,7 @@ const MAX_ELEMENTS_BEFORE = 50;
 function matchesOutsideQuotes(html, pattern) {
   const matches = [];
   let depth = 0;
-  for (const match of html.matchAll(new RegExp(`<(/?)blockquote\\b|${pattern}`, 'gi'))) {
+  for (const match of html.matchAll(new RegExp(`<(/?)blockquote(?=[\\s/>])|${pattern}`, 'gi'))) {
     if (match[1] === '/') depth = Math.max(0, depth - 1);
     else if (match[1] === '') depth++;
     else if (depth === 0) matches.push({ start: match.index, end: match.index + match[0].length });
@@ -5347,7 +5349,7 @@ function storedSignatureBlocks(stored) {
   const ti = text.lastIndexOf('\n-- \n');
   const { own: html, forwarded } = splitForwardInHtml(String(stored.html || ''));
   // First in the HTML, the line is withSignature's only above a forwarded text.
-  const line = matchesOutsideQuotes(html, `${forwarded ? '(?:^|<br>)' : '<br>'}-- (?=<br>)`).at(-1);
+  const line = matchesOutsideQuotes(html, `${forwarded ? '(?:^\\s*|<br>)' : '<br>'}-- (?=<br>)`).at(-1);
   return {
     text: ti === -1 ? null : text.slice(ti + 5) || null,
     html: line ? html.slice(line.end + '<br>'.length) || null : null,
