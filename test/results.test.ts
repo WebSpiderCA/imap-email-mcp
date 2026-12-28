@@ -405,7 +405,12 @@ describe("a mail server that asks to wait", () => {
 			let calls = 0;
 			server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
 				if (calls++ % 2) return wait(connection, parsed, data, callback);
-				connection.send({ tag: parsed.tag, command: "NO", attributes: [{ type: "TEXT", value: "not allowed" }] });
+				connection.send(
+					{ tag: parsed.tag, command: "NO", attributes: [{ type: "TEXT", value: "not allowed" }] },
+					"REFUSE",
+					parsed,
+					data,
+				);
 				callback();
 			});
 		};
