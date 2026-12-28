@@ -127,6 +127,8 @@ drafts that they used to take (all under Changed below). Results have more in th
   report it unasked, and it was listed as an extra row.
 - A reply's In-Reply-To and References, and `get_thread`'s `message_id` and `in_reply_to`, leave out a Message-ID that holds
   an invisible format character.
+- **A forward that Gmail or Thunderbird saved as a draft gets your signature** when `update_draft` gives it a new body that
+  keeps the forwarded text. The signature of the forwarded email's sender was taken for yours, so yours was left out.
 
 ## [2.2.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.2.0) (2026-12-14, PR [#26](https://github.com/drmadcow/imap-email-mcp/pull/26), merging [#18](https://github.com/drmadcow/imap-email-mcp/pull/18)–[#25](https://github.com/drmadcow/imap-email-mcp/pull/25))
 
