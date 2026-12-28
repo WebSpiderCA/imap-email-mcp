@@ -25,22 +25,8 @@ import {
   resolvePasswords,
 } from '../credentials.js';
 import { loadConfig, validateConfig } from '../server.js';
+import { indexEnv, SERVER_SETTINGS } from './support/mcp.js';
 
-/**
- * Every variable loadConfig reads. index.js is started with none of them inherited from the developer's environment (an
- * ATTACHMENT_DIR there would create folders in a real one, an ALLOW_SEND or SIGNATURE_FILE could fail the run; R2.2,
- * DG5), then with the test's own settings. test/server.test.js and test/credentials.test.js keep the same list, and
- * each checks it against server.js.
- */
-const SERVER_SETTINGS = [
-  'IMAP_HOST', 'IMAP_PORT', 'IMAP_TLS', 'IMAP_USER', 'IMAP_PASSWORD', 'IMAP_PASSWORD_CREDENTIAL', 'IMAP_TLS_REJECT_UNAUTHORIZED',
-  'IMAP_REQUIRE_TLS', 'IMAP_CONNECTION_TIMEOUT', 'IMAP_AUTH_TIMEOUT', 'IMAP_SOCKET_TIMEOUT', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE',
-  'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL', 'SMTP_TLS_REJECT_UNAUTHORIZED', 'SMTP_REQUIRE_TLS', 'EMAIL_FROM',
-  'ALLOW_SEND', 'ALLOW_PERMANENT_DELETE', 'SMTP_SAVE_SENT', 'IMAP_DRAFTS_FOLDER', 'IMAP_SENT_FOLDER', 'IMAP_TRASH_FOLDER',
-  'MAX_BODY_CHARS', 'SIGNATURE_FILE', 'ATTACHMENT_DIR', 'MAX_ATTACHMENT_BYTES', 'MAX_RECEIVED_BYTES', 'IMAP_TOOLS',
-];
-/** process.env without SERVER_SETTINGS, then `settings`: the environment index.js is started with. */
-const indexEnv = (settings) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_SETTINGS.includes(k))), ...settings });
 /** The variables server.js reads from the environment, from its source. */
 const settingsRead = () =>
   [...new Set([...readFileSync(fileURLToPath(new URL('../server.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
@@ -216,6 +202,16 @@ describe('credential store: reading the output and the failures (B8)', () => {
     }
   });
 
+  it('Linux and macOS: a value that is not UTF-8 is refused, never read with other characters in it, and not shown', async () => {
+    const bytes = Buffer.concat([Buffer.from(SECRET), Buffer.from([0xff, 0xfe])]);
+    const e = await rejection(readCredential('n', { platform: 'linux', env: {}, execFile: fakeExec([null, bytes]) }));
+    assert.match(e.message, /its stored value is not UTF-8 text, so it was not used/);
+    assert.ok(!e.message.includes('S3cret'), e.message);
+    assert.equal(e.cause, undefined);
+    // A BOM is a part of the value: a password that starts with one is sent as it is stored.
+    assert.equal(await readCredential('n', { platform: 'linux', env: {}, execFile: fakeExec([null, `\ufeff${SECRET}`]) }), `\ufeff${SECRET}`);
+  });
+
   it('a non-zero exit, a timeout, a missing tool or an empty value is an error naming the credential, never the value', async () => {
     const cases = [
       ['win32', Object.assign(new Error(`Command failed: ${SECRET}`), { code: 2 }), /no Generic credential has this name/],
@@ -231,6 +227,8 @@ describe('credential store: reading the output and the failures (B8)', () => {
       ['win32', Object.assign(new Error('x'), { code: 5 }), /its stored value is not UTF-16 text/],
       ['darwin', Object.assign(new Error('x'), { killed: true, signal: 'SIGTERM', code: null }), /longer than 30 s/],
       ['win32', Object.assign(new Error('x'), { killed: true, signal: 'SIGTERM', code: null }), /longer than 30 s/],
+      // Ended by another program, not by the time limit.
+      ['linux', Object.assign(new Error('x'), { killed: false, signal: 'SIGKILL', code: null }), /the command was ended by SIGKILL/],
       ['linux', null, /it is empty/],
       ['win32', null, /it is empty/],
     ];

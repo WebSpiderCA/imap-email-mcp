@@ -4,6 +4,154 @@ What changed in each release of this fork, newest first. Each version is tagged 
 Links point into the [README](README.md). Up to 2.1.1 these notes were the README's "What changed" sections; each
 tag up to `v2.1.1` still has them there.
 
+## [2.2.1] - 2026-12-28
+
+Fixes only: those of 2.3.0 to 3.0.1 that 2.2 needs too. It is a **security release**; update from 2.2.0 or earlier.
+
+**Compatibility:** nothing to change in an existing setup, and Node.js 22 as before; update the clone and run
+`npm install`. No tool, argument, setting, result field or entry point was renamed or removed. A few arguments that were
+guessed at or ignored are errors now, and nothing is changed then: a recipient that can't be read, `seen`, `flagged` and
+`permanent` with anything but `true` or `false`, and dates before 1900. `send_draft` and `update_draft` refuse some stored
+drafts that they used to take (all under Changed below). Results have more in them: `html_skipped`, a draft's `bcc`,
+`not_updated` for one `uid` too, `reason` with it, `disconnect` after a send, and `attachments_not_listed` for a very long list.
+
+### Security
+
+- **An email with HTML built for it could make the server stop answering, or end it,** when the email was read, quoted in a
+  reply or forwarded. Anyone who can send you an email could do this. HTML that is very large or very deeply nested is no
+  longer turned into text: `html_skipped`, and a line in a quote or a forward, say so, and `include_html: true` still gives
+  the HTML. Some plain texts and some attachments could hold up a reply, a forward or a download in the same way.
+- **`risky: true` marks more types of files:** those that Microsoft and the browsers' makers list because they run code,
+  change settings or lead elsewhere, such as `.website`, `.webloc`, `.rdp`, `.one`, `.mobileconfig` and `.diagcab`.
+- **macOS: the program that marks a download as come from the internet no longer gets your password** in its environment.
+- **`npm audit` finds nothing.** 2.2.0's lock file showed 5 findings, 4 of them high. `mailparser` goes to 3.15.15, asked for in
+  that exact version, because the check for HTML that is nested too deeply uses the parser inside it; `imapflow` goes to
+  2.15.2 and `nodemailer` to 10.6.7 or later.
+- **The mail server is told only this server's name and version again.** From 2.14 on, `imapflow` adds the operating system
+  and its version to the IMAP ID, and a new install of 2.2.0 can have such an `imapflow`. Both are left out now, and `imapflow`
+  goes to 2.15.2.
+
+### Changed
+
+- **A recipient that can't be read is refused, not left out.** In `to`, `cc` and `bcc`, two addresses with only a space or a
+  line break between them, or a name without an address (`Bob, cat@example.com`), were dropped, and the email went to the
+  others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read, also an
+  address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft`
+  and `update_draft` answer with `to`, `cc` and `bcc` as saved, where `create_draft` repeated what was asked for.
+  `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped. A group with addresses
+  in it (`Team: ann@example.com, bob@example.com;`) given to these tools or to `send_email` is saved and sent as its
+  addresses, without its name; `send_draft` sends a stored draft's as it is. A list shows a group without the empty `<>`
+  that followed its name.
+- **A stored draft's recipient that can't be read is refused, not left out.** `send_draft` left out a name without an address,
+  and two addresses without a comma between them, and sent the email to the others; `update_draft` dropped it from the new
+  version. Both now say which recipient it is, and nothing is sent or changed: give `update_draft` that field again. A
+  recipient that can be read in two ways is refused like that too: `Ann @ Work <ann@example.com>` without quotes around the
+  name, or a name that is another email address, also without quotes. That comes from `mailparser`, which reads addresses
+  with `nodemailer` 11 now; a new install of 2.2.0 can have that `mailparser` already, and then such a recipient was left out.
+  Drafts that this server wrote aren't affected, since it puts such names in quotes.
+- **`mark_email` with one `uid` says when the server refused a change**: `not_updated: [uid]`, as with `uids`, next to the
+  flags as they are now. The refusal used to show only in the flags. `reason` has the server's words, with `uids` too.
+- **`mark_email`'s `seen` and `flagged` and `delete_email`'s `permanent` must be `true` or `false`.** Anything else counted
+  as not given: `flagged: true` with `seen: "true"` changed only the flag. It is an error now, and nothing is changed.
+- **`since_date` and `before_date` take dates from 1900-01-01 on.** `0050-01-01` was read as 1950.
+- **`update_draft` says when a new `body` leaves the draft's HTML as it was** (`html`): most mail programs show that old
+  text. Give `html` too, or `html: ""` to remove it. What is saved has not changed.
+- **When the mail server refuses something, the error has the server's own reason,** where it was only `Command failed`: a
+  folder that doesn't exist or can't be opened, a full mailbox, a refused copy, flag or delete. A password in it is
+  replaced by `[password]`.
+- **A certificate refused with TLS from the start is explained.** The error was Node's alone, such as `self-signed
+  certificate`. It says now that the password wasn't sent, and names the setting for a certificate you trust.
+- **A refused login says why:** `Login failed: <the server's text>`, or `Login failed (SMTP): …`, where it was only `Command
+  failed`. For Gmail it adds that an app password is needed, also when the sending server refuses the login. A password that the server repeats is replaced, also in the log.
+- **`search_emails` with `all_folders` lists the copy of an email that arrived first,** as `get_thread` does. A later email
+  that reuses the Message-ID no longer stands in for yours: when From, Subject or Date differ, both are listed with
+  `duplicate_message_id: true`.
+
+### Fixed
+
+- **An email with only HTML and an attachment or an embedded image is no longer read as empty,** as many invoices and
+  newsletters were, in `get_email`, `get_draft`, a reply's quote and a forward.
+- **The cells of a table are no longer run together.** In an email with only HTML, the cells 12 and 34 were read as `1234`. Each row is
+  a line now, with a space between its cells; in a quote and a forward too.
+- **A picture written into the text no longer hides the words after it.** Some emails have a picture as a long `data:` address in
+  their text or HTML, which used up what `get_email`, a preview or a quote shows. `[left out]` stands in its place now. An update of a draft keeps it.
+- **An invitation keeps what makes it one** when it is forwarded, or in a draft that is updated: its `method`, without which a mail program doesn't offer
+  to accept it.
+- **`send_draft` never sends a draft twice when it couldn't be removed from Drafts.** When the server refused to flag the
+  sent draft, or Drafts couldn't be reopened, a second `send_draft` sent it again. The server remembers such a draft by its
+  content and its UID and refuses it, until it restarts; an edited draft can be sent. A draft that is being sent or
+  changed, or whose send ended "unknown whether it was sent", is refused by its content too, also when the mail server gives
+  it another UID meanwhile.
+- **`update_draft` no longer makes a sent draft look unsent.** For a draft that was sent, or may have been, and is still in
+  Drafts, a call that changes nothing is refused. With a change, the result says so (`sent_before`). A draft that is being
+  sent can't be changed meanwhile. When the sender changes to `EMAIL_FROM`, also from no
+  sender at all, the result has `from_changed`.
+- **`send_email` no longer sends an email without a sender.** With a login that isn't an address and no address in
+  `EMAIL_FROM`, it sent the email without a From. It is refused now, as `send_draft` always did. `create_draft` and
+  `update_draft` say `no_from` for such a draft.
+- **`send_email` and `send_draft` answer in time when the IMAP server is silent after the send.** Saving the copy in Sent waited up to 5
+  minutes, but many clients give up after 60 seconds, so that an email that had gone out looked like a failure. The wait is
+  `IMAP_CONNECTION_TIMEOUT` (15 seconds) now, and longer for a large message; `sent_copy` says that the copy may be missing.
+- **After the SMTP server has accepted a message, the result is always `sent: true`.** A few failures after that could make
+  the call fail; they are in the result now (`disconnect: "failed: <why>"` for a connection that couldn't be closed).
+- **`send_email` and `send_draft` say "unknown whether it was sent" when the sending server's answers are out of step,** and
+  that neither the password nor the message was sent when the STARTTLS handshake fails. A password that an SMTP server
+  repeats in any refusal is replaced.
+- **`send_draft` leaves out a mail program's own notes in the draft,** such as Thunderbird's `Fcc` and `X-Identity-Key`.
+- **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
+  at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
+  attachments, and each says how many it leaves out. A file name over 255 characters is cut in the middle, so its ending shows. So do the results of a draft and a send, for the addresses and files in
+  them (`accepted_not_listed`, `kept_attachments_not_listed`), where a very long subject, Message-ID or sender is cut too. The line above a quote ("... wrote:") is one short line.
+- **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
+  recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
+- **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**
+- **A mail server that asks to wait is no longer said to have refused.** Microsoft 365 does so when commands come too
+  fast. The error, also for a login, says to try again in a few minutes.
+  With `uids` the call stops there, and the rest are in `not_attempted`.
+- **`all_folders` leaves out Trash when `IMAP_TRASH_FOLDER` names it without the server's prefix** or in another letter case.
+- **Downloads that one server makes at the same time stay under `MAX_RECEIVED_BYTES` together,** and `download_attachment` lists the files it
+  saved when a later one fails unexpectedly.
+- **A certificate refused in a STARTTLS that isn't required** (`IMAP_REQUIRE_TLS=false`, `SMTP_REQUIRE_TLS=false`) **is explained
+  too,** with the setting for one that you trust. The error was Node's alone.
+- **A comma missing between two recipients no longer loses the second,** also when that one has no domain: of
+  `Ann <ann@example.com> Bob <bob>` only Ann was read, with Bob in the name. It is refused now, as in a stored draft.
+- **A double quote that is out of place no longer loses a recipient.** Of
+  `5" pipes <ann@example.com>, 6" pipes <bob@example.com>` only Bob was read, with Ann in his name. Such a `to`, `cc` or
+  `bcc` is refused now, also when only one address is in it, and `update_draft` and `send_draft` refuse a stored draft with
+  one until you give that field again. A name with a quote in it is written `"5\" pipes" <bob@example.com>`.
+- `include_html: "false"`, given as text, no longer gives the HTML.
+- The descriptions of `move_email`, `delete_email`, `update_draft` and `send_draft` say that the original may still be there: after
+  a lost connection that isn't known, as the result says.
+- **A blank `IMAP_CONNECTION_TIMEOUT` counts as not set,** so it no longer hides `IMAP_AUTH_TIMEOUT`.
+- Windows: `save-password.ps1` looks again, and saves again if need be, when Windows doesn't have the password it just saved.
+  That can happen while another program deletes one.
+- Linux: a stored password that isn't UTF-8 is refused at startup, as on Windows and macOS. `SIGNATURE_FILE` can't be a file
+  in an attachment folder by way of a hard link. A folder flagged `\Noselect` in another letter case isn't listed as
+  selectable. A preview leaves `&constructor;` and the like as written.
+- **On Gmail, `permanent: true` really deletes.** `delete_email` said that the email was deleted for good, but it was still
+  in All Mail: when an email is removed from a folder there, Gmail only takes the label off. Now the server moves it to Trash
+  first and removes it there, so it is gone from every folder. An email that was already in Trash was, and is, deleted for
+  good. If you deleted emails in this way before, search All Mail for them. Also, a connection lost while an email is deleted
+  for good is an error that says that its state isn't known, on every mail server.
+- **A move or a delete cut off by a lost connection says that its state isn't known.** With one `uid`, `move_email` and
+  `delete_email` could say "Server refused to copy …; nothing changed", or only "Connection not available", when the email
+  had been moved or copied already. Now they say to check both folders before trying again, as they did with `uids`. When
+  the copy is known to be made, the result is `partial` and says that the original may still be there, where it said that the
+  server refused to flag it; `send_draft` says the same of the draft it sent.
+- **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first
+  4 KB of HTML hold no text, up to 32 KB are read now; also when the server sent less than that of a part it says is longer.
+  The invisible characters that pad many newsletters (`&zwnj;`, soft
+  hyphens) are left out of every preview, so they no longer take its 160 characters.
+- **A list keeps only the emails it asked for.** When another mail program changed an email during the call, some servers
+  report it unasked, and it was listed as an extra row.
+- A reply's In-Reply-To and References, and `get_thread`'s `message_id` and `in_reply_to`, leave out a Message-ID that holds
+  an invisible format character.
+- **A forward that Gmail or Thunderbird saved as a draft gets your signature** when `update_draft` gives it a new body that
+  keeps the forwarded text. The signature of the forwarded email's sender was taken for yours, so yours was left out. It goes under your own words now,
+  above the forwarded text; `create_draft` and `send_email` do the same with a forwarded text in `body`. After a change of `SIGNATURE_FILE`,
+  an edit of the forwarded text no longer adds a second one. A signature in the forwarded text is never taken for
+  the draft's, also when it is the same as yours.
+
 ## [2.2.0](https://github.com/drmadcow/imap-email-mcp/tree/v2.2.0) (2026-12-14, PR [#26](https://github.com/drmadcow/imap-email-mcp/pull/26), merging [#18](https://github.com/drmadcow/imap-email-mcp/pull/18)–[#25](https://github.com/drmadcow/imap-email-mcp/pull/25))
 
 Forwarding, whole conversations, bulk delete and a shorter tool list, plus the items 2.1.1 left open and the fixes
