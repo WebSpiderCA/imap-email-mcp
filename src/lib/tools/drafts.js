@@ -4,6 +4,7 @@
  * @license MIT
  */
 
+import { simpleParser } from 'mailparser';
 import { attachedList, keptAttachments, outboxAttachments } from '../attachments.js';
 import {
   attachFiles,
@@ -20,14 +21,15 @@ import {
 } from '../compose.js';
 import { NO_CONTENT_ACCESS } from '../constants.js';
 import { InputError } from '../errors.js';
-import { displayAddresses } from '../format.js';
+import { formatAddresses } from '../format.js';
 import { requireSpecialFolder, withImap } from '../imapClient.js';
 import { MAX_READ_MIB, publicMessage, readMessage } from '../message.js';
 import { extractMessageIds, firstId, replyableId } from '../messageIds.js';
 import { shownInHtml } from '../messageParts.js';
 import { removeOne } from '../move.js';
 import { listMessages } from '../search.js';
-import { refuseNameless } from '../send.js';
+import { emptyGroup, recipientsArg } from '../recipients.js';
+import { refuseNameless, splitHeaders } from '../send.js';
 import { oneLine, optionalBool, parseLimit, parseUid, parseWindow, textArg } from '../validation.js';
 import {
   attachmentsProp,
@@ -78,6 +80,30 @@ function keptAddresses(value) {
   };
   for (const obj of [].concat(value || [])) walk(obj?.value);
   return out.length ? out : undefined;
+}
+
+/**
+ * A draft's addresses as they were written, read back from its bytes as send_draft will read them, so what a result says
+ * is who the draft goes to, also when a computed address reads back differently.
+ *
+ * @param raw The draft as it is saved.
+ * @return A promise of to, cc and bcc, each only when the draft has it: its addresses, or a group without any as written.
+ */
+async function savedAddresses(raw) {
+  const { header } = splitHeaders(raw);
+  const saved = await simpleParser(Buffer.from(`${header}\r\n`, 'latin1'));
+  const out = {};
+  for (const field of ['to', 'cc', 'bcc']) {
+    // Without an address there are only groups that name no one.
+    const text =
+      formatAddresses(keptAddresses(saved[field])) ??
+      [].concat(saved[field] || [])
+        .flatMap((list) => list.value)
+        .map(({ name }) => emptyGroup(name))
+        .join(', ');
+    if (text) out[field] = text;
+  }
+  return out;
 }
 
 export function draftTools(config) {
@@ -177,6 +203,7 @@ export const draftHandlers = {
       const folder = await requireSpecialFolder(client, config, 'drafts');
       const raw = await buildRaw(mail, { keepBcc: true });
       checkMessageSize(raw, files, mail.forwardedAttachments?.length);
+      const addresses = await savedAddresses(raw);
       const res = await client.append(folder, raw, ['\\Draft', '\\Seen'], mail.date);
       if (!res) throw new Error(`Server refused to save the draft in "${folder}"`);
       return {
@@ -184,8 +211,7 @@ export const draftHandlers = {
         folder,
         uid: res.uid ?? null,
         subject: mail.subject,
-        to: displayAddresses(mail.to),
-        cc: displayAddresses(mail.cc),
+        ...addresses,
         ...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
         ...replyResult(mail),
         ...forwardedResult(mail),
@@ -200,6 +226,7 @@ export const draftHandlers = {
     const newHtml = textArg(args, 'html') !== undefined;
     // Given: these files replace the draft's attachments ([] removes them), read once, now. Not given: kept as stored.
     const files = outboxAttachments(config, args);
+    const recipients = { to: recipientsArg(args, 'to'), cc: recipientsArg(args, 'cc'), bcc: recipientsArg(args, 'bcc') };
     // Only a new body or html gets the signature; a kept body is kept as stored.
     const signature = signatureOption(args) && (newBody || newHtml) ? composeSignature(config) : null;
     return withImap(config, async (client) => {
@@ -212,11 +239,11 @@ export const draftHandlers = {
       const validity = client.mailbox?.uidValidity;
       const p = old._raw;
       // A field that is kept must hold only recipients that can be read, or the new version would lose one (2.3.2).
-      const keptFields = ['to', 'cc', 'bcc'].filter((key) => textArg(args, key) === undefined);
+      const keptFields = ['to', 'cc', 'bcc'].filter((key) => !recipients[key]);
       refuseNameless(p, uid, keptFields, 'the draft is unchanged');
       const pick = (key, current) => textArg(args, key) ?? current;
       // Kept recipients pass through as parsed address objects, so names are not re-quoted (keptAddresses).
-      const addr = (key) => oneLine(textArg(args, key)) ?? keptAddresses(p[key]);
+      const addr = (key) => recipients[key] ?? keptAddresses(p[key]);
       const mail = {
         from: config.from,
         to: addr('to'),
@@ -256,6 +283,7 @@ export const draftHandlers = {
       // opened read-write to remove the old one. An open that fails, refused or on a lost connection, changed no
       // message: the old draft is left and the result is partial, not an error, since the APPEND's OK already says
       // the new version is saved and a retry would add a third copy.
+      const addresses = await savedAddresses(raw);
       const res = await client.append(folder, raw, ['\\Draft', '\\Seen'], mail.date);
       if (!res) throw new Error(`Server refused to save the new draft in "${folder}"; the old draft is unchanged`);
       let writable = true;
@@ -268,11 +296,9 @@ export const draftHandlers = {
       let removed = !writable ? 'not-opened' : changed ? 'not-flagged' : null;
       if (!removed) {
         // A connection lost (or any failure) while removing the old one is partial too, as a failed open is: the new
-        // version is saved, and an error would invite a retry and a third copy (2.2 sweep leftover). imapflow reports a
-        // STORE on a lost connection as refused, so a refusal read off a dead connection is 'unknown', not 'not-flagged'.
+        // version is saved, and an error would invite a retry and a third copy (2.2 sweep leftover).
         try {
           removed = await removeOne(client, uid);
-          if (removed === 'not-flagged' && !client.usable) removed = 'unknown';
         } catch {
           removed = 'unknown';
         }
@@ -287,6 +313,7 @@ export const draftHandlers = {
         old_draft: changed
           ? `not removed: the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)`
           : OLD_DRAFT_MESSAGES[removed],
+        ...addresses,
         ...(files ? { attachments: attachedList(files) } : {}),
         ...(kept.length ? { kept_attachments: kept.map((a) => ({ filename: a.filename || undefined, size: a.content.length })) } : {}),
       };

@@ -174,7 +174,7 @@ Your MCP client sends every tool's name, description and arguments to the model 
 | `send` | `send_email`, `send_draft` (only with `ALLOW_SEND=true`) |
 | `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`) |
 
-Measured on 2026-12-28 (2.3.2) as the characters of the `tools/list` result through an MCP client: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 42,900; the default (12 tools) about 29,400; `IMAP_TOOLS=read` about 16,100. A token is roughly three to four characters.
+Measured on 2026-12-28 (2.3.2) as the characters of the `tools/list` result through an MCP client: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 43,200; the default (12 tools) about 29,600; `IMAP_TOOLS=read` about 16,100. A token is roughly three to four characters.
 
 `IMAP_TOOLS` trims the tool list; it is **not a permission boundary**. A tool you leave out can't be called, but the tools you keep do all they do: `drafts` alone can still read any message, from any folder, by forwarding or replying to it in a draft (`create_draft`'s `forward_uid` and `reply_to_uid`) and reading the draft back (`get_draft`), and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`, and your MCP client's approval prompts.
 
@@ -403,8 +403,8 @@ each account, are all checked, and the counts are as elsewhere. When there are m
 - The newest are checked until `limit` are found. The result has `scanned`, how many were checked, in place of
   `total_matches`, and `automated_hidden` counts only those among them. It has `scan_limit_reached: true` when it stopped
   before it had enough.
-- With `new_only`, the oldest new emails are checked first. `mark_checked` moves to the last email listed or, when the
-  check stopped at its 2,000, to the last one checked. `more_new: true` says that there are more: call again.
+- With `new_only`, the oldest new emails are checked first. `mark_checked` moves to the highest UID listed or, when
+  the check stopped at its 2,000, to the last one checked. `more_new: true` says that there are more: call again.
 - With `all_folders`, `folders_not_scanned` and `folders_by_uid` can be there, as for `has_attachment`.
 
 An email that `IGNORE_SENDERS` hides isn't checked, so there it isn't in `automated_hidden` too.
@@ -780,9 +780,10 @@ Once configured, use natural language:
 **"not removed: ... (do not retry: it was sent ...)"** / **`sent_copy: "failed: ..."`** (`send_draft`; the result has `partial: true`)
 - The draft was sent. Then the server refused to remove the draft, or to file the Sent copy. Don't retry, which would send it again: delete the draft in your mail client. A draft flagged deleted (a send on a server without UIDPLUS) is refused by `send_draft`, so it can't go out twice.
 
-**"still in the source folder ... (do not retry)"** / **"still in Drafts ... (do not retry)"** (the result has `partial: true`)
+**"still in the source folder ... (do not retry)"** / **"may still be in the source folder ... (do not retry)"** / **"still in Drafts ... (do not retry)"** (the result has `partial: true`)
 - The message was copied (or the new draft saved), but the old one was not removed: the server refused to flag it as deleted, or, for `update_draft`, Drafts couldn't be opened read-write, so it is now in both places. Don't retry, which would make another copy: delete the original in your mail client.
 - `update_draft`'s **"may still be in Drafts ... (do not retry ...)"**: the connection was lost (or the server failed) while the old draft was being removed, so it may or may not be flagged. The new version is saved; check Drafts and delete the old one there.
+- **"may still be in the source folder ... (do not retry)"** (`move_email`, `delete_email`): the message was copied, then the connection was lost while the original was being removed, so it may be there still, be flagged deleted, or be gone. Check the source folder and delete it there if it is left. `send_draft`'s **"may still be in Drafts ..."** is the same for a draft that was sent.
 - For `move_email` and `delete_email`, `moved`/`deleted` are false (`move_email` and `delete_email` with `uids` list the UID in `partial_uids` instead of `moved`). For `update_draft`, `updated` stays true (the new version was saved) and `partial: true` says the old draft is still in Drafts.
 
 **"flagged \Deleted but not removed ... (do not retry)"** / **"unchanged: the server refused to flag it as deleted"** (`delete_email` with `permanent: true`)

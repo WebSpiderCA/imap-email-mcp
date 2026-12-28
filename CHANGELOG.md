@@ -18,11 +18,16 @@ The fixes of 3.0.1 that 2.3 needs too, most of them from the first tests on a re
 
 **Compatibility:** nothing to change in an existing setup, and Node.js 22 as before; update the clone and run
 `npm install`. No tool, argument, setting, result field or entry point was renamed or removed. On Gmail, `list_emails` and
-`search_emails` with `hide_automated` can give `scanned` in place of `total_matches` (Fixed below). `send_draft` and
-`update_draft` refuse some stored drafts that they used to take (Changed below).
+`search_emails` with `hide_automated` can give `scanned` in place of `total_matches` (Fixed below). A
+recipient that can't be read is an error now, in a call and in a stored draft (Changed below).
 
 ### Changed
 
+- **A recipient that can't be read is refused, not left out.** In `to`, `cc` and `bcc`, two addresses with only a space or a
+  line break between them, or a name without an address (`Bob, cat@example.com`), were dropped, and the email went to the
+  others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read stops the
+  call: nothing is saved or sent, and the error names it. `create_draft` and `update_draft` answer with `to`, `cc` and `bcc`
+  as saved, where `create_draft` repeated what was asked for.
 - **A stored draft's recipient that can't be read is refused, not left out.** `send_draft` left out a name without an address,
   and two addresses without a comma between them, and sent the email to the others; `update_draft` dropped it from the new
   version. Both now say which recipient it is, and nothing is sent or changed: give `update_draft` that field again. A
@@ -40,7 +45,9 @@ The fixes of 3.0.1 that 2.3 needs too, most of them from the first tests on a re
   for good is an error that says that its state isn't known, on every mail server.
 - **A move or a delete cut off by a lost connection says that its state isn't known.** With one `uid`, `move_email` and
   `delete_email` could say "Server refused to copy …; nothing changed", or only "Connection not available", when the email
-  had been moved or copied already. Now they say to check both folders before trying again, as they did with `uids`.
+  had been moved or copied already. Now they say to check both folders before trying again, as they did with `uids`. When
+  the copy is known to be made, the result is `partial` and says that the original may still be there, where it said that the
+  server refused to flag it; `send_draft` says the same of the draft it sent.
 - **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** There, every list and search of a folder with them failed with "The
   server refused to search", and a search with `all_folders` found nothing and named them all in `folders_failed`: Gmail
   can't search for the headers that mark automated mail. The server now reads those headers itself on Gmail, and hides the same
@@ -48,7 +55,8 @@ The fixes of 3.0.1 that 2.3 needs too, most of them from the first tests on a re
   says so:
   see [Ignoring automated senders](README.md#ignoring-automated-senders). Other mail servers are asked as before.
 - **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first
-  4 KB of HTML (or what the server sent of them) hold no text, up to 32 KB are read now. The invisible characters that pad many newsletters (`&zwnj;`, soft
+  4 KB of HTML hold no text, up to 32 KB are read now; also when the server sent less than that of a part it says is longer.
+  The invisible characters that pad many newsletters (`&zwnj;`, soft
   hyphens) are left out of every preview, so they no longer take its 160 characters.
 
 ### Security

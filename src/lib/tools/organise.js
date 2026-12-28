@@ -6,7 +6,7 @@
 
 import { InputError } from '../errors.js';
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from '../imapClient.js';
-import { assertExists, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from '../move.js';
+import { assertExists, mayBeLeft, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from '../move.js';
 import { MAX_BULK, parseFolder, parseUidTarget } from '../validation.js';
 import { flaggedHint, folderProp, partialHint, quotedKey, uidProp } from './common.js';
 
@@ -137,14 +137,14 @@ async function expungeGmail(client, uid, folder) {
     throw new Error(`Gmail didn't give the ID of UID ${uid}, without which another email could be deleted for good. Nothing was changed.`);
   }
   const { newUid, original } = await moveOne(client, uid, trash);
-  /** The result when the message is still somewhere. */
-  const left = (sourceMessage) => ({ deleted: false, partial: true, permanent: true, uid, folder, source_message: sourceMessage });
   // Read off a lost connection, a refusal may not be one (as in expunge).
   if (original !== 'removed' && !client.usable) {
     throw new Error(
       `The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too`
     );
   }
+  /** The result when the message is still somewhere. */
+  const left = (sourceMessage) => ({ deleted: false, partial: true, permanent: true, uid, folder, source_message: sourceMessage });
   if (original !== 'removed') return left(`copied to "${trash}", and still in "${folder}" (do not retry)`);
   const uidNotKnown = `moved to "${trash}", but not removed there: its new UID isn't known (do not retry)`;
   if (newUid === null) return left(uidNotKnown);
@@ -220,7 +220,7 @@ export const organiseHandlers = {
       await client.mailboxOpen(source);
       await assertExists(client, uid, source);
       const moved = await moveOne(client, uid, target);
-      const partial = moved.original === 'not-flagged';
+      const partial = mayBeLeft(moved.original);
       return {
         moved: !partial,
         ...(partial ? { partial: true } : {}),
@@ -336,7 +336,7 @@ export const organiseHandlers = {
         );
       }
       const moved = await moveOne(client, uid, trash);
-      const partial = moved.original === 'not-flagged';
+      const partial = mayBeLeft(moved.original);
       return {
         deleted: !partial,
         ...(partial ? { partial: true } : {}),

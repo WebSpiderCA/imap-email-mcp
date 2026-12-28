@@ -781,6 +781,17 @@ const doThenDrop = (command) => (server) => {
   });
 };
 
+/** A plugin that does and answers `command`, then drops the connection: the next command finds it gone. */
+const dropAfter = (command, when = () => true) => (server) => {
+  const original = server.getCommandHandler(command);
+  server.setCommandHandler(command, (connection, parsed, data, callback) =>
+    original(connection, parsed, data, (...args) => {
+      callback(...args);
+      if (when(String(data))) connection.socket.end();
+    })
+  );
+};
+
 /** The error for a move that the lost connection cut short. */
 const lostWhileMoving = (uid, folder) =>
   `The connection was lost while moving UID ${uid} to "${folder}" (its state is unknown: check both folders before retrying)`;
@@ -809,6 +820,60 @@ describe('one uid, and a connection lost after the server did it: its state is u
         }
       });
     }
+  }
+
+  it('delete_email with permanent, the connection gone before the first change', async () => {
+    const imap = await startImap('gmail', [dropAfter('UID SEARCH')]);
+    const { port } = imap.address();
+    const mcp = await connectMcp(envFor(port, { ALLOW_PERMANENT_DELETE: 'true' }));
+    try {
+      const { error } = await call(mcp, 'delete_email', { uid: 5, permanent: true });
+      assert.equal(
+        error,
+        'Error: The connection was lost while deleting UID 5 for good (its state is unknown: check "INBOX" before retrying)'
+      );
+      assert.ok((await inspect(port, 'INBOX')).some((m) => m.uid === 5), 'nothing was deleted');
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  });
+
+  // Once the copy exists, a retry would make a second one: the result says so, and never that the server refused.
+  const MAY_BE_LEFT =
+    'may still be in the source folder: copied, but the connection was lost while the original was being removed (do not retry)';
+  const target = LAYOUTS.plain.archive;
+  for (const [what, plugins, gone] of [
+    ['the original is expunged', ['UIDPLUS', doThenDrop('UID EXPUNGE')], true],
+    ['the original is flagged, with UIDPLUS', ['UIDPLUS', doThenDrop('UID STORE')], false],
+    ['the original is flagged, without UIDPLUS', [doThenDrop('UID STORE')], false],
+    ['the copy is made', [dropAfter('UID COPY')], false],
+  ]) {
+    it(`a connection lost as ${what}: partial, for one uid and for a list`, async () => {
+      for (const [tool, args, folder] of [
+        ['move_email', { target_folder: target }, target],
+        ['delete_email', {}, LAYOUTS.plain.trash],
+      ]) {
+        for (const isList of [false, true]) {
+          const imap = await startImap('plain', plugins);
+          const { port } = imap.address();
+          const mcp = await connectMcp(envFor(port));
+          try {
+            const res = await call(mcp, tool, { ...(isList ? { uids: [5, 7] } : { uid: 5 }), ...args });
+            assert.ok(!res.error, res.error);
+            assert.equal(res.partial, true);
+            assert.equal(isList ? res.source_message[5] : res.source_message, MAY_BE_LEFT);
+            if (isList) assert.deepEqual([res.moved, res.partial_uids, res.not_attempted, res.failed], [[], [5], [7], undefined]);
+            else assert.equal(res.moved ?? res.deleted, false);
+            assert.deepEqual((await inspect(port, folder)).map((m) => m.parsed.subject), ['Message 5'], 'one copy');
+            assert.equal(!(await inspect(port, 'INBOX')).some((m) => m.uid === 5), gone);
+          } finally {
+            await mcp.close();
+            await new Promise((resolve) => imap.close(resolve));
+          }
+        }
+      }
+    });
   }
 
   it('delete_email with permanent on a server with UIDPLUS', async () => {

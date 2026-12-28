@@ -7,7 +7,7 @@
 
 import addressparser from 'nodemailer/lib/addressparser';
 import { InputError } from './errors.js';
-import { codePointCut, dateValue } from './format.js';
+import { dateValue, shortText } from './format.js';
 import { requireSpecialFolder, searchUids } from './imapClient.js';
 import { extractMessageIds, messageIdOf } from './messageIds.js';
 import { fetchByUid } from './messageParts.js';
@@ -197,10 +197,8 @@ export function refuseNameless(parsed, uid, fields, outcome) {
     const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value || []);
     const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
     if (!nameless) continue;
-    const end = codePointCut(nameless.name, MAX_QUOTED_NAME);
-    const name = end === -1 ? nameless.name : `${nameless.name.slice(0, end)}…`;
     throw new InputError(
-      `Draft UID ${uid} has ${JSON.stringify(name)} in ${field}, which can't be read as a recipient; ${outcome}. ` +
+      `Draft UID ${uid} has ${JSON.stringify(shortText(nameless.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a recipient; ${outcome}. ` +
         `Give update_draft ${field} again, with every recipient's address`
     );
   }

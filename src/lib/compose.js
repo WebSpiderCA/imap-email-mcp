@@ -15,6 +15,7 @@ import { MAX_HTML_CHARS, readMail } from './mailText.js';
 import { MAX_READ_BYTES, MAX_READ_MIB } from './message.js';
 import { extractMessageIds, firstId, replyableId } from './messageIds.js';
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from './messageParts.js';
+import { flatRecipients, recipientsArg } from './recipients.js';
 import { readSignature } from './signatureFile.js';
 import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from './validation.js';
 
@@ -189,8 +190,7 @@ export function forwardOptions(args) {
   }
   const uid = parseUid(args.forward_uid, 'forward_uid');
   const folder = parseFolder(args.forward_folder, 'INBOX', 'forward_folder');
-  const to = textArg(args, 'to');
-  if (to === undefined || to.trim() === '') {
+  if (!recipientsArg(args, 'to')?.length) {
     throw new InputError("to is required with forward_uid: a forward is never addressed from the original's headers");
   }
   return { uid, folder, attachments: include !== false };
@@ -365,6 +365,7 @@ export const fromOwner = (msg, own) => (msg.envelope?.from || []).some((a) => a.
  */
 function replyRecipients(config, reply, { replyAll, to, cc }) {
   const taken = new Set(ownAddresses(config));
+  /** The recipients not taken yet, compared without case; each is taken from then on. */
   const take = (list) =>
     list.filter((a) => {
       const key = a.address.toLowerCase();
@@ -372,36 +373,31 @@ function replyRecipients(config, reply, { replyAll, to, cc }) {
       taken.add(key);
       return true;
     });
-  if (to !== undefined) {
-    // The caller's own argument, parsed as nodemailer will parse it: never text from the original.
-    for (const a of addressparser(to, { flatten: true })) if (a.address) taken.add(a.address.toLowerCase());
-  }
-  const toList = to === undefined ? take([...reply.replyTo, ...(replyAll ? reply.to : [])]) : to;
-  const ccList = cc === undefined ? (replyAll ? take(reply.cc) : []) : cc;
-  if (Array.isArray(toList) && !toList.length && typeof ccList !== 'string') {
-    if (!Array.isArray(ccList) || !ccList.length) {
+  for (const a of flatRecipients(to ?? [])) taken.add(a.address.toLowerCase());
+  const toList = to ?? take([...reply.replyTo, ...(replyAll ? reply.to : [])]);
+  const ccList = cc ?? (replyAll ? take(reply.cc) : []);
+  if (!toList.length) {
+    // The first address of the Cc, computed or the caller's own, moves to To (2.1.1, CO9).
+    const [first, ...others] = flatRecipients(ccList);
+    if (!first) {
+      if (cc !== undefined) throw new InputError('No one to reply to: cc has no address. Give to.');
       const fields = replyAll ? 'Reply-To/From, To and Cc' : 'Reply-To/From';
       const offered = [...reply.replyTo, ...(replyAll ? [...reply.to, ...reply.cc] : [])];
       // Without reply_all, the original's To or Cc may still have someone else to reply to (B12, B3 N4: D19).
       const own = ownAddresses(config);
-      const others = !replyAll && [...reply.to, ...reply.cc].some((a) => !own.has(a.address.toLowerCase()));
-      const advice = others ? 'Give to, or give reply_all: true to reply to the original\'s other recipients.' : 'Give to.';
+      const hasOthers = !replyAll && [...reply.to, ...reply.cc].some((a) => !own.has(a.address.toLowerCase()));
+      const advice = hasOthers
+        ? "Give to, or give reply_all: true to reply to the original's other recipients."
+        : 'Give to.';
       throw new InputError(
         offered.length
           ? `No one to reply to: every address in the original's ${fields} is your own (EMAIL_FROM, SMTP_USER or IMAP_USER). ${advice}`
           : `No one to reply to: the original has no address in its ${fields}. ${advice}`
       );
     }
-    return { to: ccList.slice(0, 1), cc: ccList.length > 1 ? ccList.slice(1) : undefined };
+    return { to: [first], cc: others.length ? others : undefined };
   }
-  if (Array.isArray(toList) && !toList.length) {
-    // Only an explicit cc (the caller's own text, parsed as nodemailer parses it): its first address moves to To, as a
-    // computed Cc's does (2.1.1, CO9).
-    const given = addressparser(ccList, { flatten: true }).filter((a) => a.address).map((a) => ({ name: a.name || '', address: a.address }));
-    if (!given.length) throw new InputError('No one to reply to: cc has no address. Give to.');
-    return { to: given.slice(0, 1), cc: given.length > 1 ? given.slice(1) : undefined };
-  }
-  return { to: toList, cc: Array.isArray(ccList) && !ccList.length ? undefined : ccList };
+  return { to: toList, cc: ccList.length ? ccList : undefined };
 }
 
 const escapeHtml = (s) =>
@@ -623,12 +619,17 @@ export function attachFiles(mail, files) {
  */
 export function mailFromArgs(config, args, reply, { replyAll }, fwd) {
   // A blank to or cc is not given (2.1.1, CO9): a reply then still gets its computed recipients.
-  const notBlank = (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
-  let to = notBlank(oneLine(textArg(args, 'to')));
-  let cc = notBlank(oneLine(textArg(args, 'cc')));
+  /** The argument's recipients, or undefined when there are none. */
+  const given = (field) => {
+    const list = recipientsArg(args, field);
+    return list?.length ? list : undefined;
+  };
+  let to = given('to');
+  let cc = given('cc');
+  const bcc = given('bcc');
   const explicitTo = to !== undefined;
   if (reply) ({ to, cc } = replyRecipients(config, reply, { replyAll, to, cc }));
-  if (!to || (Array.isArray(to) && !to.length)) {
+  if (!to) {
     throw new InputError('to is required (or give reply_to_uid to reply to the sender)');
   }
   let subject = oneLine(textArg(args, 'subject'));
@@ -644,7 +645,7 @@ export function mailFromArgs(config, args, reply, { replyAll }, fwd) {
     from: config.from,
     to,
     cc,
-    bcc: oneLine(textArg(args, 'bcc')),
+    bcc,
     subject,
     text,
     html,

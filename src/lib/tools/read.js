@@ -82,7 +82,7 @@ const hidingHint = (config) =>
     : '') +
   ' hide_automated: true (or the account\'s HIDE_AUTOMATED) leaves out mailing-list, bulk and auto-submitted mail, ' +
   'counted in automated_hidden; false shows it. On Gmail this is checked here: when more than ' +
-  `${ATTACHMENT_SCAN_LIMIT.toLocaleString('en-US')} messages would need checking, they are checked in the order they would be listed, until limit are ` +
+  `${ATTACHMENT_SCAN_LIMIT.toLocaleString('en-US')} messages would need checking, only a part of them are, folder by folder, until limit are ` +
   'found, and the result gives scanned instead of total_matches (scan_limit_reached: true when the check stopped before ' +
   'limit were found), with automated_hidden counting only those scanned. ' +
   'format: "compact" replaces messages with columns (their names) and ' +

@@ -115,6 +115,21 @@ describe('send_draft after the send', () => {
     });
   });
 
+  it('a connection lost while the sent draft is removed: it may still be there, never "the server refused" (2.3.2)', async () => {
+    const doThenDrop = (server) => {
+      const original = server.getCommandHandler('UID EXPUNGE');
+      server.setCommandHandler('UID EXPUNGE', (connection, parsed, data, callback) => {
+        connection.send = () => connection.socket.destroy();
+        return original(connection, parsed, data, callback);
+      });
+    };
+    await run([doThenDrop], (res, left) => {
+      assert.equal(res.partial, true);
+      assert.match(res.draft, /^may still be in Drafts: the connection was lost while it was being removed \(do not retry: it was sent; /);
+      assert.equal(left, undefined, 'the server had removed it');
+    });
+  });
+
   it('does not remove a UID whose folder changed UIDVALIDITY during the send', async () => {
     const mutate = (imap) => {
       imap.getMailbox(LAYOUTS.gmail.drafts).uidvalidity += 1000;
