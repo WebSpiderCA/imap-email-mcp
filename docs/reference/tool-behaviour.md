@@ -24,7 +24,7 @@ Three things hold for all of them:
 
 **Very long headers.** So that one email can't make a list too long to use, a list shows at most 500 characters of a subject, and at most 20 addresses of a From or a To. ` +7` after them says that there are 7 more. `get_email` and `get_draft` show up to 2,000 characters and 100 addresses, and up to 100 attachments: `attachments_not_listed` counts the others. `…` marks a cut in a text or a file name.
 
-**Previews.** A preview has up to 160 characters. For it, at most 4 KB of the first text part of the email are read (plain text if there is one, else the HTML's text). It is the sender's text, like the rest of an email.
+**Previews.** A preview has up to 160 characters. For it, at most 4 KB of the first text part of the email are read (plain text if there is one, else the HTML's text). When the first 4 KB of HTML hold no text, as in newsletters that start with their styles, up to 32 KB are read. It is the sender's text, like the rest of an email.
 
 ### Emails with attachments
 
@@ -51,9 +51,9 @@ When the mail server doesn't give an email's structure, `has_attachments` is mis
 **Order.** The newest are found by the date received, not by UID, so old mail that was moved into a folder doesn't push out newer mail. The mail server sorts them when it offers that (`UID SORT`). If not, or for a folder of over 500,000 emails, this server asks for the dates of the matches. When those are too many, it takes the folder's newest by UID and names the folder in `folders_by_uid`: older mail can then be missing, or stand in for newer. "Too many" is:
 
 - over 10,000 dates to fetch in a folder;
-- with `has_attachment`, where the dates count against the 2,000 too: more matches than are left of them, or, in a folder with more than `limit` matches, no room left to check `limit` emails after the dates. What is left is then used to check that folder.
+- with `has_attachment`, or [`hide_automated` on Gmail](configuration.md#ignoring-automated-senders), where the dates count against the 2,000 too: more matches than are left of them, or, in a folder with more than `limit` matches, no room left to check `limit` emails after the dates. What is left is then used to check that folder.
 
-With `has_attachment`, the 2,000 are used up folder by folder. `folders_not_scanned` names the folders that weren't reached.
+With either of them, the 2,000 are used up folder by folder. `folders_not_scanned` names the folders that weren't reached.
 
 ### Copies of one email
 

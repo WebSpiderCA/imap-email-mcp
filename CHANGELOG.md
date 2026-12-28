@@ -13,10 +13,10 @@ cut with.
 
 ## [Unreleased]
 
-Dependencies only.
+Newer dependencies, and fixes from the first tests on a real Gmail mailbox.
 
-**Compatibility:** nothing to change in an existing setup. No tool, argument, setting or result field was renamed, removed
-or added. `send_draft` and `update_draft` refuse some stored drafts that they used to take (Changed below).
+**Compatibility:** nothing to change in an existing setup. No tool, argument, setting or result field was renamed or removed.
+On Gmail, `list_emails` with `hide_automated` can give `scanned` in place of `total_matches` (Fixed below). `send_draft` and `update_draft` refuse some stored drafts that they used to take (Changed below).
 
 ### Changed
 
@@ -27,6 +27,18 @@ or added. `send_draft` and `update_draft` refuse some stored drafts that they us
   in quotes. Drafts that this server wrote aren't affected, since it puts such names in quotes, and neither is whom a reply goes to.
   This comes from `mailparser`, which reads addresses with `nodemailer` 11 now. A new install of 3.0.0 may do the same already,
   because it takes the newest `mailparser` 3.
+
+### Fixed
+
+- **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** There, every list and search of a folder with them failed with "The server
+  refused to search", and a search with `all_folders` found nothing and named them all in `folders_failed`, in all releases since 2.3.0: Gmail can't
+  search for the headers that mark automated mail. The server now reads those headers itself on Gmail, and hides the same emails as
+  elsewhere. When over 2,000 emails would need checking, it may check only a part of them. The result then has `scanned` in place of
+  `total_matches`, `automated_hidden` counts only the emails checked, and with `new_only` a mark can move to the last email checked. Other mail
+  servers are asked as before.
+- **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first 4 KB of
+  HTML hold no text, up to 32 KB are read now. The invisible characters that pad many newsletters (`&zwnj;`, soft hyphens) are left out
+  of every preview, so they no longer take its 160 characters.
 
 ### Security
 

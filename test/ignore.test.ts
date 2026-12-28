@@ -6,9 +6,10 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isAutomated } from "../src/lib/automated.ts";
 import { compactList } from "../src/lib/compact.ts";
 import { loadConfig, MAX_IGNORE_SENDERS, validateConfig } from "../src/lib/config.ts";
 import type { AccountConfig, ServerConfig, ToolArgs } from "../src/types/index.ts";
@@ -29,6 +30,7 @@ import {
 	encodedWord,
 	hoodiecrow,
 	mime,
+	recordCommands,
 	refuse,
 	startImap,
 } from "./support/mocks.ts";
@@ -305,6 +307,140 @@ describe("a server that refuses HEADER searches (B24)", () => {
 			await mcp.close();
 			await close(imap);
 		}
+	});
+});
+
+// Gmail answers HEADER List-Id "" with NO, and takes most of a minute for the other headers in a large mailbox, so on a
+// server with X-GM-EXT-1 the headers of the matches are read here instead. Without it these calls fail, as they do in
+// the describe above.
+describe("hide_automated on Gmail, which can't search by header (B98)", () => {
+	const commands: string[] = [];
+	const clients: Client[] = [];
+	let base: string;
+	let imap: MockImapServer;
+	/** A client on the Gmail mock whose calls check at most `limit` messages. */
+	const connect = async (limit: number, settings: Record<string, string> = {}): Promise<Client> => {
+		const config = loadConfig(envFor(imap.address().port, settings)) as AccountConfig;
+		clients.push(await connectConfig({ ...config, attachmentScanLimit: limit }));
+		return clients.at(-1) as Client;
+	};
+
+	before(async () => {
+		base = mkdtempSync(join(tmpdir(), "imap-mcp-b98-"));
+		imap = await startServer(storage(), [
+			"X-GM-EXT-1",
+			recordCommands(["UID SEARCH", "UID FETCH"], commands),
+			refuse("UID SEARCH", (data) => /HEADER/i.test(String(data))),
+		]);
+	});
+	after(async () => {
+		for (const client of clients) await client.close();
+		if (imap) await close(imap);
+		rmSync(base, { recursive: true, force: true });
+	});
+
+	it("hides and counts the same messages as a search does, and no header is searched for", async () => {
+		const mcp = await connect(2000);
+		commands.length = 0;
+		const res = await call(mcp, "list_emails", { limit: 50, hide_automated: true });
+		assert.deepEqual(uids(res), [16, 14, 13, 12, 11, 4, 3, 2, 1]);
+		assert.deepEqual([res.automated_hidden, res.total_matches, "scanned" in res], [7, 9, false]);
+		assert.doesNotMatch(commands.filter((c) => /SEARCH/i.test(c)).join("\n"), /HEADER/i);
+		assert.match(commands.join("\n"), /BODY\.PEEK\[HEADER\.FIELDS/i, "read without marking anything read");
+		const search = await call(mcp, "search_emails", {
+			from: "example",
+			all_folders: true,
+			limit: 50,
+			hide_automated: true,
+		});
+		assert.ok(!search.folders_failed, JSON.stringify(search.folders_failed));
+		assert.deepEqual([search.automated_hidden, search.total_matches], [7, 11]);
+	});
+
+	it("without it nothing more is fetched, and the result has no count", async () => {
+		const mcp = await connect(2000);
+		commands.length = 0;
+		const res = await call(mcp, "list_emails", { limit: 50 });
+		assert.deepEqual([res.messages.length, res.total_matches, "automated_hidden" in res], [16, 16, false]);
+		assert.doesNotMatch(commands.join("\n"), /HEADER/i);
+	});
+
+	it("HIDE_AUTOMATED is the default here too, false overrides it, and the ignore list is still the server's search", async () => {
+		const mcp = await connect(2000, { HIDE_AUTOMATED: "true", IGNORE_SENDERS: IGNORE });
+		const res = await call(mcp, "list_emails", { limit: 50 });
+		assert.deepEqual(uids(res), [16, 14, 12, 11, 4, 1]);
+		assert.deepEqual([res.ignored_hidden, res.total_matches], [4, 6]);
+		assert.equal(res.automated_hidden, 6, "15 is hidden by the ignore list already");
+		const off = await call(mcp, "list_emails", { limit: 50, hide_automated: false });
+		assert.deepEqual([off.total_matches, "automated_hidden" in off], [12, false]);
+	});
+
+	it("more matches than are checked in a call: limit is filled from the newest, with scanned instead of a total", async () => {
+		const mcp = await connect(9);
+		const res = await call(mcp, "list_emails", { limit: 4, hide_automated: true });
+		assert.deepEqual(uids(res), [16, 14, 13, 12]);
+		assert.deepEqual([res.scanned, res.automated_hidden, "total_matches" in res], [9, 4, false]);
+		assert.equal(res.scan_limit_reached, undefined, "limit was found");
+		const more = await call(mcp, "list_emails", { limit: 6, hide_automated: true });
+		assert.deepEqual([uids(more), more.scan_limit_reached], [[16, 14, 13, 12, 11], true]);
+	});
+
+	it("new_only passes automated mail that fills a whole check, so the mark is never stuck", async () => {
+		const mcp = await connect(3, { IMAP_STATE_DIR: join(base, "state") });
+		const file = join(base, "state", "state.json");
+		const check = async (limit: number): Promise<unknown[]> => {
+			const res = await call(mcp, "list_emails", { new_only: true, mark_checked: true, limit, hide_automated: true });
+			return [uids(res), res.automated_hidden, res.more_new, res.scan_limit_reached, res.marked_checked_uid];
+		};
+		assert.equal((await check(1)).at(-1), 16, "a first check marks the folder's newest");
+		const state = JSON.parse(readFileSync(file, "utf8")) as {
+			accounts: Record<string, { folders: { INBOX: { last_uid: number } } }>;
+		};
+		for (const account of Object.values(state.accounts)) account.folders.INBOX.last_uid = 4;
+		writeFileSync(file, JSON.stringify(state));
+		// 5 to 10 are automated, 11 to 14 aren't, 15 is.
+		assert.deepEqual(await check(5), [[], 3, true, true, 7]);
+		assert.deepEqual(await check(5), [[], 3, true, true, 10]);
+		assert.deepEqual(
+			await check(2),
+			[[12, 11], 0, true, undefined, 12],
+			"limit was found: marked as far as it was listed",
+		);
+		assert.deepEqual(await check(5), [[14, 13], 1, true, true, 15]);
+		assert.deepEqual(await check(5), [[16], 0, undefined, undefined, 16]);
+		assert.deepEqual(await check(5), [[], 0, undefined, undefined, 16]);
+	});
+});
+
+describe("isAutomated: the search's rules on fetched headers (B98)", () => {
+	const judge = (headers: string | undefined): boolean =>
+		isAutomated({ headers: headers === undefined ? undefined : Buffer.from(headers) } as Parameters<
+			typeof isAutomated
+		>[0]);
+
+	it("a marking header counts whatever it says, and in any case; Precedence only by its value", () => {
+		for (const headers of [
+			"Auto-Submitted: no\r\n\r\n",
+			"LIST-ID:\r\n\r\n",
+			"list-unsubscribe:\r\n <mailto:u@list.example>\r\n\r\n",
+			"Precedence: Bulk\r\n\r\n",
+			"Precedence:\r\n\tlist\r\n\r\n",
+			"Precedence: first-class\r\nPrecedence: junk\r\n\r\n",
+		])
+			assert.equal(judge(headers), true, JSON.stringify(headers));
+	});
+
+	it("anything else doesn't, a folded line that only looks like a header included; nor does a message without headers", () => {
+		for (const headers of [
+			undefined,
+			"",
+			"\r\n",
+			"Precedence: first-class\r\n\r\n",
+			"Precedence:\r\n\r\n",
+			"Precedence: first-class\r\n Auto-Submitted: x\r\n\r\n",
+			"X-List-Id: <x>\r\n\r\n",
+		])
+			assert.equal(judge(headers), false, JSON.stringify(headers));
 	});
 });
 

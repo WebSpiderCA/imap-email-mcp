@@ -2,7 +2,7 @@
 
 **Focus:** dependencies only. A patch release after 3.0.0 and before 3.1, so that 3.1 holds features only (D60, the owner,
 2026-12-24: "Make it a 3.0.1 release so 3.1 is just features not dependants"). No new feature, and no tool changes. It starts when the
-owner says so (3.0's D65).
+owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also tests what 3.0 already does on real mailboxes, and fixes what that finds. New features still wait for 3.1.
 
 **Why:** an install of 3.0.0 shows 5 high `npm audit` findings, all from `domutils` under `mailparser`. This repository's
 `overrides` don't reach an install, and packing `mailparser` inside the package broke npm commands for users
@@ -15,6 +15,8 @@ owner says so (3.0's D65).
 |---|---|---|---|
 | **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; reviewed by omp |
 | **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; reviewed by omp |
+| **B98** | `hide_automated` works on Gmail | S | Built; reviewed by omp |
+| **B99** | Previews of newsletters | S | Built; reviewed by omp |
 
 ## B96
 
@@ -55,11 +57,98 @@ only", and two tests in `config.test.ts` say so, but the lock file had 2.12.4, s
 `Ann <ann@x.com> Bob <bob@x.com>` in a call it names the whole entry, not the second address. Still refused; a test in
 `recipients.test.ts` has to change when it is raised.
 
+## B98
+
+Found on 2026-12-27 by the reading part of the [Gmail live validation](PLAN-3.1.md#gmail-live-validation), which the owner started early, in an
+INBOX of about 62,000 emails. Everything else in it passed. With `hide_automated` every listing failed: Gmail answers `HEADER List-Id ""` with
+`NO infeasible query`. The other criteria aren't refused but are of no use either: `HEADER List-Unsubscribe ""` and `HEADER Precedence bulk` took 45 to 47
+seconds each over the folder, and `HEADER Auto-Submitted ""` gave no answer in 50. Reading the four headers of 200 emails took 0.2 seconds.
+
+**What it does now.** On a server with `X-GM-EXT-1` the rule is no part of the search. `MatchScan`, which checks `has_attachment` and
+`unanswered`'s other accounts, reads the four headers of the matches (`BODY.PEEK`), with the same limits: a full count up to 2,000 matches, else
+the newest until `limit` are found. `src/lib/automated.ts` holds the rule once, as search criteria and as a check of headers.
+
+- **The mark.** With `new_only`, a check that stops at 2,000 may have listed nothing, and the mark would never move again. So it moves to the last
+  email checked: all up to there were listed, or hidden and counted. `more_new` is then true.
+- **Not chosen:** Gmail's own `category:` or `list:` searches. They are fast, but hide other emails than the documented headers.
+- **Unchanged:** any other server that refuses the search still gives an error, never an unfiltered list.
+- An email whose headers the server doesn't give is shown.
+
+**Checked on the real mailbox**, read-only, against a separate reading of the headers: the same emails for limits 20, 50 and 100 (1.6 to 2.5 seconds), a
+full count for 30 days, all folders, `has_attachment`, and 299 new emails in 3 pages, each shown once. No flag changed.
+
+**Review (omp):** nothing high. Its medium finding is older than B98 and documented: with `unanswered` and several accounts a check that stops
+at 2,000 gives `scan_limit_reached`, and `more_new` may be missing. Left as it is: a mark is refused with `unanswered`, so nothing can be passed over.
+Two lows: a mark stays where it is when all new mail was hidden, as on every other server and with the ignore list, and it is documented
+(accepted); and sentences in the docs that were wrong for Gmail (fixed). A nit on malformed headers (`List-Id :`) hides too much rather
+than too little (accepted).
+
+## B99
+
+From the same test: 28 of the newest 100 emails had no preview, though `get_email` gave their text. All are HTML only, and their text starts 4 to 12 KB in,
+after the styles, where a preview read 4 KB. Now the HTML bodies of 4 KB or more whose first 4 KB show no text are fetched once more, up to 32 KB. The
+others are read as before. On the real mailbox none of the 100 is blank now; the list took 3.1 to 3.5 seconds, 1.5 to 2.1 without previews.
+
+- **Fillers:** 25 of the 100 then showed `&zwnj;`. That reference and `&zwj;` and `&shy;` are decoded, and U+00AD and U+034F are dropped like the zero-width
+  characters before them.
+- **Time:** the pattern that removes styles took 49 ms for 32 KB of unclosed `<head`, so 5 seconds for a list of 100. It is linear now, and gives the same text on
+  400,000 generated pieces of HTML.
+
+**Review (omp):** nothing high or medium. Accepted: a mail server that sends the whole part when asked for its start, and an HTML part of exactly 4 KB, are
+asked twice (one read too many, the right preview); and dropping the invisible characters also joins some Persian words and splits joined emoji, in
+previews only, as it did for the raw characters before. Fixed: wording, and tests for part numbers, encoded HTML, an email that vanishes between the two
+reads, and a server that sends the whole part. Its fix check of B98 found three more inexact sentences (fixed).
+
+## Tests on real mailboxes
+
+What D68 covers, on two of the owner's mailboxes: Gmail (an INBOX of about 62,000 emails) and a Dovecot server at a web host (17). Each result was compared with
+what the mail server itself says.
+
+| Part | Date | Gmail | Dovecot | Both in one server |
+|---|---|---|---|---|
+| Reading: folders, lists, searches, emails, conversations, new mail, the ignore list, automated mail | 2026-12-27 | Passed, but for B98 and B99 | Passed | Passed |
+| Changing: marking, moving, archiving, attachments, drafts (new, updated, reply, forward), deleting to Trash, what is refused | 2026-12-28 | Passed | Passed | To do |
+| Sending, and the rest of what writes: see "What is left to test" | | To do | To do | To do |
+
+The changing part used only emails that it made itself, in folders of its own. No other email was changed, and what it made is in Trash. Not covered: a Google
+Workspace account, and long conversations with much quoted text, which neither mailbox has.
+
+### What is left to test
+
+The owner, 2026-12-28: send emails back and forth between the two accounts, and plan a test of everything that writes. G is the Gmail account, W the one at the web
+host. Each part runs in both directions where that makes a difference.
+
+| # | Part | What is tested | Emails sent |
+|---|---|---|---|
+| W1 | A new email | Plain text, HTML, Markdown, accents and emoji; Cc and Bcc (Bcc never shown to the others); the signature, and `signature: false`; one copy in Sent, not two and not none (`SMTP_SAVE_SENT` differs between G and W); it arrives in the inbox, not in spam | 8 |
+| W2 | A nested conversation | Ten turns between G and W, by `send_email` and by `create_draft` with `send_draft`. After each: In-Reply-To and References, the growing quote, `\Answered` on the original, `unanswered` before and after. Then a branch from an older email (refused, then with `reply_to_latest: false`), a second email after one's own reply, a changed subject, and a forward out of the conversation with a reply to it. `get_thread` must find the same emails on G (Gmail's conversation) and W (by headers), and `get_email` must cut the long quote rightly | 16 |
+| W3 | Who gets a reply | `reply_all`, own addresses left out, a `to` or `cc` that is given, `quote_original: false`, an HTML reply; a Reply-To that differs (`reply_to_differs`), as a draft only | 3 |
+| W4 | Forwards | With and without attachments, an attached email (`.eml`), embedded images left out, a type that runs code marked `risky` (as a draft only) | 3 |
+| W5 | Attachments | From `outbox/` to the other account and saved there, byte for byte: an accented name, a 5 MB file, several files; a file that isn't in `outbox/` is refused | 2 |
+| W6 | Drafts | Each row of "Changing a draft's text"; attachments, Bcc and signature kept; a draft from another program; the same draft can't be sent twice; an email that isn't a draft is refused | 2 |
+| W7 | Both accounts in one server | Each tool that writes changes only the account it names; each account sends as itself; an account without `ALLOW_SEND` is refused; `unanswered` leaves out the other account's emails; no `account` is refused | 4 |
+| W8 | Many at once | 200 emails marked, moved and deleted in one call on W, 50 on G, all made by the test | 0 |
+| W9 | Deleting for good | `ALLOW_PERMANENT_DELETE` on, for the test's own server only: one test email from a folder and one from Trash, and its neighbours stay. On G: is it really gone, or still in All Mail? The docs don't say | 0 |
+| W10 | Settings and refusals | Sending by STARTTLS on port 587; recipients that can't be read; no recipient; an address given twice | 2 |
+
+About 40 emails in all. The rules:
+
+- **Recipients:** only the two accounts, also as G's address with `+cc` in it, which arrives in G. The test program refuses any other address before it calls the server, also one that a reply works out by itself.
+- **Emails changed:** only those that carry the test's own mark in the subject. Afterwards they go to Trash, the test folders are removed, and the owner's emails
+  are compared with how they were before.
+- **Settings:** sending and deleting for good are on only in the test's own servers. The everyday setups keep both off.
+- **G and W are both the owner's.** With both in one server, neither counts as "someone else", so W2 and W3 use one server for each account.
+
+**Left to the automated tests,** as they need a broken connection, a server that refuses, or a stranger's address: a recipient that the sending server refuses, a
+connection lost while sending or moving, and mail servers without UIDPLUS or MOVE.
+
 ## Decisions
 
 | # | Date | Decision |
 |---|---|---|
 | D66 | 2026-12-27 | The owner ("Accept it"): with the fixed `mailparser`, a stored draft's recipient that can be read in two ways is refused by `send_draft` and `update_draft`, and shown as one text in quotes when read ([B96](specs/B96-mailparser-fixed-release.md)). |
+| D67 | 2026-12-27 | The owner ("Fix it"): `hide_automated` on Gmail is fixed in 3.0.1, as B98, though the release was to hold dependencies only. |
+| D68 | 2026-12-27 | The owner ("We can do more in 3.0.1 better to test existing functionality before 3.1"): the Gmail live validation, planned for 3.1 (3.0's D63), is done in 3.0.1, with its fixes. |
 
 ## Close
 
