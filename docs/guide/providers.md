@@ -68,6 +68,7 @@ SMTP_PASSWORD_CREDENTIAL=imap-email-mcp
 - Google recommends "Sign in with Google" instead of app passwords. This server can't do that.
 - Gmail's labels show up as folders. An email with two labels is in two folders, and also in All Mail.
 - Gmail puts sent email in Sent itself, so the server doesn't add a copy.
+- `hide_automated` works, but in a large mailbox it checks only the newest emails, until it has enough. The result then says how many it checked, not how many there are. See [Ignoring automated senders](../reference/configuration.md#ignoring-automated-senders).
 
 Google's pages: [app passwords](https://support.google.com/accounts/answer/185833), [IMAP in Gmail](https://support.google.com/mail/answer/7126229), [servers and ports](https://developers.google.com/workspace/gmail/imap/imap-smtp), [Workspace accounts](https://knowledge.workspace.google.com/admin/sync/transition-from-less-secure-apps-to-oauth).
 

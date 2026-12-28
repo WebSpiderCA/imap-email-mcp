@@ -403,6 +403,8 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 		{
 			folder: TEXT,
 			total_matches: NUMBER,
+			scanned: NUMBER,
+			scan_limit_reached: TRUE,
 			messages: list(LISTED, ...ALWAYS),
 			...HIDDEN,
 			...COMPACT,
@@ -527,8 +529,7 @@ describe("the structured results (B59)", () => {
 		const own = ([properties, ...required]: FieldsAndRequired): Schema =>
 			object({ account: TEXT, ...properties }, ["account", ...required]);
 		assert.deepEqual(outputs(numbered(["work", "home"], dir)), {
-			// unanswered may stop short of a total only with several accounts (B67).
-			list_emails: across({ ...RESULTS.list_emails[0], scanned: NUMBER, scan_limit_reached: TRUE }),
+			list_emails: across(RESULTS.list_emails[0]),
 			search_emails: across(RESULTS.search_emails[0]),
 			get_thread: own(RESULTS.get_thread),
 			list_drafts: own(RESULTS.list_drafts),

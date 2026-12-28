@@ -117,6 +117,48 @@ describe("MatchScan (B93)", () => {
 		assert.deepEqual(scan.matchCounts(9), { scanned: 2, scan_limit_reached: true });
 	});
 
+	it("automated mail is left out and counted, before anything else is asked of a message (B98)", async () => {
+		const newsletter = { headers: Buffer.from("List-Id: <news.example>\r\n\r\n") };
+		const file = { bodyStructure: { type: "application/pdf" } } as Partial<FetchMessageObject>;
+		// 1: automated, from the other account and without a structure; 2: the other account's; 3: automated; 4: a file.
+		const rows: Partial<FetchMessageObject>[] = [
+			{ ...newsletter, envelope: { from: [{ address: HOME }] }, bodyStructure: undefined },
+			{ envelope: { from: [{ address: HOME }] } },
+			{ ...newsletter, ...file },
+			file,
+		];
+		const { client } = mailbox({ row: (uid) => rows[uid - 1] ?? {} });
+		const all = new MatchScan(undefined, OTHERS, 10, true);
+		assert.deepEqual(await all.checkEveryMatch(client, range(1, 5)), [4, 5]);
+		assert.deepEqual(all.matchCounts(2), { total_matches: 2, automated_hidden: 2 });
+		const files = new MatchScan(true, OTHERS, 10, true);
+		assert.deepEqual(await files.scanMatches(client, range(1, 5), 5), [4]);
+		assert.deepEqual(files.matchCounts(9), { scanned: 5, automated_hidden: 2 });
+	});
+
+	it("a total's check that fails counts no automated mail", async () => {
+		const scan = new MatchScan(undefined, NONE, 1100, true);
+		const { client } = mailbox({
+			row: () => ({ headers: Buffer.from("Precedence: bulk\r\n\r\n") }),
+			refused: "1001:1100",
+		});
+		await assert.rejects(scan.checkEveryMatch(client, range(1, 1100)), REFUSED);
+		assert.deepEqual(scan.matchCounts(0), { total_matches: 0, automated_hidden: 0 });
+	});
+
+	it("passedTo is the last UID checked, only when the budget stopped a scan that hides automated mail (B98)", async () => {
+		const { client } = mailbox();
+		const scan = new MatchScan(undefined, NONE, 3, true);
+		assert.deepEqual(await scan.scanMatches(client, [4, 6, 8, 9], 3), [4, 6, 8]);
+		assert.equal(scan.passedTo(), undefined, "limit was found");
+		const stopped = new MatchScan(undefined, NONE, 3, true);
+		assert.deepEqual(await stopped.scanMatches(client, [4, 6, 8, 9], 4), [4, 6, 8]);
+		assert.equal(stopped.passedTo(), 8);
+		const other = new MatchScan(undefined, OTHERS, 3);
+		await other.scanMatches(client, [4, 6, 8, 9], 4);
+		assert.equal(other.passedTo(), undefined);
+	});
+
 	it("a message that is gone isn't counted; one without a structure is, and as neither answer", async () => {
 		const { client } = mailbox({ row: (uid) => (uid === 1 ? null : uid === 2 ? { bodyStructure: undefined } : {}) });
 		for (const [want, found] of [

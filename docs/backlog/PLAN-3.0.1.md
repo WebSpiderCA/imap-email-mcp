@@ -2,7 +2,7 @@
 
 **Focus:** dependencies only. A patch release after 3.0.0 and before 3.1, so that 3.1 holds features only (D60, the owner,
 2026-12-24: "Make it a 3.0.1 release so 3.1 is just features not dependants"). No new feature, and no tool changes. It starts when the
-owner says so (3.0's D65).
+owner says so (3.0's D65). One fix was added since (D67): B98, found when the server was first tried on a real Gmail mailbox.
 
 **Why:** an install of 3.0.0 shows 5 high `npm audit` findings, all from `domutils` under `mailparser`. This repository's
 `overrides` don't reach an install, and packing `mailparser` inside the package broke npm commands for users
@@ -15,6 +15,7 @@ owner says so (3.0's D65).
 |---|---|---|---|
 | **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; reviewed by omp |
 | **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; reviewed by omp |
+| **B98** | `hide_automated` works on Gmail | S | Built |
 
 ## B96
 
@@ -55,11 +56,35 @@ only", and two tests in `config.test.ts` say so, but the lock file had 2.12.4, s
 `Ann <ann@x.com> Bob <bob@x.com>` in a call it names the whole entry, not the second address. Still refused; a test in
 `recipients.test.ts` has to change when it is raised.
 
+## B98
+
+Found on 2026-12-27 by the reading part of the [Gmail live validation](PLAN-3.1.md#gmail-live-validation), which the owner started early, in an
+INBOX of about 62,000 emails. Everything else in it passed. With `hide_automated` every listing failed: Gmail answers `HEADER List-Id ""` with
+`NO infeasible query`. The other criteria aren't refused but are of no use either: `HEADER List-Unsubscribe ""` and `HEADER Precedence bulk` took 45 to 47
+seconds each over the folder, and `HEADER Auto-Submitted ""` gave no answer in 50. Reading the four headers of 200 emails took 0.2 seconds.
+
+**What it does now.** On a server with `X-GM-EXT-1` the rule is no part of the search. `MatchScan`, which checks `has_attachment` and
+`unanswered`'s other accounts, reads the four headers of the matches (`BODY.PEEK`), with the same limits: a full count up to 2,000 matches, else
+the newest until `limit` are found. `src/lib/automated.ts` holds the rule once, as search criteria and as a check of headers.
+
+- **The mark.** With `new_only`, a check that stops at 2,000 may have listed nothing, and the mark would never move again. So it moves to the last
+  email checked: all up to there were listed, or hidden and counted. `more_new` is then true.
+- **Not chosen:** Gmail's own `category:` or `list:` searches. They are fast, but hide other emails than the documented headers.
+- **Unchanged:** any other server that refuses the search still gives an error, never an unfiltered list.
+- An email whose headers the server doesn't give is shown.
+
+**Checked on the real mailbox**, read-only, against a separate reading of the headers: the same emails for limits 20, 50 and 100 (1.6 to 2.5 seconds), a
+full count for 30 days, all folders, `has_attachment`, and 299 new emails in 3 pages, each shown once. No flag changed.
+
+**Left from the same test:** 10 of the newest 50 emails had no preview. All are HTML only, and `get_email` does give their text. In at least 4 of
+them styles fill the 4,096 bytes that a preview reads.
+
 ## Decisions
 
 | # | Date | Decision |
 |---|---|---|
 | D66 | 2026-12-27 | The owner ("Accept it"): with the fixed `mailparser`, a stored draft's recipient that can be read in two ways is refused by `send_draft` and `update_draft`, and shown as one text in quotes when read ([B96](specs/B96-mailparser-fixed-release.md)). |
+| D67 | 2026-12-27 | The owner ("Fix it"): `hide_automated` on Gmail is fixed in 3.0.1, as B98, though the release was to hold dependencies only. |
 
 ## Close
 
