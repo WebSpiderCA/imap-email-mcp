@@ -35,6 +35,9 @@ or added. `send_draft` refuses some drafts that it used to send (Changed below).
   `htmlparser2` is no longer a dependency: the check for HTML that is nested too deeply now uses the parser inside
   `mailparser`, the same version as before. `mailparser` is therefore asked for in that exact version, so a fix in it
   reaches you with a release of this server. The `overrides` entry is gone from `package.json`.
+- **The mail server is told only this server's name and version again.** From 2.14 on, `imapflow` adds the operating system and
+  its version to the IMAP ID, and an install of an earlier release can have such an `imapflow`. Both are left out now, and `imapflow`
+  goes to 2.15.2, so that the tests run with it.
 
 ## [3.0.0] - 2026-12-24
 

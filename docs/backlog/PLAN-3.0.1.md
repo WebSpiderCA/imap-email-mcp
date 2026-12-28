@@ -14,6 +14,7 @@ owner says so (3.0's D65).
 | Item | What | Size | Status |
 |---|---|---|---|
 | **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; to be reviewed |
+| **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; to be reviewed |
 
 ## B96
 
@@ -39,6 +40,17 @@ what brings in `domutils`. `postal-mime` has a converter of its own; the compari
 converter. Another converter needs its own measurements; `htmlparser2` goes when nothing uses it.
 
 **Docs:** the CHANGELOG, and "What `npm audit` shows" in `docs/guide/checking-a-release.md` goes, with the README's words on it.
+
+## B97
+
+Found while testing B96 with the newest versions that an install can pick: `imapflow` 2.14 and later add `os` and `os-version` to the
+IMAP ID by themselves, where the server cleared only `vendor` and `support-url`. The CHANGELOG of 2.1 promises "name and version
+only", and two tests in `config.test.ts` say so, but the lock file had 2.12.4, so they passed. Now `imapClient.ts` clears both fields, and
+`package.json` asks for `imapflow` ^2.15.2: the same two tests fail without the change.
+
+**Left:** `nodemailer` 10.6.11, which an install picks and the lock file (10.6.7) doesn't have, words one refusal differently: for
+`Ann <ann@x.com> Bob <bob@x.com>` in a call it names the whole entry, not the second address. Still refused; a test in
+`recipients.test.ts` has to change when it is raised.
 
 ## Decisions
 
