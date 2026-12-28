@@ -4480,25 +4480,32 @@ function hasMisplacedQuote(value) {
 }
 
 /**
- * A second address in `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
+ * A second `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
  * there is read as a part of Ann's name.
  *
- * @param line One line of the caller's recipients. (A stored draft's are read by mailparser, which doesn't join the two.)
- * @return That address with its brackets; undefined when each recipient has one at most, or the same one twice. What is in
- *   quoted strings and comments doesn't count, nor do brackets with nothing in them.
+ * @param line One line of the caller's recipients. (mailparser gives such an entry of a stored draft no address, and
+ *   refuseNameless refuses it.)
+ * @return It, with its brackets, also when it is no address but a remark; undefined when each recipient has one at most, or
+ *   the same one twice. What is in quoted strings and comments doesn't count, nor do brackets with nothing in them. Brackets
+ *   that aren't closed end at the next comma or semicolon, or with the line.
  */
 function secondAddress(line) {
   let first; // what this recipient's first brackets hold
   let start = -1; // where the brackets that are open began
+  let isUnclosed = false; // whether a comment without an end was found: looking for more ends would take minutes
   for (let i = 0; i <= line.length; i++) {
     const char = line.charAt(i);
-    if (char === '"' || char === '(') {
+    if (!isUnclosed && (char === '"' || char === '(')) {
       const end = closedAt(line, i);
-      if (end === -1) return undefined;
-      i = end - 1;
-      continue;
+      isUnclosed = end === -1;
+      if (!isUnclosed) {
+        i = end - 1;
+        continue;
+      }
     }
-    if (start !== -1 && /^[>,;]?$/.test(char)) {
+    // The commas in a route (`<@a.com,@b.com:ann@x.com>`) end nothing.
+    const isRoute = start !== -1 && line.charAt(start + 1) === '@';
+    if (start !== -1 && (isRoute ? /^>?$/ : /^[>,;]?$/).test(char)) {
       const address = line.slice(start + 1, i).trim();
       if (address && first !== undefined && address !== first) return `<${address}>`;
       first ??= address || undefined;
@@ -4536,7 +4543,7 @@ function lostAddress(line, read) {
  * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
  *   anyone in it, and for an address in the line, outside the
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
- *   (lostAddress, secondAddress).
+ *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too, whatever it holds.
  *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field, line) {
@@ -4853,31 +4860,41 @@ function storedSignatureBlocks(stored) {
  * signature as whole lines (any line endings), with the current signature or the stored draft's own block (so an
  * edit of the draft's own body keeps the signature it was written with after SIGNATURE_FILE changed, and never gets
  * a second). Either counts only above a forwarded text, whose own signature can be the same: the user may forward an email
- * of theirs. Any other "-- " line is the body's own text, and the body is signed.
+ * of theirs. With any other "-- " line the body is signed.
  */
 const textHasSignature = (text, signature, stored) => {
-  const own = `${splitForwardInText(`\n${lfText(text)}\n`).own}\n`;
-  return own.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
+  const whole = `\n${lfText(text)}\n`;
+  const forward = whole.search(FORWARD_IN_TEXT);
+  // The signature itself may hold a line like a forwarded text's first: so it counts by where it starts.
+  const isAbove = (block) => {
+    const start = whole.indexOf(`\n-- \n${block}\n`);
+    return start !== -1 && (forward === -1 || start < forward);
+  };
+  return isAbove(signature) || Boolean(stored && isAbove(stored));
 };
 /**
- * Whether some HTML has "-- <br>" and then `block` as whole lines, outside a quote (matchesOutsideQuotes). In
- * HTML any tag counts as the start or the end of a line.
+ * Whether some HTML has "-- <br>" and then `block` as whole lines, outside a quote (matchesOutsideQuotes) and above a
+ * forwarded text: the block itself may hold a line like that text's first. In HTML any tag counts as the start or the end of a line.
  *
  * @param html The HTML to search.
  * @param block The signature as HTML.
  * @return true when it has.
  */
 function hasHtmlBlock(html, block) {
-  return matchesOutsideQuotes(html, SIGNATURE_IN_HTML).some(({ end }) => {
+  const forward = forwardStartInHtml(html);
+  return matchesOutsideQuotes(html, SIGNATURE_IN_HTML).some(({ start, end }) => {
+    if (forward !== -1 && start >= forward) return false;
     const next = end + block.length;
-    return html.startsWith(block, end) && (block.endsWith('>') || /^\s*(?:<|$)/.test(html.slice(next, next + MAX_ELEMENT_CHARS)));
+    const rest = html.slice(next, next + MAX_ELEMENT_CHARS);
+    const isLineEnd = block.endsWith('>') || next === forward || /^\s*(?:<|$)/.test(rest);
+    return html.startsWith(block, end) && isLineEnd;
   });
 }
 
 /** The same in HTML: "-- <br>" then the current signature escaped, or the stored draft's own block. */
 const htmlHasSignature = (html, signature, stored) => {
-  const { own } = splitForwardInHtml(String(html ?? ''));
-  return hasHtmlBlock(own, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(own, stored));
+  const whole = String(html ?? '');
+  return hasHtmlBlock(whole, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(whole, stored));
 };
 
 /** Whether reply_to_uid is given: null counts as not given, as for every other optional argument (2.1.1, CO10). */
@@ -5654,8 +5671,10 @@ export function toolDefinitions(config) {
             type: 'boolean',
             description:
               "With a new body or html: append the user's signature (SIGNATURE_FILE) unless that body already holds the " +
-              'block this server writes ("-- " then the current signature, or the draft\'s own block as saved), so it never ' +
-              'appears twice; any other "-- " line is your text. A kept body stays as saved. Default true; false leaves it out.',
+              'block this server writes ("-- " then the current signature, or the draft\'s own block as saved), so it is ' +
+              'never added twice. With any other "-- " line it is appended too; below a forwarded text that line is its ' +
+              "sender's, and the signature goes above that text. " +
+              'A kept body stays as saved. Default true; false leaves it out.',
           },
           ...attachmentsProp(
             config,
@@ -5965,8 +5984,8 @@ async function expungeGmail(client, uid, folder) {
  * @param uid The message's UID, already through parseUid.
  * @param add The flags to add; none skips it.
  * @param remove The flags to remove; none skips it.
- * @return A promise of null when nothing was refused, else the first refusal: `reason`, for the result ("" when the server
- *   gave none), and `stop` when it asks to wait. Rejects with imapflow's error, as on a lost connection.
+ * @return A promise of null when nothing was refused, else the refusal to report, the one that asks to wait or the first with
+ *   words: `reason`, for the result ("" when the server gave none), and `stop` when it asks to wait. Rejects with imapflow's error, as on a lost connection.
  */
 async function changeFlags(client, uid, add, remove) {
   /** What came of a change that imapflow gave as refused. */

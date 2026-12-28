@@ -3143,7 +3143,7 @@ describe('configuration', () => {
     assert.match(tool('get_draft').description, /Attachments are listed as in get_email/);
     assert.match(tool('get_email').description, /An email over 50 MiB is refused \(its attachments can still be saved with download_attachment\)/);
     for (const name of ['get_draft', 'update_draft']) assert.match(tool(name).description, /A draft over 50 MiB is refused\./, name);
-    assert.match(tool('update_draft').inputSchema.properties.signature.description, /already holds the block this server writes \("-- " then the current signature, or the draft's own block as saved\).*any other "-- " line is your text/);
+    assert.match(tool('update_draft').inputSchema.properties.signature.description, /already holds the block this server writes \("-- " then the current signature, or the draft's own block as saved\).*never added twice\..*any other "-- " line it is appended too; below a forwarded text that line is its sender's/);
     const offTools = toolDefinitions(load(base));
     assert.doesNotMatch(offTools.find((t) => t.name === 'delete_email').description, /With permanent=true/);
   });
