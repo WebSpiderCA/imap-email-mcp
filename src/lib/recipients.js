@@ -186,6 +186,37 @@ export function hasMisplacedQuote(value) {
 }
 
 /**
+ * A second address in `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
+ * there is read as a part of Ann's name.
+ *
+ * @param line One line of the caller's recipients. (A stored draft's are read by mailparser, which doesn't join the two.)
+ * @return That address with its brackets; undefined when each recipient has one at most, or the same one twice. What is in
+ *   quoted strings and comments doesn't count, nor do brackets with nothing in them.
+ */
+function secondAddress(line) {
+  let first; // what this recipient's first brackets hold
+  let start = -1; // where the brackets that are open began
+  for (let i = 0; i <= line.length; i++) {
+    const char = line.charAt(i);
+    if (char === '"' || char === '(') {
+      const end = closedAt(line, i);
+      if (end === -1) return undefined;
+      i = end - 1;
+      continue;
+    }
+    if (start !== -1 && /^[>,;]?$/.test(char)) {
+      const address = line.slice(start + 1, i).trim();
+      if (address && first !== undefined && address !== first) return `<${address}>`;
+      first ??= address || undefined;
+      start = -1;
+    }
+    if (char === '<') start = i;
+    else if (start === -1 && /[,;:]/.test(char)) first = undefined;
+  }
+  return undefined;
+}
+
+/**
  * An address that a line has and a reading of it lacks: two addresses without a comma between them are read as one, or as
  * none.
  *
@@ -210,7 +241,8 @@ function lostAddress(line, read) {
  * @param line The text up to a line break.
  * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
  *   anyone in it, and for an address in the line, outside the
- *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none.
+ *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
+ *   (lostAddress, secondAddress).
  *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field, line) {
@@ -230,7 +262,7 @@ function parseLine(field, line) {
     }
   }
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-  const lost = lostAddress(line, read);
+  const lost = lostAddress(line, read) ?? secondAddress(line);
   if (lost !== undefined) throw unreadable(field, lost);
   return out;
 }

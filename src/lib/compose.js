@@ -589,12 +589,12 @@ export function storedSignatureBlocks(stored) {
  * Whether a new update_draft body already has a signature (D15): the exact block this server writes, "-- " then the
  * signature as whole lines (any line endings), with the current signature or the stored draft's own block (so an
  * edit of the draft's own body keeps the signature it was written with after SIGNATURE_FILE changed, and never gets
- * a second). The stored block counts only above a forwarded text. Any other "-- " line is the body's own text, and the body is signed.
+ * a second). Either counts only above a forwarded text, whose own signature can be the same: the user may forward an email
+ * of theirs. Any other "-- " line is the body's own text, and the body is signed.
  */
 export const textHasSignature = (text, signature, stored) => {
-  const t = `\n${lfText(text)}\n`;
-  const own = `${splitForwardInText(t).own}\n`;
-  return t.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
+  const own = `${splitForwardInText(`\n${lfText(text)}\n`).own}\n`;
+  return own.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
 };
 
 /**
@@ -614,8 +614,8 @@ function hasHtmlBlock(html, block) {
 
 /** The same in HTML: "-- <br>" then the current signature escaped, or the stored draft's own block. */
 export const htmlHasSignature = (html, signature, stored) => {
-  const h = String(html ?? '');
-  return hasHtmlBlock(h, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(splitForwardInHtml(h).own, stored));
+  const { own } = splitForwardInHtml(String(html ?? ''));
+  return hasHtmlBlock(own, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(own, stored));
 };
 
 /** Whether reply_to_uid is given: null counts as not given, as for every other optional argument (2.1.1, CO10). */

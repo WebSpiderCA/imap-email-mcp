@@ -1570,6 +1570,12 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
           assert.equal(await change(edited), edited, subject);
         }
       }
+        // An email of the owner's own, forwarded as text: the signature in it isn't this draft's.
+        const mine = '\n\n---------- Forwarded message ---------\nFrom: Me\n\nhi\n\n-- \nNew Me';
+        const first = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'Fwd: mine', body: 'x', signature: false });
+        const forwarded = await call(client, 'update_draft', { uid: first.uid ?? (await latest('Fwd: mine')).uid, body: `ok${mine}` });
+        assert.equal(forwarded.updated, true, JSON.stringify(forwarded));
+        assert.equal(String((await latest('Fwd: mine')).parsed.text).trimEnd(), `ok\n\n-- \nNew Me${mine}`);
       // Where the forwarded text starts, and what isn't one: [the HTML given, the HTML saved]
       const line = '---------- Forwarded message ---------';
       const quote = `<p>ok</p><blockquote><div>${line}<br>hi<br>-- <br>Ann</div></blockquote>`;
@@ -1587,6 +1593,8 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
         [`ok<div>${line}<br>-- <br>New Men</div>`, `ok<br><br>-- <br>New Me<br><br><div>${line}<br>-- <br>New Men</div>`],
         ['-- <br>my own line', '-- <br>my own line<br><br>-- <br>New Me'],
         ['see -- <br>New Me', 'see -- <br>New Me<br><br>-- <br>New Me'],
+        // An email of the owner's own, forwarded: the signature in it isn't this draft's.
+        [`ok<div>${line}<br>hi<br>-- <br>New Me</div>`, `ok<br><br>-- <br>New Me<br><br><div>${line}<br>hi<br>-- <br>New Me</div>`],
         ['<br>> -- <br>New Me', '<br>> -- <br>New Me<br><br>-- <br>New Me'],
         ['<p>ok</p><div><br>-- <br>New Me</div>', '<p>ok</p><div><br>-- <br>New Me</div>'],
         [`<pre>see<br>  ${line}<br>a</pre>`, `<pre>see<br><br>-- <br>New Me<br><br>  ${line}<br>a</pre>`],

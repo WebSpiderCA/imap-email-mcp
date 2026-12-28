@@ -74,6 +74,11 @@ describe('the recipients of a draft and a send', () => {
       [{ to: boss, cc: ',' }, ','],
       // Not an address: no domain, white space inside, or brackets that aren't closed.
       [{ to: 'ann@x.com, Bob <bob>' }, 'Bob'],
+      // A comma is missing before it.
+      [{ to: 'Ann <ann@x.com> Bob <bob>' }, '<bob>'],
+      [{ to: 'Ann <ann@x.com> <bob>, cat@x.com' }, '<bob>'],
+      [{ to: 'team: Ann <ann@x.com> "Bob" <bob>;' }, '<bob>'],
+      [{ to: 'Ann <ann@x.com> <bob' }, '<bob>'],
       [{ to: 'ann @ x.com bob @ y.com' }, 'ann @ x.com bob @ y.com'],
       [{ to: 'ann@[x y]' }, 'y]'],
       [{ to: "'ann@x.com'" }, "'ann@x.com'"],
@@ -237,6 +242,15 @@ describe('the recipients of a draft and a send', () => {
     const res = await call(mcp, 'send_email', { to, subject: 'names', body: 'b' });
     assert.deepEqual(res.accepted, ['ann@x.com', 'john@x.com', "'cat'@x.com", 'dan@x.com'], res.error);
     assert.deepEqual(sentTo(), res.accepted);
+  });
+
+  it('takes brackets that hold nothing, the same address twice, or stand in quotes, a comment or a name', () => {
+    for (const [to, addresses] of [
+      ['Ann <ann@x.com> <ann@x.com>, I <3 you <bob@x.com>', ['ann@x.com', 'bob@x.com']],
+      ['Ann <> <ann@x.com>, "Bob <b>" <bob@x.com> (<c>), a > b <cat@x.com>', ['ann@x.com', 'bob@x.com', 'cat@x.com']],
+      ['team: Ann <ann@x.com>; Bob <bob@x.com>', ['ann@x.com', 'bob@x.com']],
+    ])
+      assert.deepEqual(recipientsArg({ to }, 'to')?.map((r) => (typeof r === 'string' ? r : r.address)), addresses);
   });
 
   it('reads a long run of quotes in one pass', () => {
