@@ -184,7 +184,7 @@ function shownAddresses(value: AddressObject | AddressObject[] | undefined): str
  * @param key The header's name, in lower case.
  * @return Each line's value, in the message's order: folded lines as one, trimmed; [] for a header it doesn't have.
  */
-const headerValues = (mail: Pick<ParsedMail, "headerLines">, key: string): string[] =>
+export const headerValues = (mail: Pick<ParsedMail, "headerLines">, key: string): string[] =>
 	mail.headerLines
 		.filter((header) => header.key === key)
 		// mailparser keeps the bytes of a line as Latin-1 characters.
@@ -228,7 +228,7 @@ function sentDate(mail: Pick<ParsedMail, "date" | "headerLines">): string | unde
 export const MAX_READ_BYTES = 50 * 1024 * 1024;
 
 /** The most characters of a Message-ID or In-Reply-To header shown: more than the longest line a header may have. */
-const MAX_READ_ID = 1000;
+export const MAX_READ_ID = 1000;
 
 /** The most attachments listed, as many as one download_attachment call saves. The others keep their index. */
 const MAX_LISTED_ATTACHMENTS = 100;

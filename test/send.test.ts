@@ -1184,6 +1184,39 @@ describe("a refused SMTP login (2.3 audit, AC2)", () => {
 		assert.ok(!err.message.includes(Buffer.from(`\0me\0${PASS}`).toString("base64")));
 	});
 
+	it("at Gmail it adds that an app password is needed, but not when the server only wants fewer logins", async () => {
+		const REFUSED = "535-5.7.8 Username and Password not accepted.";
+		for (const [host, code, response, added] of [
+			["smtp.gmail.com", 535, REFUSED, true],
+			[" SMTP.GoogleMail.com ", 535, REFUSED, true],
+			["smtp.gmail.com", 454, "454 4.7.0 Too many login attempts, please try again later.", false],
+			["smtp.example.com", 535, REFUSED, false],
+		] as const) {
+			const sendMail = async () => {
+				throw Object.assign(new Error("Invalid login"), { code: "EAUTH", responseCode: code, response });
+			};
+			const patch = mock.method(
+				nodemailer,
+				"createTransport",
+				() => ({ sendMail, close: () => {}, on: () => {}, use: () => {} }) as never,
+			);
+			try {
+				const config = {
+					name: "work",
+					smtp: { host, port: 465, secure: true, user: "me", pass: PASS, rejectUnauthorized: true },
+				} as AccountConfig;
+				await assert.rejects(
+					sendMessage(config, { from: "me@example.com", to: "you@example.com", subject: "s", text: "t" }),
+					{
+						message: `Login failed for account "work" (SMTP): ${response}${added ? " Gmail needs an app password (2-step verification on); see the README" : ""}`,
+					},
+				);
+			} finally {
+				patch.mock.restore();
+			}
+		}
+	});
+
 	it("through send_email: the same error, for the single account", async () => {
 		const imap = await startImap("gmail");
 		const { port } = smtp.server.address() as AddressInfo;

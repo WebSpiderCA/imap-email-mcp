@@ -346,6 +346,9 @@ function parseState(text: string): ParsedState {
 	return { accounts };
 }
 
+/** The largest corrupt state.json that is copied, in bytes: a good one is at most 1 MiB. */
+const MAX_KEPT_BYTES = 16 * 1024 * 1024;
+
 /**
  * The stored state: `{ accounts }` (a Map of account name to `{ server, folders }`, folders a Map of folder to `{
  * uidvalidity, last_uid, checked_at }`), and `warning` when the file is corrupt (then accounts is empty). A missing
@@ -374,8 +377,10 @@ export function readState(dir: string): StoredState {
 		});
 	}
 	let data: Buffer;
+	let size: number;
 	try {
 		const st = fstatSync(fd);
+		size = st.size;
 		if (!st.isFile()) throw new EmailMcpError(`${STATE_VAR}: ${STATE_FILE} is not a file`);
 		const buf = Buffer.alloc(MAX_STATE_BYTES + 1);
 		let length = 0;
@@ -399,8 +404,10 @@ export function readState(dir: string): StoredState {
 	const corrupt = (problem: string): StoredState => ({
 		accounts: new Map(),
 		warning:
-			`${STATE_VAR}: ${STATE_FILE} ${problem}, so it was treated as empty (every folder as a first check); the next ` +
-			`mark_checked keeps it as ${STATE_FILE}.corrupt-<time> and writes a fresh one`,
+			`${STATE_VAR}: ${STATE_FILE} ${problem}, so it was treated as empty (every folder as a first check); ` +
+			(size > MAX_KEPT_BYTES
+				? "nothing can be marked checked until you look at it and remove it"
+				: `the next mark_checked keeps it as ${STATE_FILE}.corrupt-<time> and writes a fresh one`),
 	});
 	if (data.length > MAX_STATE_BYTES) return corrupt(`is over ${MAX_STATE_BYTES} bytes (1 MiB)`);
 	let text: string;
@@ -449,14 +456,21 @@ function flushFile(path: string): void {
  * @param dir IMAP_STATE_DIR.
  * @param now The time in the name.
  * @return The copy's path. Throws what the copy (other than EEXIST) or its fsync throws, the copy then deleted;
- *   EmailMcpError when all MAX_CORRUPT_NAMES names are taken; and RangeError when `now` is an invalid Date.
+ *   EmailMcpError when it is over MAX_KEPT_BYTES or all MAX_CORRUPT_NAMES names are taken; and RangeError when `now` is an invalid Date.
  */
 function keepCorrupt(dir: string, now: Date): string {
 	const base = join(dir, `${STATE_FILE}.corrupt-${now.toISOString().replace(/:/g, "-")}`);
+	const corrupt = join(dir, STATE_FILE);
+	// The lock is held meanwhile, and the disk may be small.
+	if (statSync(corrupt).size > MAX_KEPT_BYTES) {
+		throw new EmailMcpError(
+			`${STATE_FILE} is over ${MAX_KEPT_BYTES} bytes (16 MiB), too large to be this server's; look at it and remove it`,
+		);
+	}
 	for (let n = 0; n < MAX_CORRUPT_NAMES; n++) {
 		const target = n === 0 ? base : `${base}-${n}`;
 		try {
-			copyFileSync(join(dir, STATE_FILE), target, fsConstants.COPYFILE_EXCL);
+			copyFileSync(corrupt, target, fsConstants.COPYFILE_EXCL);
 		} catch (err) {
 			if (getErrorField(err, "code") !== "EEXIST") throw err;
 			continue;

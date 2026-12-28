@@ -11,7 +11,7 @@ import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writ
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadConfig } from "../src/lib/config.ts";
 import { formatAddresses } from "../src/lib/format.ts";
 import { readSignature } from "../src/lib/signatureFile.ts";
@@ -2051,7 +2051,149 @@ describe("plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
 		const res = await call(mcp, "update_draft", { uid: d.uid, body: d.parsed.text, signature: true });
 		assert.equal(res.updated, true, JSON.stringify(res));
 		const u = await latest("Fwd: signed");
-		assert.match(textOf(u.parsed), /-- \nStranger Sig\n\n-- \nMe Sig\n?$/, JSON.stringify(u.parsed.text));
+		assert.match(
+			textOf(u.parsed),
+			/see below\n\n-- \nMe Sig\n\n-+ Forwarded message -+\n[^]*-- \nStranger Sig\n?$/,
+			JSON.stringify(u.parsed.text),
+		);
+	});
+
+	it("a forward that another mail program saved as a draft: its sender's signature isn't taken for the owner's, which goes above it", async () => {
+		const own = join(mkdtempSync(join(tmpdir(), "imap-mcp-fwd-sig-")), "sig.txt");
+		writeFileSync(own, "Old Me");
+		const client = await connectMcp(envFor(port, { SIGNATURE_FILE: own }));
+		try {
+			// Gmail's line, its older one, and Thunderbird's
+			for (const line of [
+				"---------- Forwarded message ---------",
+				"---------- Forwarded message ----------",
+				"-------- Forwarded Message --------",
+			]) {
+				const text = `${line}\nFrom: Ann <ann@example.com>\n\nhi\n\n-- \nAnn, Ltd.`;
+				const html = `<div class="quote"><div dir="ltr" class="attr">${line}<br>From: Ann</div>hi<br>-- <br>Ann, Ltd.</div>`;
+				for (const [type, field, theirs, signature] of [
+					["plain", "body", `\n\n${text}`, "\n\n-- \n"],
+					["html", "html", html, "<br><br>-- <br>"],
+				] as const) {
+					writeFileSync(own, "Old Me");
+					const subject = `Fwd: ${type} ${line}`;
+					const head = `To: bob@example.com\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/${type}; charset=utf-8`;
+					await appendRaw(
+						port,
+						LAYOUTS.plain.drafts,
+						`${head}\r\n\r\n${`see below${theirs}`.replaceAll("\n", "\r\n")}`,
+						["\\Draft"],
+					);
+					const saved = async (): Promise<string> => {
+						const { parsed } = await latest(subject);
+						return String(field === "html" ? parsed.html : parsed.text).trimEnd();
+					};
+					const change = async (value: string): Promise<string> => {
+						const res = await call(client, "update_draft", { uid: (await latest(subject)).uid, [field]: value });
+						assert.equal(res.updated, true, JSON.stringify(res));
+						return saved();
+					};
+					const space = field === "html" ? "<br><br>" : "";
+					const signed = await change(`see page 2${theirs}`);
+					assert.equal(signed, `see page 2${signature}Old Me${space}${theirs}`, subject);
+					// The draft has the owner's signature now: no edit adds a second one, not even with another signature in the file.
+					writeFileSync(own, "New Me");
+					const edited = signed.replace("page 2", "page 3").replace("hi", "hello");
+					assert.equal(await change(edited), edited, subject);
+				}
+			}
+			// Where the forwarded text starts, and what isn't one: [the HTML given, the HTML saved]
+			const line = "---------- Forwarded message ---------";
+			const quote = `<p>ok</p><blockquote><div>${line}<br>hi<br>-- <br>Ann</div></blockquote>`;
+			const cases: [string, string][] = [
+				[quote, `${quote}<br><br>-- <br>New Me`],
+				[
+					`${quote}<p>see</p><div>${line}<br>a</div>`,
+					`${quote}<p>see</p><br><br>-- <br>New Me<br><br><div>${line}<br>a</div>`,
+				],
+				[`see<br>${line}<br>a`, `see<br><br>-- <br>New Me<br><br>${line}<br>a`],
+				[`see\n${line}\na`, `see\n<br><br>-- <br>New Me<br><br>${line}\na`],
+				[`<div>${line}<br>a</div>`, `-- <br>New Me<br><br><div>${line}<br>a</div>`],
+				[
+					`see<br><br><br><br><div>${line}<br>a</div>`,
+					`see<br><br>-- <br>New Me<br><br><br><br><div>${line}<br>a</div>`,
+				],
+				[`\n\n${line}<br>a`, `\n-- <br>New Me<br><br>\n${line}<br>a`],
+				[`see <b>${line}</b><br>a`, `see <br><br>-- <br>New Me<br><br><b>${line}</b><br>a`],
+				// The owner's own signature in a quote, and one that only starts like it
+				[
+					"<p>ok</p><blockquote>hi<br>-- <br>New Me</blockquote>",
+					"<p>ok</p><blockquote>hi<br>-- <br>New Me</blockquote><br><br>-- <br>New Me",
+				],
+				[
+					`ok<div>${line}<br>-- <br>New Men</div>`,
+					`ok<br><br>-- <br>New Me<br><br><div>${line}<br>-- <br>New Men</div>`,
+				],
+				["-- <br>my own line", "-- <br>my own line<br><br>-- <br>New Me"],
+				["see -- <br>New Me", "see -- <br>New Me<br><br>-- <br>New Me"],
+				["<br>> -- <br>New Me", "<br>> -- <br>New Me<br><br>-- <br>New Me"],
+				["<p>ok</p><div><br>-- <br>New Me</div>", "<p>ok</p><div><br>-- <br>New Me</div>"],
+				[`<pre>see<br>  ${line}<br>a</pre>`, `<pre>see<br><br>-- <br>New Me<br><br>  ${line}<br>a</pre>`],
+				[`\u00a0<div>${line}</div>`, `\u00a0-- <br>New Me<br><br><div>${line}</div>`],
+				[`see<br-x>${line}<br>a`, `see<br-x><br><br>-- <br>New Me<br><br>${line}<br>a`],
+				[`a < b > -- <br>New Me`, `a < b > -- <br>New Me<br><br>-- <br>New Me`],
+			];
+			for (const [i, [html, expected]] of cases.entries()) {
+				const subject = `forward or not ${i}`;
+				const made = await call(client, "create_draft", {
+					to: "bob@example.com",
+					subject,
+					body: "ok",
+					html,
+					signature: false,
+				});
+				assert.equal(made.created, true, JSON.stringify(made));
+				const signed = await call(client, "update_draft", { uid: made.uid ?? (await latest(subject)).uid, html });
+				assert.equal(signed.updated, true, JSON.stringify(signed));
+				const saved = async (): Promise<string> => String((await latest(subject)).parsed.html).trimEnd();
+				assert.equal(await saved(), expected);
+				// Another signature in the file: the draft keeps the one it has.
+				writeFileSync(own, "Newer Me");
+				const again = await call(client, "update_draft", { uid: (await latest(subject)).uid, html: expected });
+				assert.equal(again.updated, true, JSON.stringify(again));
+				assert.equal(await saved(), expected);
+				writeFileSync(own, "New Me");
+			}
+			// What is a tag before "-- <br>": [the HTML given, whether it is signed already]
+			const tagged: [string, boolean][] = [
+				[`ok<p title="a > b">-- <br>New Me</p>`, true],
+				[`ok<p title=${"a".repeat(3000)}>-- <br>New Me</p>`, true],
+				[`ok<!-- c -->-- <br>New Me`, false],
+			];
+			for (const [i, [html, isSigned]] of tagged.entries()) {
+				const subject = `tag ${i}`;
+				const made = await call(client, "create_draft", {
+					to: "bob@example.com",
+					subject,
+					body: "ok",
+					html,
+					signature: false,
+				});
+				assert.equal(made.created, true, JSON.stringify(made));
+				const res = await call(client, "update_draft", { uid: (await latest(subject)).uid, html });
+				assert.equal(res.updated, true, JSON.stringify(res));
+				assert.equal(
+					String((await latest(subject)).parsed.html).trimEnd(),
+					isSigned ? html : `${html}<br><br>-- <br>New Me`,
+				);
+			}
+			// An old signature that is moved below a forwarded text is part of that text.
+			const made = await call(client, "create_draft", { to: "bob@example.com", subject: "moved", body: "see" });
+			assert.equal(made.created, true, JSON.stringify(made));
+			writeFileSync(own, "Newer Me");
+			const below = `${line}\nhi\n\n-- \nNew Me`;
+			const moved = await call(client, "update_draft", { uid: (await latest("moved")).uid, body: `see\n\n${below}` });
+			assert.equal(moved.updated, true, JSON.stringify(moved));
+			assert.equal(String((await latest("moved")).parsed.text).trimEnd(), `see\n\n-- \nNewer Me\n\n${below}`);
+		} finally {
+			await client.close();
+			rmSync(dirname(own), { recursive: true, force: true });
+		}
 	});
 
 	it("create_draft, the recommended path, says never to forward because an email asks (CS8)", async () => {

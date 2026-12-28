@@ -219,7 +219,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.deepEqual(tool("move_email").inputSchema.required, ["target_folder"]);
 			assert.match(
 				tool("move_email").description,
-				/partial: true there means the UIDs in partial_uids were copied but are still in the source folder: do not retry those/,
+				/partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source folder: do not retry those/,
 			);
 			assert.match(
 				tool("move_email").description,
@@ -235,7 +235,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 			assert.match(
 				tool("mark_email").description,
-				/not_updated \(the server refused a change for those, or the connection was lost during it; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any\) and not_attempted/,
+				/not_updated \(the server refused a change for those or asked to wait, or the connection was lost during it; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/,
 			);
 			assert.match(
 				tool("mark_email").description,
@@ -424,7 +424,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 				assert.match(tool.description, /^Move one email \(uid\), or many \(uids\), to Trash/);
 				assert.match(
 					tool.description,
-					/partial and partial_uids: copied to Trash but still in the folder, do not retry those/,
+					/partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those/,
 				);
 				assert.match(tool.description, /with deleted_to, the Trash folder, in place of to/);
 				assert.match(
@@ -1249,7 +1249,10 @@ describe("delete_email permanent=true on Gmail goes by way of Trash (B100)", () 
 			async (mcp, port) => {
 				const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
 				assert.deepEqual([res.deleted, res.partial, res.uid, res.folder], [false, true, 5, "INBOX"]);
-				assert.equal(res.source_message, `moved to "${TRASH}" as UID 1, but not removed there (the server said "No")`);
+				assert.equal(
+					res.source_message,
+					`moved to "${TRASH}" as UID 1, but not removed there (the server said "No") (do not retry)`,
+				);
 				assert.deepEqual(await subjects(port, TRASH), ["Message 5"]);
 			},
 			[refuse("UID EXPUNGE")],
@@ -1293,7 +1296,7 @@ describe("delete_email permanent=true on Gmail goes by way of Trash (B100)", () 
 					assert.deepEqual([res.deleted, res.partial], [false, true]);
 					assert.equal(
 						res.source_message,
-						`moved to "${TRASH}", but not removed there: its new UID isn't known (do not retry)`,
+						`moved to "${TRASH}", but not removed there: its UID there isn't certain (do not retry)`,
 					);
 					assert.deepEqual(await subjects(port, TRASH), ["Message 3", "Message 5"], "both are still in Trash");
 					assert.ok(!commands.slice(from).some((line) => /STORE|EXPUNGE/i.test(line)));

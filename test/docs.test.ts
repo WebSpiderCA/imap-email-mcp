@@ -874,8 +874,9 @@ describe("the guides' links and names (B74)", () => {
 
 	it("are the code's: each setting, tool, argument and result field", () => {
 		const source = [...readMessages().files.keys()].map((path) => readFileSync(path, "utf8")).join("\n");
-		// Names of Node.js and npm, and two fields whose names the code puts together.
-		const others = ["NODE_EXTRA_CA_CERTS", "node_modules", "outbox_truncated", "received_truncated"];
+		// Names of Node.js and npm, and the fields whose names the code puts together.
+		const cut = ["forwarded_attachments", "kept_attachments", "removed_images"].map((name) => `${name}_not_listed`);
+		const others = ["NODE_EXTRA_CA_CERTS", "node_modules", "outbox_truncated", "received_truncated", ...cut];
 		const known = new Set([...(source.match(/\w+/g) ?? []), ...others]);
 		// A numbered account's variable: the setting's name after IMAP_<n>_, without its own IMAP_.
 		const isNumbered = (name: string): boolean => {

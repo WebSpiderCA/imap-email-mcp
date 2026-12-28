@@ -362,6 +362,12 @@ describe("credential store: reading the output and the failures (B8)", () => {
 			readCredential("n", { platform: "darwin", env: {}, execFile: macExec(Buffer.from([0xff, 0xfe, 0x41])) }),
 		);
 		assert.match(bad.message, /not in the form expected, or the value is not UTF-8/);
+		const bytes = Buffer.concat([Buffer.from(SECRET), Buffer.from([0xff, 0xfe])]);
+		const linux = await rejection(
+			readCredential("n", { platform: "linux", env: {}, execFile: fakeExec([null, bytes]) }),
+		);
+		assert.match(linux.message, /its stored value is not UTF-8 text, so it was not used/);
+		assert.ok(!linux.message.includes("S3cret"));
 		for (const stderr of ["", "password: S3cret\n", "password: 0x4\n", "password: 0xzz\n"]) {
 			const e = await rejection(
 				readCredential("n", { platform: "darwin", env: {}, execFile: fakeExec([null, "", stderr]) }),
@@ -468,6 +474,12 @@ describe("credential store: reading the output and the failures (B8)", () => {
 			["win32", Object.assign(new Error("x"), { code: 5 }), /its stored value is not UTF-16 text/],
 			["darwin", Object.assign(new Error("x"), { killed: true, signal: "SIGTERM", code: null }), /longer than 30 s/],
 			["win32", Object.assign(new Error("x"), { killed: true, signal: "SIGTERM", code: null }), /longer than 30 s/],
+			// Ended by another program, not by the time limit.
+			[
+				"linux",
+				Object.assign(new Error("x"), { killed: false, signal: "SIGKILL", code: null }),
+				/the command was ended by SIGKILL/,
+			],
 			["linux", null, /it is empty/],
 			["win32", null, /it is empty/],
 		];

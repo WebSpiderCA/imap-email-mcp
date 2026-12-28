@@ -19,6 +19,7 @@ import fs, {
 	renameSync,
 	rmSync,
 	symlinkSync,
+	truncateSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -304,6 +305,66 @@ describe("one state folder, several processes (B66)", { concurrency: true }, () 
 			assert.equal(existsSync(join(dir, STATE_FILE)), false, name);
 		}
 		assert.deepEqual(listing(outside), before);
+	});
+
+	it("locks that a process ended in the middle of making are removed, and one that is still being made is not", async () => {
+		const dir = stateFolder();
+		const gone = await endedPid();
+		/** The folder takeLock makes beside the lock, before it is renamed there; without a `pid` it has no holder. */
+		const unfinished = (letter: string, pid?: number, age: number = 0, host: string = HOST): string => {
+			const folder = join(dir, `${LOCK_FOLDER}.${letter.repeat(24)}.tmp`);
+			mkdirSync(folder);
+			if (pid !== undefined) mkdirSync(join(folder, `${pid}.${Date.now() - age}.${host}.${"ab".repeat(12)}`));
+			const time = new Date(Date.now() - age);
+			utimesSync(folder, time, time);
+			return basename(folder);
+		};
+		const other = "f".repeat(16);
+		unfinished("1", gone);
+		unfinished("2", 1, MINUTE, other);
+		unfinished("3", undefined, MINUTE);
+		const kept = [unfinished("4", process.pid), unfinished("5", 1, 0, other), unfinished("6")];
+		// Not only this server's own: they stay, with what is in them, and the others, listed after them, are still removed.
+		const stale = `1.${Date.now() - MINUTE}.${"f".repeat(16)}.${"ab".repeat(12)}`;
+		const old = new Date(Date.now() - MINUTE);
+		const foreign = (
+			[
+				["00", ["mine"]],
+				["01", [stale, "mine"]],
+				["02", [stale, `${stale}/file`]],
+			] as [string, string[]][]
+		).map(([letters, folders]) => {
+			const name = `${LOCK_FOLDER}.${letters.padStart(24, "0")}.tmp`;
+			for (const folder of folders) mkdirSync(join(dir, name, folder), { recursive: true });
+			utimesSync(join(dir, name), old, old);
+			return { name, folders };
+		});
+		// A folder is listed in the file system's own order: here it is by name, so that the foreign ones come first.
+		await withFs(
+			({ readdirSync: list }) => ({ readdirSync: ((path: string) => list(path).sort()) as typeof readdirSync }),
+			() => mark(dir, "a"),
+		);
+		assert.deepEqual(marks(dir), { a: 5 });
+		assert.deepEqual(readdirSync(dir).sort(), [STATE_FILE, ...kept, ...foreign.map(({ name }) => name)].sort());
+		for (const { name, folders } of foreign)
+			for (const folder of folders) assert.ok(existsSync(join(dir, name, folder)), folder);
+	});
+
+	it("a state.json too large to be this server's isn't copied: the mark fails and says so", async () => {
+		const dir = stateFolder();
+		const path = join(dir, STATE_FILE);
+		writeFileSync(path, "");
+		truncateSync(path, 16 * 1024 * 1024 + 1);
+		assert.match(readState(dir).warning ?? "", /; nothing can be marked checked until you look at it and remove it$/);
+		await assert.rejects(mark(dir, "a"), {
+			message:
+				"IMAP_STATE_DIR: the state could not be written (state.json is over 16777216 bytes (16 MiB), too large to be this server's; " +
+				"look at it and remove it), so nothing was marked checked",
+		});
+		assert.deepEqual(readdirSync(dir), [STATE_FILE]);
+		truncateSync(path, 2 * 1024 * 1024);
+		await mark(dir, "a");
+		assert.equal(readdirSync(dir).length, 2, "a smaller one is kept beside the new file");
 	});
 
 	it("a corrupt file whose 100 names are all taken fails the mark and stays as it is", async () => {

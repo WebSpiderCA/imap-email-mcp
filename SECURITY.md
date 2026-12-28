@@ -7,7 +7,8 @@ This server holds your email password, reads text written by strangers and can s
 
 ## Supported versions
 
-Only the newest release gets security fixes. A fix is made in the next release, not added to an older one.
+Only the newest release gets security fixes. A fix is made in the next release, not added to an older one. There was one
+exception: 2.3.2, 2.2.1, 2.1.2 and 2.0.2 have the fixes of 3.0.1 that apply to them. No more are planned for those lines.
 
 | Version         | Security fixes                         |
 | --------------- | -------------------------------------- |

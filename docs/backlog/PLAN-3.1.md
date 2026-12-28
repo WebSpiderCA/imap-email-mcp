@@ -7,7 +7,8 @@ counts, sender statistics), read more per call (message text in lists, images an
 without moving mail (keywords, folder creation, lookup by Message-ID). From the second comparison: sort mail
 without reading it (bulk-mail markers), read real-world mail correctly (body formats), diagnose an account (check
 tool), keep an assistant's sending bounded and accountable (send limit, audit log), and test against real servers
-repeatably (a live smoke script). From the third: send from an account's aliases. Released as **3.1.0**.
+repeatably (a live smoke script). From the third: send from an account's aliases. Before the features, all packages go to
+their latest versions (D71). Released as **3.1.0**.
 
 The safety model is unchanged:
 
@@ -32,10 +33,12 @@ one whenever a run stops and needs the owner (D36).
 (3.1.0, CHANGELOG), an Opus audit of `main...` the stack head, the audit's fixes in their own PR, then the merge,
 the tag `v3.1.0`, the GitHub Release and the email.
 
-**Size:** 16 items, then the sweep, the audit and its fixes. One PR and one omp review each.
+**Size:** 18 items, then the sweep, the audit and its fixes. One PR and one omp review each.
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
+| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | B103 | To do |
+| **B104** | The development packages go to their latest versions, TypeScript 7 and ESLint 10 included | M | B104 | To do |
 | **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | B75 | To do |
 | **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | B76 | To do |
 | **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | B77 | To do |
@@ -55,7 +58,8 @@ the tag `v3.1.0`, the GitHub Release and the email.
 
 ## Order
 
-1. **B75 first.** It is the smallest, read-only, and touches only `list_folders`, so it is the first PR on 3.0's new
+0. **B103, then B104, before any feature** (D71), so that the features are written and tested with the versions they ship with.
+1. **B75 is the first feature.** It is the smallest, read-only, and touches only `list_folders`, so it is the first PR on 3.0's new
    TypeScript layout and tests the stacking and review loop there.
 2. **B76 and B77** are read-only changes to `get_email`.
 3. **B78 and B79** both work on search criteria and flags. B78 before B79, because B78 reads only envelopes.
@@ -69,6 +73,32 @@ the tag `v3.1.0`, the GitHub Release and the email.
 9. **B89 last.** The smoke test exercises every tool, so it is written once they all exist.
 
 ## Items
+
+### B103: the server's packages
+
+`npm outdated` when it starts names the versions; on 2026-12-28 they were `nodemailer` 11.4.1 (from 10.6.11), `markdown-it` 15.2.2,
+`mailparser` 3.15.16 and `@modelcontextprotocol/sdk` 1.32.3. `smtp-server`, which only the tests use, goes along.
+
+- **`nodemailer` 11 was tried on 2026-12-28** with 3.0.1's code: it compiles, and 1,410 of 1,423 tests pass, 9 are skipped and 4 fail.
+  - `Ann@X.com <ann@x.com>`, a name that repeats the address in other letters, is refused. Address books have such names, so it must
+    still be taken: a fix in the server.
+  - The error for some recipients that can't be read names another part of the entry. Still refused: a change in the test.
+  - An attachment without a name is called `attachment-0.bin`, not `attachment-0`: a change in the test, and in the CHANGELOG.
+- **Its other changes** are read in its CHANGELOG and tried: 11 refuses addresses that 10 repaired. Who gets an email must stay the same, or
+  the call must be refused.
+- **`mailparser` stays at an exact version** (B96): the check for HTML that is nested too deeply uses the parser inside it. Its limits are
+  measured again with the new version.
+
+### B104: the development packages
+
+On 2026-12-28: `typescript` 7.1.2 (from 6.0.3), `eslint` and `@eslint/js` 10 (from 9), `eslint-plugin-jsdoc` 65 (from 63), and small steps of
+`typescript-eslint`, `globals` and `lint-staged`. None was tried yet.
+
+- **Step 0** checks that `typescript-eslint` and `eslint-plugin-jsdoc` work with TypeScript 7 and ESLint 10. One that doesn't yet
+  keeps its version, and the PR says why.
+- **What is published stays the same:** the built JavaScript and types are compared with those of the old compiler.
+- **`@types/node` stays at 22**, the lowest Node.js that the server supports: with newer types the compiler would accept what Node.js 22
+  doesn't have.
 
 ### B75: folder counts
 

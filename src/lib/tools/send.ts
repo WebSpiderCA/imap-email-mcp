@@ -6,7 +6,6 @@
  */
 
 import type { ImapFlow } from "imapflow";
-import { simpleParser } from "mailparser";
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, OriginalState, ToolArgs, ToolConfig, ToolSpec } from "../../types/index.ts";
@@ -24,9 +23,11 @@ import {
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
 import { InputError, SendOutcomeUnknownError } from "../errors.ts";
 import { openFolder } from "../folderCommands.ts";
-import { hasFlag } from "../format.ts";
-import { requireSpecialFolder, withImap, withShortTimeout } from "../imapClient.ts";
-import { assertExists, originalMessage, removeOne } from "../move.ts";
+import { hasFlag, sentTo, shortText } from "../format.ts";
+import { requireSpecialFolder, shortenTimeout, withImap, withShortTimeout } from "../imapClient.ts";
+import { parse } from "../mailText.ts";
+import { MAX_READ_ID } from "../message.ts";
+import { assertExists, mayBeLeft, originalMessage, removeOne } from "../move.ts";
 import {
 	appendSent,
 	envelopeRecipients,
@@ -90,11 +91,10 @@ type DraftAnswered = NonNullable<Awaited<ReturnType<typeof markAnsweredById>>>;
 type SendEmailResult = {
 	sent: true;
 	message_id: string;
-	accepted: string[];
-	rejected: string[];
 	sent_copy: SentCopyResult;
 	answered?: EmailAnswered;
-} & ReturnType<typeof replyResult> &
+} & ReturnType<typeof sentTo> &
+	ReturnType<typeof replyResult> &
 	ReturnType<typeof forwardedResult> & {
 		reply_to_differs?: NonNullable<SentMail["replyToDiffers"]>;
 		attachments?: ReturnType<typeof attachedList>;
@@ -111,38 +111,26 @@ type SendDraftResult = {
 	sent: true;
 	partial?: true;
 	message_id: string | null;
-	accepted: string[];
-	rejected: string[];
 	sent_copy: SentCopyResult;
 	draft: string;
 	answered?: DraftAnswered;
 	disconnect?: StepFailed;
-};
-
-/**
- * What a result says of a value caught after the send. It never throws: the mail has gone out.
- *
- * @param err The caught value: anything.
- * @return Its `message` as a template writes it ("undefined" when it has none); "null" or "undefined" for those; a
- *   fixed text when the `message` can't be made text.
- */
-function failureText(err: unknown): string {
-	try {
-		return err === null || err === undefined ? String(err) : `${messageWithoutAdvice(err)}`;
-	} catch {
-		return "an error without a readable message";
-	}
-}
+} & ReturnType<typeof sentTo>;
 
 /**
  * send_draft's draft when the sent draft is still in Drafts, unflagged: never retry. This process refuses to send it
  * again (sentDrafts), but a restarted one would.
  *
- * @param why Why it is still there: a reason, or a caught value's failureText.
+ * @param why Why it is still there: a reason, or a caught value's messageWithoutAdvice.
  * @return The sentence, with the advice not to retry.
  */
 const draftNotRemoved = (why: string): string =>
 	`not removed: ${why} (do not retry: it was sent; delete the draft in your mail client)`;
+
+/** send_draft's draft when the connection was lost while the sent draft was being removed: it may be gone or not. */
+const draftNotKnown =
+	"may still be in Drafts: the connection was lost while it was being removed (do not retry: it was sent; if it is " +
+	"there, delete it in your mail client)";
 
 /**
  * send_draft's draft for each state removeOne returns (its keys are move.ts's OriginalState, so a state removeOne can
@@ -153,6 +141,7 @@ const SENT_DRAFT_MESSAGES: Record<OriginalState, string> = {
 	removed: "removed",
 	"flagged-deleted": "flagged \\Deleted, not removed (your mail client will purge it)",
 	"not-flagged": draftNotRemoved("the server refused to flag it as deleted"),
+	unknown: draftNotKnown,
 };
 
 /**
@@ -165,8 +154,8 @@ const SENT_DRAFT_MESSAGES: Record<OriginalState, string> = {
  */
 const sentCopyFailed = (client: Pick<ImapFlow, "usable">, err: unknown): StepFailed =>
 	client.usable
-		? `failed: ${failureText(err)}`
-		: `failed: the connection was lost, or the IMAP server did not answer in time (${failureText(err)}), so the copy may or may not be in Sent`;
+		? `failed: ${messageWithoutAdvice(err)}`
+		: `failed: the connection was lost, or the IMAP server did not answer in time (${messageWithoutAdvice(err)}), so the copy may or may not be in Sent`;
 
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =
@@ -238,7 +227,7 @@ export function sendTools(config: SendToolsConfig): ToolSpec[] {
 				"never an error; no answered without In-Reply-To." +
 				SEND_RESULT_HINT +
 				partialHint(
-					"the message was sent but its Sent copy failed (sent_copy) or the draft is still in Drafts (draft)",
+					"the message was sent but its Sent copy failed (sent_copy) or the draft is or may be still in Drafts (draft)",
 				),
 			input: SEND_DRAFT_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
@@ -325,7 +314,7 @@ export const sendHandlers = {
 					isDone = true;
 				});
 			} catch (err) {
-				const failed: StepFailed = `failed: ${failureText(err)}`;
+				const failed: StepFailed = `failed: ${messageWithoutAdvice(err)}`;
 				if (isDone) disconnect = failed;
 				// `??=` keeps what the callback had already set before it threw.
 				sentCopy ??= failed;
@@ -336,8 +325,7 @@ export const sendHandlers = {
 		return {
 			sent: true,
 			message_id: info.messageId,
-			accepted: info.accepted,
-			rejected: info.rejected,
+			...sentTo(info),
 			// Never null here: the callback or the catch set it when no skip did. tsc doesn't follow the callback's assignment.
 			sent_copy: sentCopy as SentCopyResult,
 			...(answered !== undefined ? { answered } : {}),
@@ -422,7 +410,7 @@ export const sendHandlers = {
 				if (msg.source.length > MAX_SEND_BYTES) throw tooBig(msg.source.length);
 
 				// Recipients from the parsed headers (address objects, never display text); the body isn't needed.
-				const parsed = await simpleParser(Buffer.from(`${splitHeaders(msg.source).header}\r\n\r\n`, "latin1"));
+				const parsed = await parse(Buffer.from(`${splitHeaders(msg.source).header}\r\n\r\n`, "latin1"));
 				refuseNameless(parsed, uid, ["to", "cc", "bcc"], "nothing was sent");
 				const to = envelopeRecipients(parsed);
 				if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
@@ -447,6 +435,7 @@ export const sendHandlers = {
 
 				// Sent. Recorded first, before anything that can fail: from here on a second call must not send it.
 				sentDrafts.recordSent(claim, date);
+				shortenTimeout(client, config, msg.source.length);
 				// Nothing below throws: a failure is reported next to sent: true, so it never reads as "try again".
 				// partial comes from these states, never from the wording of the messages.
 				let copyFailed = false;
@@ -466,7 +455,7 @@ export const sendHandlers = {
 					// UIDs are only unique within one UIDVALIDITY: after a change, this UID may name another message.
 					if (String(reopened.uidValidity) === String(box.uidValidity)) {
 						const state = await removeOne(client, uid);
-						draftLeft = state === "not-flagged";
+						draftLeft = mayBeLeft(state);
 						// Gone, or refused as \Deleted from now on. In every other case it stays recorded.
 						if (!draftLeft) sentDrafts.forgetSent(claim);
 						draft = originalMessage(client, SENT_DRAFT_MESSAGES, state);
@@ -474,7 +463,7 @@ export const sendHandlers = {
 						draft = draftNotRemoved(`the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message`);
 					}
 				} catch (err) {
-					draft = draftNotRemoved(failureText(err));
+					draft = draftNotRemoved(messageWithoutAdvice(err));
 				}
 				// A reply (In-Reply-To): \Answered on its original in INBOX (B25). Never an error, and never partial: the draft
 				// is sent either way, and a retry would not set it.
@@ -482,15 +471,14 @@ export const sendHandlers = {
 				try {
 					answered = await markAnsweredById(client, parsed);
 				} catch (err) {
-					answered = `failed: ${failureText(err)}`;
+					answered = `failed: ${messageWithoutAdvice(err)}`;
 				}
 				const partial = copyFailed || draftLeft;
 				done.result = {
 					sent: true,
 					...(partial ? { partial: true } : {}),
-					message_id: parsed.messageId ?? null,
-					accepted: info.accepted,
-					rejected: info.rejected,
+					message_id: shortText(parsed.messageId, MAX_READ_ID) ?? null,
+					...sentTo(info),
 					sent_copy: sentCopy,
 					draft,
 					...(answered !== undefined ? { answered } : {}),
@@ -502,7 +490,7 @@ export const sendHandlers = {
 			if (done.failed) throw done.failed.error;
 			if (!done.result) throw err;
 			// The draft is sent: a connection that failed to close is reported, not thrown.
-			return { ...done.result, disconnect: `failed: ${failureText(err)}` };
+			return { ...done.result, disconnect: `failed: ${messageWithoutAdvice(err)}` };
 		} finally {
 			sentDrafts.release(uidClaim, claimed);
 		}

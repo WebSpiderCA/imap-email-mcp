@@ -480,8 +480,8 @@ export async function fetchPreviews(
  * @param bodies The part as each message's structure gives it, by UID; none: nothing is fetched.
  * @param maxBytes The most bytes to read of each.
  * @param previews The previews by UID, to add to: a message the server gives no content of is left as it is.
- * @return A promise of the UIDs whose part has at least `maxBytes`, so that it may go on. It rejects as fetchByUid
- *   rejects.
+ * @return A promise of the UIDs whose part may go on: `maxBytes` came and that isn't its size, or less than its size (a
+ *   server may send less than it was asked for). It rejects as fetchByUid rejects.
  */
 async function readPreviews(
 	client: FetchClient,
@@ -497,7 +497,9 @@ async function readPreviews(
 		if (!body || !buf) continue;
 		// Some servers answer a partial fetch with the whole part: only what was asked for is read.
 		previews.set(row.uid, previewText(buf.subarray(0, maxBytes), body));
-		if (buf.length >= maxBytes) cut.push(row.uid);
+		const size = body.size ?? 0;
+		const isAll = buf.length === size && buf.length <= maxBytes;
+		if (!isAll && (buf.length >= maxBytes || size > buf.length)) cut.push(row.uid);
 	}
 	return cut;
 }

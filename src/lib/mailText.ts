@@ -272,7 +272,7 @@ class Source extends Readable {
  * @return A promise of the parsed message. Rejects with InputError for a message with too many parts or too long a
  *   header, and with mailparser's error otherwise.
  */
-async function parse(source: Buffer | Source, options: SimpleParserOptions): Promise<ParsedMail> {
+export async function parse(source: Buffer | Source, options?: SimpleParserOptions): Promise<ParsedMail> {
 	try {
 		return await simpleParser(source, options);
 	} catch (err) {

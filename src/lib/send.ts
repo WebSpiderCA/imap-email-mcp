@@ -15,11 +15,12 @@ import { openFolder, saveMessage } from "./folderCommands.ts";
 import { dateValue, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
+import { headerValues } from "./message.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
-import { senderAddress } from "./recipients.ts";
+import { hasMisplacedQuote, senderAddress } from "./recipients.ts";
 import type { RecipientField } from "./recipients.ts";
-import { messageWithoutAdvice, serverSaid } from "./refusals.ts";
+import { askedToWait, messageWithoutAdvice, serverSaid } from "./refusals.ts";
 import { parseUid } from "./validation.ts";
 
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
@@ -66,6 +67,17 @@ type RestampOptions = { keepBcc: boolean };
 type RecipientHeaders = Pick<ParsedMail, "to" | "cc" | "bcc">;
 
 /**
+ * The result for an \Answered flag that the server didn't set. The email has gone out: no advice to try again.
+ *
+ * @param client The connection's client.
+ * @return `failed: ` and why.
+ */
+function flagRefused(client: Parameters<typeof serverSaid>[0]): `failed: ${string}` {
+	const wait = askedToWait(client, "STORE");
+	return `failed: ${wait ? messageWithoutAdvice(wait) : `the server refused to set the flag${serverSaid(client, "STORE")}`}`;
+}
+
+/**
  * B25: set \Answered on the original a sent reply answered (send_email's reply_to_uid): `target` is replyContext's
  * { folder, uid, uidValidity }. The folder is opened read-write; a changed UIDVALIDITY (the UID may now be another
  * message) or a UID no longer there flags nothing. Then one UID STORE +FLAGS (\Answered) on that one UID: the other
@@ -91,7 +103,7 @@ export async function markAnswered(client: AnsweredClient, target: ReplyTarget):
 			return `failed: UID ${uid} is no longer in "${target.folder}"`;
 		}
 		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true }))) {
-			return `failed: the server refused to set the flag${serverSaid(client, "STORE")}`;
+			return flagRefused(client);
 		}
 		return "set";
 	} catch (err) {
@@ -154,8 +166,7 @@ export async function markAnsweredById(
 		if (!exact.length) return "not found in INBOX";
 		if (exact.length > 1) return "more than one message in INBOX has that Message-ID";
 		const uid = parseUid(exact[0]);
-		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true })))
-			return `failed: the server refused to set the flag${serverSaid(client, "STORE")}`;
+		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true }))) return flagRefused(client);
 		return "set";
 	} catch (err) {
 		return `failed: ${messageWithoutAdvice(err)}`;
@@ -348,6 +359,7 @@ export function envelopeRecipients(parsed: RecipientHeaders): string[] {
 /**
  * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
  * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
+ * The same for a header with a quote out of place, which can hide a recipient (hasMisplacedQuote).
  *
  * @param parsed The draft as mailparser parsed its headers.
  * @param uid The draft's UID, for the error.
@@ -355,17 +367,24 @@ export function envelopeRecipients(parsed: RecipientHeaders): string[] {
  * @param outcome How the error goes on, such as "nothing was sent".
  */
 export function refuseNameless(
-	parsed: RecipientHeaders,
+	parsed: RecipientHeaders & Pick<ParsedMail, "headerLines">,
 	uid: number,
 	fields: readonly RecipientField[],
 	outcome: string,
 ): void {
 	for (const field of fields) {
-		const entries = ([] as AddressObject[]).concat(parsed[field] || []).flatMap((obj) => obj.value);
-		const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
-		if (!nameless) continue;
+		const headers = ([] as AddressObject[]).concat(parsed[field] || []);
+		// mailparser gives a repeated header's lines apart, in order.
+		const unread = headerValues(parsed, field)
+			.map((text, i) => {
+				const entries = (headers[i]?.value ?? []).flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
+				const nameless = entries.find((a) => a.name && !a.address);
+				return nameless?.name ?? (hasMisplacedQuote(text) ? text : undefined);
+			})
+			.find((text) => text !== undefined);
+		if (unread === undefined) continue;
 		throw new InputError(
-			`Draft UID ${uid} has ${JSON.stringify(shortText(nameless.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
+			`Draft UID ${uid} has ${JSON.stringify(shortText(unread, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
 				`recipient; ${outcome}. Give update_draft ${field} again, with every recipient's address`,
 		);
 	}
