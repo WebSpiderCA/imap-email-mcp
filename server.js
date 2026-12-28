@@ -5229,7 +5229,7 @@ const signatureHtml = (signature) => escapeHtml(signature).replace(/\n/g, '<br>'
  * The body with the signature after it: text + a blank line + "-- " + the signature, in the body's line endings
  * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> + the escaped signature. Trailing
  * line breaks of the body are trimmed first. A reply's quote goes after this, below the signature. In a body with a forwarded
- * text the signature goes above that text, with a blank line between, under the user's own words, as withForward has it.
+ * text the signature goes above that text, with at least one blank line between, under the user's own words, as withForward has it.
  */
 function withSignature({ text, html }, signature) {
   if (!signature) return { text, html };
@@ -5245,8 +5245,10 @@ function withSignature({ text, html }, signature) {
   if (html !== undefined && html !== null && html !== '') {
     const parts = splitForwardInHtml(String(html));
     const own = parts.own.trim() || !parts.forwarded ? `${parts.own}<br><br>` : '';
-    const forwarded = parts.forwarded && `<br><br>${parts.forwarded.replace(BREAKS_FIRST, '')}`;
-    signed.html = `${own}-- <br>${signatureHtml(signature)}${forwarded}`;
+    // Nothing of the forwarded text is changed: only the line breaks that it lacks for a blank line are added.
+    const breaks = BREAKS_FIRST.exec(parts.forwarded)?.[0].match(/<br/gi)?.length ?? 0;
+    const space = parts.forwarded ? '<br>'.repeat(2 - breaks) : '';
+    signed.html = `${own}-- <br>${signatureHtml(signature)}${space}${parts.forwarded}`;
   }
   return signed;
 }
@@ -5264,10 +5266,10 @@ const FORWARD_STARTS = '-{4,40} Forwarded message -{4,40}';
 const FORWARD_IN_TEXT = new RegExp(`^${FORWARD_STARTS}[ \\t]{0,20}$`, 'im');
 /** The same in HTML, between tags or line breaks, in whatever element it is. */
 const FORWARD_IN_HTML = `(?:^|[>\\n])\\s{0,20}${FORWARD_STARTS}\\s{0,20}(?=[<\\n]|$)`;
-/** The line above a signature in HTML. */
-const SIGNATURE_IN_HTML = '-- <br>';
-/** The line breaks that some HTML starts with: no more than forwardStartInHtml goes back over. */
-const BREAKS_FIRST = /^(?:<br\b[^<>]{0,1000}>\s{0,20}){0,50}/i;
+/** The line above a signature in HTML: first in it, or right after a tag. */
+const SIGNATURE_IN_HTML = '-- <br>(?<=(?:^|<[^<>]{1,1000}>)\\s{0,20}-- <br>)';
+/** The first two line breaks that some HTML starts with. */
+const BREAKS_FIRST = /^(?:<br\b[^<>]{0,1000}>\s{0,20}){0,2}/i;
 /** An element's start or a line break at the end of some HTML, as a forwarded text has right before its first line. */
 const ELEMENT_BEFORE = /<(?:div|p|span|font|b|i|strong|em|br)\b[^<>]{0,1000}>\s{0,20}$/i;
 /** How much HTML is given to ELEMENT_BEFORE: more than the longest that it matches. */
@@ -5336,7 +5338,7 @@ function splitForwardInHtml(html) {
 
 /**
  * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
- * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or its first "-- <br>" when only a forwarded text follows. Null when there is none (or nothing follows it). A reply's block runs on
+ * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
  * through the quote below the signature, which an edit of the draft's own body keeps too. In a draft with a forwarded text, only
  * what is above that text is searched and taken: a "-- " line below it is most likely its sender's (R2.2, CS7).
  */
@@ -5364,7 +5366,8 @@ const textHasSignature = (text, signature, stored) => {
   return t.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
 };
 /**
- * Whether some HTML has "-- <br>" and then `block` as whole lines, outside a quote (matchesOutsideQuotes).
+ * Whether some HTML has "-- <br>" and then `block` as whole lines, outside a quote (matchesOutsideQuotes). In
+ * HTML any tag counts as the start or the end of a line.
  *
  * @param html The HTML to search.
  * @param block The signature as HTML.
