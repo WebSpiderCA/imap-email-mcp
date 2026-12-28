@@ -1570,11 +1570,39 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
           assert.equal(await change(edited), edited, subject);
         }
       }
-      // In a quote the line is part of the email replied to, and the signature goes where it always does.
-      const quote = '<p>ok</p><blockquote><div>---------- Forwarded message ---------<br>hi</div></blockquote>';
-      const made = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'quoted forward', body: 'ok', html: quote });
+      // Where the forwarded text starts, and what isn't one: [the HTML given, the HTML saved]
+      const line = '---------- Forwarded message ---------';
+      const quote = `<p>ok</p><blockquote><div>${line}<br>hi<br>-- <br>Ann</div></blockquote>`;
+      const cases = [
+        [quote, `${quote}<br><br>-- <br>New Me`],
+        [`${quote}<p>see</p><div>${line}<br>a</div>`, `${quote}<p>see</p><br><br>-- <br>New Me<br><br><div>${line}<br>a</div>`],
+        [`see<br>${line}<br>a`, `see<br><br>-- <br>New Me<br><br>${line}<br>a`],
+        [`see\n${line}\na`, `see\n<br><br>-- <br>New Me<br><br>${line}\na`],
+        [`<div>${line}<br>a</div>`, `-- <br>New Me<br><br><div>${line}<br>a</div>`],
+      ];
+      for (const [i, [html, expected]] of cases.entries()) {
+        const subject = `forward or not ${i}`;
+        const made = await call(client, 'create_draft', { to: 'bob@example.com', subject, body: 'ok', html, signature: false });
+        assert.equal(made.created, true, JSON.stringify(made));
+        const signed = await call(client, 'update_draft', { uid: made.uid ?? (await latest(subject)).uid, html });
+        assert.equal(signed.updated, true, JSON.stringify(signed));
+        const saved = async () => String((await latest(subject)).parsed.html).trimEnd();
+        assert.equal(await saved(), expected);
+        // Another signature in the file: the draft keeps the one it has.
+        writeFileSync(own, 'Newer Me');
+        const again = await call(client, 'update_draft', { uid: (await latest(subject)).uid, html: expected });
+        assert.equal(again.updated, true, JSON.stringify(again));
+        assert.equal(await saved(), expected);
+        writeFileSync(own, 'New Me');
+      }
+      // An old signature that is moved below a forwarded text is part of that text.
+      const made = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'moved', body: 'see' });
       assert.equal(made.created, true, JSON.stringify(made));
-      assert.equal(String((await latest('quoted forward')).parsed.html).trimEnd(), `${quote}<br><br>-- <br>New Me`);
+      writeFileSync(own, 'Newer Me');
+      const below = `${line}\nhi\n\n-- \nNew Me`;
+      const moved = await call(client, 'update_draft', { uid: (await latest('moved')).uid, body: `see\n\n${below}` });
+      assert.equal(moved.updated, true, JSON.stringify(moved));
+      assert.equal(String((await latest('moved')).parsed.text).trimEnd(), `see\n\n-- \nNewer Me\n\n${below}`);
     } finally {
       await client.close();
       rmSync(dirname(own), { recursive: true, force: true });

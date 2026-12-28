@@ -125,7 +125,7 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **A forward that Gmail or Thunderbird saved as a draft gets your signature** when `update_draft` gives it a new body that
   keeps the forwarded text. The signature of the forwarded email's sender was taken for yours, so yours was left out. It goes under your own words now,
   above the forwarded text; `create_draft` and `send_email` do the same with a forwarded text in `body`. After a change of `SIGNATURE_FILE`,
-  an edit below your signature no longer adds a second one.
+  an edit of the forwarded text no longer adds a second one.
 
 ### Security
 
