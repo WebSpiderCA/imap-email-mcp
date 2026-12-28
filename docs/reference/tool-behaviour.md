@@ -63,7 +63,9 @@ A sender can also reuse the Message-ID of another email, such as one that you se
 
 ## The text of an email
 
-`get_email`, `get_draft` and `get_thread` with `include_text` give an email's plain text. When it has only HTML, the text is made from that.
+`get_email`, `get_draft` and `get_thread` with `include_text` give an email's plain text. When it has only HTML, the text is made from that: each row of a table is a line, with a space between its cells.
+
+A picture or another file written into the text or the HTML as a long `data:` address has `[left out]` in the place of its bytes.
 
 HTML of over 524,288 characters (comments, style sheets and pasted pictures not counted), or with more than 25 quotes, lists, links and headings inside each other (fewer with very many lines in them), isn't turned into text: that could stop the server from answering for a long time. `html_skipped` then says why, next to the text there is. `get_email` with `include_html: true` gives the HTML itself; beside a plain text of over 524,288 characters, the HTML comes without that text in it and with its `cid:` links as they are. An ordinary email comes nowhere near these limits.
 
@@ -113,7 +115,7 @@ With `forward_uid`, and `forward_folder` when it isn't in `INBOX`, `create_draft
 
 **The text** is yours, then your signature, then a line `---------- Forwarded message ----------` with the original's From, Date, Subject, To, Cc and plain text. That text isn't quoted, and has at most 50,000 characters; `[forwarded text truncated]` marks a cut, and the line for HTML that isn't made into text is the same as in a quote. The subject is `Fwd: <original subject>`, unless you give one. If you give `html`, or the original has HTML, there is an HTML part too, with the same block as text. The original's HTML, images and scripts are never copied, and a line break or a hidden character in its headers becomes a space.
 
-**The attachments** of the original come along, as `download_attachment` would save them, each with its name and type. They stand before any files from `outbox/`. `forwarded_attachments` lists them, with `risky: true` for a type that runs code: it goes out from your address, so check it. `include_attachments: false` leaves them out.
+**The attachments** of the original come along, as `download_attachment` would save them, each with its name and type; an invitation (`text/calendar`) keeps its `method`, so it can still be accepted. They stand before any files from `outbox/`. `forwarded_attachments` lists them, with `risky: true` for a type that runs code: it goes out from your address, so check it. `include_attachments: false` leaves them out.
 
 - At most 100 attachments, and 25 MiB for the whole email once it is encoded. Over either, nothing is saved or sent.
 - An original of over 50 MiB is refused. So is one whose structure the mail server doesn't give, unless `include_attachments` is `false`.

@@ -536,7 +536,7 @@ function fitsEightBit(buf: Buffer): boolean {
  * so no more than that is ever held. The structure's sizes are checked first, so an original that is clearly too big is
  * refused before anything is fetched. Each becomes a MailComposer attachment of bytes: the filename the sender gave
  * (without control characters; none: attachment-<index> as download_attachment names it), the declared type (one
- * that isn't a bare type/subtype, or a multipart one, is application/octet-stream; a text type keeps its charset),
+ * that isn't a bare type/subtype, or a multipart one, is application/octet-stream; a text type keeps its charset, a calendar file its method),
  * Content-Disposition: attachment. Nothing in them is interpreted. A part that can't be read safely fails the call.
  *
  * @param client The connection, with the original's folder open read-only.
@@ -598,9 +598,9 @@ async function forwardedAttachments(
 			contentType:
 				!MIME_TYPE.test(type) || type.startsWith("multipart/") || (type.startsWith("message/") && !asMessage)
 					? "application/octet-stream"
-					: a.charset && type.startsWith("text/")
-						? `${type}; charset=${a.charset}`
-						: type,
+					: type +
+						(a.charset && type.startsWith("text/") ? `; charset=${a.charset}` : "") +
+						(a.method ? `; method=${a.method}` : ""),
 			contentDisposition: "attachment",
 		});
 	}
@@ -932,6 +932,8 @@ const FORWARD_IN_HTML = `(?:^|[>\\n])\\s{0,20}${FORWARD_STARTS}\\s{0,20}(?=[<\\n
 const TAG = `</?[a-z](?:[^<>"']|"[^"]{0,5000}"|'[^']{0,5000}'){0,5000}>`;
 /** The line above a signature in HTML: first in it, or right after a tag. */
 const SIGNATURE_IN_HTML = `-- <br>(?<=(?:^\\s*|${TAG}\\s{0,20})-- <br>)`;
+/** What stands below a signature in HTML: a tag, the end, or a forwarded text after a line break or a blank. */
+const LINE_END_IN_HTML = new RegExp(`^(?:\\s*(?:<|$)|\\s+${FORWARD_STARTS}\\s{0,20}(?:[<\\n]|$))`, "i");
 /** The first two line breaks that some HTML starts with. */
 const BREAKS_FIRST = /^(?:<br(?=[\s/>])[^<>]{0,1000}>\s{0,20}){0,2}/i;
 /** An element's start or a line break at the end of some HTML, as a forwarded text has right before its first line. */
@@ -1063,14 +1065,21 @@ export function bodyArgs<Args extends ToolArgs>(args: Args): Args {
  * @return The text block and the HTML block, each null as above.
  */
 export function storedSignatureBlocks(stored: Pick<ParsedMail, "text" | "html">): SignatureBlocks {
-	const text = `\n${splitForwardInText(lfText(stored.text)).own}`;
-	const ti = text.lastIndexOf("\n-- \n");
-	const { own: html, forwarded } = splitForwardInHtml(String(stored.html || ""));
+	const text = `\n${lfText(stored.text)}`;
+	const { own } = splitForwardInText(text);
+	// A forwarded text's first line right below the "-- " line is the signature's own first line.
+	const isAll = own.length < text.length && own.endsWith("\n-- ");
+	const ti = isAll ? own.length - "\n-- ".length : own.lastIndexOf("\n-- \n");
+	const html = String(stored.html || "");
+	const forward = forwardStartInHtml(html);
 	// First in the HTML, the line is withSignature's only above a forwarded text.
-	const line = matchesOutsideQuotes(html, `${forwarded ? "(?:^\\s*|<br>)" : "<br>"}-- (?=<br>)`).at(-1);
+	const line = matchesOutsideQuotes(html, `${forward === -1 ? "<br>" : "(?:^\\s*|<br>)"}-- (?=<br>)`)
+		.filter(({ start }) => forward === -1 || start < forward)
+		.at(-1);
+	const from = line ? line.end + "<br>".length : 0;
 	return {
-		text: ti === -1 ? null : text.slice(ti + 5) || null,
-		html: line ? html.slice(line.end + "<br>".length) || null : null,
+		text: ti === -1 ? null : (isAll ? text : own).slice(ti + "\n-- \n".length) || null,
+		html: line ? html.slice(from, forward === -1 || forward < from ? undefined : forward) || null : null,
 	};
 }
 
@@ -1111,7 +1120,7 @@ function hasHtmlBlock(html: string, block: string): boolean {
 		if (forward !== -1 && start >= forward) return false;
 		const next = end + block.length;
 		const rest = html.slice(next, next + MAX_ELEMENT_CHARS);
-		const isLineEnd = block.endsWith(">") || next === forward || /^\s*(?:<|$)/.test(rest);
+		const isLineEnd = block.endsWith(">") || next === forward || LINE_END_IN_HTML.test(rest);
 		return html.startsWith(block, end) && isLineEnd;
 	});
 }

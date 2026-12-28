@@ -244,6 +244,8 @@ describe("the recipients of a draft and a send", () => {
 			['Ann <> <ann@x.com>, "Bob <b>" <bob@x.com> (<c>), a > b <cat@x.com>', ["ann@x.com", "bob@x.com", "cat@x.com"]],
 			["team: Ann <ann@x.com>; Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
 			["Ann <@a.com,@b.com:ann@x.com>, Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
+			["Ann < @a.com,@b.com:ann@x.com>, Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
+			['Ann <"ann"@x.com>, Bob <bob@x.com>', ['"ann"@x.com', "bob@x.com"]],
 		] as const)
 			assert.deepEqual(
 				recipientsArg({ to }, "to")?.map((r) => (typeof r === "string" ? r : r.address)),

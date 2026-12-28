@@ -13,7 +13,7 @@ import { InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from "./format.ts";
 import type { HtmlSkipReason } from "./mailText.ts";
-import { readMail } from "./mailText.ts";
+import { readMail, withoutEmbeddedBytes } from "./mailText.ts";
 import { attachmentList } from "./messageParts.ts";
 import { trimFields, trimText } from "./trim.ts";
 
@@ -334,7 +334,7 @@ export async function readMessage(
 	Object.assign(out, fields);
 	if (htmlSkipped) out.html_skipped = includeHtml ? htmlSkipped : htmlSkippedHint(htmlSkipped);
 	if (includeHtml && parsed.html) {
-		addWindow(out, "html", textWindow(parsed.html, htmlOffset, maxChars), htmlOffset);
+		addWindow(out, "html", textWindow(withoutEmbeddedBytes(parsed.html), htmlOffset, maxChars), htmlOffset);
 	} else if (parsed.html) {
 		out.has_html = true;
 	}

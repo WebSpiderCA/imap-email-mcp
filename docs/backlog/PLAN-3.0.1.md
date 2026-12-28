@@ -141,7 +141,7 @@ that gives `false` without sending anything can't get an earlier one's words any
 
 ## B102
 
-While the fixes were carried back to 2.0 to 2.3 (D70), each fault found in one version was tried on all of them. 3.0.1 had these too. The tests are in `results.test.ts`, `recipients.test.ts`, `read.test.ts`, `send.test.ts`, `drafts.test.ts`, `organise.test.ts`, `refusals.test.ts`, `config.test.ts`, `credentials.test.ts`, `statelock.test.ts` and `docs.test.ts`.
+While the fixes were carried back to 2.0 to 2.3 (D70), each fault found in one version was tried on all of them. 3.0.1 had these too. The tests are in `results.test.ts`, `recipients.test.ts`, `read.test.ts`, `send.test.ts`, `drafts.test.ts`, `organise.test.ts`, `refusals.test.ts`, `mailtext.test.ts`, `config.test.ts`, `credentials.test.ts`, `statelock.test.ts` and `docs.test.ts`.
 
 - A connection lost after the copy: `move_email`, `delete_email` and `send_draft` said that the server refused. The original may be gone or not, so the result says that it may still be there.
 - Two calls on one draft whose UID changed meanwhile: `send_draft` could send a draft that `update_draft` was replacing.
@@ -156,6 +156,10 @@ While the fixes were carried back to 2.0 to 2.3 (D70), each fault found in one v
 - A comma missing before a recipient without a domain (`Ann <ann@x.com> Bob <bob>`): only Ann was read, with Bob in the name (found by omp in this review).
 - `mark_email` gave the first refusal's words when the server asked to wait after it, so not that the rest can be marked in a few minutes (the same).
 - `update_draft` left the owner's signature out of a forwarded email of the owner's own (the same).
+- HTML as text: the cells of a table were run together (12 and 34 as `1234`), and so were its rows. Found, as the next two, by comparing our tests with those of
+  nikolausm/imap-mcp-server and its forks on 2026-12-28 (read only, no code taken).
+- A picture written into the text or the HTML as a `data:` address used up what a tool shows, so the words after it were missing.
+- An invitation lost its `method` when it was forwarded or its draft was updated, so a mail program didn't offer to accept it.
 - `save-password.ps1` could say that it had not saved the password: Windows can say for a moment that a credential isn't there while another program deletes one.
 - Four tool descriptions said "still in the folder" where the result can say that it isn't known.
 - A preview was empty when the mail server sent less than was asked for; 4 KB exactly was read twice.

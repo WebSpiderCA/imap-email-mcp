@@ -58,9 +58,15 @@ draft` without a reason. Now the mail server's own words follow, as in `(the ser
   addresses with blanks at the `@`, and a group without a name. Taken: a name with a quoted address in it (`Ann "ann@x.com" Lee <ann@x.com>`).
   `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped next to addresses.
 - **The results of a draft and a send have limits too,** as a list has: 100 addresses and 100 files, with the number of the others in fields such as
-  `accepted_not_listed` and `kept_attachments_not_listed`. A very long subject, Message-ID or sender from an email is cut in them. `download_attachment` lists at most 200 attachments and counts the rest.
+  `accepted_not_listed` and `kept_attachments_not_listed`. A very long subject, Message-ID or sender is cut in them. `download_attachment` lists at most 200 attachments and counts the rest.
 - **`send_draft` answers in time when the mail server is silent after the send.** It could wait 5 minutes; it is `IMAP_CONNECTION_TIMEOUT`
   (15 seconds) now, and longer for a large message.
+- **The cells of a table are no longer run together.** In an email with only HTML, the cells 12 and 34 were read as `1234`. Each row is
+  a line now, with a space between its cells; in a quote and a forward too.
+- **A picture written into the text no longer hides the words after it.** Some emails have a picture as a long `data:` address in
+  their text or HTML, which used up what `get_email`, a preview or a quote shows. `[left out]` stands in its place now. An update of a draft keeps it.
+- **An invitation keeps what makes it one** when it is forwarded, or in a draft that is updated: its `method`, without which a mail program doesn't offer
+  to accept it.
 - **`from_changed` is there for a draft without a sender too,** with `from: null`.
 - **A header over 1 MiB gives an error that says what to do,** for `send_draft`, `create_draft` and `update_draft` too.
 - **`MAX_RECEIVED_BYTES` holds for two servers in one process that have the same `ATTACHMENT_DIR`,** also when they save at the same
