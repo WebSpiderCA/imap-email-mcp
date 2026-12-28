@@ -53,7 +53,7 @@ function oddFolder() {
       },
       // UID 3: a body larger than the max_chars ceiling
       { raw: `Subject: huge\r\nMessage-ID: <huge@example.com>\r\n\r\n${BIG_BODY}` },
-      // UIDs 4-9: originals for reply_all and quoting. The owner is me@example.com (EMAIL_FROM) and, in the replies
+      // UIDs 4-9: originals for replies. The owner is me@example.com (EMAIL_FROM) and, in the replies
       // tests, alias@example.com (SMTP_USER), in any case.
       {
         raw:
@@ -813,6 +813,16 @@ describe('plain layout: replies and update_draft', () => {
     assert.equal(u.parsed.references, '<root@example.com>');
   });
 
+  it('a reply leaves out a Message-ID that holds an invisible format character', async () => {
+    const { drafts } = LAYOUTS.plain;
+    const ids = 'In-Reply-To: <a\u200Bb@example.com>\r\nReferences: <root@example.com> <a\u200Bb@example.com>';
+    await appendRaw(port, drafts, Buffer.from(`To: x@example.com\r\nSubject: invisible\r\n${ids}\r\n\r\nold\r\n`));
+    const updated = await call(mcp, 'update_draft', { uid: (await latest('invisible')).uid, body: 'new' });
+    assert.equal(updated.updated, true, JSON.stringify(updated));
+    const { parsed } = await latest('invisible');
+    assert.deepEqual([parsed.inReplyTo, parsed.references], [undefined, '<root@example.com>']);
+  });
+
   it('a reply keeps a non-ASCII Message-ID (RFC 6532) in In-Reply-To and References, on create_draft and update_draft', async () => {
     const res = await call(mcp, 'create_draft', { reply_to_uid: 3, body: 'ok' });
     assert.equal(res.created, true, JSON.stringify(res));
@@ -872,5 +882,9 @@ describe('IMAP_HOST is trimmed like SMTP_HOST', () => {
     for (const host of ['', '   ', '\t']) {
       assert.deepEqual(validateConfig(loadConfig({ ...base, IMAP_HOST: host })), ['Missing required environment variables: IMAP_HOST'], JSON.stringify(host));
     }
+  });
+
+  it('spaces around IMAP_HOST are left out', () => {
+    assert.equal(loadConfig({ ...base, IMAP_HOST: '  mail.example.com\t' }).imap.host, 'mail.example.com');
   });
 });

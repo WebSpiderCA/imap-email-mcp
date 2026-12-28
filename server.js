@@ -332,6 +332,12 @@ function textArg(args, key) {
   throw new InputError(`${key} must be text, not ${kind}: give it as plain text (a string)`);
 }
 
+/**
+ * Whether get_email's include_html asks for the HTML. It takes whatever it took before 2.0.2 but the text "false", which
+ * gave the HTML too.
+ */
+const htmlAsked = (args) => !!args.include_html && !/^\s*false\s*$/i.test(String(args.include_html));
+
 /** An optional boolean argument: true, false, or undefined when not given; anything else is an error. */
 function optionalBool(args, key) {
   const v = optionalString(args, key);
@@ -373,8 +379,8 @@ const certificateAdvice = (prefix) =>
   `If the server uses a self-signed certificate you trust (a local bridge, say), set ${prefix}_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate.`;
 
 /**
- * With IMAP_TLS (TLS from the start), a certificate that failed verification: Node's reason, that the password was not
- * sent, and certificateAdvice.
+ * A certificate that failed verification, with TLS from the start (IMAP_TLS) or in STARTTLS: Node's reason, that the
+ * password was not sent, and certificateAdvice.
  *
  * @param err What connect rejected with.
  * @return `err` as it is when its `code` isn't one of Node's certificate codes (TLS_CERT_ERROR); else an ImapError,
@@ -722,7 +728,7 @@ export async function withImap(config, fn) {
   try {
     await client.connect();
   } catch (err) {
-    const failure = config.imap.secure ? imapCertificateError(err) : err;
+    const failure = imapCertificateError(err);
     throw loginError(config, client.capabilities, failure);
   }
   nameRefusals(client, { user: config.imap.user, pass: config.imap.pass });
@@ -2167,7 +2173,7 @@ function messageWithoutPassword(config, err) {
 }
 
 /**
- * sendMail, with a certificate refused under TLS from the start (SMTP_SECURE) explained: that neither the password nor the
+ * sendMail, with a refused certificate explained, with TLS from the start (SMTP_SECURE) or in STARTTLS: that neither the password nor the
  * message was sent, with Node's reason and certificateAdvice. Any other error is passed on as it is.
  */
 async function smtpSend(config, transporter, mail) {
@@ -2177,7 +2183,7 @@ async function smtpSend(config, transporter, mail) {
     // nodemailer reports a refused certificate as ESOCKET on the connection (command CONN).
     const isConnecting = getErrorField(err, 'code') === 'ESOCKET' && getErrorField(err, 'command') === 'CONN';
     const reason = isConnecting ? String(getErrorField(err, 'originalCode') ?? '') : '';
-    if (!config.smtp.secure || !TLS_CERT_ERROR.test(reason)) throw err;
+    if (!TLS_CERT_ERROR.test(reason)) throw err;
     throw new SmtpError(
       `The SMTP server's certificate was refused (${getErrorField(err, 'message')}), so neither the password nor the message was sent. ${certificateAdvice('SMTP')}`,
       { cause: err }
@@ -2318,9 +2324,13 @@ function splitHeaders(source) {
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
 const MAX_QUOTED_NAME = 200;
 
+/** A whole recipient and a separator in a name: `5" pipes <ann@x.com>, 6" pipes <bob@x.com>` is read as one, Bob. */
+const RECIPIENT_IN_NAME = /<[^<>\s]{1,320}@[^<>\s]{1,320}>\s{0,20}[,;]/;
+
 /**
  * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
  * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
+ * The same for one inside the name of the next, after a quote that is out of place (RECIPIENT_IN_NAME).
  *
  * @param parsed The draft as mailparser parsed its headers.
  * @param uid The draft's UID, for the error.
@@ -2330,10 +2340,12 @@ const MAX_QUOTED_NAME = 200;
 function refuseNameless(parsed, uid, fields, outcome) {
   for (const field of fields) {
     const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value);
-    const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
-    if (!nameless) continue;
+    const unread = entries
+      .flatMap((a) => a.group ?? [a])
+      .find((a) => a.name && !a.group && (!a.address || RECIPIENT_IN_NAME.test(a.name)));
+    if (!unread) continue;
     throw new InputError(
-      `Draft UID ${uid} has ${JSON.stringify(shortText(nameless.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
+      `Draft UID ${uid} has ${JSON.stringify(shortText(unread.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
         `recipient; ${outcome}. Give update_draft ${field} again, with every recipient's address`
     );
   }
@@ -2362,7 +2374,7 @@ const UNTRUSTED =
 
 /** get_email's note on HTML that isn't in the text. */
 const HTML_SKIPPED_HINT =
-  " html_skipped says why the HTML isn't in the text (too large, or nested too deeply); include_html still gives the HTML.";
+  " html_skipped says why the HTML isn't in the text (too large, nested too deeply, or it couldn't be converted); include_html still gives the HTML.";
 
 const uidProp = (description = 'Message UID (a single number from list_emails or search_emails)') => ({
   type: 'integer',
@@ -2487,7 +2499,7 @@ export function toolDefinitions(config) {
       description:
         'Read one draft by UID, including its HTML body. Long bodies come in windows, as in get_email ' +
         '(offset for the text, html_offset for the HTML; *_past_end means the offset was at or past the end).' +
-          " html_skipped says why the HTML isn't in the text (too large, or nested too deeply); html has it.",
+          " html_skipped says why the HTML isn't in the text (too large, nested too deeply, or it couldn't be converted); html has it.",
       inputSchema: {
         type: 'object',
         properties: { uid: uidProp('Draft UID (from list_drafts)'), ...windowProps(config) },
@@ -2507,7 +2519,7 @@ export function toolDefinitions(config) {
         'Replace a draft. Fields you leave out keep their current values, attachments included (kept_attachments lists them): a ' +
         "new body alone leaves the draft's HTML as it was (the result then has html). The new version is saved before the old one is removed." +
         flaggedHint('updated', 'an old_draft of', quotedKey(OLD_DRAFT_MESSAGES['flagged-deleted']), 'the old draft') +
-        partialHint('the new version was saved but the old one is still in Drafts'),
+        partialHint('the new version was saved, and the old one is or may be still in Drafts (old_draft)'),
       inputSchema: {
         type: 'object',
         properties: { uid: uidProp('UID of the draft to replace (from list_drafts)'), ...composeProps },
@@ -2521,7 +2533,7 @@ export function toolDefinitions(config) {
       description:
         'Move one email to another folder (archive, junk, a custom folder).' +
         flaggedHint('moved', ...SOURCE_FLAGGED) +
-        partialHint('moved is false: the email was copied to the target but is still in the source folder'),
+        partialHint('moved is false: the email was copied to the target, and is or may be still in the source folder (source_message)'),
       inputSchema: {
         type: 'object',
         properties: {
@@ -2536,7 +2548,7 @@ export function toolDefinitions(config) {
     {
       name: 'mark_email',
       description: "Mark one email read/unread and/or flagged/unflagged. The result has the email's flags as they are now, and not_updated and " +
-        "reason (the server's words) when the server refused a change or asked to wait.",
+        "reason (the server's words, if it gave any) when the server refused a change or asked to wait.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -2558,7 +2570,7 @@ export function toolDefinitions(config) {
             "user's mail client to purge, or on Gmail is now in Trash (source_message says which): do not retry."
           : 'Move one email to Trash (recoverable). Permanent deletion is disabled on this server.') +
         flaggedHint('deleted', ...SOURCE_FLAGGED) +
-        partialHint('deleted is false: the email isn\'t gone (source_message says where it still is)'),
+        partialHint('deleted is false: the email isn\'t gone, or may not be (source_message says where it is)'),
       inputSchema: {
         type: 'object',
         properties: {
@@ -2869,7 +2881,7 @@ export const handlers = {
     const folder = parseFolder(args.folder, 'INBOX');
     const { maxChars, offset, htmlOffset } = parseWindow(config, args);
     return withImap(config, async (client) => {
-      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: !!args.include_html });
+      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: htmlAsked(args) });
       if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
       return publicMessage(msg);
     });

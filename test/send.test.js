@@ -117,7 +117,7 @@ describe('a refused SMTP login', () => {
 
   it('names SMTP, replaces the password in any form, and is one line of at most 300 characters', async () => {
     const port = smtp.server.address().port;
-    const config = { smtp: { host: '127.0.0.1', port, secure: false, requireTls: false, user: 'me', pass: PASS, rejectUnauthorized: true } };
+    const config = { smtp: { host: '127.0.0.1', port, secure: false, user: 'me', pass: PASS, rejectUnauthorized: true } };
     const err = await sendMessage(config, { from: 'me@example.com', to: 'you@example.com', subject: 's', text: 't' }).then(
       () => assert.fail('sent'),
       (e) => e
@@ -212,6 +212,30 @@ describe("send_email's answer when the IMAP server is slow or silent after the s
     assert.equal(sent, true);
     assert.match(sent_copy, /^failed: .*did not answer in time .*so the copy may or may not be in Sent$/);
     assert.equal(smtp.received.length, 1);
+  });
+
+  it('is sent: true, with disconnect, when the connection fails to log out and then to close', async (t) => {
+    const imap = await startImap('gmail');
+    t.after(() => imap.close());
+    const smtp = await startSmtp();
+    t.after(() => smtp.server.close());
+    const mcp = await connectMcp(envFor(imap.address().port, sendEnv(smtp)));
+    t.after(() => mcp.close());
+    const close = ImapFlow.prototype.close;
+    t.mock.method(ImapFlow.prototype, 'logout', async () => {
+      throw new Error('no logout');
+    });
+    t.mock.method(ImapFlow.prototype, 'close', function () {
+      close.call(this);
+      throw new Error('no close');
+    });
+    const res = await call(mcp, 'send_email', { to: 'a@example.com', subject: 'unclosed', body: 'x' });
+    t.mock.restoreAll();
+    assert.equal(res.sent, true, res.error);
+    assert.deepEqual([res.sent_copy.slice(0, 5), res.disconnect], ['saved', 'failed: no close']);
+    assert.equal(smtp.received.length, 1);
+    const plain = await call(mcp, 'send_email', { to: 'a@example.com', subject: 'closed', body: 'x' });
+    assert.ok(!('disconnect' in plain), 'only when it happened');
   });
 
   it("the tool's description says that a call without an answer may have sent the message", async (t) => {

@@ -106,6 +106,33 @@ describe('a refused certificate, with TLS from the start (IMAP_TLS, SMTP_SECURE)
     );
   });
 
+  it("IMAP: a certificate refused in STARTTLS is explained too, before LOGIN", async () => {
+    await withImapServer(['STARTTLS'], async (port, logins) => {
+      const mcp = await connectMcp(envFor(port));
+      try {
+        const res = await call(mcp, 'list_folders');
+        assert.match(
+          res.error,
+          /^Error: The IMAP server's certificate was refused \(self-signed certificate.*\), so the password was not sent\. If .*IMAP_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate\.$/
+        );
+        assert.deepEqual(logins, [], 'the server never saw LOGIN');
+      } finally {
+        await mcp.close();
+      }
+    });
+  });
+
+  it("SMTP: a certificate refused in STARTTLS is explained too, and nothing is sent", async () => {
+    await sendWith({ starttls: true }, {}, async (res, smtp) => {
+      assert.match(
+        res.error,
+        /^Error: The SMTP server's certificate was refused \((self-signed certificate|certificate has expired).*\), so neither the password nor the message was sent\. If .*SMTP_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate\.$/
+      );
+      assert.deepEqual(smtp.auths, [], 'the server never saw AUTH');
+      assert.equal(smtp.received.length, 0);
+    });
+  });
+
   it('SMTP: with SMTP_SECURE=true an untrusted certificate is refused before AUTH, and nothing is sent', async () => {
     await sendWith({ secure: true }, { SMTP_SECURE: 'true' }, async (res, smtp) => {
       // smtp-server's built-in certificate is self-signed and has expired: either may be named, with advice after it

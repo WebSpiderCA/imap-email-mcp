@@ -59,7 +59,7 @@ function oddFolder() {
       },
       // UID 3: a body larger than the max_chars ceiling
       { raw: `Subject: huge\r\nMessage-ID: <huge@example.com>\r\n\r\n${BIG_BODY}` },
-      // UIDs 4-9: originals for reply_all and quoting. The owner is me@example.com (EMAIL_FROM) and, in the replies
+      // UIDs 4-9: originals for replies. The owner is me@example.com (EMAIL_FROM) and, in the replies
       // tests, alias@example.com (SMTP_USER), in any case.
       {
         raw:

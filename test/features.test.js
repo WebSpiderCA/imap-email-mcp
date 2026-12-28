@@ -175,11 +175,13 @@ describe('listing, reading and searching', () => {
     });
   });
 
-  it('dates before 1000 are refused, not read as 1950 or 2050', async () => {
+  it('dates before 1900 are refused, not read as 1950 or 2050', async () => {
     await withServers({}, async ({ mcp }) => {
       for (const tool of ['list_emails', 'search_emails']) {
         for (const name of ['since_date', 'before_date']) {
-          assert.match((await call(mcp, tool, { [name]: '0050-01-01' })).error ?? '', new RegExp(name), `${tool} ${name}`);
+          for (const date of ['0050-01-01', '1899-12-31'])
+            assert.match((await call(mcp, tool, { [name]: date })).error ?? '', new RegExp(name), `${tool} ${name} ${date}`);
+          assert.equal((await call(mcp, tool, { [name]: '1900-01-01' })).error, undefined, `${tool} ${name}`);
         }
       }
     });
@@ -295,6 +297,17 @@ describe('a mail server that ignores the letter case of folder names', () => {
       const { error } = await call(mcp, 'move_email', { uid: inFiled, source_folder: filed.toUpperCase(), target_folder: filed });
       assert.match(error ?? '', /^Error: source_folder and target_folder are the same folder on this server/);
       assert.deepEqual(sent, [], 'nothing was changed');
+    });
+  });
+});
+
+describe("get_email's include_html", () => {
+  it('given as the text "false" doesn\'t give the HTML, and everything else is read as before', async () => {
+    await withServers({}, async ({ mcp, port }) => {
+      const uid = await put(port, archive, 'Subject: page\r\nContent-Type: text/html\r\n\r\n<p>Hi</p>\r\n');
+      const given = async (value) => 'html' in (await call(mcp, 'get_email', { uid, folder: archive, include_html: value }));
+      for (const value of ['false', ' FALSE ', false, null, 0, '']) assert.equal(await given(value), false, JSON.stringify(value));
+      for (const value of [true, 'true', 1]) assert.equal(await given(value), true, JSON.stringify(value));
     });
   });
 });

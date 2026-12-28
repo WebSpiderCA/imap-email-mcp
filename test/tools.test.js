@@ -127,7 +127,7 @@ describe('loginError: what a refused login says', () => {
     };
     console.error = (line) => logged.push(String(line));
     try {
-      const imap = { host: 'mail.example.com', port: 993, secure: true, user: 'u', pass: 'pw-Secret', requireTls: true };
+      const imap = { host: 'mail.example.com', port: 993, secure: true, user: 'u', pass: 'pw-Secret' };
       await assert.rejects(withImap({ name: 'work', imap }, async () => {}), { message: `${PREFIX}no` });
     } finally {
       ImapFlow.prototype.connect = connect;
@@ -148,7 +148,7 @@ describe('loginError: what a refused login says', () => {
     };
     console.error = (line) => logged.push(String(line));
     try {
-      const imap = { host: 'mail.example.com', port: 993, secure: true, user: 'u', pass, requireTls: true };
+      const imap = { host: 'mail.example.com', port: 993, secure: true, user: 'u', pass };
       await assert.rejects(withImap({ name: 'work', imap }, async () => {}), { message: `${PREFIX}no` });
     } finally {
       ImapFlow.prototype.connect = connect;

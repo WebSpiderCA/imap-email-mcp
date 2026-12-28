@@ -130,7 +130,7 @@ Add to your config file:
 | `EMAIL_FROM` | `SMTP_USER` or `IMAP_USER` | From header, e.g. `"Your Name <you@example.com>"` |
 | `ALLOW_SEND` | `false` | `true` adds the `send_email` tool |
 | `ALLOW_PERMANENT_DELETE` | `false` | `true` lets `delete_email` remove mail for good (`permanent: true`) |
-| `SMTP_SAVE_SENT` | `auto` | Copy sent mail to Sent: `auto` skips Gmail and Outlook/Office 365 (they file it themselves), `true` always, `false` never |
+| `SMTP_SAVE_SENT` | `auto` | Copy sent mail to Sent: `auto` skips Gmail and Outlook/Office 365 (by `SMTP_HOST`) and Proton Mail Bridge (by the name that the IMAP server gives), which file it themselves; `true` always, `false` never |
 | `IMAP_DRAFTS_FOLDER` / `IMAP_SENT_FOLDER` / `IMAP_TRASH_FOLDER` | auto-detected | Folder path, if detection picks the wrong one |
 | `MAX_BODY_CHARS` | `20000` | Default window for `get_email`/`get_draft` text and HTML, in characters (100 to 100,000) |
 
@@ -197,8 +197,8 @@ Once configured, use natural language:
 **"lacks UIDPLUS"** (`delete_email` with `permanent: true`)
 - Nothing was changed: without UIDPLUS the server can't expunge one message on its own, so the tool refused before changing anything. Move it to Trash instead. A refused expunge on a server that has UIDPLUS is under "flagged \Deleted but not removed" below.
 
-**"still in the source folder ... (do not retry)"** / **"still in Drafts ... (do not retry)"** (the result has `partial: true`)
-- The message was copied (or the new draft saved), but the server refused to flag the original as deleted, so it is now in both places. Don't retry, which would make another copy: delete the original in your mail client.
+**"still in the source folder ... (do not retry)"** / **"may still be in the source folder ... (do not retry)"** / **"still in Drafts ... (do not retry)"** (the result has `partial: true`)
+- The message was copied (or the new draft saved), but the server refused to flag the original as deleted, so it is now in both places; or the connection was lost before the original was removed ("may still be"), so look in the source folder. Don't retry, which would make another copy: delete the original in your mail client.
 - For `move_email` and `delete_email`, `moved`/`deleted` are false. For `update_draft`, `updated` stays true (the new version was saved) and `partial: true` says the old draft is still in Drafts.
 
 **"flagged \Deleted but not removed ... (do not retry)"** / **"unchanged: the server refused to flag it as deleted"** (`delete_email` with `permanent: true`)
@@ -221,10 +221,10 @@ Fixes only: those of 2.1.0 to 3.0.1 that 2.0 needs too. It is a **security relea
 
 **Compatibility:** nothing to change in an existing setup, and Node.js 20 or later as before; update the clone and run
 `npm install`. No tool, argument, setting or result field was renamed or removed. A few arguments that were guessed at or
-ignored are errors now, and nothing is changed then: a recipient that can't be read, `seen`, `flagged`, `permanent`,
-`unseen_only` and `include_html` with anything but `true` or `false`, dates before 1900, and a search text over 1,000
-characters or with a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_attachments`, `not_updated`,
-`disconnect` after a send, and `attachments_not_listed` for a very long list.
+ignored are errors now, and nothing is changed then: a recipient that can't be read, `seen`, `flagged`, `permanent`
+and `unseen_only` with anything but `true` or `false`, dates before 1900, and a search text over 1,000 characters or with
+a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_attachments`, `not_updated`,
+`reply_to_differs`, `disconnect` after a send, and `attachments_not_listed` for a very long list.
 
 **Some faults of 2.0 can only be fixed by updating to 2.1 or later,** because the fix changes how existing setups work:
 
@@ -253,7 +253,7 @@ characters or with a line break. Results have more in them: `html_skipped`, a dr
   others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read, also an
   address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft`
   and `update_draft` answer with `to`, `cc` and `bcc` as saved. `update_draft` refuses a stored draft with such a recipient
-  too, until you give that field again, and keeps a group that names no one (`undisclosed-recipients:;`), which it dropped.
+  too, or one that is in the name of the next after a quote that is out of place, until you give that field again, and keeps a group that names no one (`undisclosed-recipients:;`), which it dropped.
   A group with addresses in it (`Team: ann@example.com, bob@example.com;`) is saved and sent as its addresses, without its
   name. A list shows a group without the empty `<>` that followed its name.
 - **`mark_email` says when the server refused a change**: `not_updated: [uid]` and `reason`, next to the flags as they are now.
@@ -266,7 +266,8 @@ characters or with a line break. Results have more in them: `html_skipped`, a dr
 - **When the mail server refuses something, the error has the server's own reason,** where it was only `Command failed`: a
   folder that doesn't exist or can't be opened, a full mailbox, a refused copy, flag or delete.
 - **A refused login says why:** `Login failed: <the server's text>`, or `Login failed (SMTP): …`. For Gmail it adds that an app
-  password is needed, also when the sending server refuses the login. A certificate that is refused is explained too, with the setting for one that you trust.
+  password is needed, also when the sending server refuses the login. A certificate that is refused is explained too, with TLS from the start
+  or STARTTLS, with the setting for one that you trust.
 
 **Fixed:**
 
@@ -303,6 +304,14 @@ characters or with a line break. Results have more in them: `html_skipped`, a dr
   report it unasked, and it was listed as an extra row.
 - **`delete_email` and `move_email` know a folder by its other spellings:** `Trash` and `INBOX.Trash` are the same folder on
   some servers, and an email that was in Trash already could be copied into it again. That is refused now.
+- **On Proton Mail Bridge an email is no longer twice in Sent.** The bridge files what it sends itself, so with
+  `SMTP_SAVE_SENT=auto` no copy is saved there any more. `SMTP_SAVE_SENT=true` still saves one.
+- **`update_draft` doesn't remove the old draft when the folder's UIDVALIDITY changed** during the call: its UID may be
+  another email then. The new version is saved, and the result is `partial`.
+- **A reply says when it goes to another address than the sender's** (`reply_to_differs`), because of a Reply-To.
+- An empty or blank `to` or `cc`, and `reply_to_uid: null`, count as not given: a reply goes to the sender then. They were errors.
+- `include_html: "false"`, given as text, no longer gives the HTML.
+- A password of only spaces counts as not set.
 - A reply's In-Reply-To and References leave out a Message-ID that holds an invisible format character or is longer than 900
   bytes, and References keeps the conversation's first ID with the newest 19.
 - A blank `IMAP_CONNECTION_TIMEOUT` counts as not set, so it no longer hides `IMAP_AUTH_TIMEOUT`. Spaces around `IMAP_HOST` are
