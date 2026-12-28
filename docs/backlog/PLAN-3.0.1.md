@@ -17,7 +17,7 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 | **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; reviewed by omp |
 | **B98** | `hide_automated` works on Gmail | S | Built; reviewed by omp |
 | **B99** | Previews of newsletters | S | Built; reviewed by omp |
-| **B100** | `permanent: true` on Gmail really deletes | S | Built |
+| **B100** | `permanent: true` on Gmail really deletes | S | Built; reviewed by omp |
 | **B101** | A refusal gives the mail server's reason | S | Built |
 
 ## B96
@@ -98,8 +98,8 @@ others are read as before. On the real mailbox none of the 100 is blank now; the
 
 **Review (omp):** nothing high or medium. Accepted: a mail server that sends the whole part when asked for its start, and an HTML part of exactly 4 KB, are
 asked twice (one read too many, the right preview); and dropping the invisible characters also joins some Persian words and splits joined emoji, in
-previews only, as it did for the raw characters before. Fixed: wording, and tests for part numbers, encoded HTML, an email that vanishes between the two
-reads, and a server that sends the whole part. Its fix check of B98 found three more inexact sentences (fixed).
+previews only, as it did for the raw characters before (the soft hyphen, U+034F and the three named references are new). Fixed: wording, and tests for part numbers, encoded HTML, an email that vanishes between the two
+reads, and a server that sends the whole part. Its fix check of B98 found three more inexact sentences (fixed); that of B99 found nothing new.
 
 ## B100
 
@@ -107,6 +107,12 @@ Found by W9 below: on Gmail, `delete_email` with `permanent: true` answered `del
 label off; Gmail really deletes only from Trash and Spam. Now the server moves the email to Gmail's own Trash (by SPECIAL-USE, never a label that is only named so),
 and removes it there by the UID that the move gave. When the second step fails, the result says that the email is in Trash. Without Trash over IMAP it is refused, and
 nothing changes. Tested on the real mailbox: from a folder, from All Mail, from Trash, and an email with two labels: each gone everywhere, its neighbours unchanged.
+
+**Review (omp):** one high finding, fixed: the second step trusted the UID that the move gave. With a wrong one, or with Trash numbered anew in between, another email in Trash would
+have been gone for good. Now the message there must have the same Gmail ID (`X-GM-MSGID`) as the one that was moved, else nothing is removed; without an ID it is refused before any
+change. Also fixed: a connection lost while the original of a copy is removed is an error that says so, no longer "still in" its folder; the tool's description and the docs; tests for a wrong,
+an unknown and a missing UID, a refused move, and a lost connection. Left, and older than B100: `move_email` says "still in the source folder" too when the connection is
+lost at that point. Its advice, not to try again, is right either way.
 
 ## B101
 
