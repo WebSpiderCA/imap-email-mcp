@@ -194,8 +194,22 @@ if ([Console]::IsInputRedirected) {
 }
 if ($password -eq '') { Write-Utf8Line -ToError ('The password is empty; nothing was saved.'); exit 1 }
 
-[ImapEmailMcpSavePassword]::Write($name, $password, $Marker)
-$ok = [ImapEmailMcpSavePassword]::Matches($name, $password)
+# While another program deletes a credential, Windows can say for a moment that this one isn't there, or lose it. Save it
+# again only when it stays away: another value under this name may be someone else's.
+$ok = $false
+for ($try = 1; $try -le 5; $try++) {
+  [ImapEmailMcpSavePassword]::Write($name, $password, $Marker)
+  $ok = [ImapEmailMcpSavePassword]::Matches($name, $password)
+  if ($ok) { break }
+  Start-Sleep -Milliseconds 200
+  $ok = [ImapEmailMcpSavePassword]::Matches($name, $password)
+  if ($ok) { break }
+  if ([ImapEmailMcpSavePassword]::Exists($name, [ref]$comment)) {
+    # It is there now: is it this one?
+    $ok = [ImapEmailMcpSavePassword]::Matches($name, $password)
+    break
+  }
+}
 $password = $null
 if (-not $ok) { Write-Utf8Line -ToError ("Saved $shown, but reading it back did not give the same value."); exit 1 }
 
