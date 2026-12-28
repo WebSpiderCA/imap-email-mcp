@@ -32,8 +32,14 @@ export async function fetchByUid(client, uids, query) {
 /** A preview's length, in Unicode code points. */
 export const PREVIEW_CHARS = 160;
 
-/** The most bytes of a message's body text fetched for its preview. */
+/** The most bytes of a message's body text fetched for its preview, unless they show none (PREVIEW_RETRY_BYTES). */
 const PREVIEW_BYTES = 4096;
+
+/**
+ * The most bytes fetched of a longer HTML body whose first PREVIEW_BYTES hold no text: newsletters often start with
+ * their styles. In a real mailbox the text of such mail started 4 to 12 KB in, before the transfer encoding (2.3.2).
+ */
+const PREVIEW_RETRY_BYTES = 32768;
 
 /** A MIME part number as imapflow numbers the BODYSTRUCTURE: "1", "1.2", ... */
 export const PART_NUMBER = /^[1-9]\d*(\.[1-9]\d*)*$/;
@@ -186,7 +192,11 @@ function decodeCharset(bytes, charset) {
   return decoder.decode(bytes, { stream: true });
 }
 
-const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+/**
+ * The named references a preview decodes. zwnj, zwj and shy are invisible: newsletters pad their first line with them, so
+ * that a mail program's preview shows nothing after it.
+ */
+const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', zwnj: '\u200c', zwj: '\u200d', shy: '\u00ad' };
 
 /** A character reference's text; an unknown name is left as written, an invalid code point dropped. */
 function entityText(match, name) {
@@ -198,18 +208,19 @@ function entityText(match, name) {
 /**
  * The text of (possibly cut-off) HTML, for a preview: comments, head, script and style removed with their content, every
  * tag (and a tag cut off at the end) replaced by a space, character references decoded. Never rendered or parsed further.
+ * An opening tag that never ends takes the rest with it, so many of them don't each search it again.
  */
 function htmlText(html) {
   return html
     .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
-    .replace(/<(head|script|style|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
+    .replace(/<(head|script|style|title)\b[^>]*(?:$|>[\s\S]*?(?:<\/\1\s*>|$))/gi, ' ')
     .replace(/<[^>]*(?:>|$)/g, ' ')
     .replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, entityText);
 }
 
 /**
  * A preview from the first bytes of a body part: transfer encoding and charset decoded, HTML reduced to its text,
- * control characters and whitespace collapsed to single spaces, bidi and zero-width characters dropped, then at most
+ * control characters and whitespace collapsed to single spaces, bidi and invisible characters dropped, then at most
  * PREVIEW_CHARS code points.
  */
 export function previewText(buf, body) {
@@ -217,9 +228,11 @@ export function previewText(buf, body) {
     body.encoding === 'base64' ? decodeBase64(buf) : body.encoding === 'quoted-printable' ? decodeQuotedPrintable(buf) : buf;
   let text = decodeCharset(bytes, body.charset);
   if (body.type === 'text/html') text = htmlText(text);
-  // Bidi controls and zero-width characters, which can hide or reorder text, are dropped.
+  // Bidi controls and zero-width characters, which can hide or reorder text, are dropped, and so are the soft hyphen and
+  // the combining grapheme joiner, which pad newsletters. In some scripts and emoji a few of them change how the letters
+  // around them are drawn: a preview does without that, get_email's text keeps them.
   text = text
-    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/\u034f|[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
     .replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ')
     .trim();
   const end = codePointCut(text, PREVIEW_CHARS);
@@ -228,8 +241,9 @@ export function previewText(buf, body) {
 
 /**
  * Previews for fetched messages (each with its bodyStructure) in the open folder: a map of UID to preview. The body
- * text (text/plain, else text/html) is fetched as BODY.PEEK[part]<0.4096>, so nothing is marked read and at most
- * PREVIEW_BYTES are read per message; one FETCH per distinct part number. A message without body text gets "".
+ * text (text/plain, else text/html) is fetched with BODY.PEEK, so nothing is marked read: first PREVIEW_BYTES of each, in
+ * one FETCH per distinct part number, then once more, up to PREVIEW_RETRY_BYTES, the HTML bodies that go on after what came
+ * and showed no text. A message without body text gets "".
  */
 export async function fetchPreviews(client, msgs) {
   const previews = new Map();
@@ -245,16 +259,32 @@ export async function fetchPreviews(client, msgs) {
     byPart.get(body.part).set(m.uid, body);
   }
   for (const [part, bodies] of byPart) {
-    const rows = await fetchByUid(client, [...bodies.keys()], { bodyParts: [{ key: part, maxLength: PREVIEW_BYTES }] });
-    for (const row of rows) {
-      const body = bodies.get(row.uid);
-      const buf = row.bodyParts ? [...row.bodyParts.values()][0] : undefined;
-      // Cut here too: some servers give the whole part.
-      if (body) previews.set(row.uid, buf ? previewText(buf.subarray(0, PREVIEW_BYTES), body) : '');
-    }
-    for (const uid of bodies.keys()) if (!previews.has(uid)) previews.set(uid, '');
+    for (const uid of bodies.keys()) previews.set(uid, '');
+    const cut = await readPreviews(client, part, bodies, PREVIEW_BYTES, previews);
+    const unread = cut.filter((uid) => previews.get(uid) === '' && bodies.get(uid).type === 'text/html');
+    await readPreviews(client, part, new Map(unread.map((uid) => [uid, bodies.get(uid)])), PREVIEW_RETRY_BYTES, previews);
   }
   return previews;
+}
+
+/**
+ * Fetch the first `maxBytes` of one part (its number, validated: PART_NUMBER) of several messages (`bodies`: the part by
+ * UID; none, and nothing is fetched), and put each one's preview in `previews`; a message the server gives no content of
+ * is left as it is there. Returns the UIDs whose part may go on: `maxBytes` came and that isn't its size, or less than its
+ * size (a server may send less than it was asked for).
+ */
+async function readPreviews(client, part, bodies, maxBytes, previews) {
+  const cut = [];
+  for (const row of await fetchByUid(client, [...bodies.keys()], { bodyParts: [{ key: part, maxLength: maxBytes }] })) {
+    const body = bodies.get(row.uid);
+    const buf = row.bodyParts ? [...row.bodyParts.values()][0] : undefined;
+    if (!body || !buf) continue;
+    // Cut here too: some servers give the whole part.
+    previews.set(row.uid, previewText(buf.subarray(0, maxBytes), body));
+    const isAll = buf.length === body.size && buf.length <= maxBytes;
+    if (!isAll && (buf.length >= maxBytes || body.size > buf.length)) cut.push(row.uid);
+  }
+  return cut;
 }
 
 /** A charset parameter as a bare token (RFC 2978 names: letters, digits and a few marks). */

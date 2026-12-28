@@ -89,7 +89,7 @@ export const windowProps = (config) => ({
 });
 
 export const composeProps = {
-  to: { type: 'string', description: 'Recipient address(es), comma-separated' },
+  to: { type: 'string', description: "Recipient address(es), separated by commas or line breaks; one that can't be read is refused, never left out" },
   subject: { type: 'string', description: 'Subject line' },
   body: { type: 'string', description: 'Plain-text body' },
   html: { type: 'string', description: 'HTML body (optional; sent alongside the plain text)' },

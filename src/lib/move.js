@@ -13,8 +13,16 @@ import { hasCap, searchUids } from './imapClient.js';
  * Remove one message by UID without touching any other message.
  * With UIDPLUS this is UID EXPUNGE; without it the message is only flagged \Deleted,
  * because a plain EXPUNGE would also purge every other \Deleted message in the folder.
+ * Returns the message's state: 'removed', 'flagged-deleted', 'not-flagged', or 'unknown' when the connection was lost
+ * meanwhile: imapflow gives that as a refusal, but the server may have done it before (2.3.2).
  */
 export async function removeOne(client, uid) {
+  const state = await tryRemove(client, uid);
+  return state === 'not-flagged' && !client.usable ? 'unknown' : state;
+}
+
+/** removeOne's work, which takes a lost connection for a refusal. */
+async function tryRemove(client, uid) {
   if (hasCap(client, 'UIDPLUS')) {
     // messageDelete flags \Deleted, then UID EXPUNGE of this one UID
     if (await client.messageDelete(String(uid), { uid: true })) return 'removed';
@@ -45,7 +53,12 @@ export const SOURCE_MESSAGES = {
   removed: 'removed',
   'flagged-deleted': 'flagged \\Deleted in the source folder, not removed (your mail client will purge it)',
   'not-flagged': 'still in the source folder: copied, but the server refused to flag the original as deleted (do not retry)',
+  unknown:
+    'may still be in the source folder: copied, but the connection was lost while the original was being removed (do not retry)',
 };
+
+/** Whether a message that was copied is still in its folder, or may be: the result is partial, and a retry would copy it again. */
+export const mayBeLeft = (original) => original === 'not-flagged' || original === 'unknown';
 
 /**
  * Move one message: MOVE where the session has it, else COPY and then removeOne (UID EXPUNGE under UIDPLUS,
@@ -56,9 +69,27 @@ export const SOURCE_MESSAGES = {
  * or SEARCH. UIDPLUS (RFC 4315) adds only UID EXPUNGE and the APPENDUID/COPYUID response codes. hasCap counts
  * IMAP4rev2's folded MOVE and UIDPLUS, so removeOne's flag-only path is for sessions without UIDPLUS, whether MOVE
  * is listed, folded or absent.
- * Returns the new UID (null without COPYUID) and the original's state, as removeOne names it.
+ * Returns the new UID (null without COPYUID) and the original's state, as removeOne names it. A connection lost before
+ * the copy is known to exist is an error that says the state isn't known: a refusal read off a dropped connection may not
+ * be one (2.3.2).
  */
 export async function moveOne(client, uid, target) {
+  try {
+    return await moveOrCopy(client, uid, target);
+  } catch (err) {
+    throw client.usable ? err : lostWhileMoving(uid, target, err);
+  }
+}
+
+/** The error for a connection lost while a message was moved. */
+const lostWhileMoving = (uid, target, cause) =>
+  new Error(
+    `The connection was lost while moving UID ${uid} to "${target}" (its state is unknown: check both folders before retrying)`,
+    { cause }
+  );
+
+/** moveOne's work, whose errors don't know of a lost connection. */
+async function moveOrCopy(client, uid, target) {
   const triedMove = hasCap(client, 'MOVE');
   if (triedMove) {
     const res = await client.messageMove(String(uid), target, { uid: true });
@@ -73,8 +104,15 @@ export async function moveOne(client, uid, target) {
       { unchanged: true }
     );
   }
-  // The copy exists now: removeOne reports a refusal instead of throwing, so a retry can't duplicate the message.
-  return { newUid: res.uidMap?.get?.(uid) || null, original: await removeOne(client, uid) };
+  // The copy exists now: a refusal, or a connection lost from here on, is reported instead of thrown, so a retry can't
+  // duplicate the message.
+  const newUid = res.uidMap?.get?.(uid) || null;
+  try {
+    return { newUid, original: await removeOne(client, uid) };
+  } catch (err) {
+    if (client.usable) throw err;
+    return { newUid, original: 'unknown' };
+  }
 }
 
 /** STORE and MOVE on a missing UID succeed silently, so every mutating tool checks first. */
@@ -97,8 +135,8 @@ export async function partitionExisting(client, uids, folder) {
 
 /**
  * move_email and delete_email with uids: one existence check, then moveOne for each UID found, so every MOVE, COPY,
- * STORE and EXPUNGE names one validated UID and each message's outcome is its own. A UID whose original is still in the
- * source folder after the copy is partial (do not retry it); one the server refused (moveOne's "nothing changed") is
+ * STORE and EXPUNGE names one validated UID and each message's outcome is its own. A UID whose original is, or may be, still in
+ * the source folder after the copy is partial (do not retry it); one the server refused (moveOne's "nothing changed") is
  * failed and the rest go on. Any other error, or a connection lost, stops the run: that UID is failed with its state
  * unknown, and the UIDs after it are not_attempted.
  */
@@ -120,18 +158,16 @@ export async function moveMany(client, uids, source, target) {
     try {
       res = await moveOne(client, uid, target);
     } catch (err) {
-      // "nothing changed" is only sure while the connection is up: a refusal read off a dropped one may not be one
-      if (err.unchanged && client.usable) {
+      if (err.unchanged) {
         failed[uid] = err.message;
         continue;
       }
-      // The state-unknown reason stands alone: a refusal's "nothing changed" is not repeated next to it
-      const why = client.usable ? err.message : `The connection was lost while moving UID ${uid} to "${target}"`;
-      failed[uid] = `${why} (its state is unknown: check both folders before retrying)`;
+      // A lost connection's error says it already (moveOne)
+      failed[uid] = client.usable ? `${err.message} (its state is unknown: check both folders before retrying)` : err.message;
       notAttempted = present.slice(i + 1);
       break;
     }
-    (res.original === 'not-flagged' ? partialUids : moved).push(uid);
+    (mayBeLeft(res.original) ? partialUids : moved).push(uid);
     if (res.newUid) newUids[uid] = res.newUid;
     sourceMessage[uid] = SOURCE_MESSAGES[res.original];
   }

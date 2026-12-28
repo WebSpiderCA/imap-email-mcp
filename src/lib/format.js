@@ -15,9 +15,30 @@ const displayName = (name) => {
   return /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ \u0080-\u{10FFFF}]*$/u.test(s) ? s : `"${s.replace(/["\\]/g, '\\$&')}"`;
 };
 
+/**
+ * One entry of an address list: `Name <address>`, the bare address when it has no name, or the bare name when it has no
+ * address (a group: imapflow gives its name as an entry with an empty address). A bare name with an `@` is written as an
+ * empty group (`"name@example.com":;`): alone, even quoted, nodemailer would read it as an address when the list is
+ * given back as to or cc.
+ *
+ * @param entry The entry (its name is untrusted text, written by displayName so it reads as one name).
+ * @return The entry as text; "" when it has neither a name nor an address.
+ */
+function formatAddress({ name, address }) {
+  if (!name) return address ?? '';
+  if (address) return `${displayName(name)} <${address}>`;
+  return name.includes('@') ? `${displayName(name)}:;` : displayName(name);
+}
+
+/**
+ * An address list as one line: each entry as formatAddress writes it, joined with ", ".
+ *
+ * @param list The addresses, as imapflow's envelope or compose.js gives them.
+ * @return The list as text, or `undefined` when there is no list or it is empty.
+ */
 export function formatAddresses(list) {
   if (!list || !list.length) return undefined;
-  return list.map((a) => (a.name ? `${displayName(a.name)} <${a.address}>` : a.address)).join(', ');
+  return list.map(formatAddress).join(', ');
 }
 
 /** ISO date, or the raw header text when it isn't a parsable date (imapflow keeps those as strings). */
@@ -26,11 +47,6 @@ export function isoDate(value) {
   const d = value instanceof Date ? value : new Date(String(value));
   if (!Number.isNaN(d.getTime())) return d.toISOString();
   return typeof value === 'string' ? value : undefined;
-}
-
-/** Recipients for display: a string as given, or structured addresses formatted. */
-export function displayAddresses(value) {
-  return Array.isArray(value) ? formatAddresses(value) : value;
 }
 
 /** Whether a flag list (imapflow's Set, or an array) has `flag`; IMAP flags are case-insensitive. */
@@ -44,6 +60,19 @@ export function codePointCut(text, max) {
   let i = 0;
   for (let n = 0; n < max && i < text.length; n++) i += text.codePointAt(i) > 0xffff ? 2 : 1;
   return i < text.length ? i : -1;
+}
+
+/**
+ * A header's text cut to a length, so that one message can't make a result too long for the assistant to take.
+ *
+ * @param text The text (untrusted), or undefined.
+ * @param max The most code points kept.
+ * @return The text, with "…" after the cut when it was longer; undefined for undefined.
+ */
+export function shortText(text, max) {
+  if (text === undefined) return undefined;
+  const end = codePointCut(text, max);
+  return end === -1 ? text : `${text.slice(0, end)}…`;
 }
 
 /**

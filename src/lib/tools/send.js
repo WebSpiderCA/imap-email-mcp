@@ -19,10 +19,11 @@ import { MAX_SEND_BYTES, MAX_SEND_MIB } from '../constants.js';
 import { InputError } from '../errors.js';
 import { hasFlag } from '../format.js';
 import { requireSpecialFolder, withImap } from '../imapClient.js';
-import { assertExists, removeOne } from '../move.js';
+import { assertExists, mayBeLeft, removeOne } from '../move.js';
 import {
   appendSent,
   envelopeRecipients,
+  refuseNameless,
   envelopeSender,
   markAnswered,
   markAnsweredById,
@@ -50,11 +51,16 @@ import {
 /** send_draft's draft when the sent draft is still in Drafts, unflagged: never retry, it would go out again. */
 const draftNotRemoved = (why) => `not removed: ${why} (do not retry: it was sent; delete the draft in your mail client)`;
 
+/** send_draft's draft when the connection was lost while the sent draft was being removed. */
+const draftNotKnown =
+  'may still be in Drafts: the connection was lost while it was being removed (do not retry: it was sent; if it is still there, delete it in your mail client)';
+
 /** send_draft's draft for each state removeOne returns. */
 const SENT_DRAFT_MESSAGES = {
   removed: 'removed',
   'flagged-deleted': 'flagged \\Deleted, not removed (your mail client will purge it)',
   'not-flagged': draftNotRemoved('the server refused to flag it as deleted'),
+  unknown: draftNotKnown,
 };
 
 /**
@@ -234,6 +240,7 @@ export const sendHandlers = {
 
         // Recipients from the parsed headers (address objects, never display text); the body isn't needed.
         const parsed = await simpleParser(Buffer.from(`${splitHeaders(msg.source).header}\r\n\r\n`, 'latin1'));
+        refuseNameless(parsed, uid, ['to', 'cc', 'bcc'], 'nothing was sent');
         const to = envelopeRecipients(parsed);
         if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
 
@@ -266,7 +273,7 @@ export const sendHandlers = {
           // UIDs are only unique within one UIDVALIDITY: after a change, this UID may name another message.
           if (String(reopened.uidValidity) === String(box.uidValidity)) {
             const state = await removeOne(client, uid);
-            draftLeft = state === 'not-flagged';
+            draftLeft = mayBeLeft(state);
             draft = SENT_DRAFT_MESSAGES[state];
           } else {
             draft = draftNotRemoved(`the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message`);

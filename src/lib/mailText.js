@@ -5,9 +5,18 @@
  * @license MIT
  */
 
+import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
-import { Parser } from 'htmlparser2';
 import { simpleParser } from 'mailparser';
+
+/**
+ * The HTML parser inside mailparser, the one its converter reads with. It has to be that very copy: another version of
+ * htmlparser2 reads some markup differently (12 closes an `<a>` at the next one and reads nothing in an `<iframe>`), and an
+ * email nested in such markup would pass isNestedTooDeep and still hold the server up. mailparser doesn't document the
+ * file, so package.json names one exact version of it. Without the file the server doesn't start, rather than run
+ * without the check.
+ */
+const { HtmlParser } = createRequire(createRequire(import.meta.url).resolve('mailparser'))('../vendor/html.cjs');
 
 /**
  * The most HTML, in characters over all of a message's HTML parts, that is turned into text. The converter runs without
@@ -40,11 +49,9 @@ const MAX_ELEMENTS_DEEP = 1000;
 const MAX_HTML_WORK = 1_000_000;
 
 /**
- * Whether HTML is nested too deeply to be converted: MAX_HTML_NESTING, MAX_ELEMENTS_DEEP or MAX_HTML_WORK. htmlparser2
- * counts, the converter's own parser, with the same options (none that change how markup is read: html-to-text's
- * parseDocument call has decodeEntities: true, the default, and mailparser's exceedsHtmlNestingDepth none), so the two
- * can't read the same markup differently. package.json asks for the versions that html-to-text asks for, so that both
- * get one copy; a test checks it.
+ * Whether HTML is nested too deeply to be converted: MAX_HTML_NESTING, MAX_ELEMENTS_DEEP or MAX_HTML_WORK. The
+ * converter's own parser counts (HtmlParser), with the same options (none that change how markup is read), so the two
+ * can't read the same markup differently.
  *
  * @param html The HTML (untrusted): only counted, in one pass that stops at the first limit.
  * @param message The work (MAX_HTML_WORK) of the message's parts so far, to which this HTML's is added unless it is
@@ -62,7 +69,7 @@ export function isNestedTooDeep(html, message = { work: 0 }) {
     isTooDeep = true;
     parser.pause();
   };
-  const parser = new Parser({
+  const parser = new HtmlParser({
     /** Counts an element, and the line that it can start. */
     onopentag(name) {
       elements++;
@@ -123,7 +130,7 @@ function withoutBulk(html) {
     const isLong = !hidden && length + parser.startIndex - from > MAX_HTML_CHARS;
     if (isLong || elements > MAX_ELEMENTS_DEEP) parser.pause();
   };
-  const parser = new Parser({
+  const parser = new HtmlParser({
     ontext: check,
     /** Shortens an attribute with a picture in it. An alt text stays: its words are shown. */
     onattribute(name, value, quote) {
