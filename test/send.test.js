@@ -12,8 +12,8 @@ import { join } from 'node:path';
 import { buildRaw } from '../src/lib/compose.js';
 import { loadConfig } from '../src/lib/config.js';
 import { sendMessage } from '../src/lib/smtpClient.js';
-import { call, connectMcp, envFor } from './support/mcp.js';
-import { inspect, LAYOUTS, refuse, startImap, startSmtp } from './support/mocks.js';
+import { call, connectMcp, envFor, sendEnv } from './support/mcp.js';
+import { appendRaw, inspect, LAYOUTS, refuse, startImap, startSmtp } from './support/mocks.js';
 
 /**
  * A bare SMTP server for the failures smtp-server can't stage: 'drop-after-data' reads the whole message (through the
@@ -366,6 +366,64 @@ describe('a refused SMTP login (2.3 audit, AC2)', () => {
     } finally {
       await mcp.close();
       await new Promise((resolve) => imap.close(resolve));
+    }
+  });
+});
+
+describe("a stored draft's recipient without an address, or with more than one reading (2.3.2)", () => {
+  it('is refused and named, and nothing is sent or changed, until its field is given again', async () => {
+    const { drafts } = LAYOUTS.gmail;
+    const imap = await startImap('gmail');
+    const { port } = imap.address();
+    const smtp = await startSmtp();
+    const mcp = await connectMcp(envFor(port, sendEnv(smtp)));
+    try {
+      for (const [cc, name] of [
+        ['Bob, cat@x.com', 'Bob'],
+        ['ann@x.com bob@x.com, cat@x.com', 'ann@x.com bob@x.com'],
+        ['Team: Bob, cat@x.com;', 'Bob'],
+        ['Bob @ Work <bob@x.com>, cat@x.com', 'Bob @ Work <bob@x.com>'],
+        ['dan@x.com <bob@x.com>, cat@x.com', 'dan@x.com <bob@x.com>'],
+        ['<bob@x.com> <dan@x.com>, cat@x.com', '<bob@x.com> <dan@x.com>'],
+      ]) {
+        const sent = smtp.received.length;
+        await appendRaw(port, drafts, `From: me@example.com\r\nTo: ann@x.com\r\nCc: ${cc}\r\nSubject: typed\r\n\r\nx\r\n`);
+        const stored = await inspect(port, drafts);
+        const { uid } = stored.at(-1);
+        const text = `Error: Draft UID ${uid} has "${name}" in cc, which can't be read as a recipient; `;
+        const send = await call(mcp, 'send_draft', { uid });
+        assert.ok(send.error?.startsWith(`${text}nothing was sent. Give update_draft cc again`), JSON.stringify(send));
+        const update = await call(mcp, 'update_draft', { uid, body: 'y' });
+        assert.ok(update.error?.startsWith(`${text}the draft is unchanged.`), JSON.stringify(update));
+        assert.equal(smtp.received.length, sent);
+        assert.deepEqual((await inspect(port, drafts)).map((m) => m.uid), stored.map((m) => m.uid));
+        const fixed = await call(mcp, 'update_draft', { uid, cc: 'bob@x.com, cat@x.com' });
+        assert.ok(!fixed.error, fixed.error);
+        const res = await call(mcp, 'send_draft', { uid: fixed.new_uid });
+        assert.deepEqual(res.accepted, ['ann@x.com', 'bob@x.com', 'cat@x.com'], res.error);
+      }
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => imap.close(resolve));
+      await new Promise((resolve) => smtp.server.close(resolve));
+    }
+  });
+
+  it('a name in quotes, a group and an empty group are sent as before', async () => {
+    const imap = await startImap('gmail');
+    const { port } = imap.address();
+    const smtp = await startSmtp();
+    const mcp = await connectMcp(envFor(port, sendEnv(smtp)));
+    try {
+      const headers = 'To: "Bob @ Work" <bob@x.com>\r\nCc: Team: ann@x.com, Cat <cat@x.com>;\r\nBcc: undisclosed-recipients:;\r\n';
+      await appendRaw(port, LAYOUTS.gmail.drafts, `From: me@example.com\r\n${headers}Subject: named\r\n\r\nx\r\n`);
+      const uid = (await inspect(port, LAYOUTS.gmail.drafts)).at(-1).uid;
+      const res = await call(mcp, 'send_draft', { uid });
+      assert.deepEqual(res.accepted, ['bob@x.com', 'ann@x.com', 'cat@x.com'], res.error);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => imap.close(resolve));
+      await new Promise((resolve) => smtp.server.close(resolve));
     }
   });
 });

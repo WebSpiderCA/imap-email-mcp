@@ -10,14 +10,12 @@ import { InputError } from '../errors.js';
 import { withImap } from '../imapClient.js';
 import { MAX_READ_MIB, publicMessage, readMessage } from '../message.js';
 import { COMPACT_PREVIEW_CHARS } from '../compact.js';
+import { ATTACHMENT_SCAN_LIMIT, SCAN_BATCH } from '../matchScan.js';
 import {
-  ATTACHMENT_SCAN_LIMIT,
-  attachmentScanBudget,
-  hidingRules,
+  listingChecks,
   listMessages,
   listMessagesAfter,
   MAX_SEARCH_FOLDERS,
-  SCAN_BATCH,
   searchAllFolders,
   unansweredQuery,
 } from '../search.js';
@@ -53,9 +51,9 @@ const NEW_ONLY_HINT =
   'no stored entry (or one for another mailbox under this account name) the result is the newest limit, with ' +
   'first_check: true; when the folder\'s UIDVALIDITY changed (its UIDs were renumbered), the newest limit with ' +
   'uidvalidity_changed: true. mark_checked: true (only with new_only; not with unseen_only, the dates or unanswered, ' +
-  'which would pass over the new mail they leave out) then stores the highest UID listed, or on a first check or a ' +
-  'UIDVALIDITY change the folder\'s highest UID as the baseline, and gives it as marked_checked_uid: only mail the ' +
-  'ignore list or hide_automated hid (counted) is passed over. Without mark_checked the next call lists the same ' +
+  'which would pass over the new mail they leave out) then stores the highest UID listed (with scan_limit_reached, the ' +
+  'last one checked), or on a first check or a UIDVALIDITY change the folder\'s highest UID as the baseline, and gives it ' +
+  'as marked_checked_uid: only mail the ignore list or hide_automated hid (counted) is passed over. Without mark_checked the next call lists the same ' +
   'messages again. The state is a local file (IMAP_STATE_DIR): nothing is changed on the mail server and nothing is ' +
   'marked read. state_warning means the file was corrupt and treated as empty; a write that fails is an error saying ' +
   'nothing was marked.';
@@ -83,7 +81,11 @@ const hidingHint = (config) =>
       'counted in ignored_hidden; include_ignored: true shows it.'
     : '') +
   ' hide_automated: true (or the account\'s HIDE_AUTOMATED) leaves out mailing-list, bulk and auto-submitted mail, ' +
-  'counted in automated_hidden; false shows it. format: "compact" replaces messages with columns (their names) and ' +
+  'counted in automated_hidden; false shows it. On Gmail this is checked here: when more than ' +
+  `${ATTACHMENT_SCAN_LIMIT.toLocaleString('en-US')} messages would need checking, only the newest are, until limit are ` +
+  'found, and the result gives scanned instead of total_matches (scan_limit_reached: true when the check stopped before ' +
+  'limit were found), with automated_hidden counting only those scanned. ' +
+  'format: "compact" replaces messages with columns (their names) and ' +
   'lines, one tab-separated line per message (date in UTC; flags S seen, F flagged, A answered, D draft, @ ' +
   `attachments; preview cut at ${COMPACT_PREVIEW_CHARS} characters), each field made one line.`;
 
@@ -355,7 +357,7 @@ async function listNew(config, folder, query, limit, { previews, mark, hiding, f
   const listing = await withImap(config, (client) =>
     listMessagesAfter(client, folder, query, limit, {
       previews,
-      rules: hidingRules(config, hiding),
+      ...listingChecks(client, config, hiding),
       format,
       baseline: mark,
       after: (box) => {
@@ -374,7 +376,7 @@ async function listNew(config, folder, query, limit, { previews, mark, hiding, f
   );
   let marked;
   if (mark) {
-    const uid = reason ? listing.highest : listing.listed.reduce((m, listed) => Math.max(m, listed), listing.stored);
+    const uid = reason ? listing.highest : listing.listed.reduce((m, listed) => Math.max(m, listed), listing.passedTo ?? listing.stored);
     marked = markChecked(dir, { account, server, folder: key, uidvalidity, uid });
   }
   return {
@@ -384,7 +386,7 @@ async function listNew(config, folder, query, limit, { previews, mark, hiding, f
     ...(listing.moreNew ? { more_new: true } : {}),
     ...(mark ? { marked_checked_uid: marked } : {}),
     ...(state.warning ? { state_warning: state.warning } : {}),
-    total_matches: listing.total,
+    ...listing.counts,
     ...listing.hidden,
     ...listing.shown,
   };
@@ -456,7 +458,7 @@ export const accountReads = {
       read: (config) =>
         withImap(config, async (client) => ({
           folder,
-          ...(await listMessages(client, folder, forAccount(config), limit, { previews, rules: hidingRules(config, hiding), format })),
+          ...(await listMessages(client, folder, forAccount(config), limit, { previews, ...listingChecks(client, config, hiding), format })),
         })),
     };
   },
@@ -488,18 +490,13 @@ export const accountReads = {
       limit,
       read: (config) => {
         const q = forAccount(config);
-        // Each account's own has_attachment budget, as a call for it alone would have.
-        const scan =
-          hasAttachment === undefined
-            ? undefined
-            : { want: hasAttachment, remaining: attachmentScanBudget(config), scanned: 0, capped: false, unknown: 0 };
-        // And its own ignore list and HIDE_AUTOMATED (B24).
-        const rules = hidingRules(config, hiding);
-        return withImap(config, (client) =>
-          allFolders
-            ? searchAllFolders(client, config, q, limit, { previews, scan, rules, format })
-            : listMessages(client, folder, q, limit, { previews, scan, rules, format }).then((res) => ({ folder, ...res }))
-        );
+        return withImap(config, async (client) => {
+          // Each account's own scan budget, as a call for it alone would have, and its own ignore list and
+          // HIDE_AUTOMATED (B24).
+          const options = { previews, ...listingChecks(client, config, { ...hiding, want: hasAttachment }), format };
+          if (allFolders) return searchAllFolders(client, config, q, limit, options);
+          return { folder, ...(await listMessages(client, folder, q, limit, options)) };
+        });
       },
     };
   },

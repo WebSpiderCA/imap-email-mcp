@@ -13,7 +13,8 @@ import { readMail } from './mailText.js';
 import { htmlSkippedHint, messageText } from './message.js';
 import { copyShape, extractMessageIds, firstId, messageIdOf } from './messageIds.js';
 import { fetchByUid, fetchPreviews } from './messageParts.js';
-import { arrival, LIST_FETCH, SCAN_BATCH, summarize } from './search.js';
+import { SCAN_BATCH } from './matchScan.js';
+import { arrival, LIST_FETCH, summarize } from './search.js';
 
 /** The most messages get_thread returns. */
 export const MAX_THREAD = 50;

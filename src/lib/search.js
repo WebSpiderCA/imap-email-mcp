@@ -1,6 +1,6 @@
 /**
- * IMAP Email MCP Server: listing and search: one folder's newest matches, the all-folder merge by arrival,
- * has_attachment's scan.
+ * IMAP Email MCP Server: listing and search: one folder's newest matches and the all-folder merge by arrival. What the
+ * server's search can't be asked is checked by matchScan.js.
  *
  * @license MIT
  */
@@ -9,10 +9,12 @@
 // (B12, CO5)
 import { EXPANDED_RANGE_LIMIT, isValidSequenceValue } from 'imapflow/lib/tools.js';
 import { searchCompiler } from 'imapflow/lib/search-compiler.js';
+import { AUTOMATED_SEARCH } from './automated.js';
 import { compactList } from './compact.js';
 import { ownSearchAddresses } from './compose.js';
 import { formatAddresses, hasFlag, isoDate } from './format.js';
 import { hasCap, searchUids } from './imapClient.js';
+import { DATE_BATCH, matchScan } from './matchScan.js';
 import { copyShape, messageIdOf } from './messageIds.js';
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from './messageParts.js';
 
@@ -49,19 +51,6 @@ function present(rows, { format = 'json', previews = true, folders = false } = {
 }
 
 /**
- * hide_automated's headers (B24, D33): a message with any of them is mail a machine sent. HEADER <name> "" asks only
- * that the header is there (any value, so a rare Auto-Submitted: no is hidden too); Precedence by its value.
- */
-const AUTOMATED_HEADERS = [
-  { header: { 'auto-submitted': '' } },
-  { header: { 'list-unsubscribe': '' } },
-  { header: { 'list-id': '' } },
-  { header: { precedence: 'bulk' } },
-  { header: { precedence: 'list' } },
-  { header: { precedence: 'junk' } },
-];
-
-/**
  * What one account's listing hides (B24, D33), as rules: `count`, the result's key for how many it hid, and `any`, the
  * criteria any one of which hides a message. The account's IGNORE_SENDERS as FROM keys (matched as the server's SEARCH
  * FROM matches), unless include_ignored; the automated headers with hide_automated, the call's or else the account's
@@ -72,8 +61,24 @@ export function hidingRules(config, { includeIgnored = false, hideAutomated } = 
   if (config.ignoreSenders?.length && !includeIgnored) {
     rules.push({ count: 'ignored_hidden', any: config.ignoreSenders.map((from) => ({ from })) });
   }
-  if (hideAutomated ?? config.hideAutomated) rules.push({ count: 'automated_hidden', any: AUTOMATED_HEADERS });
+  if (hideAutomated ?? config.hideAutomated) rules.push({ count: 'automated_hidden', any: AUTOMATED_SEARCH });
   return rules;
+}
+
+/**
+ * What one account's listing hides and checks, for the server it is connected to, as `{ scan, rules }`: hidingRules' part
+ * goes into the server's search, matchScan's is checked here (`want`: has_attachment's answer; scan is undefined with
+ * nothing to check). Automated mail is hidden by the search, except on Gmail (X-GM-EXT-1): it refuses HEADER List-Id "",
+ * and takes over 45 seconds for the other headers in a mailbox of 60,000 emails, so there the scan reads the headers of
+ * the matches (2.3.2).
+ */
+export function listingChecks(client, config, { want, includeIgnored, hideAutomated } = {}) {
+  const hide = hideAutomated ?? config.hideAutomated;
+  const here = hide && hasCap(client, 'X-GM-EXT-1');
+  return {
+    scan: matchScan(config, { want, hideAutomated: here }),
+    rules: hidingRules(config, { includeIgnored, hideAutomated: hide && !here }),
+  };
 }
 
 /**
@@ -110,62 +115,11 @@ async function hiddenCounts(client, folder, query, rules, keep = () => true) {
   return counts;
 }
 
-/** The most messages has_attachment checks in one search_emails call (config.attachmentScanLimit lowers it in tests). */
-export const ATTACHMENT_SCAN_LIMIT = 2000;
-
-/**
- * has_attachment's budget for one call: config.attachmentScanLimit (set only by tests), else ATTACHMENT_SCAN_LIMIT. It
- * must be a whole number of at least 0: anything else would leave the budget NaN, and scanAttachments would never end.
- */
-export function attachmentScanBudget(config) {
-  const n = config.attachmentScanLimit ?? ATTACHMENT_SCAN_LIMIT;
-  if (!Number.isInteger(n) || n < 0) throw new Error('attachmentScanLimit must be a whole number of at least 0');
-  return n;
-}
-
-/** Messages whose structure is fetched in one batch of the has_attachment scan. */
-export const SCAN_BATCH = 100;
-
 /** The most folders an all_folders search searches. */
 export const MAX_SEARCH_FOLDERS = 100;
 
 /** What a listing fetches per message: the summary's fields, the structure for has_attachments, the date for merging. */
 export const LIST_FETCH = { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true };
-
-/**
- * has_attachment's scan of one folder's matches (`newest`: UIDs, newest first), in that order, in batches of the body
- * structure, until `limit` have the wanted answer or the call's budget (`scan.remaining`, shared by every folder) is
- * spent. Returns the matching UIDs in that order; scan counts what it checked and notes when the budget stopped it. A
- * message whose structure the server didn't give can't be judged either way: it is counted in scan.unknown, never as a
- * match or a non-match.
- */
-async function scanAttachments(client, newest, limit, scan) {
-  const found = [];
-  let start = 0;
-  while (start < newest.length && found.length < limit) {
-    if (scan.remaining <= 0) {
-      scan.capped = true;
-      break;
-    }
-    const batch = newest.slice(start, start + Math.min(SCAN_BATCH, scan.remaining));
-    start += batch.length;
-    scan.remaining -= batch.length;
-    const rows = await fetchByUid(client, batch, { bodyStructure: true });
-    // A UID expunged since the SEARCH has no row: it no longer exists, so it is neither scanned nor listed.
-    scan.scanned += rows.length;
-    const byUid = new Map(rows.map((row) => [row.uid, row]));
-    for (const uid of batch) {
-      const row = byUid.get(uid);
-      if (!row) continue;
-      if (!row.bodyStructure) scan.unknown++;
-      else if (hasAttachments(messageParts(row.bodyStructure)) === scan.want) found.push(uid);
-    }
-  }
-  return found.slice(0, limit);
-}
-
-/** How many UIDs one FETCH of INTERNALDATE asks for (as a packed UID set, so the command stays short). */
-const DATE_BATCH = 1000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -250,12 +204,11 @@ async function newestByArrival(client, folder, query, uids, limit, scan, dateLim
   // Newest by UID, built only on the paths that use it.
   const reversed = (byUid) => ({ newest: [...uids].reverse(), byUid });
   if (scan) {
-    if (uids.length <= limit) return reversed(uids.length > scan.remaining);
+    if (uids.length <= limit) return reversed(!scan.covers(uids.length));
     // The dates must leave at least `limit` structure checks, or a folder whose matches just fit the budget would be
     // listed as searched with nothing checked (R2.2, SE2, CO1): it is taken by UID instead and checked as far as the
     // budget goes.
-    if (uids.length + limit > scan.remaining) return reversed(true);
-    scan.remaining -= uids.length;
+    if (!scan.takeDates(uids.length, limit)) return reversed(true);
     return { newest: newestFirst(uids, await arrivalTimes(client, uids)), byUid: false };
   }
   if (uids.length <= limit) return reversed(false);
@@ -298,34 +251,29 @@ async function folderMatches(
   const hidden = await hiddenCounts(client, folder, allMatches, rules);
   const sortable = byDate && hasCap(client, 'SORT') && !(box?.exists > sortLimit);
   const sorted = sortable ? await sortByArrival(client, query) : false;
-  let total;
-  let newest;
+  const matches = sorted || (await searchUids(client, query, folder)).sort((a, b) => a - b);
+  // Every match checked, the folder is listed like any other; else the matches are scanned until `limit` are found.
+  const checked = scan && (await scan.checkEveryMatch(client, matches));
+  const uids = checked ?? matches;
+  const unchecked = checked ? undefined : scan;
+  let newest = uids;
   let byUid = false;
-  if (sorted) {
-    total = sorted.length;
-    newest = sorted;
-  } else {
-    const uids = (await searchUids(client, query, folder)).sort((a, b) => a - b);
-    total = uids.length;
-    if (byDate) ({ newest, byUid } = await newestByArrival(client, folder, query, uids, limit, scan, dateLimit));
+  if (!sorted) {
+    if (byDate) ({ newest, byUid } = await newestByArrival(client, folder, query, uids, limit, unchecked, dateLimit));
     else newest = [...uids].reverse();
   }
-  const wanted = scan ? await scanAttachments(client, newest, limit, scan) : newest.slice(0, limit);
+  const wanted = unchecked ? await unchecked.scanMatches(client, newest, limit) : newest.slice(0, limit);
   // Only the UIDs asked for, once each (fetchByUid): an unsolicited FETCH is never listed (2.3 audit, ST1).
   const msgs = await fetchByUid(client, wanted, LIST_FETCH);
   msgs.sort((a, b) => b.uid - a.uid);
-  return { total, msgs, byUid, hidden };
+  return { total: uids.length, msgs, byUid, hidden };
 }
 
-/** has_attachment's part of a result: what was checked, and whether the cap stopped it. */
-const scanResult = (scan) => ({
-  scanned: scan.scanned,
-  ...(scan.capped ? { scan_limit_reached: true } : {}),
-  ...(scan.unknown ? { structure_unavailable: scan.unknown } : {}),
-});
+/** A result's count: total_matches (`total`), or what a scan that didn't check every match checked (MatchScan.matchCounts). */
+const matchCounts = (scan, total) => (scan ? scan.matchCounts(total) : { total_matches: total });
 
 /**
- * One folder's listing, newest first: total_matches (or, with has_attachment, scanned instead, since only the scanned
+ * One folder's listing, newest first: total_matches (or, with a scan that didn't check every match, scanned, since only the scanned
  * messages are known), and each message summarized, with its preview unless previews is false. With `rules` (B24)
  * the hidden messages are left out and counted (ignored_hidden, automated_hidden); `format` "compact" gives the
  * messages as lines (present).
@@ -333,7 +281,7 @@ const scanResult = (scan) => ({
 export async function listMessages(client, folder, query, limit, { previews = true, scan, rules = [], format } = {}) {
   const { total, msgs, hidden } = await folderMatches(client, folder, query, limit, scan, { rules });
   return {
-    ...(scan ? scanResult(scan) : { total_matches: total }),
+    ...matchCounts(scan, total),
     ...hidden,
     ...(await presentFolder(client, msgs, { previews, format })),
   };
@@ -360,9 +308,10 @@ const MAX_UID = 4294967295;
  * When more than `limit` are new, the oldest `limit` are listed (newest first, as always) with moreNew, so marking
  * them checked never passes over a message the client wasn't shown. `baseline`: also give the folder's highest UID
  * (UIDNEXT - 1, else from a search), for a first mark. `rules` and `format` as for listMessages (B24): the hidden
- * messages are left out of the new ones and counted among them; listed gives the UIDs listed, for the mark.
+ * messages are left out of the new ones and counted among them; listed gives the UIDs listed, for the mark. `scan`
+ * (matchScan's): passedTo is then how far it got when its budget stopped it, which a mark may pass too.
  */
-export async function listMessagesAfter(client, folder, allMatches, limit, { previews = true, after, baseline = false, rules = [], format }) {
+export async function listMessagesAfter(client, folder, allMatches, limit, { previews = true, after, baseline = false, scan, rules = [], format }) {
   const box = await client.mailboxOpen(folder, { readOnly: true });
   // As the folder was opened: a message that arrives later has a UID at or above it.
   const next = box?.uidNext;
@@ -378,25 +327,30 @@ export async function listMessagesAfter(client, folder, allMatches, limit, { pre
         : (await searchUids(client, { all: true }, folder)).reduce((m, u) => Math.max(m, u), 0);
   }
   const query = shownOnly(allMatches, rules);
+  // In the order they are listed up to `limit`: the newest first, or with a stored UID the oldest.
   let uids;
-  let wanted;
   let hidden;
-  let moreNew = false;
   if (stored === null) {
-    uids = (await searchUids(client, query, folder)).sort((a, b) => a - b);
-    wanted = uids.slice(-limit);
+    uids = (await searchUids(client, query, folder)).sort((a, b) => b - a);
     hidden = await hiddenCounts(client, folder, allMatches, rules);
   } else {
     const above = { uid: `${stored + 1}:*` };
     const found = stored >= MAX_UID ? [] : await searchUids(client, { ...query, ...above }, folder);
     uids = found.filter((u) => u > stored).sort((a, b) => a - b);
-    wanted = uids.slice(0, limit);
-    moreNew = uids.length > limit;
     hidden =
       stored >= MAX_UID
         ? Object.fromEntries(rules.map((r) => [r.count, 0]))
         : await hiddenCounts(client, folder, { ...allMatches, ...above }, rules, (u) => u > stored);
   }
+  if (scan) {
+    uids =
+      (await scan.checkEveryMatch(client, uids)) ??
+      (await scan.scanMatches(client, uids, stored === null ? limit : limit + 1));
+  }
+  const wanted = uids.slice(0, limit).sort((a, b) => a - b);
+  // Hiding automated mail here (Gmail), the budget may end before the new messages do: those after passedTo are new too.
+  const passedTo = stored !== null ? scan?.passedTo() : undefined;
+  const moreNew = stored !== null && (uids.length > limit || passedTo !== undefined);
   // Only the UIDs asked for, once each (fetchByUid): listed, highest and the mark come from these rows alone, so an
   // unsolicited FETCH during the command (another client flagging a newer message) never moves the mark past mail
   // not listed (2.3 audit, ST1).
@@ -411,8 +365,9 @@ export async function listMessagesAfter(client, folder, allMatches, limit, { pre
   return {
     box,
     stored,
-    total: uids.length,
+    counts: matchCounts(scan, uids.length),
     moreNew,
+    passedTo,
     highest,
     hidden,
     listed: msgs.map((m) => m.uid),
@@ -470,8 +425,7 @@ export async function searchAllFolders(client, config, query, limit, { previews 
   const hidden = Object.fromEntries(rules.map((r) => [r.count, 0]));
   let total = 0;
   for (const [order, folder] of folders.entries()) {
-    if (scan && scan.remaining <= 0) {
-      scan.capped = true;
+    if (scan?.stopIfSpent()) {
       notScanned.push(folder);
       continue;
     }
@@ -540,7 +494,7 @@ export async function searchAllFolders(client, config, query, limit, { previews 
     ...(failed.length ? { folders_failed: failed } : {}),
     ...(notScanned.length ? { folders_not_scanned: notScanned } : {}),
     ...(byUid.length ? { folders_by_uid: byUid } : {}),
-    ...(scan ? scanResult(scan) : { total_matches: total }),
+    ...matchCounts(scan, total),
     ...hidden,
     ...(duplicates ? { duplicates_skipped: duplicates } : {}),
     ...present(

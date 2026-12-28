@@ -67,9 +67,10 @@ export async function withImap(config, fn) {
     logger: false,
     // Sent as IMAP ID (RFC 2971) when the server advertises it (imapflow does this itself, after STARTTLS): some
     // servers (163.com and other NetEase hosts) refuse SELECT from a client that hasn't identified itself. Only the
-    // name and version: imapflow's own vendor and support-url are cleared (an empty value isn't sent), and nothing
-    // about the OS, user or host is added.
-    clientInfo: { name: 'imap-email-mcp', version: VERSION, vendor: null, 'support-url': null },
+    // name and version: what imapflow adds of its own (vendor and support-url, and from 2.14 on the operating system and
+    // its version) is cleared, since an empty value isn't sent. A field that a later imapflow adds must be cleared here
+    // too; a test shows it.
+    clientInfo: { name: 'imap-email-mcp', version: VERSION, vendor: null, 'support-url': null, os: null, 'os-version': null },
   });
   // An 'error' event with no listener would crash the process. The awaited command reports the
   // failure to the caller; the event is logged to stderr for the operator, an echoed password replaced as in

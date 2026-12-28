@@ -27,6 +27,7 @@ import { extractMessageIds, firstId, replyableId } from '../messageIds.js';
 import { shownInHtml } from '../messageParts.js';
 import { removeOne } from '../move.js';
 import { listMessages } from '../search.js';
+import { refuseNameless } from '../send.js';
 import { oneLine, optionalBool, parseLimit, parseUid, parseWindow, textArg } from '../validation.js';
 import {
   attachmentsProp,
@@ -210,6 +211,9 @@ export const draftHandlers = {
       // UIDs are only unique within one UIDVALIDITY: checked again before the old one is removed (CS7).
       const validity = client.mailbox?.uidValidity;
       const p = old._raw;
+      // A field that is kept must hold only recipients that can be read, or the new version would lose one (2.3.2).
+      const keptFields = ['to', 'cc', 'bcc'].filter((key) => textArg(args, key) === undefined);
+      refuseNameless(p, uid, keptFields, 'the draft is unchanged');
       const pick = (key, current) => textArg(args, key) ?? current;
       // Kept recipients pass through as parsed address objects, so names are not re-quoted (keptAddresses).
       const addr = (key) => oneLine(textArg(args, key)) ?? keptAddresses(p[key]);

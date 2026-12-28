@@ -12,6 +12,51 @@ cut with.
 
 ## [Unreleased]
 
+## [2.3.2] - Unreleased
+
+The fixes of 3.0.1 that 2.3 needs too, most of them from the first tests on a real Gmail mailbox.
+
+**Compatibility:** nothing to change in an existing setup, and Node.js 22 as before; update the clone and run
+`npm install`. No tool, argument, setting, result field or entry point was renamed or removed. On Gmail, `list_emails` with
+`hide_automated` can give `scanned` in place of `total_matches` (Fixed below). `send_draft` and `update_draft` refuse some
+stored drafts that they used to take (Changed below).
+
+### Changed
+
+- **A stored draft's recipient that can't be read is refused, not left out.** `send_draft` left out a name without an address,
+  and two addresses without a comma between them, and sent the email to the others; `update_draft` dropped it from the new
+  version. Both now say which recipient it is, and nothing is sent or changed: give `update_draft` that field again. A
+  recipient that can be read in two ways is refused like that too: `Ann @ Work <ann@example.com>` without quotes around the
+  name, or a name that is another email address, also without quotes. That comes from `mailparser`, which reads addresses
+  with `nodemailer` 11 now; an install of 2.3.1 can have that `mailparser` already, and then such a recipient was left out.
+  Drafts that this server wrote aren't affected, since it puts such names in quotes.
+
+### Fixed
+
+- **On Gmail, `permanent: true` really deletes.** `delete_email` said that the email was deleted for good, but it was still
+  in All Mail: when an email is removed from a folder there, Gmail only takes the label off. Now the server moves it to Trash
+  first and removes it there, so it is gone from every folder. An email that was already in Trash was, and is, deleted for
+  good. If you deleted emails in this way before, search All Mail for them. Also, a connection lost while an email is deleted
+  for good is an error that says that its state isn't known, on every mail server.
+- **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** There, every list and search of a folder with them failed with "The
+  server refused to search", and a search with `all_folders` found nothing and named them all in `folders_failed`: Gmail
+  can't search for the headers that mark automated mail. The server now reads those headers itself on Gmail, and hides the same
+  emails as elsewhere. When over 2,000 emails would need checking, it may check only a part of them, and the result says so:
+  see [Ignoring automated senders](README.md#ignoring-automated-senders). Other mail servers are asked as before.
+- **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first
+  4 KB of HTML hold no text, up to 32 KB are read now. The invisible characters that pad many newsletters (`&zwnj;`, soft
+  hyphens) are left out of every preview, so they no longer take its 160 characters.
+
+### Security
+
+- **`npm audit` finds nothing where the server is installed as a package.** 2.3.1 showed 2 high findings there, from `domutils` under
+  `htmlparser2`. `mailparser` goes to 3.15.15, which has the fixed `domutils` inside it, and `htmlparser2` is no longer
+  installed: the check for HTML that is nested too deeply uses the parser inside `mailparser`. `mailparser` is therefore
+  asked for in that exact version. The `overrides` entry is gone from `package.json`.
+- **The mail server is told only this server's name and version again.** From 2.14 on, `imapflow` adds the operating system and
+  its version to the IMAP ID, and an install of 2.3.1 can have such an `imapflow`. Both are left out now, and `imapflow`
+  goes to 2.15.2, so that the tests run with it.
+
 ## [2.3.1] - 2026-12-24
 
 PR [#106](https://github.com/WebSpiderCA/imap-email-mcp/pull/106); tag [`v2.3.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v2.3.1).

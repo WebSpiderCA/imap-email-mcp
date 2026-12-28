@@ -353,8 +353,8 @@ describe('configuration', () => {
     assert.match(tool('send_draft').description, /cannot be undone/);
     assert.match(tool('send_draft').description, /A draft larger than 25 MiB is refused before anything is sent/);
     assert.match(tool('delete_email').description, /permanent=true, remove it for good \(cannot be undone\): there is no copy in Trash/);
-    assert.match(tool('delete_email').description, /\(source_message says what happened to the original\)/);
-    assert.match(tool('delete_email').description, /With permanent=true.*deleted: false means nothing was removed.*partial: true/);
+    assert.match(tool('delete_email').description, /\(source_message says where it still is\)/);
+    assert.match(tool('delete_email').description, /With permanent=true.*deleted: false means that it was not.*partial: true/);
     for (const name of ['list_emails', 'search_emails', 'list_drafts']) {
       assert.equal(tool(name).inputSchema.properties.previews.type, 'boolean', `${name} takes previews`);
       assert.match(tool(name).description, /seen, flagged, has_attachments .*preview: up to 160 characters/, `${name}: the fields`);

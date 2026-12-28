@@ -904,6 +904,119 @@ describe('the attachment rule and previews, directly', () => {
   });
 });
 
+// A newsletter's HTML often starts with more than 4 KB of styles: its first 4 KB hold no text (B99).
+describe('previews of HTML whose text starts after 4 KB (B99)', () => {
+  const STYLES = `<html><head><style>${'p { color: red } '.repeat(400)}</style></head><body>`;
+  /** The previews of messages with these bodies (HTML, unless a type is given), and each FETCH's UIDs and length. */
+  const previewsOf = async (bodies) => {
+    const { fetchPreviews } = await import('../src/lib/messageParts.js');
+    const parts = bodies.map((body) => (typeof body === 'string' ? ['text/html', body] : body));
+    const fetches = [];
+    const fetchAll = (uids, query) => {
+      const { maxLength } = query.bodyParts[0];
+      fetches.push([uids, maxLength]);
+      const rows = parts.map(([, text], i) => ({
+        seq: i + 1,
+        uid: i + 1,
+        bodyParts: new Map([['1', Buffer.from(text).subarray(0, maxLength)]]),
+      }));
+      // Rows that weren't asked for are dropped by fetchByUid.
+      return Promise.resolve(rows);
+    };
+    const msgs = parts.map(([type], i) => ({
+      uid: i + 1,
+      bodyStructure: { part: '1', type, encoding: '7bit', size: 9 },
+    }));
+    const client = { fetchAll };
+    const previews = await fetchPreviews(client, msgs);
+    return { previews: msgs.map((m) => previews.get(m.uid)), fetches };
+  };
+
+  it('only those are read once more, up to 32 KB', async () => {
+    const { previews, fetches } = await previewsOf([
+      `${STYLES}<p>Hello there</p>`,
+      '<p>Short</p>',
+      `<p>Early</p>${STYLES}`,
+      '<p> </p>',
+      ['text/plain', ' '.repeat(5000) + 'late'],
+      `${STYLES}<p>Second</p>`,
+    ]);
+    assert.deepEqual(previews, ['Hello there', 'Short', 'Early', '', '', 'Second']);
+    assert.deepEqual(fetches, [
+      ['1:6', 4096],
+      ['1,6', 32768],
+    ]);
+  });
+
+  it("the invisible characters that pad a newsletter's first line aren't shown, and aren't text", async () => {
+    const filler = '&#847;&zwnj;&nbsp;&#8199;&shy;&zwj;&#8203;&#xFEFF;'.repeat(20);
+    const { previews, fetches } = await previewsOf([
+      `<div>Sale ends</div><div>${filler}</div><p>Hello</p>`,
+      `<div>${filler}</div>${STYLES}<p>After the styles</p>`,
+    ]);
+    assert.deepEqual(previews, ['Sale ends Hello', 'After the styles']);
+    assert.equal(fetches[1]?.[0], '2');
+  });
+
+  it('no text in 32 KB either: no preview, and no third read', async () => {
+    const { previews, fetches } = await previewsOf([STYLES.repeat(8) + '<p>Far</p>']);
+    assert.deepEqual([previews, fetches.length], [[''], 2]);
+  });
+
+  it('each part number is read again on its own, encoded HTML too, and a server may send the whole part', async () => {
+    const { fetchPreviews } = await import('../src/lib/messageParts.js');
+    const html = (text) => Buffer.from(`${STYLES}<p>${text}</p>`);
+    const base64 = Buffer.from(html('Encoded').toString('base64').replace(/.{76}/g, '$&\r\n'));
+    const mails = [
+      { uid: 1, part: '1', encoding: '7bit', content: html('Whole') },
+      { uid: 2, part: '2', encoding: 'base64', content: base64 },
+      { uid: 3, part: '2', encoding: '7bit', content: html('Gone') },
+    ];
+    const fetches = [];
+    const fetchAll = (uids, query) => {
+      const { key, maxLength } = query.bodyParts[0];
+      fetches.push([key, uids, maxLength]);
+      // Part 1 is sent whole, whatever was asked for. Email 3 is gone by the second read.
+      const there = mails.filter((m) => m.part === key && !(m.uid === 3 && maxLength > 4096));
+      return Promise.resolve(
+        there.map(({ uid, part, content }) => ({
+          seq: uid,
+          uid,
+          bodyParts: new Map([[part, part === '1' ? content : content.subarray(0, maxLength)]]),
+        }))
+      );
+    };
+    const msgs = mails.map(({ uid, part, encoding, content }) => ({
+      uid,
+      bodyStructure: { part, type: 'text/html', encoding, size: content.length },
+    }));
+    const client = { fetchAll };
+    const previews = await fetchPreviews(client, msgs);
+    assert.deepEqual(
+      msgs.map((m) => previews.get(m.uid)),
+      ['Whole', 'Encoded', '']
+    );
+    assert.deepEqual(fetches, [
+      ['1', '1', 4096],
+      ['1', '1', 32768],
+      ['2', '2:3', 4096],
+      ['2', '2:3', 32768],
+    ]);
+  });
+
+  it('nothing is fetched twice when every first read has text', async () => {
+    assert.equal((await previewsOf(['<p>One</p>', '<p>Two</p>'])).fetches.length, 1);
+  });
+
+  it('hostile HTML of 32 KB is still read in time', async () => {
+    const { previewText } = await import('../src/lib/messageParts.js');
+    const start = Date.now();
+    for (let i = 0; i < 100; i++) previewText(Buffer.from('<head'.repeat(6_500)), { type: 'text/html' });
+    const took = Date.now() - start;
+    assert.ok(took < 1_000, `100 previews took ${took} ms`);
+  });
+});
+
 describe('bounded reads: get_email and a reply\'s quote never fetch a huge source whole (B3 F8)', () => {
   /** A multipart message: `first` and `second` are its two parts' text, an attachment of `bytes` base64 bytes in between or after. */
   const big = (subject, bytes, textFirst) => {

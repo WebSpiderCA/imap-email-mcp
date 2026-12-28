@@ -73,13 +73,13 @@ export function organiseTools(config) {
       name: 'delete_email',
       description:
         (config.allowPermanentDelete
-          ? 'Move one email (uid), or many (uids), to Trash. With permanent=true, remove it for good (cannot be undone): there is no copy in Trash, and ' +
-            'deleted: false means nothing was removed; partial: true says it is flagged \\Deleted for the ' +
-            "user's mail client to purge: do not retry. permanent=true takes one uid only: with uids it is refused."
+          ? 'Move one email (uid), or many (uids), to Trash. With permanent=true, remove it for good (cannot be undone): there is no copy in Trash. ' +
+            'deleted: false means that it was not; partial: true then says it is flagged \\Deleted for the ' +
+            "user's mail client to purge, or on Gmail is now in Trash (source_message says which): do not retry. permanent=true takes one uid only: with uids it is refused."
           : 'Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.') +
         ' For one uid:' +
         flaggedHint('deleted', ...SOURCE_FLAGGED) +
-        partialHint('deleted (one uid) is false: the email is still in its folder (source_message says what happened to the original)') +
+        partialHint('deleted (one uid) is false: the email isn\'t gone (source_message says where it still is)') +
         ` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
         '(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; ' +
         'failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in ' +
@@ -103,6 +103,95 @@ export function organiseTools(config) {
       annotations: { readOnlyHint: false, destructiveHint: true },
     },
   ];
+}
+
+/**
+ * Gmail's own ID of a message (X-GM-MSGID, or EMAILID), which it keeps in every folder; imapflow asks for it in each
+ * FETCH. null when there is no such message, or it came without one.
+ */
+async function getEmailId(client, uid) {
+  const row = await client.fetchOne(String(uid), { uid: true }, { uid: true });
+  return (row && row.emailId) || null;
+}
+
+/**
+ * Delete one message for good on Gmail (2.3.2). There an EXPUNGE only takes the folder's label off, and the message stays
+ * in All Mail; only one in Trash (or Spam) is really deleted. So it is moved to Trash first, which takes it out of every
+ * other folder, and then UID EXPUNGE there names the UID that the move gave, once the message there is seen to have the
+ * same ID: with a wrong UID, or one from before Trash was numbered anew, another message would be gone for good.
+ * `folder` is open read-write and has the message. Without a Trash folder over IMAP, or an ID, it is refused before any
+ * change; a connection lost after the move or the copy is an error that says where the message may be.
+ */
+async function expungeGmail(client, uid, folder) {
+  // Gmail's own Trash, not IMAP_TRASH_FOLDER's: nothing is deleted from a label that the user chose instead.
+  // imapflow also gives the role to a folder that is only named so ("name"): a label called Trash isn't the real one.
+  const trash = (await client.list()).find((box) => box.specialUse === '\\Trash' && box.specialUseSource === 'extension')?.path;
+  if (!trash) {
+    throw new InputError(
+      "Gmail deletes for good only from its Trash, which it doesn't show here: turn on Show in IMAP for Trash in Gmail's settings, under Labels. Nothing was changed."
+    );
+  }
+  if (await sameFolder(client, trash, folder)) return expunge(client, uid, folder);
+  const emailId = await getEmailId(client, uid);
+  if (emailId === null) {
+    throw new Error(`Gmail didn't give the ID of UID ${uid}, without which another email could be deleted for good. Nothing was changed.`);
+  }
+  const { newUid, original } = await moveOne(client, uid, trash);
+  /** The result when the message is still somewhere. */
+  const left = (sourceMessage) => ({ deleted: false, partial: true, permanent: true, uid, folder, source_message: sourceMessage });
+  // Read off a lost connection, a refusal may not be one (as in expunge).
+  if (original !== 'removed' && !client.usable) {
+    throw new Error(
+      `The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too`
+    );
+  }
+  if (original !== 'removed') return left(`copied to "${trash}", and still in "${folder}" (do not retry)`);
+  const uidNotKnown = `moved to "${trash}", but not removed there: its new UID isn't known (do not retry)`;
+  if (newUid === null) return left(uidNotKnown);
+  let outcome;
+  try {
+    await client.mailboxOpen(trash);
+    if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
+    outcome = await expunge(client, newUid, trash);
+  } catch (err) {
+    if (client.usable) return left(`moved to "${trash}" as UID ${newUid}, but not removed there`);
+    throw new Error(
+      `The connection was lost while deleting UID ${uid} for good: it was moved to "${trash}" as UID ${newUid}, and may still be there`,
+      { cause: err }
+    );
+  }
+  return outcome.deleted
+    ? { deleted: true, permanent: true, uid, folder }
+    : left(`moved to "${trash}" as UID ${newUid}, but not removed there`);
+}
+
+/**
+ * Delete one message for good from the open folder, on a server with UIDPLUS, by UID EXPUNGE of its UID alone (removeOne).
+ * A connection lost meanwhile is an error that says the state isn't known.
+ */
+async function expunge(client, uid, folder) {
+  // The caller's UIDPLUS check means removeOne expunges; its other outcomes are still reported, so a change to either
+  // check can't turn into a "deleted" for a message that is still in the folder.
+  const removed = await removeOne(client, uid);
+  if (removed === 'removed') return { deleted: true, permanent: true, uid, folder };
+  // Read off a lost connection, a refusal may not be one: the server may have done it before that.
+  if (!client.usable) {
+    throw new Error(
+      `The connection was lost while deleting UID ${uid} for good (its state is unknown: check "${folder}" before retrying)`
+    );
+  }
+  // flagged but not purged is partial, like a copy whose original stayed; refused outright changed nothing
+  return {
+    deleted: false,
+    ...(removed === 'flagged-deleted' ? { partial: true } : {}),
+    permanent: true,
+    uid,
+    folder,
+    source_message:
+      removed === 'flagged-deleted'
+        ? 'flagged \\Deleted but not removed: your mail client will purge it (do not retry)'
+        : 'unchanged: the server refused to flag it as deleted',
+  };
 }
 
 export const organiseHandlers = {
@@ -231,24 +320,7 @@ export const organiseHandlers = {
             'This server lacks UIDPLUS, so permanent deletion would also purge other deleted messages. Refusing; move it to Trash instead.'
           );
         }
-        // The UIDPLUS check above means removeOne expunges; its other outcomes are still reported, so a change to
-        // either check can't turn into a "deleted" for a message that is still in the folder.
-        const removed = await removeOne(client, uid);
-        if (removed !== 'removed') {
-          // flagged but not purged is partial, like a copy whose original stayed; refused outright changed nothing
-          return {
-            deleted: false,
-            ...(removed === 'flagged-deleted' ? { partial: true } : {}),
-            permanent: true,
-            uid,
-            folder,
-            source_message:
-              removed === 'flagged-deleted'
-                ? 'flagged \\Deleted but not removed: your mail client will purge it (do not retry)'
-                : 'unchanged: the server refused to flag it as deleted',
-          };
-        }
-        return { deleted: true, permanent: true, uid, folder };
+        return hasCap(client, 'X-GM-EXT-1') ? expungeGmail(client, uid, folder) : expunge(client, uid, folder);
       }
       const trash = await requireSpecialFolder(client, config, 'trash');
       if (await sameFolder(client, trash, folder)) {

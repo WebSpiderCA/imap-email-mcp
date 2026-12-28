@@ -7,7 +7,7 @@
 
 import addressparser from 'nodemailer/lib/addressparser';
 import { InputError } from './errors.js';
-import { dateValue } from './format.js';
+import { codePointCut, dateValue } from './format.js';
 import { requireSpecialFolder, searchUids } from './imapClient.js';
 import { extractMessageIds, messageIdOf } from './messageIds.js';
 import { fetchByUid } from './messageParts.js';
@@ -181,6 +181,29 @@ export function envelopeRecipients(parsed) {
   // mailparser gives one address object per header, or an array of them when a header repeats
   for (const key of ['to', 'cc', 'bcc']) for (const obj of [].concat(parsed[key] || [])) walk(obj.value);
   return [...seen.values()];
+}
+
+/** The most characters (code points) of a recipient that refuseNameless quotes. */
+const MAX_QUOTED_NAME = 200;
+
+/**
+ * Refuse a stored draft's recipient that has a name but no address (2.3.2), in the headers `fields` of the draft as
+ * mailparser parsed it: one that was still being typed in a mail program, or that can be read in two ways, such as
+ * `Bob @ Work <bob@example.com>` without quotes. It is in the header that the user sees, but the email wouldn't go
+ * there, and a new version would lose it. `outcome`: how the error goes on, such as "nothing was sent".
+ */
+export function refuseNameless(parsed, uid, fields, outcome) {
+  for (const field of fields) {
+    const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value || []);
+    const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
+    if (!nameless) continue;
+    const end = codePointCut(nameless.name, MAX_QUOTED_NAME);
+    const name = end === -1 ? nameless.name : `${nameless.name.slice(0, end)}…`;
+    throw new InputError(
+      `Draft UID ${uid} has ${JSON.stringify(name)} in ${field}, which can't be read as a recipient; ${outcome}. ` +
+        `Give update_draft ${field} again, with every recipient's address`
+    );
+  }
 }
 
 /** The envelope sender: the address in EMAIL_FROM (never a display name). */
