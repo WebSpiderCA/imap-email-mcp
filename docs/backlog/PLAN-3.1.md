@@ -292,6 +292,8 @@ display name (`Sales <sales@example.com>`). At most 20.
 
 ### Gmail live validation
 
+**Started early, in 3.0.1** ([its D68](PLAN-3.0.1.md#decisions)): the reading part ran on 2026-12-27. What is below is the plan as it was.
+
 Moved here from 3.0's close (3.0's D63, the owner, 2026-12-24: "We can do Gmail in v3.1 and backport any fixes"). It has no PR of its own unless it finds
 something.
 

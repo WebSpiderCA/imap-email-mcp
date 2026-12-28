@@ -2,7 +2,7 @@
 
 **Focus:** dependencies only. A patch release after 3.0.0 and before 3.1, so that 3.1 holds features only (D60, the owner,
 2026-12-24: "Make it a 3.0.1 release so 3.1 is just features not dependants"). No new feature, and no tool changes. It starts when the
-owner says so (3.0's D65). One fix was added since (D67): B98, found when the server was first tried on a real Gmail mailbox.
+owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also tests what 3.0 already does on real mailboxes, and fixes what that finds. New features still wait for 3.1.
 
 **Why:** an install of 3.0.0 shows 5 high `npm audit` findings, all from `domutils` under `mailparser`. This repository's
 `overrides` don't reach an install, and packing `mailparser` inside the package broke npm commands for users
@@ -16,6 +16,7 @@ owner says so (3.0's D65). One fix was added since (D67): B98, found when the se
 | **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; reviewed by omp |
 | **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; reviewed by omp |
 | **B98** | `hide_automated` works on Gmail | S | Built |
+| **B99** | Previews of newsletters | S | Built |
 
 ## B96
 
@@ -76,8 +77,16 @@ the newest until `limit` are found. `src/lib/automated.ts` holds the rule once, 
 **Checked on the real mailbox**, read-only, against a separate reading of the headers: the same emails for limits 20, 50 and 100 (1.6 to 2.5 seconds), a
 full count for 30 days, all folders, `has_attachment`, and 299 new emails in 3 pages, each shown once. No flag changed.
 
-**Left from the same test:** 10 of the newest 50 emails had no preview. All are HTML only, and `get_email` does give their text. In at least 4 of
-them styles fill the 4,096 bytes that a preview reads.
+## B99
+
+From the same test: 28 of the newest 100 emails had no preview, though `get_email` gave their text. All are HTML only, and their text starts 4 to 12 KB in,
+after the styles, where a preview read 4 KB. Now the HTML bodies that go on after 4 KB and have shown no text are fetched once more, up to 32 KB. The
+others are read as before. On the real mailbox none of the 100 is blank now; the list took 3.1 to 3.5 seconds, 1.5 to 2.1 without previews.
+
+- **Fillers:** 25 of the 100 then showed `&zwnj;`. That reference and `&zwj;` and `&shy;` are decoded, and U+00AD and U+034F are dropped like the zero-width
+  characters before them.
+- **Time:** the pattern that removes styles took 49 ms for 32 KB of unclosed `<head`, so 5 seconds for a list of 100. It is linear now, and gives the same text on
+  400,000 generated pieces of HTML.
 
 ## Decisions
 
@@ -85,6 +94,7 @@ them styles fill the 4,096 bytes that a preview reads.
 |---|---|---|
 | D66 | 2026-12-27 | The owner ("Accept it"): with the fixed `mailparser`, a stored draft's recipient that can be read in two ways is refused by `send_draft` and `update_draft`, and shown as one text in quotes when read ([B96](specs/B96-mailparser-fixed-release.md)). |
 | D67 | 2026-12-27 | The owner ("Fix it"): `hide_automated` on Gmail is fixed in 3.0.1, as B98, though the release was to hold dependencies only. |
+| D68 | 2026-12-27 | The owner ("We can do more in 3.0.1 better to test existing functionality before 3.1"): the Gmail live validation, planned for 3.1 (3.0's D63), is done in 3.0.1, with its fixes. |
 
 ## Close
 

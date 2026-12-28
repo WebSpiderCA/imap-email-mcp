@@ -1677,6 +1677,80 @@ describe("previews from a server that ignores the partial fetch (R3.0a)", () => 
 	});
 });
 
+// A newsletter's HTML often starts with more than 4 KB of styles: its first 4 KB hold no text (B99).
+describe("previews of HTML whose text starts after 4 KB (B99)", () => {
+	const STYLES = `<html><head><style>${"p { color: red } ".repeat(400)}</style></head><body>`;
+	/** The previews of messages with these bodies (HTML, unless a type is given), and each FETCH's UIDs and length. */
+	const previewsOf = async (
+		bodies: (string | [type: string, text: string])[],
+	): Promise<{ previews: (string | undefined)[]; fetches: [uids: string, maxLength: number][] }> => {
+		const { fetchPreviews } = await import("../src/lib/messageParts.ts");
+		const parts = bodies.map((body): [string, string] => (typeof body === "string" ? ["text/html", body] : body));
+		const fetches: [string, number][] = [];
+		const fetchAll = (uids: string, query: { bodyParts: [{ maxLength: number }] }): Promise<unknown[]> => {
+			const { maxLength } = query.bodyParts[0];
+			fetches.push([uids, maxLength]);
+			const rows = parts.map(([, text], i) => ({
+				seq: i + 1,
+				uid: i + 1,
+				bodyParts: new Map([["1", Buffer.from(text).subarray(0, maxLength)]]),
+			}));
+			// Rows that weren't asked for are dropped by fetchByUid.
+			return Promise.resolve(rows);
+		};
+		const msgs = parts.map(([type], i) => ({
+			uid: i + 1,
+			bodyStructure: { part: "1", type, encoding: "7bit", size: 9 },
+		}));
+		const client = { fetchAll } as unknown as Parameters<typeof fetchPreviews>[0];
+		const previews = await fetchPreviews(client, msgs);
+		return { previews: msgs.map((m) => previews.get(m.uid)), fetches };
+	};
+
+	it("only those are read once more, up to 32 KB", async () => {
+		const { previews, fetches } = await previewsOf([
+			`${STYLES}<p>Hello there</p>`,
+			"<p>Short</p>",
+			`<p>Early</p>${STYLES}`,
+			"<p> </p>",
+			["text/plain", " ".repeat(5000) + "late"],
+			`${STYLES}<p>Second</p>`,
+		]);
+		assert.deepEqual(previews, ["Hello there", "Short", "Early", "", "", "Second"]);
+		assert.deepEqual(fetches, [
+			["1:6", 4096],
+			["1,6", 32768],
+		]);
+	});
+
+	it("the invisible characters that pad a newsletter's first line aren't shown, and aren't text", async () => {
+		const filler = "&#847;&zwnj;&nbsp;&#8199;&shy;&zwj;&#8203;&#xFEFF;".repeat(20);
+		const { previews, fetches } = await previewsOf([
+			`<div>Sale ends</div><div>${filler}</div><p>Hello</p>`,
+			`<div>${filler}</div>${STYLES}<p>After the styles</p>`,
+		]);
+		assert.deepEqual(previews, ["Sale ends Hello", "After the styles"]);
+		assert.equal(fetches[1]?.[0], "2");
+	});
+
+	it("no text in 32 KB either: no preview, and no third read", async () => {
+		const { previews, fetches } = await previewsOf([STYLES.repeat(8) + "<p>Far</p>"]);
+		assert.deepEqual([previews, fetches.length], [[""], 2]);
+	});
+
+	it("nothing is fetched twice when every first read has text", async () => {
+		assert.equal((await previewsOf(["<p>One</p>", "<p>Two</p>"])).fetches.length, 1);
+	});
+
+	it("hostile HTML of 32 KB is still read in time", async () => {
+		const { previewText } = await import("../src/lib/messageParts.ts");
+		const start = Date.now();
+		for (let i = 0; i < 100; i++) previewText(Buffer.from("<head".repeat(6_500)), { type: "text/html" });
+		const took = Date.now() - start;
+		assert.ok(took < 1_000, `100 previews took ${took} ms`);
+	});
+});
+
 describe("one email can't make a result too long to use (R3.0a)", () => {
 	const L = LAYOUTS.gmail;
 	/** The most characters one message may take in a listing, and one read with a short text. */

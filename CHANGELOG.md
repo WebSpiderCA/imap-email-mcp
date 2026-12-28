@@ -13,7 +13,7 @@ cut with.
 
 ## [Unreleased]
 
-Newer dependencies, and a fix for Gmail.
+Newer dependencies, and fixes from the first tests on a real Gmail mailbox.
 
 **Compatibility:** nothing to change in an existing setup. No tool, argument, setting or result field was renamed or removed.
 On Gmail, `list_emails` with `hide_automated` can give `scanned` in place of `total_matches` (Fixed below). `send_draft` and `update_draft` refuse some stored drafts that they used to take (Changed below).
@@ -35,6 +35,9 @@ On Gmail, `list_emails` with `hide_automated` can give `scanned` in place of `to
   itself on Gmail, and hides the same emails as elsewhere. It checks at most 2,000 emails in a call, the newest first. When there
   are more, the result has `scanned` in place of `total_matches`, `automated_hidden` counts only the emails checked, and with `new_only` a mark
   can move to the last email checked. Other mail servers are asked as before.
+- **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first 4 KB of
+  HTML hold no text, up to 32 KB are read now. The invisible characters that pad many newsletters (`&zwnj;`, soft hyphens) are left out
+  of every preview, so they no longer take its 160 characters.
 
 ### Security
 
