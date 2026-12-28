@@ -370,7 +370,8 @@ type FlagRefusal = { reason: string; stop: boolean };
  * @param uid The message's UID, already through parseUid.
  * @param add The flags to add; none skips it.
  * @param remove The flags to remove; none skips it.
- * @return A promise of null when nothing was refused, else the first refusal. Rejects with imapflow's error, as on a lost connection.
+ * @return A promise of null when nothing was refused, else the refusal to report: the one that asks to wait, or the first with
+ *   words. Rejects with imapflow's error, as on a lost connection.
  */
 async function changeFlags(
 	client: ImapFlow,

@@ -1079,7 +1079,7 @@ export function storedSignatureBlocks(stored: Pick<ParsedMail, "text" | "html">)
  * signature as whole lines (any line endings), with the current signature or the stored draft's own block (so an
  * edit of the draft's own body keeps the signature it was written with after SIGNATURE_FILE changed, and never gets
  * a second). Either counts only above a forwarded text, whose own signature can be the same: the user may forward an email
- * of theirs. Any other "-- " line is the body's own text, and the body is signed.
+ * of theirs. With any other "-- " line the body is signed.
  *
  * @param text The new body; undefined is taken as "".
  * @param signature The current signature.
@@ -1087,25 +1087,32 @@ export function storedSignatureBlocks(stored: Pick<ParsedMail, "text" | "html">)
  * @return true when the body holds a "-- " line and then either block as whole lines, above a forwarded text; false otherwise.
  */
 export const textHasSignature = (text: string | undefined, signature: string, stored: string | null): boolean => {
-	const own = `${splitForwardInText(`\n${lfText(text)}\n`).own}\n`;
-	return own.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
+	const whole = `\n${lfText(text)}\n`;
+	const forward = whole.search(FORWARD_IN_TEXT);
+	/** Whether a block stands above any forwarded text. The signature itself may hold a line like that text's first, so it counts by where it starts. */
+	const isAbove = (block: string): boolean => {
+		const start = whole.indexOf(`\n-- \n${block}\n`);
+		return start !== -1 && (forward === -1 || start < forward);
+	};
+	return isAbove(signature) || Boolean(stored && isAbove(stored));
 };
 
 /**
- * Whether some HTML has "-- <br>" and then `block` as whole lines, outside a quote (matchesOutsideQuotes). In
- * HTML any tag counts as the start or the end of a line.
+ * Whether some HTML has "-- <br>" and then `block` as whole lines, outside a quote (matchesOutsideQuotes) and above a
+ * forwarded text: the block itself may hold a line like that text's first. In HTML any tag counts as the start or the end of a line.
  *
  * @param html The HTML to search.
  * @param block The signature as HTML.
  * @return true when it has.
  */
 function hasHtmlBlock(html: string, block: string): boolean {
-	return matchesOutsideQuotes(html, SIGNATURE_IN_HTML).some(({ end }) => {
+	const forward = forwardStartInHtml(html);
+	return matchesOutsideQuotes(html, SIGNATURE_IN_HTML).some(({ start, end }) => {
+		if (forward !== -1 && start >= forward) return false;
 		const next = end + block.length;
-		return (
-			html.startsWith(block, end) &&
-			(block.endsWith(">") || /^\s*(?:<|$)/.test(html.slice(next, next + MAX_ELEMENT_CHARS)))
-		);
+		const rest = html.slice(next, next + MAX_ELEMENT_CHARS);
+		const isLineEnd = block.endsWith(">") || next === forward || /^\s*(?:<|$)/.test(rest);
+		return html.startsWith(block, end) && isLineEnd;
 	});
 }
 
@@ -1118,8 +1125,8 @@ function hasHtmlBlock(html: string, block: string): boolean {
  * @return true when the HTML holds "-- <br>" and then either block, above a forwarded text; false otherwise.
  */
 export const htmlHasSignature = (html: string | undefined, signature: string, stored: string | null): boolean => {
-	const { own } = splitForwardInHtml(String(html ?? ""));
-	return hasHtmlBlock(own, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(own, stored));
+	const whole = String(html ?? "");
+	return hasHtmlBlock(whole, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(whole, stored));
 };
 
 /**

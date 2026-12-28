@@ -360,8 +360,10 @@ const UPDATE_DRAFT_INPUT = z.object({
 	),
 	signature: switchProp(
 		"With a new body or html: append the user's signature (SIGNATURE_FILE) unless that body already holds the " +
-			'block this server writes ("-- " then the current signature, or the draft\'s own block as saved), so it never ' +
-			'appears twice; any other "-- " line is your text. A kept body stays as saved. Default true; false leaves it out.',
+			'block this server writes ("-- " then the current signature, or the draft\'s own block as saved), so it is ' +
+			'never added twice. With any other "-- " line it is appended too; below a forwarded text that line is its ' +
+			"sender's, and the signature goes above that text. " +
+			"A kept body stays as saved. Default true; false leaves it out.",
 	),
 	...attachmentsProp,
 });

@@ -141,7 +141,7 @@ that gives `false` without sending anything can't get an earlier one's words any
 
 ## B102
 
-While the fixes were carried back to 2.0 to 2.3 (D70), each fault found in one version was tried on all of them. 3.0.1 had these too. The tests are in `results.test.ts`, `recipients.test.ts`, `read.test.ts`, `send.test.ts`, `drafts.test.ts`, `organise.test.ts`, `refusals.test.ts`, `config.test.ts`, `credentials.test.ts` and `statelock.test.ts`.
+While the fixes were carried back to 2.0 to 2.3 (D70), each fault found in one version was tried on all of them. 3.0.1 had these too. The tests are in `results.test.ts`, `recipients.test.ts`, `read.test.ts`, `send.test.ts`, `drafts.test.ts`, `organise.test.ts`, `refusals.test.ts`, `config.test.ts`, `credentials.test.ts`, `statelock.test.ts` and `docs.test.ts`.
 
 - A connection lost after the copy: `move_email`, `delete_email` and `send_draft` said that the server refused. The original may be gone or not, so the result says that it may still be there.
 - Two calls on one draft whose UID changed meanwhile: `send_draft` could send a draft that `update_draft` was replacing.

@@ -2201,6 +2201,27 @@ describe("plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
 					isSigned ? html : `${html}<br><br>-- <br>New Me`,
 				);
 			}
+			// A signature that itself holds a line like a forwarded text's first
+			writeFileSync(own, `My Sig\n\n${line}\nMore`);
+			const inIt = `-- \nMy Sig\n\n${line}\nMore`;
+			for (const [i, below] of ["", `\n\n${line}\nhi`].entries()) {
+				const subject = `line in the signature ${i}`;
+				const body = `ok\n\n${inIt}${below}`;
+				const html = body.replaceAll("\n", "<br>");
+				const made = await call(client, "create_draft", {
+					to: "bob@example.com",
+					subject,
+					body: "ok",
+					html: "ok",
+					signature: false,
+				});
+				assert.equal(made.created, true, JSON.stringify(made));
+				const res = await call(client, "update_draft", { uid: (await latest(subject)).uid, body, html });
+				assert.equal(res.updated, true, JSON.stringify(res));
+				const { parsed } = await latest(subject);
+				assert.deepEqual([String(parsed.text).trimEnd(), String(parsed.html).trimEnd()], [body, html]);
+			}
+			writeFileSync(own, "New Me");
 			// An old signature that is moved below a forwarded text is part of that text.
 			const made = await call(client, "create_draft", { to: "bob@example.com", subject: "moved", body: "see" });
 			assert.equal(made.created, true, JSON.stringify(made));

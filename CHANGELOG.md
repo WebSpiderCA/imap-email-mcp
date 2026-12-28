@@ -58,7 +58,7 @@ draft` without a reason. Now the mail server's own words follow, as in `(the ser
   addresses with blanks at the `@`, and a group without a name. Taken: a name with a quoted address in it (`Ann "ann@x.com" Lee <ann@x.com>`).
   `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped next to addresses.
 - **The results of a draft and a send have limits too,** as a list has: 100 addresses and 100 files, with the number of the others in fields such as
-  `accepted_not_listed` and `kept_attachments_not_listed`. A very long subject, Message-ID or sender in them is cut. `download_attachment` lists at most 200 attachments and counts the rest.
+  `accepted_not_listed` and `kept_attachments_not_listed`. A very long subject, Message-ID or sender from an email is cut in them. `download_attachment` lists at most 200 attachments and counts the rest.
 - **`send_draft` answers in time when the mail server is silent after the send.** It could wait 5 minutes; it is `IMAP_CONNECTION_TIMEOUT`
   (15 seconds) now, and longer for a large message.
 - **`from_changed` is there for a draft without a sender too,** with `from: null`.

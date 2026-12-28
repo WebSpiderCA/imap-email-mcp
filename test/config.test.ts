@@ -732,7 +732,7 @@ describe("configuration", () => {
 			assert.match(tool(name).description, /A draft over 50 MiB is refused\./, name);
 		assert.match(
 			tool("update_draft").inputSchema.properties.signature.description,
-			/already holds the block this server writes \("-- " then the current signature, or the draft's own block as saved\).*any other "-- " line is your text/,
+			/already holds the block this server writes \("-- " then the current signature, or the draft's own block as saved\).*never added twice\..*any other "-- " line it is appended too; below a forwarded text that line is its sender's/,
 		);
 		const offTools = toolDefinitions(load(base));
 		assert.doesNotMatch(

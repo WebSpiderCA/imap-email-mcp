@@ -675,6 +675,8 @@ describe("recipients: what an address and a name are", () => {
 			"Ann <ann@x.com> <bob>, cat@x.com",
 			'team: Ann <ann@x.com> "Bob" <bob>;',
 			"Ann <ann@x.com> <bob",
+			"Ann <@a.com,@b.com:ann@x.com> <bob>",
+			"Ann <ann@x.com> (see <bob>",
 			"ann @ x.com bob @ y.com",
 			"ann@[x y]",
 			"'ann@x.com'",
