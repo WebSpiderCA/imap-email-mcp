@@ -16,8 +16,10 @@ import {
 	inbox,
 	inspect,
 	type InspectedMessage,
+	type LayoutFolder,
 	type LayoutName,
 	LAYOUTS,
+	type LayoutStorage,
 	MUTATING_COMMANDS,
 	recordCommands,
 	refuse,
@@ -217,7 +219,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.deepEqual(tool("move_email").inputSchema.required, ["target_folder"]);
 			assert.match(
 				tool("move_email").description,
-				/partial: true there means the UIDs in partial_uids were copied but are still in the source folder: do not retry those/,
+				/partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source folder: do not retry those/,
 			);
 			assert.match(
 				tool("move_email").description,
@@ -233,7 +235,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 			assert.match(
 				tool("mark_email").description,
-				/not_updated \(the server refused a change for those, or the connection was lost during it; the other change may have been made; marking them again is safe\) and not_attempted/,
+				/not_updated \(the server refused a change for those or asked to wait, or the connection was lost during it; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/,
 			);
 			assert.match(
 				tool("mark_email").description,
@@ -422,7 +424,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 				assert.match(tool.description, /^Move one email \(uid\), or many \(uids\), to Trash/);
 				assert.match(
 					tool.description,
-					/partial and partial_uids: copied to Trash but still in the folder, do not retry those/,
+					/partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those/,
 				);
 				assert.match(tool.description, /with deleted_to, the Trash folder, in place of to/);
 				assert.match(
@@ -691,7 +693,7 @@ describe("a server that refuses to copy", () => {
 			["delete_email", { uid: 9 }, LAYOUTS.plain.trash],
 		] as const) {
 			const res = await call(mcp, tool, args);
-			assert.match(res.error, /Server refused to copy UID 9 to ".*"; nothing changed/, tool);
+			assert.match(res.error, /Server refused to copy UID 9 to ".*" \(the server said "No"\); nothing changed/, tool);
 			assert.ok(!byUid(await inspect(port, "INBOX"), 9).flags.includes("\\Deleted"), `${tool}: original not flagged`);
 			assert.ok(!(await inspect(port, target)).some((m) => m.parsed.subject === "Message 9"), `${tool}: no copy`);
 		}
@@ -739,7 +741,10 @@ describe("servers that refuse part of a move", () => {
 	it("a refused MOVE and COPY change nothing", async () => {
 		await withServer("gmail", [refuse("UID MOVE"), refuse("UID COPY")], async (mcp, port) => {
 			const moved = await call(mcp, "move_email", { uid: 9, target_folder: "Archive" });
-			assert.match(moved.error, /Server refused to move or copy UID 9 to "Archive"; nothing changed/);
+			assert.match(
+				moved.error,
+				/Server refused to move or copy UID 9 to "Archive" \(the server said "No"\); nothing changed/,
+			);
 			assert.ok((await inspect(port, "INBOX")).some((m) => m.uid === 9 && !m.flags.includes("\\Deleted")));
 			assert.ok(!(await inspect(port, "Archive")).some((m) => m.parsed.subject === "Message 9"));
 		});
@@ -892,7 +897,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			const res = await call(mcp, "move_email", { uids: [13, 15, 17], target_folder: LAYOUTS.plain.archive });
 			assert.ok(!res.error, res.error);
 			assert.deepEqual([res.moved, res.partial, res.partial_uids, res.failed], [[13, 17], true, [15], undefined]);
-			assert.match(textFor(res.source_message, 15), /^still in the source folder: copied.*\(do not retry\)$/);
+			assert.match(
+				textFor(res.source_message, 15),
+				/^still in the source folder: copied.*deleted \(the server said "No"\) \(do not retry\)$/,
+			);
 			assert.match(textFor(res.source_message, 13), /^flagged \\Deleted in the source folder/);
 			const inbox = await inspect(port, "INBOX");
 			assert.ok(!byUid(inbox, 15).flags.includes("\\Deleted"), "UID 15 is still there, unflagged");
@@ -906,7 +914,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			assert.ok(!res.error, res.error);
 			assert.deepEqual([res.moved, res.partial, res.not_attempted], [[13, 17], undefined, undefined]);
 			assert.deepEqual(Object.keys(res.failed), ["15"]);
-			assert.match(textFor(res.failed, 15), /^Server refused to copy UID 15 to "INBOX\.Archive"; nothing changed$/);
+			assert.match(
+				textFor(res.failed, 15),
+				/^Server refused to copy UID 15 to "INBOX\.Archive" \(the server said "No"\); nothing changed$/,
+			);
 			assert.equal(textFor(res.source_message, 15), undefined);
 			assert.ok(!byUid(await inspect(port, "INBOX"), 15).flags.includes("\\Deleted"));
 			assert.deepEqual((await inspect(port, LAYOUTS.plain.archive)).map((m) => m.parsed.subject).sort(), [
@@ -1060,7 +1071,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 				"source_message",
 			]);
 			assert.deepEqual([res.moved, res.partial, res.partial_uids, res.deleted_to], [[13, 17, 19], true, [15], trash]);
-			assert.match(textFor(res.source_message, 15), /^still in the source folder: copied.*\(do not retry\)$/);
+			assert.match(
+				textFor(res.source_message, 15),
+				/^still in the source folder: copied.*deleted \(the server said "No"\) \(do not retry\)$/,
+			);
 			assert.match(textFor(res.source_message, 13), /^flagged \\Deleted in the source folder/);
 			assert.ok(
 				!byUid(await inspect(port, "INBOX"), 15).flags.includes("\\Deleted"),
@@ -1125,9 +1139,10 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 	});
 
 	it("a refused STORE leaves only that UID not_updated", async () => {
-		await withServer("gmail", [refuse("UID STORE", forUid(5))], async (mcp, port) => {
+		await withServer("gmail", [refuse("UID STORE", forUid(5), "Over the limit")], async (mcp, port) => {
 			const res = await call(mcp, "mark_email", { uids: [3, 5, 7], flagged: true });
 			assert.ok(!res.error, res.error);
+			assert.equal(res.reason, 'the server refused (the server said "Over the limit")', "kept after UID 7 went well");
 			assert.deepEqual([res.updated, res.not_updated, res.not_found], [[3, 7], [5], []]);
 			const inbox = await inspect(port, "INBOX");
 			assert.deepEqual(
@@ -1142,17 +1157,242 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			const mark = (args: ToolArgs): Promise<Reply<"mark_email">> => call(mcp, "mark_email", { uid: 5, ...args });
 			assert.deepEqual(await mark({ flagged: true }), { uid: 5, folder: "INBOX", flags: ["\\Flagged"] });
 			const res = await mark({ seen: true, flagged: false });
-			assert.deepEqual(res, { uid: 5, folder: "INBOX", flags: [], not_updated: [5] });
+			assert.deepEqual(res, {
+				uid: 5,
+				folder: "INBOX",
+				flags: [],
+				not_updated: [5],
+				reason: 'the server refused (the server said "No")',
+			});
 			assert.deepEqual(byUid(await inspect(port, "INBOX"), 5).flags, []);
 		});
 		await withServer("gmail", [refuse("UID STORE", forUid(5, /-FLAGS/i))], async (mcp) => {
 			const res = await call(mcp, "mark_email", { uid: 5, seen: true, flagged: false });
-			assert.deepEqual(res, { uid: 5, folder: "INBOX", flags: ["\\Seen"], not_updated: [5] }, "a refused removal too");
+			assert.deepEqual(
+				res,
+				{
+					uid: 5,
+					folder: "INBOX",
+					flags: ["\\Seen"],
+					not_updated: [5],
+					reason: 'the server refused (the server said "No")',
+				},
+				"a refused removal too",
+			);
 		});
 		assert.match(
 			// No setting changes mark_email's text.
 			organiseTools({ allowPermanentDelete: false }).find((t) => t.name === "mark_email")?.description ?? "",
-			/With uid the result has the email's flags as they are now, and not_updated/,
+			/With uid the result has the email's flags as they are now, and not_updated and reason/,
 		);
+	});
+});
+
+// Gmail's EXPUNGE takes a label off and leaves the message in All Mail; only Trash really deletes (seen on a real mailbox).
+describe("delete_email permanent=true on Gmail goes by way of Trash (B100)", () => {
+	const TRASH = LAYOUTS.gmail.trash;
+	/** Runs `test` against a new Gmail mock, with the mutating commands and SELECTs that it was sent. */
+	const onGmail = async (
+		test: (mcp: Client, port: number, commands: string[]) => Promise<void>,
+		plugins: MockPlugin[] = [],
+	): Promise<void> => {
+		const commands: string[] = [];
+		const imap = await startImap("gmail", [
+			"X-GM-EXT-1",
+			...plugins,
+			recordCommands(["SELECT", ...MUTATING_COMMANDS], commands),
+		]);
+		const { port } = imap.address();
+		const mcp = await connectMcp(envFor(port, { ALLOW_PERMANENT_DELETE: "true" }));
+		try {
+			await test(mcp, port, commands);
+		} finally {
+			await mcp.close();
+			await new Promise<void>((resolve) => imap.close(resolve));
+		}
+	};
+	const subjects = async (port: number, folder: string): Promise<unknown[]> =>
+		(await inspect(port, folder)).map((m) => m.parsed.subject);
+
+	it("moves the one email to Trash, then expunges it there by its new UID; every other email stays", async () => {
+		await onGmail(async (mcp, port, commands) => {
+			const before = await subjects(port, "INBOX");
+			assert.equal((await call(mcp, "delete_email", { uid: 3 })).deleted, true);
+			const from = commands.length;
+			const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
+			assert.deepEqual(res, { deleted: true, permanent: true, uid: 5, folder: "INBOX" });
+			assert.deepEqual(
+				await subjects(port, "INBOX"),
+				before.filter((subject) => subject !== "Message 3" && subject !== "Message 5"),
+			);
+			assert.deepEqual(await subjects(port, TRASH), ["Message 3"], "the one that was in Trash stays");
+			const sent = commands.slice(from).filter((line) => !/ SELECT /i.test(line));
+			assertOneUidPerCommand(sent, [5, 2]);
+			assert.match(sent.at(-1) ?? "", /UID EXPUNGE 2$/i);
+			assert.ok(!sent.some((line) => /(STORE|EXPUNGE) 5\b/i.test(line)), "nothing is expunged in the folder itself");
+		});
+	});
+
+	it("an email in Trash is expunged there, and not moved", async () => {
+		await onGmail(async (mcp, port, commands) => {
+			await call(mcp, "delete_email", { uid: 3 });
+			const from = commands.length;
+			const res = await call(mcp, "delete_email", { uid: 1, folder: TRASH, permanent: true });
+			assert.deepEqual(res, { deleted: true, permanent: true, uid: 1, folder: TRASH });
+			assert.deepEqual(await subjects(port, TRASH), []);
+			assert.ok(!commands.slice(from).some((line) => /MOVE|COPY/i.test(line)));
+		});
+	});
+
+	it("when Gmail refuses to remove it from Trash, the result says that it is there", async () => {
+		await onGmail(
+			async (mcp, port) => {
+				const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
+				assert.deepEqual([res.deleted, res.partial, res.uid, res.folder], [false, true, 5, "INBOX"]);
+				assert.equal(
+					res.source_message,
+					`moved to "${TRASH}" as UID 1, but not removed there (the server said "No") (do not retry)`,
+				);
+				assert.deepEqual(await subjects(port, TRASH), ["Message 5"]);
+			},
+			[refuse("UID EXPUNGE")],
+		);
+	});
+
+	/** A plugin that changes the UIDs that a MOVE says it gave (COPYUID). */
+	const newUids =
+		(change: (copied: { sourceUids: number[]; targetUids: number[] }) => object): MockPlugin =>
+		(server) => {
+			const move = server.getCommandHandler("UID MOVE") as CommandHandler;
+			server.setCommandHandler("UID MOVE", (connection, parsed, data, callback) => {
+				const { send } = connection;
+				connection.send = (response, description, command, text, ...extra) => {
+					if (description === "UID MOVE COPYUID") {
+						const copied = extra[0] as { sourceUids: number[]; targetUids: number[] };
+						extra[0] = { ...copied, ...change(copied) };
+					}
+					send.call(connection, response, description, command, text, ...extra);
+				};
+				return move(connection, parsed, data, () => {
+					connection.send = send;
+					callback();
+				});
+			});
+		};
+
+	for (const [what, change] of [
+		["another email's", () => ({ targetUids: [1] })],
+		["one that no email has", () => ({ targetUids: [99] })],
+		["none", () => ({ sourceUids: [], targetUids: [] })],
+	] as const) {
+		it(`the new UID is ${what}: nothing is deleted for good, and the result says that it is in Trash`, async () => {
+			let isWrong = false;
+			await onGmail(
+				async (mcp, port, commands) => {
+					await call(mcp, "delete_email", { uid: 3 });
+					isWrong = true;
+					const from = commands.length;
+					const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
+					assert.deepEqual([res.deleted, res.partial], [false, true]);
+					assert.equal(
+						res.source_message,
+						`moved to "${TRASH}", but not removed there: its UID there isn't certain (do not retry)`,
+					);
+					assert.deepEqual(await subjects(port, TRASH), ["Message 3", "Message 5"], "both are still in Trash");
+					assert.ok(!commands.slice(from).some((line) => /STORE|EXPUNGE/i.test(line)));
+				},
+				[newUids((copied) => (isWrong ? change() : copied))],
+			);
+		});
+	}
+
+	it("Gmail gives no ID: refused, and nothing changes", async () => {
+		const noId: MockPlugin = (server) => {
+			const fetch = server.getCommandHandler("UID FETCH") as CommandHandler;
+			server.setCommandHandler("UID FETCH", (connection, parsed, data, callback) => {
+				const [set, items] = parsed.attributes as [unknown, { value?: string }[]];
+				const attributes = [set, items.filter((item) => item.value !== "X-GM-MSGID")];
+				return fetch(connection, { ...parsed, attributes }, data, callback);
+			});
+		};
+		await onGmail(
+			async (mcp, port, commands) => {
+				const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
+				assert.match(res.error, /^Error: Gmail didn't give the ID of UID 5, .*Nothing was changed\.$/);
+				assert.deepEqual(
+					commands.filter((line) => !/ SELECT /i.test(line)),
+					[],
+				);
+			},
+			[noId],
+		);
+	});
+
+	/** A plugin that does a UID EXPUNGE, then drops the connection instead of answering. */
+	const dropExpunge: MockPlugin = (server) => {
+		const expunge = server.getCommandHandler("UID EXPUNGE") as CommandHandler;
+		server.setCommandHandler("UID EXPUNGE", (connection, parsed, data, callback) => {
+			connection.send = () => connection.socket.destroy();
+			return expunge(connection, parsed, data, callback);
+		});
+	};
+
+	it("a connection lost while it is removed from Trash is an error that says where it may be", async () => {
+		await onGmail(
+			async (mcp) => {
+				const { error } = await call(mcp, "delete_email", { uid: 5, permanent: true });
+				assert.equal(
+					error,
+					`Error: The connection was lost while deleting UID 5 for good: it was moved to "${TRASH}" as UID 1, and may still be there`,
+				);
+			},
+			[dropExpunge],
+		);
+	});
+
+	it("a refused MOVE: the copy in Trash is removed once the original is gone", async () => {
+		await onGmail(
+			async (mcp, port) => {
+				const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
+				assert.deepEqual(res, { deleted: true, permanent: true, uid: 5, folder: "INBOX" });
+				assert.deepEqual(await subjects(port, TRASH), []);
+				assert.ok(!(await subjects(port, "INBOX")).includes("Message 5"));
+			},
+			[refuse("UID MOVE")],
+		);
+	});
+
+	it("a refused MOVE, and a connection lost while the original is removed: not said to be still there", async () => {
+		await onGmail(
+			async (mcp, port) => {
+				const { error } = await call(mcp, "delete_email", { uid: 5, permanent: true });
+				assert.equal(
+					error,
+					`Error: The connection was lost while deleting UID 5 for good: it was copied to "${TRASH}", and may still be in "INBOX" too`,
+				);
+				assert.deepEqual(await subjects(port, TRASH), ["Message 5"]);
+			},
+			[refuse("UID MOVE"), dropExpunge],
+		);
+	});
+
+	it("a label that is only named Trash isn't Gmail's own: refused, and nothing changes", async () => {
+		const storage = LAYOUTS.gmail.storage() as LayoutStorage;
+		storage[""].folders["[Gmail]"].folders.Trash = {} as LayoutFolder;
+		const commands: string[] = [];
+		const imap = hoodiecrow({
+			storage,
+			plugins: [...LAYOUTS.gmail.plugins, "X-GM-EXT-1", recordCommands(MUTATING_COMMANDS, commands)],
+		});
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		const mcp = await connectMcp(envFor(imap.address().port, { ALLOW_PERMANENT_DELETE: "true" }));
+		try {
+			const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
+			assert.match(String(res.error), /Gmail deletes for good only from its Trash.*Nothing was changed/);
+			assert.deepEqual(commands, []);
+		} finally {
+			await mcp.close();
+			await new Promise<void>((resolve) => imap.close(resolve));
+		}
 	});
 });

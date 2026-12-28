@@ -23,7 +23,7 @@ import { EncodingMismatch, FolderChanged, getErrorField, ImapError, InputError }
 import { shortFilename } from "./format.ts";
 import { outboxNameProblem, riskyName, safeFileName, showName } from "./fileNames.ts";
 import { MAX_READ_BYTES } from "./message.ts";
-import { CHARSET, decodedSize, messageParts, PART_NUMBER } from "./messageParts.ts";
+import { calendarMethod, CHARSET, decodedSize, messageParts, PART_NUMBER } from "./messageParts.ts";
 import { optionalString } from "./validation.ts";
 import type { AccountConfig, ToolArgs } from "../types/index.ts";
 
@@ -121,7 +121,7 @@ const DOWNLOAD_CHUNK = 1024 * 1024;
 export const MAX_PART_INDEX = 100000;
 
 /** A Content-Type header as mailparser parses it, of which keptAttachments reads these; the values are the sender's. */
-type ParsedType = { value?: unknown; params?: { charset?: unknown } | null } | null | undefined;
+type ParsedType = { value?: unknown; params?: { charset?: unknown; method?: unknown } | null } | null | undefined;
 
 /** `Number.isFinite` as a type guard, so a size that passes reads as a number: the same call, the same result. */
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
@@ -471,7 +471,7 @@ export const attachedList = (files: readonly AttachedFile[]): AttachedEntry[] =>
 /**
  * A stored draft's attachments (mailparser's), for update_draft to keep: the stored bytes, never a file. The filename
  * loses any control character; the type is the one the part declares (mailparser guesses one from the filename for
- * application/octet-stream), with its charset, and one that isn't a bare type/subtype becomes application/octet-stream;
+ * application/octet-stream), with its charset and a calendar file's method, and one that isn't a bare type/subtype becomes application/octet-stream;
  * a Content-ID is kept only as printable characters without <>, so an embedded image stays embedded; one that says no
  * disposition, as Outlook writes it, is inline as messageParts reads it (mailparser calls it an attachment). MailComposer
  * encodes them.
@@ -484,6 +484,7 @@ export function keptAttachments(parsed: Pick<ParsedMail, "attachments">): KeptAt
 		const declared = a.headers?.get?.("content-type") as ParsedType;
 		const type = String(declared?.value || a.contentType || "").toLowerCase();
 		const charset = declared?.params?.charset;
+		const method = calendarMethod(type, declared?.params?.method);
 		const filename = typeof a.filename === "string" ? a.filename.replace(/[\p{Cc}]/gu, "") : "";
 		const cid = typeof a.cid === "string" && /^[\x21-\x3b\x3d\x3f-\x7e]+$/.test(a.cid) ? a.cid : undefined;
 		const isEmbedded =
@@ -493,9 +494,9 @@ export function keptAttachments(parsed: Pick<ParsedMail, "attachments">): KeptAt
 			content: a.content,
 			contentType: !MIME_TYPE.test(type)
 				? "application/octet-stream"
-				: typeof charset === "string" && CHARSET.test(charset)
-					? `${type}; charset=${charset}`
-					: type,
+				: type +
+					(typeof charset === "string" && CHARSET.test(charset) ? `; charset=${charset}` : "") +
+					(method ? `; method=${method}` : ""),
 			contentDisposition: a.contentDisposition === "inline" || isEmbedded ? "inline" : "attachment",
 			...(cid ? { cid } : {}),
 		};

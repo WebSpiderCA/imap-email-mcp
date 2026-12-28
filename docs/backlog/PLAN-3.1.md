@@ -7,7 +7,10 @@ counts, sender statistics), read more per call (message text in lists, images an
 without moving mail (keywords, folder creation, lookup by Message-ID). From the second comparison: sort mail
 without reading it (bulk-mail markers), read real-world mail correctly (body formats), diagnose an account (check
 tool), keep an assistant's sending bounded and accountable (send limit, audit log), and test against real servers
-repeatably (a live smoke script). From the third: send from an account's aliases. Released as **3.1.0**.
+repeatably (a live smoke script). From the third: send from an account's aliases. From the first one's later releases (D72):
+limit where mail can be moved, and keep German subject prefixes. From its forks and issues (D73): save a whole email as a file,
+copy an email to another folder, open folders outside the account's own folder tree, and install in Claude Desktop with one click. Before the features, all packages go to
+their latest versions (D71). Released as **3.1.0**.
 
 The safety model is unchanged:
 
@@ -25,50 +28,89 @@ each just before its build, and each one's Step 0 checks it against 3.0's actual
 branches off `backlog-v3.1`, and each later item branches off the previous item's branch once that one's review is
 confirmed. 3.1 is built one item at a time, never in parallel (D35).
 
-**Reviewer:** `omp` (D23), one review step at a time. **Emails:** one summary when 3.1.0 is merged and tagged, plus
+**Reviewer:** `omp` (D23), one review step at a time, by the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed) (D75): one full review,
+then only defects are fixed, at most five checks of the fixes, and the nits wait for the sweep. **Emails:** one summary when 3.1.0 is merged and tagged, plus
 one whenever a run stops and needs the owner (D36).
 
 **Close:** like 2.2's and 2.3's (D31, D36), if the owner authorizes it for 3.1 when 3.1 starts. It is a nits sweep
 (3.1.0, CHANGELOG), an Opus audit of `main...` the stack head, the audit's fixes in their own PR, then the merge,
 the tag `v3.1.0`, the GitHub Release and the email.
 
-**Size:** 16 items, then the sweep, the audit and its fixes. One PR and one omp review each.
+**Size:** 24 items, then the sweep, the audit and its fixes. One PR and one omp review each.
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
+| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | B103 | To do |
+| **B104** | The development packages go to their latest versions, TypeScript 7 and ESLint 10 included | M | B104 | To do |
 | **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | B75 | To do |
-| **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | B76 | To do |
+| **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | B109 | To do |
+| **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | B76 | To do |
 | **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | B77 | To do |
 | **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | B78 | To do |
 | **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | B79 | To do |
 | **B80** | Create folder, in the organise group (no rename, no delete) | S | B80 | To do |
+| **B105** | A per-account list of the only folders that `move_email` may move to (`MOVE_TARGETS`, off by default) | S | B105 | To do |
+| **B108** | Copy an email to another folder of the same account, in the organise group | S | B108 | To do |
+| **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | B106 | To do |
 | **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | B81 | To do |
 | **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | B82 | To do |
 | **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | B83 | To do |
+| **B107** | Save a whole email as an `.eml` file in the attachment folder | S | B107 | To do |
 | **B84** | Bulk-mail markers in lists and reads: `newsletter` or `automated` from the standard headers, the unsubscribe address and RFC 8058 one-click flag (reported, never acted on) | S | B84 | To do |
 | **B85** | Reading real-world mail: `format=flowed` unwrapped, several text parts joined, a bounce's delivery status, encrypted mail said plainly, a forwarded-as-attachment message as the body | M | B85 | To do |
 | **B86** | `check_account`: login, latency, capabilities, quota, the special folders found and the Sent-copy decision, with no message content | S | B86 | To do |
 | **B87** | A per-account send limit (`SEND_LIMIT`, messages per hour), so a looping assistant can't flood anyone | S | B87 | To do |
-| **B88** | An audit log of acting tools (`AUDIT_LOG_DIR`, off by default): what was done to which message, never the content | S–M | B88 | To do |
+| **B88** | An audit log of acting tools (`AUDIT_LOG_DIR`, off by default): what was done to which message, never the content, with an optional reason from the assistant | S–M | B88 | To do |
 | **B90** | Send-as aliases: a per-account `SEND_AS` allowlist, and `from` on the composing tools, which must match it; the aliases count as the account's own addresses | S | B90 | To do |
+| **B110** | An installer file for Claude Desktop (`.mcpb`), attached to each release | M | B110 | To do |
 | **B89** | A live smoke test (`npm run smoke`, never in CI) driving every tool against a real account inside its own scratch folder | M | B89 | To do |
 
 ## Order
 
-1. **B75 first.** It is the smallest, read-only, and touches only `list_folders`, so it is the first PR on 3.0's new
-   TypeScript layout and tests the stacking and review loop there.
+0. **B103, then B104, before any feature** (D71), so that the features are written and tested with the versions they ship with.
+1. **B75 is the first feature.** It is the smallest, read-only, and touches only `list_folders`, so it is the first PR on 3.0's new
+   TypeScript layout and tests the stacking and review loop there. **B109** follows it: it changes which folders are listed.
 2. **B76 and B77** are read-only changes to `get_email`.
 3. **B78 and B79** both work on search criteria and flags. B78 before B79, because B78 reads only envelopes.
-4. **B80** is the only new acting tool, kept apart from the reads.
+4. **B80** is the first new acting tool, kept apart from the reads. **B105** follows it, because both are about folders that mail is moved to,
+   then **B108**, which obeys B105's list, and **B106**, a small change to subjects.
 5. **B81, B82, B83 next.** They change what the read tools return in size, and B82 and B83 share the attachment-reading
-   code. B83 is last of these because it adds the only new dependency (a PDF parser), which needs its own review.
+   code. B83 is last of these because it adds the only new dependency (a PDF parser), which needs its own review. **B107** follows them, on the code that
+   saves attachments.
 6. **B86** comes first among B84–B89: it is small and read-only, and the owner's setup checks use it.
 7. **B84, B85** change what reads return (markers, body text), after B81, whose budget they share.
 8. **B90, B87, B88** wrap sending. The aliases come first, because B25's own-address rules use them. Then the send
    limit, then the audit log, which records the limit's refusals too.
-9. **B89 last.** The smoke test exercises every tool, so it is written once they all exist.
+9. **B110** packs the finished server, so it comes after every tool and setting.
+10. **B89 last.** The smoke test exercises every tool, so it is written once they all exist.
 
 ## Items
+
+### B103: the server's packages
+
+`npm outdated` when it starts names the versions; on 2026-12-28 they were `nodemailer` 11.4.1 (from 10.6.11), `markdown-it` 15.2.2,
+`mailparser` 3.15.16 and `@modelcontextprotocol/sdk` 1.32.3. `smtp-server`, which only the tests use, goes along.
+
+- **`nodemailer` 11 was tried on 2026-12-28** with 3.0.1's code: it compiles, and 1,410 of 1,423 tests pass, 9 are skipped and 4 fail.
+  - `Ann@X.com <ann@x.com>`, a name that repeats the address in other letters, is refused. Address books have such names, so it must
+    still be taken: a fix in the server.
+  - The error for some recipients that can't be read names another part of the entry. Still refused: a change in the test.
+  - An attachment without a name is called `attachment-0.bin`, not `attachment-0`: a change in the test, and in the CHANGELOG.
+- **Its other changes** are read in its CHANGELOG and tried: 11 refuses addresses that 10 repaired. Who gets an email must stay the same, or
+  the call must be refused.
+- **`mailparser` stays at an exact version** (B96): the check for HTML that is nested too deeply uses the parser inside it. Its limits are
+  measured again with the new version.
+
+### B104: the development packages
+
+On 2026-12-28: `typescript` 7.1.2 (from 6.0.3), `eslint` and `@eslint/js` 10 (from 9), `eslint-plugin-jsdoc` 65 (from 63), and small steps of
+`typescript-eslint`, `globals` and `lint-staged`. None was tried yet.
+
+- **Step 0** checks that `typescript-eslint` and `eslint-plugin-jsdoc` work with TypeScript 7 and ESLint 10. One that doesn't yet
+  keeps its version, and the PR says why.
+- **What is published stays the same:** the built JavaScript and types are compared with those of the old compiler.
+- **`@types/node` stays at 22**, the lowest Node.js that the server supports: with newer types the compiler would accept what Node.js 22
+  doesn't have.
 
 ### B75: folder counts
 
@@ -81,6 +123,19 @@ list, grouped as B22 groups reads.
 - **The spec measures** the time on a 100-folder mock.
 - `counts` is off by default, so today's call stays one LIST.
 
+### B109: folders outside the account's own tree
+
+Some mail servers keep the account's folders under a prefix such as `INBOX.`, and others beside it: folders that another user shares, or public ones. `imapflow`
+lists only what is under the prefix and puts the prefix before every other name, so today such a folder isn't listed, and opening it fails with "Mailbox does not exist".
+Tried on the mock server on 2026-12-28: all versions have it.
+
+- **`list_folders`** gives them too, marked as shared or as another user's (NAMESPACE, RFC 2342).
+- **Every tool that takes a folder** can open them by the path listed. A name without the prefix still means the account's own folder when there is one, so nothing
+  that works today changes.
+- **`all_folders`** leaves them out unless asked: a shared tree can be very large.
+- **The checks on Trash and on the source of a move** must know both spellings of a folder, as they do now for the prefix.
+- **Step 0** decides how to get past `imapflow`'s prefix without a change to its code, and what an access right that is missing looks like (reading allowed, deleting not).
+
 ### B76: sender authentication on read
 
 `get_email` and `get_thread`'s messages gain `authentication`.
@@ -90,7 +145,13 @@ list, grouped as B22 groups reads.
   it is set; otherwise only the topmost header is read, and the README says why.
 - **Mismatches:** `reply_to_domain_differs` and `unsubscribe_domain_differs`, when a Reply-To or a List-Unsubscribe
   address's domain is not the From domain.
-- **What it never does:** compute a verdict of its own, contact DNS, or claim more than the header says. A message
+- **The server's spam score** (D74): `spam`, with the server's verdict, its score and the score from which it counts as spam, from the headers that a mail server's
+  filter writes (SpamAssassin's `X-Spam-Status`, `X-Spam-Score` and `X-Spam-Flag`; Microsoft's `X-MS-Exchange-Organization-SCL`). Each is given as the server's
+  own, and left out when there is none, as on Gmail.
+- **A sender can write such headers too.** So they count only where the receiving server wrote them, and the tool description says that a low score proves
+  nothing. Step 0 finds out how to tell the two apart, from the headers' order and from what real servers do with a sender's own, and
+  checks which headers the owner's web host writes. What can't be told apart isn't shown.
+- **What it never does:** compute a verdict or a score of its own, contact DNS, move or delete anything, or claim more than the header says. A message
   with no such header says `authentication: "not reported by the server"`.
 - **Untrusted input:** the header is parsed as untrusted text with a length cap. A sender can add a fake
   `Authentication-Results` header lower down, and that is why only the topmost one (or the named authserv-id's) is
@@ -144,6 +205,40 @@ nothing else.
 - **Already exists:** the result says `already_existed: true`, not an error.
 - **Out of scope:** renaming and deleting folders. Each would need its own safety design.
 
+### B105: where mail can be moved
+
+`MOVE_TARGETS`: a per-account, comma-separated list of the only folders that `move_email` may move to, so that an assistant that works
+alone can file mail but not hide it anywhere else. Unset, every folder is allowed, as today.
+
+- **The check** comes before any connection, for one `uid` and for `uids`. A refusal names the folders that are allowed, and so does the
+  tool's description.
+- **Names** must be the folder's full path, letter for letter; only `INBOX` is taken in any letter case. An empty list stops the server at
+  startup, so that a mistake never means "every folder".
+- **Not covered:** `delete_email`, which only moves to Trash. The README says so.
+- **With `create_folder` (B80):** a new folder isn't added to the list.
+- **What it doesn't do:** it limits the assistant, not the account. Any other mail program can still move mail anywhere.
+
+### B108: copy an email
+
+A `copy_email` tool in the organise group: one `uid` or up to 200 `uids`, `folder`, `target_folder` and the account, as `move_email` has them. It sends COPY and nothing else, so
+the original stays as it is.
+
+- **Refused:** a copy to its own folder, to Trash or Spam, and to a folder that doesn't exist. `MOVE_TARGETS` (B105) counts for it too.
+- **On Gmail** a folder is a label, so a copy adds a label and there is still one email. The result and the README say so. A copy out of Trash or Spam is refused
+  there, because Gmail takes the email out of it.
+- **A lost connection:** the result says that the copy may be there, and not to try again, as `move_email` does.
+- **The result** has the new UID when the server gives it (UIDPLUS).
+
+### B106: German subject prefixes
+
+Outlook in German writes `AW:` for a reply and `WG:` for a forward. Today a reply to `AW: Budget` gets the subject `Re: AW: Budget`.
+
+- **A reply** adds no `Re:` to a subject that starts with `Re:` or `AW:`; **a forward** adds no `Fwd:` to one with `Fwd:`, `Fw:` or `WG:`. In any
+  letter case, also with a space before the colon.
+- **Only the same kind counts:** a forward of `AW: Budget` is still `Fwd: AW: Budget`, and a reply to `WG: Budget` is `Re: WG: Budget`.
+- **Conversations:** `get_thread` already ignores `AW:` when it compares subjects (B17). `WG:` is added there.
+- **Step 0** decides whether `SV:` and `Antw:`, which `get_thread` ignores too, count as `Re:` as well.
+
 ### B81: message text in lists
 
 `list_emails` and `search_emails` gain `include_text`. It gives each listed message's text, read and trimmed as
@@ -180,6 +275,16 @@ attachments inline, in the attachment's charset, capped at `MAX_BODY_CHARS` with
 - **What it returns:** text only, never images or scripts, and never a file written.
 - **Other types:** anything else is refused with `as_text` and saved as today.
 - **The dependency:** the review covers the parser itself, and the PR states its size and what it pulls in.
+
+### B107: save an email as a file
+
+A `save_email` tool in the attachments group: `uid`, `folder` and the account. It writes the email as the server has it, headers and attachments included, to
+`received/<name>.eml`, which any mail program opens. For keeping a record, or for handing an email to a person or another program.
+
+- **The same rules as `download_attachment`:** only with `ATTACHMENT_DIR`, never over an existing file, a safe name (from the date and the subject), the mark of a file
+  from the internet, and the limits on size and on what `received/` holds.
+- **The email stays unread** (BODY.PEEK), and the result has the file's name and size, never its content.
+- **One email for each call.** A whole folder isn't exported.
 
 ### B84: bulk-mail markers
 
@@ -251,7 +356,10 @@ appends one JSON line to `audit-YYYY-MM.jsonl`.
 - **Each line holds:** the time, the account, the tool, the folder and UID, the Message-ID, the recipient *count*,
   the outcome (`ok`, `refused` with the reason, `failed` with the error, or `partial`), and for a move its target
   folder.
-- **Never logged:** subjects, bodies, addresses, attachment names or any secret.
+- **The reason (D72):** `move_email`, `mark_email` and `delete_email` take an optional `reason`, only while `AUDIT_LOG_DIR` is set. It is
+  written on one line, at most 200 characters, and changes nothing about what the tool does. The assistant writes it, so it can
+  repeat something from an email: the README says so.
+- **Never logged by the server itself:** subjects, bodies, addresses, attachment names or any secret.
 - **File handling:** files are owner-only (`0o600`) and appended with one write per line. A failed write is
   reported in the tool's result, but the action stands.
 - **Retention:** the owner's. The README says how to rotate the files.
@@ -276,6 +384,19 @@ display name (`Sales <sales@example.com>`). At most 20.
 - Seen in two of the servers compared (nikolausm's `allowedFrom`, samihalawa's `sender_emails`). B25's build found
   we have no such setting.
 
+### B110: installer for Claude Desktop
+
+One file, `imap-email-mcp-<version>.mcpb`, that Claude Desktop opens and installs: the person fills in a form (server, address, password) and edits no settings file.
+
+- **Built by the release workflow** from the same files as the npm package, with its checksum, and attached to the GitHub Release. Nothing is uploaded elsewhere.
+- **The password** is a field marked as sensitive, so Claude Desktop keeps it, not this server; `IMAP_PASSWORD_CREDENTIAL` still works in its place. Step 0 checks where
+  Claude Desktop stores it on Windows and macOS, and the README says it.
+- **Sending and permanent delete are off** in the form, as everywhere, each with a line on what it allows.
+- **One account.** Several accounts still need the configuration file, whose path the form can take.
+- **A test** opens the built file, checks that it holds only the files it should, starts the server in it and lists the tools. Installing it is tried by hand on Windows
+  before the release, and on macOS if the owner has one.
+- **Step 0** reads the file format's current rules, and which Node.js Claude Desktop brings: this server needs its own minimum version.
+
 ### B89: live smoke test
 
 `npm run smoke`, a script never run in CI, drives every tool over stdio against one real account the owner names
@@ -291,6 +412,8 @@ display name (`Sales <sales@example.com>`). At most 20.
 - It is run by hand against the owner's test accounts before each release (Gmail on Workspace, and WHC).
 
 ### Gmail live validation
+
+**Started early, in 3.0.1** ([its D68](PLAN-3.0.1.md#decisions)): the reading part ran on 2026-12-27. What is below is the plan as it was.
 
 Moved here from 3.0's close (3.0's D63, the owner, 2026-12-24: "We can do Gmail in v3.1 and backport any fixes"). It has no PR of its own unless it finds
 something.
@@ -327,6 +450,21 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
 - **Audit:** an Opus audit of `main...` the stack head (4 lenses), then its fixes in their own PR with an omp review.
 - **Close:** then the close as above.
 
+### Leftover nits from 3.0.1's reviews (D75)
+
+Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch releases found, for the sweep:
+
+- `Ann <ann@x.com (oops <bob>`, with a comment that isn't closed inside the first brackets, is taken as `ann@x.com`; `Ann <foo <bob@x.com>` as `bob@x.com`. The
+  descriptions of `secondAddress` and `parseLine` say otherwise.
+- A picture written into a text or HTML that isn't base64 (an SVG as `data:image/svg+xml,%3Csvg...`) still uses up what is shown. HTML with over 512 KB of
+  such a picture between its tags isn't turned into text.
+- Of a picture folded into lines, a last line of fewer than 60 characters stays after `[left out]`: it could be the text after the picture.
+- A preview reads only the first 4 KB of a text, so words after a long picture in it are still missing there.
+- An invitation's `method` with a digit in it is dropped. No standard one has a digit.
+- Wording: `messageParts` doesn't name `method`; `storedSignatureBlocks` doesn't name the signature that starts with a forwarded line; the reference says
+  that a table's cells have a space between them, and with a block in each cell it is a line break.
+- B105's tool description can only say that `MOVE_TARGETS` applies, and not name each account's folders.
+
 ## Not in 3.1 (recorded, for a later decision)
 
 From the same comparison (D45):
@@ -354,13 +492,22 @@ From samihalawa/email-smtp-imap-mcp (D47): nothing else new as a feature. Its ba
 action recorded above. Its folder counts and base64 attachments in search results are covered by B75 and B82, or not
 wanted.
 
+From nikolausm/imap-mcp-server's later releases (D72), read again on 2026-12-28 (2.3.0, 2.4.0 and what isn't released yet):
+
+- **A DMARC report reader:** the zipped reports that mail providers send to a domain's owner, as a summary.
+- **Reply drafts as Outlook writes them,** with the original's formatting and embedded images in the quote. This server never copies a
+  sender's HTML; that would have to be decided first.
+
+From the 72 forks of nikolausm/imap-mcp-server, with their pull requests and issues (D73), read on 2026-12-28. Recorded only: sorting mail into folders by rules, a bulk
+clean-up by sender and age, and an export of a whole mailbox.
+
 **For 3.0's plan** (not 3.1): structured tool results (`outputSchema` and `structuredContent`), defined from 3.0's
 zod schemas (D35) for the list and search tools. Noted in `.run/backlog-3.0/NOTES-3.0.md`.
 
 Not taken:
 
 - an encrypted credential file (the OS credential store is stronger);
-- heuristic spam scoring and domain lists (B76 reports the server's own results instead);
+- heuristic spam scoring and domain lists (B76 reports the server's own results and spam score instead);
 - tools that let the model add, remove or connect accounts;
 - one provider's broken-SEARCH workaround;
 - from codefuturist/email-mcp:
@@ -372,7 +519,8 @@ Not taken:
   - renaming or deleting folders and labels.
 
 **OAuth2 (XOAUTH2)** for Gmail and Microsoft 365 is still the largest gap. nikolausm's server lacks it, and
-codefuturist's has it marked experimental, with the client secret and refresh token in its config file. It needs
+codefuturist's has it marked experimental, with the client secret and refresh token in its config file. A fork of nikolausm's (LukvonStrom) has it working
+for Microsoft, with a code that the person types in the browser (D73): worth reading first. It needs
 its own design (tokens in the OS credential store, the refresh flow, Google's and Microsoft's app registration) and
 is a candidate for its own backlog, not one item.
 
@@ -385,3 +533,7 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D45 | 2026-12-14 | The owner: a 3.1 backlog from nikolausm/imap-mcp-server (MIT; read 2026-12-14; ideas only, no code taken), with the nine items Claude recommended (B75–B83) ("Yes, write the plan"). It is not started before 3.0 is released, and is committed with 3.0's plan when 3.0's branch is cut. The order, the bounds and the defaults above are Claude's, and the owner may change any of them before an item is built. Bulk actions, provider presets, connection reuse, HTML to Markdown, default BCC, file upload, the registry listing and OAuth2 are recorded, not planned. |
 | D46 | 2026-12-14 | The owner: review codefuturist/email-mcp (LGPL-3.0; read 2026-12-14; ideas only, no code taken) for more 3.1 enhancements ("Please review https://github.com/codefuturist/email-mcp for additional 3.1 enhancements"). Claude added B84–B89 and Gmail labels to B79. These are Claude's proposals; the owner may drop any before its item is built. `SEND_LIMIT`'s default of 30 an hour in particular is the owner's call. The other ideas are recorded under "Not in 3.1" or not taken, with the reasons. |
 | D47 | 2026-12-14 | The owner: review samihalawa/email-smtp-imap-mcp (MIT; read 2026-12-14; ideas only, no code taken) for more 3.1 enhancements ("And another one"). Claude added B90 (send-as aliases), placed before B87. Its release-assurance practices (npm provenance, signed attestations, an SBOM, third-party notices, a TLS lint rule) and its Claude Code plugin's `userConfig` go to 3.0's notes, because 3.0 starts npm publishing and D33's plugin. These are Claude's proposals; the owner may drop any. |
+| D72 | 2026-12-28 | The owner: look at nikolausm/imap-mcp-server's latest version (MIT; ideas only, no code taken) for features that are in neither this server nor this plan, then: add the first three ("Lets add the first 3 to 3.1 backlog"). They are B105 (the folders mail can be moved to), B106 (German subject prefixes) and a reason in B88's audit log. The names, bounds and defaults are Claude's, and the owner may change any before an item is built. The DMARC report reader and Outlook's reply format are recorded under "Not in 3.1". |
+| D73 | 2026-12-28 | The owner: look through the forks of nikolausm/imap-mcp-server and their pull requests for features (read only; ideas only, no code taken), then: add the four that Claude recommended ("Add all four"). They are B107 (save an email as a file), B108 (copy an email), B109 (folders outside the account's own tree) and B110 (the installer for Claude Desktop). The names, bounds and defaults are Claude's, and the owner may change any before an item is built. |
+| D74 | 2026-12-28 | The owner: B76 also reports the spam score that the mail server itself wrote into the email ("Add it"). This server still computes none of its own, looks nothing up, and acts on none. |
+| D75 | 2026-12-28 | The owner ("Switch to it", then: "The rules state only do fixes and nits until it returns only nits then round them up for end of version. I think we are wasting a lot of tokens here."): reviews follow the rules of the owner's other project, now in `CONTRIBUTING.md`. One full review by `omp`, whose nits are fixed too; after that only defects and failing checks are fixed; at most five checks of the fixes, then the owner decides; the nits are fixed in one sweep at the end of the version; `pi` reads a version once, after `omp`. The same fix in several versions is reviewed in one of them. A pull request has one comment with the state of its review ("there is way too much noise on them"). Why: 3.0.1 and the 2.x patch releases had about 20 rounds each, and small fixes made after a review caused new faults. This replaces the part of 3.0.1's D69 by which a check had to leave nothing at all to fix; a task's branch is still made only once the one before is approved. |

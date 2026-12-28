@@ -3,7 +3,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { simpleParser } from "mailparser";
-import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -12,6 +12,7 @@ import { isNestedTooDeep, MAX_HTML_CHARS, MAX_HTML_NESTING, readMail } from "../
 import type { MockImapServer } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor, INDEX_PATH, indexEnv } from "./support/mcp.ts";
 import { appendRaw, inspect, LAYOUTS, mime, startImap } from "./support/mocks.ts";
+import type { InspectedMessage } from "./support/mocks.ts";
 
 /** How long one call may take here: many times what it needs, and less than the old code took. */
 const CALL_LIMIT = 10_000;
@@ -223,10 +224,45 @@ describe("which HTML is turned into text", () => {
 		);
 	});
 
-	it("the check and the converter use one copy of the parser", () => {
-		const own = createRequire(import.meta.url);
-		const converter = createRequire(createRequire(own.resolve("mailparser")).resolve("html-to-text"));
-		assert.equal(converter.resolve("htmlparser2"), own.resolve("htmlparser2"));
+	it("the check counts as the converter does, also what other versions of its parser read differently", async () => {
+		// htmlparser2 12 closes an <a> or a heading at the next one, and reads no element in an <iframe> or a <noembed>.
+		for (const [first, each] of [
+			["", "<a>"],
+			["", "<h1>"],
+			["<iframe>", "<blockquote>"],
+			["<noembed>", "<ul>"],
+			["<svg>", "<ol>"],
+		] as const) {
+			const label = first + each;
+			assert.equal(isNestedTooDeep(first + each.repeat(MAX_HTML_NESTING)), false, label);
+			assert.equal(isNestedTooDeep(first + each.repeat(MAX_HTML_NESTING + 1)), true, label);
+			// mailparser counts too, up to 1000 elements of any kind: the two must stop at the same one.
+			const other = first + "<b>".repeat(1000 - (first ? 1 : 0));
+			for (const [html, isTooDeep] of [
+				[other, false],
+				[`${other}<b>`, true],
+			] as const) {
+				assert.equal(isNestedTooDeep(html), isTooDeep, label);
+				assert.equal((await simpleParser(HTML + html)).textConversionError !== undefined, isTooDeep, label);
+			}
+		}
+	});
+
+	it("package.json asks for one exact mailparser, whose parser the check uses, and an install has no other copy of it", () => {
+		const { dependencies } = JSON.parse(readFileSync("package.json", "utf8")) as {
+			dependencies: Record<string, string>;
+		};
+		assert.match(dependencies.mailparser ?? "", /^\d+\.\d+\.\d+$/);
+		const { packages } = JSON.parse(readFileSync("package-lock.json", "utf8")) as {
+			packages: Record<string, { dev?: boolean }>;
+		};
+		const installed = Object.keys(packages).filter((path) => !packages[path]?.dev);
+		assert.ok(installed.includes("node_modules/mailparser"));
+		// domutils had the findings of 3.0.0's npm audit, and the other two brought it in.
+		assert.deepEqual(
+			installed.filter((path) => /\/(?:domutils|htmlparser2|html-to-text)$/.test(path)),
+			[],
+		);
 	});
 
 	it("the text is mailparser's own, also with several parts and a message in the message", async () => {
@@ -451,5 +487,155 @@ describe("an email with only HTML inside a multipart", () => {
 		assert.equal(found?.text, "");
 		assert.equal(found?.has_html, true);
 		assert.equal(found?.html_skipped, undefined);
+	});
+});
+
+describe("what an email has in it besides words", () => {
+	let imap: MockImapServer;
+	let client: Client;
+	let port: number;
+	const bytes = "A".repeat(60_000);
+	const picture = `data:image/png;base64,${bytes}`;
+	const leftOut = "data:image/png;base64,[left out]";
+	const invitation =
+		"Content-Type: text/calendar; charset=utf-8; method=REQUEST; name=i.ics\r\nContent-Disposition: attachment; filename=i.ics\r\n\r\nBEGIN:VCALENDAR";
+
+	/** The newest message in a folder. */
+	const last = async (folder: string): Promise<InspectedMessage> => {
+		const found = (await inspect(port, folder)).at(-1);
+		assert.ok(found);
+		return found;
+	};
+
+	/** Stores a message in INBOX. Returns its UID. */
+	const receive = async (id: string, rest: string): Promise<number> => {
+		await appendRaw(port, "INBOX", message(id, rest), []);
+		return (await last("INBOX")).uid;
+	};
+
+	before(async () => {
+		imap = await startImap("gmail");
+		({ port } = imap.address() as AddressInfo);
+		client = await connectMcp(envFor(port));
+	});
+
+	after(async () => {
+		await client.close();
+		await new Promise<void>((done) => imap.close(() => done()));
+	});
+
+	it("a table's cells and rows are kept apart", async () => {
+		for (const [html, expected] of [
+			[
+				"<table><tr><th>Item</th><th>Qty</th></tr><tr><td>Tea</td><td>12</td><td>34</td></tr></table>",
+				"Item Qty\nTea 12 34",
+			],
+			['<TABLE><TR class="a"><TD>Tea<TD>12<TR><TD>Milk<TD>3</TABLE>after', "Tea 12\nMilk 3\n\nafter"],
+			// A table that only places blocks has no more empty lines than before.
+			["<table><tr><td><p>One</p></td></tr><tr><td><p>Two</p></td></tr></table>", "One\n\nTwo"],
+			["<table><tr><td><div>Tax</div></td><td><div>$9</div></td></tr></table>", "Tax\n$9"],
+			// An end tag too many ends nothing.
+			["<blockquote><table><tr><td>a</div></td><td>b</td></tr></table>c</blockquote>", "> a b\n> \n> c"],
+		] as const)
+			assert.equal((await readMail(Buffer.from(HTML + html))).text, expected, html);
+	});
+
+	it("a blank in an end tag changes nothing in a table", async () => {
+		const table = "<table><tr><td>12</td><td>34</td></tr><tr><th>a</th><td>b</td></tr></table><p>end</p>";
+		/** The text that get_email gives for this HTML. */
+		const textOf = async (html: string) =>
+			(await call(client, "get_email", { uid: await receive("table", `${HTML}${html}\r\n`) })).text.trim();
+		const expected = await textOf(table);
+		assert.match(expected, /^12 34\s+a b\s+end$/);
+		for (const html of [
+			table.replaceAll(/<\/(\w+)>/g, "</$1 >"),
+			table.replaceAll(/<\/(\w+)>/g, "</$1\r\n>"),
+			table.replaceAll("</td><td>", '</td ><td class="x">').replace("</tr><tr>", '<tr id="y">'),
+			table.replaceAll("</td>", "</td x=1></b >"),
+		])
+			assert.equal(await textOf(html), expected, html);
+	});
+
+	it("a picture of megabytes written into an email doesn't stop it from being read or updated", async () => {
+		const { drafts } = LAYOUTS.gmail;
+		const large = `data:image/png;base64,${"A".repeat(7_000_000)}`;
+		const folded = `data:image/png;base64,${"A".repeat(53)}${`\r\n${"B".repeat(76)}`.repeat(90_000)}`;
+		for (const [rest, expected] of [
+			[`\r\nSee ${large} here\r\n`, `See ${leftOut} here`],
+			[`\r\nSee ${folded}\r\nhere\r\n`, `See ${leftOut}\nhere`],
+			[`${HTML}<p>See</p><img src="${large}"><p>here</p>\r\n`, null],
+		] as const) {
+			const email = await call(client, "get_email", { uid: await receive("large", rest), include_html: true });
+			assert.equal(email.error, undefined);
+			if (expected) assert.equal(email.text.trim(), expected);
+			else assert.ok(email.html.includes(`src="${leftOut}"><p>here</p>`));
+			await appendRaw(port, drafts, message("own", rest), ["\\Draft"]);
+			const res = await call(client, "update_draft", { uid: (await last(drafts)).uid, subject: "new" });
+			assert.equal(res.updated, true, res.error);
+		}
+	});
+
+	it("the bytes of a picture written into the text or the HTML are left out, and the words after it are shown", async () => {
+		const folded = `data:image/png;base64,${"A".repeat(76)}\r\n${"B".repeat(76)}`;
+		for (const [rest, expected] of [
+			[`\r\nSee ${picture} here\r\n`, `See ${leftOut} here`],
+			[`\r\nSee ${folded}\r\nhere\r\n`, `See ${leftOut}\nhere`],
+			[`${HTML}<p>See</p><img alt="logo" src="${picture}"><p>here</p>\r\n`, `See\n\nlogo\n[${leftOut}]\n\nhere`],
+			[
+				"\r\nSee data:image/gif;base64,R0lGODlhAQABAAAAACw= here\r\n",
+				"See data:image/gif;base64,R0lGODlhAQABAAAAACw= here",
+			],
+		] as const) {
+			const uid = await receive("picture", rest);
+			const email = await call(client, "get_email", { uid, include_html: rest.startsWith(HTML) });
+			assert.equal(email.text.trim(), expected);
+			assert.equal(email.text_truncated, undefined);
+			if (rest.startsWith(HTML)) assert.ok(email.html.includes(`src="${leftOut}"><p>here</p>`), email.html);
+			const [listed] = (await call(client, "list_emails", { limit: 1 })).messages;
+			assert.doesNotMatch(String(listed?.preview), /A{20}|B{20}/);
+		}
+	});
+
+	it("update_draft keeps such a picture in the part that it leaves", async () => {
+		const { drafts } = LAYOUTS.gmail;
+		await appendRaw(port, drafts, message("own", `\r\nSee ${picture} here\r\n`), ["\\Draft"]);
+		const res = await call(client, "update_draft", { uid: (await last(drafts)).uid, subject: "new" });
+		assert.equal(res.updated, true, res.error);
+		assert.equal(String((await last(drafts)).parsed.text).trim(), `See ${picture} here`);
+	});
+
+	it("update_draft keeps such a picture in the text also when it removes or replaces the HTML", async () => {
+		const { drafts } = LAYOUTS.gmail;
+		const both = mime("alternative", [
+			`Content-Type: text/plain\r\n\r\nSee ${picture} here`,
+			"Content-Type: text/html\r\n\r\n<p>See</p>",
+		]);
+		const onlyHtml = `${HTML}<p>See ${picture} here</p>\r\n`;
+		for (const [rest, html] of [
+			[both, ""],
+			[onlyHtml, ""],
+			[both, `<p>See ${picture} here</p>`],
+		] as const) {
+			await appendRaw(port, drafts, message("own", rest), ["\\Draft"]);
+			const res = await call(client, "update_draft", { uid: (await last(drafts)).uid, html });
+			assert.equal(res.updated, true, res.error);
+			const saved = await last(drafts);
+			// Made from HTML, the text is wrapped before and after so long a word.
+			assert.equal(String(saved.parsed.text).trim().replace(/\s+/g, " "), `See ${picture} here`);
+			assert.ok(!saved.raw.includes("[left out]"));
+		}
+	});
+
+	it("an invitation's file still asks for an answer", async () => {
+		const { drafts } = LAYOUTS.gmail;
+		const rest = mime("mixed", ["Content-Type: text/plain\r\n\r\nCome", invitation]);
+		await appendRaw(port, drafts, message("own", rest), ["\\Draft"]);
+		const kept = await call(client, "update_draft", { uid: (await last(drafts)).uid, subject: "new" });
+		assert.equal(kept.updated, true, kept.error);
+		assert.match((await last(drafts)).raw, /Content-Type: text\/calendar; charset=utf-8; method=REQUEST;/);
+		const uid = await receive("invitation", rest);
+		const forwarded = await call(client, "create_draft", { forward_uid: uid, to: "bob@example.com", body: "x" });
+		assert.equal(forwarded.created, true, forwarded.error);
+		assert.match((await last(drafts)).raw, /Content-Type: text\/calendar; charset=utf-8; method=REQUEST;/);
 	});
 });

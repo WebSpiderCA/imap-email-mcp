@@ -171,6 +171,54 @@ export function shortFilename(filename: string | undefined): string | undefined 
 	return `${chars.slice(0, MAX_FILENAME - FILENAME_END).join("")}…${chars.slice(-FILENAME_END).join("")}`;
 }
 
+/** The most files or addresses that one list in a result has. */
+const MAX_IN_RESULT = 100;
+
+/** Whom the SMTP server took and refused, as a result lists them; how many more there are, when there are more. */
+type SentTo = { accepted: string[]; accepted_not_listed?: number; rejected: string[]; rejected_not_listed?: number };
+
+/** A list of files in a result, by its field's name, and how many more there are, when there are more. */
+export type ShownFiles<Field extends string, Entry> = { [Name in Field]?: Entry[] } & {
+	[Name in `${Field}_not_listed`]?: number;
+};
+
+/**
+ * A result's list of files whose names a sender chose, with a limit, as get_email's attachments have.
+ *
+ * @param field The list's name in the result.
+ * @param files The files; a `filename` is shortened when it is very long.
+ * @return The field, and `<field>_not_listed` when there are more files than MAX_IN_RESULT.
+ */
+export function shownFiles<Field extends string, Entry extends { filename: string | undefined }>(
+	field: Field,
+	files: readonly Entry[],
+): ShownFiles<Field, Entry> {
+	const list = files.slice(0, MAX_IN_RESULT).map((file) => ({ ...file, filename: shortFilename(file.filename) }));
+	// Object literals with computed names are typed by their string index: these are the two names of ShownFiles.
+	return {
+		[field]: list,
+		...(files.length > list.length ? { [`${field}_not_listed`]: files.length - list.length } : {}),
+	} as ShownFiles<Field, Entry>;
+}
+
+/**
+ * Whom the SMTP server took and refused, for a result: an email can have thousands of recipients.
+ *
+ * @param info What sendMessage gave.
+ * @return `accepted` and `rejected`, at most MAX_IN_RESULT of each, and `accepted_not_listed` or `rejected_not_listed`
+ *   with how many more there are.
+ */
+export function sentTo({ accepted, rejected }: { accepted: string[]; rejected: string[] }): SentTo {
+	/** How many of a list aren't shown. */
+	const left = (list: string[]): number => Math.max(0, list.length - MAX_IN_RESULT);
+	return {
+		accepted: accepted.slice(0, MAX_IN_RESULT),
+		...(left(accepted) ? { accepted_not_listed: left(accepted) } : {}),
+		rejected: rejected.slice(0, MAX_IN_RESULT),
+		...(left(rejected) ? { rejected_not_listed: left(rejected) } : {}),
+	};
+}
+
 /**
  * An address list as formatAddresses writes it, with a limit; how many addresses were left out is always said.
  *

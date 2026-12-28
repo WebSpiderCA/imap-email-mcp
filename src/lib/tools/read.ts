@@ -31,10 +31,11 @@ import {
 	MAX_THREAD_SEARCHES,
 } from "../headerThread.ts";
 import { withImap } from "../imapClient.ts";
-import { ATTACHMENT_SCAN_LIMIT, matchScan, SCAN_BATCH } from "../matchScan.ts";
+import { ATTACHMENT_SCAN_LIMIT, SCAN_BATCH } from "../matchScan.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import {
-	hidingRules,
+	type hidingRules,
+	listingChecks,
 	listMessages,
 	listMessagesAfter,
 	MAX_SEARCH_FOLDERS,
@@ -196,9 +197,9 @@ const NEW_ONLY_HINT =
 	"no stored entry (or one for another mailbox under this account name) the result is the newest limit, with " +
 	"first_check: true; when the folder's UIDVALIDITY changed (its UIDs were renumbered), the newest limit with " +
 	"uidvalidity_changed: true. mark_checked: true (only with new_only; not with unseen_only, the dates or unanswered, " +
-	"which would pass over the new mail they leave out) then stores the highest UID listed, or on a first check or a " +
-	"UIDVALIDITY change the folder's highest UID as the baseline, and gives it as marked_checked_uid: only mail the " +
-	"ignore list or hide_automated hid (counted) is passed over. Without mark_checked the next call lists the same " +
+	"which would pass over the new mail they leave out) then stores the highest UID listed (with scan_limit_reached, the " +
+	"last one checked), or on a first check or a UIDVALIDITY change the folder's highest UID as the baseline, and gives it " +
+	"as marked_checked_uid: only mail the ignore list or hide_automated hid (counted) is passed over. Without mark_checked the next call lists the same " +
 	"messages again. The state is a local file (IMAP_STATE_DIR): nothing is changed on the mail server and nothing is " +
 	"marked read. state_warning means the file was corrupt and treated as empty; a write that fails is an error saying " +
 	"nothing was marked.";
@@ -226,8 +227,12 @@ const hidingHint = (config: HidingHintConfig): string =>
 			"counted in ignored_hidden; include_ignored: true shows it."
 		: "") +
 	" hide_automated: true (or the account's HIDE_AUTOMATED) leaves out mailing-list, bulk and auto-submitted mail, " +
-	'counted in automated_hidden; false shows it. format: "compact" replaces messages with columns (their names) and ' +
-	"lines, one tab-separated line per message (date in UTC; flags S seen, F flagged, A answered, D draft, @ " +
+	"counted in automated_hidden; false shows it. On Gmail this is checked here: when more than " +
+	`${ATTACHMENT_SCAN_LIMIT.toLocaleString("en-US")} messages would need checking, not all of them may be, folder by folder, ` +
+	"and the result can give scanned instead of total_matches (scan_limit_reached: true when the check stopped before " +
+	"limit were found), with automated_hidden counting only those scanned. " +
+	'format: "compact" replaces messages with columns (their names) and lines, one tab-separated line per ' +
+	"message (date in UTC; flags S seen, F flagged, A answered, D draft, @ " +
 	`attachments; preview cut at ${COMPACT_PREVIEW_CHARS} characters), each field made one line.`;
 
 /**
@@ -391,6 +396,7 @@ const SCAN_OUTPUT = { scanned: z.int().optional(), scan_limit_reached: onlyTrue 
 const FOLDER_OUTPUT = z.object({
 	folder: z.string(),
 	total_matches: z.int().optional(),
+	...SCAN_OUTPUT,
 	messages: z.array(listedMessage).optional(),
 	...LISTING_OUTPUT,
 });
@@ -530,8 +536,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				hidingHint(config) +
 				UNTRUSTED,
 			input: config.stateDir ? LIST_EMAILS_INPUT : LIST_EMAILS_INPUT.omit({ new_only: true, mark_checked: true }),
-			// list_emails scans only with several accounts (unanswered).
-			output: config.severalAccounts ? emailsOutput.extend(SCAN_OUTPUT) : emailsOutput,
+			output: emailsOutput,
 			annotations: { readOnlyHint: true },
 		},
 		{
@@ -649,7 +654,7 @@ const newOnlyDisabled = (key: string): string =>
  * @param folder The folder to list (a parsed folder name).
  * @param query This account's search, before the hiding rules.
  * @param limit The most messages listed.
- * @param options `previews`, `mark` (mark_checked), `unanswered` (for matchScan), `hiding` and `format`.
+ * @param options `previews`, `mark` (mark_checked), `unanswered` (for listingChecks), `hiding` and `format`.
  * @return A promise of the listing, its keys in NewMessages' order. It rejects, before connecting, as readState throws
  *   (state.json can't be read; a corrupt one is not an error but `state_warning`); as withImap and listMessagesAfter
  *   reject; with ImapError when the server gives no UIDVALIDITY (undefined, null or false) for the folder; and, with
@@ -673,8 +678,7 @@ async function listNew(
 	const listing = await withImap(config, (client: ImapFlow): Promise<AfterListing> =>
 		listMessagesAfter(client, folder, query, limit, {
 			previews,
-			scan: matchScan(config, { unanswered }),
-			rules: hidingRules(config, hiding),
+			...listingChecks(client, config, { ...hiding, unanswered }),
 			format,
 			baseline: mark,
 			/**
@@ -709,7 +713,7 @@ async function listNew(
 		const uid =
 			listing.stored === null
 				? (listing.highest as number)
-				: listing.listed.reduce((m, listed) => Math.max(m, listed), listing.stored);
+				: listing.listed.reduce((m, listed) => Math.max(m, listed), listing.passedTo ?? listing.stored);
 		marked = await markChecked(dir, { account, server, folder: key, uidvalidity, uid });
 	}
 	return {
@@ -823,8 +827,7 @@ export const accountReads: AccountReads = {
 					folder,
 					...(await listMessages(client, folder, forAccount(config), limit, {
 						previews,
-						scan: matchScan(config, { unanswered }),
-						rules: hidingRules(config, hiding),
+						...listingChecks(client, config, { ...hiding, unanswered }),
 						format,
 					})),
 				})),
@@ -839,8 +842,7 @@ export const accountReads: AccountReads = {
 	 *   limit, subject, from, to, body, text, since_date, before_date, unseen_only, flagged, has_attachment, previews
 	 *   (default true), include_ignored, hide_automated, format and unanswered.
 	 * @return `limit` (the parsed limit), and `read`: a promise of the listing, which rejects as withImap and
-	 *   listMessages or searchAllFolders reject; with has_attachment, `read` itself throws, before connecting,
-	 *   attachmentScanBudget's ConfigError for a bad attachmentScanLimit (set only by tests). Throws InputError, before
+	 *   listMessages or searchAllFolders reject, and as listingChecks throws, once connected. Throws InputError, before
 	 *   any connection, for the first bad argument in the order above. A since_date after before_date is not refused.
 	 */
 	search_emails(args: SearchEmailsArgs): CheckedRead<SearchResult> {
@@ -872,19 +874,15 @@ export const accountReads: AccountReads = {
 			/** Searches one account's folder, or with all_folders the folders searchAllFolders searches. */
 			read: (config: AccountConfig): Promise<SearchResult> => {
 				const q = forAccount(config);
-				// Each account's own scan budget, as a call for it alone would have.
-				const scan = matchScan(config, { want: hasAttachment, unanswered });
-				// And its own ignore list and HIDE_AUTOMATED (B24).
-				const rules = hidingRules(config, hiding);
-				// folder is undefined exactly with all_folders.
-				return withImap(config, (client: ImapFlow): Promise<SearchResult> =>
-					folder === undefined
-						? searchAllFolders(client, config, q, limit, { previews, scan, rules, format })
-						: listMessages(client, folder, q, limit, { previews, scan, rules, format }).then((res) => ({
-								folder,
-								...res,
-							})),
-				);
+				return withImap(config, async (client: ImapFlow): Promise<SearchResult> => {
+					// Each account's own scan budget, as a call for it alone would have, and its own ignore list and
+					// HIDE_AUTOMATED (B24).
+					const checks = listingChecks(client, config, { ...hiding, want: hasAttachment, unanswered });
+					const options = { previews, ...checks, format };
+					// folder is undefined exactly with all_folders.
+					if (folder === undefined) return searchAllFolders(client, config, q, limit, options);
+					return { folder, ...(await listMessages(client, folder, q, limit, options)) };
+				});
 			},
 		};
 	},

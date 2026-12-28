@@ -92,6 +92,7 @@ type ErrorField =
 	| "signal"
 	| "authenticationFailed"
 	| "responseText"
+	| "responseStatus"
 	| "tlsFailed"
 	| "command"
 	| "originalCode"
@@ -289,3 +290,15 @@ export const TLS_CERT_ERROR =
  */
 export const certificateAdvice = (prefix: ClientPrefix): string =>
 	`If the server uses a self-signed certificate you trust (a local bridge, say), set ${prefix}_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate.`;
+
+/** Gmail's advice after a refused login (a Gmail host, or a server listing X-GM-EXT-1). */
+const GMAIL_LOGIN_ADVICE = "Gmail needs an app password (2-step verification on); see the README";
+
+/**
+ * The text of a refused login at Gmail, with GMAIL_LOGIN_ADVICE as a sentence of its own.
+ *
+ * @param text What the server said.
+ * @return The text, a full stop unless it ends in `.`, `!` or `?`, and the advice.
+ */
+export const withGmailAdvice = (text: string): string =>
+	`${text}${/[.!?]$/.test(text) ? "" : "."} ${GMAIL_LOGIN_ADVICE}`;

@@ -58,7 +58,7 @@ Before installing, have Claude review the code. For example, in Claude Code:
 
 > Review https://github.com/WebSpiderCA/imap-email-mcp before I install it. Check what it sends where, what it can do to my mailbox and files, whether email content could trick you into harmful actions, and whether its dependencies have known vulnerabilities.
 
-A good review reads the actual source rather than the README. It should also confirm that what you're about to run is that same code: a package can differ from the repository it is said to come from. [Checking a release](docs/guide/checking-a-release.md) shows how, and explains what `npm audit` says about 3.0.0. Check again after an update, because a server you reviewed once can change. The address in the quick start below names one version, so you stay on the one you reviewed until you change it.
+A good review reads the actual source rather than the README. It should also confirm that what you're about to run is that same code: a package can differ from the repository it is said to come from. [Checking a release](docs/guide/checking-a-release.md) shows how. Check again after an update, because a server you reviewed once can change. The address in the quick start below names one version, so you stay on the one you reviewed until you change it.
 
 The review that produced this fork found a delete that could empty a whole folder, header injection, and 20+ known vulnerabilities in its dependencies. None of these were visible from the README.
 
@@ -80,12 +80,12 @@ node --version
 - **macOS:** `security add-generic-password -U -s imap-email-mcp -a imap-email-mcp -w`
 - **Linux:** `secret-tool store --label="imap-email-mcp" service imap-email-mcp application imap-email-mcp` (from the package `libsecret-tools` or `libsecret`)
 
-**4. Add the server,** with your own values for `IMAP_HOST` and `IMAP_USER`. The address at the end is version 3.0.0 on GitHub. [How to change to a new version](docs/guide/getting-started.md#what-to-do-next)
+**4. Add the server,** with your own values for `IMAP_HOST` and `IMAP_USER`. The address at the end is version 3.0.1 on GitHub. [How to change to a new version](docs/guide/getting-started.md#what-to-do-next)
 
 On Windows, in PowerShell:
 
 ```powershell
-claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
+claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.1/webspiderca-imap-email-mcp-3.0.1.tgz
 ```
 
 On macOS and Linux:
@@ -97,7 +97,7 @@ claude mcp add imap-email -s user \
   -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp \
   -e ALLOW_SEND=false \
   -e ALLOW_PERMANENT_DELETE=false \
-  -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz
+  -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.1/webspiderca-imap-email-mcp-3.0.1.tgz
 ```
 
 Sending and permanent delete are off anyway. The two `false` lines keep them off when [the settings of a project folder](docs/guide/security.md#a-project-folder-can-turn-sending-on) try to turn them on. To turn one on later, remove the server (`claude mcp remove imap-email -s user`) and add it again with `true`. Sending also needs the settings of your provider's sending server, from [Mail providers](docs/guide/providers.md).

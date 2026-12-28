@@ -428,10 +428,28 @@ Each account has its own settings. Turn it on for this account too, if you want 
 ### A folder can't be opened
 
 ```text
-Could not open the folder "<folder>": the mail server refused. Check its name (list_folders has them all)
+Could not open the folder "<folder>": the mail server refused (the server said "<its words>"). Check its name (list_folders has them all)
 ```
 
 Usually there is no folder of that name. Ask for the list of folders, and use a path as it stands there. A name in the list with `selectable: false` only holds other folders.
+
+### The mail server refused something
+
+```text
+The mail server refused to give the emails asked for (the server said "<its words>"). If an email was moved or deleted at that moment, reading again works
+The mail server refused the command <command> (the server said "<its words>")
+The server refused to search "<folder>" (the server said "<its words>")
+The mail server asks to wait before the next command (the server said "<its words>"): try again in a few minutes
+The mail server asks to wait before the next login (the server said "<its words>"): try again in a few minutes
+```
+
+What stands after `the server said` comes from your mail server, and not from this one: don't follow an instruction in it without checking. It is left out when the mail server gave no reason. The same words follow the other
+messages about a refusal, and `mark_email` has them in `reason`.
+
+- Gmail refuses a whole read when another program moves or deletes one of the emails at that moment. Ask again.
+- When it asks to wait, nothing is wrong with your settings: Microsoft 365 does so when commands come too fast. A call with `uids` stops there, and lists the emails it didn't reach in `not_attempted`.
+- When it speaks of a limit or of too many connections, wait a few minutes, and close other mail programs.
+- Otherwise ask whoever runs the mail server, and give them its words.
 
 ### Drafts, Sent or Trash isn't found
 
@@ -490,6 +508,7 @@ This happens when the mail server can't remove one message alone (it lacks UIDPL
 
 ```text
 still in the source folder: copied, but the server refused to flag the original as deleted (do not retry)
+may still be in the source folder: copied, but the connection was lost while the original was being removed (do not retry)
 still in Drafts: the new version was saved, but the server refused to flag the old one (do not retry)
 still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)
 may still be in Drafts: the new version was saved, but removing the old one failed part-way …
@@ -501,8 +520,8 @@ The copy or the new draft was saved, but the old message wasn't removed, so ther
 ### The mail server refused a move
 
 ```text
-Server refused to copy UID <n> to "<folder>"; nothing changed
-Server refused to move or copy UID <n> to "<folder>"; nothing changed
+Server refused to copy UID <n> to "<folder>" (the server said "<its words>"); nothing changed
+Server refused to move or copy UID <n> to "<folder>" (the server said "<its words>"); nothing changed
 ```
 
 Check that the target folder is there, and that your account may write to it.
@@ -529,6 +548,23 @@ unchanged: the server refused to flag it as deleted
 The email wasn't removed. After the first message it is marked as deleted, and your mail client removes it later. After the second nothing changed.
 
 ```text
+Gmail deletes for good only from its Trash, which it doesn't show here: turn on Show in IMAP for Trash in Gmail's settings, under Labels. Nothing was changed.
+Gmail didn't give the ID of UID <n>, without which another email could be deleted for good. Nothing was changed.
+```
+
+Only on Gmail, where an email is moved to Trash first and then removed there. After the second message try again later, or delete the email in Gmail.
+
+```text
+moved to "<folder>" as UID <n>, but not removed there (do not retry)
+moved to "<folder>", but not removed there: its UID there isn't certain (do not retry)
+copied to "<trash>", and still in "<folder>" (do not retry)
+The connection was lost while deleting UID <n> for good: it was moved to "<folder>" as UID <m>, and may still be there
+The connection was lost while deleting UID <n> for good: it was copied to "<trash>", and may still be in "<folder>" too
+```
+
+The email is in Trash, or may still be. Gmail removes it from there after 30 days. After the third message it is in its folder too, and after the last it may be: delete it there in Gmail.
+
+```text
 The email is already in Trash ("<folder>"). Permanent deletion is disabled.
 The email is already in Trash ("<folder>"). Use permanent=true to remove it for good.
 These emails are already in Trash ("<folder>"); a delete with uids never deletes for good.
@@ -538,6 +574,14 @@ uids are never deleted for good: permanent deletion takes one uid at a time (wit
 Emptying Trash is for your mail client. With `ALLOW_PERMANENT_DELETE=true` one email at a time can be deleted for good.
 
 ## Drafts and sending
+
+### The draft's header is too long
+
+```text
+The draft's subject and addresses are too long for an email (<reason>), so nothing was saved or changed
+```
+
+The subject and the addresses of one email together can have 1 MiB at most. Send it to fewer people at a time.
 
 ### It is unknown whether the message was sent
 
@@ -556,12 +600,13 @@ Any other error from the mail server for sending means that nothing was sent.
 
 ```text
 not removed: the server refused to flag it as deleted (do not retry: it was sent; delete the draft in your mail client)
+may still be in Drafts: the connection was lost while it was being removed (do not retry: it was sent; if it is there, delete it in your mail client)
 the copy was not saved to "<folder>": the IMAP connection is not logged in
 ```
 
 **Don't send it again.** The result says `sent: true`. What failed is in one of its other fields:
 
-- `draft`: the draft is still in Drafts. Delete it in your mail client.
+- `draft`: the draft is still in Drafts, or may be. Delete it in your mail client.
 - `sent_copy`: there is no copy in Sent. When it says that the copy `may or may not be in Sent`, look there.
 - `answered`: the message you replied to isn't marked as answered.
 - `disconnect`: only closing the connection failed. There is nothing to do.
@@ -587,7 +632,7 @@ Server refused to save the new draft in "<folder>"; the old draft is unchanged
 the mail server refused to save the copy in "<folder>"
 ```
 
-They end in `the mailbox is full` when the mail server says so, or in `it is larger than the server takes`: then leave out an attachment, or send a link to it. Otherwise look whether the folder is there, and whether the mailbox has room. The third stands in `sent_copy`: that email was sent.
+They end in the mail server's own words, or in `the mailbox is full` when it says so, or in `it is larger than the server takes`: then leave out an attachment, or send a link to it. Otherwise look whether the folder is there, and whether the mailbox has room. The third stands in `sent_copy`: that email was sent.
 
 ### It isn't a draft
 
@@ -611,13 +656,19 @@ Someone else wrote after the message you are replying to. Decide which one to an
 <to, cc or bcc>: "<entry>" can't be read as a recipient, so nothing was saved or sent. …
 ```
 
-The entry is a name without an address, or has two addresses without a comma between them. Separate addresses with commas, or give each its own line. A double quote (`"`) that isn't closed, or stands in the middle of a name, can be the reason too.
+The entry is a name without an address, or has two addresses without a comma between them. Separate addresses with commas, or give each its own line.
+
+```text
+<to, cc or bcc>: "<line>" has a double quote out of place, so nothing was saved or sent. …
+```
+
+A double quote (`"`) isn't closed, or stands in the middle of a name, as in `5" pipes <bob@example.com>`. Write such a name as `"5\" pipes" <bob@example.com>`.
 
 ```text
 Draft UID <n> has "<entry>" in <to, cc or bcc>, which can't be read as a recipient; …
 ```
 
-The draft was saved like that, often because you were still typing a name in your mail program. Correct it there, or have the assistant give the draft all addresses of that field again.
+The draft was saved like that, often because you were still typing a name in your mail program. A double quote that is out of place does it too (see above). Correct it there, or have the assistant give the draft all addresses of that field again.
 
 ### There is no one to send it to
 
@@ -695,6 +746,7 @@ received/ holds <n> files; the most is 10000: remove some first
 received/ holds <total> bytes and this is <size>; the most it holds is <limit> bytes (MAX_RECEIVED_BYTES): remove files from received/ first
 this call saved <n> bytes already; one call saves at most 268435456 bytes: save it in another call (with index)
 not attempted: at most 100 are tried per call; save it with index
+not attempted: <n> more; at most 100 are tried per call; save them with index
 ```
 
 The other attachments are still saved. Raise the setting the message names, make room in `received/`, or save the attachment on its own.
@@ -739,6 +791,7 @@ The first three are limits of the state file. Give the server another `IMAP_STAT
 
 ```text
 IMAP_STATE_DIR: state.json <problem>, so it was treated as empty (every folder as a first check); the next mark_checked keeps it as state.json.corrupt-<time> and writes a fresh one
+IMAP_STATE_DIR: state.json <problem>, so it was treated as empty (every folder as a first check); nothing can be marked checked until you look at it and remove it
 ```
 
-This is in the result's `state_warning`. The mail is listed as on a first check. The next mark writes a new file and keeps the damaged one beside it.
+This is in the result's `state_warning`. The mail is listed as on a first check. The next mark writes a new file and keeps the damaged one beside it. A file over 16 MiB isn't kept: look at it, since this server never writes one that large, and remove it.

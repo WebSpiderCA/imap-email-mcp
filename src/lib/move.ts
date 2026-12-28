@@ -12,6 +12,7 @@ import { ImapError, InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
+import { askedToWait, serverSaid, wasRefused, withWords } from "./refusals.ts";
 
 /**
  * A failed tryMove as moveMany's catch reads it: tryMove's own refusal is an ImapError marked `unchanged: true`, and
@@ -44,15 +45,29 @@ type MoveOutcome = { newUid: number | null; original: OriginalState };
  * @return A promise that resolves to the message's state. With UIDPLUS: `removed` when imapflow's messageDelete (the
  *   \Deleted flag, then UID EXPUNGE of this one UID) succeeds; when it is refused part-way, what originalState finds
  *   (reported rather than thrown, so no caller, after a copy say, invites a retry). Without UIDPLUS: `flagged-deleted`
- *   when the STORE succeeds, `not-flagged` when it is refused. Rejects with imapflow's error when the STORE or EXPUNGE
- *   rejects.
+ *   when the STORE succeeds, `not-flagged` when it is refused. In place of `not-flagged`, `unknown` when the connection
+ *   was lost. Rejects with imapflow's error when the STORE or EXPUNGE rejects.
  */
 export async function removeOne(client: ImapFlow, uid: number): Promise<OriginalState> {
+	const state = await tryRemove(client, uid);
+	// imapflow gives a lost connection as a refusal too: the server may have done it before that.
+	return state === "not-flagged" && !client.usable ? "unknown" : state;
+}
+
+/**
+ * removeOne's work, which takes a lost connection for a refusal.
+ *
+ * @param client As removeOne's.
+ * @param uid As removeOne's.
+ * @return As removeOne's, without `unknown`.
+ */
+async function tryRemove(client: ImapFlow, uid: number): Promise<Exclude<OriginalState, "unknown">> {
 	if (hasCap(client, "UIDPLUS")) {
 		// messageDelete flags \Deleted, then UID EXPUNGE of this one UID
 		if (await client.messageDelete(String(uid), { uid: true })) return "removed";
 		// Refused part-way: report what is left rather than throw, so no caller (after a copy, say) invites a retry
-		return originalState(client, uid);
+		// An EXPUNGE is only sent once the flag is set, so that much is known when the flags can't be read
+		return originalState(client, uid, wasRefused(client, "EXPUNGE") ? "flagged-deleted" : "not-flagged");
 	}
 	const ok = await client.messageFlagsAdd(String(uid), ["\\Deleted"], { uid: true });
 	return ok ? "flagged-deleted" : "not-flagged";
@@ -63,18 +78,22 @@ export async function removeOne(client: ImapFlow, uid: number): Promise<Original
  *
  * @param client The connected client, with the message's folder open.
  * @param uid The message's UID, already through parseUid.
+ * @param unread The state when the fetch fails: `not-flagged` unless more is known, since its advice, do not retry, is
+ *   safe either way.
  * @return A promise that resolves to `removed` when a UID FETCH of its flags finds no message, `flagged-deleted` when
- *   it has \Deleted, else `not-flagged`; and `not-flagged` when the fetch fails (the state unknown: its advice, do not
- *   retry, is safe either way). Never rejects.
+ *   it has \Deleted, else `not-flagged`; and `unread` when the fetch fails. Never rejects.
  */
-async function originalState(client: Pick<ImapFlow, "fetchOne">, uid: number): Promise<OriginalState> {
+async function originalState(
+	client: Pick<ImapFlow, "fetchOne">,
+	uid: number,
+	unread: Exclude<OriginalState, "unknown"> = "not-flagged",
+): Promise<Exclude<OriginalState, "unknown">> {
 	try {
 		const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
 		if (!msg) return "removed";
 		return hasFlag(msg.flags, "\\Deleted") ? "flagged-deleted" : "not-flagged";
 	} catch {
-		// Unknown: 'not-flagged' is the state whose advice (do not retry) is safe either way
-		return "not-flagged";
+		return unread;
 	}
 }
 
@@ -88,15 +107,55 @@ export const SOURCE_MESSAGES = {
 	"flagged-deleted": "flagged \\Deleted in the source folder, not removed (your mail client will purge it)",
 	"not-flagged":
 		"still in the source folder: copied, but the server refused to flag the original as deleted (do not retry)",
+	unknown:
+		"may still be in the source folder: copied, but the connection was lost while the original was being removed (do not retry)",
 };
 
 /**
  * Where a delete or a move left the original message (removeOne and moveOne): `removed` (UID EXPUNGE under UIDPLUS, or
  * MOVE), `flagged-deleted` (only flagged \Deleted, for the user's mail client to purge: no other message is ever
- * expunged), or `not-flagged` (still there, unchanged: do not retry). SOURCE_MESSAGES' keys, derived from it, so a
+ * expunged), `not-flagged` (still there, unchanged: do not retry), or `unknown` (the connection was lost meanwhile, so it
+ * may still be there: do not retry). SOURCE_MESSAGES' keys, derived from it, so a
  * state added there is one here. `src/types/index.ts` re-exports it.
  */
 export type OriginalState = keyof typeof SOURCE_MESSAGES;
+
+/**
+ * Whether a message that was copied is still in its folder, or may be: the result is partial, and a retry would copy it again.
+ *
+ * @param original The original's state, as removeOne names it.
+ * @return True when it is, or may be, left there without the \Deleted flag.
+ */
+export const mayBeLeft = (original: OriginalState): boolean => original === "not-flagged" || original === "unknown";
+
+/**
+ * What the mail server said when removeOne, just now, was refused: of the EXPUNGE, or of the \Deleted flag before it. Not by
+ * the state: a message that had the flag already is `flagged-deleted` after a refused flag too.
+ *
+ * @param client The connection that the message was to be removed on.
+ * @return serverSaid's text; "" where nothing was refused (only flagged, without UIDPLUS).
+ */
+export const removalWords = (client: ImapFlow): string => serverSaid(client, "EXPUNGE") || serverSaid(client, "STORE");
+
+/**
+ * What a result says of the original's state, with the mail server's words when it refused to remove it.
+ *
+ * @param client The connection that the original was to be removed on.
+ * @param messages The text for each state: SOURCE_MESSAGES, or a tool's own for a draft.
+ * @param state What became of the original: a key of `messages`.
+ * @return The state's text, with removalWords before its advice.
+ */
+export const originalMessage = (
+	client: ImapFlow,
+	messages: Record<OriginalState, string>,
+	state: OriginalState,
+): string => {
+	if (state === "removed") return messages[state];
+	const text = askedToWait(client, "STORE")
+		? messages[state].replace("the server refused to flag", "the server asked to wait and did not flag")
+		: messages[state];
+	return withWords(text, removalWords(client));
+};
 
 /**
  * Move one message: MOVE where the session has it, else COPY and then removeOne (UID EXPUNGE under UIDPLUS,
@@ -124,20 +183,32 @@ async function tryMove(client: ImapFlow, uid: number, target: string): Promise<M
 	if (triedMove) {
 		const res = await client.messageMove(String(uid), target, { uid: true });
 		if (res) return { newUid: res.uidMap?.get?.(uid) || null, original: "removed" };
+		// Read now, before the next command. A server that asks to wait would only do so again for the copy.
+		const wait = askedToWait(client, "MOVE", `UID ${uid} was not moved`);
 		if ((await originalState(client, uid)) === "removed") return { newUid: null, original: "removed" };
+		if (wait) throw Object.assign(wait, { unchanged: true, stop: true });
 	}
 	const res = await client.messageCopy(String(uid), target, { uid: true });
 	if (!res) {
+		const wait = askedToWait(client, "COPY", `UID ${uid} was not moved`);
+		if (wait) throw Object.assign(wait, { unchanged: true, stop: true });
 		// unchanged: a bulk move reports this UID as failed and goes on with the next
 		throw Object.assign(
 			new ImapError(
-				`Server refused to ${triedMove ? "move or copy" : "copy"} UID ${uid} to "${target}"; nothing changed`,
+				`Server refused to ${triedMove ? "move or copy" : "copy"} UID ${uid} to "${target}"${serverSaid(client, "COPY")}; nothing changed`,
 			),
 			{ unchanged: true },
 		);
 	}
-	// The copy exists now: removeOne reports a refusal instead of throwing, so a retry can't duplicate the message.
-	return { newUid: res.uidMap?.get?.(uid) || null, original: await removeOne(client, uid) };
+	// The copy exists now: a refusal, or a connection lost from here on, is reported instead of thrown, so a retry can't
+	// duplicate the message.
+	const newUid = res.uidMap?.get?.(uid) || null;
+	try {
+		return { newUid, original: await removeOne(client, uid) };
+	} catch (err) {
+		if (client.usable) throw err;
+		return { newUid, original: "unknown" };
+	}
 }
 
 /**
@@ -198,8 +269,8 @@ export async function partitionExisting(
 
 /**
  * move_email and delete_email with uids: one existence check, then tryMove for each UID found, so every MOVE, COPY,
- * STORE and EXPUNGE names one validated UID and each message's outcome is its own. A UID whose original is still in the
- * source folder after the copy is partial (do not retry it); one the server refused (tryMove's "nothing changed") is
+ * STORE and EXPUNGE names one validated UID and each message's outcome is its own. A UID whose original is, or may be, still in
+ * the source folder after the copy is partial (do not retry it); one the server refused (tryMove's "nothing changed") is
  * failed and the rest go on. Any other error, or a connection lost, stops the run: that UID is failed with its state
  * unknown, and the UIDs after it are not_attempted.
  *
@@ -241,7 +312,9 @@ export async function moveMany(
 			if (failure.unchanged && client.usable) {
 				// Only tryMove's own refusal is marked unchanged, and its message is text
 				failed[uid] = failure.message as string;
-				continue;
+				if (!failure.stop) continue;
+				notAttempted = present.slice(i + 1);
+				break;
 			}
 			// The state-unknown reason stands alone: a refusal's "nothing changed" is not repeated next to it
 			failed[uid] = client.usable
@@ -250,9 +323,14 @@ export async function moveMany(
 			notAttempted = present.slice(i + 1);
 			break;
 		}
-		(res.original === "not-flagged" ? partialUids : moved).push(uid);
+		(mayBeLeft(res.original) ? partialUids : moved).push(uid);
 		if (res.newUid) newUids[uid] = res.newUid;
-		sourceMessage[uid] = SOURCE_MESSAGES[res.original];
+		sourceMessage[uid] = originalMessage(client, SOURCE_MESSAGES, res.original);
+		// The copy is made, but the server asks to wait: it would only do so again for the next one.
+		if (res.original !== "removed" && (askedToWait(client, "STORE") || askedToWait(client, "EXPUNGE"))) {
+			notAttempted = present.slice(i + 1);
+			break;
+		}
 	}
 	return {
 		moved,

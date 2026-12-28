@@ -20,6 +20,7 @@ import { EXPANDED_RANGE_LIMIT, isValidSequenceValue } from "imapflow/lib/tools.j
 import { searchCompiler } from "imapflow/lib/search-compiler.js";
 
 import type { AccountConfig, ListingFormat } from "../types/index.ts";
+import { AUTOMATED_SEARCH } from "./automated.ts";
 import { compactList } from "./compact.ts";
 import { ownSearchAddresses } from "./compose.ts";
 import { MAX_UID } from "./constants.ts";
@@ -35,7 +36,7 @@ import {
 	shortText,
 } from "./format.ts";
 import { hasCap, listedFolder, searchUids } from "./imapClient.ts";
-import { DATE_BATCH, type MatchCounts, type MatchScan } from "./matchScan.ts";
+import { DATE_BATCH, type MatchCounts, matchScan, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";
 
@@ -163,6 +164,7 @@ type AfterListing = {
 	stored: number | null;
 	counts: MatchCounts;
 	moreNew: boolean;
+	passedTo: number | undefined;
 	highest: number | undefined;
 	hidden: HiddenCounts;
 	listed: number[];
@@ -241,19 +243,6 @@ function present(
 }
 
 /**
- * hide_automated's headers (B24, D33): a message with any of them is mail a machine sent. HEADER <name> "" asks only
- * that the header is there (any value, so a rare Auto-Submitted: no is hidden too); Precedence by its value.
- */
-const AUTOMATED_HEADERS: SearchObject[] = [
-	{ header: { "auto-submitted": "" } },
-	{ header: { "list-unsubscribe": "" } },
-	{ header: { "list-id": "" } },
-	{ header: { precedence: "bulk" } },
-	{ header: { precedence: "list" } },
-	{ header: { precedence: "junk" } },
-];
-
-/**
  * What one account's listing hides (B24, D33), as rules: `count`, the result's key for how many it hid, and `any`, the
  * criteria any one of which hides a message. The account's IGNORE_SENDERS as FROM keys (matched as the server's SEARCH
  * FROM matches), unless include_ignored; the automated headers with hide_automated, the call's or else the account's
@@ -273,8 +262,33 @@ export function hidingRules(
 	if (config.ignoreSenders?.length && !includeIgnored) {
 		rules.push({ count: "ignored_hidden", any: config.ignoreSenders.map((from) => ({ from })) });
 	}
-	if (hideAutomated ?? config.hideAutomated) rules.push({ count: "automated_hidden", any: AUTOMATED_HEADERS });
+	if (hideAutomated ?? config.hideAutomated) rules.push({ count: "automated_hidden", any: AUTOMATED_SEARCH });
 	return rules;
+}
+
+/**
+ * What one account's listing hides and checks, for the server it is connected to: hidingRules' part goes into the
+ * server's search, matchScan's is checked here. Automated mail is hidden by the search, except on Gmail (X-GM-EXT-1):
+ * it refuses HEADER List-Id "", and takes over 45 seconds for the other headers in a mailbox of 60,000 emails, so there
+ * the scan reads the headers of the matches (B98).
+ *
+ * @param client The connected client: its capabilities are read.
+ * @param config The account's config, as hidingRules and matchScan read it.
+ * @param options hidingRules' options, and matchScan's `want` and `unanswered`.
+ * @return The listing's `scan` (new, for one call; undefined with nothing to check here) and `rules`. Throws as
+ *   matchScan throws.
+ */
+export function listingChecks(
+	client: ImapFlow,
+	config: Parameters<typeof hidingRules>[0] & Parameters<typeof matchScan>[0],
+	{ want, unanswered, includeIgnored, hideAutomated }: HidingOptions & Parameters<typeof matchScan>[1],
+): { scan: MatchScan | undefined; rules: HidingRule[] } {
+	const hide = hideAutomated ?? config.hideAutomated;
+	const here = hide && hasCap(client, "X-GM-EXT-1");
+	return {
+		scan: matchScan(config, { want, unanswered, hideAutomated: here }),
+		rules: hidingRules(config, { includeIgnored, hideAutomated: hide && !here }),
+	};
 }
 
 /**
@@ -647,8 +661,9 @@ async function presentFolder(
  * @param limit The most messages listed.
  * @param options `previews` (default true), `after` (required), `baseline` (default false), `scan` (matchScan's),
  *   `rules` (default none) and `format`.
- * @return A promise of `{ box, stored, counts, moreNew, highest, hidden, listed, shown }`: imapflow's folder, the
- *   stored UID or null, the number of (new) matches or what the scan checked, whether more than `limit` were new, the baseline (undefined
+ * @return A promise of `{ box, stored, counts, moreNew, passedTo, highest, hidden, listed, shown }`: imapflow's folder, the
+ *   stored UID or null, the number of (new) matches or what the scan checked, whether more are new than were listed or
+ *   hidden, with a stored UID the scan's passedTo (up to there every new message was listed, or hidden and counted), the baseline (undefined
  *   without `baseline` or with a stored UID), the hidden counts (0 each when the stored UID is MAX_UID or above, with
  *   no SEARCH sent), the UIDs listed and the presented messages. It rejects with TypeError when `options` is missing
  *   or `after` isn't a function, with what `after` throws, and as mailboxOpen, searchUids, fetchByUid and
@@ -697,7 +712,9 @@ export async function listMessagesAfter(
 			(await scan.scanMatches(client, uids, stored === null ? limit : limit + 1));
 	}
 	const wanted = uids.slice(0, limit).sort((a, b) => a - b);
-	const moreNew = stored !== null && uids.length > limit;
+	// Hiding automated mail here (Gmail), the budget may end before the new messages do: those after passedTo are new too.
+	const passedTo = stored !== null ? scan?.passedTo() : undefined;
+	const moreNew = stored !== null && (uids.length > limit || passedTo !== undefined);
 	// Only the UIDs asked for, once each (fetchByUid): listed, highest and the mark come from these rows alone, so an
 	// unsolicited FETCH during the command (another client flagging a newer message) never moves the mark past mail
 	// not listed (2.3 audit, ST1).
@@ -714,6 +731,7 @@ export async function listMessagesAfter(
 		stored,
 		counts: matchCounts(scan, uids.length),
 		moreNew,
+		passedTo,
 		highest,
 		hidden,
 		listed: msgs.map((m) => m.uid),

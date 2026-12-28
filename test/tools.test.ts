@@ -1129,7 +1129,7 @@ describe("loginError: what a refused login says (2.3 live check)", () => {
 
 describe("what the mail server refuses is named (3.0's audit)", () => {
 	const refusedFolder =
-		'Error: Could not open the folder "Nope": the mail server refused. Check its name (list_folders has them all)';
+		'Error: Could not open the folder "Nope": the mail server refused (the server said "Mailbox does not exist"). Check its name (list_folders has them all)';
 
 	it("a folder that isn't there, in every tool that takes one", async (t) => {
 		const imap = await startImap("gmail");
@@ -1153,7 +1153,7 @@ describe("what the mail server refuses is named (3.0's audit)", () => {
 		}
 	});
 
-	it("a draft and a Sent copy that aren't saved, with the reason when the mailbox is full", async (t) => {
+	it("a draft and a Sent copy that aren't saved, with the server's reason, or that the mailbox is full", async (t) => {
 		let isFull = false;
 		let isRefusing = false;
 		const refuseSave: MockPlugin = (server) => {
@@ -1176,8 +1176,8 @@ describe("what the mail server refuses is named (3.0's audit)", () => {
 		const message = { to: "a@example.com", subject: "s", body: "x" };
 		const { uid } = await call(mcp, "create_draft", message);
 		isRefusing = true;
-		for (const reason of ["", ": the mailbox is full"]) {
-			isFull = reason !== "";
+		for (const reason of [' (the server said "own words of the server")', ": the mailbox is full"]) {
+			isFull = reason.startsWith(":");
 			const created = await call(mcp, "create_draft", message);
 			assert.equal(created.error, `Error: Server refused to save the draft in "${drafts}"${reason}`);
 			assert.equal(

@@ -11,6 +11,7 @@ import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureOb
 import { mergeFetchRows, packMessageRange } from "imapflow/lib/tools.js";
 import type { Attachment } from "mailparser";
 import { codePointCut, shortFilename } from "./format.ts";
+import { withoutEmbeddedBytes } from "./mailText.ts";
 
 /** The client fetchByUid and fetchPreviews FETCH with: imapflow's, of which only fetchAll is used. */
 type FetchClient = Pick<ImapFlow, "fetchAll">;
@@ -48,6 +49,7 @@ type PartAttachment = {
 	disposition: string | undefined;
 	embedded: boolean;
 	charset?: string;
+	method?: string;
 	body_part?: true;
 	signature?: true;
 };
@@ -130,8 +132,14 @@ export async function fetchByUid(
 /** A preview's length, in Unicode code points. */
 export const PREVIEW_CHARS = 160;
 
-/** The most bytes of a message's body text fetched for its preview. */
+/** The most bytes of a message's body text fetched for its preview, unless they show none (PREVIEW_RETRY_BYTES). */
 const PREVIEW_BYTES = 4096;
+
+/**
+ * The most bytes fetched of a longer HTML body whose first PREVIEW_BYTES hold no text: newsletters often start with
+ * their styles. In a real mailbox the text of such mail started 4 to 12 KB in, before the transfer encoding (B99).
+ */
+const PREVIEW_RETRY_BYTES = 32768;
 
 /** A MIME part number as imapflow numbers the BODYSTRUCTURE: "1", "1.2", ... */
 export const PART_NUMBER = /^[1-9]\d*(\.[1-9]\d*)*$/;
@@ -210,6 +218,8 @@ export function messageParts(structure: MessageStructureObject | undefined): Mes
 			typeof node.parameters?.charset === "string" && CHARSET.test(node.parameters.charset)
 				? node.parameters.charset
 				: undefined;
+		// What an invitation asks of its reader (RFC 6047): without it a mail program offers no answer to a forwarded one.
+		const method = calendarMethod(type, node.parameters?.method);
 		out.attachments.push({
 			index: out.attachments.length,
 			part,
@@ -220,6 +230,7 @@ export function messageParts(structure: MessageStructureObject | undefined): Mes
 			disposition,
 			embedded,
 			...(charset ? { charset } : {}),
+			...(method ? { method } : {}),
 			...(bodyPart ? { body_part: true } : {}),
 			...(signature ? { signature: true } : {}),
 		});
@@ -359,6 +370,10 @@ const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
 	["quot", '"'],
 	["apos", "'"],
 	["nbsp", " "],
+	// Invisible: newsletters pad their first line with them, so that a mail program's preview shows nothing after it.
+	["zwnj", "\u200c"],
+	["zwj", "\u200d"],
+	["shy", "\u00ad"],
 ]);
 
 /**
@@ -377,6 +392,7 @@ function entityText(match: string, name: string): string {
 /**
  * The text of (possibly cut-off) HTML, for a preview: comments, head, script and style removed with their content, every
  * tag (and a tag cut off at the end) replaced by a space, character references decoded. Never rendered or parsed further.
+ * An opening tag that never ends takes the rest with it, so many of them don't each search it again.
  *
  * @param html The HTML (untrusted).
  * @return Its text.
@@ -384,17 +400,17 @@ function entityText(match: string, name: string): string {
 function htmlText(html: string): string {
 	return html
 		.replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
-		.replace(/<(head|script|style|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, " ")
+		.replace(/<(head|script|style|title)\b[^>]*(?:$|>[\s\S]*?(?:<\/\1\s*>|$))/gi, " ")
 		.replace(/<[^>]*(?:>|$)/g, " ")
 		.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, entityText);
 }
 
 /**
  * A preview from the first bytes of a body part: transfer encoding and charset decoded, HTML reduced to its text,
- * control characters and whitespace collapsed to single spaces, bidi and zero-width characters dropped, then at most
+ * control characters and whitespace collapsed to single spaces, bidi and invisible characters dropped, then at most
  * PREVIEW_CHARS code points.
  *
- * @param buf The part's first bytes, as stored (at most PREVIEW_BYTES when fetchPreviews fetched them). Untrusted: the
+ * @param buf The part's first bytes, as stored (at most PREVIEW_RETRY_BYTES when fetchPreviews fetched them). Untrusted: the
  *   text is only shown, never interpreted.
  * @param body The part: its type, transfer encoding and charset.
  * @return The preview: at most PREVIEW_CHARS code points, "" when there is no text.
@@ -407,10 +423,12 @@ export function previewText(buf: Buffer, body: PreviewBody): string {
 				? decodeQuotedPrintable(buf)
 				: buf;
 	let text = decodeCharset(bytes, body.charset);
-	if (body.type === "text/html") text = htmlText(text);
-	// Bidi controls and zero-width characters, which can hide or reorder text, are dropped.
+	text = withoutEmbeddedBytes(body.type === "text/html" ? htmlText(text) : text);
+	// Bidi controls and zero-width characters, which can hide or reorder text, are dropped, and so are the soft hyphen and
+	// the combining grapheme joiner, which pad newsletters. In some scripts and emoji a few of them change how the letters
+	// around them are drawn: a preview does without that, get_email's text keeps them.
 	text = text
-		.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
+		.replace(/\u034f|[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
 		.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ")
 		.trim();
 	const end = codePointCut(text, PREVIEW_CHARS);
@@ -419,8 +437,9 @@ export function previewText(buf: Buffer, body: PreviewBody): string {
 
 /**
  * Previews for fetched messages (each with its bodyStructure) in the open folder: a map of UID to preview. The body
- * text (text/plain, else text/html) is fetched as BODY.PEEK[part]<0.4096>, so nothing is marked read and at most
- * PREVIEW_BYTES are read per message, also of a server's longer answer; one FETCH per distinct part number. A message without body text gets "".
+ * text (text/plain, else text/html) is fetched with BODY.PEEK, so nothing is marked read: first PREVIEW_BYTES of each, in
+ * one FETCH per distinct part number, then once more, up to PREVIEW_RETRY_BYTES, the HTML bodies that filled those bytes
+ * and showed no text (B99). Of a server's longer answer no more than that is read. A message without body text gets "".
  *
  * @param client The IMAP client, with the messages' folder open.
  * @param msgs The fetched messages (their uid and bodyStructure are read).
@@ -444,20 +463,64 @@ export async function fetchPreviews(
 		byPart.get(body.part)!.set(m.uid, body);
 	}
 	for (const [part, bodies] of byPart) {
-		const rows = await fetchByUid(client, [...bodies.keys()], { bodyParts: [{ key: part, maxLength: PREVIEW_BYTES }] });
-		for (const row of rows) {
-			const body = bodies.get(row.uid);
-			const buf = row.bodyParts ? [...row.bodyParts.values()][0] : undefined;
-			// Some servers answer a partial fetch with the whole part: only what was asked for is read.
-			if (body) previews.set(row.uid, buf ? previewText(buf.subarray(0, PREVIEW_BYTES), body) : "");
-		}
-		for (const uid of bodies.keys()) if (!previews.has(uid)) previews.set(uid, "");
+		for (const uid of bodies.keys()) previews.set(uid, "");
+		const cut = await readPreviews(client, part, bodies, PREVIEW_BYTES, previews);
+		const unread = cut.filter((uid) => previews.get(uid) === "" && bodies.get(uid)?.type === "text/html");
+		await readPreviews(
+			client,
+			part,
+			new Map([...bodies].filter(([uid]) => unread.includes(uid))),
+			PREVIEW_RETRY_BYTES,
+			previews,
+		);
 	}
 	return previews;
 }
 
+/**
+ * Fetch the start of one part of several messages, and put each one's preview in `previews`.
+ *
+ * @param client The IMAP client, with the messages' folder open.
+ * @param part The part's number, the same in each message (validated: PART_NUMBER).
+ * @param bodies The part as each message's structure gives it, by UID; none: nothing is fetched.
+ * @param maxBytes The most bytes to read of each.
+ * @param previews The previews by UID, to add to: a message the server gives no content of is left as it is.
+ * @return A promise of the UIDs whose part may go on: `maxBytes` came and that isn't its size, or less than its size (a
+ *   server may send less than it was asked for). It rejects as fetchByUid rejects.
+ */
+async function readPreviews(
+	client: FetchClient,
+	part: string,
+	bodies: ReadonlyMap<number, BodyPart>,
+	maxBytes: number,
+	previews: Map<number, string>,
+): Promise<number[]> {
+	const cut: number[] = [];
+	for (const row of await fetchByUid(client, [...bodies.keys()], { bodyParts: [{ key: part, maxLength: maxBytes }] })) {
+		const body = bodies.get(row.uid);
+		const buf = row.bodyParts ? [...row.bodyParts.values()][0] : undefined;
+		if (!body || !buf) continue;
+		// Some servers answer a partial fetch with the whole part: only what was asked for is read.
+		previews.set(row.uid, previewText(buf.subarray(0, maxBytes), body));
+		const size = body.size ?? 0;
+		const isAll = buf.length === size && buf.length <= maxBytes;
+		if (!isAll && (buf.length >= maxBytes || size > buf.length)) cut.push(row.uid);
+	}
+	return cut;
+}
+
 /** A charset parameter as a bare token (RFC 2978 names: letters, digits and a few marks). */
 export const CHARSET = /^[a-z0-9][a-z0-9!#$%&'+^_`{}~.-]{0,39}$/i;
+
+/**
+ * What a calendar file asks of its reader (RFC 6047), as its Content-Type names it.
+ *
+ * @param type The part's type, in lower case.
+ * @param method Its `method` parameter, or undefined (untrusted).
+ * @return The method, such as REQUEST; undefined for another type, and for what isn't one word of letters and dashes.
+ */
+export const calendarMethod = (type: string, method: unknown): string | undefined =>
+	type === "text/calendar" && typeof method === "string" && /^[a-z-]{1,40}$/i.test(method) ? method : undefined;
 
 /** The named references an attribute value decodes (decodeEntities's pattern), in lower case. */
 type AttributeEntity = "amp" | "quot" | "apos" | "lt" | "gt";

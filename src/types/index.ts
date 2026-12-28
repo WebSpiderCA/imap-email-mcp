@@ -52,7 +52,7 @@ export type ListingFormat = "json" | "compact";
 /**
  * Where a delete or a move left the original message (move.ts's removeOne and moveOne): `removed` (UID EXPUNGE under
  * UIDPLUS, or MOVE), `flagged-deleted` (only flagged \Deleted, for the user's mail client to purge: no other message is
- * ever expunged), or `not-flagged` (still there, unchanged: do not retry). Derived in move.ts from its SOURCE_MESSAGES'
+ * ever expunged), `not-flagged` (still there, unchanged: do not retry), or `unknown` (the connection was lost meanwhile: do not retry). Derived in move.ts from its SOURCE_MESSAGES'
  * keys (each state's sentence), so a state added there is one here; tools/organise.ts, tools/drafts.ts and
  * tools/send.ts read it.
  */

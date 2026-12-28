@@ -514,6 +514,33 @@ describe("STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)", () => {
 		}
 	});
 
+	it("IMAP: a certificate refused in a STARTTLS that isn't required is explained too, before LOGIN", async () => {
+		await withImapServer(["STARTTLS"], async (port, logins) => {
+			const mcp = await connectMcp(tlsEnv(envFor(port), { IMAP_REQUIRE_TLS: "false" }));
+			try {
+				const res = await call(mcp, "list_folders");
+				assert.match(
+					res.error,
+					/^Error: The IMAP server's certificate was refused \(self-signed certificate.*\), so the password was not sent\. If .*IMAP_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate\.$/,
+				);
+				assert.deepEqual(logins, [], "the server never saw LOGIN");
+			} finally {
+				await mcp.close();
+			}
+		});
+	});
+
+	it("SMTP: a certificate refused in a STARTTLS that isn't required is explained too, and nothing is sent", async () => {
+		await sendWith({ starttls: true }, { SMTP_REQUIRE_TLS: "false" }, async (res, smtp) => {
+			assert.match(
+				res.error,
+				/^Error: The SMTP server's certificate was refused \((self-signed certificate|certificate has expired).*\), so neither the password nor the message was sent\. If .*SMTP_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate\.$/,
+			);
+			assert.deepEqual(smtp.auths, [], "the server never saw AUTH");
+			assert.equal(smtp.received.length, 0);
+		});
+	});
+
 	it("SMTP: with SMTP_SECURE=true an untrusted certificate is refused before AUTH, and nothing is sent", async () => {
 		await sendWith({ secure: true }, { SMTP_SECURE: "true" }, async (res, smtp) => {
 			// smtp-server's built-in certificate is self-signed and has expired: either may be named, with advice after it
@@ -672,10 +699,10 @@ describe("configuration", () => {
 			tool("delete_email").description,
 			/permanent=true, remove it for good \(cannot be undone\): there is no copy in Trash/,
 		);
-		assert.match(tool("delete_email").description, /\(source_message says what happened to the original\)/);
+		assert.match(tool("delete_email").description, /\(source_message says where it is\)/);
 		assert.match(
 			tool("delete_email").description,
-			/With permanent=true.*deleted: false means nothing was removed.*partial: true/,
+			/With permanent=true.*deleted: false means that it was not.*partial: true/,
 		);
 		for (const name of ["list_emails", "search_emails", "list_drafts"]) {
 			assert.equal(tool(name).inputSchema.properties.previews.type, "boolean", `${name} takes previews`);
@@ -705,7 +732,7 @@ describe("configuration", () => {
 			assert.match(tool(name).description, /A draft over 50 MiB is refused\./, name);
 		assert.match(
 			tool("update_draft").inputSchema.properties.signature.description,
-			/already holds the block this server writes \("-- " then the current signature, or the draft's own block as saved\).*any other "-- " line is your text/,
+			/already holds the block this server writes \("-- " then the current signature, or the draft's own block as saved\).*never added twice\..*any other "-- " line it is appended too; below a forwarded text that line is its sender's/,
 		);
 		const offTools = toolDefinitions(load(base));
 		assert.doesNotMatch(

@@ -318,7 +318,7 @@ Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Let
 With `IMAP_STATE_DIR`, a daily check can show each email once. Set it to the full path of a folder that only you can use. It needn't exist: the first mark makes it. `list_emails` then takes two more arguments:
 
 - **`new_only: true`** lists only what came into the folder since it was last marked: the emails with a higher UID than the one stored. The other filters work as usual, and `total_matches` counts the new ones.
-- **`mark_checked: true`,** only together with `new_only`, then stores the highest UID that was listed. Without it, the next call lists the same emails again.
+- **`mark_checked: true`,** only together with `new_only`, then stores the highest UID that was listed ([on Gmail](#ignoring-automated-senders) with `hide_automated`, sometimes the last one checked). Without it, the next call lists the same emails again.
 
 A mark isn't taken together with `unseen_only`, `since_date`, `before_date` or `unanswered`. It would pass over new mail that the filter left out, and nothing would tell you. What the [ignore list or `hide_automated`](#ignoring-automated-senders) hides is passed over too, but it is counted.
 
@@ -333,7 +333,7 @@ The result has the usual fields, `new_only: true`, and when they apply:
 | `uidvalidity_changed: true` | The mail server has numbered the folder anew. Listed and marked as on a first check                                                                                                                                             |
 | `more_new: true`            | There are more new emails than `limit`. The **oldest** of them are listed, newest first. Mark them and call again for the next ones                                                                                             |
 | `marked_checked_uid`        | The UID now stored. While the folder keeps its numbering, it never goes back                                                                                                                                                    |
-| `state_warning`             | The file with the marks was damaged and was treated as empty. The next mark keeps it as `state.json.corrupt-<time>` and writes a new one                                                                                        |
+| `state_warning`             | The file with the marks was damaged and was treated as empty. The next mark keeps it as `state.json.corrupt-<time>` and writes a new one; over 16 MiB it fails until you remove the file                                        |
 
 Only the emails that were asked for are listed and marked, also when the mail server sends word of another one meanwhile. A mark that can't be written fails the call and says that nothing was marked. So does a UID or a UIDVALIDITY that can't be right.
 
@@ -370,13 +370,21 @@ IGNORE_SENDERS=noreply@,@news.example.com,alerts@bank.example
 
 **`HIDE_AUTOMATED=true`** leaves out newsletters, mailing lists and automatic mail: an email with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or with `Precedence: bulk`, `list` or `junk`. An `Auto-Submitted: no` counts too, though it is rare. In a call, `hide_automated: true` or `false` decides instead.
 
-**The result always says how many were left out:** `ignored_hidden` for the first, `automated_hidden` for the second. An email that both hide is in both counts.
+**The result always says how many were left out:** `ignored_hidden` for the first, `automated_hidden` for the second. An email that both hide is in both counts. (Gmail differs in some of this: see below.)
 
 - The rules are part of the mail server's search. So `limit: 3` gives the three newest emails that aren't hidden, and the other counts have only what is shown.
 - With `all_folders`, the counts are for all the folders searched. With `has_attachment`, they count the hidden emails without looking at their attachments.
 - A mail server that refuses such a search gives an error, never a list that isn't filtered.
-- With [`new_only`](#new-mail-since-the-last-check), a mark goes up to the newest email **listed**. A hidden one below it is passed over, and a hidden one above it is counted again next time. A first check counts every hidden email in the folder that the other filters let through.
-- Each rule costs the mail server one more search in each folder. No email is read for it.
+- With [`new_only`](#new-mail-since-the-last-check), a mark goes up to the newest email **listed**. A hidden one below it is passed over, and a hidden one above it is counted again next time. A first check counts every hidden email in the folder that the other filters let through. (For automated mail on Gmail, see below.)
+- Each rule costs the mail server one more search in each folder. No email is read for it. Gmail is the exception, for automated mail:
+
+**On Gmail, the server checks for automated mail itself.** Gmail can't search by these headers: it refuses one of the searches and takes most of a minute for another in a large mailbox. So the server reads these four headers of the emails found, and leaves out the same emails as elsewhere. Nothing is marked as read. Up to 2,000 emails in a call, for each account, are all checked, and the counts are as elsewhere. When there are more to check:
+
+- It checks the newest ones, 100 at a time, until it has `limit` emails or has checked 2,000. With `all_folders` it goes folder by folder, and a call can check up to 4,000: 2,000 in the folders it can check whole, and 2,000 in the others. With `has_attachment` it is 2,000 in all.
+- The result has `scanned`, how many were checked, in place of `total_matches`, and `automated_hidden` counts only those among them. It has `scan_limit_reached: true` when it stopped before it had enough.
+- With `all_folders`, `folders_not_scanned` and `folders_by_uid` can be there, as [for `has_attachment`](tool-behaviour.md#emails-with-attachments).
+- With `new_only` and a stored mark it starts from the oldest of the new ones. When it stops at 2,000, `more_new: true` is there, and `mark_checked` stores the last email **checked**: each one up to there was listed, or hidden and counted. So the next call goes on after it.
+- An email that `IGNORE_SENDERS` hides isn't checked, so it isn't in `automated_hidden` too.
 
 ## Compact lists
 
@@ -508,8 +516,8 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 
 `SIGNATURE_FILE` is the full path of a text file. `create_draft` and `send_email` put its text at the end of what they write.
 
-- **In plain text** it comes after a blank line and a line with `-- `, the usual sign for a signature. **In HTML** it comes after `<br><br>-- <br>`, as text, with its line breaks kept.
-- **In a reply or a forward** it stands below your text and above the quote or the forwarded email.
+- **In plain text** it comes after a blank line and a line with `-- `, the usual sign for a signature. **In HTML** it comes after `<br><br>-- <br>` (only `-- <br>` when nothing of yours is above a forwarded text), as text, with its line breaks kept.
+- **In a reply or a forward** it stands below your text and above the quote or the forwarded email, also when the forwarded text is in `body` or `html`.
 - **`signature: false`** leaves it out of one email.
 - **The file is read each time,** so a change counts at once. An empty file means no signature.
 - **It is UTF-8 text of at most 10 KB.** If it can't be used, the server doesn't start. If that happens later, the call fails, and nothing is saved or sent without the signature.
@@ -517,7 +525,7 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 
 **When a draft is changed.** `update_draft` with a new `body` or `html` adds the signature, unless that text already has one: `-- ` and then either the current signature or the one that the draft was saved with. So editing never adds a second one, also after the file has changed.
 
-- Another line with `-- ` is taken as your text, and the signature is added. The one exception is a draft saved without a signature that has such a line: what follows its last `-- ` counts as its signature.
+- Another line with `-- ` is taken as your text, and the signature is added. The one exception is a draft saved without a signature that has such a line: what follows its last `-- ` counts as its signature. With a forwarded text in it, only what is above that text counts.
 - Without a new text, the draft keeps what it had. When you give only `body` or only `html`, and the file has changed, the two can carry different signatures.
 - `send_draft` sends the draft as it was saved, and adds nothing.
 
@@ -547,11 +555,11 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 
 **Limits.** What goes over one is refused with the reason, and the others are still tried:
 
-| What                     | At most                                                                             |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| One attachment           | `MAX_ATTACHMENT_BYTES` (25 MiB). Each is held in memory until it is complete        |
-| All files in `received/` | `MAX_RECEIVED_BYTES` (1 GiB), and 10,000 files. Remove some to make room            |
-| One call                 | 256 MiB saved, and 100 attachments tried. Save the rest one at a time, with `index` |
+| What                     | At most                                                                                                                                                   |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One attachment           | `MAX_ATTACHMENT_BYTES` (25 MiB). Each is held in memory until it is complete                                                                              |
+| All files in `received/` | `MAX_RECEIVED_BYTES` (1 GiB), and 10,000 files. Remove some to make room. What another program saves there at the same moment is counted by the next call |
+| One call                 | 256 MiB saved, and 100 attachments tried. The next 100 are listed, and any more counted. Save them one at a time, with `index`                            |
 
 - **When a write fails,** the unfinished file is removed, if the server can prove that it made that file. If it can't, as on FAT, exFAT and some network drives, `failed` says that the file was left, and you can remove it yourself.
 - **An attachment isn't saved** when the mail server contradicts itself about how it is encoded: the file could be unreadable.

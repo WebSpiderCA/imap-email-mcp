@@ -11,7 +11,94 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
-## [Unreleased]
+## [3.0.1] - 2026-12-28
+
+PR [#121](https://github.com/WebSpiderCA/imap-email-mcp/pull/121), merging [#111](https://github.com/WebSpiderCA/imap-email-mcp/pull/111) (B96, B97), [#112](https://github.com/WebSpiderCA/imap-email-mcp/pull/112) (B98, B99), [#113](https://github.com/WebSpiderCA/imap-email-mcp/pull/113) (B100), [#114](https://github.com/WebSpiderCA/imap-email-mcp/pull/114) (B101) and [#120](https://github.com/WebSpiderCA/imap-email-mcp/pull/120) (B102); tag [`v3.0.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.1).
+
+Newer dependencies, and fixes from the first tests on a real Gmail mailbox. The fixes that apply to older versions are in
+[2.3.2](https://github.com/WebSpiderCA/imap-email-mcp/releases/tag/v2.3.2), [2.2.1](https://github.com/WebSpiderCA/imap-email-mcp/releases/tag/v2.2.1), [2.1.2](https://github.com/WebSpiderCA/imap-email-mcp/releases/tag/v2.1.2) and [2.0.2](https://github.com/WebSpiderCA/imap-email-mcp/releases/tag/v2.0.2) too.
+Those four are tagged on branches of their own, and each one's notes are with its release.
+
+**To update,** put the new address in your MCP client's configuration in place of the one for 3.0.0, and restart the client. The package, `@webspiderca/imap-email-mcp`,
+isn't on npm yet, so the address is that of the GitHub Release:
+`https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.1/webspiderca-imap-email-mcp-3.0.1.tgz`
+
+**Compatibility:** nothing else to change in an existing setup. No tool, argument, setting or result field was renamed or removed.
+On Gmail, `list_emails` with `hide_automated` can give `scanned` in place of `total_matches` (Fixed below). `send_draft` and `update_draft` refuse some stored drafts that they used to take (Changed below).
+
+### Changed
+
+- **A recipient that can be read in two ways is no longer guessed at in a stored draft or a received email.** Examples are
+  `Ann @ Work <ann@example.com>` without quotes around the name, a name that is another email address, also without quotes,
+  and two addresses without a comma between them. `send_draft` and `update_draft` then say which recipient can't be read, and
+  nothing is sent or changed: give `update_draft` that field again. `get_email` and `get_draft` show such an entry as one text
+  in quotes. Drafts that this server wrote aren't affected, since it puts such names in quotes, and neither is whom a reply goes to.
+  This comes from `mailparser`, which reads addresses with `nodemailer` 11 now. A new install of 3.0.0 may do the same already,
+  because it takes the newest `mailparser` 3.
+
+### Fixed
+
+- **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** There, every list and search of a folder with them failed with "The server
+  refused to search", and a search with `all_folders` found nothing and named them all in `folders_failed`, in all releases since 2.3.0: Gmail can't
+  search for the headers that mark automated mail. The server now reads those headers itself on Gmail, and hides the same emails as
+  elsewhere. When over 2,000 emails would need checking, it may check only a part of them (at most 4,000). The result then has `scanned` in place of
+  `total_matches`, `automated_hidden` counts only the emails checked, and with `new_only` a mark can move to the last email checked. Other mail
+  servers are asked as before.
+- **On Gmail, `permanent: true` really deletes.** `delete_email` said that the email was deleted for good, but it was still in All Mail: when an
+  email is removed from a folder there, Gmail only takes the label off. Now the server moves it to Trash first and removes it there, so it is gone from every
+  folder. An email that was already in Trash was, and is, deleted for good. If you deleted emails in this way before, search All Mail for them.
+- **When the mail server refuses something, the error says why.** It used to be only `Command failed`, or `Server refused to save the
+draft` without a reason. Now the mail server's own words follow, as in `(the server said "Over quota")`, in the errors and in the results that
+  report a refusal (`source_message`, `old_draft`, `draft`, `sent_copy`, `answered`); `mark_email` has a new field, `reason`, for the first refusal that came with any. When Gmail refuses
+  a read, the error says that reading again works if another program moved or deleted an email at that moment. A password
+  in those words is replaced, as in a refused login. See [Troubleshooting](docs/guide/troubleshooting.md#the-mail-server-refused-something).
+- **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first 4 KB of
+  HTML hold no text, up to 32 KB are read now, also when the mail server sent less than it was asked for. The invisible characters that pad many newsletters (`&zwnj;`, soft hyphens) are left out
+  of every preview, so they no longer take its 160 characters.
+
+- **A connection lost while an email is moved is no longer called a refusal.** When the copy was made already, `move_email`, `delete_email` and
+  `send_draft` said that the server refused to flag the original. They say now that it may still be there; don't try again.
+- **`send_draft` and `update_draft` know a draft that gets another UID meanwhile.** One could send a draft while the other replaced it.
+- **A mail server that asks to wait is no longer said to have refused.** Microsoft 365 does so when commands come too fast. The error, also for
+  a login, says to try again in a few minutes. With `uids` the call stops there, and the rest are in `not_attempted`.
+- **A login that Gmail's sending server refuses says that an app password is needed,** as a refused login for reading does.
+- **More recipients that can't be right are refused, and more that are right are taken.** Refused: an address without a domain (`Bob <bob>`), two
+  addresses with blanks at the `@`, and a group without a name. Taken: a name with a quoted address in it (`Ann "ann@x.com" Lee <ann@x.com>`).
+  `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped next to addresses.
+- **The results of a draft and a send have limits too,** as a list has: 100 addresses and 100 files, with the number of the others in fields such as
+  `accepted_not_listed` and `kept_attachments_not_listed`. A very long subject, Message-ID or sender is cut in them. `download_attachment` lists at most 200 attachments and counts the rest.
+- **`send_draft` answers in time when the mail server is silent after the send.** It could wait 5 minutes; it is `IMAP_CONNECTION_TIMEOUT`
+  (15 seconds) now, and longer for a large message.
+- **The cells of a table are no longer run together.** In an email with only HTML, the cells 12 and 34 were read as `1234`. Each row is
+  a line now, with a space between its cells; in a quote and a forward too.
+- **A picture written into the text no longer hides the words after it.** Some emails have a picture as a long `data:` address in
+  their text or HTML, which used up what `get_email`, a preview or a quote shows. `[left out]` stands in its place now. An update of a draft keeps it.
+- **An invitation keeps what makes it one** when it is forwarded, or in a draft that is updated: its `method`, without which a mail program doesn't offer
+  to accept it.
+- **`from_changed` is there for a draft without a sender too,** with `from: null`.
+- **A header over 1 MiB gives an error that says what to do,** for `send_draft`, `create_draft` and `update_draft` too.
+- **`MAX_RECEIVED_BYTES` holds for two servers in one process that have the same `ATTACHMENT_DIR`,** also when they save at the same
+  time. (Two accounts can't have the same one.)
+- **The state folder is kept clean.** A lock that a process ended in the middle of making is removed by the next mark. A damaged `state.json` over
+  16 MiB isn't copied: the mark fails and says so.
+- **A forward that Gmail or Thunderbird saved as a draft gets your signature** when `update_draft` gives it a new body that
+  keeps the forwarded text. The signature of the forwarded email's sender was taken for yours, so yours was left out. It goes under your own words now,
+  above the forwarded text; `create_draft` and `send_email` do the same with a forwarded text in `body`. After a change of `SIGNATURE_FILE`,
+  an edit of the forwarded text no longer adds a second one. A signature in the forwarded text is never taken for
+  the draft's, also when it is the same as yours.
+
+### Security
+
+- **`npm audit` finds nothing where the server is installed.** 3.0.0 showed 5 high findings there, all from `domutils`
+  under `mailparser` and `htmlparser2`. `mailparser` goes to 3.15.15, which has the fixed `domutils` inside it, and
+  `htmlparser2` is no longer installed with the server: the check for HTML that is nested too deeply now uses the parser inside
+  `mailparser`, the same version as before. `mailparser` is therefore asked for in that exact version, so a fix in it
+  reaches you with a release of this server. The `overrides` entry is gone from `package.json`.
+- **`nodemailer`, which sends the emails, goes to 10.6.11**, the newest 10.x. A recipient that can't be read is refused as before; for some,
+  the error names the whole entry instead of one address in it.
+- **The mail server is told only this server's name and version again.** From 2.14 on, `imapflow` adds the operating system and
+  its version to the IMAP ID, and an install of an earlier release can have such an `imapflow`. Both are left out now, and `imapflow`
+  goes to 2.15.2, so that the tests run with it.
 
 ## [3.0.0] - 2026-12-24
 
@@ -155,6 +242,18 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
 
 ### Fixed
 
+- **A certificate refused in a STARTTLS that isn't required** (`IMAP_REQUIRE_TLS=false`, `SMTP_REQUIRE_TLS=false`) **is explained
+  too,** with the setting for one that you trust. The error was Node's alone.
+- Windows: `save-password.ps1` looks again, and saves again if need be, when Windows doesn't have the password it just saved.
+  That can happen while another program deletes one.
+- **A comma missing between two recipients no longer loses the second,** also when that one has no domain: of
+  `Ann <ann@example.com> Bob <bob>` only Ann was read, with Bob in the name. It is refused now, as in a stored draft.
+- **A double quote that is out of place no longer loses a recipient.** Of
+  `5" pipes <ann@example.com>, 6" pipes <bob@example.com>` only Bob was read, with Ann in his name. Such a `to`, `cc` or
+  `bcc` is refused now, also when only one address is in it, and `update_draft` and `send_draft` refuse a stored draft with
+  one until you give that field again. A name with a quote in it is written `"5\" pipes" <bob@example.com>`.
+- The descriptions of `move_email`, `delete_email`, `update_draft` and `send_draft` say that the original may still be there: after
+  a lost connection that isn't known, as the result says.
 - **A recipient that can't be read is refused, not left out.** In `to`, `cc` and `bcc`, two addresses with only a space or a
   line break between them, or a name without an address, were dropped, and the email went to the others with `sent: true`.
   A line break now separates addresses as a comma does. Anything else that can't be read stops the call: nothing is saved or
@@ -287,7 +386,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   hostile ones among them; that doesn't prove that none can. The fix is waiting on
   [mailparser](https://github.com/nodemailer/mailparser/issues/490) and
   [html-to-text](https://github.com/html-to-text/node-html-to-text/issues/332). 3.0.1 is planned to settle it, by taking
-  their fix or with another parser. [Checking a release](docs/guide/checking-a-release.md#what-npm-audit-shows)
+  their fix or with another parser. [Checking a release](https://github.com/WebSpiderCA/imap-email-mcp/blob/v3.0.0/docs/guide/checking-a-release.md#what-npm-audit-shows)
   says how your own project can take the fixed version now.
 
 ## [2.3.1] - 2026-12-24
@@ -608,7 +707,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Deleting, moving or replacing one message never purges other messages marked deleted (UID EXPUNGE where the server supports it; otherwise the original is only flagged).
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
-[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.1...v3.0.0
 [2.3.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.2.0...v2.3.0

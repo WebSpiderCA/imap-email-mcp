@@ -41,7 +41,7 @@ Then restart the client.
   "mcpServers": {
     "imap-email-check": {
       "command": "npx",
-      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.0/webspiderca-imap-email-mcp-3.0.0.tgz"],
+      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.1/webspiderca-imap-email-mcp-3.0.1.tgz"],
       "env": {
         "IMAP_ACCOUNTS_FILE": "C:/Users/you/imap-accounts.json",
         "IMAP_STATE_DIR": "C:/Users/you/imap-state",
@@ -104,8 +104,8 @@ Help me sort my unread email. Call list_emails with unseen_only: true, limit: 20
 - Put each email in one of these groups: needs an answer, needs something else from me, good to know.
 - Go by the preview. Open an email with get_email and trim: true only when the preview isn't enough.
 - Show me the groups. For each email give the sender, the subject, and why it is in that group.
-- If total_matches is more than the number of emails listed, say how many are left. Say how many automated emails
-  were hidden (automated_hidden).
+- If total_matches is more than the number of emails listed, say how many are left. If there is scanned instead, say
+  that there may be more. Say how many automated emails were hidden (automated_hidden).
 - Then ask me whether to flag the emails that need an answer. Wait for my yes. I may take some out first.
 - After my yes, call mark_email once, with the uids I agreed to and flagged: true. Tell me how many it changed.
 - Don't change anything else: don't mark email as read, don't move it, don't delete it.
