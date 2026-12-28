@@ -96,19 +96,27 @@ describe('drafts and sending them, with the fixes of 2.1.2', () => {
       const file = join(dir, 'signature.txt');
       writeFileSync(file, 'Me, Inc.');
       await withServers({ settings: { SIGNATURE_FILE: file } }, async ({ mcp, port }) => {
-        const theirs = '---------- Forwarded message ----------\r\nFrom: Ann <ann@example.com>\r\n\r\nhello\r\n\r\n-- \r\nAnn, Ltd.\r\n';
-        const raw = `From: testuser@example.com\r\nTo: bob@example.com\r\nSubject: Fwd: plan\r\n\r\nsee below\r\n\r\n${theirs}`;
-        const uid = await put(port, drafts, raw, ['\\Draft']);
-        const kept = theirs.replaceAll('\r\n', '\n');
-        const res = await call(mcp, 'update_draft', { uid, body: `see page 2\n\n${kept}` });
-        assert.ok(!res.error, res.error);
-        const { text } = (await inspect(port, drafts)).at(-1).parsed;
-        assert.match(text, /^see page 2\n/);
-        assert.match(text, /\n-- \nAnn, Ltd\.\n\n-- \nMe, Inc\.\n$/, 'the owner has a signature of their own');
-        // The new version has it, so another change doesn't add a second one.
-        const again = await call(mcp, 'update_draft', { uid: res.new_uid, body: text });
-        assert.ok(!again.error, again.error);
-        assert.equal((await inspect(port, drafts)).at(-1).parsed.text.split('Me, Inc.').length, 2);
+        const top = 'From: testuser@example.com\r\nTo: bob@example.com\r\nSubject: Fwd: plan\r\nMIME-Version: 1.0\r\n';
+        // Gmail's line, its older one, and Thunderbird's
+        for (const line of ['---------- Forwarded message ---------', '---------- Forwarded message ----------', '-------- Forwarded Message --------']) {
+          const theirs = `${line}\nFrom: Ann <ann@example.com>\n\nhello\n\n-- \nAnn, Ltd.\n`;
+          const uid = await put(port, drafts, `${top}\r\nsee below\r\n\r\n${theirs.replaceAll('\n', '\r\n')}`, ['\\Draft']);
+          const res = await call(mcp, 'update_draft', { uid, body: `see page 2\n\n${theirs}` });
+          assert.ok(!res.error, res.error);
+          const { text } = (await inspect(port, drafts)).at(-1).parsed;
+          assert.match(text, /^see page 2\n/);
+          assert.match(text, /\n-- \nAnn, Ltd\.\n\n-- \nMe, Inc\.\n$/, `${line}: the owner has a signature of their own`);
+          // The new version has it, so another change doesn't add a second one.
+          const again = await call(mcp, 'update_draft', { uid: res.new_uid, body: text });
+          assert.ok(!again.error, again.error);
+          assert.equal((await inspect(port, drafts)).at(-1).parsed.text.split('Me, Inc.').length, 2);
+
+          const html = `<div class="quote"><div dir="ltr" class="attr">${line}<br>From: Ann</div>hello<br>-- <br>Ann, Ltd.</div>`;
+          const inHtml = await put(port, drafts, `${top}Content-Type: text/html; charset=utf-8\r\n\r\n<p>see below</p>${html}`, ['\\Draft']);
+          const made = await call(mcp, 'update_draft', { uid: inHtml, html: `<p>see page 2</p>${html}` });
+          assert.ok(!made.error, made.error);
+          assert.match(String((await inspect(port, drafts)).at(-1).parsed.html), /Ann, Ltd\.[^]*-- <br>Me, Inc\./, `${line}, HTML`);
+        }
       });
     } finally {
       rmSync(base, { recursive: true, force: true });

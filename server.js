@@ -4612,8 +4612,14 @@ function withSignature({ text, html }, signature) {
 /** Text with LF line breaks and no trailing ones. */
 const lfText = (text) => withoutFinalBreaks(String(text ?? '').replace(/\r\n?/g, '\n'));
 
-/** The line Gmail and other mail programs start a forwarded message with. */
-const FORWARD_LINE = '---------- Forwarded message ----------';
+/**
+ * The line that starts a forwarded message, as mail programs write it: Gmail's has 10 dashes and 9 (10 in
+ * its older emails), Thunderbird's has 8 and "Message".
+ */
+const FORWARD_STARTS = '-{4,} Forwarded message -{4,}';
+const FORWARD_IN_TEXT = new RegExp(`^${FORWARD_STARTS}[ \\t]*$`, 'im');
+/** The same in HTML, in whatever element it is. */
+const FORWARD_IN_HTML = new RegExp(`(?:^|>)\\s*${FORWARD_STARTS}\\s*(?:<|$)`, 'i');
 
 /**
  * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
@@ -4624,10 +4630,10 @@ function storedSignatureBlocks(stored) {
   // On a forwarded draft only what is above the forwarded block is the user's: the original's text below it may end in
   // its sender's own "-- " line (R2.2, CS7).
   const t = `\n${lfText(stored.text)}`;
-  const tf = t.indexOf(`\n${FORWARD_LINE}\n`);
+  const tf = t.search(FORWARD_IN_TEXT);
   const ti = t.lastIndexOf('\n-- \n', tf === -1 ? Infinity : tf);
   const h = String(stored.html || '');
-  const hf = h.indexOf(`<div>${FORWARD_LINE}`);
+  const hf = h.search(FORWARD_IN_HTML);
   const hi = h.lastIndexOf('<br>-- <br>', hf === -1 ? Infinity : hf);
   return {
     text: ti === -1 ? null : t.slice(ti + 5) || null,
