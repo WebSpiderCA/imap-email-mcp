@@ -14,7 +14,7 @@ import { accountName } from './config.js';
 import { VERSION } from './constants.js';
 import { certificateAdvice, getErrorField, ImapError, InputError, redactSecret, serverText, TLS_CERT_ERROR } from './errors.js';
 import { hasFlag } from './format.js';
-import { nameRefusals, serverSaid } from './refusals.js';
+import { isThrottled, nameRefusals, serverSaid } from './refusals.js';
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = 'Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.';
@@ -57,10 +57,16 @@ const GMAIL_LOGIN_ADVICE = 'Gmail needs an app password (2-step verification on)
  * `Login failed for account "<name>": <the server's text>`, instead of imapflow's bare "Command failed". The text is
  * the server's response text when the message is that bare one (else the message, as imapflow's own "No password
  * configured"), as serverText gives it: an echoed password replaced (as sent, IMAP-quoted or base64 as AUTHENTICATE
- * sends it, in any letter case, also with its spacing put on one line), on one line, at most 300 code points. Any
- * other error is returned as it is. `capabilities` is the server's (before login, as it greeted).
+ * sends it, in any letter case, also with its spacing put on one line), on one line, at most 300 code points. A server that
+ * asks to wait says so. Any other error is returned as it is. `capabilities` is the server's (before login, as it greeted).
  */
 export function loginError(config, capabilities, err) {
+  if (isThrottled(err)) {
+    const said = typeof err.responseText === 'string' ? serverText(err.responseText, { user: config.imap?.user, pass: config.imap?.pass }) : '';
+    return new Error(
+      `The mail server asks to wait before the next login${said && ` (the server said "${said.replaceAll('"', "'")}")`}: try again in a few minutes`
+    );
+  }
   if (!err?.authenticationFailed) return err;
   const given = typeof err.message === 'string' && err.message && err.message !== 'Command failed' ? err.message : '';
   const text = serverText(given || err.responseText || 'the server refused the login', { user: config.imap?.user, pass: config.imap?.pass });
@@ -127,7 +133,10 @@ export function withShortTimeout(account, upload = 0) {
  */
 export function shortenTimeout(client, account, upload) {
   // imapflow sets its socketTimeout on the socket once, as it connects; its own handler stays.
-  client.socket?.setTimeout?.(withShortTimeout(account, upload).imap.socketTimeout);
+  const { socketTimeout } = withShortTimeout(account, upload).imap;
+  client.socket?.setTimeout?.(socketTimeout);
+  // It also waits as long as a server asks for, up to half of this.
+  client.socketTimeout = socketTimeout;
 }
 
 export async function withImap(config, fn) {

@@ -8,7 +8,7 @@ import { ImapError, InputError } from '../errors.js';
 import { openFolder } from '../folderCommands.js';
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from '../imapClient.js';
 import { assertExists, mayBeLeft, moveMany, moveOne, originalMessage, partitionExisting, removalWords, removeOne, SOURCE_MESSAGES } from '../move.js';
-import { refusalWords, serverSaid } from '../refusals.js';
+import { askedToWait, refusalWords, serverSaid } from '../refusals.js';
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from '../validation.js';
 import { flaggedHint, folderProp, partialHint, quotedKey, uidProp } from './common.js';
 
@@ -170,21 +170,31 @@ async function expungeGmail(client, uid, folder) {
 
 /**
  * Add and remove flags on one message. Both are tried even when the first is refused (imapflow's false), so the other
- * isn't silently skipped.
+ * isn't silently skipped, unless the server asks to wait.
  *
  * @param client The connected client, with the folder open read-write.
  * @param uid The message's UID, already through parseUid.
  * @param add The flags to add; none skips it.
  * @param remove The flags to remove; none skips it.
- * @return A promise of null when nothing was refused, else what the server said of the first refusal (serverSaid; "" when
- *   it gave no reason). Rejects with imapflow's error, as on a lost connection.
+ * @return A promise of null when nothing was refused, else the first refusal: `reason`, for the result ("" when the server
+ *   gave none), and `stop` when it asks to wait. Rejects with imapflow's error, as on a lost connection.
  */
 async function changeFlags(client, uid, add, remove) {
+  /** What came of a change that imapflow gave as refused. */
+  const refusal = () => {
+    const wait = askedToWait(client, 'STORE');
+    if (wait) return { reason: wait.message, stop: true };
+    const words = serverSaid(client, 'STORE');
+    return { reason: words && `the server refused${words}`, stop: false };
+  };
   const added = !add.length || (await client.messageFlagsAdd(String(uid), add, { uid: true }));
   // Read now: the next change starts afresh.
-  const addSaid = added ? null : serverSaid(client, 'STORE');
+  const first = added ? null : refusal();
+  if (first?.stop) return first;
   const removed = !remove.length || (await client.messageFlagsRemove(String(uid), remove, { uid: true }));
-  return removed ? addSaid : addSaid || serverSaid(client, 'STORE');
+  if (removed) return first;
+  const second = refusal();
+  return first?.reason ? { ...first, stop: second.stop } : second;
 }
 
 /**
@@ -208,6 +218,7 @@ async function expunge(client, uid, folder) {
   }
   if (removed === 'removed') return { deleted: true, permanent: true, uid, folder };
   if (!client.usable) throw lost();
+  const wait = removed === 'not-flagged' ? askedToWait(client, 'STORE') : null;
   // flagged but not purged is partial, like a copy whose original stayed; refused outright changed nothing
   return {
     deleted: false,
@@ -218,7 +229,7 @@ async function expunge(client, uid, folder) {
     source_message:
       removed === 'flagged-deleted'
         ? `flagged \\Deleted but not removed${removalWords(client)}: your mail client will purge it (do not retry)`
-        : `unchanged: the server refused to flag it as deleted${removalWords(client)}`,
+        : `unchanged: ${wait?.message ?? `the server refused to flag it as deleted${removalWords(client)}`}`,
   };
 }
 
@@ -293,13 +304,17 @@ export const organiseHandlers = {
             break;
           }
           (refused === null ? updated : notUpdated).push(one);
-          reason ||= refused ?? '';
+          reason ||= refused?.reason ?? '';
+          if (refused?.stop) {
+            notAttempted = present.slice(i + 1);
+            break;
+          }
         }
         return {
           updated,
           not_found: notFound,
           ...(notUpdated.length ? { not_updated: notUpdated } : {}),
-          ...(reason ? { reason: `the server refused${reason}` } : {}),
+          ...(reason ? { reason } : {}),
           ...(notAttempted.length ? { not_attempted: notAttempted } : {}),
           folder,
           flags_added: add,
@@ -316,7 +331,7 @@ export const organiseHandlers = {
         folder,
         flags,
         ...(refused === null ? {} : { not_updated: [uid] }),
-        ...(refused ? { reason: `the server refused${refused}` } : {}),
+        ...(refused?.reason ? { reason: refused.reason } : {}),
       };
     });
   },

@@ -9,7 +9,7 @@ import { ImapError, InputError } from './errors.js';
 import { openFolder } from './folderCommands.js';
 import { hasFlag } from './format.js';
 import { hasCap, searchUids } from './imapClient.js';
-import { serverSaid, wasRefused, withWords } from './refusals.js';
+import { askedToWait, serverSaid, wasRefused, withWords } from './refusals.js';
 
 /**
  * The reason for a message whose move a lost connection cut short: it may have been copied or moved.
@@ -138,7 +138,7 @@ export const originalMessage = (client, messages, state) =>
  *   and the original's state, as removeOne names it: `removed` after a MOVE, and after a refused MOVE that
  *   originalState finds did happen (then nothing is copied). Rejects with an ImapError marked `unchanged: true` when
  *   the COPY is refused ("Server refused to move or copy UID …" after a refused MOVE, "to copy" without MOVE; "nothing
- *   changed"); with imapflow's error when the MOVE or COPY rejects; and as removeOne rejects. Once the copy exists, a
+ *   changed"), or, with `stop: true` too, when the server asks to wait (askedToWait); with imapflow's error when the MOVE or COPY rejects; and as removeOne rejects. Once the copy exists, a
  *   refused removal is reported as the original's state, never thrown, so a retry can't duplicate the message. With the
  *   connection lost, "nothing changed" isn't sure: moveOne and moveMany say so.
  */
@@ -147,10 +147,15 @@ async function tryMove(client, uid, target) {
   if (triedMove) {
     const res = await client.messageMove(String(uid), target, { uid: true });
     if (res) return { newUid: res.uidMap?.get?.(uid) || null, original: 'removed' };
+    // Read now, before the next command. A server that asks to wait would only do so again for the copy.
+    const wait = askedToWait(client, 'MOVE', `UID ${uid} was not moved`);
     if ((await originalState(client, uid)) === 'removed') return { newUid: null, original: 'removed' };
+    if (wait) throw Object.assign(wait, { unchanged: true, stop: true });
   }
   const res = await client.messageCopy(String(uid), target, { uid: true });
   if (!res) {
+    const wait = askedToWait(client, 'COPY', `UID ${uid} was not moved`);
+    if (wait) throw Object.assign(wait, { unchanged: true, stop: true });
     // unchanged: a bulk move reports this UID as failed and goes on with the next
     throw Object.assign(
       new ImapError(
@@ -226,7 +231,7 @@ export async function partitionExisting(client, uids, folder) {
  * move_email and delete_email with uids: one existence check, then tryMove for each UID found, so every MOVE, COPY,
  * STORE and EXPUNGE names one validated UID and each message's outcome is its own. A UID whose original is, or may be, still in
  * the source folder after the copy is partial (do not retry it); one the server refused (tryMove's "nothing changed") is
- * failed and the rest go on. Any other error, or a connection lost, stops the run: that UID is failed with its state
+ * failed and the rest go on, unless it asks to wait. Any other error, or a connection lost, stops the run: that UID is failed with its state
  * unknown, and the UIDs after it are not_attempted.
  *
  * @param client The connected client.
@@ -262,7 +267,9 @@ export async function moveMany(client, uids, source, target) {
       if (failure.unchanged && client.usable) {
         // Only tryMove's own refusal is marked unchanged, and its message is text
         failed[uid] = failure.message;
-        continue;
+        if (!failure.stop) continue;
+        notAttempted = present.slice(i + 1);
+        break;
       }
       // The state-unknown reason stands alone: a refusal's "nothing changed" is not repeated next to it
       failed[uid] = client.usable

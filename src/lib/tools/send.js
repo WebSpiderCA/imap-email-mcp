@@ -149,9 +149,11 @@ export const sendHandlers = {
    * @param config The account's config: ALLOW_SEND, SMTP_SAVE_SENT, its SMTP and IMAP settings, EMAIL_FROM, the Sent
    *   folder's override, and the signature's and ATTACHMENT_DIR's settings.
    * @param args The call's arguments (untrusted). Those of a new message are all checked before any connection; for
-   *   a reply or a forward, the ones that need the original are checked after connecting (draftFromArgs).
+   *   a reply or a forward, all but `attachments` and what forwardOptions checks are checked after connecting
+   *   (draftFromArgs).
    * @return A promise of the tool's result. Rejects, nothing sent, when sending is off, there is no SMTP host
-   *   (SMTP_HOST, else IMAP_HOST), EMAIL_FROM has no address, or an argument is wrong. Then rejects as sendMessage does
+   *   (SMTP_HOST, else IMAP_HOST), EMAIL_FROM has no address, or an argument is wrong, and for a reply or a forward as withImap and draftFromArgs
+   *   do (no connection, no such original). Then rejects as sendMessage does
    *   when the send fails: with "unknown whether it was sent" (D13) when the connection failed after the server had the
    *   message.
    */

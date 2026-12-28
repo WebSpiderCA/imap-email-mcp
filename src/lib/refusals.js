@@ -6,9 +6,9 @@
  * @license MIT
  */
 
-import { getErrorField, getErrorMessage, serverText } from './errors.js';
+import { getErrorField, getErrorMessage, ImapError, serverText } from './errors.js';
 
-/** What each connection's last refusal of a command said (serverSaid's text), by command; none once an operation starts. */
+/** Each connection's last refusal of a command: what it said (serverSaid's text), and whether it only asks to wait; by command. None once an operation starts. */
 const refusals = new WeakMap();
 
 /** What each refused command's own error said, so that an error is never given another one's words. */
@@ -30,7 +30,7 @@ function hasNoAnswer(err) {
 }
 
 /** Whether the server only asks to wait: Microsoft 365 answers BAD when an account sends commands too fast. */
-const isThrottled = (err) => getErrorField(err, 'code') === 'ETHROTTLE';
+export const isThrottled = (err) => getErrorField(err, 'code') === 'ETHROTTLE';
 
 /**
  * Whether an error is the mail server's NO or BAD to a command, and not a lost connection, a timeout or a request to wait.
@@ -40,6 +40,21 @@ const isThrottled = (err) => getErrorField(err, 'code') === 'ETHROTTLE';
  */
 export function isRefusal(err) {
   return hasNoAnswer(err) && !isThrottled(err);
+}
+
+/**
+ * The error of a server that asks to wait. A result of something that is done gives it without the advice (messageWithoutAdvice).
+ *
+ * @param words What the server said: ` (the server said "<text>")`, or "".
+ * @param undone What wasn't done for it, such as `UID 5 was not moved`; "" (the default) says nothing of it.
+ * @param err The error to word; a new one unless it is given.
+ * @return The error.
+ */
+function waitError(words, undone = '', err = new ImapError('')) {
+  const message = `The mail server asks to wait before the next command${words}`;
+  refusedErrors.set(err, { words, message });
+  err.message = `${message}${undone && `, so ${undone}`}: try again in a few minutes`;
+  return err;
 }
 
 /**
@@ -92,11 +107,10 @@ export function nameRefusals(client, secret) {
       const text = getErrorField(err, 'responseText');
       const words = typeof text === 'string' ? serverText(text, secret).replaceAll('"', "'") : '';
       const quoted = words ? ` (the server said "${words}")` : '';
-      said.set(name, quoted);
+      said.set(name, { words: quoted, isWait: isThrottled(err) });
       if (!(err instanceof Error)) return;
       if (isThrottled(err)) {
-        err.message = `The mail server asks to wait before the next command${quoted}: try again in a few minutes`;
-        refusedErrors.set(err, { words: quoted, message: err.message });
+        waitError(quoted, '', err);
         return;
       }
       const isRead = name === 'FETCH';
@@ -116,7 +130,7 @@ export function nameRefusals(client, secret) {
  * @param command The command that was refused just now.
  * @return ` (the server said "<text>")`, with a space before it; "" when the server gave no reason, or didn't refuse.
  */
-export const serverSaid = (client, command) => refusals.get(client)?.get(command) ?? '';
+export const serverSaid = (client, command) => refusals.get(client)?.get(command)?.words ?? '';
 
 /**
  * Whether the mail server refused a command of the operation that ran just now, with or without words.
@@ -126,6 +140,19 @@ export const serverSaid = (client, command) => refusals.get(client)?.get(command
  * @return True when it was refused; false when it went well, wasn't sent, or got no answer (a lost connection).
  */
 export const wasRefused = (client, command) => refusals.get(client)?.has(command) ?? false;
+
+/**
+ * The error for an operation that imapflow gives as refused (just false) where the server only asked to wait.
+ *
+ * @param client The connection's client.
+ * @param command The command that failed just now.
+ * @param undone What wasn't done for it, for the message.
+ * @return The error; null when the server refused the command, or didn't answer it.
+ */
+export function askedToWait(client, command, undone) {
+  const refusal = refusals.get(client)?.get(command);
+  return refusal?.isWait ? waitError(refusal.words, undone) : null;
+}
 
 /** What is known of a refusal by its error, or by the error that is its cause (openFolder's and saveMessage's). */
 const refusalOf = (err) =>

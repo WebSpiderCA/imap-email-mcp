@@ -325,10 +325,14 @@ describe('one state folder, several processes (B66)', { concurrency: true }, () 
       unfinished('6', { holder: false }),
     ];
     // Not this server's: it stays, with what is in it.
-    mkdirSync(join(dir, `${LOCK_FOLDER}.${'7'.repeat(24)}.tmp`, 'mine'), { recursive: true });
+    const foreign = `${LOCK_FOLDER}.${'0'.repeat(24)}.tmp`;
+    mkdirSync(join(dir, foreign, 'mine'), { recursive: true });
+    const old = new Date(Date.now() - MINUTE);
+    utimesSync(join(dir, foreign), old, old);
     await mark(dir, 'a');
     assert.deepEqual(marks(dir), { a: 5 });
-    assert.deepEqual(readdirSync(dir).sort(), [STATE_FILE, ...kept, `${LOCK_FOLDER}.${'7'.repeat(24)}.tmp`].sort());
+    assert.deepEqual(readdirSync(dir).sort(), [STATE_FILE, ...kept, foreign].sort());
+    assert.deepEqual(readdirSync(join(dir, foreign)), ['mine']);
   });
 
   it("a state.json too large to be this server's isn't copied: the mark fails and says so", async () => {
@@ -336,6 +340,7 @@ describe('one state folder, several processes (B66)', { concurrency: true }, () 
     const path = join(dir, STATE_FILE);
     writeFileSync(path, '');
     truncateSync(path, 16 * 1024 * 1024 + 1);
+    assert.match(readState(dir).warning, /; nothing can be marked checked until you look at it and remove it$/);
     await assert.rejects(mark(dir, 'a'), {
       message:
         "IMAP_STATE_DIR: the state could not be written (state.json is over 16777216 bytes (16 MiB), too large to be this server's; " +

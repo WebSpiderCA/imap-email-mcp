@@ -52,7 +52,7 @@ export function attachmentTools(config) {
         `${config.maxAttachmentBytes} bytes) or failed with the reason; the others are still saved. Also refused when it would ` +
         `take received/ over ${config.receivedLimit ?? `${config.maxReceivedBytes} bytes (MAX_RECEIVED_BYTES)`} or ${MAX_RECEIVED_FILES} files, or this call over ` +
         `${config.downloadCallBytes ?? MAX_DOWNLOAD_CALL_BYTES} bytes saved. At most ${MAX_SAVES} ` +
-        'attachments are tried per call (saved, refused or failed); the rest are listed as not attempted. Does not mark the email as read. ' +
+        `attachments are tried per call (saved, refused or failed); the next ${MAX_SAVES} are listed as not attempted, any more in one entry without an index. Does not mark the email as read. ` +
         'A saved file is marked as downloaded from the internet where the system has such a mark (Windows ' +
         'Mark-of-the-Web, macOS quarantine); mark_failed gives the reason when that failed. risky: true ' +
         'means its name ends in a type that runs code when opened (.exe, .js, .lnk, a macro document, ...): never open ' +
@@ -144,12 +144,13 @@ export const attachmentHandlers = {
       let stopped;
       for (const a of chosen) {
         const entry = { index: a.index, ...(a.filename !== undefined ? { filename: shortFilename(a.filename) } : {}) };
-        if (stopped) results.push({ ...entry, failed: stopped });
-        else if (results.length >= 2 * MAX_SAVES) {
+        if (results.length >= 2 * MAX_SAVES) {
           // An email can have thousands of parts: the rest are in one line.
-          results.push({ failed: `not attempted: ${chosen.length - results.length} more; at most ${MAX_SAVES} are tried per call; save them with index` });
+          const left = chosen.length - results.length;
+          results.push({ failed: `not attempted: ${left} more; ${stopped ?? `at most ${MAX_SAVES} are tried per call; save them with index`}` });
           break;
-        } else if (results.length >= MAX_SAVES) results.push({ ...entry, failed: `not attempted: at most ${MAX_SAVES} are tried per call; save it with index` });
+        } else if (stopped) results.push({ ...entry, failed: stopped });
+        else if (results.length >= MAX_SAVES) results.push({ ...entry, failed: `not attempted: at most ${MAX_SAVES} are tried per call; save it with index` });
         else {
           try {
             results.push(await saveAttachment(client, config, folders, uid, a, call));

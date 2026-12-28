@@ -160,6 +160,30 @@ describe('an email with thousands of people or files', () => {
       patch.mock.restore();
     }
   });
+
+  it('download_attachment on an email with thousands of files answers in 201 lines too when received/ is gone', async () => {
+    const { dir } = attachmentRoot();
+    const part = { type: 'application/pdf', encoding: '7bit', size: 3, disposition: 'attachment', dispositionParameters: { filename: 'a.pdf' } };
+    const { fetchOne } = ImapFlow.prototype;
+    let gone;
+    const patch = mock.method(ImapFlow.prototype, 'fetchOne', function (range, query, options) {
+      if (!query.bodyStructure) return fetchOne.call(this, range, query, options);
+      gone();
+      const childNodes = Array.from({ length: 5000 }, (_, i) => ({ ...part, part: `${i + 1}` }));
+      return Promise.resolve({ uid: 1, bodyStructure: { type: 'multipart/mixed', childNodes } });
+    });
+    try {
+      await withServers({ settings: { ATTACHMENT_DIR: dir, MAX_RECEIVED_BYTES: '1' } }, async ({ mcp }) => {
+        gone = () => rmSync(join(dir, 'received'), { recursive: true });
+        const res = await call(mcp, 'download_attachment', { uid: 1 });
+        assert.equal(res.length, 201);
+        assert.match(res.at(-1).failed, /^not attempted: 4800 more; /);
+        assert.equal(res.at(-1).failed, `not attempted: 4800 more; ${res[0].failed}`);
+      });
+    } finally {
+      patch.mock.restore();
+    }
+  });
 });
 
 it('two servers in one process that save into one received/ at once stay under MAX_RECEIVED_BYTES together', async () => {
@@ -219,6 +243,17 @@ describe('send_draft when something goes wrong around the send', () => {
     });
   });
 
+  it('a new draft whose header would be over 1 MiB is refused, and nothing is saved', async () => {
+    await withServers({}, async ({ mcp, port }) => {
+      const subject = 'x'.repeat(1_200_000);
+      const text = /^Error: The draft's subject and addresses are too long for an email \(.+\), so nothing was saved or changed$/;
+      assert.match((await call(mcp, 'create_draft', { ...NEW_DRAFT, subject })).error ?? '', text);
+      const { uid } = await call(mcp, 'create_draft', NEW_DRAFT);
+      assert.match((await call(mcp, 'update_draft', { uid, subject })).error ?? '', text);
+      assert.deepEqual((await inspect(port, drafts)).map((m) => m.uid), [uid]);
+    });
+  });
+
   it('a draft with over 1 MiB of headers: the error says what still works', async () => {
     await withServers({}, async ({ mcp, port, smtp }) => {
       const raw = `From: me@example.com\r\nTo: a@example.com\r\nX-Long: ${'x '.repeat(600_000)}\r\nSubject: s\r\n\r\nx\r\n`;
@@ -256,6 +291,85 @@ describe('a mail server that asks to wait', () => {
       await assert.rejects(throttled().exec(command), {
         message: `The mail server asks to wait before the next command (the server said "${THROTTLED} [password]"): try again in a few minutes`,
       });
+    }
+  });
+
+  /** A plugin whose server answers `command` as Microsoft 365 does an account that sends commands too fast. */
+  const busy = (command, pause = 1) => (server) => {
+    server.setCommandHandler(command, (connection, parsed, data, callback) => {
+      const value = `Request is throttled. Suggested Backoff Time: ${pause} milliseconds`;
+      connection.send({ tag: parsed.tag, command: 'BAD', attributes: [{ type: 'TEXT', value }] });
+      callback();
+    });
+  };
+  const SAID = '(the server said "Request is throttled. Suggested Backoff Time: 1 milliseconds")';
+  const ASKS = `The mail server asks to wait before the next command ${SAID}`;
+
+  it('a change that imapflow gives as refused: nothing was changed, and the result says to try again', async () => {
+    await withServers({ plugins: [busy('UID STORE')] }, async ({ mcp, port }) => {
+      const res = await call(mcp, 'mark_email', { uid: 1, seen: true, flagged: false });
+      assert.deepEqual([res.not_updated, res.reason], [[1], `${ASKS}: try again in a few minutes`], res.error);
+      const list = await call(mcp, 'mark_email', { uids: [1, 2, 3], seen: true });
+      assert.deepEqual([list.updated, list.not_updated, list.not_attempted, list.reason], [[], [1], [2, 3], res.reason], list.error);
+      assert.deepEqual((await inspect(port, 'INBOX'))[0].flags, []);
+    });
+    for (const plugins of [[busy('UID MOVE')], [busy('UID MOVE'), busy('UID COPY')]]) {
+      await withServers({ plugins }, async ({ mcp, port }) => {
+        const was = (await inspect(port, 'INBOX')).length;
+        const { error } = await call(mcp, 'move_email', { uid: 1, target_folder: archive });
+        assert.equal(error, `Error: ${ASKS}, so UID 1 was not moved: try again in a few minutes`);
+        const list = await call(mcp, 'move_email', { uids: [1, 2], target_folder: archive });
+        assert.deepEqual([list.moved, list.failed, list.not_attempted], [[], { 1: error.slice('Error: '.length) }, [2]], list.error);
+        assert.equal((await inspect(port, 'INBOX')).length, was);
+        assert.equal((await inspect(port, archive)).length, 0);
+      });
+    }
+  });
+
+  it('a search', async () => {
+    await withServers({ plugins: [busy('UID SEARCH')] }, async ({ mcp }) => {
+      const { error } = await call(mcp, 'search_emails', { query: 'x' });
+      assert.equal(error, `Error: ${ASKS}: try again in a few minutes`);
+    });
+  });
+
+  it('after a send there is no advice to try again, which could send it twice, and the answer comes soon', async () => {
+    const settings = { IMAP_CONNECTION_TIMEOUT: '1000' };
+    for (const command of ['UID STORE', 'APPEND']) {
+      await withServers({ plugins: [busy(command, 60_000)], settings: { ...settings, SMTP_SAVE_SENT: 'true' } }, async ({ mcp }) => {
+        const start = performance.now();
+        const res = await call(mcp, 'send_email', { to: 'ann@x.com', body: 'b', reply_to_uid: 1 });
+        assert.equal(res.sent, true, res.error);
+        assert.ok(performance.now() - start < 8000, 'soon');
+        assert.match(JSON.stringify(res), /The mail server asks to wait before the next command/);
+        assert.ok(!JSON.stringify(res).includes('try again'), JSON.stringify(res));
+      });
+    }
+  });
+
+  it('a sent draft that could not be removed: the answer comes soon', async () => {
+    const settings = { IMAP_CONNECTION_TIMEOUT: '1000' };
+    await withServers({ plugins: [busy('UID EXPUNGE', 60_000)], settings }, async ({ mcp }) => {
+      const { uid } = await call(mcp, 'create_draft', NEW_DRAFT);
+      const start = performance.now();
+      const res = await call(mcp, 'send_draft', { uid });
+      assert.equal(res.sent, true, res.error);
+      assert.ok(performance.now() - start < 8000, 'soon');
+      assert.match(res.draft, /^flagged \\Deleted, not removed \(the server said "Request is throttled/);
+    });
+  });
+
+  it('a login', async () => {
+    const imap = await startImap('gmail', [busy('LOGIN'), busy('AUTHENTICATE PLAIN')]);
+    const mcp = await connectMcp(envFor(imap.address().port));
+    try {
+      assert.equal(
+        (await call(mcp, 'list_folders')).error,
+        `Error: The mail server asks to wait before the next login ${SAID}: try again in a few minutes`
+      );
+    } finally {
+      await mcp.close();
+      await new Promise((done) => imap.close(done));
     }
   });
 

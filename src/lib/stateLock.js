@@ -184,20 +184,26 @@ const UNFINISHED_LOCK = /^state\.lock\.[0-9a-f]{24}\.tmp$/;
  * @param dir The state folder. Nothing in it is an error here: what can't be removed stays for the next change.
  */
 function removeUnfinished(dir) {
+  let names;
   try {
-    for (const name of readdirSync(dir)) {
-      if (!UNFINISHED_LOCK.test(name)) continue;
+    names = readdirSync(dir).filter((name) => UNFINISHED_LOCK.test(name));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    try {
       const made = join(dir, name);
       const holders = readdirSync(made);
+      if (!holders.every((holder) => HOLDER_NAME.test(holder))) continue;
       const [, pid, time, host] = HOLDER_NAME.exec(holders[0] ?? '') ?? [];
       const isGone = host === getHostId() && isProcessGone(Number(pid));
       const since = holders.length ? Number(time) : lstatSync(made).mtimeMs;
       if (!isGone && !(Math.abs(Date.now() - since) > STALE_MS)) continue;
       for (const holder of holders) rmdirSync(join(made, holder));
       rmdirSync(made);
+    } catch {
+      // Another process is at it, or something that this server didn't make is in the way.
     }
-  } catch {
-    // Another process is at it, or something that this server didn't make is in the way.
   }
 }
 

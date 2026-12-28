@@ -20,7 +20,7 @@ import {
   withSignature,
 } from '../compose.js';
 import { NO_CONTENT_ACCESS } from '../constants.js';
-import { ImapError, InputError } from '../errors.js';
+import { getErrorMessage, ImapError, InputError } from '../errors.js';
 import { openFolder, saveMessage } from '../folderCommands.js';
 import { hasFlag, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText, shownFiles } from '../format.js';
 import { requireSpecialFolder, withImap } from '../imapClient.js';
@@ -139,11 +139,13 @@ const MAX_SHOWN_GROUP = 320;
  *
  * @param raw The draft as it is saved.
  * @return A promise of to, cc and bcc, each only when the draft has it: its addresses, and its groups that name no one;
- *   and no_from.
+ *   and no_from. Rejects with InputError for a header over 1 MiB, which mailparser doesn't read.
  */
 async function savedAddresses(raw) {
   const { header } = splitHeaders(raw);
-  const saved = await simpleParser(Buffer.from(`${header}\r\n`, 'latin1'));
+  const saved = await simpleParser(Buffer.from(`${header}\r\n`, 'latin1')).catch((err) => {
+    throw new InputError(`The draft's subject and addresses are too long for an email (${getErrorMessage(err)}), so nothing was saved or changed`, { cause: err });
+  });
   const out = saved.from?.value.some((a) => a.address) ? {} : { no_from: NO_FROM };
   for (const field of ['to', 'cc', 'bcc']) {
     const text = shownRecipients(keptRecipients(saved[field]) ?? []);

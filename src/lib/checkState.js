@@ -4,7 +4,7 @@
  * that uses it and written only by mark_checked: re-read, merged (the stored UID never moves backward), written to a
  * temporary file in the same folder, fsynced, and renamed over state.json, so a reader never sees half a file. It holds
  * no password, no message content, no subject and no address. A corrupt file is reported and treated as empty, never
- * trusted in part; a mark keeps it as state.json.corrupt-<time> and writes a fresh one. Nothing is stored on the mail
+ * trusted in part; a mark keeps it as state.json.corrupt-<time> and writes a fresh one, or fails when it is over 16 MiB. Nothing is stored on the mail
  * server.
  *
  * @license MIT
@@ -180,6 +180,9 @@ function parseState(text) {
   return { accounts };
 }
 
+/** The largest corrupt state.json that is copied, in bytes: a good one is at most 1 MiB. */
+const MAX_KEPT_BYTES = 16 * 1024 * 1024;
+
 /**
  * The stored state: `{ accounts }` (a Map of account name to `{ server, folders }`, folders a Map of folder to `{
  * uidvalidity, last_uid, checked_at }`), and `warning` when the file is corrupt (then accounts is empty). A missing
@@ -197,8 +200,10 @@ export function readState(dir) {
     throw new Error(`${STATE_VAR}: ${STATE_FILE} can't be read (${err.code || 'error'})`);
   }
   let data;
+  let size;
   try {
     const st = fstatSync(fd);
+    size = st.size;
     if (!st.isFile()) throw new Error(`${STATE_VAR}: ${STATE_FILE} is not a file`);
     const buf = Buffer.alloc(MAX_STATE_BYTES + 1);
     let length = 0;
@@ -217,8 +222,10 @@ export function readState(dir) {
   const corrupt = (problem) => ({
     accounts: new Map(),
     warning:
-      `${STATE_VAR}: ${STATE_FILE} ${problem}, so it was treated as empty (every folder as a first check); the next ` +
-      `mark_checked keeps it as ${STATE_FILE}.corrupt-<time> and writes a fresh one`,
+      `${STATE_VAR}: ${STATE_FILE} ${problem}, so it was treated as empty (every folder as a first check); ` +
+      (size > MAX_KEPT_BYTES
+        ? 'nothing can be marked checked until you look at it and remove it'
+        : `the next mark_checked keeps it as ${STATE_FILE}.corrupt-<time> and writes a fresh one`),
   });
   if (data.length > MAX_STATE_BYTES) return corrupt(`is over ${MAX_STATE_BYTES} bytes (1 MiB)`);
   let text;
@@ -251,9 +258,6 @@ function flushFile(path) {
     closeSync(fd);
   }
 }
-
-/** The largest corrupt state.json that is copied, in bytes: a good one is at most 1 MiB. */
-const MAX_KEPT_BYTES = 16 * 1024 * 1024;
 
 /**
  * Keep a corrupt state.json: copy it to state.json.corrupt-<ISO time, colons replaced>, or to that name with -1, -2, …

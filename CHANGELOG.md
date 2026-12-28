@@ -83,8 +83,9 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
   recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
 - **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**
-- **A mail server that asks to wait is no longer said to have refused.** Microsoft 365 does so when commands come too fast; the
-  error says to try again in a few minutes.
+- **A mail server that asks to wait is no longer said to have refused.** Microsoft 365 does so when commands come too
+  fast. The error, also for a login, says to try again in a few minutes.
+  With `uids` the call stops there, and the rest are in `not_attempted`.
 - **Server processes sharing one `IMAP_STATE_DIR` no longer lose each other's marks.** A mark takes a lock in the folder
   (`state.lock`) and waits for it at most 5 seconds. Two servers that give different mailboxes the same account name
   (`default`) no longer replace each other's marks. The file's format is unchanged; every process must be this version.

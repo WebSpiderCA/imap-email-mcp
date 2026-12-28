@@ -13,12 +13,18 @@ import { extractMessageIds, messageIdOf } from './messageIds.js';
 import { fetchByUid } from './messageParts.js';
 import { senderAddress } from './recipients.js';
 
-import { messageWithoutAdvice, serverSaid } from './refusals.js';
+import { askedToWait, messageWithoutAdvice, serverSaid } from './refusals.js';
 import { THREAD_ID } from './thread.js';
 import { parseUid } from './validation.js';
 
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
 const MAX_QUOTED_NAME = 200;
+
+/** The result for an \Answered flag that the server didn't set. The email has gone out: no advice to try again. */
+const flagRefused = (client) => {
+  const wait = askedToWait(client, 'STORE');
+  return `failed: ${wait ? messageWithoutAdvice(wait) : `the server refused to set the flag${serverSaid(client, 'STORE')}`}`;
+};
 
 /**
  * B25: set \Answered on the original a sent reply answered (send_email's reply_to_uid): `target` is replyContext's
@@ -46,7 +52,7 @@ export async function markAnswered(client, target) {
       return `failed: UID ${uid} is no longer in "${target.folder}"`;
     }
     if (!(await client.messageFlagsAdd(String(uid), ['\\Answered'], { uid: true }))) {
-      return `failed: the server refused to set the flag${serverSaid(client, 'STORE')}`;
+      return flagRefused(client);
     }
     return 'set';
   } catch (err) {
@@ -107,7 +113,7 @@ export async function markAnsweredById(client, parsed) {
     if (exact.length > 1) return 'more than one message in INBOX has that Message-ID';
     const uid = parseUid(exact[0]);
     if (!(await client.messageFlagsAdd(String(uid), ['\\Answered'], { uid: true })))
-      return `failed: the server refused to set the flag${serverSaid(client, 'STORE')}`;
+      return flagRefused(client);
     return 'set';
   } catch (err) {
     return `failed: ${messageWithoutAdvice(err)}`;
