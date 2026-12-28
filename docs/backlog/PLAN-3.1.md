@@ -213,7 +213,7 @@ alone can file mail but not hide it anywhere else. Unset, every folder is allowe
 
 ### B108: copy an email
 
-A `copy_email` tool in the organise group: one `uid` or up to 100 `uids`, `folder`, `target_folder` and the account, as `move_email` has them. It sends COPY and nothing else, so
+A `copy_email` tool in the organise group: one `uid` or up to 200 `uids`, `folder`, `target_folder` and the account, as `move_email` has them. It sends COPY and nothing else, so
 the original stays as it is.
 
 - **Refused:** a copy to its own folder, to Trash or Spam, and to a folder that doesn't exist. `MOVE_TARGETS` (B105) counts for it too.
