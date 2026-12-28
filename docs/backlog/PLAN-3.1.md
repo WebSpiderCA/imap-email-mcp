@@ -457,6 +457,7 @@ Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch relea
   descriptions of `secondAddress` and `parseLine` say otherwise.
 - A picture written into a text or HTML that isn't base64 (an SVG as `data:image/svg+xml,%3Csvg...`) still uses up what is shown. HTML with over 512 KB of
   such a picture between its tags isn't turned into text.
+- Of a picture folded into lines, a last line of fewer than 60 characters stays after `[left out]`: it could be the text after the picture.
 - A preview reads only the first 4 KB of a text, so words after a long picture in it are still missing there.
 - An invitation's `method` with a digit in it is dropped. No standard one has a digit.
 - Wording: `messageParts` doesn't name `method`; `storedSignatureBlocks` doesn't name the signature that starts with a forwarded line; the reference says
