@@ -43,7 +43,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B104** | The development packages go to their latest versions, TypeScript 7 and ESLint 10 included | M | B104 | To do |
 | **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | B75 | To do |
 | **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | B109 | To do |
-| **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | B76 | To do |
+| **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | B76 | To do |
 | **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | B77 | To do |
 | **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | B78 | To do |
 | **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | B79 | To do |
@@ -144,7 +144,13 @@ Tried on the mock server on 2026-12-28: all versions have it.
   it is set; otherwise only the topmost header is read, and the README says why.
 - **Mismatches:** `reply_to_domain_differs` and `unsubscribe_domain_differs`, when a Reply-To or a List-Unsubscribe
   address's domain is not the From domain.
-- **What it never does:** compute a verdict of its own, contact DNS, or claim more than the header says. A message
+- **The server's spam score** (D74): `spam`, with the server's verdict, its score and the score from which it counts as spam, from the headers that a mail server's
+  filter writes (SpamAssassin's `X-Spam-Status`, `X-Spam-Score` and `X-Spam-Flag`; Microsoft's `X-MS-Exchange-Organization-SCL`). Each is given as the server's
+  own, and left out when there is none, as on Gmail.
+- **A sender can write such headers too.** So they count only where the receiving server wrote them, and the tool description says that a low score proves
+  nothing. Step 0 finds out how to tell the two apart, from the headers' order and from what real servers do with a sender's own, and
+  checks which headers the owner's web host writes. What can't be told apart isn't shown.
+- **What it never does:** compute a verdict or a score of its own, contact DNS, move or delete anything, or claim more than the header says. A message
   with no such header says `authentication: "not reported by the server"`.
 - **Untrusted input:** the header is parsed as untrusted text with a length cap. A sender can add a fake
   `Authentication-Results` header lower down, and that is why only the topmost one (or the named authserv-id's) is
@@ -485,7 +491,7 @@ zod schemas (D35) for the list and search tools. Noted in `.run/backlog-3.0/NOTE
 Not taken:
 
 - an encrypted credential file (the OS credential store is stronger);
-- heuristic spam scoring and domain lists (B76 reports the server's own results instead);
+- heuristic spam scoring and domain lists (B76 reports the server's own results and spam score instead);
 - tools that let the model add, remove or connect accounts;
 - one provider's broken-SEARCH workaround;
 - from codefuturist/email-mcp:
@@ -513,3 +519,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D47 | 2026-12-14 | The owner: review samihalawa/email-smtp-imap-mcp (MIT; read 2026-12-14; ideas only, no code taken) for more 3.1 enhancements ("And another one"). Claude added B90 (send-as aliases), placed before B87. Its release-assurance practices (npm provenance, signed attestations, an SBOM, third-party notices, a TLS lint rule) and its Claude Code plugin's `userConfig` go to 3.0's notes, because 3.0 starts npm publishing and D33's plugin. These are Claude's proposals; the owner may drop any. |
 | D72 | 2026-12-28 | The owner: look at nikolausm/imap-mcp-server's latest version (MIT; ideas only, no code taken) for features that are in neither this server nor this plan, then: add the first three ("Lets add the first 3 to 3.1 backlog"). They are B105 (the folders mail can be moved to), B106 (German subject prefixes) and a reason in B88's audit log. The names, bounds and defaults are Claude's, and the owner may change any before an item is built. The DMARC report reader and Outlook's reply format are recorded under "Not in 3.1". |
 | D73 | 2026-12-28 | The owner: look through the forks of nikolausm/imap-mcp-server and their pull requests for features (read only; ideas only, no code taken), then: add the four that Claude recommended ("Add all four"). They are B107 (save an email as a file), B108 (copy an email), B109 (folders outside the account's own tree) and B110 (the installer for Claude Desktop). The names, bounds and defaults are Claude's, and the owner may change any before an item is built. |
+| D74 | 2026-12-28 | The owner: B76 also reports the spam score that the mail server itself wrote into the email ("Add it"). This server still computes none of its own, looks nothing up, and acts on none. |
