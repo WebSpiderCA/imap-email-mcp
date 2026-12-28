@@ -1078,17 +1078,17 @@ export function storedSignatureBlocks(stored: Pick<ParsedMail, "text" | "html">)
  * Whether a new update_draft body already has a signature (D15): the exact block this server writes, "-- " then the
  * signature as whole lines (any line endings), with the current signature or the stored draft's own block (so an
  * edit of the draft's own body keeps the signature it was written with after SIGNATURE_FILE changed, and never gets
- * a second). The stored block counts only above a forwarded text. Any other "-- " line is the body's own text, and the body is signed.
+ * a second). Either counts only above a forwarded text, whose own signature can be the same: the user may forward an email
+ * of theirs. Any other "-- " line is the body's own text, and the body is signed.
  *
  * @param text The new body; undefined is taken as "".
  * @param signature The current signature.
  * @param stored The stored draft's own text block (storedSignatureBlocks'), or null.
- * @return true when the body holds a "-- " line and then either block as whole lines; false otherwise.
+ * @return true when the body holds a "-- " line and then either block as whole lines, above a forwarded text; false otherwise.
  */
 export const textHasSignature = (text: string | undefined, signature: string, stored: string | null): boolean => {
-	const t = `\n${lfText(text)}\n`;
-	const own = `${splitForwardInText(t).own}\n`;
-	return t.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
+	const own = `${splitForwardInText(`\n${lfText(text)}\n`).own}\n`;
+	return own.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
 };
 
 /**
@@ -1115,13 +1115,11 @@ function hasHtmlBlock(html: string, block: string): boolean {
  * @param html The new HTML; undefined is taken as "".
  * @param signature The current signature.
  * @param stored The stored draft's own HTML block (storedSignatureBlocks'), or null.
- * @return true when the HTML holds "-- <br>" and then either block; false otherwise.
+ * @return true when the HTML holds "-- <br>" and then either block, above a forwarded text; false otherwise.
  */
 export const htmlHasSignature = (html: string | undefined, signature: string, stored: string | null): boolean => {
-	const h = String(html ?? "");
-	return (
-		hasHtmlBlock(h, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(splitForwardInHtml(h).own, stored))
-	);
+	const { own } = splitForwardInHtml(String(html ?? ""));
+	return hasHtmlBlock(own, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(own, stored));
 };
 
 /**

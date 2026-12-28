@@ -238,6 +238,18 @@ describe("the recipients of a draft and a send", () => {
 		assert.equal(draft.to, '"a b"@x.com', draft.error);
 	});
 
+	it("takes brackets that hold nothing, the same address twice, or stand in quotes, a comment or a name", () => {
+		for (const [to, addresses] of [
+			["Ann <ann@x.com> <ann@x.com>, I <3 you <bob@x.com>", ["ann@x.com", "bob@x.com"]],
+			['Ann <> <ann@x.com>, "Bob <b>" <bob@x.com> (<c>), a > b <cat@x.com>', ["ann@x.com", "bob@x.com", "cat@x.com"]],
+			["team: Ann <ann@x.com>; Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
+		] as const)
+			assert.deepEqual(
+				recipientsArg({ to }, "to")?.map((r) => (typeof r === "string" ? r : r.address)),
+				addresses,
+			);
+	});
+
 	it("reads a long run of quotes in one pass", () => {
 		const start = performance.now();
 		assert.throws(() => recipientsArg({ to: '\\"'.repeat(100_000) }, "to"), /has a double quote out of place/);

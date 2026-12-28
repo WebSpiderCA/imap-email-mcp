@@ -392,7 +392,8 @@ async function changeFlags(
 	const removed = !remove.length || (await client.messageFlagsRemove(String(uid), remove, { uid: true }));
 	if (removed) return first;
 	const second = refusal();
-	return first?.reason ? { ...first, stop: second.stop } : second;
+	// That the server asks to wait is what the caller must know, whatever it said to the first change.
+	return first?.reason && !second.stop ? first : second;
 }
 
 /**
@@ -545,7 +546,7 @@ export const organiseHandlers = {
 						break;
 					}
 					(refused === null ? updated : notUpdated).push(one);
-					reason ||= refused?.reason ?? "";
+					if (refused && (!reason || refused.stop)) reason = refused.reason;
 					if (refused?.stop) {
 						notAttempted = present.slice(i + 1);
 						break;

@@ -159,7 +159,7 @@ const sentCopyFailed = (client: Pick<ImapFlow, "usable">, err: unknown): StepFai
 
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =
-	" The result's accepted and rejected list the recipient addresses the SMTP server took and refused; disconnect, if " +
+	" The result's accepted and rejected list the recipient addresses the SMTP server took and refused (at most 100 each; accepted_not_listed and rejected_not_listed count the others); disconnect, if " +
 	"there, says only that closing the IMAP connection failed: the message was sent." +
 	' An error saying it is "unknown whether it was sent" means the connection failed after the server had the message: ' +
 	"do not retry until the user has checked Sent (or with a recipient), or it may be sent twice. The same holds for a call " +

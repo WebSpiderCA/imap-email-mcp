@@ -141,7 +141,7 @@ that gives `false` without sending anything can't get an earlier one's words any
 
 ## B102
 
-While the fixes were carried back to 2.0 to 2.3 (D70), each fault found in one version was tried on all of them. 3.0.1 had these too. The tests are in `results.test.ts`, `read.test.ts`, `send.test.ts`, `drafts.test.ts` and `statelock.test.ts`.
+While the fixes were carried back to 2.0 to 2.3 (D70), each fault found in one version was tried on all of them. 3.0.1 had these too. The tests are in `results.test.ts`, `recipients.test.ts`, `read.test.ts`, `send.test.ts`, `drafts.test.ts`, `organise.test.ts`, `refusals.test.ts`, `config.test.ts`, `credentials.test.ts` and `statelock.test.ts`.
 
 - A connection lost after the copy: `move_email`, `delete_email` and `send_draft` said that the server refused. The original may be gone or not, so the result says that it may still be there.
 - Two calls on one draft whose UID changed meanwhile: `send_draft` could send a draft that `update_draft` was replacing.
@@ -153,10 +153,13 @@ While the fixes were carried back to 2.0 to 2.3 (D70), each fault found in one v
 - A forward that Gmail or Thunderbird saved as a draft: `update_draft` took its sender's signature for the owner's and left the owner's out.
 - A certificate refused in a STARTTLS that isn't required had Node's error alone, without the setting.
 - A double quote out of place in `to`, `cc` or `bcc` (`5" pipes <ann@x.com>, 6" pipes <bob@x.com>`) hid a recipient in the name of the next, or made another address of the pieces. Such a text is refused as a whole, in a stored draft too, also when its recipients could be read (`5"x 6" monitor <bob@x.com>`): telling those apart was tried, and each exception let another one through.
+- A comma missing before a recipient without a domain (`Ann <ann@x.com> Bob <bob>`): only Ann was read, with Bob in the name (found by omp in this review).
+- `mark_email` gave the first refusal's words when the server asked to wait after it, so not that the rest can be marked in a few minutes (the same).
+- `update_draft` left the owner's signature out of a forwarded email of the owner's own (the same).
 - `save-password.ps1` could say that it had not saved the password: Windows can say for a moment that a credential isn't there while another program deletes one.
 - Four tool descriptions said "still in the folder" where the result can say that it isn't known.
 - A preview was empty when the mail server sent less than was asked for; 4 KB exactly was read twice.
-- `from_changed` was missing for a draft without a sender; a header over 1 MiB gave the parser's own error; `MAX_RECEIVED_BYTES` was counted for each account, not for the folder; an unfinished state lock stayed for ever; a damaged state file of any size was copied.
+- `from_changed` was missing for a draft without a sender; a header over 1 MiB gave the parser's own error; `MAX_RECEIVED_BYTES` was counted for each server in a process, not for the folder; an unfinished state lock stayed for ever; a damaged state file of any size was copied.
 
 ## Tests on real mailboxes
 

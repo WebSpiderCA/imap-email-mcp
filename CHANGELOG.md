@@ -58,18 +58,20 @@ draft` without a reason. Now the mail server's own words follow, as in `(the ser
   addresses with blanks at the `@`, and a group without a name. Taken: a name with a quoted address in it (`Ann "ann@x.com" Lee <ann@x.com>`).
   `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped next to addresses.
 - **The results of a draft and a send have limits too,** as a list has: 100 addresses and 100 files, with the number of the others in fields such as
-  `accepted_not_listed` and `kept_attachments_not_listed`. `download_attachment` lists at most 200 attachments and counts the rest.
+  `accepted_not_listed` and `kept_attachments_not_listed`. A very long subject, Message-ID or sender in them is cut. `download_attachment` lists at most 200 attachments and counts the rest.
 - **`send_draft` answers in time when the mail server is silent after the send.** It could wait 5 minutes; it is `IMAP_CONNECTION_TIMEOUT`
   (15 seconds) now, and longer for a large message.
 - **`from_changed` is there for a draft without a sender too,** with `from: null`.
 - **A header over 1 MiB gives an error that says what to do,** for `send_draft`, `create_draft` and `update_draft` too.
-- **Several accounts with one `ATTACHMENT_DIR` stay under `MAX_RECEIVED_BYTES` together** when they save at the same time.
+- **`MAX_RECEIVED_BYTES` holds for two servers in one process that have the same `ATTACHMENT_DIR`,** also when they save at the same
+  time. (Two accounts can't have the same one.)
 - **The state folder is kept clean.** A lock that a process ended in the middle of making is removed by the next mark. A damaged `state.json` over
   16 MiB isn't copied: the mark fails and says so.
 - **A forward that Gmail or Thunderbird saved as a draft gets your signature** when `update_draft` gives it a new body that
   keeps the forwarded text. The signature of the forwarded email's sender was taken for yours, so yours was left out. It goes under your own words now,
   above the forwarded text; `create_draft` and `send_email` do the same with a forwarded text in `body`. After a change of `SIGNATURE_FILE`,
-  an edit of the forwarded text no longer adds a second one.
+  an edit of the forwarded text no longer adds a second one. A signature in the forwarded text is never taken for
+  the draft's, also when it is the same as yours.
 
 ### Security
 
@@ -230,6 +232,8 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   too,** with the setting for one that you trust. The error was Node's alone.
 - Windows: `save-password.ps1` looks again, and saves again if need be, when Windows doesn't have the password it just saved.
   That can happen while another program deletes one.
+- **A comma missing between two recipients no longer loses the second,** also when that one has no domain: of
+  `Ann <ann@example.com> Bob <bob>` only Ann was read, with Bob in the name. It is refused now, as in a stored draft.
 - **A double quote that is out of place no longer loses a recipient.** Of
   `5" pipes <ann@example.com>, 6" pipes <bob@example.com>` only Bob was read, with Ann in his name. Such a `to`, `cc` or
   `bcc` is refused now, also when only one address is in it, and `update_draft` and `send_draft` refuse a stored draft with

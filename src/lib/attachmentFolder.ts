@@ -362,7 +362,7 @@ function isAccountsFile(config: Pick<AccountConfig, "accountsFile" | "accountsFi
 	}
 }
 
-/** What this process has written to each received/, by its real path: several accounts, or servers in one process, may share it. */
+/** What this process has written to each received/, by its real path: servers in one process may share it (two accounts can't). */
 const writtenHere = new Map<string, ReceivedUsage>();
 
 /**
