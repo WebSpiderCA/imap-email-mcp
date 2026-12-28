@@ -1,6 +1,5 @@
 /**
- * IMAP Email MCP Server: the to, cc and bcc that a call gives, read whole or refused, and the sender's
- * address. nodemailer leaves out what it can't read, without a word, so every address in the caller's text is checked to be
+ * IMAP Email MCP Server: the to, cc and bcc that a call gives, read whole or refused. nodemailer leaves out what it can't read, without a word, so every address in the caller's text is checked to be
  * one that it read.
  *
  * @license MIT
@@ -23,6 +22,21 @@ const ENTRY_START = /(?:^|[,;:])$/;
 
 /** What follows a quoted name: its address, or the colon of a group. */
 const AFTER_NAME = /\s*[<:]/y;
+
+/** A quoted string inside a name, as in `Ann "ann@x.com" Lee <ann@x.com>`: closed, and without list syntax or a `<`. */
+const NAME_PART = /^"[^<>,;:]*"$/;
+
+/** What follows it: more words of the name, none with an "@", and the address. */
+const REST_OF_NAME = /\s*(?:[^\s<>(),;:"@]+\s+)*</y;
+
+/** A domain: a name, or an address in brackets that are closed. */
+const DOMAIN_TEXT = String.raw`(?:\[[^\s\p{Cc}[\]\\]+\]|[^\s\p{Cc}<>()[\]"',;:@\\]+)`;
+
+/** An address without quotes: one "@", and no white space, control character or list syntax. */
+const PLAIN_ADDRESS = new RegExp(String.raw`^[^\s\p{Cc}<>()[\]",;:@\\]+@${DOMAIN_TEXT}$`, 'u');
+
+/** An address with a quoted local part. */
+const QUOTED_ADDRESS = new RegExp(String.raw`^"(?:[^"\\]|\\.)*"@${DOMAIN_TEXT}$`, 'su');
 
 /** What follows a quoted local part. */
 const DOMAIN = /@[^\s<>(),;"]+/y;
@@ -55,21 +69,22 @@ const unquoted = (address) =>
 
 /**
  * What looks like an address in a text, wherever it stands outside a quoted name, which goes from the start of an entry to
- * its `<` or a group's `:`. Any other quote, such as one that isn't closed, can hide a recipient from the parser, so its
+ * its `<` or a group's `:`, or is a part of a name (NAME_PART). Any other quote, such as one that isn't closed, can hide a recipient from the parser, so its
  * text is searched too.
  *
  * @param text A line of the caller's recipients.
- * @return `quoted`: the addresses with a quoted local part. `words`: every other word with an "@" inside it, without the
- *   single quotes around it; not a name that repeats its own address in other letters, as in `Ann@X.com <ann@x.com>`.
+ * @return `quoted`: the addresses with a quoted local part. `words`: every other word with an "@" inside it; not a name that repeats its own address in other letters, as in `Ann@X.com <ann@x.com>`.
  */
 function findAddresses(text) {
   const quoted = [];
   const rest = text
     .replace(QUOTED, (string, offset) => {
-      DOMAIN.lastIndex = AFTER_NAME.lastIndex = offset + string.length;
+      DOMAIN.lastIndex = AFTER_NAME.lastIndex = REST_OF_NAME.lastIndex = offset + string.length;
       const domain = DOMAIN.exec(text)?.[0];
       if (domain) quoted.push(string + domain);
-      const isName = AFTER_NAME.test(text) && ENTRY_START.test(text.slice(0, offset).trimEnd().slice(-1));
+      const isName =
+        (AFTER_NAME.test(text) && ENTRY_START.test(text.slice(0, offset).trimEnd().slice(-1))) ||
+        (/^\s?$/.test(text.charAt(offset - 1)) && NAME_PART.test(string) && REST_OF_NAME.test(text));
       return domain || isName ? ' ' : string;
     })
     .replace(NAMED, (word, _word, address) =>
@@ -80,7 +95,6 @@ function findAddresses(text) {
       const literal = word.indexOf('@[');
       return literal === -1 ? word.split(':') : [word.slice(word.lastIndexOf(':', literal) + 1)];
     })
-    .map((word) => word.replace(/^'|'$/g, ''))
     .filter((word) => /.@./.test(word));
   return { quoted, words };
 }
@@ -97,17 +111,18 @@ export function emptyGroup(name) {
  *
  * @param address The address, as nodemailer read it.
  * @param quoted The text's addresses with a quoted local part, as `unquoted` gives them.
- * @return True when it has a local part and a domain, and one with quotes is among `quoted`.
+ * @return True when it is one local part and one domain, and one with quotes is among `quoted`.
  */
 const isWhole = (address, quoted) =>
-  !!address && !/^@|[@"\\]$/.test(address) && (!address.startsWith('"') || quoted.has(unquoted(address)));
+  PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address)));
 
 /**
  * The recipients in one line, in order, a group's members in its place.
  *
  * @param field The argument, for the error.
  * @param line The text up to a line break.
- * @return The recipients. Throws InputError for an entry without an address, and for an address in the line, outside the
+ * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
+ *   anyone in it, and for an address in the line, outside the
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none.
  */
 function parseLine(field, line) {
@@ -115,7 +130,10 @@ function parseLine(field, line) {
   const { quoted, words } = findAddresses(line);
   const quotedLocals = new Set(quoted.map(unquoted));
   for (const entry of addressparser(line)) {
-    if (entry.group && !entry.group.length) out.push(emptyGroup(entry.name));
+    if (entry.group && !entry.group.length) {
+      if (!entry.name) throw unreadable(field, line.trim());
+      out.push(emptyGroup(entry.name));
+    }
     // nodemailer flattens a group in a group, so a group's members are never groups.
     for (const { name, address } of entry.group ?? [entry]) {
       if (!isWhole(address, quotedLocals)) throw unreadable(field, name || line.trim());
@@ -125,7 +143,9 @@ function parseLine(field, line) {
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
   const lost =
     quoted.find((text) => !read.has(unquoted(text))) ??
-    words.find((text) => !read.has(text) || text.indexOf('@') !== text.lastIndexOf('@'));
+    words.find(
+      (text) => !(read.has(text) || read.has(text.replace(/^'|'$/g, ''))) || text.indexOf('@') !== text.lastIndexOf('@')
+    );
   if (lost !== undefined) throw unreadable(field, lost);
   return out;
 }
@@ -145,15 +165,6 @@ export function recipientsArg(args, field) {
   if (!list.length && text.trim()) throw unreadable(field, text.trim());
   return list;
 }
-
-/**
- * The address a sender's text holds, such as EMAIL_FROM's. It is nodemailer's reading, so an email from a text without one
- * goes out without a From.
- *
- * @param from The text; undefined for none.
- * @return The first address in it, never a display name; undefined when it holds none.
- */
-export const senderAddress = (from) => addressparser(from || '', { flatten: true }).find((a) => a.address)?.address;
 
 /** The recipients that have an address: all but the empty groups. */
 export const flatRecipients = (list) => list.filter((r) => typeof r !== 'string');

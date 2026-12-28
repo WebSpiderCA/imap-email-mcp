@@ -25,9 +25,10 @@ recipient that can't be read is an error now, in a call and in a stored draft (C
 
 - **A recipient that can't be read is refused, not left out.** In `to`, `cc` and `bcc`, two addresses with only a space or a
   line break between them, or a name without an address (`Bob, cat@example.com`), were dropped, and the email went to the
-  others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read stops the
-  call: nothing is saved or sent, and the error names it. `create_draft` and `update_draft` answer with `to`, `cc` and `bcc`
-  as saved, where `create_draft` repeated what was asked for.
+  others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read, also an
+  address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft` and `update_draft` answer with `to`, `cc` and `bcc`
+  as saved, where `create_draft` repeated what was asked for. `update_draft` keeps a group that names no one
+  (`undisclosed-recipients:;`), which it dropped.
 - **A stored draft's recipient that can't be read is refused, not left out.** `send_draft` left out a name without an address,
   and two addresses without a comma between them, and sent the email to the others; `update_draft` dropped it from the new
   version. Both now say which recipient it is, and nothing is sent or changed: give `update_draft` that field again. A

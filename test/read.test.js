@@ -1022,6 +1022,13 @@ describe('previews of HTML whose text starts after 4 KB (B99)', () => {
     assert.deepEqual(fetches, [4096]);
   });
 
+  it('HTML without text that is 4 KB exactly came whole, so it is not read again', async () => {
+    const page = (bytes) => `<style>${' '.repeat(bytes - 15)}</style>`;
+    assert.equal(page(4096).length, 4096);
+    assert.equal((await previewsOf([page(4096)])).fetches.length, 1);
+    assert.equal((await previewsOf([page(4097)])).fetches.length, 2);
+  });
+
   it('nothing is fetched twice when every first read has text', async () => {
     assert.equal((await previewsOf(['<p>One</p>', '<p>Two</p>'])).fetches.length, 1);
   });

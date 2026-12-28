@@ -83,24 +83,34 @@ function keptAddresses(value) {
 }
 
 /**
+ * A stored draft's to, cc or bcc as update_draft writes it again: keptAddresses' recipients, and in their place the
+ * groups that name no one (`undisclosed-recipients:;`), as header text. Undefined when there is none.
+ */
+function keptRecipients(value) {
+  const out = [].concat(value || []).flatMap((list) =>
+    (list?.value || []).flatMap((entry) => {
+      if (entry.group && !entry.group.length) return entry.name ? [emptyGroup(entry.name)] : [];
+      return keptAddresses({ value: [entry] }) ?? [];
+    })
+  );
+  return out.length ? out : undefined;
+}
+
+/**
  * A draft's addresses as they were written, read back from its bytes as send_draft will read them, so what a result says
  * is who the draft goes to, also when a computed address reads back differently.
  *
  * @param raw The draft as it is saved.
- * @return A promise of to, cc and bcc, each only when the draft has it: its addresses, or a group without any as written.
+ * @return A promise of to, cc and bcc, each only when the draft has it: its addresses, and its groups that name no one.
  */
 async function savedAddresses(raw) {
   const { header } = splitHeaders(raw);
   const saved = await simpleParser(Buffer.from(`${header}\r\n`, 'latin1'));
   const out = {};
   for (const field of ['to', 'cc', 'bcc']) {
-    // Without an address there are only groups that name no one.
-    const text =
-      formatAddresses(keptAddresses(saved[field])) ??
-      [].concat(saved[field] || [])
-        .flatMap((list) => list.value)
-        .map(({ name }) => emptyGroup(name))
-        .join(', ');
+    const text = (keptRecipients(saved[field]) ?? [])
+      .map((entry) => (typeof entry === 'string' ? entry : formatAddresses([entry])))
+      .join(', ');
     if (text) out[field] = text;
   }
   return out;
@@ -242,8 +252,8 @@ export const draftHandlers = {
       const keptFields = ['to', 'cc', 'bcc'].filter((key) => !recipients[key]);
       refuseNameless(p, uid, keptFields, 'the draft is unchanged');
       const pick = (key, current) => textArg(args, key) ?? current;
-      // Kept recipients pass through as parsed address objects, so names are not re-quoted (keptAddresses).
-      const addr = (key) => recipients[key] ?? keptAddresses(p[key]);
+      // Kept recipients pass through as parsed address objects, so names are not re-quoted (keptRecipients).
+      const addr = (key) => recipients[key] ?? keptRecipients(p[key]);
       const mail = {
         from: config.from,
         to: addr('to'),

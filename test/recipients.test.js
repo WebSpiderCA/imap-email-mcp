@@ -77,6 +77,17 @@ describe('the recipients of a draft and a send', () => {
       [{ to: '@x.com, cat@x.com' }, '@x.com, cat@x.com'],
       [{ to: 'ann@x.com，bob@x.com' }, 'ann@x.com，bob@x.com'],
       [{ to: boss, cc: ',' }, ','],
+      // Not an address: no domain, white space inside, or brackets that aren't closed.
+      [{ to: 'ann@x.com, Bob <bob>' }, 'Bob'],
+      [{ to: 'ann @ x.com bob @ y.com' }, 'ann @ x.com bob @ y.com'],
+      [{ to: 'ann@[x y]' }, 'y]'],
+      [{ to: "'ann@x.com'" }, "'ann@x.com'"],
+      // A group without a name.
+      [{ to: ':;' }, ':;'],
+      [{ to: boss, cc: '"":;' }, '"":;'],
+      // A quote that only looks like a part of a name.
+      [{ to: '5 " <ann@x.com>, 6" <bob@x.com>' }, 'ann@x.com'],
+      [{ to: 'Ann "bob@x.com" cat@x.com' }, 'bob@x.com'],
     ]) {
       const text = `can't be read as a recipient, so nothing was saved or sent.`;
       for (const [tool, more] of [
@@ -138,6 +149,13 @@ describe('the recipients of a draft and a send', () => {
     assert.equal(draft.to, '"a b"@x.com', draft.error);
   });
 
+  it('takes a quoted string inside a name, and single quotes in an address', async () => {
+    const to = `Ann "boss@x.com" <ann@x.com>, John "j@x.com" Van Doe <john@x.com>, 'cat'@x.com, dan @ x.com`;
+    const res = await call(mcp, 'send_email', { to, subject: 'names', body: 'b' });
+    assert.deepEqual(res.accepted, ['ann@x.com', 'john@x.com', "'cat'@x.com", 'dan@x.com'], res.error);
+    assert.deepEqual(sentTo(), res.accepted);
+  });
+
   it('reads a long run of quotes in one pass', () => {
     const start = performance.now();
     assert.throws(() => recipientsArg({ to: '\\"'.repeat(100_000) }, 'to'), /can't be read as a recipient/);
@@ -188,6 +206,18 @@ describe('the recipients of a draft and a send', () => {
     assert.equal(res.to, 'undisclosed-recipients:;');
     assert.equal(res.cc, 'ann@x.com, Bob <bob@x.com>');
     assert.deepEqual(await sendDraft(res.uid), ['ann@x.com', 'bob@x.com', 'cat@x.com']);
+  });
+
+  it('shows and keeps a group that names no one next to addresses', async () => {
+    const to = 'undisclosed-recipients:;, ann@x.com';
+    const made = await call(mcp, 'create_draft', { to, subject: 'mixed', body: 'b' });
+    assert.equal(made.to, to, made.error);
+    await appendRaw(port, drafts, 'To: undisclosed-recipients:;\r\nCc: ann@x.com\r\nSubject: g\r\n\r\nx\r\n', ['\\Draft']);
+    const uid = (await inspect(port, drafts)).at(-1)?.uid;
+    const res = await call(mcp, 'update_draft', { uid, body: 'y' });
+    assert.deepEqual([res.to, res.cc], ['undisclosed-recipients:;', 'ann@x.com'], res.error);
+    const raw = String((await inspect(port, drafts)).find((m) => m.uid === res.new_uid)?.raw);
+    assert.match(raw, /^To: "?undisclosed-recipients"?:;\r?$/m);
   });
 
   it('writes a group that names no one once, also when its name holds an address', async () => {

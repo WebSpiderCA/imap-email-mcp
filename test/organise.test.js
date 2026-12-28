@@ -792,6 +792,22 @@ const dropAfter = (command, when = () => true) => (server) => {
   );
 };
 
+/** A plugin that refuses UID EXPUNGE, and drops the connection at the next UID FETCH, which asks what is left. */
+const refuseThenDrop = (server) => {
+  let isRefused = false;
+  server.setCommandHandler('UID EXPUNGE', (connection, parsed, data, callback) => {
+    isRefused = true;
+    connection.send({ tag: parsed.tag, command: 'NO', attributes: [{ type: 'TEXT', value: 'No' }] }, 'UID EXPUNGE', parsed, data);
+    return callback();
+  });
+  const original = server.getCommandHandler('UID FETCH');
+  server.setCommandHandler('UID FETCH', (connection, parsed, data, callback) => {
+    if (!isRefused) return original(connection, parsed, data, callback);
+    connection.socket.destroy();
+    return callback();
+  });
+};
+
 /** The error for a move that the lost connection cut short. */
 const lostWhileMoving = (uid, folder) =>
   `The connection was lost while moving UID ${uid} to "${folder}" (its state is unknown: check both folders before retrying)`;
@@ -848,6 +864,7 @@ describe('one uid, and a connection lost after the server did it: its state is u
     ['the original is flagged, with UIDPLUS', ['UIDPLUS', doThenDrop('UID STORE')], false],
     ['the original is flagged, without UIDPLUS', [doThenDrop('UID STORE')], false],
     ['the copy is made', [dropAfter('UID COPY')], false],
+    ['what is left after a refused expunge is looked up', ['UIDPLUS', refuseThenDrop], false],
   ]) {
     it(`a connection lost as ${what}: partial, for one uid and for a list`, async () => {
       for (const [tool, args, folder] of [
@@ -951,7 +968,7 @@ describe('delete_email permanent=true on Gmail goes by way of Trash (B100)', () 
       async (mcp, port) => {
         const res = await call(mcp, 'delete_email', { uid: 5, permanent: true });
         assert.deepEqual([res.deleted, res.partial, res.uid, res.folder], [false, true, 5, 'INBOX']);
-        assert.equal(res.source_message, `moved to "${TRASH}" as UID 1, but not removed there`);
+        assert.equal(res.source_message, `moved to "${TRASH}" as UID 1, but not removed there (do not retry)`);
         assert.deepEqual(await subjects(port, TRASH), ['Message 5']);
       },
       [refuse('UID EXPUNGE')]
@@ -993,7 +1010,7 @@ describe('delete_email permanent=true on Gmail goes by way of Trash (B100)', () 
           assert.deepEqual([res.deleted, res.partial], [false, true]);
           assert.equal(
             res.source_message,
-            `moved to "${TRASH}", but not removed there: its new UID isn't known (do not retry)`
+            `moved to "${TRASH}", but not removed there: its UID there isn't certain (do not retry)`
           );
           assert.deepEqual(await subjects(port, TRASH), ['Message 3', 'Message 5'], 'both are still in Trash');
           assert.ok(!commands.slice(from).some((line) => /STORE|EXPUNGE/i.test(line)));

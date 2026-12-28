@@ -270,8 +270,8 @@ export async function fetchPreviews(client, msgs) {
 /**
  * Fetch the first `maxBytes` of one part (its number, validated: PART_NUMBER) of several messages (`bodies`: the part by
  * UID; none, and nothing is fetched), and put each one's preview in `previews`; a message the server gives no content of
- * is left as it is there. Returns the UIDs whose part may go on: at least `maxBytes` came, or less than its size (a server
- * may send less than it was asked for).
+ * is left as it is there. Returns the UIDs whose part may go on: `maxBytes` came and that isn't its size, or less than its
+ * size (a server may send less than it was asked for).
  */
 async function readPreviews(client, part, bodies, maxBytes, previews) {
   const cut = [];
@@ -281,7 +281,8 @@ async function readPreviews(client, part, bodies, maxBytes, previews) {
     if (!body || !buf) continue;
     // Cut here too: some servers give the whole part.
     previews.set(row.uid, previewText(buf.subarray(0, maxBytes), body));
-    if (buf.length >= maxBytes || body.size > buf.length) cut.push(row.uid);
+    const isAll = buf.length === body.size && buf.length <= maxBytes;
+    if (!isAll && (buf.length >= maxBytes || body.size > buf.length)) cut.push(row.uid);
   }
   return cut;
 }

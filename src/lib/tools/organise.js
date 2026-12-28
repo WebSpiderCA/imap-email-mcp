@@ -146,7 +146,8 @@ async function expungeGmail(client, uid, folder) {
   /** The result when the message is still somewhere. */
   const left = (sourceMessage) => ({ deleted: false, partial: true, permanent: true, uid, folder, source_message: sourceMessage });
   if (original !== 'removed') return left(`copied to "${trash}", and still in "${folder}" (do not retry)`);
-  const uidNotKnown = `moved to "${trash}", but not removed there: its new UID isn't known (do not retry)`;
+  const uidNotKnown = `moved to "${trash}", but not removed there: its UID there isn't certain (do not retry)`;
+  const notRemoved = `moved to "${trash}" as UID ${newUid}, but not removed there (do not retry)`;
   if (newUid === null) return left(uidNotKnown);
   let outcome;
   try {
@@ -154,7 +155,7 @@ async function expungeGmail(client, uid, folder) {
     if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
     outcome = await expunge(client, newUid, trash);
   } catch (err) {
-    if (client.usable) return left(`moved to "${trash}" as UID ${newUid}, but not removed there`);
+    if (client.usable) return left(notRemoved);
     throw new Error(
       `The connection was lost while deleting UID ${uid} for good: it was moved to "${trash}" as UID ${newUid}, and may still be there`,
       { cause: err }
@@ -162,7 +163,7 @@ async function expungeGmail(client, uid, folder) {
   }
   return outcome.deleted
     ? { deleted: true, permanent: true, uid, folder }
-    : left(`moved to "${trash}" as UID ${newUid}, but not removed there`);
+    : left(notRemoved);
 }
 
 /**
