@@ -450,6 +450,41 @@ describe('what an email has in it besides words', () => {
       assert.equal((await readMail(Buffer.from(HTML + html))).text, expected, html);
   });
 
+  it('a blank in an end tag changes nothing in a table', async () => {
+    const table = '<table><tr><td>12</td><td>34</td></tr><tr><th>a</th><td>b</td></tr></table><p>end</p>';
+    /** The text that get_email gives for this HTML. */
+    const textOf = async (html) =>
+      (await call(client, 'get_email', { uid: await receive('table', `${HTML}${html}\r\n`) })).text.trim();
+    const expected = await textOf(table);
+    assert.match(expected, /^12 34\s+a b\s+end$/);
+    for (const html of [
+      table.replaceAll(/<\/(\w+)>/g, '</$1 >'),
+      table.replaceAll(/<\/(\w+)>/g, '</$1\r\n>'),
+      table.replaceAll('</td><td>', '</td ><td class="x">').replace('</tr><tr>', '<tr id="y">'),
+      table.replaceAll('</td>', '</td x=1></b >'),
+    ])
+      assert.equal(await textOf(html), expected, html);
+  });
+
+  it("a picture of megabytes written into an email doesn't stop it from being read or updated", async () => {
+    const { drafts } = LAYOUTS.gmail;
+    const large = `data:image/png;base64,${'A'.repeat(7_000_000)}`;
+    const folded = `data:image/png;base64,${'A'.repeat(53)}${`\r\n${'B'.repeat(76)}`.repeat(90_000)}`;
+    for (const [rest, expected] of [
+      [`\r\nSee ${large} here\r\n`, `See ${leftOut} here`],
+      [`\r\nSee ${folded}\r\nhere\r\n`, `See ${leftOut}\nhere`],
+      [`${HTML}<p>See</p><img src="${large}"><p>here</p>\r\n`, null],
+    ]) {
+      const email = await call(client, 'get_email', { uid: await receive('large', rest), include_html: true });
+      assert.equal(email.error, undefined);
+      if (expected) assert.equal(email.text.trim(), expected);
+      else assert.ok(email.html.includes(`src="${leftOut}"><p>here</p>`));
+      await appendRaw(port, drafts, message('own', rest), ['\\Draft']);
+      const res = await call(client, 'update_draft', { uid: (await last(drafts)).uid, subject: 'new' });
+      assert.equal(res.updated, true, res.error);
+    }
+  });
+
   it('the bytes of a picture written into the text or the HTML are left out, and the words after it are shown', async () => {
     const folded = `data:image/png;base64,${'A'.repeat(76)}\r\n${'B'.repeat(76)}`;
     for (const [rest, expected] of [
