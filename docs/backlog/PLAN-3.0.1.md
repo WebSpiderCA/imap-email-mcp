@@ -13,7 +13,7 @@ owner says so (3.0's D65).
 
 | Item | What | Size | Status |
 |---|---|---|---|
-| **B96** | Replace `mailparser`, or take its fixed release | M | To do |
+| **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; to be reviewed |
 
 ## B96
 
@@ -39,6 +39,12 @@ what brings in `domutils`. `postal-mime` has a converter of its own; the compari
 converter. Another converter needs its own measurements; `htmlparser2` goes when nothing uses it.
 
 **Docs:** the CHANGELOG, and "What `npm audit` shows" in `docs/guide/checking-a-release.md` goes, with the README's words on it.
+
+## Decisions
+
+| # | Date | Decision |
+|---|---|---|
+| D66 | 2026-12-27 | The owner ("Accept it"): with the fixed `mailparser`, a stored draft's recipient that can be read in two ways is refused by `send_draft` and `update_draft`, and shown as one text in quotes when read ([B96](specs/B96-mailparser-fixed-release.md)). |
 
 ## Close
 

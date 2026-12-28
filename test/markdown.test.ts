@@ -1,11 +1,11 @@
 // Markdown bodies (B68): what renderMarkdown makes of a source, a hostile one too, checked with an HTML parser; and
 // body_format on create_draft, update_draft and send_email.
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { parseDocument as parseHtml } from "htmlparser2";
 import { simpleParser } from "mailparser";
 import { after, before, describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bodyArgs } from "../src/lib/compose.ts";
@@ -39,10 +39,9 @@ type HtmlNode = {
 
 /** renderMarkdown's result, and its HTML as readHtml reads it. */
 type Rendered = { text: string; html: string; shown: string; links: HtmlLink[] };
-// The HTML parser mailparser brings with it.
-const { parseDocument } = createRequire(createRequire(import.meta.url).resolve("mailparser"))("htmlparser2") as {
-	parseDocument: (html: string) => HtmlNode;
-};
+
+/** Reads HTML as a tree. The parser is a development dependency of its own: none of what the server runs is checked with itself. */
+const parseDocument = (html: string): HtmlNode => parseHtml(html) as unknown as HtmlNode;
 
 /** The only elements the HTML may have, each with the only attributes it may have. */
 const ALLOWED: Record<string, string[]> = {

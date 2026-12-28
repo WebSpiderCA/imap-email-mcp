@@ -13,6 +13,29 @@ cut with.
 
 ## [Unreleased]
 
+Dependencies only.
+
+**Compatibility:** nothing to change in an existing setup. No tool, argument, setting or result field was renamed, removed
+or added. `send_draft` refuses some drafts that it used to send (Changed below).
+
+### Changed
+
+- **A recipient that can be read in two ways is no longer guessed at in a stored draft or a received email.** Examples are
+  `Ann @ Work <ann@example.com>` without quotes around the name, a name that is another email address, also without quotes,
+  and two addresses without a comma between them. `send_draft` and `update_draft` then say which recipient can't be read, and
+  nothing is sent or changed: give `update_draft` that field again. `get_email` and `get_draft` show such an entry as one text
+  in quotes. Drafts that this server wrote aren't affected, since it puts such names in quotes, and neither is whom a reply goes to.
+  This comes from `mailparser`, which reads addresses with `nodemailer` 11 now. A new install of 3.0.0 may do the same already,
+  because it takes the newest `mailparser` 3.
+
+### Security
+
+- **`npm audit` finds nothing where the server is installed.** 3.0.0 showed 5 high findings there, all from `domutils`
+  under `mailparser` and `htmlparser2`. `mailparser` goes to 3.15.15, which has the fixed `domutils` inside it, and
+  `htmlparser2` is no longer a dependency: the check for HTML that is nested too deeply now uses the parser inside
+  `mailparser`, the same version as before. `mailparser` is therefore asked for in that exact version, so a fix in it
+  reaches you with a release of this server. The `overrides` entry is gone from `package.json`.
+
 ## [3.0.0] - 2026-12-24
 
 PR [#109](https://github.com/WebSpiderCA/imap-email-mcp/pull/109), merging [#39](https://github.com/WebSpiderCA/imap-email-mcp/pull/39) to [#102](https://github.com/WebSpiderCA/imap-email-mcp/pull/102) (B27 to B95, and the fixes for what they found), [#103](https://github.com/WebSpiderCA/imap-email-mcp/pull/103) (leftover nits), [#104](https://github.com/WebSpiderCA/imap-email-mcp/pull/104) (the README and the references), [#105](https://github.com/WebSpiderCA/imap-email-mcp/pull/105) and [#107](https://github.com/WebSpiderCA/imap-email-mcp/pull/107) (fixes from the 3.0 audit), [#108](https://github.com/WebSpiderCA/imap-email-mcp/pull/108) (2.3.1's changelog), and [#110](https://github.com/WebSpiderCA/imap-email-mcp/pull/110) (a release on GitHub, not on npm); tag [`v3.0.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.0).
@@ -287,7 +310,7 @@ that embeds the server must import from `dist/lib/` instead of `src/lib/`; type 
   hostile ones among them; that doesn't prove that none can. The fix is waiting on
   [mailparser](https://github.com/nodemailer/mailparser/issues/490) and
   [html-to-text](https://github.com/html-to-text/node-html-to-text/issues/332). 3.0.1 is planned to settle it, by taking
-  their fix or with another parser. [Checking a release](docs/guide/checking-a-release.md#what-npm-audit-shows)
+  their fix or with another parser. [Checking a release](https://github.com/WebSpiderCA/imap-email-mcp/blob/v3.0.0/docs/guide/checking-a-release.md#what-npm-audit-shows)
   says how your own project can take the fixed version now.
 
 ## [2.3.1] - 2026-12-24

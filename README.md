@@ -58,7 +58,7 @@ Before installing, have Claude review the code. For example, in Claude Code:
 
 > Review https://github.com/WebSpiderCA/imap-email-mcp before I install it. Check what it sends where, what it can do to my mailbox and files, whether email content could trick you into harmful actions, and whether its dependencies have known vulnerabilities.
 
-A good review reads the actual source rather than the README. It should also confirm that what you're about to run is that same code: a package can differ from the repository it is said to come from. [Checking a release](docs/guide/checking-a-release.md) shows how, and explains what `npm audit` says about 3.0.0. Check again after an update, because a server you reviewed once can change. The address in the quick start below names one version, so you stay on the one you reviewed until you change it.
+A good review reads the actual source rather than the README. It should also confirm that what you're about to run is that same code: a package can differ from the repository it is said to come from. [Checking a release](docs/guide/checking-a-release.md) shows how. Check again after an update, because a server you reviewed once can change. The address in the quick start below names one version, so you stay on the one you reviewed until you change it.
 
 The review that produced this fork found a delete that could empty a whole folder, header injection, and 20+ known vulnerabilities in its dependencies. None of these were visible from the README.
 

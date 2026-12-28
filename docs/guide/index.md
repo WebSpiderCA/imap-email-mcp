@@ -17,7 +17,7 @@ When something goes wrong:
 
 - [Troubleshooting](troubleshooting.md): what each error message means and what to do.
 - [FAQ](faq.md): what the assistant can and can't do, finding email, privacy.
-- [Checking a release](checking-a-release.md): that the package was built from this code, and what `npm audit` shows.
+- [Checking a release](checking-a-release.md): that the package was built from this code.
 
 To look something up:
 

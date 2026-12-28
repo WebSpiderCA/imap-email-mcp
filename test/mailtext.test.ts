@@ -3,7 +3,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { simpleParser } from "mailparser";
-import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -223,10 +223,45 @@ describe("which HTML is turned into text", () => {
 		);
 	});
 
-	it("the check and the converter use one copy of the parser", () => {
-		const own = createRequire(import.meta.url);
-		const converter = createRequire(createRequire(own.resolve("mailparser")).resolve("html-to-text"));
-		assert.equal(converter.resolve("htmlparser2"), own.resolve("htmlparser2"));
+	it("the check counts as the converter does, also what other versions of its parser read differently", async () => {
+		// htmlparser2 12 closes an <a> or a heading at the next one, and reads no element in an <iframe> or a <noembed>.
+		for (const [first, each] of [
+			["", "<a>"],
+			["", "<h1>"],
+			["<iframe>", "<blockquote>"],
+			["<noembed>", "<ul>"],
+			["<svg>", "<ol>"],
+		] as const) {
+			const label = first + each;
+			assert.equal(isNestedTooDeep(first + each.repeat(MAX_HTML_NESTING)), false, label);
+			assert.equal(isNestedTooDeep(first + each.repeat(MAX_HTML_NESTING + 1)), true, label);
+			// mailparser counts too, up to 1000 elements of any kind: the two must stop at the same one.
+			const other = first + "<b>".repeat(1000 - (first ? 1 : 0));
+			for (const [html, isTooDeep] of [
+				[other, false],
+				[`${other}<b>`, true],
+			] as const) {
+				assert.equal(isNestedTooDeep(html), isTooDeep, label);
+				assert.equal((await simpleParser(HTML + html)).textConversionError !== undefined, isTooDeep, label);
+			}
+		}
+	});
+
+	it("the parser is mailparser's own file, so one exact version is asked for, and an install has no other copy", () => {
+		const { dependencies } = JSON.parse(readFileSync("package.json", "utf8")) as {
+			dependencies: Record<string, string>;
+		};
+		assert.match(dependencies.mailparser ?? "", /^\d+\.\d+\.\d+$/);
+		const { packages } = JSON.parse(readFileSync("package-lock.json", "utf8")) as {
+			packages: Record<string, { dev?: boolean }>;
+		};
+		const installed = Object.keys(packages).filter((path) => !packages[path]?.dev);
+		assert.ok(installed.includes("node_modules/mailparser"));
+		// domutils had the findings of 3.0.0's npm audit, and the other two brought it in.
+		assert.deepEqual(
+			installed.filter((path) => /\/(?:domutils|htmlparser2|html-to-text)$/.test(path)),
+			[],
+		);
 	});
 
 	it("the text is mailparser's own, also with several parts and a message in the message", async () => {
