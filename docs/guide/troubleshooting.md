@@ -529,6 +529,13 @@ unchanged: the server refused to flag it as deleted
 The email wasn't removed. After the first message it is marked as deleted, and your mail client removes it later. After the second nothing changed.
 
 ```text
+Gmail deletes for good only from its Trash, which it doesn't show here: turn on Show in IMAP for Trash in Gmail's settings, under Labels. Nothing was changed.
+moved to "<folder>" as UID <n>, but not removed there
+```
+
+Only on Gmail, where an email is moved to Trash first and then removed there. After the second message it is in Trash, and Gmail removes it after 30 days.
+
+```text
 The email is already in Trash ("<folder>"). Permanent deletion is disabled.
 The email is already in Trash ("<folder>"). Use permanent=true to remove it for good.
 These emails are already in Trash ("<folder>"); a delete with uids never deletes for good.

@@ -36,6 +36,9 @@ On Gmail, `list_emails` with `hide_automated` can give `scanned` in place of `to
   elsewhere. When over 2,000 emails would need checking, it may check only a part of them. The result then has `scanned` in place of
   `total_matches`, `automated_hidden` counts only the emails checked, and with `new_only` a mark can move to the last email checked. Other mail
   servers are asked as before.
+- **On Gmail, `permanent: true` really deletes.** `delete_email` said that the email was deleted for good, but it was still in All Mail: when an
+  email is removed from a folder there, Gmail only takes the label off. Now the server moves it to Trash first and removes it there, so it is gone from every
+  folder. An email that was already in Trash was, and is, deleted for good. If you deleted emails in this way before, search All Mail for them.
 - **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first 4 KB of
   HTML hold no text, up to 32 KB are read now. The invisible characters that pad many newsletters (`&zwnj;`, soft hyphens) are left out
   of every preview, so they no longer take its 160 characters.

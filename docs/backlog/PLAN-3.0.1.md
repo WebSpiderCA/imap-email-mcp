@@ -17,6 +17,8 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 | **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; reviewed by omp |
 | **B98** | `hide_automated` works on Gmail | S | Built; reviewed by omp |
 | **B99** | Previews of newsletters | S | Built; reviewed by omp |
+| **B100** | `permanent: true` on Gmail really deletes | S | Built |
+| **B101** | A refusal gives the mail server's reason | S | To do |
 
 ## B96
 
@@ -99,6 +101,21 @@ asked twice (one read too many, the right preview); and dropping the invisible c
 previews only, as it did for the raw characters before. Fixed: wording, and tests for part numbers, encoded HTML, an email that vanishes between the two
 reads, and a server that sends the whole part. Its fix check of B98 found three more inexact sentences (fixed).
 
+## B100
+
+Found by W9 below: on Gmail, `delete_email` with `permanent: true` answered `deleted: true`, and the email was still in All Mail. An EXPUNGE there only takes the folder's
+label off; Gmail really deletes only from Trash and Spam. Now the server moves the email to Gmail's own Trash (by SPECIAL-USE, never a label that is only named so),
+and removes it there by the UID that the move gave. When the second step fails, the result says that the email is in Trash. Without Trash over IMAP it is refused, and
+nothing changes. Tested on the real mailbox: from a folder, from All Mail, from Trash, and an email with two labels: each gone everywhere, its neighbours unchanged.
+
+## B101
+
+From the same tests. When Gmail refuses a command, the error is only `Command failed`, or `Server refused to save the draft`, without Gmail's own words. Two cases:
+
+- Gmail refuses a whole read (`NO Some messages could not be FETCHed`) when another connection removes an email from that folder at that moment. Trying again works, and
+  the error should say so.
+- Twice Gmail refused to save a draft, while many connections were open at once. The reason wasn't recorded, and it didn't come back in the later runs.
+
 ## Tests on real mailboxes
 
 What D68 covers, on two of the owner's mailboxes: Gmail (an INBOX of about 62,000 emails) and a Dovecot server at a web host (17). Each result was compared with
@@ -108,15 +125,15 @@ what the mail server itself says.
 |---|---|---|---|---|
 | Reading: folders, lists, searches, emails, conversations, new mail, the ignore list, automated mail | 2026-12-27 | Passed, but for B98 and B99 | Passed | Passed |
 | Changing: marking, moving, archiving, attachments, drafts (new, updated, reply, forward), deleting to Trash, what is refused | 2026-12-28 | Passed | Passed | To do |
-| Sending, and the rest of what writes: see "What is left to test" | | To do | To do | To do |
+| Sending, and the rest of what writes: W1 to W10 below | 2026-12-28 | Passed, but for B100 and B101 | Passed | Passed |
 
 The changing part used only emails that it made itself, in folders of its own. No other email was changed, and what it made is in Trash. Not covered: a Google
 Workspace account, and long conversations with much quoted text, which neither mailbox has.
 
-### What is left to test
+### Sending, and the rest of what writes
 
 The owner, 2026-12-28: send emails back and forth between the two accounts, and plan a test of everything that writes. G is the Gmail account, W the one at the web
-host. Each part runs in both directions where that makes a difference.
+host. Each part ran in both directions where that makes a difference.
 
 | # | Part | What is tested | Emails sent |
 |---|---|---|---|
@@ -131,7 +148,16 @@ host. Each part runs in both directions where that makes a difference.
 | W9 | Deleting for good | `ALLOW_PERMANENT_DELETE` on, for the test's own server only: one test email from a folder and one from Trash, and its neighbours stay. On G: is it really gone, or still in All Mail? The docs don't say | 0 |
 | W10 | Settings and refusals | Sending by STARTTLS on port 587; recipients that can't be read; no recipient; an address given twice | 2 |
 
-About 40 emails in all. The rules:
+**Result, 2026-12-28:** every part passed at the end, W9 on G with the fix (B100). What else came out:
+
+- About 60 emails were sent, not 40: some parts ran again after a mistake in the test itself.
+- Every entry in every folder was compared before and after, by UID and flags: 124,472 on G and 42 on W. None was gone, and none had changed.
+- G put several of W's first emails in Spam, though SPF, DKIM and DMARC pass: its own judgement of short emails from a new sender.
+- W's host refuses `.eml` attachments, when sending and when receiving. An attached email was therefore tested in drafts only.
+- `get_thread` on G leaves out replies whose subject was changed, since Gmail starts a new conversation there. On W all 15 were found.
+- An address given twice in another letter case gets the email twice on W. The same address in To and Cc gets it once.
+
+The rules:
 
 - **Recipients:** only the two accounts, also as G's address with `+cc` in it, which arrives in G. The test program refuses any other address before it calls the server, also one that a reply works out by itself.
 - **Emails changed:** only those that carry the test's own mark in the subject. Afterwards they go to Trash, the test folders are removed, and the owner's emails

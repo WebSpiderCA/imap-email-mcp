@@ -374,7 +374,7 @@ Mark one email (uid), or many (uids), read/unread and/or flagged/unflagged. With
 
 **Effect:** Deletes, replaces or sends: may not be undone.
 
-**With `ALLOW_PERMANENT_DELETE=true`:** Move one email (uid), or many (uids), to Trash. With permanent=true, remove it for good (cannot be undone): there is no copy in Trash, and deleted: false means nothing was removed; partial: true says it is flagged \\Deleted for the user's mail client to purge: do not retry. permanent=true takes one uid only: with uids it is refused.
+**With `ALLOW_PERMANENT_DELETE=true`:** Move one email (uid), or many (uids), to Trash. With permanent=true, remove it for good (cannot be undone): there is no copy in Trash, and deleted: false means nothing was removed; partial: true says it is flagged \\Deleted for the user's mail client to purge, or on Gmail is now in Trash (source_message says which): do not retry. permanent=true takes one uid only: with uids it is refused.
 
 **Without `ALLOW_PERMANENT_DELETE=true`:** Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.
 
