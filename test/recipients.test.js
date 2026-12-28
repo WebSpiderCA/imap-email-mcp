@@ -77,6 +77,8 @@ describe('the recipients of a draft and a send', () => {
       // A comma is missing before it.
       [{ to: 'Ann <ann@x.com> Bob <bob>' }, '<bob>'],
       [{ to: 'Ann <ann@x.com> <bob>, cat@x.com' }, '<bob>'],
+      [{ to: 'Ann <@a.com,@b.com:ann@x.com> <bob>' }, '<bob>'],
+      [{ to: 'Ann <ann@x.com> (see <bob>' }, '<bob>'],
       [{ to: 'team: Ann <ann@x.com> "Bob" <bob>;' }, '<bob>'],
       [{ to: 'Ann <ann@x.com> <bob' }, '<bob>'],
       [{ to: 'ann @ x.com bob @ y.com' }, 'ann @ x.com bob @ y.com'],
@@ -249,6 +251,7 @@ describe('the recipients of a draft and a send', () => {
       ['Ann <ann@x.com> <ann@x.com>, I <3 you <bob@x.com>', ['ann@x.com', 'bob@x.com']],
       ['Ann <> <ann@x.com>, "Bob <b>" <bob@x.com> (<c>), a > b <cat@x.com>', ['ann@x.com', 'bob@x.com', 'cat@x.com']],
       ['team: Ann <ann@x.com>; Bob <bob@x.com>', ['ann@x.com', 'bob@x.com']],
+      ['Ann <@a.com,@b.com:ann@x.com>, Bob <bob@x.com>', ['ann@x.com', 'bob@x.com']],
     ])
       assert.deepEqual(recipientsArg({ to }, 'to')?.map((r) => (typeof r === 'string' ? r : r.address)), addresses);
   });
@@ -259,6 +262,7 @@ describe('the recipients of a draft and a send', () => {
     const name = '"\\"" '.repeat(50_000); // quotes that are all in place
     assert.throws(() => recipientsArg({ to: name }, 'to'), /can't be read as a recipient/);
     assert.equal(recipientsArg({ to: `${name}<ann@x.com>` }, 'to')?.length, 1);
+    assert.equal(recipientsArg({ to: `ann@x.com ${'(x '.repeat(100_000)}` }, 'to')?.length, 1); // comments without an end
     assert.ok(performance.now() - start < 2000);
   });
 

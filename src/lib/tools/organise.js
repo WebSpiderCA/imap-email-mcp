@@ -177,8 +177,8 @@ async function expungeGmail(client, uid, folder) {
  * @param uid The message's UID, already through parseUid.
  * @param add The flags to add; none skips it.
  * @param remove The flags to remove; none skips it.
- * @return A promise of null when nothing was refused, else the first refusal: `reason`, for the result ("" when the server
- *   gave none), and `stop` when it asks to wait. Rejects with imapflow's error, as on a lost connection.
+ * @return A promise of null when nothing was refused, else the refusal to report, the one that asks to wait or the first with
+ *   words: `reason`, for the result ("" when the server gave none), and `stop` when it asks to wait. Rejects with imapflow's error, as on a lost connection.
  */
 async function changeFlags(client, uid, add, remove) {
   /** What came of a change that imapflow gave as refused. */
