@@ -1738,6 +1738,47 @@ describe("previews of HTML whose text starts after 4 KB (B99)", () => {
 		assert.deepEqual([previews, fetches.length], [[""], 2]);
 	});
 
+	it("each part number is read again on its own, encoded HTML too, and a server may send the whole part", async () => {
+		const { fetchPreviews } = await import("../src/lib/messageParts.ts");
+		const html = (text: string): Buffer => Buffer.from(`${STYLES}<p>${text}</p>`);
+		const base64 = Buffer.from(html("Encoded").toString("base64").replace(/.{76}/g, "$&\r\n"));
+		const mails = [
+			{ uid: 1, part: "1", encoding: "7bit", content: html("Whole") },
+			{ uid: 2, part: "2", encoding: "base64", content: base64 },
+			{ uid: 3, part: "2", encoding: "7bit", content: html("Gone") },
+		];
+		const fetches: [part: string, uids: string, maxLength: number][] = [];
+		const fetchAll = (uids: string, query: { bodyParts: [{ key: string; maxLength: number }] }): Promise<unknown[]> => {
+			const { key, maxLength } = query.bodyParts[0];
+			fetches.push([key, uids, maxLength]);
+			// Part 1 is sent whole, whatever was asked for. Email 3 is gone by the second read.
+			const there = mails.filter((m) => m.part === key && !(m.uid === 3 && maxLength > 4096));
+			return Promise.resolve(
+				there.map(({ uid, part, content }) => ({
+					seq: uid,
+					uid,
+					bodyParts: new Map([[part, part === "1" ? content : content.subarray(0, maxLength)]]),
+				})),
+			);
+		};
+		const msgs = mails.map(({ uid, part, encoding, content }) => ({
+			uid,
+			bodyStructure: { part, type: "text/html", encoding, size: content.length },
+		}));
+		const client = { fetchAll } as unknown as Parameters<typeof fetchPreviews>[0];
+		const previews = await fetchPreviews(client, msgs);
+		assert.deepEqual(
+			msgs.map((m) => previews.get(m.uid)),
+			["Whole", "Encoded", ""],
+		);
+		assert.deepEqual(fetches, [
+			["1", "1", 4096],
+			["1", "1", 32768],
+			["2", "2:3", 4096],
+			["2", "2:3", 32768],
+		]);
+	});
+
 	it("nothing is fetched twice when every first read has text", async () => {
 		assert.equal((await previewsOf(["<p>One</p>", "<p>Two</p>"])).fetches.length, 1);
 	});

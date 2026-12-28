@@ -375,12 +375,12 @@ IGNORE_SENDERS=noreply@,@news.example.com,alerts@bank.example
 - The rules are part of the mail server's search. So `limit: 3` gives the three newest emails that aren't hidden, and the other counts have only what is shown.
 - With `all_folders`, the counts are for all the folders searched. With `has_attachment`, they count the hidden emails without looking at their attachments.
 - A mail server that refuses such a search gives an error, never a list that isn't filtered.
-- With [`new_only`](#new-mail-since-the-last-check), a mark goes up to the newest email **listed**. A hidden one below it is passed over, and a hidden one above it is counted again next time. A first check counts every hidden email in the folder that the other filters let through.
+- With [`new_only`](#new-mail-since-the-last-check), a mark goes up to the newest email **listed**. A hidden one below it is passed over, and a hidden one above it is counted again next time. A first check counts every hidden email in the folder that the other filters let through. (For automated mail on Gmail, see below.)
 - Each rule costs the mail server one more search in each folder. No email is read for it. Gmail is the exception, for automated mail:
 
 **On Gmail, the server checks for automated mail itself.** Gmail can't search by these headers: it refuses one of the searches and takes most of a minute for another in a large mailbox. So the server reads these four headers of the emails found, and leaves out the same emails as elsewhere. Nothing is marked as read. Up to 2,000 emails in a call, for each account, are all checked, and the counts are as elsewhere. When there are more to check:
 
-- It checks the newest ones, 100 at a time, until it has `limit` emails or has checked 2,000. With `all_folders` it goes folder by folder, and a call can check up to 4,000: 2,000 in the folders it can check whole, and 2,000 in the others.
+- It checks the newest ones, 100 at a time, until it has `limit` emails or has checked 2,000. With `all_folders` it goes folder by folder, and a call can check up to 4,000: 2,000 in the folders it can check whole, and 2,000 in the others. With `has_attachment` it is 2,000 in all.
 - The result has `scanned`, how many were checked, in place of `total_matches`, and `automated_hidden` counts only those among them. It has `scan_limit_reached: true` when it stopped before it had enough.
 - With `all_folders`, `folders_not_scanned` and `folders_by_uid` can be there, as [for `has_attachment`](tool-behaviour.md#emails-with-attachments).
 - With `new_only` and a stored mark it starts from the oldest of the new ones. When it stops at 2,000, `more_new: true` is there, and `mark_checked` stores the last email **checked**: each one up to there was listed, or hidden and counted. So the next call goes on after it.

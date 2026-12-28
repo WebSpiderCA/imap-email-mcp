@@ -420,7 +420,8 @@ export function previewText(buf: Buffer, body: PreviewBody): string {
 	let text = decodeCharset(bytes, body.charset);
 	if (body.type === "text/html") text = htmlText(text);
 	// Bidi controls and zero-width characters, which can hide or reorder text, are dropped, and so are the soft hyphen and
-	// the combining grapheme joiner, which show nothing and pad newsletters.
+	// the combining grapheme joiner, which pad newsletters. In some scripts and emoji a few of them change how the letters
+	// around them are drawn: a preview does without that, get_email's text keeps them.
 	text = text
 		.replace(/\u034f|[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
 		.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ")
@@ -431,10 +432,9 @@ export function previewText(buf: Buffer, body: PreviewBody): string {
 
 /**
  * Previews for fetched messages (each with its bodyStructure) in the open folder: a map of UID to preview. The body
- * text (text/plain, else text/html) is fetched as BODY.PEEK[part]<0.4096>, so nothing is marked read and at most
- * PREVIEW_BYTES are read per message, also of a server's longer answer; one FETCH per distinct part number. The HTML
- * bodies that go on after that and have shown no text are fetched once more, up to PREVIEW_RETRY_BYTES (B99). A message
- * without body text gets "".
+ * text (text/plain, else text/html) is fetched with BODY.PEEK, so nothing is marked read: first PREVIEW_BYTES of each, in
+ * one FETCH per distinct part number, then once more, up to PREVIEW_RETRY_BYTES, the HTML bodies that filled those bytes
+ * and showed no text (B99). Of a server's longer answer no more than that is read. A message without body text gets "".
  *
  * @param client The IMAP client, with the messages' folder open.
  * @param msgs The fetched messages (their uid and bodyStructure are read).

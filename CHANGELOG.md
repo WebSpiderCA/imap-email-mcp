@@ -31,9 +31,9 @@ On Gmail, `list_emails` with `hide_automated` can give `scanned` in place of `to
 ### Fixed
 
 - **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** There, every list and search of a folder with them failed with "The server
-  refused to search", and one of all folders found nothing and named them all in `folders_failed`, in all releases since 2.3.0: Gmail can't
+  refused to search", and a search with `all_folders` found nothing and named them all in `folders_failed`, in all releases since 2.3.0: Gmail can't
   search for the headers that mark automated mail. The server now reads those headers itself on Gmail, and hides the same emails as
-  elsewhere. When over 2,000 emails would need checking, it checks only until it has enough. The result then has `scanned` in place of
+  elsewhere. When over 2,000 emails would need checking, it may check only a part of them. The result then has `scanned` in place of
   `total_matches`, `automated_hidden` counts only the emails checked, and with `new_only` a mark can move to the last email checked. Other mail
   servers are asked as before.
 - **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first 4 KB of

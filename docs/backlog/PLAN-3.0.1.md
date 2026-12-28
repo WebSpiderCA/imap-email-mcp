@@ -16,7 +16,7 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 | **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; reviewed by omp |
 | **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; reviewed by omp |
 | **B98** | `hide_automated` works on Gmail | S | Built; reviewed by omp |
-| **B99** | Previews of newsletters | S | Built |
+| **B99** | Previews of newsletters | S | Built; reviewed by omp |
 
 ## B96
 
@@ -86,13 +86,18 @@ than too little (accepted).
 ## B99
 
 From the same test: 28 of the newest 100 emails had no preview, though `get_email` gave their text. All are HTML only, and their text starts 4 to 12 KB in,
-after the styles, where a preview read 4 KB. Now the HTML bodies that go on after 4 KB and have shown no text are fetched once more, up to 32 KB. The
+after the styles, where a preview read 4 KB. Now the HTML bodies of 4 KB or more whose first 4 KB show no text are fetched once more, up to 32 KB. The
 others are read as before. On the real mailbox none of the 100 is blank now; the list took 3.1 to 3.5 seconds, 1.5 to 2.1 without previews.
 
 - **Fillers:** 25 of the 100 then showed `&zwnj;`. That reference and `&zwj;` and `&shy;` are decoded, and U+00AD and U+034F are dropped like the zero-width
   characters before them.
 - **Time:** the pattern that removes styles took 49 ms for 32 KB of unclosed `<head`, so 5 seconds for a list of 100. It is linear now, and gives the same text on
   400,000 generated pieces of HTML.
+
+**Review (omp):** nothing high or medium. Accepted: a mail server that sends the whole part when asked for its start, and an HTML part of exactly 4 KB, are
+asked twice (one read too many, the right preview); and dropping the invisible characters also joins some Persian words and splits joined emoji, in
+previews only, as it did for the raw characters before. Fixed: wording, and tests for part numbers, encoded HTML, an email that vanishes between the two
+reads, and a server that sends the whole part. Its fix check of B98 found three more inexact sentences (fixed).
 
 ## Tests on real mailboxes
 
