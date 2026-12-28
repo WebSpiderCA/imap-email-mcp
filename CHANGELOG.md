@@ -107,6 +107,8 @@ drafts that they used to take (all under Changed below). Results have more in th
 - The descriptions of `move_email`, `delete_email`, `update_draft` and `send_draft` say that the original may still be there: after
   a lost connection that isn't known, as the result says.
 - **A blank `IMAP_CONNECTION_TIMEOUT` counts as not set,** so it no longer hides `IMAP_AUTH_TIMEOUT`.
+- Windows: `save-password.ps1` saves again when Windows says for a moment that the password isn't there, as it can while another
+  program deletes one.
 - Linux: a stored password that isn't UTF-8 is refused at startup, as on Windows and macOS. `SIGNATURE_FILE` can't be a file
   in an attachment folder by way of a hard link. A folder flagged `\Noselect` in another letter case isn't listed as
   selectable. A preview leaves `&constructor;` and the like as written.

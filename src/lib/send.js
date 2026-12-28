@@ -310,10 +310,15 @@ export function envelopeRecipients(parsed) {
  */
 export function refuseNameless(parsed, uid, fields, outcome) {
   for (const field of fields) {
-    const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value);
-    const read = entries.flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
-    const nameless = read.find((a) => a.name && !a.address);
-    const unread = nameless?.name ?? hiddenRecipient(headerValues(parsed, field), read.map((a) => ({ name: a.name, address: a.address ?? '' })));
+    const headers = [].concat(parsed[field] || []);
+    // mailparser gives a repeated header's lines apart, in order.
+    const unread = headerValues(parsed, field)
+      .map((text, i) => {
+        const entries = (headers[i]?.value ?? []).flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
+        const read = entries.map((a) => ({ name: a.name, address: a.address ?? '' }));
+        return read.find((a) => a.name && !a.address)?.name ?? hiddenRecipient(text, read);
+      })
+      .find((text) => text !== undefined);
     if (unread === undefined) continue;
     throw new InputError(
       `Draft UID ${uid} has ${JSON.stringify(shortText(unread, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
