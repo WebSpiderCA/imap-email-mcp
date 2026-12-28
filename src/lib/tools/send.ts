@@ -22,7 +22,7 @@ import {
 	replyOptions,
 } from "../compose.ts";
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
-import { getErrorField, InputError, SendOutcomeUnknownError } from "../errors.ts";
+import { InputError, SendOutcomeUnknownError } from "../errors.ts";
 import { openFolder } from "../folderCommands.ts";
 import { hasFlag } from "../format.ts";
 import { requireSpecialFolder, withImap, withShortTimeout } from "../imapClient.ts";
@@ -38,6 +38,7 @@ import {
 	sentCopySkipped,
 	splitHeaders,
 } from "../send.ts";
+import { messageWithoutAdvice } from "../refusals.ts";
 import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
 import { sendMessage } from "../smtpClient.ts";
 import { optionalString, parseUid } from "../validation.ts";
@@ -127,7 +128,7 @@ type SendDraftResult = {
  */
 function failureText(err: unknown): string {
 	try {
-		return err === null || err === undefined ? String(err) : `${getErrorField(err, "message")}`;
+		return err === null || err === undefined ? String(err) : `${messageWithoutAdvice(err)}`;
 	} catch {
 		return "an error without a readable message";
 	}

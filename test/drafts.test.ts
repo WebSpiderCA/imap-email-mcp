@@ -1859,7 +1859,7 @@ describe("2.2 sweep: update_draft appends before Drafts is opened read-write (2.
 			assert.equal(res.partial, true);
 			assert.equal(
 				res.old_draft,
-				"still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)",
+				'still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (the server said "No") (do not retry)',
 			);
 			const drafts = await inspect(imap.address().port, LAYOUTS.gmail.drafts);
 			assert.deepEqual(

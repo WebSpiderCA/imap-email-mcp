@@ -12,7 +12,7 @@ import { ImapError, InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
-import { serverSaid } from "./refusals.ts";
+import { serverSaid, withWords } from "./refusals.ts";
 
 /**
  * A failed tryMove as moveMany's catch reads it: tryMove's own refusal is an ImapError marked `unchanged: true`, and
@@ -99,19 +99,32 @@ export const SOURCE_MESSAGES = {
  */
 export type OriginalState = keyof typeof SOURCE_MESSAGES;
 
+/** The command whose refusal leaves the original in a state; a removed one has none. */
+const REFUSED_COMMAND = { "flagged-deleted": "EXPUNGE", "not-flagged": "STORE" } as const;
+
 /**
- * What a result says of the original's state, with the mail server's words when it refused to flag it as deleted.
+ * What the mail server said when it refused to remove an original.
+ *
+ * @param client The connection that the original was to be removed on.
+ * @param state What became of the original.
+ * @return serverSaid's text; "" for `removed`, and where nothing was refused (only flagged, without UIDPLUS).
+ */
+export const removalWords = (client: ImapFlow, state: OriginalState): string =>
+	state === "removed" ? "" : serverSaid(client, REFUSED_COMMAND[state]);
+
+/**
+ * What a result says of the original's state, with the mail server's words when it refused to remove it.
  *
  * @param client The connection that the original was to be removed on.
  * @param messages The text for each state: SOURCE_MESSAGES, or a tool's own for a draft.
  * @param state What became of the original: a key of `messages`.
- * @return The state's text; for `not-flagged` with the server's words (serverSaid) before its "(do not retry".
+ * @return The state's text, with removalWords before its advice.
  */
-export function originalMessage<S extends string>(client: ImapFlow, messages: Record<S, string>, state: S): string {
-	if (state !== "not-flagged") return messages[state];
-	// A function, so that a $ in the server's words stays as it is.
-	return messages[state].replace(/ \(do not retry/, (advice) => `${serverSaid(client, "STORE")}${advice}`);
-}
+export const originalMessage = (
+	client: ImapFlow,
+	messages: Record<OriginalState, string>,
+	state: OriginalState,
+): string => withWords(messages[state], removalWords(client, state));
 
 /**
  * Move one message: MOVE where the session has it, else COPY and then removeOne (UID EXPUNGE under UIDPLUS,
@@ -146,7 +159,7 @@ async function tryMove(client: ImapFlow, uid: number, target: string): Promise<M
 		// unchanged: a bulk move reports this UID as failed and goes on with the next
 		throw Object.assign(
 			new ImapError(
-				`Server refused to ${triedMove ? "move or copy" : "copy"} UID ${uid} to "${target}"${serverSaid(client, "COPY", "MOVE")}; nothing changed`,
+				`Server refused to ${triedMove ? "move or copy" : "copy"} UID ${uid} to "${target}"${serverSaid(client, "COPY")}; nothing changed`,
 			),
 			{ unchanged: true },
 		);

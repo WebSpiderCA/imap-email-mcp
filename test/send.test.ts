@@ -130,7 +130,7 @@ describe("send_draft after the send", () => {
 	});
 
 	it("a draft only flagged \\Deleted is not partial on its own, but is when the Sent copy failed too", async () => {
-		const flagged = "flagged \\Deleted, not removed (your mail client will purge it)";
+		const flagged = 'flagged \\Deleted, not removed (the server said "No") (your mail client will purge it)';
 		await run([refuse("UID EXPUNGE")], (res, left) => {
 			assert.equal(res.partial, undefined, "sent, and the draft flagged: nothing to report");
 			assert.equal(res.draft, flagged);

@@ -9,10 +9,10 @@
 import type { ImapFlow } from "imapflow";
 
 import type { Secret } from "./errors.ts";
-import { getErrorField, serverText } from "./errors.ts";
+import { getErrorField, getErrorMessage, serverText } from "./errors.ts";
 
-/** The commands whose refusal a caller words itself, without the "UID" that most are sent with. */
-type RefusableCommand = "APPEND" | "COPY" | "EXPUNGE" | "MOVE" | "SEARCH" | "SELECT" | "STORE";
+/** The commands of which imapflow gives a refusal as just false, without the "UID" that they are sent with. */
+type RefusableCommand = "COPY" | "EXPUNGE" | "SEARCH" | "STORE";
 
 /**
  * imapflow's exec, which runs one command; imapflow marks it internal, so its published types leave it out. Every command
@@ -20,15 +20,17 @@ type RefusableCommand = "APPEND" | "COPY" | "EXPUNGE" | "MOVE" | "SEARCH" | "SEL
  */
 type ExecClient = { exec: (command: string, ...rest: unknown[]) => Promise<unknown> };
 
-/** What each connection's last refusal of a command said (said's text), by command; none once the command is sent again. */
+/** What is known of a refused command's error: the server's words (serverSaid's text), and the message without advice. */
+type Refusal = { words: string; message: string };
+
+/** What each connection's last refusal of a command said (serverSaid's text), by command; none once it is sent again. */
 const refusals = new WeakMap<object, Map<string, string>>();
 
-/** A command's name without "UID", in upper case; EXAMINE counts as SELECT, since both open a folder. */
-const commandName = (command: string): string =>
-	command
-		.toUpperCase()
-		.replace(/^UID /, "")
-		.replace(/^EXAMINE$/, "SELECT");
+/** What each refused command's own error said, so that an error is never given another one's words. */
+const refusedErrors = new WeakMap<object, Refusal>();
+
+/** A command's name without "UID", in upper case. */
+const commandName = (command: string): string => command.toUpperCase().replace(/^UID /, "");
 
 /**
  * Whether an error is the mail server's NO or BAD to a command, and not a lost connection or a timeout.
@@ -42,23 +44,10 @@ export function isRefusal(err: unknown): boolean {
 }
 
 /**
- * What an error says of a refusal that no caller words itself.
- *
- * @param command The command, by commandName.
- * @param err imapflow's error.
- * @param words What the mail server said, as serverSaid gives it.
- * @return The message. After a NO to a FETCH it says that reading again usually works: Gmail refuses the whole read
- *   when another program removes one of the emails at that moment. It names reading, since a result of a sent email can
- *   hold this too (`answered`), and that email mustn't be sent again.
+ * What an error says after a NO to a FETCH: Gmail refuses the whole read when another program moves or deletes one of the
+ * emails at that moment. It speaks only of reading.
  */
-function refusalMessage(command: string, err: unknown, words: string): string {
-	if (command !== "FETCH") return `The mail server refused the command ${command}${words}`;
-	const retry =
-		getErrorField(err, "responseStatus") === "NO"
-			? ". An email may have been moved or deleted at that moment; reading again usually works"
-			: "";
-	return `The mail server refused to give the emails asked for${words}${retry}`;
-}
+const READ_AGAIN = ". If an email was moved or deleted at that moment, reading again works";
 
 /**
  * Keep the mail server's words of each command that it refuses on this connection, for serverSaid, and put them in the
@@ -88,23 +77,61 @@ export function nameRefusals(client: ImapFlow, secret: Secret): void {
 			if (!isRefusal(err)) return;
 			const text = getErrorField(err, "responseText");
 			const words = typeof text === "string" ? serverText(text, secret).replaceAll('"', "'") : "";
-			const quoted = words ? ` (it said "${words}")` : "";
+			const quoted = words ? ` (the server said "${words}")` : "";
 			said.set(name, quoted);
-			if (err instanceof Error) err.message = refusalMessage(name, err, quoted);
+			if (!(err instanceof Error)) return;
+			const isRead = name === "FETCH";
+			const message = `The mail server refused ${isRead ? "to give the emails asked for" : `the command ${name}`}${quoted}`;
+			refusedErrors.set(err, { words: quoted, message });
+			err.message = isRead && getErrorField(err, "responseStatus") === "NO" ? message + READ_AGAIN : message;
 		});
 		return result;
 	};
 }
 
 /**
- * What the mail server said when it last refused a command on this connection, to follow the words that say who refused
- * what: `The server refused to search "INBOX"` and then this.
+ * What the mail server said when it last refused a command on this connection, for a refusal that imapflow gives as just
+ * false. It follows the words that say who refused what: `The server refused to search "INBOX"` and then this.
  *
  * @param client The connection's client.
- * @param commands The command, or several of which the first with a refusal counts.
- * @return ` (it said "<text>")`, with a space before it; "" when the server gave no reason, or didn't refuse.
+ * @param command The command that was refused just now.
+ * @return ` (the server said "<text>")`, with a space before it; "" when the server gave no reason, or didn't refuse.
  */
-export function serverSaid(client: object, ...commands: RefusableCommand[]): string {
-	const said = refusals.get(client);
-	return commands.map((command) => said?.get(command)).find(Boolean) ?? "";
+export const serverSaid = (client: object, command: RefusableCommand): string =>
+	refusals.get(client)?.get(command) ?? "";
+
+/** What is known of a refusal by its error, or by the error that is its cause (openFolder's and saveMessage's). */
+const refusalOf = (err: unknown): Refusal | undefined =>
+	[err, getErrorField(err, "cause")]
+		.map((one) => (one instanceof Error ? refusedErrors.get(one) : undefined))
+		.find((refusal) => refusal !== undefined);
+
+/**
+ * What the mail server said with this very error, when a command was refused.
+ *
+ * @param err The error, as caught, or one that has it as its cause.
+ * @return serverSaid's text; "" when the server gave no reason, or the error isn't a refusal.
+ */
+export const refusalWords = (err: unknown): string => refusalOf(err)?.words ?? "";
+
+/**
+ * An error's message for a result of something that is done, such as a sent email: without the advice to read again, which
+ * could be taken for advice to send it again.
+ *
+ * @param err The error, as caught.
+ * @return The message, as getErrorMessage gives it but for that advice.
+ */
+export const messageWithoutAdvice = (err: unknown): unknown =>
+	(err instanceof Error ? refusedErrors.get(err)?.message : undefined) ?? getErrorMessage(err);
+
+/**
+ * Put the mail server's words in a text, before the advice in brackets that ends it.
+ *
+ * @param text The text, such as `still in Drafts: … (do not retry)`.
+ * @param words serverSaid's or refusalWords' text.
+ * @return The text with the words before its first bracket, or at its end when it has none.
+ */
+export function withWords(text: string, words: string): string {
+	const advice = text.indexOf(" (");
+	return advice < 0 ? `${text}${words}` : `${text.slice(0, advice)}${words}${text.slice(advice)}`;
 }

@@ -18,7 +18,7 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 | **B98** | `hide_automated` works on Gmail | S | Built; reviewed by omp |
 | **B99** | Previews of newsletters | S | Built; reviewed by omp |
 | **B100** | `permanent: true` on Gmail really deletes | S | Built; reviewed by omp |
-| **B101** | A refusal gives the mail server's reason | S | Built |
+| **B101** | A refusal gives the mail server's reason | S | Built; reviewed by omp |
 
 ## B96
 
@@ -127,8 +127,13 @@ From the same tests. When Gmail refuses a command, the error is only `Command fa
 
 Now every refusal has the server's words: on one line, at most 300 characters, the password replaced, as a refused login already had. `imapflow` gives only `false` for a
 refused search, flag change, copy, move or expunge, so [`refusals.ts`](../../src/lib/refusals.ts) takes the words where each command ends, on `imapflow`'s internal `exec`
-(`search.ts` calls it too). The advice to read again is only given for a refused read, and speaks only of reading: the result of a sent email can hold that error too.
+(`search.ts` calls it too). The advice to read again is only given for a refused read, and speaks only of reading.
 Unchanged: `the mailbox is full` and `it is larger than the server takes` stand in place of the words.
+
+**Review (omp):** nothing high. Fixed: each error keeps its own words (a folder whose LIST was refused got an older refusal's, and a COPY refused without words got the MOVE's); the words
+that were still missing for a refused EXPUNGE, for Drafts or Trash that can't be opened again, and for the original of a copy on Gmail; the advice to read again is conditional, and left out of the
+result of a sent email; wording in the docs. Accepted: no extra warning about the words in every tool's description. They are one line in quotes, named as the server's, and a mail server that wants
+to mislead can write the emails themselves. `mark_email` with several UIDs gives the words of one refusal, not one for each UID.
 
 ## Tests on real mailboxes
 

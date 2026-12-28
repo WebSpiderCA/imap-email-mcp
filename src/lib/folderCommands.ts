@@ -8,11 +8,11 @@
 import type { ImapFlow } from "imapflow";
 
 import { getErrorField, ImapError } from "./errors.ts";
-import { isRefusal, serverSaid } from "./refusals.ts";
+import { isRefusal, refusalWords } from "./refusals.ts";
 
 /**
  * Open a folder, with an error that names it when the server refuses: a mistyped name is the commonest reason. The
- * server's own words follow (serverSaid).
+ * server's own words follow (refusalWords): of the LIST that imapflow sends first, or of the SELECT.
  *
  * @param client The connected client.
  * @param folder The folder, as the call or a setting names it.
@@ -30,7 +30,7 @@ export async function openFolder(
 	} catch (err) {
 		if (!isRefusal(err)) throw err;
 		throw new ImapError(
-			`Could not open the folder "${folder}": the mail server refused${serverSaid(client, "SELECT")}. Check its name (list_folders has them all)`,
+			`Could not open the folder "${folder}": the mail server refused${refusalWords(err)}. Check its name (list_folders has them all)`,
 			{ cause: err },
 		);
 	}
@@ -63,7 +63,7 @@ export async function saveMessage(
 				? ": the mailbox is full"
 				: code === "APPENDLIMIT"
 					? ": it is larger than the server takes"
-					: serverSaid(client, "APPEND");
+					: refusalWords(err);
 		throw new ImapError(`${refused}${why}`, { cause: err });
 	}
 }

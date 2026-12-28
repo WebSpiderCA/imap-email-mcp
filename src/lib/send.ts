@@ -10,7 +10,7 @@ import type { AddressObject, EmailAddress, ParsedMail } from "mailparser";
 
 import type { AccountConfig } from "../types/index.ts";
 import type { replyContext } from "./compose.ts";
-import { getErrorMessage, ImapError, InputError } from "./errors.ts";
+import { ImapError, InputError } from "./errors.ts";
 import { openFolder, saveMessage } from "./folderCommands.ts";
 import { dateValue, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
@@ -19,7 +19,7 @@ import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
 import { senderAddress } from "./recipients.ts";
 import type { RecipientField } from "./recipients.ts";
-import { serverSaid } from "./refusals.ts";
+import { messageWithoutAdvice, serverSaid } from "./refusals.ts";
 import { parseUid } from "./validation.ts";
 
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
@@ -95,7 +95,7 @@ export async function markAnswered(client: AnsweredClient, target: ReplyTarget):
 		}
 		return "set";
 	} catch (err) {
-		return `failed: ${getErrorMessage(err)}`;
+		return `failed: ${messageWithoutAdvice(err)}`;
 	}
 }
 
@@ -158,7 +158,7 @@ export async function markAnsweredById(
 			return `failed: the server refused to set the flag${serverSaid(client, "STORE")}`;
 		return "set";
 	} catch (err) {
-		return `failed: ${getErrorMessage(err)}`;
+		return `failed: ${messageWithoutAdvice(err)}`;
 	}
 }
 

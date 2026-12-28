@@ -42,6 +42,7 @@ import { emptyGroup, recipientsArg, senderAddress } from "../recipients.ts";
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
 import { refuseNameless, splitHeaders } from "../send.ts";
+import { refusalWords, withWords } from "../refusals.ts";
 import { sentDrafts } from "../sentDrafts.ts";
 import { oneLine, optionalBool, optionalString, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
@@ -625,10 +626,12 @@ export const draftHandlers = {
 			const res = await saveMessage(client, folder, { raw, flags: ["\\Draft", "\\Seen"], date: mail.date }, refused);
 			if (!res) throw new ImapError(refused);
 			let writable = true;
+			let openWords = "";
 			try {
 				await openFolder(client, folder);
-			} catch {
+			} catch (err) {
 				writable = false;
+				openWords = refusalWords(err);
 			}
 			const changed = writable && String(uidValidityOf(client.mailbox)) !== String(validity);
 			let removed: OldDraftState | null = !writable ? "not-opened" : changed ? "not-flagged" : null;
@@ -652,7 +655,9 @@ export const draftHandlers = {
 				old_uid: uid,
 				old_draft: changed
 					? `not removed: the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)`
-					: originalMessage(client, OLD_DRAFT_MESSAGES, removed),
+					: removed === "not-opened" || removed === "unknown"
+						? withWords(OLD_DRAFT_MESSAGES[removed], openWords)
+						: originalMessage(client, OLD_DRAFT_MESSAGES, removed),
 				...(sentBefore ? { sent_before: `${sentBefore}. Sending the new version sends a second email` } : {}),
 				...(isFromChanged
 					? { from_changed: { from: formatAddresses([oldFrom]) ?? "", to: senderAddress(config.from) ?? null } }

@@ -21,10 +21,11 @@ import {
 	moveOne,
 	originalMessage,
 	partitionExisting,
+	removalWords,
 	removeOne,
 	SOURCE_MESSAGES,
 } from "../move.ts";
-import { serverSaid } from "../refusals.ts";
+import { refusalWords, serverSaid } from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import { flaggedHint, folderProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
 
@@ -237,7 +238,7 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				"Mark one email (uid), or many (uids), read/unread and/or flagged/unflagged." +
 				` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
 				"any, not_updated (the server refused a change for those, or the connection was lost during it; the other " +
-				"change may have been made; marking them again is safe), reason (what the server said when it refused) and not_attempted (the connection was lost before " +
+				"change may have been made; marking them again is safe), reason (the server's words for the first refusal that had any) and not_attempted (the connection was lost before " +
 				"those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the " +
 				"updated UIDs. With uid the result has the email's flags as they are now, and not_updated and reason as above when " +
 				"the server refused a change.",
@@ -330,7 +331,8 @@ async function expungeGmail(
 			`The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too`,
 		);
 	}
-	if (original !== "removed") return left(`copied to "${trash}", and still in "${folder}" (do not retry)`);
+	if (original !== "removed")
+		return left(`copied to "${trash}", and still in "${folder}"${removalWords(client, original)} (do not retry)`);
 	const uidNotKnown = `moved to "${trash}", but not removed there: its new UID isn't known (do not retry)`;
 	if (newUid === null) return left(uidNotKnown);
 	let outcome: DeletedForGood | NotDeletedForGood;
@@ -339,7 +341,7 @@ async function expungeGmail(
 		if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
 		outcome = await expunge(client, newUid, trash);
 	} catch (err) {
-		if (client.usable) return left(`moved to "${trash}" as UID ${newUid}, but not removed there`);
+		if (client.usable) return left(`moved to "${trash}" as UID ${newUid}, but not removed there${refusalWords(err)}`);
 		throw new ImapError(
 			`The connection was lost while deleting UID ${uid} for good: it was moved to "${trash}" as UID ${newUid}, and may still be there`,
 			{ cause: err },
@@ -347,7 +349,9 @@ async function expungeGmail(
 	}
 	return outcome.deleted
 		? { deleted: true, permanent: true, uid, folder }
-		: left(`moved to "${trash}" as UID ${newUid}, but not removed there${serverSaid(client, "EXPUNGE", "STORE")}`);
+		: left(
+				`moved to "${trash}" as UID ${newUid}, but not removed there${serverSaid(client, "EXPUNGE") || serverSaid(client, "STORE")}`,
+			);
 }
 
 /**
