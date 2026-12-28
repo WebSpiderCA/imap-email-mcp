@@ -132,7 +132,7 @@ const isWhole = (address, quoted) =>
 /** What may stand before a quoted string, besides another quoted string or a comment. */
 const BEFORE_QUOTED = /^[\s<,;:]?$/;
 
-/** What stands right after a quoted string when nothing is glued to it, as in `"Ann"Lee`. */
+/** What may stand right after a quoted string. Anything else is glued to it, as `Lee` is in `"Ann"Lee`. */
 const AFTER_QUOTED = /^[\s<>(),;:"@.]?$/;
 
 /**
@@ -161,7 +161,7 @@ function closedAt(text, start) {
  * @param value One header as the message has it, or a line of the caller's recipients.
  * @return True when a quote doesn't stand where a quoted string can start (BEFORE_QUOTED, or after another one or a comment
  *   with nothing, blanks or one dot between them), isn't closed, or is in a comment that isn't. Also when characters are glued
- *   to a quoted string on the way to an "@", since `"ann"x@y.com` is read as annx@y.com; in a name before a "<" they may be.
+ *   to a quoted string and an "@" comes before the next "<", ",", ";" or ":", since `"ann"x@y.com` is read as annx@y.com.
  */
 export function hasMisplacedQuote(value) {
   let lastEnd = 0; // where the last quoted string or comment ended
