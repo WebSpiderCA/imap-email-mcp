@@ -12,7 +12,7 @@ import { requireSpecialFolder, searchUids } from './imapClient.js';
 import { headerValues } from './message.js';
 import { extractMessageIds, messageIdOf } from './messageIds.js';
 import { fetchByUid } from './messageParts.js';
-import { hiddenRecipient, senderAddress } from './recipients.js';
+import { hasMisplacedQuote, senderAddress } from './recipients.js';
 
 import { askedToWait, messageWithoutAdvice, serverSaid } from './refusals.js';
 import { THREAD_ID } from './thread.js';
@@ -301,7 +301,7 @@ export function envelopeRecipients(parsed) {
 /**
  * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
  * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
- * The same for one that a quote out of place hides in the name of the next (hiddenRecipient).
+ * The same for a header with a quote out of place, which can hide a recipient (hasMisplacedQuote).
  *
  * @param parsed The draft as mailparser parsed its headers.
  * @param uid The draft's UID, for the error.
@@ -315,8 +315,8 @@ export function refuseNameless(parsed, uid, fields, outcome) {
     const unread = headerValues(parsed, field)
       .map((text, i) => {
         const entries = (headers[i]?.value ?? []).flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
-        const read = entries.map((a) => ({ name: a.name, address: a.address ?? '' }));
-        return read.find((a) => a.name && !a.address)?.name ?? hiddenRecipient(text, read);
+        const nameless = entries.find((a) => a.name && !a.address);
+        return nameless?.name ?? (hasMisplacedQuote(text) ? text : undefined);
       })
       .find((text) => text !== undefined);
     if (unread === undefined) continue;
