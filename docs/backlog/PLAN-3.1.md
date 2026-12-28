@@ -7,7 +7,8 @@ counts, sender statistics), read more per call (message text in lists, images an
 without moving mail (keywords, folder creation, lookup by Message-ID). From the second comparison: sort mail
 without reading it (bulk-mail markers), read real-world mail correctly (body formats), diagnose an account (check
 tool), keep an assistant's sending bounded and accountable (send limit, audit log), and test against real servers
-repeatably (a live smoke script). From the third: send from an account's aliases. Before the features, all packages go to
+repeatably (a live smoke script). From the third: send from an account's aliases. From the first one's later releases (D72):
+limit where mail can be moved, and keep German subject prefixes. Before the features, all packages go to
 their latest versions (D71). Released as **3.1.0**.
 
 The safety model is unchanged:
@@ -33,7 +34,7 @@ one whenever a run stops and needs the owner (D36).
 (3.1.0, CHANGELOG), an Opus audit of `main...` the stack head, the audit's fixes in their own PR, then the merge,
 the tag `v3.1.0`, the GitHub Release and the email.
 
-**Size:** 18 items, then the sweep, the audit and its fixes. One PR and one omp review each.
+**Size:** 20 items, then the sweep, the audit and its fixes. One PR and one omp review each.
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
@@ -45,6 +46,8 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | B78 | To do |
 | **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | B79 | To do |
 | **B80** | Create folder, in the organise group (no rename, no delete) | S | B80 | To do |
+| **B105** | A per-account list of the only folders that `move_email` may move to (`MOVE_TARGETS`, off by default) | S | B105 | To do |
+| **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | B106 | To do |
 | **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | B81 | To do |
 | **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | B82 | To do |
 | **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | B83 | To do |
@@ -52,7 +55,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B85** | Reading real-world mail: `format=flowed` unwrapped, several text parts joined, a bounce's delivery status, encrypted mail said plainly, a forwarded-as-attachment message as the body | M | B85 | To do |
 | **B86** | `check_account`: login, latency, capabilities, quota, the special folders found and the Sent-copy decision, with no message content | S | B86 | To do |
 | **B87** | A per-account send limit (`SEND_LIMIT`, messages per hour), so a looping assistant can't flood anyone | S | B87 | To do |
-| **B88** | An audit log of acting tools (`AUDIT_LOG_DIR`, off by default): what was done to which message, never the content | S–M | B88 | To do |
+| **B88** | An audit log of acting tools (`AUDIT_LOG_DIR`, off by default): what was done to which message, never the content, with an optional reason from the assistant | S–M | B88 | To do |
 | **B90** | Send-as aliases: a per-account `SEND_AS` allowlist, and `from` on the composing tools, which must match it; the aliases count as the account's own addresses | S | B90 | To do |
 | **B89** | A live smoke test (`npm run smoke`, never in CI) driving every tool against a real account inside its own scratch folder | M | B89 | To do |
 
@@ -63,7 +66,8 @@ the tag `v3.1.0`, the GitHub Release and the email.
    TypeScript layout and tests the stacking and review loop there.
 2. **B76 and B77** are read-only changes to `get_email`.
 3. **B78 and B79** both work on search criteria and flags. B78 before B79, because B78 reads only envelopes.
-4. **B80** is the only new acting tool, kept apart from the reads.
+4. **B80** is the only new acting tool, kept apart from the reads. **B105** follows it, because both are about folders that mail is moved to,
+   then **B106**, a small change to subjects.
 5. **B81, B82, B83 next.** They change what the read tools return in size, and B82 and B83 share the attachment-reading
    code. B83 is last of these because it adds the only new dependency (a PDF parser), which needs its own review.
 6. **B86** comes first among B84–B89: it is small and read-only, and the owner's setup checks use it.
@@ -174,6 +178,29 @@ nothing else.
 - **Already exists:** the result says `already_existed: true`, not an error.
 - **Out of scope:** renaming and deleting folders. Each would need its own safety design.
 
+### B105: where mail can be moved
+
+`MOVE_TARGETS`: a per-account, comma-separated list of the only folders that `move_email` may move to, so that an assistant that works
+alone can file mail but not hide it anywhere else. Unset, every folder is allowed, as today.
+
+- **The check** comes before any connection, for one `uid` and for `uids`. A refusal names the folders that are allowed, and so does the
+  tool's description.
+- **Names** must be the folder's full path, letter for letter; only `INBOX` is taken in any letter case. An empty list stops the server at
+  startup, so that a mistake never means "every folder".
+- **Not covered:** `delete_email`, which only moves to Trash. The README says so.
+- **With `create_folder` (B80):** a new folder isn't added to the list.
+- **What it doesn't do:** it limits the assistant, not the account. Any other mail program can still move mail anywhere.
+
+### B106: German subject prefixes
+
+Outlook in German writes `AW:` for a reply and `WG:` for a forward. Today a reply to `AW: Budget` gets the subject `Re: AW: Budget`.
+
+- **A reply** adds no `Re:` to a subject that starts with `Re:` or `AW:`; **a forward** adds no `Fwd:` to one with `Fwd:`, `Fw:` or `WG:`. In any
+  letter case, also with a space before the colon.
+- **Only the same kind counts:** a forward of `AW: Budget` is still `Fwd: AW: Budget`, and a reply to `WG: Budget` is `Re: WG: Budget`.
+- **Conversations:** `get_thread` already ignores `AW:` when it compares subjects (B17). `WG:` is added there.
+- **Step 0** decides whether `SV:` and `Antw:`, which `get_thread` ignores too, count as `Re:` as well.
+
 ### B81: message text in lists
 
 `list_emails` and `search_emails` gain `include_text`. It gives each listed message's text, read and trimmed as
@@ -281,7 +308,10 @@ appends one JSON line to `audit-YYYY-MM.jsonl`.
 - **Each line holds:** the time, the account, the tool, the folder and UID, the Message-ID, the recipient *count*,
   the outcome (`ok`, `refused` with the reason, `failed` with the error, or `partial`), and for a move its target
   folder.
-- **Never logged:** subjects, bodies, addresses, attachment names or any secret.
+- **The reason (D72):** `move_email`, `mark_email` and `delete_email` take an optional `reason`, only while `AUDIT_LOG_DIR` is set. It is
+  written on one line, at most 200 characters, and changes nothing about what the tool does. The assistant writes it, so it can
+  repeat something from an email: the README says so.
+- **Never logged by the server itself:** subjects, bodies, addresses, attachment names or any secret.
 - **File handling:** files are owner-only (`0o600`) and appended with one write per line. A failed write is
   reported in the tool's result, but the action stands.
 - **Retention:** the owner's. The README says how to rotate the files.
@@ -386,6 +416,12 @@ From samihalawa/email-smtp-imap-mcp (D47): nothing else new as a feature. Its ba
 action recorded above. Its folder counts and base64 attachments in search results are covered by B75 and B82, or not
 wanted.
 
+From nikolausm/imap-mcp-server's later releases (D72), read again on 2026-12-28 (2.3.0, 2.4.0 and what isn't released yet):
+
+- **A DMARC report reader:** the zipped reports that mail providers send to a domain's owner, as a summary.
+- **Reply drafts as Outlook writes them,** with the original's formatting and embedded images in the quote. This server never copies a
+  sender's HTML; that would have to be decided first.
+
 **For 3.0's plan** (not 3.1): structured tool results (`outputSchema` and `structuredContent`), defined from 3.0's
 zod schemas (D35) for the list and search tools. Noted in `.run/backlog-3.0/NOTES-3.0.md`.
 
@@ -417,3 +453,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D45 | 2026-12-14 | The owner: a 3.1 backlog from nikolausm/imap-mcp-server (MIT; read 2026-12-14; ideas only, no code taken), with the nine items Claude recommended (B75–B83) ("Yes, write the plan"). It is not started before 3.0 is released, and is committed with 3.0's plan when 3.0's branch is cut. The order, the bounds and the defaults above are Claude's, and the owner may change any of them before an item is built. Bulk actions, provider presets, connection reuse, HTML to Markdown, default BCC, file upload, the registry listing and OAuth2 are recorded, not planned. |
 | D46 | 2026-12-14 | The owner: review codefuturist/email-mcp (LGPL-3.0; read 2026-12-14; ideas only, no code taken) for more 3.1 enhancements ("Please review https://github.com/codefuturist/email-mcp for additional 3.1 enhancements"). Claude added B84–B89 and Gmail labels to B79. These are Claude's proposals; the owner may drop any before its item is built. `SEND_LIMIT`'s default of 30 an hour in particular is the owner's call. The other ideas are recorded under "Not in 3.1" or not taken, with the reasons. |
 | D47 | 2026-12-14 | The owner: review samihalawa/email-smtp-imap-mcp (MIT; read 2026-12-14; ideas only, no code taken) for more 3.1 enhancements ("And another one"). Claude added B90 (send-as aliases), placed before B87. Its release-assurance practices (npm provenance, signed attestations, an SBOM, third-party notices, a TLS lint rule) and its Claude Code plugin's `userConfig` go to 3.0's notes, because 3.0 starts npm publishing and D33's plugin. These are Claude's proposals; the owner may drop any. |
+| D72 | 2026-12-28 | The owner: look at nikolausm/imap-mcp-server's latest version (MIT; ideas only, no code taken) for features that are in neither this server nor this plan, then: add the first three ("Lets add the first 3 to 3.1 backlog"). They are B105 (the folders mail can be moved to), B106 (German subject prefixes) and a reason in B88's audit log. The names, bounds and defaults are Claude's, and the owner may change any before an item is built. The DMARC report reader and Outlook's reply format are recorded under "Not in 3.1". |
