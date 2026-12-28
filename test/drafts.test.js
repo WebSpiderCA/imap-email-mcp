@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync, linkSync, symlinkSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { loadConfig } from '../src/lib/config.js';
 import { call, connectMcp, envFor, sendEnv } from './support/mcp.js';
 import { appendRaw, attachmentRoot, attachmentsOf, encodedWord, hoodiecrow, inspect, LAYOUTS, recordCommands, refuse, startImap, startSmtp } from './support/mocks.js';
@@ -1532,27 +1532,52 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
     const res = await call(mcp, 'update_draft', { uid: d.uid, body: d.parsed.text, signature: true });
     assert.equal(res.updated, true, JSON.stringify(res));
     const u = await latest('Fwd: signed');
-    assert.match(u.parsed.text, /-- \nStranger Sig\n\n-- \nMe Sig\n?$/, JSON.stringify(u.parsed.text));
+    assert.match(u.parsed.text, /see below\n\n-- \nMe Sig\n\n-+ Forwarded message -+\n[^]*-- \nStranger Sig\n?$/, JSON.stringify(u.parsed.text));
   });
 
-  it("a forward that another mail program saved as a draft: its sender's signature isn't taken for the owner's", async () => {
-    const THEIRS = 'From: Ann <ann@example.com>';
-    for (const line of ['---------- Forwarded message ---------', '-------- Forwarded Message --------']) {
-      const text = `${line}\n${THEIRS}\n\nhi\n\n-- \nAnn, Ltd.\n`;
-      const html = `<div class="quote"><div dir="ltr" class="attr">${line}<br>${THEIRS.replace('<', '&lt;').replace('>', '&gt;')}</div>hi<br>-- <br>Ann, Ltd.</div>`;
-      for (const [type, body, args] of [
-        ['plain', `see below\n\n${text}`, { body: `see page 2\n\n${text}` }],
-        ['html', `<p>see below</p>${html}`, { html: `<p>see page 2</p>${html}` }],
-      ]) {
-        const subject = `Fwd: ${type} ${line}`;
-        const head = `To: bob@example.com\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/${type}; charset=utf-8`;
-        await appendRaw(port, LAYOUTS.plain.drafts, `${head}\r\n\r\n${body.replaceAll('\n', '\r\n')}`, ['\\Draft']);
-        const { uid } = await latest(subject);
-        const res = await call(mcp, 'update_draft', { uid, ...args });
-        assert.equal(res.updated, true, JSON.stringify(res));
-        const saved = (await latest(subject)).parsed;
-        assert.match(String(type === 'html' ? saved.html : saved.text), /Ann, Ltd\.[^]*-- (?:<br>|\n)Me Sig/, subject);
+  it("a forward that another mail program saved as a draft: its sender's signature isn't taken for the owner's, which goes above it", async () => {
+    const own = join(mkdtempSync(join(tmpdir(), 'imap-mcp-fwd-sig-')), 'sig.txt');
+    writeFileSync(own, 'Old Me');
+    const client = await connectMcp(envFor(port, { SIGNATURE_FILE: own }));
+    try {
+      // Gmail's line, its older one, and Thunderbird's
+      for (const line of ['---------- Forwarded message ---------', '---------- Forwarded message ----------', '-------- Forwarded Message --------']) {
+        const text = `${line}\nFrom: Ann <ann@example.com>\n\nhi\n\n-- \nAnn, Ltd.`;
+        const html = `<div class="quote"><div dir="ltr" class="attr">${line}<br>From: Ann</div>hi<br>-- <br>Ann, Ltd.</div>`;
+        for (const [type, field, theirs, signature] of [
+          ['plain', 'body', `\n\n${text}`, '\n\n-- \n'],
+          ['html', 'html', html, '<br><br>-- <br>'],
+        ]) {
+          writeFileSync(own, 'Old Me');
+          const subject = `Fwd: ${type} ${line}`;
+          const head = `To: bob@example.com\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/${type}; charset=utf-8`;
+          await appendRaw(port, LAYOUTS.plain.drafts, `${head}\r\n\r\n${`see below${theirs}`.replaceAll('\n', '\r\n')}`, ['\\Draft']);
+          const saved = async () => {
+            const { parsed } = await latest(subject);
+            return String(field === 'html' ? parsed.html : parsed.text).trimEnd();
+          };
+          const change = async (value) => {
+            const res = await call(client, 'update_draft', { uid: (await latest(subject)).uid, [field]: value });
+            assert.equal(res.updated, true, JSON.stringify(res));
+            return saved();
+          };
+          const space = field === 'html' ? '<br><br>' : '';
+          const signed = await change(`see page 2${theirs}`);
+          assert.equal(signed, `see page 2${signature}Old Me${space}${theirs}`, subject);
+          // The draft has the owner's signature now: no edit adds a second one, not even with another signature in the file.
+          writeFileSync(own, 'New Me');
+          const edited = signed.replace('page 2', 'page 3').replace('hi', 'hello');
+          assert.equal(await change(edited), edited, subject);
+        }
       }
+      // In a quote the line is part of the email replied to, and the signature goes where it always does.
+      const quote = '<p>ok</p><blockquote><div>---------- Forwarded message ---------<br>hi</div></blockquote>';
+      const made = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'quoted forward', body: 'ok', html: quote });
+      assert.equal(made.created, true, JSON.stringify(made));
+      assert.equal(String((await latest('quoted forward')).parsed.html).trimEnd(), `${quote}<br><br>-- <br>New Me`);
+    } finally {
+      await client.close();
+      rmSync(dirname(own), { recursive: true, force: true });
     }
   });
 
