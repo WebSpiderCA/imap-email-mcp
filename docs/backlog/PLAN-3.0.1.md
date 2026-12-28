@@ -13,10 +13,13 @@ owner says so (3.0's D65).
 
 | Item | What | Size | Status |
 |---|---|---|---|
-| **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; to be reviewed |
-| **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; to be reviewed |
+| **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; reviewed by omp |
+| **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; reviewed by omp |
 
 ## B96
+
+Done with the first choice; what was found and decided is in [its spec](specs/B96-mailparser-fixed-release.md). The rest of this section is the
+plan as it was: the converter stays, so its guard and limits do too, and `htmlparser2` is left as a development dependency only.
 
 **First choice: `mailparser`'s own fix,** if it is released by then
 ([mailparser#490](https://github.com/nodemailer/mailparser/issues/490), which waits for

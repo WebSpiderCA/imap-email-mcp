@@ -247,7 +247,7 @@ describe("which HTML is turned into text", () => {
 		}
 	});
 
-	it("the parser is mailparser's own file, so one exact version is asked for, and an install has no other copy", () => {
+	it("package.json asks for one exact mailparser, whose parser the check uses, and an install has no other copy of it", () => {
 		const { dependencies } = JSON.parse(readFileSync("package.json", "utf8")) as {
 			dependencies: Record<string, string>;
 		};

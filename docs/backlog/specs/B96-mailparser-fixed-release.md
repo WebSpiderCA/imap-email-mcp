@@ -43,3 +43,18 @@ and a new install of 3.0.0 gets it already, through `^3.15.5`.
 ## Not done
 
 Our own `nodemailer` stays at 10, so an install has two copies. 11 is a new major version, with changes of its own to what is sent.
+
+## Review (omp, 2026-12-27, of f359840, B97 too)
+
+6.5 minutes. No high or medium finding; two low and four nits.
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | Low: with `htmlparser2` 12, `markdown.test.ts` can't see a link in a link any more | Fixed: the tags are counted as written, and a test shows that the check fails |
+| 2 | Low: how `get_email` and `get_draft` show a recipient with two readings is untested | Fixed: `recipients.test.ts` |
+| 3 | Nit: the CHANGELOG's compatibility leaves out `update_draft` | Fixed |
+| 4 | Nit: "no longer a dependency" leaves out the development dependency | Fixed |
+| 5 | Nit: the plan's B96 still reads as open | Fixed |
+| 6 | Nit: a missing `html.cjs` is untested, and a test's name says more than it checks | The test is renamed. No test for the missing file: `mailparser` loads it itself, so it can't start without it either |
+
+It saw one failure in `npm test`, in `attachmentfolder.test.ts`, which this release doesn't touch.

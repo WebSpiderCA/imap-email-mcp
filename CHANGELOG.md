@@ -16,7 +16,7 @@ cut with.
 Dependencies only.
 
 **Compatibility:** nothing to change in an existing setup. No tool, argument, setting or result field was renamed, removed
-or added. `send_draft` refuses some drafts that it used to send (Changed below).
+or added. `send_draft` and `update_draft` refuse some stored drafts that they used to take (Changed below).
 
 ### Changed
 
@@ -32,7 +32,7 @@ or added. `send_draft` refuses some drafts that it used to send (Changed below).
 
 - **`npm audit` finds nothing where the server is installed.** 3.0.0 showed 5 high findings there, all from `domutils`
   under `mailparser` and `htmlparser2`. `mailparser` goes to 3.15.15, which has the fixed `domutils` inside it, and
-  `htmlparser2` is no longer a dependency: the check for HTML that is nested too deeply now uses the parser inside
+  `htmlparser2` is no longer installed with the server: the check for HTML that is nested too deeply now uses the parser inside
   `mailparser`, the same version as before. `mailparser` is therefore asked for in that exact version, so a fix in it
   reaches you with a release of this server. The `overrides` entry is gone from `package.json`.
 - **The mail server is told only this server's name and version again.** From 2.14 on, `imapflow` adds the operating system and

@@ -112,6 +112,12 @@ describe("the recipients of a draft and a send", () => {
 			await appendRaw(port, drafts, raw, ["\\Draft"]);
 			const uid = (await inspect(port, drafts)).at(-1)?.uid;
 			const text = `Error: Draft UID ${uid} has "${name}" in cc, which can't be read as a recipient; `;
+			if (name.includes("<")) {
+				// Shown whole, in quotes, so that no address is picked out of it.
+				const shown = `"${name}", cat@x.com`;
+				assert.equal((await call(mcp, "get_draft", { uid })).cc, shown);
+				assert.equal((await call(mcp, "get_email", { uid, folder: drafts })).cc, shown);
+			}
 			assert.ok((await call(mcp, "send_draft", { uid })).error?.startsWith(`${text}nothing was sent.`));
 			assert.ok(
 				(await call(mcp, "update_draft", { uid, body: "y" })).error?.startsWith(`${text}the draft is unchanged.`),
