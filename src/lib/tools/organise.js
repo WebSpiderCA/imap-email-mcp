@@ -120,7 +120,7 @@ async function getEmailId(client, uid) {
  * other folder, and then UID EXPUNGE there names the UID that the move gave, once the message there is seen to have the
  * same ID: with a wrong UID, or one from before Trash was numbered anew, another message would be gone for good.
  * `folder` is open read-write and has the message. Without a Trash folder over IMAP, or an ID, it is refused before any
- * change; a connection lost after the move or the copy is an error that says where the message may be.
+ * change; a connection lost during the move or after it is an error that says where the message may be.
  */
 async function expungeGmail(client, uid, folder) {
   // Gmail's own Trash, not IMAP_TRASH_FOLDER's: nothing is deleted from a label that the user chose instead.
@@ -172,14 +172,20 @@ async function expungeGmail(client, uid, folder) {
 async function expunge(client, uid, folder) {
   // The caller's UIDPLUS check means removeOne expunges; its other outcomes are still reported, so a change to either
   // check can't turn into a "deleted" for a message that is still in the folder.
-  const removed = await removeOne(client, uid);
-  if (removed === 'removed') return { deleted: true, permanent: true, uid, folder };
-  // Read off a lost connection, a refusal may not be one: the server may have done it before that.
-  if (!client.usable) {
-    throw new Error(
-      `The connection was lost while deleting UID ${uid} for good (its state is unknown: check "${folder}" before retrying)`
+  /** The error for a lost connection. Read off one, a refusal may not be one: the server may have done it before that. */
+  const lost = (cause) =>
+    new Error(
+      `The connection was lost while deleting UID ${uid} for good (its state is unknown: check "${folder}" before retrying)`,
+      { cause }
     );
+  let removed;
+  try {
+    removed = await removeOne(client, uid);
+  } catch (err) {
+    throw client.usable ? err : lost(err);
   }
+  if (removed === 'removed') return { deleted: true, permanent: true, uid, folder };
+  if (!client.usable) throw lost();
   // flagged but not purged is partial, like a copy whose original stayed; refused outright changed nothing
   return {
     deleted: false,

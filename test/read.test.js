@@ -923,9 +923,9 @@ describe('previews of HTML whose text starts after 4 KB (B99)', () => {
       // Rows that weren't asked for are dropped by fetchByUid.
       return Promise.resolve(rows);
     };
-    const msgs = parts.map(([type], i) => ({
+    const msgs = parts.map(([type, text], i) => ({
       uid: i + 1,
-      bodyStructure: { part: '1', type, encoding: '7bit', size: 9 },
+      bodyStructure: { part: '1', type, encoding: '7bit', size: text.length },
     }));
     const client = { fetchAll };
     const previews = await fetchPreviews(client, msgs);
@@ -1002,6 +1002,24 @@ describe('previews of HTML whose text starts after 4 KB (B99)', () => {
       ['2', '2:3', 4096],
       ['2', '2:3', 32768],
     ]);
+  });
+
+  it('a server that sends less than it was asked for: the rest is read too', async () => {
+    const { fetchPreviews } = await import('../src/lib/messageParts.js');
+    const content = Buffer.from(`<style>${'a{b:c}'.repeat(400)}</style><p>Late text</p>`);
+    const fetches = [];
+    const fetchAll = (uids, query) => {
+      const { maxLength } = query.bodyParts[0];
+      fetches.push(maxLength);
+      const sent = content.subarray(0, maxLength > 4096 ? maxLength : 1000);
+      return Promise.resolve([{ seq: 1, uid: 1, bodyParts: new Map([['1', sent]]) }]);
+    };
+    const previewWith = (size) => fetchPreviews({ fetchAll }, [{ uid: 1, bodyStructure: { type: 'text/html', size } }]);
+    assert.deepEqual([...(await previewWith(content.length))], [[1, 'Late text']]);
+    assert.deepEqual(fetches.splice(0), [4096, 32768]);
+    // Without a size there is no telling, so nothing more is asked for.
+    assert.deepEqual([...(await previewWith(undefined))], [[1, '']]);
+    assert.deepEqual(fetches, [4096]);
   });
 
   it('nothing is fetched twice when every first read has text', async () => {

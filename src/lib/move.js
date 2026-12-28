@@ -56,9 +56,23 @@ export const SOURCE_MESSAGES = {
  * or SEARCH. UIDPLUS (RFC 4315) adds only UID EXPUNGE and the APPENDUID/COPYUID response codes. hasCap counts
  * IMAP4rev2's folded MOVE and UIDPLUS, so removeOne's flag-only path is for sessions without UIDPLUS, whether MOVE
  * is listed, folded or absent.
- * Returns the new UID (null without COPYUID) and the original's state, as removeOne names it.
+ * Returns the new UID (null without COPYUID) and the original's state, as removeOne names it. A connection lost meanwhile
+ * is an error that says the state isn't known: a refusal read off a dropped connection may not be one (2.3.2).
  */
 export async function moveOne(client, uid, target) {
+  try {
+    return await moveOrCopy(client, uid, target);
+  } catch (err) {
+    if (client.usable) throw err;
+    throw new Error(
+      `The connection was lost while moving UID ${uid} to "${target}" (its state is unknown: check both folders before retrying)`,
+      { cause: err }
+    );
+  }
+}
+
+/** moveOne's work, whose errors don't know of a lost connection. */
+async function moveOrCopy(client, uid, target) {
   const triedMove = hasCap(client, 'MOVE');
   if (triedMove) {
     const res = await client.messageMove(String(uid), target, { uid: true });
@@ -120,14 +134,12 @@ export async function moveMany(client, uids, source, target) {
     try {
       res = await moveOne(client, uid, target);
     } catch (err) {
-      // "nothing changed" is only sure while the connection is up: a refusal read off a dropped one may not be one
-      if (err.unchanged && client.usable) {
+      if (err.unchanged) {
         failed[uid] = err.message;
         continue;
       }
-      // The state-unknown reason stands alone: a refusal's "nothing changed" is not repeated next to it
-      const why = client.usable ? err.message : `The connection was lost while moving UID ${uid} to "${target}"`;
-      failed[uid] = `${why} (its state is unknown: check both folders before retrying)`;
+      // A lost connection's error says it already (moveOne)
+      failed[uid] = client.usable ? `${err.message} (its state is unknown: check both folders before retrying)` : err.message;
       notAttempted = present.slice(i + 1);
       break;
     }

@@ -242,7 +242,7 @@ export function previewText(buf, body) {
 /**
  * Previews for fetched messages (each with its bodyStructure) in the open folder: a map of UID to preview. The body
  * text (text/plain, else text/html) is fetched with BODY.PEEK, so nothing is marked read: first PREVIEW_BYTES of each, in
- * one FETCH per distinct part number, then once more, up to PREVIEW_RETRY_BYTES, the HTML bodies that filled those bytes
+ * one FETCH per distinct part number, then once more, up to PREVIEW_RETRY_BYTES, the HTML bodies that go on after what came
  * and showed no text. A message without body text gets "".
  */
 export async function fetchPreviews(client, msgs) {
@@ -270,7 +270,8 @@ export async function fetchPreviews(client, msgs) {
 /**
  * Fetch the first `maxBytes` of one part (its number, validated: PART_NUMBER) of several messages (`bodies`: the part by
  * UID; none, and nothing is fetched), and put each one's preview in `previews`; a message the server gives no content of
- * is left as it is there. Returns the UIDs whose part has at least `maxBytes`, so that it may go on.
+ * is left as it is there. Returns the UIDs whose part may go on: at least `maxBytes` came, or less than its size (a server
+ * may send less than it was asked for).
  */
 async function readPreviews(client, part, bodies, maxBytes, previews) {
   const cut = [];
@@ -280,7 +281,7 @@ async function readPreviews(client, part, bodies, maxBytes, previews) {
     if (!body || !buf) continue;
     // Cut here too: some servers give the whole part.
     previews.set(row.uid, previewText(buf.subarray(0, maxBytes), body));
-    if (buf.length >= maxBytes) cut.push(row.uid);
+    if (buf.length >= maxBytes || body.size > buf.length) cut.push(row.uid);
   }
   return cut;
 }

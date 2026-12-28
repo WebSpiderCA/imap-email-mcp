@@ -398,13 +398,13 @@ it is never listed unfiltered.
 **On Gmail, the server checks for automated mail itself.** Gmail can't search by these headers: it refuses one of the
 searches and takes most of a minute for another in a large mailbox. So the server reads these four headers of the
 emails found, and leaves out the same emails as elsewhere; nothing is marked read. Up to 2,000 emails in a call, for
-each account, are all checked, and the counts are as elsewhere. When there are more to check:
+each account, are all checked, and the counts are as elsewhere. When there are more to check, at most 2,000 more are:
 
 - The newest are checked until `limit` are found. The result has `scanned`, how many were checked, in place of
   `total_matches`, and `automated_hidden` counts only those among them. It has `scan_limit_reached: true` when it stopped
   before it had enough.
-- With `new_only`, the oldest new emails are checked first, and `mark_checked` moves to the last email checked. `more_new:
-  true` says that there are more: call again.
+- With `new_only`, the oldest new emails are checked first. `mark_checked` moves to the last email listed or, when the
+  check stopped at its 2,000, to the last one checked. `more_new: true` says that there are more: call again.
 - With `all_folders`, `folders_not_scanned` and `folders_by_uid` can be there, as for `has_attachment`.
 
 An email that `IGNORE_SENDERS` hides isn't checked, so there it isn't in `automated_hidden` too.
@@ -818,7 +818,7 @@ Once configured, use natural language:
 - **"SMTP_HOST "..." is not IMAP_HOST, so the IMAP password is not sent to it"**: with `ALLOW_SEND=true`, a separate SMTP host needs its own `SMTP_PASSWORD` or `SMTP_PASSWORD_CREDENTIAL`; set `SMTP_PASSWORD_CREDENTIAL` to the same name as `IMAP_PASSWORD_CREDENTIAL` if it is the same password.
 - **"IMAP_PASSWORD_CREDENTIAL must not start with "-" or contain a NUL character"** (or the SMTP one): rename the credential (a leading `-` would read as an option to `security` or `secret-tool`).
 
-**"The connection was lost while moving UID … (its state is unknown: …)"** (`move_email` with `uids`)
+**"The connection was lost while moving UID … (its state is unknown: …)"** (`move_email` and `delete_email`)
 - The connection dropped while that email was being moved: it may be in the source folder, the target, or both. Check both folders before moving it again. The UIDs after it are in `not_attempted`, untouched; moving them again is safe.
 
 **"unknown whether it was sent"** (`send_email`, `send_draft`)

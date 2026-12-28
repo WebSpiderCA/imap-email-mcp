@@ -5,7 +5,7 @@
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertQuotesValue, call, connectMcp, envFor } from './support/mcp.js';
+import { assertQuotesValue, call, connectMcp, envFor, escapeRegExp } from './support/mcp.js';
 import { hoodiecrow, inbox, inspect, LAYOUTS, MUTATING_COMMANDS, recordCommands, refuse, startImap } from './support/mocks.js';
 
 /** Each of the recorded mutating commands `sent` names exactly one UID, and that UID is in `allowed`. */
@@ -772,6 +772,63 @@ describe('bulk mark and move on servers that refuse or drop part of it (B7)', ()
   });
 });
 
+/** A plugin that does `command`, then drops the connection instead of answering. */
+const doThenDrop = (command) => (server) => {
+  const original = server.getCommandHandler(command);
+  server.setCommandHandler(command, (connection, parsed, data, callback) => {
+    connection.send = () => connection.socket.destroy();
+    return original(connection, parsed, data, callback);
+  });
+};
+
+/** The error for a move that the lost connection cut short. */
+const lostWhileMoving = (uid, folder) =>
+  `The connection was lost while moving UID ${uid} to "${folder}" (its state is unknown: check both folders before retrying)`;
+
+// With one uid a connection lost here was "nothing changed", or only "Connection not available" (2.3.2).
+describe('one uid, and a connection lost after the server did it: its state is unknown', () => {
+  for (const [layout, command] of [
+    ['gmail', 'UID MOVE'],
+    ['plain', 'UID COPY'],
+  ]) {
+    for (const [tool, args, folder] of [
+      ['move_email', { uid: 5, target_folder: LAYOUTS[layout].archive }, 'archive'],
+      ['delete_email', { uid: 5 }, 'trash'],
+    ]) {
+      it(`${tool}, ${command}`, async () => {
+        const imap = await startImap(layout, [doThenDrop(command)]);
+        const { port } = imap.address();
+        const mcp = await connectMcp(envFor(port));
+        const target = LAYOUTS[layout][folder];
+        try {
+          assert.equal((await call(mcp, tool, args)).error, `Error: ${lostWhileMoving(5, target)}`);
+          assert.equal((await inspect(port, target)).length, 1, 'the email is there');
+        } finally {
+          await mcp.close();
+          await new Promise((resolve) => imap.close(resolve));
+        }
+      });
+    }
+  }
+
+  it('delete_email with permanent on a server with UIDPLUS', async () => {
+    const imap = await startImap('gmail', [doThenDrop('UID EXPUNGE')]);
+    const { port } = imap.address();
+    const mcp = await connectMcp(envFor(port, { ALLOW_PERMANENT_DELETE: 'true' }));
+    try {
+      const { error } = await call(mcp, 'delete_email', { uid: 5, permanent: true });
+      assert.equal(
+        error,
+        'Error: The connection was lost while deleting UID 5 for good (its state is unknown: check "INBOX" before retrying)'
+      );
+      assert.ok(!(await inspect(port, 'INBOX')).some((m) => m.uid === 5), 'it is gone');
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  });
+});
+
 // Gmail's EXPUNGE takes a label off and leaves the message in All Mail; only Trash really deletes (seen on a real mailbox).
 describe('delete_email permanent=true on Gmail goes by way of Trash (B100)', () => {
   const TRASH = LAYOUTS.gmail.trash;
@@ -903,14 +960,30 @@ describe('delete_email permanent=true on Gmail goes by way of Trash (B100)', () 
     );
   });
 
-  /** A plugin that does a UID EXPUNGE, then drops the connection instead of answering. */
-  const dropExpunge = (server) => {
-    const expunge = server.getCommandHandler('UID EXPUNGE');
-    server.setCommandHandler('UID EXPUNGE', (connection, parsed, data, callback) => {
-      connection.send = () => connection.socket.destroy();
-      return expunge(connection, parsed, data, callback);
-    });
-  };
+  const dropExpunge = doThenDrop('UID EXPUNGE');
+
+  it('a connection lost while it is moved to Trash is an error that says its state is unknown', async () => {
+    await onGmail(
+      async (mcp, port) => {
+        const { error } = await call(mcp, 'delete_email', { uid: 5, permanent: true });
+        assert.equal(error, `Error: ${lostWhileMoving(5, TRASH)}`);
+        assert.deepEqual(await subjects(port, TRASH), ['Message 5'], 'it was moved');
+      },
+      [doThenDrop('UID MOVE')]
+    );
+  });
+
+  it('Trash that cannot be opened after the move: the result says that the email is there', async () => {
+    await onGmail(
+      async (mcp, port) => {
+        const res = await call(mcp, 'delete_email', { uid: 5, permanent: true });
+        assert.deepEqual([res.deleted, res.partial], [false, true]);
+        assert.match(res.source_message, new RegExp(`^moved to "${escapeRegExp(TRASH)}" as UID 1, but not removed there`));
+        assert.deepEqual(await subjects(port, TRASH), ['Message 5']);
+      },
+      [refuse('SELECT', (data) => data.includes('Trash'))]
+    );
+  });
 
   it('a connection lost while it is removed from Trash is an error that says where it may be', async () => {
     await onGmail(
@@ -927,9 +1000,11 @@ describe('delete_email permanent=true on Gmail goes by way of Trash (B100)', () 
 
   it('a refused MOVE: the copy in Trash is removed once the original is gone', async () => {
     await onGmail(
-      async (mcp, port) => {
+      async (mcp, port, commands) => {
         const res = await call(mcp, 'delete_email', { uid: 5, permanent: true });
         assert.deepEqual(res, { deleted: true, permanent: true, uid: 5, folder: 'INBOX' });
+        assert.ok(commands.some((line) => /UID COPY 5 .*Trash/i.test(line)), 'it went by way of Trash');
+        assert.match(commands.at(-1), /UID EXPUNGE 1$/i, 'the copy is what is removed last');
         assert.deepEqual(await subjects(port, TRASH), []);
         assert.ok(!(await subjects(port, 'INBOX')).includes('Message 5'));
       },

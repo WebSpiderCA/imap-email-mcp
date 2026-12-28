@@ -17,9 +17,9 @@ cut with.
 The fixes of 3.0.1 that 2.3 needs too, most of them from the first tests on a real Gmail mailbox.
 
 **Compatibility:** nothing to change in an existing setup, and Node.js 22 as before; update the clone and run
-`npm install`. No tool, argument, setting, result field or entry point was renamed or removed. On Gmail, `list_emails` with
-`hide_automated` can give `scanned` in place of `total_matches` (Fixed below). `send_draft` and `update_draft` refuse some
-stored drafts that they used to take (Changed below).
+`npm install`. No tool, argument, setting, result field or entry point was renamed or removed. On Gmail, `list_emails` and
+`search_emails` with `hide_automated` can give `scanned` in place of `total_matches` (Fixed below). `send_draft` and
+`update_draft` refuse some stored drafts that they used to take (Changed below).
 
 ### Changed
 
@@ -38,13 +38,17 @@ stored drafts that they used to take (Changed below).
   first and removes it there, so it is gone from every folder. An email that was already in Trash was, and is, deleted for
   good. If you deleted emails in this way before, search All Mail for them. Also, a connection lost while an email is deleted
   for good is an error that says that its state isn't known, on every mail server.
+- **A move or a delete cut off by a lost connection says that its state isn't known.** With one `uid`, `move_email` and
+  `delete_email` could say "Server refused to copy …; nothing changed", or only "Connection not available", when the email
+  had been moved or copied already. Now they say to check both folders before trying again, as they did with `uids`.
 - **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** There, every list and search of a folder with them failed with "The
   server refused to search", and a search with `all_folders` found nothing and named them all in `folders_failed`: Gmail
   can't search for the headers that mark automated mail. The server now reads those headers itself on Gmail, and hides the same
-  emails as elsewhere. When over 2,000 emails would need checking, it may check only a part of them, and the result says so:
+  emails as elsewhere. When over 2,000 emails would need checking, it may check only a part of them (at most 4,000), and the result
+  says so:
   see [Ignoring automated senders](README.md#ignoring-automated-senders). Other mail servers are asked as before.
 - **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first
-  4 KB of HTML hold no text, up to 32 KB are read now. The invisible characters that pad many newsletters (`&zwnj;`, soft
+  4 KB of HTML (or what the server sent of them) hold no text, up to 32 KB are read now. The invisible characters that pad many newsletters (`&zwnj;`, soft
   hyphens) are left out of every preview, so they no longer take its 160 characters.
 
 ### Security
