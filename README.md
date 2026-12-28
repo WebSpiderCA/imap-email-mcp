@@ -278,6 +278,12 @@ a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_
 - **`update_draft` keeps the draft's attachments,** and lists them in `kept_attachments`. It dropped them without a word.
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty,** as many invoices and
   newsletters were, in `get_email` and `get_draft`.
+- **The cells of a table are no longer run together.** In an email with only HTML, the cells 12 and 34 were read as `1234`. Each row is
+  a line now, with a space between its cells.
+- **A picture written into the text no longer hides the words after it.** Some emails have a picture as a long `data:` address in
+  their text or HTML, which used up what `get_email` shows. `[left out]` stands in its place now. An update of a draft keeps it.
+- **An invitation keeps what makes it one** when it is in a draft that is updated: its `method`, without which a mail program doesn't offer
+  to accept it.
 - **On Gmail, `permanent: true` really deletes.** `delete_email` said that the email was deleted for good, but it was still
   in All Mail: when an email is removed from a folder there, Gmail only takes the label off. Now the server moves it to Trash
   first and removes it there, so it is gone from every folder. An email that was already in Trash was, and is, deleted for
@@ -298,7 +304,7 @@ a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_
 - **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
   at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
   attachments, and each says how many it leaves out. So do the results of a draft and a send (`accepted_not_listed`,
-  `kept_attachments_not_listed`), where a very long subject, Message-ID or sender from an email is cut too. A file name over 255 characters is cut in the middle, so its ending shows.
+  `kept_attachments_not_listed`), where a very long subject or Message-ID is cut too. A file name over 255 characters is cut in the middle, so its ending shows.
 - **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
   recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
 - **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**
