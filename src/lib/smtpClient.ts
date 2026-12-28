@@ -20,6 +20,7 @@ import {
 	serverText,
 	SmtpError,
 	TLS_CERT_ERROR,
+	withGmailAdvice,
 } from "./errors.ts";
 import { loggerOf } from "./logger.ts";
 
@@ -100,7 +101,7 @@ function messageWithoutPassword(config: AccountConfig, err: unknown): unknown {
  * @param mail The message, as sendMail takes it.
  * @param isUpgrading Whether STARTTLS is the last command sent, so no AUTH or DATA has been. False when that isn't
  *   known: the error is then passed on, never read as "not sent".
- * @return A promise that resolves to sendMail's result. With SMTP_SECURE, when sendMail rejects with ESOCKET on CONN
+ * @return A promise that resolves to sendMail's result. With SMTP_SECURE, or with STARTTLS not required, when sendMail rejects with ESOCKET on CONN
  *   whose `originalCode` is one of Node's certificate codes, it rejects with an SmtpError, that error its cause: the
  *   certificate was refused, with Node's reason, and neither the password nor the message was sent. When STARTTLS is
  *   required and sendMail rejects with ETLS, with ESOCKET on CONN whose `originalCode` is one of Node's certificate
@@ -127,7 +128,7 @@ async function smtpSend(
 		// nodemailer reports a socket error during the upgrade as ESOCKET on the connection (command CONN).
 		const socketCode = code === "ESOCKET" && command === "CONN" ? String(getErrorField(err, "originalCode") ?? "") : "";
 		const certificate = TLS_CERT_ERROR.test(socketCode);
-		if (certificate && config.smtp.secure)
+		if (certificate && !smtpRequiresStartTls(config))
 			throw new SmtpError(
 				`The SMTP server's certificate was refused (${getErrorField(err, "message")}), so neither the password nor the message was sent. ${certificateAdvice("SMTP")}`,
 				{ cause: err },
@@ -179,8 +180,9 @@ const isOutcomeUnknown = (err: unknown, handedOver: boolean): boolean =>
  * one line, at most 300 code points; 2.3 audit, AC2): the server's reply when nodemailer has it, else nodemailer's
  * message (its own "Missing credentials for ..."). nodemailer's message alone ("Invalid login: <the whole reply>") was
  * passed on unbounded, with any password the server echoed. Keeps the rule that no password reaches a result.
+ * A login that Gmail refuses for good gets the same advice as over IMAP (withGmailAdvice).
  *
- * @param config The account's config: its SMTP user and password, and its name.
+ * @param config The account's config: its SMTP host, user and password, and its name.
  * @param err nodemailer's EAUTH error.
  * @return An SmtpError, `err` its cause, naming the account, with the text: `err.response` when it is text other than
  *   "", else `err.message` when truthy, else "the server refused the login". Throws TypeError when the text used is
@@ -193,7 +195,16 @@ function smtpLoginError(config: AccountConfig, err: unknown): SmtpError {
 		user: config.smtp?.user,
 		pass: config.smtp?.pass,
 	});
-	return new SmtpError(`Login failed for account "${accountName(config)}" (SMTP): ${text}`, { cause: err });
+	const host = String(config.smtp?.host ?? "")
+		.trim()
+		.toLowerCase();
+	// A 4xx is a failure for now, such as too many logins: an app password would change nothing.
+	const isRefused = !/^4\d\d$/.test(String(getErrorField(err, "responseCode")));
+	const gmail = isRefused && (host === "smtp.gmail.com" || host === "smtp.googlemail.com");
+	return new SmtpError(
+		`Login failed for account "${accountName(config)}" (SMTP): ${gmail ? withGmailAdvice(text) : text}`,
+		{ cause: err },
+	);
 }
 
 /**

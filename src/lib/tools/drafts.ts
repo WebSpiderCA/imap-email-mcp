@@ -28,9 +28,17 @@ import {
 	withSignature,
 } from "../compose.ts";
 import { NO_CONTENT_ACCESS } from "../constants.ts";
-import { ImapError, InputError } from "../errors.ts";
+import { getErrorMessage, ImapError, InputError } from "../errors.ts";
 import { openFolder, saveMessage } from "../folderCommands.ts";
-import { formatAddresses, hasFlag } from "../format.ts";
+import {
+	hasFlag,
+	MAX_READ_SUBJECT,
+	READ_ADDRESSES,
+	shortAddresses,
+	shortText,
+	shownFiles,
+	type ShownFiles,
+} from "../format.ts";
 import { requireSpecialFolder, withImap } from "../imapClient.ts";
 import { textOfHtml } from "../mailText.ts";
 import type { HtmlSkipReason } from "../mailText.ts";
@@ -43,7 +51,7 @@ import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
 import { refuseNameless, splitHeaders } from "../send.ts";
 import { refusalWords, withWords } from "../refusals.ts";
-import { sentDrafts } from "../sentDrafts.ts";
+import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
 import { oneLine, optionalBool, optionalString, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
 	attachmentsInput,
@@ -84,7 +92,7 @@ type DraftToolsConfig = Pick<ToolConfig, "maxBodyChars" | "attachmentDir" | "max
  * saved, and 'unknown' when removeOne failed part-way. OLD_DRAFT_MESSAGES is a Record of these, so a state added to
  * removeOne without a sentence here is a compile error.
  */
-type OldDraftState = OriginalState | "not-opened" | "unknown";
+type OldDraftState = OriginalState | "not-opened";
 
 /**
  * What a result says of a draft's addresses as it was saved: each recipient header's as one line, when it has any, and
@@ -161,13 +169,12 @@ type UpdatedDraft = {
 	old_uid: number;
 	old_draft: string;
 	sent_before?: string;
-	from_changed?: { from: string; to: string | null };
-} & SavedAddresses & {
+	from_changed?: { from: string | null; to: string | null };
+} & SavedAddresses &
+	ShownFiles<"removed_images" | "kept_attachments", KeptDraftAttachment> & {
 		text?: string;
 		html?: string;
-		removed_images?: KeptDraftAttachment[];
 		attachments?: ReturnType<typeof attachedList>;
-		kept_attachments?: KeptDraftAttachment[];
 	};
 
 /**
@@ -241,25 +248,63 @@ function keptAddresses(value: AddressObject | AddressObject[] | null | undefined
 }
 
 /**
+ * A stored draft's to, cc or bcc as update_draft writes it again: keptAddresses' recipients, and in their place the groups
+ * that name no one (`undisclosed-recipients:;`), as header text.
+ *
+ * @param value mailparser's address object, or a list of them for a repeated header.
+ * @return The recipients, in order; undefined when there is none.
+ */
+function keptRecipients(value: AddressObject | AddressObject[] | null | undefined): Recipients | undefined {
+	const out = NO_ADDRESS_OBJECTS.concat(value || [])
+		.flatMap((list) => list.value)
+		.flatMap((entry): Recipients => {
+			if (entry.group && !entry.group.length) return entry.name ? [emptyGroup(entry.name)] : [];
+			return (entry.group ?? [entry]).flatMap((a) => (a.address ? [{ name: a.name || "", address: a.address }] : []));
+		});
+	return out.length ? out : undefined;
+}
+
+/** The most of a group's text that a result shows, in code points: as much as of an address. */
+const MAX_SHOWN_GROUP = 320;
+
+/**
+ * A draft's recipients as a result shows them, with get_email's limit on how many.
+ *
+ * @param entries keptRecipients' list: address objects, and groups that name no one as text.
+ * @return The text, " +<n>" at its end when n more aren't shown; "" for none.
+ */
+function shownRecipients(entries: Recipients): string {
+	const shown: string[] = [];
+	let length = 0;
+	for (const entry of entries.slice(0, READ_ADDRESSES.count)) {
+		const text =
+			(typeof entry === "string" ? shortText(entry, MAX_SHOWN_GROUP) : shortAddresses([entry], READ_ADDRESSES)) ?? "";
+		length += text.length;
+		if (shown.length && length > READ_ADDRESSES.chars) break;
+		shown.push(text);
+	}
+	return shown.join(", ") + (shown.length < entries.length ? ` +${entries.length - shown.length}` : "");
+}
+
+/**
  * A draft's addresses as they were written, read back from its bytes as send_draft will read them, so what a result says
  * is who the draft goes to, also when a computed address reads back differently.
  *
  * @param raw The draft as it is saved.
- * @return A promise of to, cc and bcc, each only when the draft has it: its addresses, or a group without any as written;
- *   and no_from.
+ * @return A promise of to, cc and bcc, each only when the draft has it: its addresses, and its groups that name no
+ *   one; and no_from. Rejects with InputError for a header over 1 MiB, which mailparser doesn't read.
  */
 async function savedAddresses(raw: Buffer): Promise<SavedAddresses> {
 	const { header } = splitHeaders(raw);
-	const saved = await simpleParser(Buffer.from(`${header}\r\n`, "latin1"));
+	const saved = await simpleParser(Buffer.from(`${header}\r\n`, "latin1")).catch((err: unknown) => {
+		throw new InputError(
+			`The draft's subject and addresses are too long for an email (${getErrorMessage(err)}), so nothing was saved or changed`,
+			{ cause: err },
+		);
+	});
 	const out: SavedAddresses = saved.from?.value.some((a) => a.address) ? {} : { no_from: NO_FROM };
 	for (const field of ["to", "cc", "bcc"] as const) {
-		// Without an address there are only groups that name no one.
-		const text =
-			formatAddresses(keptAddresses(saved[field])) ??
-			NO_ADDRESS_OBJECTS.concat(saved[field] || [])
-				.flatMap((list) => list.value)
-				.map(({ name }) => emptyGroup(name))
-				.join(", ");
+		const text = shownRecipients(keptRecipients(saved[field]) ?? []);
 		if (text) out[field] = text;
 	}
 	return out;
@@ -315,8 +360,10 @@ const UPDATE_DRAFT_INPUT = z.object({
 	),
 	signature: switchProp(
 		"With a new body or html: append the user's signature (SIGNATURE_FILE) unless that body already holds the " +
-			'block this server writes ("-- " then the current signature, or the draft\'s own block as saved), so it never ' +
-			'appears twice; any other "-- " line is your text. A kept body stays as saved. Default true; false leaves it out.',
+			'block this server writes ("-- " then the current signature, or the draft\'s own block as saved), so it is ' +
+			'never added twice. With any other "-- " line it is appended too; below a forwarded text that line is its ' +
+			"sender's, and the signature goes above that text. " +
+			"A kept body stays as saved. Default true; false leaves it out.",
 	),
 	...attachmentsProp,
 });
@@ -369,7 +416,7 @@ export function draftTools(config: DraftToolsConfig): ToolSpec[] {
 				"Only a message flagged \\Draft (one a mail client or this server saved as a draft) can be updated. " +
 				`A draft over ${MAX_READ_MIB} is refused.` +
 				flaggedHint("updated", "an old_draft of", quotedKey(OLD_DRAFT_MESSAGES["flagged-deleted"]), "the old draft") +
-				partialHint("the new version was saved but the old one is still in Drafts"),
+				partialHint("the new version was saved, and the old one is or may be still in Drafts (old_draft)"),
 			input: attachmentsInput(
 				UPDATE_DRAFT_INPUT,
 				config,
@@ -471,7 +518,7 @@ export const draftHandlers = {
 				created: true,
 				folder,
 				uid: res.uid ?? null,
-				subject: mail.subject,
+				subject: shortText(mail.subject, MAX_READ_SUBJECT) ?? "",
 				...addresses,
 				...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
 				...replyResult(mail),
@@ -527,6 +574,7 @@ export const draftHandlers = {
 		const isChange = DRAFT_CONTENT.some((name) => optionalString(args, name) !== undefined);
 		// A draft that is being sent isn't replaced, nor sent while it is replaced: a copy that looks unsent would be left.
 		const claim = sentDrafts.claimUid(config, uid, "update");
+		let claimed: ContentClaim | undefined;
 		const work = withImap(config, async (client: ImapFlow): Promise<UpdatedDraft> => {
 			const folder = await requireSpecialFolder(client, config, "drafts");
 			const old = await readMessage(client, folder, uid, {
@@ -540,14 +588,15 @@ export const draftHandlers = {
 			requireDraftFlag(old.flags, uid);
 			// UIDs are only unique within one UIDVALIDITY: checked again before the old one is removed (CS7).
 			const validity = uidValidityOf(client.mailbox);
+			// By its content too: the server may have given the draft another UID since, or do so while it is replaced.
+			claimed = sentDrafts.claimContent(claim, { folder, uidValidity: validity, source: old._source }, "update");
 			const p: ParsedMail = old._raw;
 			// Only the fields that are kept: a new list replaces the old one.
 			const keptFields = (["to", "cc", "bcc"] as const).filter((field) => !recipients[field]);
 			refuseNameless(p, uid, keptFields, "the draft is unchanged");
 			// A draft another program saved may be from another of the user's addresses; every draft here is from EMAIL_FROM.
 			const oldFrom = keptAddresses(p.from)?.[0];
-			const isFromChanged =
-				oldFrom !== undefined && oldFrom.address.toLowerCase() !== senderAddress(config.from)?.toLowerCase();
+			const isFromChanged = oldFrom?.address.toLowerCase() !== senderAddress(config.from)?.toLowerCase();
 			// The new version is a new message to every mail program, and send_draft would send it.
 			const sentBefore =
 				sentDrafts.describeSend(claim, { folder, uidValidity: validity, source: old._source }) ??
@@ -563,7 +612,7 @@ export const draftHandlers = {
 			const pick = (key: "subject" | "body", current: string | undefined): string | undefined =>
 				textArg(args, key) ?? current;
 			/** The call's recipients for a header, or the stored draft's as address objects, so names are not re-quoted. */
-			const addr = (key: RecipientField): Recipients | undefined => recipients[key] ?? keptAddresses(p[key]);
+			const addr = (key: RecipientField): Recipients | undefined => recipients[key] ?? keptRecipients(p[key]);
 			const mail: UpdatedDraftMail = {
 				from: config.from,
 				to: addr("to"),
@@ -572,7 +621,7 @@ export const draftHandlers = {
 				replyTo: keptAddresses(p.replyTo),
 				subject: oneLine(pick("subject", p.subject || "")),
 				// With html "" the HTML goes and its text stays, also when the draft had no plain text beside it.
-				text: made ? made.text || undefined : pick("body", (newHtml ? old.text : p.text) || ""),
+				text: made ? made.text || undefined : pick("body", (newHtml ? old._fullText : p.text) || ""),
 				html: html ?? (newBody ? undefined : p.html || undefined),
 				// The stored IDs of at most 900 bytes, as a reply writes them (R2.2, SE4)
 				inReplyTo: firstId(p.inReplyTo),
@@ -637,11 +686,9 @@ export const draftHandlers = {
 			let removed: OldDraftState | null = !writable ? "not-opened" : changed ? "not-flagged" : null;
 			if (!removed) {
 				// A connection lost (or any failure) while removing the old one is partial too, as a failed open is: the new
-				// version is saved, and an error would invite a retry and a third copy (2.2 sweep leftover). imapflow reports a
-				// STORE on a lost connection as refused, so a refusal read off a dead connection is 'unknown', not 'not-flagged'.
+				// version is saved, and an error would invite a retry and a third copy (2.2 sweep leftover).
 				try {
 					removed = await removeOne(client, uid);
-					if (removed === "not-flagged" && !client.usable) removed = "unknown";
 				} catch {
 					removed = "unknown";
 				}
@@ -660,16 +707,21 @@ export const draftHandlers = {
 						: originalMessage(client, OLD_DRAFT_MESSAGES, removed),
 				...(sentBefore ? { sent_before: `${sentBefore}. Sending the new version sends a second email` } : {}),
 				...(isFromChanged
-					? { from_changed: { from: formatAddresses([oldFrom]) ?? "", to: senderAddress(config.from) ?? null } }
+					? {
+							from_changed: {
+								from: (oldFrom && shortAddresses([oldFrom], READ_ADDRESSES)) ?? null,
+								to: senderAddress(config.from) ?? null,
+							},
+						}
 					: {}),
 				...saved,
 				...(made ? { text: textFromHtml(made.text, made.htmlSkipped) } : {}),
 				...(isHtmlRemoved ? { html: HTML_REMOVED } : {}),
-				...(removedImages.length ? { removed_images: attachmentEntries(removedImages) } : {}),
+				...(removedImages.length ? shownFiles("removed_images", attachmentEntries(removedImages)) : {}),
 				...(files ? { attachments: attachedList(files) } : {}),
-				...(kept.length ? { kept_attachments: attachmentEntries(kept) } : {}),
+				...(kept.length ? shownFiles("kept_attachments", attachmentEntries(kept)) : {}),
 			};
 		});
-		return work.finally(() => sentDrafts.release(claim, undefined));
+		return work.finally(() => sentDrafts.release(claim, claimed));
 	},
 };

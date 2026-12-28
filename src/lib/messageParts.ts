@@ -11,6 +11,7 @@ import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureOb
 import { mergeFetchRows, packMessageRange } from "imapflow/lib/tools.js";
 import type { Attachment } from "mailparser";
 import { codePointCut, shortFilename } from "./format.ts";
+import { withoutEmbeddedBytes } from "./mailText.ts";
 
 /** The client fetchByUid and fetchPreviews FETCH with: imapflow's, of which only fetchAll is used. */
 type FetchClient = Pick<ImapFlow, "fetchAll">;
@@ -48,6 +49,7 @@ type PartAttachment = {
 	disposition: string | undefined;
 	embedded: boolean;
 	charset?: string;
+	method?: string;
 	body_part?: true;
 	signature?: true;
 };
@@ -216,6 +218,8 @@ export function messageParts(structure: MessageStructureObject | undefined): Mes
 			typeof node.parameters?.charset === "string" && CHARSET.test(node.parameters.charset)
 				? node.parameters.charset
 				: undefined;
+		// What an invitation asks of its reader (RFC 6047): without it a mail program offers no answer to a forwarded one.
+		const method = calendarMethod(type, node.parameters?.method);
 		out.attachments.push({
 			index: out.attachments.length,
 			part,
@@ -226,6 +230,7 @@ export function messageParts(structure: MessageStructureObject | undefined): Mes
 			disposition,
 			embedded,
 			...(charset ? { charset } : {}),
+			...(method ? { method } : {}),
 			...(bodyPart ? { body_part: true } : {}),
 			...(signature ? { signature: true } : {}),
 		});
@@ -418,7 +423,7 @@ export function previewText(buf: Buffer, body: PreviewBody): string {
 				? decodeQuotedPrintable(buf)
 				: buf;
 	let text = decodeCharset(bytes, body.charset);
-	if (body.type === "text/html") text = htmlText(text);
+	text = withoutEmbeddedBytes(body.type === "text/html" ? htmlText(text) : text);
 	// Bidi controls and zero-width characters, which can hide or reorder text, are dropped, and so are the soft hyphen and
 	// the combining grapheme joiner, which pad newsletters. In some scripts and emoji a few of them change how the letters
 	// around them are drawn: a preview does without that, get_email's text keeps them.
@@ -480,8 +485,8 @@ export async function fetchPreviews(
  * @param bodies The part as each message's structure gives it, by UID; none: nothing is fetched.
  * @param maxBytes The most bytes to read of each.
  * @param previews The previews by UID, to add to: a message the server gives no content of is left as it is.
- * @return A promise of the UIDs whose part has at least `maxBytes`, so that it may go on. It rejects as fetchByUid
- *   rejects.
+ * @return A promise of the UIDs whose part may go on: `maxBytes` came and that isn't its size, or less than its size (a
+ *   server may send less than it was asked for). It rejects as fetchByUid rejects.
  */
 async function readPreviews(
 	client: FetchClient,
@@ -497,13 +502,25 @@ async function readPreviews(
 		if (!body || !buf) continue;
 		// Some servers answer a partial fetch with the whole part: only what was asked for is read.
 		previews.set(row.uid, previewText(buf.subarray(0, maxBytes), body));
-		if (buf.length >= maxBytes) cut.push(row.uid);
+		const size = body.size ?? 0;
+		const isAll = buf.length === size && buf.length <= maxBytes;
+		if (!isAll && (buf.length >= maxBytes || size > buf.length)) cut.push(row.uid);
 	}
 	return cut;
 }
 
 /** A charset parameter as a bare token (RFC 2978 names: letters, digits and a few marks). */
 export const CHARSET = /^[a-z0-9][a-z0-9!#$%&'+^_`{}~.-]{0,39}$/i;
+
+/**
+ * What a calendar file asks of its reader (RFC 6047), as its Content-Type names it.
+ *
+ * @param type The part's type, in lower case.
+ * @param method Its `method` parameter, or undefined (untrusted).
+ * @return The method, such as REQUEST; undefined for another type, and for what isn't one word of letters and dashes.
+ */
+export const calendarMethod = (type: string, method: unknown): string | undefined =>
+	type === "text/calendar" && typeof method === "string" && /^[a-z-]{1,40}$/i.test(method) ? method : undefined;
 
 /** The named references an attribute value decodes (decodeEntities's pattern), in lower case. */
 type AttributeEntity = "amp" | "quot" | "apos" | "lt" | "gt";

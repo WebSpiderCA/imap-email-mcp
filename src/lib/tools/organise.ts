@@ -17,6 +17,7 @@ import type { LogFields } from "../logger.ts";
 import { loggerOf } from "../logger.ts";
 import {
 	assertExists,
+	mayBeLeft,
 	moveMany,
 	moveOne,
 	originalMessage,
@@ -25,7 +26,7 @@ import {
 	removeOne,
 	SOURCE_MESSAGES,
 } from "../move.ts";
-import { refusalWords, serverSaid } from "../refusals.ts";
+import { askedToWait, refusalWords, serverSaid } from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import { flaggedHint, folderProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
 
@@ -37,7 +38,7 @@ type MarkFlag = "\\Seen" | "\\Flagged";
 
 /**
  * move_email's result for one uid. `moved` is false, and `partial` true, only when the email was copied to the target
- * but is still in the source folder (moveOne's `not-flagged`: do not retry); `partial` is left out otherwise.
+ * but is still in the source folder or may be (mayBeLeft: do not retry); `partial` is left out otherwise.
  */
 type MoveOneResult = {
 	moved: boolean;
@@ -221,14 +222,17 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 			description:
 				"Move one email (uid), or many (uids), to another folder (archive, junk, a custom folder)." +
 				flaggedHint("moved", ...SOURCE_FLAGGED) +
-				partialHint("moved is false: the email was copied to the target but is still in the source folder") +
+				partialHint(
+					"moved is false: the email was copied to the target, and is or may be still in the source folder (source_message)",
+				) +
 				` With uids (up to ${MAX_BULK}), each email is moved on its own and the result reports each UID: moved lists ` +
 				"the moved ones, not_found those not in the source folder (skipped), and source_message and new_uids are " +
-				"keyed by UID. partial: true there means the UIDs in partial_uids were copied but are still in the source " +
+				"keyed by UID. partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source " +
 				'folder: do not retry those; tell the user. failed gives a reason per UID: "nothing changed" where the server ' +
-				'refused it, or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
+				'refused it, that it asks to wait (move it again in a few minutes), or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
 				'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
-				"have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost.",
+				"have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, " +
+				"or because the server asked to wait (failed or source_message has that for the UID before them): move those again later.",
 			input: MOVE_EMAIL_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
@@ -237,11 +241,11 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 			description:
 				"Mark one email (uid), or many (uids), read/unread and/or flagged/unflagged." +
 				` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
-				"any, not_updated (the server refused a change for those, or the connection was lost during it; the other " +
-				"change may have been made; marking them again is safe), reason (the server's words for the first refusal that had any) and not_attempted (the connection was lost before " +
+				"any, not_updated (the server refused a change for those or asked to wait, or the connection was lost during it; the other " +
+				"change may have been made; marking them again is safe), reason (the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before " +
 				"those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the " +
 				"updated UIDs. With uid the result has the email's flags as they are now, and not_updated and reason as above when " +
-				"the server refused a change.",
+				"the server refused a change or asked to wait.",
 			input: MARK_EMAIL_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
@@ -256,9 +260,11 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 					: "Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.") +
 				" For one uid:" +
 				flaggedHint("deleted", ...SOURCE_FLAGGED) +
-				partialHint("deleted (one uid) is false: the email isn't gone (source_message says where it still is)") +
+				partialHint(
+					"deleted (one uid) is false: the email isn't gone, or may not be (source_message says where it is)",
+				) +
 				` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
-				"(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; " +
+				"(moved, not_found, partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those; " +
 				"failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in " +
 				"the Trash folder itself (by any spelling of its name) are refused: a delete with uids never deletes for good.",
 			input: config.allowPermanentDelete ? DELETE_EMAIL_INPUT : DELETE_EMAIL_INPUT.omit({ permanent: true }),
@@ -333,7 +339,7 @@ async function expungeGmail(
 	}
 	if (original !== "removed")
 		return left(`copied to "${trash}", and still in "${folder}"${removalWords(client)} (do not retry)`);
-	const uidNotKnown = `moved to "${trash}", but not removed there: its new UID isn't known (do not retry)`;
+	const uidNotKnown = `moved to "${trash}", but not removed there: its UID there isn't certain (do not retry)`;
 	if (newUid === null) return left(uidNotKnown);
 	let outcome: DeletedForGood | NotDeletedForGood;
 	try {
@@ -341,7 +347,8 @@ async function expungeGmail(
 		if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
 		outcome = await expunge(client, newUid, trash);
 	} catch (err) {
-		if (client.usable) return left(`moved to "${trash}" as UID ${newUid}, but not removed there${refusalWords(err)}`);
+		if (client.usable)
+			return left(`moved to "${trash}" as UID ${newUid}, but not removed there${refusalWords(err)} (do not retry)`);
 		throw new ImapError(
 			`The connection was lost while deleting UID ${uid} for good: it was moved to "${trash}" as UID ${newUid}, and may still be there`,
 			{ cause: err },
@@ -349,26 +356,45 @@ async function expungeGmail(
 	}
 	return outcome.deleted
 		? { deleted: true, permanent: true, uid, folder }
-		: left(`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client)}`);
+		: left(`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client)} (do not retry)`);
 }
+
+/** A change of flags that the server refused: the result's `reason` ("" when it gave none), and whether it asks to wait. */
+type FlagRefusal = { reason: string; stop: boolean };
 
 /**
  * Add and remove flags on one message. Both are tried even when the first is refused (imapflow's false), so the other
- * isn't silently skipped.
+ * isn't silently skipped, unless the server asks to wait.
  *
  * @param client The connected client, with the folder open read-write.
  * @param uid The message's UID, already through parseUid.
  * @param add The flags to add; none skips it.
  * @param remove The flags to remove; none skips it.
- * @return A promise of null when nothing was refused, else what the server said of the first refusal (serverSaid; "" when
- *   it gave no reason). Rejects with imapflow's error, as on a lost connection.
+ * @return A promise of null when nothing was refused, else the refusal to report: the one that asks to wait, or the first with
+ *   words. Rejects with imapflow's error, as on a lost connection.
  */
-async function changeFlags(client: ImapFlow, uid: number, add: MarkFlag[], remove: MarkFlag[]): Promise<string | null> {
+async function changeFlags(
+	client: ImapFlow,
+	uid: number,
+	add: MarkFlag[],
+	remove: MarkFlag[],
+): Promise<FlagRefusal | null> {
+	/** What came of a change that imapflow gave as refused. */
+	const refusal = (): FlagRefusal => {
+		const wait = askedToWait(client, "STORE");
+		if (wait) return { reason: wait.message, stop: true };
+		const words = serverSaid(client, "STORE");
+		return { reason: words && `the server refused${words}`, stop: false };
+	};
 	const added = !add.length || (await client.messageFlagsAdd(String(uid), add, { uid: true }));
 	// Read now: the next change starts afresh.
-	const addSaid = added ? null : serverSaid(client, "STORE");
+	const first = added ? null : refusal();
+	if (first?.stop) return first;
 	const removed = !remove.length || (await client.messageFlagsRemove(String(uid), remove, { uid: true }));
-	return removed ? addSaid : addSaid || serverSaid(client, "STORE");
+	if (removed) return first;
+	const second = refusal();
+	// That the server asks to wait is what the caller must know, whatever it said to the first change.
+	return first?.reason && !second.stop ? first : second;
 }
 
 /**
@@ -392,6 +418,7 @@ async function expunge(client: ImapFlow, uid: number, folder: string): Promise<D
 			`The connection was lost while deleting UID ${uid} for good (its state is unknown: check "${folder}" before retrying)`,
 		);
 	}
+	const wait = removed === "not-flagged" ? askedToWait(client, "STORE") : null;
 	// flagged but not purged is partial, like a copy whose original stayed; refused outright changed nothing
 	return {
 		deleted: false,
@@ -402,7 +429,7 @@ async function expunge(client: ImapFlow, uid: number, folder: string): Promise<D
 		source_message:
 			removed === "flagged-deleted"
 				? `flagged \\Deleted but not removed${removalWords(client)}: your mail client will purge it (do not retry)`
-				: `unchanged: the server refused to flag it as deleted${removalWords(client)}`,
+				: `unchanged: ${wait?.message ?? `the server refused to flag it as deleted${removalWords(client)}`}`,
 	};
 }
 
@@ -452,7 +479,7 @@ export const organiseHandlers = {
 			await openFolder(client, source);
 			await assertExists(client, uid, source);
 			const moved = await moveOne(client, uid, target);
-			const partial = moved.original === "not-flagged";
+			const partial = mayBeLeft(moved.original);
 			return {
 				moved: !partial,
 				...(partial ? { partial: true } : {}),
@@ -511,7 +538,7 @@ export const organiseHandlers = {
 						notAttempted = present.slice(i);
 						break;
 					}
-					let refused: string | null;
+					let refused: FlagRefusal | null;
 					try {
 						refused = await changeFlags(client, one, add, remove);
 					} catch {
@@ -520,13 +547,17 @@ export const organiseHandlers = {
 						break;
 					}
 					(refused === null ? updated : notUpdated).push(one);
-					reason ||= refused ?? "";
+					if (refused && (!reason || refused.stop)) reason = refused.reason;
+					if (refused?.stop) {
+						notAttempted = present.slice(i + 1);
+						break;
+					}
 				}
 				return {
 					updated,
 					not_found: notFound,
 					...(notUpdated.length ? { not_updated: notUpdated } : {}),
-					...(reason ? { reason: `the server refused${reason}` } : {}),
+					...(reason ? { reason } : {}),
 					...(notAttempted.length ? { not_attempted: notAttempted } : {}),
 					folder,
 					flags_added: add,
@@ -543,7 +574,7 @@ export const organiseHandlers = {
 				folder,
 				flags,
 				...(refused === null ? {} : { not_updated: [uid] }),
-				...(refused ? { reason: `the server refused${refused}` } : {}),
+				...(refused?.reason ? { reason: refused.reason } : {}),
 			};
 		});
 	},
@@ -627,7 +658,7 @@ export const organiseHandlers = {
 				);
 			}
 			const moved = await moveOne(client, uid, trash);
-			const partial = moved.original === "not-flagged";
+			const partial = mayBeLeft(moved.original);
 			return {
 				deleted: !partial,
 				...(partial ? { partial: true } : {}),

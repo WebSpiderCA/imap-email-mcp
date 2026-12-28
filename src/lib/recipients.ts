@@ -37,6 +37,21 @@ const ENTRY_START = /(?:^|[,;:])$/;
 /** What follows a quoted name: its address, or the colon of a group. */
 const AFTER_NAME = /\s*[<:]/y;
 
+/** A quoted string inside a name, as in `Ann "ann@x.com" Lee <ann@x.com>`: closed, and without list syntax or a `<`. */
+const NAME_PART = /^"[^<>,;:]*"$/;
+
+/** What follows it: more words of the name, none with an "@", and the address. */
+const REST_OF_NAME = /\s*(?:[^\s<>(),;:"@]+\s+)*</y;
+
+/** A domain: a name, or an address in brackets that are closed. */
+const DOMAIN_TEXT = String.raw`(?:\[[^\s\p{Cc}[\]\\]+\]|[^\s\p{Cc}<>()[\]"',;:@\\]+)`;
+
+/** An address without quotes: one "@", and no white space, control character or list syntax. */
+const PLAIN_ADDRESS = new RegExp(String.raw`^[^\s\p{Cc}<>()[\]",;:@\\]+@${DOMAIN_TEXT}$`, "u");
+
+/** An address with a quoted local part. */
+const QUOTED_ADDRESS = new RegExp(String.raw`^"(?:[^"\\]|\\.)*"@${DOMAIN_TEXT}$`, "su");
+
 /** What follows a quoted local part. */
 const DOMAIN = /@[^\s<>(),;"]+/y;
 
@@ -59,6 +74,19 @@ const unreadable = (field: RecipientField, entry: string): InputError =>
 			"or sent. Separate addresses with commas, or give each its own line; put a name that holds an address in double quotes.",
 	);
 
+/**
+ * The error for a line of recipients with a double quote out of place (hasMisplacedQuote).
+ *
+ * @param field The argument.
+ * @param entry The line, without the blanks around it.
+ * @return The InputError, for the caller to throw.
+ */
+const misplacedQuote = (field: RecipientField, entry: string): InputError =>
+	new InputError(
+		`${field}: ${JSON.stringify(shortText(entry, MAX_QUOTED_ENTRY))} has a double quote out of place, so nothing was saved or ` +
+			`sent. Put the whole name in double quotes, with a backslash before a quote in it: "5\\" pipes" <bob@example.com>`,
+	);
+
 /** A word and the address in `<...>` after it. The lookbehind starts it at the word's first character only. */
 const NAMED = /(?<![^\s<>(),;"])([^\s<>(),;"]+)(?=\s*<\s*([^\s<>]+)\s*>)/g;
 
@@ -68,21 +96,22 @@ const unquoted = (address: string): string =>
 
 /**
  * What looks like an address in a text, wherever it stands outside a quoted name, which goes from the start of an entry to
- * its `<` or a group's `:`. Any other quote, such as one that isn't closed, can hide a recipient from the parser, so its
+ * its `<` or a group's `:`, or is a part of a name (NAME_PART). Any other quote, such as one that isn't closed, can hide a recipient from the parser, so its
  * text is searched too.
  *
  * @param text A line of the caller's recipients.
- * @return `quoted`: the addresses with a quoted local part. `words`: every other word with an "@" inside it, without the
- *   single quotes around it; not a name that repeats its own address in other letters, as in `Ann@X.com <ann@x.com>`.
+ * @return `quoted`: the addresses with a quoted local part. `words`: every other word with an "@" inside it; not a name that repeats its own address in other letters, as in `Ann@X.com <ann@x.com>`.
  */
 function findAddresses(text: string): { quoted: string[]; words: string[] } {
 	const quoted: string[] = [];
 	const rest = text
 		.replace(QUOTED, (string, offset: number) => {
-			DOMAIN.lastIndex = AFTER_NAME.lastIndex = offset + string.length;
+			DOMAIN.lastIndex = AFTER_NAME.lastIndex = REST_OF_NAME.lastIndex = offset + string.length;
 			const domain = DOMAIN.exec(text)?.[0];
 			if (domain) quoted.push(string + domain);
-			const isName = AFTER_NAME.test(text) && ENTRY_START.test(text.slice(0, offset).trimEnd().slice(-1));
+			const isName =
+				(AFTER_NAME.test(text) && ENTRY_START.test(text.slice(0, offset).trimEnd().slice(-1))) ||
+				(/^\s?$/.test(text.charAt(offset - 1)) && NAME_PART.test(string) && REST_OF_NAME.test(text));
 			return domain || isName ? " " : string;
 		})
 		.replace(NAMED, (word, _word, address: string) =>
@@ -93,7 +122,6 @@ function findAddresses(text: string): { quoted: string[]; words: string[] } {
 			const literal = word.indexOf("@[");
 			return literal === -1 ? word.split(":") : [word.slice(word.lastIndexOf(":", literal) + 1)];
 		})
-		.map((word) => word.replace(/^'|'$/g, ""))
 		.filter((word) => /.@./.test(word));
 	return { quoted, words };
 }
@@ -110,25 +138,153 @@ export function emptyGroup(name: string): EmptyGroup {
  *
  * @param address The address, as nodemailer read it.
  * @param quoted The text's addresses with a quoted local part, as `unquoted` gives them.
- * @return True when it has a local part and a domain, and one with quotes is among `quoted`.
+ * @return True when it is one local part and one domain, and one with quotes is among `quoted`.
  */
 const isWhole = (address: string | undefined, quoted: ReadonlySet<string>): address is string =>
-	!!address && !/^@|[@"\\]$/.test(address) && (!address.startsWith('"') || quoted.has(unquoted(address)));
+	!!address && (PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address))));
+
+/** What may stand before a quoted string, besides another quoted string or a comment. */
+const BEFORE_QUOTED = /^[\s<,;:]?$/;
+
+/** What may stand right after a quoted string. Anything else is glued to it, as `Lee` is in `"Ann"Lee`. */
+const AFTER_QUOTED = /^[\s<>(),;:"@.]?$/;
+
+/**
+ * Find the end of a quoted string or a comment.
+ *
+ * @param text The text it is in.
+ * @param start Where its opening character stands.
+ * @return The index after its last character; -1 when it isn't closed.
+ */
+function closedAt(text: string, start: number): number {
+	const isComment = text.charAt(start) === "(";
+	let depth = 1;
+	for (let i = start + 1; i < text.length; i++) {
+		const char = text.charAt(i);
+		if (char === "\\") i++;
+		else if (isComment && char === "(") depth++;
+		else if (char === (isComment ? ")" : '"') && --depth === 0) return i + 1;
+	}
+	return -1;
+}
+
+/**
+ * Whether a double quote in a recipient text is out of place, as in `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is
+ * read as Bob alone with Ann in the name. What such a text means is a guess, so it is refused as a whole.
+ *
+ * @param value One header as the message has it, or a line of the caller's recipients.
+ * @return True when a quote doesn't stand where a quoted string can start (BEFORE_QUOTED, or after another one or a comment
+ *   with nothing, blanks or one dot between them), isn't closed, or is in a comment that isn't. Also when characters are glued
+ *   to a quoted string and, outside quoted strings and comments, an "@" comes before the next "<", ",", ";" or ":", since
+ *   `"ann"x@y.com` is read as annx@y.com.
+ */
+export function hasMisplacedQuote(value: string): boolean {
+	let lastEnd = 0; // where the last quoted string or comment ended
+	let isGlued = false; // whether characters are glued to a quoted string of this entry
+	for (let i = 0; i < value.length;) {
+		const char = value.charAt(i);
+		if (char !== '"' && char !== "(") {
+			if (char === "@" && isGlued) return true;
+			if (/[<,;:]/.test(char)) isGlued = false;
+			i++;
+			continue;
+		}
+		const isAfterLast = lastEnd > 0 && ["", "."].includes(value.slice(lastEnd, i).trim());
+		if (char === '"' && !isAfterLast && !BEFORE_QUOTED.test(value.charAt(i - 1))) return true;
+		const end = closedAt(value, i);
+		if (end === -1) return value.includes('"', i);
+		if (char === '"' && !AFTER_QUOTED.test(value.charAt(end))) isGlued = true;
+		i = lastEnd = end;
+	}
+	return false;
+}
+
+/**
+ * A second `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
+ * there is read as a part of Ann's name.
+ *
+ * @param line One line of the caller's recipients. (In a stored draft mailparser gives an entry whose address comes first no
+ *   address, and refuseNameless refuses it.)
+ * @return It, with its brackets, also when it is no address but a remark; undefined when each recipient has one at most, or
+ *   the same one twice. What is in quoted strings and closed comments doesn't count, nor do brackets with nothing in them.
+ *   After a comment that isn't closed any brackets are too many. Brackets that aren't closed end at the next comma or
+ *   semicolon, or with the line; a route's (`<@a.com,...`) at the next `<` or with the line.
+ */
+function secondAddress(line: string): string | undefined {
+	let first: string | undefined; // what this recipient's first brackets hold
+	let start = -1; // where the brackets that are open began
+	let isRoute: boolean | undefined; // whether they hold a route (`<@a.com,@b.com:ann@x.com>`), whose commas end nothing
+	let isUnclosed = false; // whether a comment without an end was found: looking for more ends would take minutes
+	for (let i = 0; i <= line.length; i++) {
+		const char = line.charAt(i);
+		if (!isUnclosed && (char === '"' || char === "(")) {
+			const end = closedAt(line, i);
+			isUnclosed = end === -1;
+			if (!isUnclosed) {
+				if (char === '"') isRoute ??= false;
+				i = end - 1;
+				continue;
+			}
+			// The parser drops all that follows such a comment, so no other brackets can stand there.
+			if (start === -1) first ??= "";
+		}
+		if (start !== -1 && (isRoute ? /^[<>]?$/ : /^[>,;]?$/).test(char)) {
+			const address = line.slice(start + 1, i).trim();
+			if (address && first !== undefined && address !== first) return `<${address}>`;
+			first ??= address || undefined;
+			start = -1;
+		}
+		if (char === "<") {
+			start = i;
+			isRoute = undefined;
+		} else if (start !== -1) {
+			if (char.trim()) isRoute ??= char === "@";
+		} else if (!isUnclosed && /[,;:]/.test(char)) first = undefined;
+	}
+	return undefined;
+}
+
+/**
+ * An address that a line has and a reading of it lacks: two addresses without a comma between them are read as one, or as
+ * none.
+ *
+ * @param line One line of the caller's recipients.
+ * @param read What the parser made of it: its recipients' addresses, each through `unquoted`.
+ * @return The address as it stands in the line, outside a quoted name (findAddresses); undefined when none is lacking.
+ */
+function lostAddress(line: string, read: Set<string>): string | undefined {
+	const { quoted, words } = findAddresses(line);
+	return (
+		quoted.find((text) => !read.has(unquoted(text))) ??
+		words.find(
+			(text) =>
+				!(read.has(text) || read.has(text.replace(/^'|'$/g, ""))) || text.indexOf("@") !== text.lastIndexOf("@"),
+		)
+	);
+}
 
 /**
  * The recipients in one line, in order, a group's members in its place.
  *
  * @param field The argument, for the error.
  * @param line The text up to a line break.
- * @return The recipients. Throws InputError for an entry without an address, and for an address in the line, outside the
- *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none.
+ * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
+ *   anyone in it, and for an address in the line, outside the
+ *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
+ *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too,
+ *   also when it is no address but a remark; not when it is empty or the same one again.
+ *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field: RecipientField, line: string): Recipients {
+	if (hasMisplacedQuote(line)) throw misplacedQuote(field, line.trim());
 	const out: Recipients = [];
-	const { quoted, words } = findAddresses(line);
+	const { quoted } = findAddresses(line);
 	const quotedLocals = new Set(quoted.map(unquoted));
 	for (const entry of addressparser(line)) {
-		if (entry.group && !entry.group.length) out.push(emptyGroup(entry.name));
+		if (entry.group && !entry.group.length) {
+			if (!entry.name) throw unreadable(field, line.trim());
+			out.push(emptyGroup(entry.name));
+		}
 		// nodemailer flattens a group in a group, so a group's members are never groups.
 		for (const { name, address } of entry.group ?? [entry]) {
 			if (!isWhole(address, quotedLocals)) throw unreadable(field, name || line.trim());
@@ -136,9 +292,7 @@ function parseLine(field: RecipientField, line: string): Recipients {
 		}
 	}
 	const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-	const lost =
-		quoted.find((text) => !read.has(unquoted(text))) ??
-		words.find((text) => !read.has(text) || text.indexOf("@") !== text.lastIndexOf("@"));
+	const lost = lostAddress(line, read) ?? secondAddress(line);
 	if (lost !== undefined) throw unreadable(field, lost);
 	return out;
 }
@@ -149,7 +303,8 @@ function parseLine(field: RecipientField, line: string): Recipients {
  * @param args The call's arguments (untrusted).
  * @param field The argument to read.
  * @return The recipients, every one in the text; [] when it is blank; undefined when it isn't given. Throws InputError
- *   when it isn't text, when an entry can't be read as a recipient (nothing is dropped), or when it names no one at all.
+ *   when it isn't text, when an entry can't be read as a recipient (nothing is dropped), when a double quote is
+ *   out of place, or when it names no one at all.
  */
 export function recipientsArg<Args extends ToolArgs>(
 	args: Args,

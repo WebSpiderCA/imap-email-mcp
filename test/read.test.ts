@@ -1698,9 +1698,11 @@ describe("previews of HTML whose text starts after 4 KB (B99)", () => {
 			// Rows that weren't asked for are dropped by fetchByUid.
 			return Promise.resolve(rows);
 		};
+		/** A part's size, as its structure gives it. */
+		const sizeOf = (i: number): number => Buffer.byteLength(parts[i]?.[1] ?? "");
 		const msgs = parts.map(([type], i) => ({
 			uid: i + 1,
-			bodyStructure: { part: "1", type, encoding: "7bit", size: 9 },
+			bodyStructure: { part: "1", type, encoding: "7bit", size: sizeOf(i) },
 		}));
 		const client = { fetchAll } as unknown as Parameters<typeof fetchPreviews>[0];
 		const previews = await fetchPreviews(client, msgs);
@@ -1721,6 +1723,36 @@ describe("previews of HTML whose text starts after 4 KB (B99)", () => {
 			["1:6", 4096],
 			["1,6", 32768],
 		]);
+	});
+
+	it("a server that sends less than it was asked for: the rest is read too", async () => {
+		const { fetchPreviews } = await import("../src/lib/messageParts.ts");
+		const content = Buffer.from(`<style>${"a{b:c}".repeat(400)}</style><p>Late text</p>`);
+		const fetches: number[] = [];
+		const fetchAll = (_uids: string, query: { bodyParts: [{ maxLength: number }] }): Promise<unknown[]> => {
+			const { maxLength } = query.bodyParts[0];
+			fetches.push(maxLength);
+			const sent = content.subarray(0, maxLength > 4096 ? maxLength : 1000);
+			return Promise.resolve([{ seq: 1, uid: 1, bodyParts: new Map([["1", sent]]) }]);
+		};
+		const client = { fetchAll } as unknown as Parameters<typeof fetchPreviews>[0];
+		/** The previews when the structure gives this size. */
+		const previewWith = async (size: number | undefined): Promise<[number, string][]> => {
+			const msg = { uid: 1, bodyStructure: { type: "text/html", size } };
+			return [...(await fetchPreviews(client, [msg] as unknown as Parameters<typeof fetchPreviews>[1]))];
+		};
+		assert.deepEqual(await previewWith(content.length), [[1, "Late text"]]);
+		assert.deepEqual(fetches.splice(0), [4096, 32768]);
+		// Without a size there is no telling, so nothing more is asked for.
+		assert.deepEqual(await previewWith(undefined), [[1, ""]]);
+		assert.deepEqual(fetches, [4096]);
+	});
+
+	it("HTML without text that is 4 KB exactly came whole, so it is not read again", async () => {
+		const page = (bytes: number): string => `<style>${" ".repeat(bytes - 15)}</style>`;
+		assert.equal(page(4096).length, 4096);
+		assert.equal((await previewsOf([page(4096)])).fetches.length, 1);
+		assert.equal((await previewsOf([page(4097)])).fetches.length, 2);
 	});
 
 	it("the invisible characters that pad a newsletter's first line aren't shown, and aren't text", async () => {
@@ -1875,6 +1907,26 @@ describe("one email can't make a result too long to use (R3.0a)", () => {
 	});
 });
 
+/** A plugin whose LIST gives \\Noselect in upper case for the folder Upper, else in lower case: the mock knows one spelling. */
+const flagsAsWritten: MockPlugin = (server) => {
+	const original = server.getCommandHandler("LIST") as CommandHandler;
+	server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+		const { send } = connection;
+		connection.send = (response, ...rest) => {
+			const [flags, , path] = response.attributes ?? [];
+			for (const flag of Array.isArray(flags) ? flags : []) {
+				if (flag.value === "\\Noselect") flag.value = /Upper/.test(JSON.stringify(path)) ? "\\NOSELECT" : "\\noselect";
+			}
+			return send.call(connection, response, ...rest);
+		};
+		try {
+			return original(connection, parsed, data, callback);
+		} finally {
+			connection.send = send;
+		}
+	});
+};
+
 describe("arguments and folder flags read exactly (FIX-LOWS)", () => {
 	let server: MockImapServer;
 	let mcp: Client;
@@ -1891,7 +1943,7 @@ describe("arguments and folder flags read exactly (FIX-LOWS)", () => {
 					},
 				},
 			},
-			plugins: [],
+			plugins: [flagsAsWritten],
 		});
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		mcp = await connectMcp(envFor(server.address().port));

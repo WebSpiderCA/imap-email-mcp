@@ -25,7 +25,15 @@ import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from "./constants.ts"
 import { EncodingMismatch, InputError } from "./errors.ts";
 import { riskyName, safeFileName } from "./fileNames.ts";
 import { openFolder } from "./folderCommands.ts";
-import { codePointCut, dateValue, formatAddresses, shortText, withoutFinalBreaks } from "./format.ts";
+import {
+	codePointCut,
+	dateValue,
+	formatAddresses,
+	READ_ADDRESSES,
+	shortAddresses,
+	shortText,
+	withoutFinalBreaks,
+} from "./format.ts";
 import { MAX_HTML_CHARS, readMail } from "./mailText.ts";
 import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -528,7 +536,7 @@ function fitsEightBit(buf: Buffer): boolean {
  * so no more than that is ever held. The structure's sizes are checked first, so an original that is clearly too big is
  * refused before anything is fetched. Each becomes a MailComposer attachment of bytes: the filename the sender gave
  * (without control characters; none: attachment-<index> as download_attachment names it), the declared type (one
- * that isn't a bare type/subtype, or a multipart one, is application/octet-stream; a text type keeps its charset),
+ * that isn't a bare type/subtype, or a multipart one, is application/octet-stream; a text type keeps its charset, a calendar file its method),
  * Content-Disposition: attachment. Nothing in them is interpreted. A part that can't be read safely fails the call.
  *
  * @param client The connection, with the original's folder open read-only.
@@ -590,9 +598,9 @@ async function forwardedAttachments(
 			contentType:
 				!MIME_TYPE.test(type) || type.startsWith("multipart/") || (type.startsWith("message/") && !asMessage)
 					? "application/octet-stream"
-					: a.charset && type.startsWith("text/")
-						? `${type}; charset=${a.charset}`
-						: type,
+					: type +
+						(a.charset && type.startsWith("text/") ? `; charset=${a.charset}` : "") +
+						(a.method ? `; method=${a.method}` : ""),
 			contentDisposition: "attachment",
 		});
 	}
@@ -870,8 +878,10 @@ const signatureHtml = (signature: string): string => escapeHtml(signature).repla
 
 /**
  * The body with the signature after it: text + a blank line + "-- " + the signature, in the body's line endings
- * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> + the escaped signature. Trailing
- * line breaks of the body are trimmed first. A reply's quote goes after this, below the signature.
+ * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> (only -- <br> when no own words are above a
+ * forwarded text) + the escaped signature. Trailing
+ * line breaks of the body are trimmed first. A reply's quote goes after this, below the signature. In a body with a forwarded
+ * text the signature goes above that text, with at least one blank line between, under the user's own words, as withForward has it.
  *
  * @param body The text and the HTML (undefined when none).
  * @param signature The signature (composeSignature's), or null for none.
@@ -882,12 +892,22 @@ export function withSignature({ text, html }: MessageBody, signature: string | n
 	if (!signature) return { text, html };
 	const body = text === undefined || text === null ? "" : String(text);
 	const eol = body.includes("\r\n") ? "\r\n" : "\n";
-	const trimmed = withoutFinalBreaks(body);
-	return {
-		text: `${trimmed ? `${trimmed}${eol}${eol}` : ""}-- ${eol}${signature.replace(/\n/g, eol)}`,
-		html:
-			html !== undefined && html !== null && html !== "" ? `${html}<br><br>-- <br>${signatureHtml(signature)}` : html,
+	const textParts = splitForwardInText(withoutFinalBreaks(body));
+	const signed: MessageBody = {
+		text:
+			`${textParts.own ? `${textParts.own}${eol}${eol}` : ""}-- ${eol}${signature.replace(/\n/g, eol)}` +
+			(textParts.forwarded ? `${eol}${eol}${textParts.forwarded}` : ""),
+		html,
 	};
+	if (html !== undefined && html !== null && html !== "") {
+		const parts = splitForwardInHtml(String(html));
+		const own = parts.own.trim() || !parts.forwarded ? `${parts.own}<br><br>` : parts.own;
+		// Nothing of the forwarded text is changed: only the line breaks that it lacks for a blank line are added.
+		const breaks = BREAKS_FIRST.exec(parts.forwarded)?.[0].match(/<br/gi)?.length ?? 0;
+		const space = parts.forwarded ? "<br>".repeat(2 - breaks) : "";
+		signed.html = `${own}-- <br>${signatureHtml(signature)}${space}${parts.forwarded}`;
+	}
+	return signed;
 }
 
 /**
@@ -900,6 +920,92 @@ const lfText = (text: string | undefined): string => withoutFinalBreaks(String(t
 
 /** The line a forwarded block starts with (B14). */
 const FORWARD_LINE = "---------- Forwarded message ----------";
+/**
+ * The line that starts a forwarded message, as mail programs write it: Gmail's has 10 dashes and 9 (as many on both sides in
+ * its older emails and in this server's), Thunderbird's has 8 and "Message".
+ */
+const FORWARD_STARTS = "-{4,40} Forwarded message -{4,40}";
+const FORWARD_IN_TEXT = new RegExp(`^${FORWARD_STARTS}[ \\t]{0,20}$`, "im");
+/** The same in HTML, between tags or line breaks, in whatever element it is. */
+const FORWARD_IN_HTML = `(?:^|[>\\n])\\s{0,20}${FORWARD_STARTS}\\s{0,20}(?=[<\\n]|$)`;
+/** A tag in HTML, with its quoted attributes: longer ones than these aren't seen as a tag. */
+const TAG = `</?[a-z](?:[^<>"']|"[^"]{0,5000}"|'[^']{0,5000}'){0,5000}>`;
+/** The line above a signature in HTML: first in it, or right after a tag. */
+const SIGNATURE_IN_HTML = `-- <br>(?<=(?:^\\s*|${TAG}\\s{0,20})-- <br>)`;
+/** What stands below a signature in HTML: a tag, the end, or a forwarded text after a line break or a blank. */
+const LINE_END_IN_HTML = new RegExp(`^(?:\\s*(?:<|$)|\\s+${FORWARD_STARTS}\\s{0,20}(?:[<\\n]|$))`, "i");
+/** The first two line breaks that some HTML starts with. */
+const BREAKS_FIRST = /^(?:<br(?=[\s/>])[^<>]{0,1000}>\s{0,20}){0,2}/i;
+/** An element's start or a line break at the end of some HTML, as a forwarded text has right before its first line. */
+const ELEMENT_BEFORE = /<(?:div|p|span|font|b|i|strong|em|br)(?=[\s/>])[^<>]{0,1000}>\s{0,20}$/i;
+/** How much HTML is given to ELEMENT_BEFORE: more than the longest that it matches. */
+const MAX_ELEMENT_CHARS = 1100;
+/** The most elements looked at before a forwarded text's first line; mail programs have a few. */
+const MAX_ELEMENTS_BEFORE = 50;
+
+/**
+ * Where a pattern matches in some HTML, but for the matches in a <blockquote>: those are part of the email that a reply quotes.
+ *
+ * @param html The HTML to search.
+ * @param pattern The pattern's source, without groups that capture.
+ * @return The start and the end of each match, in order.
+ */
+function matchesOutsideQuotes(html: string, pattern: string): { start: number; end: number }[] {
+	const matches: { start: number; end: number }[] = [];
+	let depth = 0;
+	for (const match of html.matchAll(new RegExp(`<(/?)blockquote(?=[\\s/>])|${pattern}`, "gi"))) {
+		if (match[1] === "/") depth = Math.max(0, depth - 1);
+		else if (match[1] === "") depth++;
+		else if (depth === 0) matches.push({ start: match.index, end: match.index + match[0].length });
+	}
+	return matches;
+}
+
+/**
+ * Where a forwarded text starts in some HTML: the line that starts it, with the elements that open right before it.
+ *
+ * @param html The HTML to search: a stored draft's, or a new body's.
+ * @return The index, or -1 when no forwarded text is in it (matchesOutsideQuotes).
+ */
+function forwardStartInHtml(html: string): number {
+	const [line] = matchesOutsideQuotes(html, FORWARD_IN_HTML);
+	if (!line) return -1;
+	let start = line.start + (/[>\n]/.test(html.charAt(line.start)) ? 1 : 0);
+	for (let i = 0; i < MAX_ELEMENTS_BEFORE; i++) {
+		const tail = html.slice(Math.max(0, start - MAX_ELEMENT_CHARS), start);
+		const element = ELEMENT_BEFORE.exec(tail);
+		if (!element) break;
+		start -= tail.length - element.index;
+	}
+	return start;
+}
+
+/** A body's text or HTML in two: the user's own part, and the forwarded text after it, "" when there is none. */
+type SplitBody = { own: string; forwarded: string };
+
+/**
+ * A text in two: the user's own part, and the forwarded text after it.
+ *
+ * @param text The text, with any line endings.
+ * @return `own`, without its trailing line breaks when a forwarded text follows, and `forwarded`, "" when there is none.
+ */
+function splitForwardInText(text: string): SplitBody {
+	const start = text.search(FORWARD_IN_TEXT);
+	return start === -1
+		? { own: text, forwarded: "" }
+		: { own: withoutFinalBreaks(text.slice(0, start)), forwarded: text.slice(start) };
+}
+
+/**
+ * HTML in two, as splitForwardInText does with text.
+ *
+ * @param html The HTML to split.
+ * @return `own`, and `forwarded`, "" when there is none.
+ */
+function splitForwardInHtml(html: string): SplitBody {
+	const start = forwardStartInHtml(html);
+	return start === -1 ? { own: html, forwarded: "" } : { own: html.slice(0, start), forwarded: html.slice(start) };
+}
 
 /**
  * Where a Markdown body stops being the user's own (B68): a signature's "-- " line, a forwarded block, or a reply's quote
@@ -907,11 +1013,7 @@ const FORWARD_LINE = "---------- Forwarded message ----------";
  * "... wrote:" line may start with ">" (a sender's name can), but only when the line above it doesn't: a long quote read again
  * from each of its lines takes minutes.
  */
-const NOT_MARKDOWN = [
-	/^-- $/m,
-	new RegExp(`^${FORWARD_LINE}$`, "m"),
-	/^(?<!^>.*\r?\n).* wrote:\r?\n(?:>.*(?:\r?\n|$))+\s*$(?![\s\S])/m,
-];
+const NOT_MARKDOWN = [/^-- $/m, FORWARD_IN_TEXT, /^(?<!^>.*\r?\n).* wrote:\r?\n(?:>.*(?:\r?\n|$))+\s*$(?![\s\S])/m];
 
 /**
  * Text as HTML, as this server writes a signature and a forwarded block: escaped, each line break as <br>, the block in a
@@ -923,7 +1025,7 @@ const NOT_MARKDOWN = [
  */
 function plainHtml(text: string): string {
 	const html = signatureHtml(lfText(text));
-	const block = html.search(new RegExp(`(?<=^|<br>)${FORWARD_LINE}(?=<br>|$)`));
+	const block = html.search(new RegExp(`(?<=^|<br>)${FORWARD_STARTS}(?=<br>|$)`, "i"));
 	return block === -1 ? html : `${html.slice(0, block)}<div>${html.slice(block)}</div>`;
 }
 
@@ -955,24 +1057,29 @@ export function bodyArgs<Args extends ToolArgs>(args: Args): Args {
 
 /**
  * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
- * HTML, what follows its last "<br>-- <br>" (on a forwarded draft, the last one above the forwarded block). Null when there is none (or nothing follows it). A reply's block runs on
- * through the quote below the signature, which an edit of the draft's own body keeps too.
+ * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML (white space aside) when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
+ * through the quote below the signature, which an edit of the draft's own body keeps too. In a draft with a forwarded text, only
+ * what is above that text is searched and taken: a "-- " line below it is most likely its sender's (R2.2, CS7).
  *
  * @param stored The stored draft as mailparser parsed it: its text, and its HTML (false when none).
  * @return The text block and the HTML block, each null as above.
  */
 export function storedSignatureBlocks(stored: Pick<ParsedMail, "text" | "html">): SignatureBlocks {
-	// On a forwarded draft only what is above the forwarded block is the user's: the original's text below it may end in
-	// its sender's own "-- " line (R2.2, CS7).
-	const t = `\n${lfText(stored.text)}`;
-	const tf = t.indexOf(`\n${FORWARD_LINE}\n`);
-	const ti = t.lastIndexOf("\n-- \n", tf === -1 ? Infinity : tf);
-	const h = String(stored.html || "");
-	const hf = h.indexOf(`<div>${FORWARD_LINE}`);
-	const hi = h.lastIndexOf("<br>-- <br>", hf === -1 ? Infinity : hf);
+	const text = `\n${lfText(stored.text)}`;
+	const { own } = splitForwardInText(text);
+	// A forwarded text's first line right below the "-- " line is the signature's own first line.
+	const isAll = own.length < text.length && own.endsWith("\n-- ");
+	const ti = isAll ? own.length - "\n-- ".length : own.lastIndexOf("\n-- \n");
+	const html = String(stored.html || "");
+	const forward = forwardStartInHtml(html);
+	// First in the HTML, the line is withSignature's only above a forwarded text.
+	const line = matchesOutsideQuotes(html, `${forward === -1 ? "<br>" : "(?:^\\s*|<br>)"}-- (?=<br>)`)
+		.filter(({ start }) => forward === -1 || start < forward)
+		.at(-1);
+	const from = line ? line.end + "<br>".length : 0;
 	return {
-		text: ti === -1 ? null : t.slice(ti + 5) || null,
-		html: hi === -1 ? null : h.slice(hi + 11) || null,
+		text: ti === -1 ? null : (isAll ? text : own).slice(ti + "\n-- \n".length) || null,
+		html: line ? html.slice(from, forward === -1 || forward < from ? undefined : forward) || null : null,
 	};
 }
 
@@ -980,17 +1087,43 @@ export function storedSignatureBlocks(stored: Pick<ParsedMail, "text" | "html">)
  * Whether a new update_draft body already has a signature (D15): the exact block this server writes, "-- " then the
  * signature as whole lines (any line endings), with the current signature or the stored draft's own block (so an
  * edit of the draft's own body keeps the signature it was written with after SIGNATURE_FILE changed, and never gets
- * a second). Any other "-- " line is the body's own text, and the body is signed.
+ * a second). Either counts only above a forwarded text, whose own signature can be the same: the user may forward an email
+ * of theirs. With any other "-- " line the body is signed.
  *
  * @param text The new body; undefined is taken as "".
  * @param signature The current signature.
  * @param stored The stored draft's own text block (storedSignatureBlocks'), or null.
- * @return true when the body holds a "-- " line and then either block as whole lines; false otherwise.
+ * @return true when the body holds a "-- " line and then either block as whole lines, above a forwarded text; false otherwise.
  */
 export const textHasSignature = (text: string | undefined, signature: string, stored: string | null): boolean => {
-	const t = `\n${lfText(text)}\n`;
-	return [signature, stored].some((block) => block && t.includes(`\n-- \n${block}\n`));
+	const whole = `\n${lfText(text)}\n`;
+	const forward = whole.search(FORWARD_IN_TEXT);
+	/** Whether a block stands above any forwarded text. The signature itself may hold a line like that text's first, so it counts by where it starts. */
+	const isAbove = (block: string): boolean => {
+		const start = whole.indexOf(`\n-- \n${block}\n`);
+		return start !== -1 && (forward === -1 || start < forward);
+	};
+	return isAbove(signature) || Boolean(stored && isAbove(stored));
 };
+
+/**
+ * Whether some HTML has "-- <br>" and then `block` as whole lines, outside a quote (matchesOutsideQuotes) and above a
+ * forwarded text: the block itself may hold a line like that text's first. In HTML any tag counts as the start or the end of a line.
+ *
+ * @param html The HTML to search.
+ * @param block The signature as HTML.
+ * @return true when it has.
+ */
+function hasHtmlBlock(html: string, block: string): boolean {
+	const forward = forwardStartInHtml(html);
+	return matchesOutsideQuotes(html, SIGNATURE_IN_HTML).some(({ start, end }) => {
+		if (forward !== -1 && start >= forward) return false;
+		const next = end + block.length;
+		const rest = html.slice(next, next + MAX_ELEMENT_CHARS);
+		const isLineEnd = block.endsWith(">") || next === forward || LINE_END_IN_HTML.test(rest);
+		return html.startsWith(block, end) && isLineEnd;
+	});
+}
 
 /**
  * The same in HTML: "-- <br>" then the current signature escaped, or the stored draft's own block.
@@ -998,11 +1131,11 @@ export const textHasSignature = (text: string | undefined, signature: string, st
  * @param html The new HTML; undefined is taken as "".
  * @param signature The current signature.
  * @param stored The stored draft's own HTML block (storedSignatureBlocks'), or null.
- * @return true when the HTML holds "-- <br>" and then either block; false otherwise.
+ * @return true when the HTML holds "-- <br>" and then either block, above a forwarded text; false otherwise.
  */
 export const htmlHasSignature = (html: string | undefined, signature: string, stored: string | null): boolean => {
-	const h = String(html ?? "");
-	return [signatureHtml(signature), stored].some((block) => block && h.includes(`-- <br>${block}`));
+	const whole = String(html ?? "");
+	return hasHtmlBlock(whole, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(whole, stored));
 };
 
 /**
@@ -1243,8 +1376,8 @@ export function mailFromArgs(
 		if (reply.replyTo.some((a) => a.address.toLowerCase() !== fromAddress)) {
 			Object.defineProperty(mail, "replyToDiffers", {
 				value: {
-					from: formatAddresses(reply.from ? [reply.from] : []) ?? null,
-					reply_to: formatAddresses(reply.replyTo),
+					from: shortAddresses(reply.from ? [reply.from] : [], READ_ADDRESSES) ?? null,
+					reply_to: shortAddresses(reply.replyTo, READ_ADDRESSES),
 				},
 				enumerable: false,
 			});

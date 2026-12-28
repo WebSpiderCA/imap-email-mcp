@@ -362,6 +362,9 @@ function isAccountsFile(config: Pick<AccountConfig, "accountsFile" | "accountsFi
 	}
 }
 
+/** What this process has written to each received/, by its real path: servers in one process may share it (two accounts can't). */
+const writtenHere = new Map<string, ReceivedUsage>();
+
 /**
  * AttachmentFolder: one account's attachment folder, as it was found at startup. attachmentFolders gives an account's.
  *
@@ -371,7 +374,7 @@ function isAccountsFile(config: Pick<AccountConfig, "accountsFile" | "accountsFi
  */
 export class AttachmentFolder {
 	private readonly paths: Readonly<FolderPaths>;
-	/** What writeReceived has written so far, whatever became of the files. */
+	/** What this process has written to this received/ so far (writtenHere), whatever became of the files. */
 	private readonly written: ReceivedUsage;
 
 	/**
@@ -381,7 +384,9 @@ export class AttachmentFolder {
 	 */
 	public constructor(paths: Readonly<FolderPaths>) {
 		this.paths = paths;
-		this.written = { files: 0, bytes: 0 };
+		const written = writtenHere.get(paths.received) ?? { files: 0, bytes: 0 };
+		writtenHere.set(paths.received, written);
+		this.written = written;
 	}
 
 	/**

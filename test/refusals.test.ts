@@ -258,7 +258,7 @@ describe("a refused command's error has the mail server's words (B101)", () => {
 				const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
 				assert.equal(
 					res.source_message,
-					`moved to "${trash}" as UID 1, but not removed there (the server said "trash busy")`,
+					`moved to "${trash}" as UID 1, but not removed there (the server said "trash busy") (do not retry)`,
 				);
 			},
 			env,

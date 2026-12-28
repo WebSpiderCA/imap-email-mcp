@@ -58,9 +58,10 @@ type SaveCall = Parameters<typeof saveAttachment>[5];
 
 /**
  * download_attachment's result for one attachment: saveAttachment's, or `failed` with FolderChanged's message (the save
- * it stopped at and every later one), with another error its save threw, or with the MAX_SAVES notice (not attempted).
+ * it stopped at and every later one), with another error its save threw, or with the MAX_SAVES notice (not attempted); past 2 * MAX_SAVES, one
+ * entry without an index for all the rest.
  */
-type SaveResult = Awaited<ReturnType<typeof saveAttachment>>;
+type SaveResult = Awaited<ReturnType<typeof saveAttachment>> | { index?: never; failed: string };
 
 /** list_attachments' arguments: none. */
 const LIST_ATTACHMENTS_INPUT = z.object({});
@@ -109,12 +110,13 @@ export function attachmentTools(config: AttachmentToolsConfig): ToolSpec[] {
 				"a body text part or a signature), into the server's attachment folder, received/. No path or name can be chosen: each file is " +
 				"named from the attachment's filename, made safe (no folders, no reserved or hidden names, at most " +
 				`${MAX_NAME_CHARS} characters), and an existing file is never overwritten: a name in use gets " (2)", " (3)"... ` +
-				'Returns one entry per attachment: index, filename (as the sender named it), and saved_as ("received/<name>", ' +
+				'Returns one entry per attachment: index, filename (as the sender named it, cut in the middle over 255 characters), and saved_as ("received/<name>", ' +
 				"the name actually written) with size in bytes, or refused (over the size limit, " +
 				`${config.maxAttachmentBytes} bytes) or failed with the reason; the others are still saved. Also refused when it would ` +
 				`take received/ over ${config.receivedLimit ?? `${config.maxReceivedBytes} bytes (MAX_RECEIVED_BYTES)`} or ${MAX_RECEIVED_FILES} files, or this call over ` +
 				`${config.downloadCallBytes ?? MAX_DOWNLOAD_CALL_BYTES} bytes saved. At most ${MAX_SAVES} ` +
-				"attachments are tried per call (saved, refused or failed); the rest are listed as not attempted. Does not mark the email as read. " +
+				`attachments are tried per call (saved, refused or failed); the next ${MAX_SAVES} are listed as not attempted, any more ` +
+				"in one entry without an index. When saving stops part-way, every one after it has that reason. Does not mark the email as read. " +
 				"A saved file is marked as downloaded from the internet where the system has such a mark (Windows " +
 				"Mark-of-the-Web, macOS quarantine); mark_failed gives the reason when that failed. risky: true " +
 				"means its name ends in a type that runs code when opened (.exe, .js, .lnk, a macro document, ...): never open " +
@@ -188,7 +190,7 @@ export const attachmentHandlers = {
 	 *   images included; undefined or null for every attachment).
 	 * @return A promise of one entry per attachment chosen, in index order: saveAttachment's result; `failed` with
 	 *   FolderChanged's message for the one it stopped at and every later one; `failed` with unexpectedFailure's text for
-	 *   one whose save threw another error; `failed` "not attempted: ..." for each past MAX_SAVES. Rejects, in this
+	 *   one whose save threw another error; `failed` "not attempted: ..." for each past MAX_SAVES, and past twice that in one entry for all the rest. Rejects, in this
 	 *   order: with InputError when ATTACHMENT_DIR is unset (or attachmentFolders' ConfigError, as list_attachments); with
 	 *   InputError when uid isn't one positive integer, folder isn't a folder name without line breaks, or index isn't a
 	 *   whole number from 0 to MAX_PART_INDEX; with FolderChanged when ATTACHMENT_DIR or received/ is no longer the
@@ -242,7 +244,14 @@ export const attachmentHandlers = {
 			for (const a of chosen) {
 				const filename = shortFilename(a.filename);
 				const entry = { index: a.index, ...(filename !== undefined ? { filename } : {}) };
-				if (stopped) results.push({ ...entry, failed: stopped });
+				if (results.length >= 2 * MAX_SAVES) {
+					// An email can have thousands of parts: the rest are in one entry.
+					const left = chosen.length - results.length;
+					results.push({
+						failed: `not attempted: ${left} more; ${stopped ?? `at most ${MAX_SAVES} are tried per call; save them with index`}`,
+					});
+					break;
+				} else if (stopped) results.push({ ...entry, failed: stopped });
 				else if (results.length >= MAX_SAVES)
 					results.push({
 						...entry,

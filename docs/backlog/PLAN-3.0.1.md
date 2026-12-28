@@ -8,7 +8,8 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 `overrides` don't reach an install, and packing `mailparser` inside the package broke npm commands for users
 ([B91](specs/B91-bundle-mailparser.md)).
 
-**Base:** branch `backlog-v3.0.1`, cut from `main` at 3.0.0. **Reviewer:** `omp` (D23); a task's branch is made once the one before is approved (D69). The gate is
+**Base:** branch `backlog-v3.0.1`, cut from `main` at 3.0.0. **Reviewer:** `omp` (D23); a task's branch is made once the one before is approved (D69), and a
+review ends when no defect is left ([D75](PLAN-3.1.md#decisions), the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed)). The gate is
 [3.0's](PLAN-3.0.md#gate-every-item).
 
 | Item | What | Size | Status |
@@ -19,6 +20,7 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 | **B99** | Previews of newsletters | S | Built; reviewed by omp |
 | **B100** | `permanent: true` on Gmail really deletes | S | Built; reviewed by omp |
 | **B101** | A refusal gives the mail server's reason | S | Built; reviewed by omp |
+| **B102** | The faults found while the fixes were carried back to 2.x (D70) | M | Built |
 
 ## B96
 
@@ -55,9 +57,9 @@ IMAP ID by themselves, where the server cleared only `vendor` and `support-url`.
 only", and two tests in `config.test.ts` say so, but the lock file had 2.12.4, so they passed. Now `imapClient.ts` clears both fields, and
 `package.json` asks for `imapflow` ^2.15.2: the same two tests fail without the change.
 
-**Left:** `nodemailer` 10.6.11, which an install picks and the lock file (10.6.7) doesn't have, words one refusal differently: for
-`Ann <ann@x.com> Bob <bob@x.com>` in a call it names the whole entry, not the second address. Still refused; a test in
-`recipients.test.ts` has to change when it is raised.
+**Done with B102 (the owner, 2026-12-28):** `nodemailer` goes to 10.6.11 in `package.json` and the lock file (10.6.7 before). It words one
+refusal differently: for `Ann <ann@x.com> Bob <bob@x.com>` in a call it names the whole entry, not the second address. Still
+refused; the test in `recipients.test.ts` takes both.
 
 ## B98
 
@@ -112,7 +114,7 @@ nothing changes. Tested on the real mailbox: from a folder, from All Mail, from 
 have been gone for good. Now the message there must have the same Gmail ID (`X-GM-MSGID`) as the one that was moved, else nothing is removed; without an ID it is refused before any
 change. Also fixed: a connection lost while the original of a copy is removed is an error that says so, no longer "still in" its folder; the tool's description and the docs; tests for a wrong,
 an unknown and a missing UID, a refused move, and a lost connection. Left, and older than B100: `move_email` says "still in the source folder" too when the connection is
-lost at that point. Its advice, not to try again, is right either way.
+lost at that point. Its advice, not to try again, is right either way (fixed as B102).
 
 **The fix on the real mailbox,** 2026-12-28, with five test emails: three were deleted for good, from a folder, from All Mail and from Trash. Each was gone from every folder, and of 124,631 entries
 in 11 folders, compared by UID and flags, none was gone and none had changed.
@@ -138,6 +140,32 @@ to mislead can write the emails themselves. `mark_email` with several UIDs gives
 **Fix check (omp):** two leftovers, fixed: an original that had `\Deleted` already lost the words of a refused flag, and one whose EXPUNGE and next read were both refused was said not to be flagged. An operation of `imapflow`
 that gives `false` without sending anything can't get an earlier one's words any more. Accepted: "Check its name" also stands after a refused LIST, and the words are kept by a promise nobody waits for, which can't fail with `imapflow`'s errors.
 
+## B102
+
+While the fixes were carried back to 2.0 to 2.3 (D70), each fault found in one version was tried on all of them. 3.0.1 had these too. The tests are in `results.test.ts`, `recipients.test.ts`, `read.test.ts`, `send.test.ts`, `drafts.test.ts`, `organise.test.ts`, `refusals.test.ts`, `mailtext.test.ts`, `config.test.ts`, `credentials.test.ts`, `statelock.test.ts` and `docs.test.ts`.
+
+- A connection lost after the copy: `move_email`, `delete_email` and `send_draft` said that the server refused. The original may be gone or not, so the result says that it may still be there.
+- Two calls on one draft whose UID changed meanwhile: `send_draft` could send a draft that `update_draft` was replacing.
+- Recipients: an address without a domain, two addresses with blanks at the `@`, and a group without a name were taken; a valid name with a quoted address in it was refused; `update_draft` dropped a group that names no one.
+- Results without a limit: a draft's recipients and files, `accepted` and `rejected`, a reply's subject.
+- A mail server that asks to wait (Microsoft 365) was said to have refused, and `send_draft` could wait 5 minutes for a silent one after the send.
+- Many moves or deletes with `uids` went on when the server asked to wait while an original was being removed; no more emails are copied then.
+- A login that Gmail's sending server refuses didn't say that an app password is needed.
+- A forward that Gmail or Thunderbird saved as a draft: `update_draft` took its sender's signature for the owner's and left the owner's out.
+- A certificate refused in a STARTTLS that isn't required had Node's error alone, without the setting.
+- A double quote out of place in `to`, `cc` or `bcc` (`5" pipes <ann@x.com>, 6" pipes <bob@x.com>`) hid a recipient in the name of the next, or made another address of the pieces. Such a text is refused as a whole, in a stored draft too, also when its recipients could be read (`5"x 6" monitor <bob@x.com>`): telling those apart was tried, and each exception let another one through.
+- A comma missing before a recipient without a domain (`Ann <ann@x.com> Bob <bob>`): only Ann was read, with Bob in the name (found by omp in this review).
+- `mark_email` gave the first refusal's words when the server asked to wait after it, so not that the rest can be marked in a few minutes (the same).
+- `update_draft` left the owner's signature out of a forwarded email of the owner's own (the same).
+- HTML as text: the cells of a table were run together (12 and 34 as `1234`), and so were its rows. Found, as the next two, by comparing our tests with those of
+  nikolausm/imap-mcp-server and its forks on 2026-12-28 (read only, no code taken).
+- A picture written into the text or the HTML as a `data:` address used up what a tool shows, so the words after it were missing.
+- An invitation lost its `method` when it was forwarded or its draft was updated, so a mail program didn't offer to accept it.
+- `save-password.ps1` could say that it had not saved the password: Windows can say for a moment that a credential isn't there while another program deletes one.
+- Four tool descriptions said "still in the folder" where the result can say that it isn't known.
+- A preview was empty when the mail server sent less than was asked for; 4 KB exactly was read twice.
+- `from_changed` was missing for a draft without a sender; a header over 1 MiB gave the parser's own error; `MAX_RECEIVED_BYTES` was counted for each server in a process, not for the folder; an unfinished state lock stayed for ever; a damaged state file of any size was copied.
+
 ## Tests on real mailboxes
 
 What D68 covers, on two of the owner's mailboxes: Gmail (an INBOX of about 62,000 emails) and a Dovecot server at a web host (17). Each result was compared with
@@ -146,7 +174,7 @@ what the mail server itself says.
 | Part | Date | Gmail | Dovecot | Both in one server |
 |---|---|---|---|---|
 | Reading: folders, lists, searches, emails, conversations, new mail, the ignore list, automated mail | 2026-12-27 | Passed, but for B98 and B99 | Passed | Passed |
-| Changing: marking, moving, archiving, attachments, drafts (new, updated, reply, forward), deleting to Trash, what is refused | 2026-12-28 | Passed | Passed | To do |
+| Changing: marking, moving, archiving, attachments, drafts (new, updated, reply, forward), deleting to Trash, what is refused | 2026-12-28 | Passed | Passed | Passed (W7) |
 | Sending, and the rest of what writes: W1 to W10 below | 2026-12-28 | Passed, but for B100 and B101 | Passed | Passed |
 
 The changing part used only emails that it made itself, in folders of its own. No other email was changed, and what it made is in Trash. Not covered: a Google
@@ -197,7 +225,9 @@ connection lost while sending or moving, and mail servers without UIDPLUS or MOV
 | D66 | 2026-12-27 | The owner ("Accept it"): with the fixed `mailparser`, a stored draft's recipient that can be read in two ways is refused by `send_draft` and `update_draft`, and shown as one text in quotes when read ([B96](specs/B96-mailparser-fixed-release.md)). |
 | D67 | 2026-12-27 | The owner ("Fix it"): `hide_automated` on Gmail is fixed in 3.0.1, as B98, though the release was to hold dependencies only. |
 | D68 | 2026-12-27 | The owner ("We can do more in 3.0.1 better to test existing functionality before 3.1"): the Gmail live validation, planned for 3.1 (3.0's D63), is done in 3.0.1, with its fixes. |
-| D69 | 2026-12-28 | The owner ("Moving forward on this project we branch of the previous task only after it is approved by omp"): the next task's branch is made only once `omp` has approved the previous task, which means that its last check leaves nothing to fix. 3.0.1's four branches were made before this. |
+| D69 | 2026-12-28 | The owner ("Moving forward on this project we branch of the previous task only after it is approved by omp"): the next task's branch is made only once `omp` has approved the previous task, which means that its last check leaves no defect (D75 in `PLAN-3.1.md`; at first: nothing at all). 3.0.1's four branches were made before this. |
+| D70 | 2026-12-28 | The owner ("If the older releases need fixes please create backlog branches for them", "Fix any issues not just issues that we are backporting"): 2.3, 2.2, 2.1 and 2.0 get one more release each (2.3.2, 2.2.1, 2.1.2, 2.0.2) with these fixes and those of 3.0, and tests for each version's own features. Every fault found in one version is tried on all. This is an exception to "only the newest release gets fixes", and SECURITY.md says so. All four were released on 2026-12-28 ("Merge the approved PRs and create release except for 3.0.1"), each tagged on its own `backlog-v2.x.y` branch; 3.0.0 stays the latest until 3.0.1 is out. |
+| D71 | 2026-12-28 | The owner ("Yes update all packages to latest in 3.1"): 3.1 starts with two items that take every package to its latest version, `nodemailer` 11 included (B103, B104 in `PLAN-3.1.md`). `@types/node` follows the lowest Node.js supported, 22. This changes D60, by which 3.1 has features only. |
 
 ## Close
 

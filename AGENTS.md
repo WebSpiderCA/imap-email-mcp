@@ -194,3 +194,22 @@ Convert without changing behaviour; refactor afterwards.
 - [ ] `npx tsc --noEmit` passes, and `npm run build` succeeds.
 - [ ] New and changed functions have accurate JSDoc. New constants are named and commented.
 - [ ] No secrets in logs or flags. Loops driven by external state are bounded. Tested by hand against a real target.
+
+## Working on this project
+
+The owner's rules for how work is done here. They are kept in this file and not only in an assistant's own memory, which is lost
+with a new installation. A new rule goes in here, or in the document it belongs to, on the day it is given.
+
+- **Reviews:** [CONTRIBUTING.md](CONTRIBUTING.md#how-a-change-is-reviewed) has the rules: one full review, then only defects are
+  fixed, at most five checks of the fixes, and the nits are fixed together at the end of the version. How to run the reviewers,
+  with their instructions: [docs/backlog/REVIEWS.md](docs/backlog/REVIEWS.md). Every extra round costs the owner money.
+- **Branches:** a task's branch is made from the one before only once that one is approved.
+- **Merging, tags and releases** are the owner's: never without their word for that version.
+- **A fault found in one version** is tried in every other version that is still kept up, by running it there and not only by
+  reading, and fixed wherever it is, before the newest version is finished.
+- **Tests follow the version:** each version has tests for the tools, arguments and settings that it has.
+- **Real mailboxes:** only test emails that the test itself made may be changed. Ask before each run that sends or deletes for
+  good. The output of a test has pass, fail and counts, never an address, a subject or a text.
+- **Recipients:** a `to`, `cc` or `bcc` with a double quote out of place is refused as a whole. Don't add exceptions: each one that
+  was tried lost a recipient or let a wrong one through.
+- **Comments on a pull request:** one with the state of the review, edited as it goes on.

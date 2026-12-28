@@ -25,7 +25,7 @@ import type { forwardOptions } from "../compose.ts";
 import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB, MAX_UID } from "../constants.ts";
 import { InputError } from "../errors.ts";
 import { MAX_OUTBOX_NAME } from "../fileNames.ts";
-import { codePointCut, hasFlag } from "../format.ts";
+import { codePointCut, hasFlag, shownFiles, type ShownFiles } from "../format.ts";
 import { MAX_READ_MIB } from "../message.ts";
 import { PREVIEW_CHARS } from "../messageParts.ts";
 import { newerInThread } from "../thread.ts";
@@ -85,7 +85,7 @@ type ForwardedEntries = NonNullable<ComposedMail["forwardedAttachments"]>;
 type ReplyResult = { reply_to_latest: LatestStatus } | { reply_to_latest?: never };
 
 /** forwardedResult's result: forwarded_attachments for a forward with include_attachments, else no property. */
-type ForwardedResult = { forwarded_attachments: ForwardedEntries } | { forwarded_attachments?: never };
+type ForwardedResult = ShownFiles<"forwarded_attachments", ForwardedEntries[number]>;
 
 /**
  * The part of a result message a description quotes: the text before its parenthetical advice, " (…)".
@@ -523,7 +523,7 @@ export const replyResult = (mail: DraftMail): ReplyResult =>
  *   otherwise.
  */
 export const forwardedResult = (mail: Pick<ComposedMail, "forwardedAttachments">): ForwardedResult =>
-	mail.forwardedAttachments ? { forwarded_attachments: mail.forwardedAttachments } : {};
+	mail.forwardedAttachments ? shownFiles("forwarded_attachments", mail.forwardedAttachments) : {};
 
 /**
  * update_draft's and send_draft's check that the message is a draft: it has the \\Draft flag, in any case (2.1.1,

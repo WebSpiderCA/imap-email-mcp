@@ -24,10 +24,11 @@ import {
 	redactSecret,
 	serverText,
 	TLS_CERT_ERROR,
+	withGmailAdvice,
 } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { loggerOf } from "./logger.ts";
-import { nameRefusals, serverSaid } from "./refusals.ts";
+import { isThrottled, loginWaitError, nameRefusals, serverSaid } from "./refusals.ts";
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = "Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.";
@@ -63,8 +64,8 @@ function imapTlsError(client: Pick<ImapFlow, "capabilities">, err: unknown): unk
 }
 
 /**
- * With IMAP_TLS (TLS from the start), a certificate that failed verification: Node's reason, that the password was not
- * sent, and certificateAdvice.
+ * A certificate that failed verification, with TLS from the start (IMAP_TLS) or in a STARTTLS that isn't required
+ * (IMAP_REQUIRE_TLS=false): Node's reason, that the password was not sent, and certificateAdvice.
  *
  * @param err What connect rejected with.
  * @return `err` as it is when its `code` isn't one of Node's certificate codes (TLS_CERT_ERROR); else an ImapError,
@@ -78,30 +79,29 @@ function imapCertificateError(err: unknown): unknown {
 	);
 }
 
-/** Gmail's advice after a refused login (a Gmail host, or a server listing X-GM-EXT-1). */
-const GMAIL_LOGIN_ADVICE = "Gmail needs an app password (2-step verification on); see the README";
-
 /**
  * A refused login (imapflow sets authenticationFailed on a tagged NO or BAD to LOGIN or AUTHENTICATE) as
  * `Login failed for account "<name>": <the server's text>`, instead of imapflow's bare "Command failed". The text is
  * the server's response text when the message is that bare one (else the message, as imapflow's own "No password
  * configured"), as serverText gives it: an echoed password replaced (as sent, IMAP-quoted or base64 as AUTHENTICATE
  * sends it, in any letter case, also with its spacing put on one line), on one line, at most 300 code points. Any
- * other error is returned as it is. `capabilities` is the server's (before login, as it greeted). Keeps the rule that
+ * other error is returned as it is, but that of a server that asks to wait, which says so. `capabilities` is the server's (before login, as it greeted). Keeps the rule that
  * no password reaches a result.
  *
  * @param config The account's config: its IMAP host, user and password, and its name.
  * @param capabilities The server's capabilities as it greeted (X-GM-EXT-1 marks Gmail).
  * @param err What connect rejected with, or imapTlsError's result.
- * @return `err` as it is when its `authenticationFailed` is falsy (null and undefined included); else an ImapError,
+ * @return An ImapError that says to try again later when the server asked to wait; `err` as it is when its
+ *   `authenticationFailed` is falsy (null and undefined included); else an ImapError,
  *   `err` its cause, naming the account, with the text: `err.message` when it is text other than "" and "Command
- *   failed", else `err.responseText` when truthy, else "the server refused the login". GMAIL_LOGIN_ADVICE follows
- *   (after a full stop unless the text ends in `.`, `!` or `?`) for a Gmail host (imap.gmail.com or
+ *   failed", else `err.responseText` when truthy, else "the server refused the login". withGmailAdvice adds its
+ *   advice for a Gmail host (imap.gmail.com or
  *   imap.googlemail.com, trimmed, in any case) or a server listing X-GM-EXT-1. Throws TypeError when `err` has
  *   `authenticationFailed` and `config` is null or undefined, or the text used is `err.responseText` and that is an
  *   object with no prototype (imapflow's is text).
  */
 export function loginError<E>(config: AccountConfig, capabilities: ImapFlow["capabilities"], err: E): E | Error {
+	if (isThrottled(err)) return loginWaitError(err, { user: config.imap?.user, pass: config.imap?.pass });
 	if (!getErrorField(err, "authenticationFailed")) return err;
 	const message = getErrorField(err, "message");
 	const given = typeof message === "string" && message !== "Command failed" ? message : "";
@@ -114,8 +114,9 @@ export function loginError<E>(config: AccountConfig, capabilities: ImapFlow["cap
 		.toLowerCase();
 	const gmail =
 		host === "imap.gmail.com" || host === "imap.googlemail.com" || Boolean(capabilities?.has?.("X-GM-EXT-1"));
-	const advice = gmail ? `${/[.!?]$/.test(text) ? "" : "."} ${GMAIL_LOGIN_ADVICE}` : "";
-	return new ImapError(`Login failed for account "${accountName(config)}": ${text}${advice}`, { cause: err });
+	return new ImapError(`Login failed for account "${accountName(config)}": ${gmail ? withGmailAdvice(text) : text}`, {
+		cause: err,
+	});
 }
 
 /**
@@ -163,6 +164,26 @@ export function withShortTimeout(account: AccountConfig, upload: number = 0): Ac
 	const { connectionTimeout, socketTimeout } = account.imap;
 	const short = connectionTimeout + Math.ceil(upload / SLOWEST_UPLOAD);
 	return { ...account, imap: { ...account.imap, socketTimeout: Math.min(short, socketTimeout) } };
+}
+
+/** imapflow's own socket, undefined once the connection is closed, and time limit, which its types leave out. */
+type WithSocket = { socket?: { setTimeout?: (ms: number) => unknown }; socketTimeout?: number };
+
+/**
+ * Give an open connection's server, from now on, no more time than withShortTimeout gives a new one: something is done that
+ * the caller is waiting to hear of, such as a sent draft.
+ *
+ * @param client The connected client.
+ * @param account The account's config.
+ * @param upload How many bytes one command uploads.
+ */
+export function shortenTimeout(client: ImapFlow, account: AccountConfig, upload: number): void {
+	// imapflow sets its socketTimeout on the socket once, as it connects; its own handler stays.
+	const { socketTimeout } = withShortTimeout(account, upload).imap;
+	const open = client as WithSocket;
+	open.socket?.setTimeout?.(socketTimeout);
+	// It also waits as long as a server asks for, up to half of this.
+	open.socketTimeout = socketTimeout;
 }
 
 /**
@@ -228,9 +249,7 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 		try {
 			await client.connect();
 		} catch (err) {
-			let failure = err;
-			if (requireStartTls) failure = imapTlsError(client, err);
-			else if (config.imap.secure) failure = imapCertificateError(err);
+			const failure = requireStartTls ? imapTlsError(client, err) : imapCertificateError(err);
 			const refused = loginError(config, client.capabilities, failure);
 			if (getErrorField(failure, "authenticationFailed"))
 				logger.write("warn", "login_refused", () => ({

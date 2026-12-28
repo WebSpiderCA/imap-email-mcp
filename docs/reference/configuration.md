@@ -333,7 +333,7 @@ The result has the usual fields, `new_only: true`, and when they apply:
 | `uidvalidity_changed: true` | The mail server has numbered the folder anew. Listed and marked as on a first check                                                                                                                                             |
 | `more_new: true`            | There are more new emails than `limit`. The **oldest** of them are listed, newest first. Mark them and call again for the next ones                                                                                             |
 | `marked_checked_uid`        | The UID now stored. While the folder keeps its numbering, it never goes back                                                                                                                                                    |
-| `state_warning`             | The file with the marks was damaged and was treated as empty. The next mark keeps it as `state.json.corrupt-<time>` and writes a new one                                                                                        |
+| `state_warning`             | The file with the marks was damaged and was treated as empty. The next mark keeps it as `state.json.corrupt-<time>` and writes a new one; over 16 MiB it fails until you remove the file                                        |
 
 Only the emails that were asked for are listed and marked, also when the mail server sends word of another one meanwhile. A mark that can't be written fails the call and says that nothing was marked. So does a UID or a UIDVALIDITY that can't be right.
 
@@ -516,8 +516,8 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 
 `SIGNATURE_FILE` is the full path of a text file. `create_draft` and `send_email` put its text at the end of what they write.
 
-- **In plain text** it comes after a blank line and a line with `-- `, the usual sign for a signature. **In HTML** it comes after `<br><br>-- <br>`, as text, with its line breaks kept.
-- **In a reply or a forward** it stands below your text and above the quote or the forwarded email.
+- **In plain text** it comes after a blank line and a line with `-- `, the usual sign for a signature. **In HTML** it comes after `<br><br>-- <br>` (only `-- <br>` when nothing of yours is above a forwarded text), as text, with its line breaks kept.
+- **In a reply or a forward** it stands below your text and above the quote or the forwarded email, also when the forwarded text is in `body` or `html`.
 - **`signature: false`** leaves it out of one email.
 - **The file is read each time,** so a change counts at once. An empty file means no signature.
 - **It is UTF-8 text of at most 10 KB.** If it can't be used, the server doesn't start. If that happens later, the call fails, and nothing is saved or sent without the signature.
@@ -525,7 +525,7 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 
 **When a draft is changed.** `update_draft` with a new `body` or `html` adds the signature, unless that text already has one: `-- ` and then either the current signature or the one that the draft was saved with. So editing never adds a second one, also after the file has changed.
 
-- Another line with `-- ` is taken as your text, and the signature is added. The one exception is a draft saved without a signature that has such a line: what follows its last `-- ` counts as its signature.
+- Another line with `-- ` is taken as your text, and the signature is added. The one exception is a draft saved without a signature that has such a line: what follows its last `-- ` counts as its signature. With a forwarded text in it, only what is above that text counts.
 - Without a new text, the draft keeps what it had. When you give only `body` or only `html`, and the file has changed, the two can carry different signatures.
 - `send_draft` sends the draft as it was saved, and adds nothing.
 
@@ -555,11 +555,11 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 
 **Limits.** What goes over one is refused with the reason, and the others are still tried:
 
-| What                     | At most                                                                             |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| One attachment           | `MAX_ATTACHMENT_BYTES` (25 MiB). Each is held in memory until it is complete        |
-| All files in `received/` | `MAX_RECEIVED_BYTES` (1 GiB), and 10,000 files. Remove some to make room            |
-| One call                 | 256 MiB saved, and 100 attachments tried. Save the rest one at a time, with `index` |
+| What                     | At most                                                                                                                                                   |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One attachment           | `MAX_ATTACHMENT_BYTES` (25 MiB). Each is held in memory until it is complete                                                                              |
+| All files in `received/` | `MAX_RECEIVED_BYTES` (1 GiB), and 10,000 files. Remove some to make room. What another program saves there at the same moment is counted by the next call |
+| One call                 | 256 MiB saved, and 100 attachments tried. The next 100 are listed, and any more counted. Save them one at a time, with `index`                            |
 
 - **When a write fails,** the unfinished file is removed, if the server can prove that it made that file. If it can't, as on FAT, exFAT and some network drives, `failed` says that the file was left, and you can remove it yourself.
 - **An attachment isn't saved** when the mail server contradicts itself about how it is encoded: the file could be unreadable.
