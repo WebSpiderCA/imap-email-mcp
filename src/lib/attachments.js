@@ -5,6 +5,7 @@
  * @license MIT
  */
 
+import { shortFilename } from './format.js';
 import { detectExtension, detectMimeType } from 'nodemailer/lib/mime-funcs/mime-types';
 import {
   closeSync,
@@ -555,13 +556,13 @@ export function listFolderFiles(folders, sub) {
   return { total: files.length, skipped, files: files.slice(0, MAX_LISTED_FILES).map(({ time, ...f }) => f) };
 }
 
-/** What this process has saved in each account's received/ since it started, by attachmentFolders' object. */
-const savedHere = new WeakMap();
+/** What this process has saved in each received/ since it started, by the folder's real path: several accounts, or servers in one process, may share it. */
+const savedHere = new Map();
 
 /** That count for one received/: `{ files, bytes }`, the object itself, which writeReceived counts up. */
 function savedUsage(folders) {
-  if (!savedHere.has(folders)) savedHere.set(folders, { files: 0, bytes: 0 });
-  return savedHere.get(folders);
+  if (!savedHere.has(folders.received)) savedHere.set(folders.received, { files: 0, bytes: 0 });
+  return savedHere.get(folders.received);
 }
 
 /** What received/ holds now: what others had put there when the call counted it, and what this process has saved. */
@@ -602,7 +603,7 @@ export const leastSize = (a) =>
  */
 export async function saveAttachment(client, config, folders, uid, a, call) {
   const max = config.maxAttachmentBytes;
-  const entry = { index: a.index, ...(a.filename !== undefined ? { filename: a.filename } : {}) };
+  const entry = { index: a.index, ...(a.filename !== undefined ? { filename: shortFilename(a.filename) } : {}) };
   const limit = `the most is ${max} bytes (MAX_ATTACHMENT_BYTES)`;
   const quota = (bytes, usage) => {
     const maxFiles = config.maxReceivedFiles ?? MAX_RECEIVED_FILES;

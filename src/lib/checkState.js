@@ -252,6 +252,9 @@ function flushFile(path) {
   }
 }
 
+/** The largest corrupt state.json that is copied, in bytes: a good one is at most 1 MiB. */
+const MAX_KEPT_BYTES = 16 * 1024 * 1024;
+
 /**
  * Keep a corrupt state.json: copy it to state.json.corrupt-<ISO time, colons replaced>, or to that name with -1, -2, …
  * when it is taken; no file is ever overwritten. It is copied, not renamed, so a process that lost the lock without
@@ -261,14 +264,19 @@ function flushFile(path) {
  * @param dir IMAP_STATE_DIR.
  * @param now The time in the name.
  * @return The copy's path. Throws what the copy (other than EEXIST) or its fsync throws, the copy then deleted;
- *   EmailMcpError when all MAX_CORRUPT_NAMES names are taken; and RangeError when `now` is an invalid Date.
+ *   EmailMcpError when it is over MAX_KEPT_BYTES or all MAX_CORRUPT_NAMES names are taken; and RangeError when `now` is an invalid Date.
  */
 function keepCorrupt(dir, now) {
   const base = join(dir, `${STATE_FILE}.corrupt-${now.toISOString().replace(/:/g, '-')}`);
+  const corrupt = join(dir, STATE_FILE);
+  // The lock is held meanwhile, and the disk may be small.
+  if (statSync(corrupt).size > MAX_KEPT_BYTES) {
+    throw new EmailMcpError(`${STATE_FILE} is over ${MAX_KEPT_BYTES} bytes (16 MiB), too large to be this server's; look at it and remove it`);
+  }
   for (let n = 0; n < MAX_CORRUPT_NAMES; n++) {
     const target = n === 0 ? base : `${base}-${n}`;
     try {
-      copyFileSync(join(dir, STATE_FILE), target, fsConstants.COPYFILE_EXCL);
+      copyFileSync(corrupt, target, fsConstants.COPYFILE_EXCL);
     } catch (err) {
       if (getErrorField(err, 'code') !== 'EEXIST') throw err;
       continue;
@@ -296,8 +304,8 @@ function removeCopy(path) {
 /**
  * mark_checked: this account's entry for `folder` set to `uid` under `uidvalidity`, and the UID stored returned. The
  * file is re-read first and merged: for the same server and UIDVALIDITY the larger UID is kept, so the stored UID
- * never moves backward, and every other entry (accounts no longer configured too) is kept as it is. An entry for
- * another server is replaced whole. Refused, nothing written, past MAX_ACCOUNTS accounts, MAX_STATE_FOLDERS folders or
+ * never moves backward, and every other entry (accounts no longer configured too) is kept as it is. Another
+ * mailbox's entry under the same name is kept too (stateKey). Refused, nothing written, past MAX_ACCOUNTS accounts, MAX_STATE_FOLDERS folders or
  * MAX_STATE_BYTES; a file or folder that can't be written fails naming IMAP_STATE_DIR, saying nothing was marked.
  */
 export async function markChecked(dir, { account, server, folder, uidvalidity, uid, now = new Date() }) {

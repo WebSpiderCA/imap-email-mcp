@@ -23,15 +23,23 @@ const OPERATIONS = ['messageCopy', 'messageDelete', 'messageFlagsAdd', 'messageF
 /** A command's name without "UID", in upper case. */
 const commandName = (command) => command.toUpperCase().replace(/^UID /, '');
 
+/** Whether an error is the mail server's NO or BAD to a command. */
+function hasNoAnswer(err) {
+  const status = getErrorField(err, 'responseStatus');
+  return status === 'NO' || status === 'BAD';
+}
+
+/** Whether the server only asks to wait: Microsoft 365 answers BAD when an account sends commands too fast. */
+const isThrottled = (err) => getErrorField(err, 'code') === 'ETHROTTLE';
+
 /**
- * Whether an error is the mail server's NO or BAD to a command, and not a lost connection or a timeout.
+ * Whether an error is the mail server's NO or BAD to a command, and not a lost connection, a timeout or a request to wait.
  *
  * @param err The error, as caught.
  * @return True for a refusal.
  */
 export function isRefusal(err) {
-  const status = getErrorField(err, 'responseStatus');
-  return status === 'NO' || status === 'BAD';
+  return hasNoAnswer(err) && !isThrottled(err);
 }
 
 /**
@@ -80,12 +88,17 @@ export function nameRefusals(client, secret) {
     said.delete(name);
     const result = exec(command, ...rest);
     result.catch((err) => {
-      if (!isRefusal(err)) return;
+      if (!hasNoAnswer(err)) return;
       const text = getErrorField(err, 'responseText');
       const words = typeof text === 'string' ? serverText(text, secret).replaceAll('"', "'") : '';
       const quoted = words ? ` (the server said "${words}")` : '';
       said.set(name, quoted);
       if (!(err instanceof Error)) return;
+      if (isThrottled(err)) {
+        err.message = `The mail server asks to wait before the next command${quoted}: try again in a few minutes`;
+        refusedErrors.set(err, { words: quoted, message: err.message });
+        return;
+      }
       const isRead = name === 'FETCH';
       const message = `The mail server refused ${isRead ? 'to give the emails asked for' : `the command ${name}`}${quoted}`;
       refusedErrors.set(err, { words: quoted, message });
@@ -133,10 +146,17 @@ export const refusalWords = (err) => refusalOf(err)?.words ?? '';
  * could be taken for advice to send it again.
  *
  * @param err The error, as caught.
- * @return The message, as getErrorMessage gives it but for that advice.
+ * @return The message, as getErrorMessage gives it but for that advice; a fixed text when it can't be made text. It never
+ *   throws.
  */
-export const messageWithoutAdvice = (err) =>
-  (err instanceof Error ? refusedErrors.get(err)?.message : undefined) ?? getErrorMessage(err);
+export function messageWithoutAdvice(err) {
+  try {
+    return `${(err instanceof Error ? refusedErrors.get(err)?.message : undefined) ?? getErrorMessage(err)}`;
+  } catch {
+    // Its `message`, or the value itself, can't be made text (an object without a prototype).
+    return 'an error without a readable message';
+  }
+}
 
 /**
  * Put the mail server's words in a text, before what follows in brackets, such as its advice.

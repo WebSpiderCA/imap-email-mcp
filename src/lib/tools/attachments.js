@@ -5,6 +5,7 @@
  * @license MIT
  */
 
+import { shortFilename } from '../format.js';
 import {
   ATTACHMENT_SUBFOLDERS,
   attachmentFolders,
@@ -142,9 +143,13 @@ export const attachmentHandlers = {
       const results = [];
       let stopped;
       for (const a of chosen) {
-        const entry = { index: a.index, ...(a.filename !== undefined ? { filename: a.filename } : {}) };
+        const entry = { index: a.index, ...(a.filename !== undefined ? { filename: shortFilename(a.filename) } : {}) };
         if (stopped) results.push({ ...entry, failed: stopped });
-        else if (results.length >= MAX_SAVES) results.push({ ...entry, failed: `not attempted: at most ${MAX_SAVES} are tried per call; save it with index` });
+        else if (results.length >= 2 * MAX_SAVES) {
+          // An email can have thousands of parts: the rest are in one line.
+          results.push({ failed: `not attempted: ${chosen.length - results.length} more; at most ${MAX_SAVES} are tried per call; save them with index` });
+          break;
+        } else if (results.length >= MAX_SAVES) results.push({ ...entry, failed: `not attempted: at most ${MAX_SAVES} are tried per call; save it with index` });
         else {
           try {
             results.push(await saveAttachment(client, config, folders, uid, a, call));

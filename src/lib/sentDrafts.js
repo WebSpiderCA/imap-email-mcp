@@ -49,14 +49,15 @@ const storedKey = (mailbox, folder, uidValidity, uid) => `${mailbox}:${uidValidi
  * twice. Use `sentDrafts`, the process's one instance: a second one knows nothing of what the first has seen.
  *
  * A call claims its draft twice, both times by the mailbox: with the UID, before anything is read (claimUid), and with
- * the content, right before the send (claimContent), so a draft that got another UID meanwhile (a UIDVALIDITY change) is
+ * the content, once it is read (claimContent), so a draft that got another UID meanwhile (a UIDVALIDITY change) is
  * refused too (FIX-B56). It releases both when it ends. The refusals name the draft's UID, never a key: a key holds the
  * user and the host.
  *
  * With several accounts (B21) the key is the mailbox, not the account's name, so two accounts configured for one mailbox
  * share it and can't send one draft twice. A false refusal is possible, never a double send: two such accounts with
  * different IMAP_DRAFTS_FOLDER settings can each have a draft with the same UID, and two drafts can be byte-identical. It
- * covers send_draft and update_draft only: send_email sends new text, never a stored draft, and another process (a
+ * covers send_draft and update_draft only. What was sent is remembered until the server stops, without a limit: a draft
+ * that was forgotten could go out twice, and one takes a few hundred bytes. send_email sends new text, never a stored draft, and another process (a
  * second server on the same account) isn't seen; the \Deleted check covers a draft it sent.
  */
 export class SentDrafts {
@@ -104,20 +105,24 @@ export class SentDrafts {
   }
 
   /**
-   * Claim a draft by its content, right before it is sent: it may be one that another call knows under another UID. It is
-   * not async, and must not become so: with an await between the checks and the claim, another call could get in between.
-   * Throws InputError, nothing claimed, for a draft that is being sent, whose outcome is unknown, or that was sent.
+   * Claim a draft by its content, right before it is sent, or once update_draft has read it: it may be one that another
+   * call knows under another UID. It is not async, and must not become so: with an await between the checks and the claim, another call could get in between.
+   * Throws InputError, nothing claimed, for a draft that is being sent or replaced and, for a send, for one whose outcome
+   * is unknown or that was sent.
    *
    * @param claim The call's claimUid.
    * @param draft The draft as it was read.
+   * @param use What the call does: "send" (the default) or "update".
    * @return The claim, for what the send finds out and for release.
    */
-  claimContent({ mailbox, uid }, { folder, uidValidity, source }) {
+  claimContent({ mailbox, uid }, { folder, uidValidity, source }, use = 'send') {
     const content = contentKey(mailbox, source);
-    this.refuseInFlight(content, uid, 'send');
+    this.refuseInFlight(content, uid, use);
     const stored = storedKey(mailbox, folder, uidValidity, uid);
     const keys = [content, stored];
-    if (keys.some((key) => this.outcomeUnknown.has(key))) {
+    // An update says itself that the draft was sent (describeSend); only a send is refused for it.
+    const isSend = use === 'send';
+    if (isSend && keys.some((key) => this.outcomeUnknown.has(key))) {
       throw new InputError(
         `Draft UID ${uid} was sent earlier by this server and the SMTP connection failed after the server had it, so it is ` +
           'unknown whether it went out; it is not sent again. Check the Sent folder or with a recipient: if it was not ' +
@@ -125,13 +130,13 @@ export class SentDrafts {
       );
     }
     const sentAt = keys.map((key) => this.sent.get(key)).find(Boolean);
-    if (sentAt) {
+    if (isSend && sentAt) {
       throw new InputError(
         `Draft UID ${uid} was already sent by this server at ${sentAt.toISOString()} (the same message, by its UID or ` +
           'byte for byte); it is not sent again. The copy left in Drafts can be deleted.'
       );
     }
-    this.inFlight.set(content, 'send');
+    this.inFlight.set(content, use);
     return { content, stored };
   }
 

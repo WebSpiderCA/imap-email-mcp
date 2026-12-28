@@ -127,7 +127,7 @@ function sentDate(mail) {
 export const MAX_READ_BYTES = 50 * 1024 * 1024;
 
 /** The most characters of a Message-ID or In-Reply-To header shown: more than the longest line a header may have. */
-const MAX_READ_ID = 1000;
+export const MAX_READ_ID = 1000;
 
 /** The most attachments listed, as many as one download_attachment call saves. The others keep their index. */
 const MAX_LISTED_ATTACHMENTS = 100;

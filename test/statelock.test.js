@@ -19,6 +19,7 @@ import fs, {
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -301,6 +302,49 @@ describe('one state folder, several processes (B66)', { concurrency: true }, () 
       assert.equal(existsSync(join(dir, STATE_FILE)), false, name);
     }
     assert.deepEqual(listing(outside), before);
+  });
+
+  it('locks that a process ended in the middle of making are removed, and one that is still being made is not', async () => {
+    const dir = stateFolder();
+    const gone = await endedPid();
+    /** The folder takeLock makes beside the lock, before it is renamed there. */
+    const unfinished = (letter, { pid, age = 0, host = HOST, holder = true }) => {
+      const folder = join(dir, `${LOCK_FOLDER}.${letter.repeat(24)}.tmp`);
+      mkdirSync(folder);
+      if (holder) mkdirSync(join(folder, `${pid}.${Date.now() - age}.${host}.${'ab'.repeat(12)}`));
+      const time = new Date(Date.now() - age);
+      utimesSync(folder, time, time);
+      return basename(folder);
+    };
+    unfinished('1', { pid: gone });
+    unfinished('2', { pid: 1, age: MINUTE, host: 'f'.repeat(16) });
+    unfinished('3', { holder: false, age: MINUTE });
+    const kept = [
+      unfinished('4', { pid: process.pid }),
+      unfinished('5', { pid: 1, host: 'f'.repeat(16) }),
+      unfinished('6', { holder: false }),
+    ];
+    // Not this server's: it stays, with what is in it.
+    mkdirSync(join(dir, `${LOCK_FOLDER}.${'7'.repeat(24)}.tmp`, 'mine'), { recursive: true });
+    await mark(dir, 'a');
+    assert.deepEqual(marks(dir), { a: 5 });
+    assert.deepEqual(readdirSync(dir).sort(), [STATE_FILE, ...kept, `${LOCK_FOLDER}.${'7'.repeat(24)}.tmp`].sort());
+  });
+
+  it("a state.json too large to be this server's isn't copied: the mark fails and says so", async () => {
+    const dir = stateFolder();
+    const path = join(dir, STATE_FILE);
+    writeFileSync(path, '');
+    truncateSync(path, 16 * 1024 * 1024 + 1);
+    await assert.rejects(mark(dir, 'a'), {
+      message:
+        "IMAP_STATE_DIR: the state could not be written (state.json is over 16777216 bytes (16 MiB), too large to be this server's; " +
+        'look at it and remove it), so nothing was marked checked',
+    });
+    assert.deepEqual(readdirSync(dir), [STATE_FILE]);
+    truncateSync(path, 2 * 1024 * 1024);
+    await mark(dir, 'a');
+    assert.equal(readdirSync(dir).length, 2, 'a smaller one is kept beside the new file');
   });
 
   it('a corrupt file whose 100 names are all taken fails the mark and stays as it is', async () => {

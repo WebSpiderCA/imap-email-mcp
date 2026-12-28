@@ -57,15 +57,17 @@ drafts that they used to take (all under Changed below). Results have more in th
 
 - **`send_draft` never sends a draft twice when it couldn't be removed from Drafts.** When the server refused to flag the
   sent draft, or Drafts couldn't be reopened, a second `send_draft` sent it again. The server remembers such a draft by its
-  content and its UID and refuses it, until it restarts; an edited draft can be sent. A draft that is being sent, or whose
-  send ended "unknown whether it was sent", is refused by its content too.
+  content and its UID and refuses it, until it restarts; an edited draft can be sent. A draft that is being sent or
+  changed, or whose send ended "unknown whether it was sent", is refused by its content too, also when the mail server gives
+  it another UID meanwhile.
 - **`update_draft` no longer makes a sent draft look unsent.** For a draft that was sent, or may have been, and is still in
   Drafts, a call that changes nothing is refused. With a change, the result says so (`sent_before`). A draft that is being
-  sent can't be changed meanwhile. When the sender changes to `EMAIL_FROM`, the result has `from_changed`.
+  sent can't be changed meanwhile. When the sender changes to `EMAIL_FROM`, also from no
+  sender at all, the result has `from_changed`.
 - **`send_email` no longer sends an email without a sender.** With a login that isn't an address and no address in
   `EMAIL_FROM`, it sent the email without a From. It is refused now, as `send_draft` always did. `create_draft` and
   `update_draft` say `no_from` for such a draft.
-- **`send_email` answers in time when the IMAP server is silent after the send.** Saving the copy in Sent waited up to 5
+- **`send_email` and `send_draft` answer in time when the IMAP server is silent after the send.** Saving the copy in Sent waited up to 5
   minutes, but many clients give up after 60 seconds, so that an email that had gone out looked like a failure. The wait is
   `IMAP_CONNECTION_TIMEOUT` (15 seconds) now, and longer for a large message; `sent_copy` says that the copy may be missing.
 - **After the SMTP server has accepted a message, the result is always `sent: true`.** A few failures after that could make
@@ -76,17 +78,20 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **`send_draft` leaves out a mail program's own notes in the draft,** such as Thunderbird's `Fcc` and `X-Identity-Key`.
 - **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
   at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
-  attachments, and each says how many it leaves out. The line above a quote ("... wrote:") is one short line.
+  attachments, and each says how many it leaves out. So do the results of a draft and a send, for the addresses and files in
+  them (`accepted_not_listed`, `kept_attachments_not_listed`). The line above a quote ("... wrote:") is one short line.
 - **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
   recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
 - **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**
+- **A mail server that asks to wait is no longer said to have refused.** Microsoft 365 does so when commands come too fast; the
+  error says to try again in a few minutes.
 - **Server processes sharing one `IMAP_STATE_DIR` no longer lose each other's marks.** A mark takes a lock in the folder
   (`state.lock`) and waits for it at most 5 seconds. Two servers that give different mailboxes the same account name
   (`default`) no longer replace each other's marks. The file's format is unchanged; every process must be this version.
 - **In a read across accounts, a mail server that keeps sending without ever answering no longer holds up the others for
   ever:** its account fails after 10 minutes, or after `IMAP_SOCKET_TIMEOUT` when that is longer.
 - **`all_folders` leaves out Trash when `IMAP_TRASH_FOLDER` names it without the server's prefix** or in another letter case.
-- **Downloads made at the same time stay under `MAX_RECEIVED_BYTES` together,** and `download_attachment` lists the files it
+- **Downloads that one server makes at the same time stay under `MAX_RECEIVED_BYTES` together,** and `download_attachment` lists the files it
   saved when a later one fails unexpectedly.
 - **A blank `IMAP_CONNECTION_TIMEOUT` counts as not set,** so it no longer hides `IMAP_AUTH_TIMEOUT`.
 - Linux: a stored password that isn't UTF-8 is refused at startup, as on Windows and macOS. `SIGNATURE_FILE` can't be a file

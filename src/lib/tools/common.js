@@ -18,7 +18,7 @@ import {
 } from '../compose.js';
 import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB } from '../constants.js';
 import { InputError } from '../errors.js';
-import { codePointCut, hasFlag } from '../format.js';
+import { codePointCut, hasFlag, shownFiles } from '../format.js';
 import { MAX_READ_MIB } from '../message.js';
 import { PREVIEW_CHARS } from '../messageParts.js';
 import { newerInThread } from '../thread.js';
@@ -262,7 +262,7 @@ async function latestCheck(client, config, folder, uid) {
 export const replyResult = (mail) => (mail.replyToLatest ? { reply_to_latest: mail.replyToLatest } : {});
 
 /** A result's forwarded_attachments, for a forward with include_attachments (B14). */
-export const forwardedResult = (mail) => (mail.forwardedAttachments ? { forwarded_attachments: mail.forwardedAttachments } : {});
+export const forwardedResult = (mail) => (mail.forwardedAttachments ? (mail.forwardedAttachments.length ? shownFiles('forwarded_attachments', mail.forwardedAttachments) : { forwarded_attachments: [] }) : {});
 
 /**
  * update_draft's and send_draft's check that the message is a draft: it has the \\Draft flag, in any case (2.1.1,

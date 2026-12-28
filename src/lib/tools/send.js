@@ -4,7 +4,8 @@
  * @license MIT
  */
 
-import { simpleParser } from 'mailparser';
+import { MAX_READ_ID } from '../message.js';
+import { parse } from '../mailText.js';
 import { attachedList, outboxAttachments } from '../attachments.js';
 import {
   attachFiles,
@@ -18,8 +19,8 @@ import {
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from '../constants.js';
 import { InputError, SendOutcomeUnknownError } from '../errors.js';
 import { openFolder } from '../folderCommands.js';
-import { hasFlag } from '../format.js';
-import { requireSpecialFolder, withImap, withShortTimeout } from '../imapClient.js';
+import { hasFlag, sentTo, shortText } from '../format.js';
+import { requireSpecialFolder, shortenTimeout, withImap, withShortTimeout } from '../imapClient.js';
 import { assertExists, mayBeLeft, originalMessage, removeOne } from '../move.js';
 import {
   appendSent,
@@ -67,21 +68,6 @@ const SENT_DRAFT_MESSAGES = {
 };
 
 /**
- * What a result says of a value caught after the send. It never throws: the mail has gone out.
- *
- * @param err The caught value: anything.
- * @return Its `message` as a template writes it ("undefined" when it has none); "null" or "undefined" for those; a
- *   fixed text when the `message` can't be made text.
- */
-function failureText(err) {
-  try {
-    return err === null || err === undefined ? String(err) : `${messageWithoutAdvice(err)}`;
-  } catch {
-    return 'an error without a readable message';
-  }
-}
-
-/**
  * A result's sent_copy when saving it failed.
  *
  * @param client The connection it was being saved on.
@@ -91,8 +77,8 @@ function failureText(err) {
  */
 const sentCopyFailed = (client, err) =>
   client.usable
-    ? `failed: ${failureText(err)}`
-    : `failed: the connection was lost, or the IMAP server did not answer in time (${failureText(err)}), so the copy may or may not be in Sent`;
+    ? `failed: ${messageWithoutAdvice(err)}`
+    : `failed: the connection was lost, or the IMAP server did not answer in time (${messageWithoutAdvice(err)}), so the copy may or may not be in Sent`;
 
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 
@@ -155,21 +141,19 @@ export function sendTools(config) {
 
 export const sendHandlers = {
   /**
-   * send_email: send a new message, a reply (reply_to_uid) or a forward (forward_uid) over SMTP now, then save a copy in
-   * Sent (unless SMTP_SAVE_SENT or the provider's own copy says not to: sentCopySkipped) and flag a reply's original
-   * \Answered. A new message needs no IMAP connection before it is sent. The size check (checkMessageSize) is only for a
-   * message with files or a forward's attachments.
+   * send_email: send a new message, a reply (reply_to_uid) or a forward (forward_uid) over SMTP now, then save a copy in Sent (unless
+   * SMTP_SAVE_SENT or the provider's own copy says not to: sentCopySkipped) and flag a reply's original
+   * \Answered. A new message needs no IMAP
+   * connection before it is sent. The size check (checkMessageSize) is only for a message with attachments.
    *
    * @param config The account's config: ALLOW_SEND, SMTP_SAVE_SENT, its SMTP and IMAP settings, EMAIL_FROM, the Sent
    *   folder's override, and the signature's and ATTACHMENT_DIR's settings.
-   * @param given The call's arguments (untrusted). A Markdown body (bodyArgs), a forward's (forwardOptions, which also
-   *   needs a `to`) and attachments (outboxAttachments) are checked first, before any connection; so are the others of a
-   *   new message (replyOptions, mailFromArgs). For a reply or a forward the others are checked after connecting (draftFromArgs).
-   * @return A promise of SendEmailResult. Rejects, nothing sent, in this order: with InputError when sending is off,
-   *   there is no SMTP host (SMTP_HOST, else IMAP_HOST) or EMAIL_FROM has no address; as bodyArgs, forwardOptions and outboxAttachments throw; for a
-   *   reply or a forward, as withImap and draftFromArgs reject; for a new message, as replyOptions and mailFromArgs throw; as
-   *   buildRaw rejects and checkMessageSize throws. Then rejects as sendMessage does when the send fails: with "unknown
-   *   whether it was sent" (D13) when the connection failed after the server had the message.
+   * @param args The call's arguments (untrusted). Those of a new message are all checked before any connection; for
+   *   a reply or a forward, the ones that need the original are checked after connecting (draftFromArgs).
+   * @return A promise of the tool's result. Rejects, nothing sent, when sending is off, there is no SMTP host
+   *   (SMTP_HOST, else IMAP_HOST), EMAIL_FROM has no address, or an argument is wrong. Then rejects as sendMessage does
+   *   when the send fails: with "unknown whether it was sent" (D13) when the connection failed after the server had the
+   *   message.
    */
   async send_email(config, args) {
     if (!config.allowSend) throw new InputError(SEND_DISABLED.send_email);
@@ -222,7 +206,7 @@ export const sendHandlers = {
           isDone = true;
         });
       } catch (err) {
-        const failed = `failed: ${failureText(err)}`;
+        const failed = `failed: ${messageWithoutAdvice(err)}`;
         if (isDone) disconnect = failed;
         // `??=` keeps what the callback had already set before it threw.
         sentCopy ??= failed;
@@ -233,8 +217,7 @@ export const sendHandlers = {
     return {
       sent: true,
       message_id: info.messageId,
-      accepted: info.accepted,
-      rejected: info.rejected,
+      ...sentTo(info),
       // Never null here: the callback or the catch set it when no skip did. tsc doesn't follow the callback's assignment.
       sent_copy: sentCopy,
       ...(answered !== undefined ? { answered } : {}),
@@ -319,7 +302,7 @@ export const sendHandlers = {
         if (msg.source.length > MAX_SEND_BYTES) throw tooBig(msg.source.length);
 
         // Recipients from the parsed headers (address objects, never display text); the body isn't needed.
-        const parsed = await simpleParser(Buffer.from(`${splitHeaders(msg.source).header}\r\n\r\n`, 'latin1'));
+        const parsed = await parse(Buffer.from(`${splitHeaders(msg.source).header}\r\n\r\n`, 'latin1'));
         refuseNameless(parsed, uid, ['to', 'cc', 'bcc'], 'nothing was sent');
         const to = envelopeRecipients(parsed);
         if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
@@ -344,6 +327,7 @@ export const sendHandlers = {
 
         // Sent. Recorded first, before anything that can fail: from here on a second call must not send it.
         sentDrafts.recordSent(claim, date);
+        shortenTimeout(client, config, msg.source.length);
         // Nothing below throws: a failure is reported next to sent: true, so it never reads as "try again".
         // partial comes from these states, never from the wording of the messages.
         let copyFailed = false;
@@ -371,7 +355,7 @@ export const sendHandlers = {
             draft = draftNotRemoved(`the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message`);
           }
         } catch (err) {
-          draft = draftNotRemoved(failureText(err));
+          draft = draftNotRemoved(messageWithoutAdvice(err));
         }
         // A reply (In-Reply-To): \Answered on its original in INBOX (B25). Never an error, and never partial: the draft
         // is sent either way, and a retry would not set it.
@@ -379,15 +363,14 @@ export const sendHandlers = {
         try {
           answered = await markAnsweredById(client, parsed);
         } catch (err) {
-          answered = `failed: ${failureText(err)}`;
+          answered = `failed: ${messageWithoutAdvice(err)}`;
         }
         const partial = copyFailed || draftLeft;
         done.result = {
           sent: true,
           ...(partial ? { partial: true } : {}),
-          message_id: parsed.messageId ?? null,
-          accepted: info.accepted,
-          rejected: info.rejected,
+          message_id: shortText(parsed.messageId, MAX_READ_ID) ?? null,
+          ...sentTo(info),
           sent_copy: sentCopy,
           draft,
           ...(answered !== undefined ? { answered } : {}),
@@ -399,7 +382,7 @@ export const sendHandlers = {
       if (done.failed) throw done.failed.error;
       if (!done.result) throw err;
       // The draft is sent: a connection that failed to close is reported, not thrown.
-      return { ...done.result, disconnect: `failed: ${failureText(err)}` };
+      return { ...done.result, disconnect: `failed: ${messageWithoutAdvice(err)}` };
     } finally {
       sentDrafts.release(uidClaim, claimed);
     }

@@ -121,6 +121,38 @@ export function shortFilename(filename) {
   return `${chars.slice(0, MAX_FILENAME - FILENAME_END).join('')}…${chars.slice(-FILENAME_END).join('')}`;
 }
 
+/** The most files or addresses that one list in a result has. */
+const MAX_IN_RESULT = 100;
+
+/**
+ * A result's list of files whose names a sender chose, with a limit, as get_email's attachments have.
+ *
+ * @param field The list's name in the result.
+ * @param files The files; a `filename` is shortened when it is very long.
+ * @return The field, and `<field>_not_listed` when there are more files than MAX_IN_RESULT; no field without files.
+ */
+export function shownFiles(field, files) {
+  if (!files.length) return {};
+  const list = files.slice(0, MAX_IN_RESULT).map((file) => ({ ...file, filename: shortFilename(file.filename) }));
+  return { [field]: list, ...(files.length > list.length ? { [`${field}_not_listed`]: files.length - list.length } : {}) };
+}
+
+/**
+ * Whom the SMTP server took and refused, for a result: an email can have thousands of recipients.
+ *
+ * @param info What sendMessage gave.
+ * @return `accepted` and `rejected`, at most MAX_IN_RESULT of each, and `accepted_not_listed` or `rejected_not_listed`
+ *   with how many more there are.
+ */
+export function sentTo({ accepted, rejected }) {
+  const out = {};
+  for (const [field, list] of Object.entries({ accepted, rejected })) {
+    out[field] = list.slice(0, MAX_IN_RESULT);
+    if (list.length > MAX_IN_RESULT) out[`${field}_not_listed`] = list.length - MAX_IN_RESULT;
+  }
+  return out;
+}
+
 /**
  * An address list as formatAddresses writes it, with a limit; how many addresses were left out is always said.
  *

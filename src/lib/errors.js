@@ -55,8 +55,6 @@ export const getErrorField = (err, field) =>
   (typeof err === 'object' && err !== null) || typeof err === 'function' ? Reflect.get(err, field) : undefined;
 
 /**
-
-/**
  * What a result says of a caught value, which may be anything.
  *
  * @param err The caught value.

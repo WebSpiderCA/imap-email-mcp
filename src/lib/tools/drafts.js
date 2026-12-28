@@ -22,7 +22,7 @@ import {
 import { NO_CONTENT_ACCESS } from '../constants.js';
 import { ImapError, InputError } from '../errors.js';
 import { openFolder, saveMessage } from '../folderCommands.js';
-import { formatAddresses, hasFlag } from '../format.js';
+import { hasFlag, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText, shownFiles } from '../format.js';
 import { requireSpecialFolder, withImap } from '../imapClient.js';
 import { MAX_READ_MIB, publicMessage, readMessage } from '../message.js';
 import { extractMessageIds, firstId, replyableId } from '../messageIds.js';
@@ -112,6 +112,28 @@ function keptRecipients(value) {
 }
 
 /**
+ * A draft's recipients as a result shows them, with get_email's limit on how many: " +<n>" at the end when n more aren't
+ * shown.
+ *
+ * @param entries keptRecipients' list: address objects, and groups that name no one as text.
+ * @return The text; "" for none.
+ */
+function shownRecipients(entries) {
+  const shown = [];
+  let length = 0;
+  for (const entry of entries.slice(0, READ_ADDRESSES.count)) {
+    const text = typeof entry === 'string' ? shortText(entry, MAX_SHOWN_GROUP) : shortAddresses([entry], READ_ADDRESSES);
+    length += text.length;
+    if (shown.length && length > READ_ADDRESSES.chars) break;
+    shown.push(text);
+  }
+  return shown.join(', ') + (shown.length < entries.length ? ` +${entries.length - shown.length}` : '');
+}
+
+/** The most of a group's text that a result shows, in code points: as much as of an address. */
+const MAX_SHOWN_GROUP = 320;
+
+/**
  * A draft's addresses as they were written, read back from its bytes as send_draft will read them, so what a result says
  * is who the draft goes to, also when a computed address reads back differently.
  *
@@ -124,9 +146,7 @@ async function savedAddresses(raw) {
   const saved = await simpleParser(Buffer.from(`${header}\r\n`, 'latin1'));
   const out = saved.from?.value.some((a) => a.address) ? {} : { no_from: NO_FROM };
   for (const field of ['to', 'cc', 'bcc']) {
-    const text = (keptRecipients(saved[field]) ?? [])
-      .map((entry) => (typeof entry === 'string' ? entry : formatAddresses([entry])))
-      .join(', ');
+    const text = shownRecipients(keptRecipients(saved[field]) ?? []);
     if (text) out[field] = text;
   }
   return out;
@@ -237,7 +257,7 @@ export const draftHandlers = {
         created: true,
         folder,
         uid: res.uid ?? null,
-        subject: mail.subject,
+        subject: shortText(mail.subject, MAX_READ_SUBJECT),
         ...addresses,
         ...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
         ...replyResult(mail),
@@ -259,6 +279,7 @@ export const draftHandlers = {
     const signature = signatureOption(args) && (newBody || newHtml) ? composeSignature(config) : null;
     // Claimed before anything is read, so that the draft isn't sent while it is replaced.
     const claim = sentDrafts.claimUid(config, uid, 'update');
+    let claimed;
     const work = withImap(config, async (client) => {
       const folder = await requireSpecialFolder(client, config, 'drafts');
       const old = await readMessage(client, folder, uid, { maxChars: Infinity, includeHtml: true, structure: false, keepCidLinks: true });
@@ -267,13 +288,14 @@ export const draftHandlers = {
       requireDraftFlag(old.flags, uid);
       // UIDs are only unique within one UIDVALIDITY: checked again before the old one is removed (CS7).
       const validity = client.mailbox?.uidValidity;
+      // By its content too: the server may have given the draft another UID since, or do so while it is replaced.
+      claimed = sentDrafts.claimContent(claim, { folder, uidValidity: validity, source: old._source }, 'update');
       const p = old._raw;
       // A field that is kept must hold only recipients that can be read, or the new version would lose one (2.3.2).
       const keptFields = ['to', 'cc', 'bcc'].filter((key) => !recipients[key]);
       refuseNameless(p, uid, keptFields, 'the draft is unchanged');
       const oldFrom = keptAddresses(p.from)?.[0];
-      const isFromChanged =
-        oldFrom !== undefined && oldFrom.address.toLowerCase() !== senderAddress(config.from)?.toLowerCase();
+      const isFromChanged = oldFrom?.address.toLowerCase() !== senderAddress(config.from)?.toLowerCase();
       // A draft that went out, or may have, and is still here: a new version of it would be sent as a second email.
       const sentBefore =
         sentDrafts.describeSend(claim, { folder, uidValidity: validity, source: old._source }) ??
@@ -362,14 +384,14 @@ export const draftHandlers = {
             : originalMessage(client, OLD_DRAFT_MESSAGES, removed),
         ...(sentBefore ? { sent_before: `${sentBefore}. Sending the new version sends a second email` } : {}),
         ...(isFromChanged
-          ? { from_changed: { from: formatAddresses([oldFrom]) ?? '', to: senderAddress(config.from) ?? null } }
+          ? { from_changed: { from: oldFrom ? shortAddresses([oldFrom], READ_ADDRESSES) : null, to: senderAddress(config.from) ?? null } }
           : {}),
         ...saved,
         ...(newBody && !newHtml && p.html ? { html: HTML_KEPT } : {}),
         ...(files ? { attachments: attachedList(files) } : {}),
-        ...(kept.length ? { kept_attachments: kept.map((a) => ({ filename: a.filename || undefined, size: a.content.length })) } : {}),
+        ...shownFiles('kept_attachments', kept.map((a) => ({ filename: a.filename || undefined, size: a.content.length }))),
       };
     });
-    return work.finally(() => sentDrafts.release(claim, undefined));
+    return work.finally(() => sentDrafts.release(claim, claimed));
   },
 };

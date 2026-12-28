@@ -117,6 +117,19 @@ export function withShortTimeout(account, upload = 0) {
   return { ...account, imap: { ...account.imap, socketTimeout: Math.min(short, socketTimeout) } };
 }
 
+/**
+ * Give an open connection's server, from now on, no more time than withShortTimeout gives a new one: something is done that
+ * the caller is waiting to hear of, such as a sent draft.
+ *
+ * @param client The connected client.
+ * @param account The account's config.
+ * @param upload How many bytes one command uploads.
+ */
+export function shortenTimeout(client, account, upload) {
+  // imapflow sets its socketTimeout on the socket once, as it connects; its own handler stays.
+  client.socket?.setTimeout?.(withShortTimeout(account, upload).imap.socketTimeout);
+}
+
 export async function withImap(config, fn) {
   const requireStartTls = !config.imap.secure && config.imap.requireTls;
   const client = new ImapFlow({

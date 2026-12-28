@@ -1449,6 +1449,17 @@ describe('2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
     assert.match(calls[0].args[2], /^0081;[0-9a-f]+;imap-email-mcp;$/);
     assert.equal(calls[0].args[3], '/m/received/x.pdf');
     assert.equal(calls[0].options.shell, undefined);
+    const { IMAP_PASSWORD, SMTP_PASSWORD } = process.env;
+    Object.assign(process.env, { IMAP_PASSWORD: 'pw-one', SMTP_PASSWORD: 'pw-two' });
+    try {
+      await markFromInternet('/m/x', { platform: 'darwin', execFile: exec(false) });
+    } finally {
+      delete process.env.IMAP_PASSWORD;
+      delete process.env.SMTP_PASSWORD;
+      Object.assign(process.env, JSON.parse(JSON.stringify({ IMAP_PASSWORD, SMTP_PASSWORD })));
+    }
+    const { env } = calls.at(-1).options;
+    assert.ok(env && !JSON.stringify(env).includes('pw-'), 'the program does not get the passwords');
     assert.equal(await markFromInternet('/m/x', { platform: 'darwin', execFile: exec(true) }), 'the quarantine attribute could not be set (exit 1)');
     assert.equal(await markFromInternet('/m/x', { platform: 'linux' }), false, 'no such mark on Linux');
     const { mcp, received } = await client({}, (config) => {

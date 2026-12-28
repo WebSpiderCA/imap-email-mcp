@@ -11,7 +11,7 @@ import { fetchAttachment, leastSize, MAX_SAVES, MIME_TYPE, riskyName, safeFileNa
 import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from './constants.js';
 import { EncodingMismatch, InputError } from './errors.js';
 import { openFolder } from './folderCommands.js';
-import { codePointCut, dateValue, formatAddresses, shortText, withoutFinalBreaks } from './format.js';
+import { codePointCut, dateValue, formatAddresses, READ_ADDRESSES, shortAddresses, shortText, withoutFinalBreaks } from './format.js';
 import { MAX_HTML_CHARS, readMail } from './mailText.js';
 import { MAX_READ_BYTES, MAX_READ_MIB } from './message.js';
 import { extractMessageIds, firstId, replyableId } from './messageIds.js';
@@ -680,7 +680,7 @@ export function mailFromArgs(config, args, reply, { replyAll }, fwd) {
     const fromAddress = reply.from?.address?.toLowerCase();
     if (reply.replyTo.some((a) => a.address.toLowerCase() !== fromAddress)) {
       Object.defineProperty(mail, 'replyToDiffers', {
-        value: { from: formatAddresses(reply.from ? [reply.from] : []) ?? null, reply_to: formatAddresses(reply.replyTo) },
+        value: { from: shortAddresses(reply.from ? [reply.from] : [], READ_ADDRESSES) ?? null, reply_to: shortAddresses(reply.replyTo, READ_ADDRESSES) },
         enumerable: false,
       });
     }

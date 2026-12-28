@@ -173,6 +173,34 @@ function takeLock(dir) {
   }
 }
 
+/** A lock that was being made: `state.lock.<token>.tmp`, with the holder's folder in it. */
+const UNFINISHED_LOCK = /^state\.lock\.[0-9a-f]{24}\.tmp$/;
+
+/**
+ * Remove the locks that a process ended in the middle of making (takeLock's temporary folder). Only an empty holder's
+ * folder is ever removed, and only when its process is gone from this host or it is over STALE_MS old; if that process
+ * was only paused, its rename fails and it starts again.
+ *
+ * @param dir The state folder. Nothing in it is an error here: what can't be removed stays for the next change.
+ */
+function removeUnfinished(dir) {
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!UNFINISHED_LOCK.test(name)) continue;
+      const made = join(dir, name);
+      const holders = readdirSync(made);
+      const [, pid, time, host] = HOLDER_NAME.exec(holders[0] ?? '') ?? [];
+      const isGone = host === getHostId() && isProcessGone(Number(pid));
+      const since = holders.length ? Number(time) : lstatSync(made).mtimeMs;
+      if (!isGone && !(Math.abs(Date.now() - since) > STALE_MS)) continue;
+      for (const holder of holders) rmdirSync(join(made, holder));
+      rmdirSync(made);
+    }
+  } catch {
+    // Another process is at it, or something that this server didn't make is in the way.
+  }
+}
+
 /** Delete the new files in a holder's folder: this process's own, or those of a stale lock it took over. */
 function removeNewFiles(folder) {
   for (const name of readdirSync(folder)) if (NEW_FILE.test(name)) unlinkSync(join(folder, name));
@@ -258,6 +286,7 @@ export async function withStateLock(dir, file, work, createError) {
         const held = folder;
         // Before the file is read: with an old holder's new file gone, a rename it had already begun fails too.
         runLockStep(() => removeNewFiles(held));
+        removeUnfinished(dir);
         return work((text) => runLockStep(() => replaceFile(held, join(dir, file), text)));
       }
     } catch (err) {
