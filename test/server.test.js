@@ -1360,7 +1360,7 @@ const b6Archive = () => ({
   messages: [
     { raw: 'Subject: archived needle\r\nMessage-ID: <b6-arch@example.com>\r\n\r\nneedle archived', internaldate: new Date('2026-03-20T12:00:00Z') },
     { raw: 'Subject: archived file\r\nMessage-ID: <b6-file@example.com>\r\n' + mime('mixed', ['Content-Type: text/plain\r\n\r\nfile', 'Content-Type: application/zip; name=z.zip\r\n\r\nPK']), internaldate: new Date('2026-02-01T12:00:00Z') },
-    { raw: 'Subject: b6 message 11\r\nMessage-ID: <b6-11@example.com>\r\n\r\nPlain part wins', internaldate: new Date('2026-03-11T12:00:00Z') },
+    { raw: 'From: s11@example.com\r\nSubject: b6 message 11\r\nMessage-ID: <b6-11@example.com>\r\n\r\nPlain part wins', internaldate: new Date('2026-03-11T12:00:00Z') },
   ],
 });
 const needle = (where) => ({ messages: [{ raw: `Subject: ${where} needle\r\nMessage-ID: <b6-${where}@example.com>\r\n\r\nneedle in ${where}`, internaldate: new Date('2026-03-25T12:00:00Z') }] });
@@ -1769,11 +1769,11 @@ for (const layout of Object.keys(LAYOUTS)) {
         assert.match(tool(name).description, /one email \(uid\), or many \(uids\)/, name);
       }
       assert.deepEqual(tool('move_email').inputSchema.required, ['target_folder']);
-      assert.match(tool('move_email').description, /partial: true there means the UIDs in partial_uids were copied but are still in the source folder: do not retry those/);
+      assert.match(tool('move_email').description, /partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source folder: do not retry those/);
       assert.match(tool('move_email').description, /not_attempted lists the UIDs left untouched because the connection was lost/);
       assert.match(tool('move_email').description, /"its state is unknown" where the connection was lost during it \("The connection was lost while moving UID <uid> to "<folder>" \(its state is unknown: check both folders before retrying\)": it may have been copied or moved\)/);
       assert.doesNotMatch(tool('move_email').description, /failed gives the reason for each UID the server refused \(nothing changed/);
-      assert.match(tool('mark_email').description, /not_updated \(the server refused a change for those, or the connection was lost during it; the other change may have been made; marking them again is safe\) and not_attempted/);
+      assert.match(tool('mark_email').description, /not_updated \(the server refused a change for those or asked to wait, or the connection was lost during it; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/);
       assert.match(tool('mark_email').description, /flags_added and flags_removed are the changes asked for, made on the updated UIDs/);
     });
 
@@ -1910,7 +1910,7 @@ for (const layout of Object.keys(LAYOUTS)) {
         assert.deepEqual([properties.uids.type, properties.uids.items, properties.uids.minItems, properties.uids.maxItems], ['array', { type: 'integer', minimum: 1 }, 1, 200]);
         assert.ok(!required.includes('uid'), 'uid is optional now');
         assert.match(tool.description, /^Move one email \(uid\), or many \(uids\), to Trash/);
-        assert.match(tool.description, /partial and partial_uids: copied to Trash but still in the folder, do not retry those/);
+        assert.match(tool.description, /partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those/);
         assert.match(tool.description, /with deleted_to, the Trash folder, in place of to/);
         assert.match(tool.description, /uids in the Trash folder itself \(by any spelling of its name\) are refused: a delete with uids never deletes for good/);
       }
@@ -2535,7 +2535,7 @@ describe('send_draft after the send', () => {
   });
 
   it('a draft only flagged \\Deleted is not partial on its own, but is when the Sent copy failed too', async () => {
-    const flagged = 'flagged \\Deleted, not removed (your mail client will purge it)';
+    const flagged = 'flagged \\Deleted, not removed (the server said "No") (your mail client will purge it)';
     await run([refuse('UID EXPUNGE')], (res, left) => {
       assert.equal(res.partial, undefined, 'sent, and the draft flagged: nothing to report');
       assert.equal(res.draft, flagged);
@@ -3342,8 +3342,8 @@ describe('configuration', () => {
     assert.match(tool('send_draft').description, /cannot be undone/);
     assert.match(tool('send_draft').description, /A draft larger than 25 MiB is refused before anything is sent/);
     assert.match(tool('delete_email').description, /permanent=true, remove it for good \(cannot be undone\): there is no copy in Trash/);
-    assert.match(tool('delete_email').description, /\(source_message says what happened to the original\)/);
-    assert.match(tool('delete_email').description, /With permanent=true.*deleted: false means nothing was removed.*partial: true/);
+    assert.match(tool('delete_email').description, /\(source_message says where it still is\)/);
+    assert.match(tool('delete_email').description, /With permanent=true.*deleted: false means that it was not.*partial: true/);
     for (const name of ['list_emails', 'search_emails', 'list_drafts']) {
       assert.equal(tool(name).inputSchema.properties.previews.type, 'boolean', `${name} takes previews`);
       assert.match(tool(name).description, /seen, flagged, has_attachments .*preview: up to 160 characters/, `${name}: the fields`);
@@ -3501,7 +3501,7 @@ describe('a server that refuses to copy', () => {
       ['delete_email', { uid: 9 }, LAYOUTS.plain.trash],
     ]) {
       const res = await call(mcp, tool, args);
-      assert.match(res.error, /Server refused to copy UID 9 to ".*"; nothing changed/, tool);
+      assert.match(res.error, /Server refused to copy UID 9 to ".*" \(the server said "No"\); nothing changed/, tool);
       assert.ok(!(await inspect(port, 'INBOX')).find((m) => m.uid === 9).flags.includes('\\Deleted'), `${tool}: original not flagged`);
       assert.ok(!(await inspect(port, target)).some((m) => m.parsed.subject === 'Message 9'), `${tool}: no copy`);
     }
@@ -3539,7 +3539,7 @@ describe('servers that refuse part of a move', () => {
   it('a refused MOVE and COPY change nothing', async () => {
     await withServer('gmail', [refuse('UID MOVE'), refuse('UID COPY')], async (mcp, port) => {
       const moved = await call(mcp, 'move_email', { uid: 9, target_folder: 'Archive' });
-      assert.match(moved.error, /Server refused to move or copy UID 9 to "Archive"; nothing changed/);
+      assert.match(moved.error, /Server refused to move or copy UID 9 to "Archive" \(the server said "No"\); nothing changed/);
       assert.ok((await inspect(port, 'INBOX')).some((m) => m.uid === 9 && !m.flags.includes('\\Deleted')));
       assert.ok(!(await inspect(port, 'Archive')).some((m) => m.parsed.subject === 'Message 9'));
     });
@@ -3660,7 +3660,7 @@ describe('bulk mark and move on servers that refuse or drop part of it (B7)', ()
       assert.ok(!res.error, res.error);
       assert.deepEqual([res.moved, res.partial, res.not_attempted], [[13, 17], undefined, undefined]);
       assert.deepEqual(Object.keys(res.failed), ['15']);
-      assert.match(res.failed[15], /^Server refused to copy UID 15 to "INBOX\.Archive"; nothing changed$/);
+      assert.match(res.failed[15], /^Server refused to copy UID 15 to "INBOX\.Archive" \(the server said "No"\); nothing changed$/);
       assert.equal(res.source_message[15], undefined);
       assert.ok(!(await inspect(port, 'INBOX')).find((m) => m.uid === 15).flags.includes('\\Deleted'));
       assert.deepEqual((await inspect(port, LAYOUTS.plain.archive)).map((m) => m.parsed.subject).sort(), ['Message 13', 'Message 17']);
@@ -5456,7 +5456,7 @@ describe('2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)', () => {
     const d = await newest('Re: from me');
     assert.deepEqual(d.parsed.to.value.map((a) => a.address), ['zed@example.com']);
     assert.deepEqual(d.parsed.cc.value.map((a) => a.address), ['yan@example.com']);
-    assert.match((await call(mcp, 'create_draft', { reply_to_uid: 6, reply_to_folder: L.odd, cc: 'nobody', body: 'x' })).error, /No one to reply to: cc has no address/);
+    assert.match((await call(mcp, 'create_draft', { reply_to_uid: 6, reply_to_folder: L.odd, cc: 'nobody:;', body: 'x' })).error, /No one to reply to: cc has no address/);
   });
 
   it('reply_to_uid: null is not given, as every other optional argument (CO10)', async () => {
@@ -5652,6 +5652,17 @@ describe('2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
     assert.match(calls[0].args[2], /^0081;[0-9a-f]+;imap-email-mcp;$/);
     assert.equal(calls[0].args[3], '/m/received/x.pdf');
     assert.equal(calls[0].options.shell, undefined);
+    const { IMAP_PASSWORD, SMTP_PASSWORD } = process.env;
+    Object.assign(process.env, { IMAP_PASSWORD: 'pw-one', SMTP_PASSWORD: 'pw-two' });
+    try {
+      await markFromInternet('/m/x', { platform: 'darwin', execFile: exec(false) });
+    } finally {
+      delete process.env.IMAP_PASSWORD;
+      delete process.env.SMTP_PASSWORD;
+      Object.assign(process.env, JSON.parse(JSON.stringify({ IMAP_PASSWORD, SMTP_PASSWORD })));
+    }
+    const { env } = calls.at(-1).options;
+    assert.ok(env && !JSON.stringify(env).includes('pw-'), 'the program does not get the passwords');
     assert.equal(await markFromInternet('/m/x', { platform: 'darwin', execFile: exec(true) }), 'the quarantine attribute could not be set (exit 1)');
     assert.equal(await markFromInternet('/m/x', { platform: 'linux' }), false, 'no such mark on Linux');
     const { mcp, received } = await client({}, (config) => {
@@ -7449,7 +7460,7 @@ describe('2.2 sweep: update_draft appends before Drafts is opened read-write (2.
       const res = await call(mcp, 'update_draft', { uid: made.uid, body: 'two' });
       assert.equal(res.updated, true, JSON.stringify(res));
       assert.equal(res.partial, true);
-      assert.equal(res.old_draft, 'still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)');
+      assert.equal(res.old_draft, 'still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (the server said "No") (do not retry)');
       const drafts = await inspect(imap.address().port, LAYOUTS.gmail.drafts);
       assert.deepEqual(drafts.filter((m) => /x1 refused/.test(m.parsed.subject)).map((m) => m.parsed.text.trim()).sort(), ['one', 'two']);
     } finally {
