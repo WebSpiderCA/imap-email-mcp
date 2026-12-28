@@ -15,7 +15,7 @@ owner says so (3.0's D65). Since then the owner widened it (D67, D68): it also t
 |---|---|---|---|
 | **[B96](specs/B96-mailparser-fixed-release.md)** | Replace `mailparser`, or take its fixed release | M | Built with its fixed release, 3.15.15; reviewed by omp |
 | **B97** | The IMAP ID holds the name and version only, with the newest `imapflow` too | S | Built; reviewed by omp |
-| **B98** | `hide_automated` works on Gmail | S | Built |
+| **B98** | `hide_automated` works on Gmail | S | Built; reviewed by omp |
 | **B99** | Previews of newsletters | S | Built |
 
 ## B96
@@ -76,6 +76,12 @@ the newest until `limit` are found. `src/lib/automated.ts` holds the rule once, 
 
 **Checked on the real mailbox**, read-only, against a separate reading of the headers: the same emails for limits 20, 50 and 100 (1.6 to 2.5 seconds), a
 full count for 30 days, all folders, `has_attachment`, and 299 new emails in 3 pages, each shown once. No flag changed.
+
+**Review (omp):** nothing high. Its medium finding is older than B98 and documented: with `unanswered` and several accounts a check that stops
+at 2,000 gives `scan_limit_reached`, and `more_new` may be missing. Left as it is: a mark is refused with `unanswered`, so nothing can be passed over.
+Two lows: a mark stays where it is when all new mail was hidden, as on every other server and with the ignore list, and it is documented
+(accepted); and sentences in the docs that were wrong for Gmail (fixed). A nit on malformed headers (`List-Id :`) hides too much rather
+than too little (accepted).
 
 ## B99
 

@@ -30,11 +30,12 @@ On Gmail, `list_emails` with `hide_automated` can give `scanned` in place of `to
 
 ### Fixed
 
-- **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** Every list and search with them failed there with "The server refused to
-  search", in all releases since 2.3.0: Gmail can't search for the headers that mark automated mail. The server now reads those headers
-  itself on Gmail, and hides the same emails as elsewhere. It checks at most 2,000 emails in a call, the newest first. When there
-  are more, the result has `scanned` in place of `total_matches`, `automated_hidden` counts only the emails checked, and with `new_only` a mark
-  can move to the last email checked. Other mail servers are asked as before.
+- **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** There, every list and search of a folder with them failed with "The server
+  refused to search", and one of all folders found nothing and named them all in `folders_failed`, in all releases since 2.3.0: Gmail can't
+  search for the headers that mark automated mail. The server now reads those headers itself on Gmail, and hides the same emails as
+  elsewhere. When over 2,000 emails would need checking, it checks only until it has enough. The result then has `scanned` in place of
+  `total_matches`, `automated_hidden` counts only the emails checked, and with `new_only` a mark can move to the last email checked. Other mail
+  servers are asked as before.
 - **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first 4 KB of
   HTML hold no text, up to 32 KB are read now. The invisible characters that pad many newsletters (`&zwnj;`, soft hyphens) are left out
   of every preview, so they no longer take its 160 characters.
