@@ -4358,7 +4358,7 @@ const unreadable = (field, entry) =>
  * The error for a line of recipients with a double quote out of place (hasMisplacedQuote).
  *
  * @param field The argument.
- * @param entry The line, as the caller wrote it.
+ * @param entry The line, without the blanks around it.
  * @return The InputError, for the caller to throw.
  */
 const misplacedQuote = (field, entry) =>
@@ -4426,8 +4426,11 @@ const isWhole = (address, quoted) =>
 /** What may stand before a quoted string, besides another quoted string or a comment. */
 const BEFORE_QUOTED = /^[\s<,;:]?$/;
 
-/** Letters that go on right after a quoted string up to an "@": `"ann"x@y.com` would be read as annx@y.com. */
-const GLUED_LOCAL = /[^\s<>(),;:"@.][^\s<>(),;:"@]*@/y;
+/** Characters that go on right after a quoted string. */
+const GLUED = /[^\s<>(),;:"@.][^\s<>(),;:"@]*/y;
+
+/** White space, from a place in the text. */
+const BLANKS = /\s*/y;
 
 /**
  * Find the end of a quoted string or a comment.
@@ -4449,12 +4452,33 @@ function closedAt(text, start) {
 }
 
 /**
+ * Whether more of a local part goes on right after a quoted string: `"ann"x@y.com` would be read as annx@y.com.
+ *
+ * @param value The text.
+ * @param end Where the quoted string ends.
+ * @return True when characters stand there and then an "@", with white space and comments between them or not.
+ */
+function isGluedLocal(value, end) {
+  GLUED.lastIndex = end;
+  if (!GLUED.test(value)) return false;
+  let i = GLUED.lastIndex;
+  while (i !== -1) {
+    BLANKS.lastIndex = i;
+    BLANKS.test(value);
+    i = BLANKS.lastIndex;
+    if (value.charAt(i) !== '(') return value.charAt(i) === '@';
+    i = closedAt(value, i);
+  }
+  return false;
+}
+
+/**
  * Whether a double quote in a recipient text is out of place, as in `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is
  * read as Bob alone with Ann in the name. What such a text means is a guess, so it is refused as a whole.
  *
  * @param value One header as the message has it, or a line of the caller's recipients.
- * @return True when a quote doesn't stand where a quoted string can start (BEFORE_QUOTED, or right after another one or a
- *   comment, also with a dot between them), isn't closed, is in a comment that isn't, or goes on as GLUED_LOCAL has it.
+ * @return True when a quote doesn't stand where a quoted string can start (BEFORE_QUOTED, or after another one or a comment
+ *   with nothing or one dot between them), isn't closed, is in a comment that isn't, or goes on (isGluedLocal).
  */
 function hasMisplacedQuote(value) {
   let lastEnd = 0; // where the last quoted string or comment ended
@@ -4464,12 +4488,11 @@ function hasMisplacedQuote(value) {
       i++;
       continue;
     }
-    const isAfterLast = i === lastEnd || (i - 1 === lastEnd && i > 1 && value.charAt(i - 1) === '.');
+    const isAfterLast = lastEnd > 0 && ['', '.'].includes(value.slice(lastEnd, i).trim());
     if (char === '"' && !isAfterLast && !BEFORE_QUOTED.test(value.charAt(i - 1))) return true;
     const end = closedAt(value, i);
     if (end === -1) return value.includes('"', i);
-    GLUED_LOCAL.lastIndex = end;
-    if (char === '"' && GLUED_LOCAL.test(value)) return true;
+    if (char === '"' && isGluedLocal(value, end)) return true;
     i = lastEnd = end;
   }
   return false;
@@ -4501,6 +4524,7 @@ function lostAddress(line, read) {
  * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
  *   anyone in it, and for an address in the line, outside the
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none.
+ *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field, line) {
   const out = [];
@@ -4530,7 +4554,8 @@ function parseLine(field, line) {
  * @param args The call's arguments (untrusted).
  * @param field The argument to read.
  * @return The recipients, every one in the text; [] when it is blank; undefined when it isn't given. Throws InputError
- *   when it isn't text, when an entry can't be read as a recipient (nothing is dropped), or when it names no one at all.
+ *   when it isn't text, when an entry can't be read as a recipient (nothing is dropped), when a double quote is
+ *   out of place, or when it names no one at all.
  */
 export function recipientsArg(args, field) {
   const text = textArg(args, field);
