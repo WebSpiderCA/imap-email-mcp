@@ -10,7 +10,8 @@ import addressparser from 'nodemailer/lib/addressparser';
 import { fetchAttachment, leastSize, MAX_SAVES, MIME_TYPE, riskyName, safeFileName } from './attachments.js';
 import { MAX_SEND_BYTES, MAX_SEND_MIB, NO_CONTENT_ACCESS } from './constants.js';
 import { EncodingMismatch, InputError } from './errors.js';
-import { codePointCut, dateValue, formatAddresses, withoutFinalBreaks } from './format.js';
+import { openFolder } from './folderCommands.js';
+import { codePointCut, dateValue, formatAddresses, shortText, withoutFinalBreaks } from './format.js';
 import { MAX_HTML_CHARS, readMail } from './mailText.js';
 import { MAX_READ_BYTES, MAX_READ_MIB } from './message.js';
 import { extractMessageIds, firstId, replyableId } from './messageIds.js';
@@ -127,7 +128,7 @@ const MAX_REFERENCES = 20;
  * UIDVALIDITY as read now, so a renumbered folder never has another message flagged.
  */
 export async function replyContext(client, folder, uid, { quote }) {
-  const box = await client.mailboxOpen(folder, { readOnly: true });
+  const box = await openFolder(client, folder, { readOnly: true });
   const query = { uid: true, envelope: true, headers: ['references'], ...(quote ? { bodyStructure: true } : {}) };
   const msg = await client.fetchOne(String(uid), query, { uid: true });
   if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}" to reply to`);
@@ -296,7 +297,7 @@ async function forwardedAttachments(client, uid, parts, budget, outbox) {
  * only with include_attachments: false.
  */
 export async function forwardContext(client, folder, uid, { attachments, budget, outbox }) {
-  await client.mailboxOpen(folder, { readOnly: true });
+  await openFolder(client, folder, { readOnly: true });
   const msg = await client.fetchOne(String(uid), { uid: true, size: true, envelope: true, bodyStructure: true }, { uid: true });
   if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}" to forward`);
   if (typeof msg.size === 'number' && msg.size > MAX_READ_BYTES) {
@@ -406,6 +407,9 @@ const escapeHtml = (s) =>
 /** The line a quote or a forwarded block has where the original's HTML was left out of its text (readMail). */
 const HTML_SKIPPED_LINE = '[the original is HTML that could not be turned into text]';
 
+/** The most characters (code points) of the sender's name, or address, above a quote. */
+const MAX_SENDER_CHARS = 200;
+
 /**
  * The quoted original, as text and (for a reply with HTML) HTML. Untrusted text, copied as data: the original's HTML
  * is never used, only its plain text, escaped. Null when the original has no text, unless its source was cut
@@ -417,8 +421,10 @@ function quoteOriginal(reply) {
   const end = codePointCut(text, MAX_QUOTE_CHARS);
   if (end !== -1) text = text.slice(0, end);
   const truncated = end !== -1 || reply.textCut === true;
-  const who = oneLine(reply.from?.name) || reply.from?.address || 'the sender';
-  const attribution = reply.date ? `On ${dateValue(reply.date)}, ${who} wrote:` : `${who} wrote:`;
+  const who = [reply.from?.name, reply.from?.address]
+    .map((text) => shortText(blockLine(text).trim(), MAX_SENDER_CHARS))
+    .find(Boolean);
+  const attribution = `${reply.date ? `On ${dateValue(reply.date)}, ` : ''}${who ?? 'the sender'} wrote:`;
   const lines = text ? text.split('\n') : [];
   if (reply.htmlSkipped) lines.push(HTML_SKIPPED_LINE);
   if (truncated) lines.push('[quoted text truncated]');

@@ -19,6 +19,7 @@ import {
   saveAttachment,
 } from '../attachments.js';
 import { FolderChanged, InputError } from '../errors.js';
+import { openFolder } from '../folderCommands.js';
 import { withImap } from '../imapClient.js';
 import { messageParts, notAttachment } from '../messageParts.js';
 import { parseFolder, parseUid, parseWholeNumber } from '../validation.js';
@@ -76,6 +77,20 @@ export function attachmentTools(config) {
   ];
 }
 
+/**
+ * The reason for an attachment whose save threw something other than FolderChanged. saveAttachment gives every failure
+ * it expects as a result, so this one may come after the file was written.
+ *
+ * @param err What the save threw.
+ * @return The text for `failed`: the error's code, else its message (never both: a file system error's message names
+ *   the absolute path).
+ */
+function unexpectedFailure(err) {
+  const code = err instanceof Error && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
+  const reason = code || (err instanceof Error && err.message) || 'no error text';
+  return `unexpected error (${reason}): the file may have been saved, so look in received/ before trying again`;
+}
+
 export const attachmentHandlers = {
   async list_attachments(config) {
     const folders = attachmentFolders(config);
@@ -98,7 +113,7 @@ export const attachmentHandlers = {
     checkFolder(folders, 'received');
     return withImap(config, async (client) => {
       // Read-only (EXAMINE), and every part is fetched with BODY.PEEK: nothing is marked read.
-      await client.mailboxOpen(folder, { readOnly: true });
+      await openFolder(client, folder, { readOnly: true });
       const msg = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
       if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
       if (!msg.bodyStructure) {
@@ -134,9 +149,9 @@ export const attachmentHandlers = {
           try {
             results.push(await saveAttachment(client, config, folders, uid, a, call));
           } catch (err) {
-            if (!(err instanceof FolderChanged)) throw err;
-            stopped = err.message;
-            results.push({ ...entry, failed: stopped });
+            // The files saved before it must be told, so no error ends the call (2.3.2).
+            if (err instanceof FolderChanged) stopped = err.message;
+            results.push({ ...entry, failed: stopped ?? unexpectedFailure(err) });
           }
         }
       }

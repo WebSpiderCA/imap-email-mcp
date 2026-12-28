@@ -7,7 +7,63 @@
 
 import { codePointCut } from './format.js';
 
-export class InputError extends Error {}
+/**
+ * EmailMcpError: an error this server raises on purpose. Its message can be shown to the client. Its `cause`, when it
+ * has one, is the error behind it, which may hold a path or a server's reply with the password in it: it is never put
+ * in a tool's result, and printed only by describeError.
+ *
+ * The classes below say what kind of failure it is. It is thrown as itself for one that is none of them: a file or
+ * folder that can't be used while a tool runs (received/, state.json and its lock).
+ */
+export class EmailMcpError extends Error {
+  /**
+   * Create the error, its `name` the name of the class made.
+   *
+   * @param message What went wrong.
+   * @param options `cause`: the error behind it; undefined is none (Error itself would keep an own `cause` of undefined).
+   */
+  constructor(message, options) {
+    super(message, options?.cause === undefined ? undefined : options);
+    this.name = new.target.name;
+  }
+}
+
+/** An argument or a setting this server can't use. */
+export class InputError extends EmailMcpError {}
+
+/** A setting this server can't use. */
+export class ConfigError extends EmailMcpError {}
+
+/** The SMTP server refused, or its connection failed. */
+export class SmtpError extends EmailMcpError {}
+
+/** The mail server refused, or the IMAP connection failed. */
+export class ImapError extends EmailMcpError {}
+
+/** The SMTP connection failed after the server had the message: it may have been sent (D13). */
+export class SendOutcomeUnknownError extends EmailMcpError {}
+
+/**
+ * Read a field of a caught value, which may be anything, as `err?.code` reads it.
+ *
+ * @param err The caught value.
+ * @param field The field to read.
+ * @return The field (own or inherited, a getter's result), or undefined when the value is null, undefined or a
+ *   primitive.
+ */
+export const getErrorField = (err, field) =>
+  (typeof err === 'object' && err !== null) || typeof err === 'function' ? Reflect.get(err, field) : undefined;
+
+/**
+
+/**
+ * What a result says of a caught value, which may be anything.
+ *
+ * @param err The caught value.
+ * @return Its `message`, whatever its type, or the value as text when that is missing or empty. Throws TypeError when
+ *   the value then can't be made text (an object with no prototype).
+ */
+export const getErrorMessage = (err) => getErrorField(err, 'message') || String(err);
 
 /** The most of the server's text a refused login's error quotes, in code points. */
 const MAX_SERVER_TEXT = 300;
@@ -79,7 +135,7 @@ export const certificateAdvice = (prefix) =>
   `If the server uses a self-signed certificate you trust (a local bridge, say), set ${prefix}_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate.`;
 
 /** A folder that is no longer the one found at startup (moved, removed, unreadable, or replaced by a link or junction). */
-export class FolderChanged extends Error {}
+export class FolderChanged extends EmailMcpError {}
 
 /** The server's part header gave another transfer encoding than its structure: what was decoded can't be trusted. */
-export class EncodingMismatch extends Error {}
+export class EncodingMismatch extends EmailMcpError {}

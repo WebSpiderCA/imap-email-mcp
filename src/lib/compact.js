@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import { codePointCut, formatAddresses, hasFlag } from './format.js';
+import { codePointCut, hasFlag, LISTED_ADDRESSES, shortAddresses } from './format.js';
 
 /** The most characters (code points) of a preview a compact line carries. */
 export const COMPACT_PREVIEW_CHARS = 80;
@@ -50,7 +50,7 @@ function compactDate(iso) {
 /** The first From address as the JSON listing writes it, and +n when there are n more. */
 function firstFrom(list) {
   if (!list?.length) return '';
-  return `${formatAddresses([list[0]])}${list.length > 1 ? ` +${list.length - 1}` : ''}`;
+  return `${shortAddresses([list[0]], LISTED_ADDRESSES)}${list.length > 1 ? ` +${list.length - 1}` : ''}`;
 }
 
 /** S, F, A and D for the flags, then @ when the message has attachments (only when the server gave its structure). */

@@ -10,6 +10,7 @@ import { ACCOUNT_RESULT_LIMIT } from '../src/lib/server.js';
 import { MAX_LIMIT } from '../src/lib/validation.js';
 import { call, connectConfig, connectMcp, envFor } from './support/mcp.js';
 import { accountImap, appendRaw, stall, startImap, startSmtp } from './support/mocks.js';
+import { accountReads } from '../src/lib/tools/read.js';
 
 /** The numbered variables for `list` ({ name, imap, user, password, extra }), account n being list[n - 1]. */
 function numberedEnv(list) {
@@ -290,6 +291,35 @@ describe('reads across accounts (B22)', () => {
       for (const entry of none.accounts) assert.deepEqual([entry.scanned, entry.scan_limit_reached, entry.messages], [2, true, []], JSON.stringify(entry));
     } finally {
       await one.close();
+    }
+  });
+
+  it('a read that throws a value with no text fails only its own account', async () => {
+    const real = accountReads.list_folders;
+    const nothing = Object.create(null); // String() throws TypeError on it
+    try {
+      for (const thrown of [nothing, { message: nothing }, { message: Symbol('x') }]) {
+        accountReads.list_folders = (args) => {
+          const { limit, read } = real(args);
+          return {
+            limit,
+            read: async (config) => {
+              if (config.name === 'work') throw thrown;
+              return read(config);
+            },
+          };
+        };
+        const res = await call(two, 'list_folders', { account: 'all' });
+        assert.ok(!res.error, res.error);
+        assert.deepEqual(res.accounts[0], { account: 'work', error: 'the read failed, and the error has no text' });
+        assert.ok(
+          res.accounts[1]?.folders.some((f) => f.path === 'INBOX.Sent'),
+          'home is still read'
+        );
+        assert.deepEqual(res.accounts_failed, ['work']);
+      }
+    } finally {
+      accountReads.list_folders = real;
     }
   });
 });

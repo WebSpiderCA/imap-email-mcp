@@ -142,7 +142,7 @@ function storeName(platform = process.platform) {
 const DRIVE_PATH = /^[A-Za-z]:\\/;
 
 /** The environment for the child: the caller's, without the variables childEnvDropped names. */
-function childEnvironment(env) {
+export function childEnvironment(env) {
   const out = {};
   for (const [k, v] of Object.entries(env || {})) {
     if (!childEnvDropped(k)) out[k] = v;
@@ -212,7 +212,8 @@ function failureReason(err, platform) {
     if (platform === 'darwin') return '/usr/bin/security was not found';
     return `secret-tool was not found in ${SECRET_TOOL_PATHS.join(', ')}: install libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch)`;
   }
-  if (err && (err.killed || err.signal)) return `it took longer than ${CREDENTIAL_TIMEOUT_MS / 1000} s (is the keyring locked?)`;
+  if (err?.killed) return `it took longer than ${CREDENTIAL_TIMEOUT_MS / 1000} s (is the keyring locked?)`;
+  if (typeof err?.signal === 'string' && err.signal) return `the command was ended by ${err.signal}`;
   if (err && err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'the stored value is too large';
   const exit = err && typeof err.code === 'number' ? err.code : null;
   const foreign = 'an item another program made under this name is never read, so it can never be sent to a mail server as your password';
@@ -239,6 +240,22 @@ function shown(name) {
 }
 
 /**
+ * Decode a stored value's bytes as UTF-8, a leading BOM kept as part of the value.
+ *
+ * @param bytes The command's stdout.
+ * @return The text, or null when the bytes aren't UTF-8: a character put in place of a bad byte would be sent as part
+ *   of the password.
+ */
+function utf8Value(bytes) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    // The fatal decoder's TypeError, which carries nothing of the value, is not passed on.
+    return null;
+  }
+}
+
+/**
  * The password stored under `name`, read with the platform's fixed command. `execFile` is injectable for tests
  * (Node's signature: file, args, options, callback(err, stdout, stderr)). Rejects with an Error that names the
  * credential and never holds the value or the command's output.
@@ -253,8 +270,14 @@ export function readCredential(name, { platform = process.platform, env = proces
         if (err) return fail(failureReason(err, platform));
         const asText = (b) => (Buffer.isBuffer(b) ? b.toString('latin1') : String(b ?? ''));
         // macOS: the password line on stderr, as parseMacPassword reads it; elsewhere stdout is the value, as stored.
-        const text = platform === 'darwin' ? parseMacPassword(asText(stderr)) : Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout ?? '');
-        if (text === null) return fail('the Keychain tool\'s output was not in the form expected, or the value is not UTF-8');
+        const text = platform === 'darwin' ? parseMacPassword(asText(stderr)) : Buffer.isBuffer(stdout) ? utf8Value(stdout) : String(stdout ?? '');
+        if (text === null) {
+          return fail(
+            platform === 'darwin'
+              ? "the Keychain tool's output was not in the form expected, or the value is not UTF-8"
+              : 'its stored value is not UTF-8 text, so it was not used'
+          );
+        }
         if (text === '') return fail('it is empty');
         resolve(text);
       });

@@ -38,7 +38,7 @@ export function parseUidTarget(args) {
   if (args.uids.length < 1 || args.uids.length > MAX_BULK) {
     throw new InputError(`uids must have 1 to ${MAX_BULK} entries (got ${args.uids.length})`);
   }
-  return { uids: [...new Set(args.uids.map((v, i) => parseUid(v, `uids[${i}]`)))] };
+  return { uids: [...new Set(Array.from(args.uids, (v, i) => parseUid(v, `uids[${i}]`)))] };
 }
 
 export function parseFolder(value, fallback, field = 'folder') {
@@ -73,6 +73,9 @@ export function parseWholeNumber(value, field, min, max = Number.MAX_SAFE_INTEGE
   return n;
 }
 
+/** The first year a date takes. No mail is older, and `Date.UTC` reads the years 0 to 99 as 1900 to 1999. */
+const MIN_YEAR = 1900;
+
 /** max_chars, offset and html_offset for get_email/get_draft: validated; max_chars from 100 to 100,000. */
 export function parseWindow(config, args) {
   const given = (key) => args[key] !== undefined && args[key] !== null;
@@ -89,6 +92,7 @@ export function parseDate(value, field) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value).trim());
   const d = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
   if (!d || d.getUTCMonth() !== +m[2] - 1) throw new InputError(`${field} must be a date in YYYY-MM-DD format`);
+  if (+m[1] < MIN_YEAR) throw new InputError(`${field} must be a date from ${MIN_YEAR}-01-01 on`);
   return d;
 }
 

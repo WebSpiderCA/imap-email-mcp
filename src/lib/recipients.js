@@ -1,5 +1,5 @@
 /**
- * IMAP Email MCP Server: the to, cc and bcc that a call gives, read whole or refused. nodemailer leaves out what it can't read, without a word, so every address in the caller's text is checked to be
+ * IMAP Email MCP Server: the to, cc and bcc that a call gives, read whole or refused, and the sender's address. nodemailer leaves out what it can't read, without a word, so every address in the caller's text is checked to be
  * one that it read.
  *
  * @license MIT
@@ -165,6 +165,15 @@ export function recipientsArg(args, field) {
   if (!list.length && text.trim()) throw unreadable(field, text.trim());
   return list;
 }
+
+/**
+ * The address a sender's text holds, such as EMAIL_FROM's. It is nodemailer's reading, so an email from a text without one
+ * goes out without a From.
+ *
+ * @param from The text; undefined for none.
+ * @return The first address in it, never a display name; undefined when it holds none.
+ */
+export const senderAddress = (from) => addressparser(from || '', { flatten: true }).find((a) => a.address)?.address;
 
 /** The recipients that have an address: all but the empty groups. */
 export const flatRecipients = (list) => list.filter((r) => typeof r !== 'string');

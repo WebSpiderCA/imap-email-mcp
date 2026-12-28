@@ -97,7 +97,9 @@ describe('the recipients of a draft and a send', () => {
       ]) {
         const { error } = await call(mcp, tool, { ...more, ...args });
         const field = 'bcc' in args ? 'bcc' : 'cc' in args ? 'cc' : 'to';
-        assert.ok(error?.startsWith(`Error: ${field}: ${JSON.stringify(entry)} ${text}`), `${tool}: ${error}`);
+        // nodemailer 10.6.11 takes some of these whole as a name, where older ones read an address out of it.
+        const isNamed = [entry, args[field]].some((name) => error?.startsWith(`Error: ${field}: ${JSON.stringify(name)} ${text}`));
+        assert.ok(isNamed, `${tool}: ${error}`);
       }
     }
     assert.equal(smtp.received.length, 0, 'nothing was sent');

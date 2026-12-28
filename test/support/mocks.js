@@ -4,15 +4,38 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { SMTPServer } from 'smtp-server';
 import { mkdirSync, mkdtempSync } from 'node:fs';
-import { createRequire } from 'node:module';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hoodiecrow } from './hoodiecrow.js';
 
-const require = createRequire(import.meta.url);
+export { hoodiecrow };
 
-export const hoodiecrow = require('hoodiecrow-imap');
+/** A mailbox layout of the mock IMAP server (LAYOUTS). */
 
-// 30 INBOX messages: UID i, dated 2026-01-i, even ones read.
+/** A layout: hoodiecrow-imap's plugins, a new copy of its storage for each server, and its folders' paths. */
+
+/** The folders of the layouts, and those a test adds to one, by the last part of their names. */
+
+/** A folder of a layout's storage as a test changes it: each folder below it as if it were always there. */
+
+/** A layout's storage as a test changes it: `LAYOUTS.gmail.storage() as LayoutStorage`. */
+
+/** A mock IMAP server for one account of several (accountImap). */
+
+/** What startSmtp's server does. */
+
+/** A capturing SMTP server (startSmtp). */
+
+/** A stored message as another mail client sees it (inspect). */
+
+/** What unsolicitedFetch sends, and before which UID FETCH. */
+
+/**
+ * Makes the INBOX both layouts have: 30 messages, UID i dated 2026-01-i, the even ones read, and one flagged \Deleted.
+ *
+ * @return The folder, new each time.
+ */
 export function inbox() {
   const messages = [];
   for (let i = 1; i <= 30; i++) {
@@ -21,23 +44,31 @@ export function inbox() {
       raw:
         `From: Sender ${i} <sender${i}@example.com>\r\nTo: me@example.com\r\nSubject: Message ${i}\r\n` +
         `Message-ID: <msg${i}@example.com>\r\nDate: ${new Date(`2026-01-${day}T12:00:00Z`).toUTCString()}\r\n` +
-        (i === 3 ? 'Reply-To: Replies <replies@example.com>\r\nReferences: <root@example.com> <parent@example.com>\r\n' : '') +
-        (i === 5 ? 'Content-Type: text/html; charset=utf-8\r\n\r\n<p>Hello <b>world</b> ' + 'x'.repeat(500) + '</p>' : `\r\nBody of message ${i}. ` + 'y'.repeat(i === 4 ? 5000 : 10)),
+        (i === 3
+          ? 'Reply-To: Replies <replies@example.com>\r\nReferences: <root@example.com> <parent@example.com>\r\n'
+          : '') +
+        (i === 5
+          ? 'Content-Type: text/html; charset=utf-8\r\n\r\n<p>Hello <b>world</b> ' + 'x'.repeat(500) + '</p>'
+          : `\r\nBody of message ${i}. ` + 'y'.repeat(i === 4 ? 5000 : 10)),
       flags: i % 2 === 0 ? ['\\Seen'] : [],
       internaldate: new Date(`2026-01-${day}T12:00:00Z`),
     });
   }
   // A message another client flagged \Deleted but never expunged: must survive every operation.
-  messages.push({ raw: 'Subject: pending purge\r\nMessage-ID: <pending@example.com>\r\n\r\nkeep me', flags: ['\\Deleted'] });
+  messages.push({
+    raw: 'Subject: pending purge\r\nMessage-ID: <pending@example.com>\r\n\r\nkeep me',
+    flags: ['\\Deleted'],
+  });
   return { messages };
 }
 
-// Messages that real mailboxes contain and the INBOX fixture doesn't.
+/** Longer than the max_chars ceiling. */
 const BIG_BODY = 'z'.repeat(120000);
 
 // One more code point than a reply quotes, each outside the BMP (two UTF-16 code units): base64, so the raw is ASCII.
 const ASTRAL_BODY = Buffer.from('\u{1F600}'.repeat(50001)).toString('base64').replace(/.{76}/g, '$&\r\n');
 
+/** The messages real mailboxes contain and the INBOX fixture doesn't, as a folder. */
 function oddFolder() {
   return {
     messages: [
@@ -99,11 +130,14 @@ function oddFolder() {
           `Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${ASTRAL_BODY}\r\n`,
       },
       // UID 11: no From or Reply-To, but a recipient other than you (B12, B3 N4)
-      { raw: 'To: Dave <dave@example.com>\r\nCc: me@example.com\r\nSubject: no sender\r\nMessage-ID: <nosender@example.com>\r\n\r\nnote\r\n' },
+      {
+        raw: 'To: Dave <dave@example.com>\r\nCc: me@example.com\r\nSubject: no sender\r\nMessage-ID: <nosender@example.com>\r\n\r\nnote\r\n',
+      },
     ],
   };
 }
 
+/** The two mailbox layouts most tests run with. */
 export const LAYOUTS = {
   gmail: {
     plugins: ['SPECIAL-USE', 'UIDPLUS', 'MOVE'],
@@ -154,15 +188,31 @@ export const LAYOUTS = {
   },
 };
 
+/**
+ * Starts a mock IMAP server on a free port. Its user is testuser, with testpass.
+ *
+ * @param layout The mailbox layout.
+ * @param extraPlugins Plugins added to the layout's: hoodiecrow-imap's own by name, or a test's.
+ * @return A promise of the server, listening; close it at the test's end.
+ */
 export async function startImap(layout, extraPlugins = []) {
-  const server = hoodiecrow({ storage: LAYOUTS[layout].storage(), plugins: [...LAYOUTS[layout].plugins, ...extraPlugins] });
+  const server = hoodiecrow({
+    storage: LAYOUTS[layout].storage(),
+    plugins: [...LAYOUTS[layout].plugins, ...extraPlugins],
+  });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return server;
 }
 
 /**
  * A mock IMAP server for one account of several (B21): it accepts only `user` (and testuser, for inspect), recording
- * each LOGIN and counting connections. `plugins` are added to the layout's.
+ * each LOGIN and counting connections.
+ *
+ * @param layout The mailbox layout.
+ * @param user The account's user.
+ * @param password Its password.
+ * @param plugins Plugins added to the layout's.
+ * @return A promise of the server, listening, and its counts; close it at the test's end.
  */
 export async function accountImap(layout, user, password, plugins = []) {
   const logins = [];
@@ -178,12 +228,21 @@ export async function accountImap(layout, user, password, plugins = []) {
 }
 
 /**
- * A capturing SMTP server. rejectData refuses every message at DATA; rejectRcpt lists addresses refused at RCPT TO
- * (550); onMessage runs before a message is accepted.
+ * A capturing SMTP server. rejectData refuses every message at DATA (a function: those for which it returns true);
+ * rejectRcpt lists addresses refused at RCPT TO (550); onMessage runs, and is awaited, before a message is accepted.
  * starttls offers STARTTLS and secure starts in TLS (both with smtp-server's built-in certificate); auths records each
- * AUTH and whether the connection was encrypted then.
+ * AUTH and whether the connection was encrypted then; errors holds the server's own errors when secure.
+ *
+ * @param options What it does; by default it accepts every message, without TLS.
+ * @return A promise of the server, listening, and what it captures; close it at the test's end.
  */
-export async function startSmtp({ rejectData = false, rejectRcpt = [], onMessage, starttls = false, secure = false } = {}) {
+export async function startSmtp({
+  rejectData = false,
+  rejectRcpt = [],
+  onMessage,
+  starttls = false,
+  secure = false,
+} = {}) {
   const received = [];
   const auths = [];
   const server = new SMTPServer({
@@ -197,34 +256,56 @@ export async function startSmtp({ rejectData = false, rejectRcpt = [], onMessage
       cb(null, { user: auth.username });
     },
     onRcptTo(address, session, cb) {
-      if (rejectRcpt.includes(address.address)) return cb(Object.assign(new Error('No such user'), { responseCode: 550 }));
+      if (rejectRcpt.includes(address.address))
+        return cb(Object.assign(new Error('No such user'), { responseCode: 550 }));
       cb();
     },
     onData(stream, session, cb) {
       const chunks = [];
       stream.on('data', (c) => chunks.push(c));
-      stream.on('end', () => {
-        if (rejectData) return cb(Object.assign(new Error('Message refused'), { responseCode: 554 }));
-        onMessage?.();
+      stream.on('end', async () => {
+        if (typeof rejectData === 'function' ? rejectData() : rejectData)
+          return cb(Object.assign(new Error('Message refused'), { responseCode: 554 }));
+        await onMessage?.();
         received.push({ envelope: session.envelope, raw: Buffer.concat(chunks).toString() });
         cb();
       });
     },
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { server, received, auths, port: server.server.address().port };
+  // With secure, a client that refuses the certificate is an 'error' event here, which would end the test process: it
+  // is kept for the test to read instead.
+  const errors = [];
+  if (secure) server.on('error', (err) => errors.push(err));
+  // Listening on TCP, so the address is an AddressInfo.
+  return { server, received, auths, errors, port: server.server.address().port };
 }
 
+/**
+ * Reads a folder as another mail client would, read-only.
+ *
+ * @param port The mock IMAP server's port.
+ * @param folder The folder's path.
+ * @return A promise of its messages, by sequence number.
+ */
 export async function inspect(port, folder) {
-  const c = new ImapFlow({ host: '127.0.0.1', port, secure: false, auth: { user: 'testuser', pass: 'testpass' }, logger: false });
+  const c = new ImapFlow({
+    host: '127.0.0.1',
+    port,
+    secure: false,
+    auth: { user: 'testuser', pass: 'testpass' },
+    logger: false,
+  });
   await c.connect();
   try {
     await c.mailboxOpen(folder, { readOnly: true });
     const out = [];
     const status = await c.status(folder, { messages: true });
-    if (status.messages) {
+    if (status && status.messages) {
       for await (const m of c.fetch('1:*', { uid: true, flags: true, source: true })) {
-        out.push({ uid: m.uid, flags: [...m.flags], parsed: await simpleParser(m.source), raw: m.source.toString() });
+        // Both were asked for, so both are there.
+        const { flags, source } = m;
+        out.push({ uid: m.uid, flags: [...flags], parsed: await simpleParser(source), raw: source.toString() });
       }
     }
     return out;
@@ -233,9 +314,22 @@ export async function inspect(port, folder) {
   }
 }
 
-/** Store a message as another mail client would (APPEND), for drafts create_draft can't make. */
+/**
+ * Stores a message as another mail client would (APPEND), for drafts create_draft can't make.
+ *
+ * @param port The mock IMAP server's port.
+ * @param folder The folder's path.
+ * @param raw The message's source.
+ * @param flags Its flags.
+ */
 export async function appendRaw(port, folder, raw, flags = ['\\Draft', '\\Seen']) {
-  const c = new ImapFlow({ host: '127.0.0.1', port, secure: false, auth: { user: 'testuser', pass: 'testpass' }, logger: false });
+  const c = new ImapFlow({
+    host: '127.0.0.1',
+    port,
+    secure: false,
+    auth: { user: 'testuser', pass: 'testpass' },
+    logger: false,
+  });
   await c.connect();
   try {
     await c.append(folder, raw, flags);
@@ -244,19 +338,39 @@ export async function appendRaw(port, folder, raw, flags = ['\\Draft', '\\Seen']
   }
 }
 
-/** An IMAP command handler that answers NO when `when(data)` holds, for a hoodiecrow plugin. */
-export const refuse = (command, when = () => true) => (server) => {
-  const original = server.getCommandHandler(command);
-  server.setCommandHandler(command, (connection, parsed, data, callback) => {
-    if (when(data)) {
-      connection.send({ tag: parsed.tag, command: 'NO', attributes: [{ type: 'TEXT', value: 'No' }] }, command, parsed, data);
-      return callback();
-    }
-    return original(connection, parsed, data, callback);
-  });
-};
+/**
+ * Makes a hoodiecrow plugin that answers a command with NO.
+ *
+ * @param command The command (`UID STORE`), one the server or an earlier plugin has.
+ * @param when Whether to refuse the command, given as it was sent; every one by default.
+ * @param text What the server says with the NO.
+ * @return The plugin.
+ */
+export const refuse =
+  (command, when = () => true, text = 'No') =>
+  (server) => {
+    const original = server.getCommandHandler(command);
+    server.setCommandHandler(command, (connection, parsed, data, callback) => {
+      if (when(data)) {
+        connection.send(
+          { tag: parsed.tag, command: 'NO', attributes: [{ type: 'TEXT', value: text }] },
+          command,
+          parsed,
+          data
+        );
+        return callback();
+      }
+      return original(connection, parsed, data, callback);
+    });
+  };
 
-/** A hoodiecrow plugin that pushes the text of each of `commands` the server receives into `into`, as sent. */
+/**
+ * Makes a hoodiecrow plugin that records commands.
+ *
+ * @param commands The commands; one the server doesn't have is passed over.
+ * @param into The list each of them is added to, as it was sent.
+ * @return The plugin.
+ */
 export const recordCommands = (commands, into) => (server) => {
   for (const command of commands) {
     const original = server.getCommandHandler(command);
@@ -268,21 +382,43 @@ export const recordCommands = (commands, into) => (server) => {
   }
 };
 
-export const MUTATING_COMMANDS = ['UID STORE', 'UID MOVE', 'UID COPY', 'UID EXPUNGE', 'STORE', 'MOVE', 'COPY', 'EXPUNGE'];
+/** The commands that change a message, by UID or by sequence number. */
+export const MUTATING_COMMANDS = [
+  'UID STORE',
+  'UID MOVE',
+  'UID COPY',
+  'UID EXPUNGE',
+  'STORE',
+  'MOVE',
+  'COPY',
+  'EXPUNGE',
+];
 
 /**
  * A hoodiecrow plugin for a server that sends an unsolicited FETCH during a command, as one does when another client
  * flags a message meanwhile (RFC 3501 §7.4.2; 2.3 audit, ST1 and ST2): while `state.row` is `{ seq, uid }`, each UID
  * FETCH whose text matches `state.when` (default: ENVELOPE, a listing's fetch) is preceded by `* <seq> FETCH (UID <uid>
  * FLAGS (\Flagged))`, without the UID when `uid` is undefined.
+ *
+ * @param state What is sent, and when; a test changes it as it goes.
+ * @return The plugin.
  */
 export const unsolicitedFetch = (state) => (server) => {
   const original = server.getCommandHandler('UID FETCH');
   server.setCommandHandler('UID FETCH', (connection, parsed, data, callback) => {
     if (state.row && (state.when ?? /ENVELOPE/i).test(String(data))) {
       const { seq, uid } = state.row;
-      const items = [...(uid === undefined ? [] : [{ type: 'ATOM', value: 'UID' }, uid]), { type: 'ATOM', value: 'FLAGS' }, [{ type: 'ATOM', value: '\\Flagged' }]];
-      connection.send({ tag: '*', attributes: [seq, { type: 'ATOM', value: 'FETCH' }, items] }, 'UID FETCH', parsed, data);
+      const items = [
+        ...(uid === undefined ? [] : [{ type: 'ATOM', value: 'UID' }, uid]),
+        { type: 'ATOM', value: 'FLAGS' },
+        [{ type: 'ATOM', value: '\\Flagged' }],
+      ];
+      connection.send(
+        { tag: '*', attributes: [seq, { type: 'ATOM', value: 'FETCH' }, items] },
+        'UID FETCH',
+        parsed,
+        data
+      );
     }
     return original(connection, parsed, data, callback);
   });
@@ -291,6 +427,10 @@ export const unsolicitedFetch = (state) => (server) => {
 /**
  * A hoodiecrow plugin for a server that greets and then stops answering (2.3 audit, AC1): while `state.stalled`, each
  * of `commands` the server receives is never answered, so the client waits on it until a timeout.
+ *
+ * @param commands The commands.
+ * @param state Whether it has stopped; a test changes it as it goes.
+ * @return The plugin.
  */
 export const stall = (commands, state) => (server) => {
   for (const command of commands) {
@@ -304,11 +444,23 @@ export const stall = (commands, state) => (server) => {
   }
 };
 
-// B6: listing and search. Its own mailbox per layout, so the shared fixtures above stay as they are.
+/**
+ * Writes a multipart message's MIME headers and body.
+ *
+ * @param type The multipart's subtype (`mixed`).
+ * @param parts Its parts, each with its own headers.
+ * @return The text, to follow the message's other headers.
+ */
 export const mime = (type, parts) =>
-  `MIME-Version: 1.0\r\nContent-Type: multipart/${type}; boundary="BB"\r\n\r\n` + parts.map((p) => `--BB\r\n${p}\r\n`).join('') + '--BB--\r\n';
+  `MIME-Version: 1.0\r\nContent-Type: multipart/${type}; boundary="BB"\r\n\r\n` +
+  parts.map((p) => `--BB\r\n${p}\r\n`).join('') +
+  '--BB--\r\n';
 
-/** A temp tree with ATTACHMENT_DIR at <base>/a/b/att; `fn(dir, base)`, then the tree is removed. */
+/**
+ * Makes a temporary folder with an ATTACHMENT_DIR in it.
+ *
+ * @return `base`, the folder, which the test removes, and `dir`, the ATTACHMENT_DIR: <base>/a/b/att.
+ */
 export function attachmentRoot() {
   const base = mkdtempSync(join(tmpdir(), 'imap-mcp-b9-'));
   const dir = join(base, 'a', 'b', 'att');
@@ -316,10 +468,25 @@ export function attachmentRoot() {
   return { base, dir };
 }
 
-/** A filename parameter as an RFC 2047 encoded word, so any character (a backslash, a newline) reaches the parser. */
+/**
+ * Writes a filename parameter as an RFC 2047 encoded word, so any character (a backslash, a newline) reaches the parser.
+ *
+ * @param s The name.
+ * @return The encoded word.
+ */
 export const encodedWord = (s) => `=?utf-8?B?${Buffer.from(s).toString('base64')}?=`;
 
-/** A raw message's attachments as mailparser reads them, each with the type its part declares (mailparser guesses one from the name for application/octet-stream). */
+/**
+ * Reads a raw message's attachments with mailparser.
+ *
+ * @param raw The message's source.
+ * @return A promise of each one's name, content and the type its part declares (mailparser guesses one from the name for
+ *   application/octet-stream).
+ */
 export async function attachmentsOf(raw) {
-  return (await simpleParser(raw)).attachments.map((a) => ({ filename: a.filename, contentType: a.headers.get('content-type')?.value, content: a.content }));
+  return (await simpleParser(raw)).attachments.map((a) => ({
+    filename: a.filename,
+    contentType: a.headers.get('content-type')?.value,
+    content: a.content,
+  }));
 }

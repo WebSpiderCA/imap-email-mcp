@@ -197,7 +197,7 @@ function loadOne(env) {
   const sameHost = !smtpHostSet || smtpHostSet.toLowerCase() === String(imapHost ?? '').toLowerCase();
   // IMAP_AUTH_TIMEOUT is the 1.x name, kept as a fallback.
   const connectionTimeoutVar =
-    env.IMAP_CONNECTION_TIMEOUT !== undefined ? 'IMAP_CONNECTION_TIMEOUT' : 'IMAP_AUTH_TIMEOUT';
+    String(env.IMAP_CONNECTION_TIMEOUT ?? '').trim() ? 'IMAP_CONNECTION_TIMEOUT' : 'IMAP_AUTH_TIMEOUT';
   return {
     invalid,
     // Both a password and a credential name set: reported by validateConfig as ambiguous.

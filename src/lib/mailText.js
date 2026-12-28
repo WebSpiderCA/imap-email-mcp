@@ -8,6 +8,7 @@
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import { simpleParser } from 'mailparser';
+import { getErrorMessage, InputError } from './errors.js';
 
 /**
  * The HTML parser inside mailparser, the one its converter reads with. It has to be that very copy: another version of
@@ -167,6 +168,9 @@ function withoutBulk(html) {
   return kept.join('');
 }
 
+/** mailparser's errors for a message with too many parts, or a part with too long a header, which it doesn't read. */
+const TOO_BIG_TO_PARSE = /^Max (?:allowed child nodes|header size for a MIME node) exceeded/i;
+
 /** A message's source as a stream for simpleParser, which keeps the parser it is piped to, for the parser's tree. */
 class Source extends Readable {
   parser = {};
@@ -197,6 +201,28 @@ class Source extends Readable {
   pipe(parser) {
     this.parser = parser;
     return super.pipe(parser);
+  }
+}
+
+/**
+ * mailparser's simpleParser, with an error that says what to do for a message it refuses to read.
+ *
+ * @param source The message's source (untrusted).
+ * @param options mailparser's options.
+ * @return A promise of the parsed message. Rejects with InputError for a message with too many parts or too long a
+ *   header, and with mailparser's error otherwise.
+ */
+async function parse(source, options) {
+  try {
+    return await simpleParser(source, options);
+  } catch (err) {
+    const message = String(getErrorMessage(err));
+    if (!TOO_BIG_TO_PARSE.test(message)) throw err;
+    throw new InputError(
+      `This email has too many parts, or too long a header, to be read (${message}). list_emails and search_emails ` +
+        'still show its sender, subject and preview, and download_attachment still saves its attachments.',
+      { cause: err }
+    );
   }
 }
 
@@ -262,7 +288,7 @@ async function convertEntries(entries) {
       // mailparser makes an LF of each CRLF, once more here: with this it stores the text as it is.
       const body = text.replaceAll('\r\n', '\r\r\n');
       const source = Buffer.from(`Content-Type: text/html; charset=utf-8\r\n\r\n${body}`);
-      const converted = await simpleParser(source, { skipTextToHtml: true, keepCidLinks: true });
+      const converted = await parse(source, { skipTextToHtml: true, keepCidLinks: true });
       if (converted.textConversionError) htmlSkipped ??= 'could not be turned into text';
       made = converted.text || '';
     }
@@ -294,7 +320,7 @@ export async function readMail(source, { html: wantsHtml = false, keepCidLinks =
   const input = new Source(source);
   // With 0 as its longest HTML mailparser converts none, and textConversionError says that it would have. Images are
   // left out, so the HTML is measured as the sender wrote it.
-  const mail = await simpleParser(input, { maxHtmlLengthToParse: 0, skipTextToHtml: true, keepCidLinks: true });
+  const mail = await parse(input, { maxHtmlLengthToParse: 0, skipTextToHtml: true, keepCidLinks: true });
   const plain = mail.text || '';
   if (!mail.html) return { mail, text: plain, htmlSkipped: undefined };
   const isInText = mail.textConversionError !== undefined;
@@ -316,6 +342,6 @@ export async function readMail(source, { html: wantsHtml = false, keepCidLinks =
   }
   // mailparser makes HTML of the plain text too, which for a very long one can take all the memory there is.
   if (!wantsHtml || plain.length > MAX_HTML_CHARS) return { mail, text, htmlSkipped };
-  const whole = await simpleParser(source, { skipHtmlToText: true, keepCidLinks });
+  const whole = await parse(source, { skipHtmlToText: true, keepCidLinks });
   return { mail: { ...mail, html: whole.html || mail.html }, text, htmlSkipped };
 }

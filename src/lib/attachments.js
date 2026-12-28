@@ -23,7 +23,8 @@ import {
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { execFile as nodeExecFile } from 'node:child_process';
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from './constants.js';
-import { EncodingMismatch, FolderChanged, InputError } from './errors.js';
+import { childEnvironment } from './credentials.js';
+import { EncodingMismatch, FolderChanged, getErrorField, InputError } from './errors.js';
 import { CHARSET, decodedSize, PART_NUMBER } from './messageParts.js';
 import { optionalString } from './validation.js';
 
@@ -282,7 +283,21 @@ const RISKY_EXTENSIONS = new Set(
     'msix msixbundle jar jnlp dll ocx sys drv xll xlam xla ppam docm dotm xlsm xltm xlsb pptm potm ppsm sldm doc dot xls xlt ' +
     'ppt pot pps iso img ' +
     'vhd vhdx udf app command tool pkg mpkg dmg terminal workflow action scpt applescript sh bash zsh csh ksh py pyw ' +
-    'pl rb php run apk deb rpm desktop'
+    'pl rb php run apk deb rpm desktop ' +
+    // Windows: programs, scripts, settings and shortcuts
+    'appcontent-ms asx bas bgi cdxml cpi diagcab diagcfg diagpkg fxp hpj htc ins inx isp isu job mmc mof msh msh1 msh2 ' +
+    'mshxml msh1xml msh2xml msu ops osd pcd plg prf prg printerexport ps2 ps2xml psc2 psdm1 pssc rgs sct search-ms shb ' +
+    'shs theme u3p udl vb vbp vbscript vsmacros vsw vxd webpnp website wsb xbap xnk xrm-ms ' +
+    // Office: Access, macros in Visio's and older formats, queries, OneNote
+    'accda accdb accde accdr ade adp mad maf mag mam maq mar mas mau mav maw mda mdb mde mdt mdw mdz docb iqy one oxt ' +
+    'ppa slk vsd vsdm vss vssm vst vstm xlm xlw ' +
+    // macOS: scripts, shortcuts, profiles and disk images
+    'afploc atloc caction configprofile dc42 diskcopy42 dmgpart dvdr dylib fileloc ftploc imgpart ' +
+    'inetloc internetconnect kext mobileconfig ndif networkconnect osas osax scptd seplugin smi sparsebundle sparseimage ' +
+    'toast udif webloc wflow xip ' +
+    // Linux, and what runs on several systems
+    'air class crx dex efi elf pet pup pyc pyd pyo pyz pyzw service shar slp spl swf tcsh ' +
+    'appimage rdp vsix wbk'
   ).split(' ')
 );
 
@@ -304,23 +319,32 @@ const ZONE_IDENTIFIER = '[ZoneTransfer]\r\nZoneId=3\r\n';
  */
 export async function markFromInternet(path, { platform = process.platform, execFile = nodeExecFile } = {}) {
   if (platform === 'win32') {
+    const stream = `${path}:Zone.Identifier`;
     let fd;
+    let failed;
     try {
-      fd = openSync(`${path}:Zone.Identifier`, 'w', 0o600);
+      fd = openSync(stream, 'w', 0o600);
       writeAll(fd, [Buffer.from(ZONE_IDENTIFIER, 'latin1')]);
-      return true;
     } catch (err) {
-      return `the Zone.Identifier mark could not be written (${err.code || 'error'})`;
+      failed = `the Zone.Identifier mark could not be written (${getErrorField(err, 'code') || 'error'})`;
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
+    if (failed === undefined) return true;
+    try {
+      // Only the stream: the file it is on stays.
+      if (fd !== undefined) unlinkSync(stream);
+    } catch {
+      // The stream stays, empty or part-written; the result says the mark failed either way.
+    }
+    return failed;
   }
   if (platform === 'darwin') {
     // flags 0081 (downloaded; the user hasn't opened it yet), the time in hex seconds, the agent's name.
     const value = `0081;${Math.floor(Date.now() / 1000).toString(16)};imap-email-mcp;`;
     return new Promise((resolve) => {
       try {
-        execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', value, path], { timeout: 10000, windowsHide: true }, (err) =>
+        execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', value, path], { timeout: 10000, windowsHide: true, env: childEnvironment(process.env) }, (err) =>
           resolve(err ? `the quarantine attribute could not be set (${typeof err.code === 'number' ? `exit ${err.code}` : err.code || 'error'})` : true)
         );
       } catch (err) {
@@ -442,6 +466,9 @@ function writeReceived(folders, name, chunks, hook) {
       throw new Error(`could not write received/${candidate} (${err.code || err.message})${left ? `.${left}` : ''}`);
     }
     closeSync(fd);
+    const own = savedUsage(folders);
+    own.files++;
+    for (const chunk of chunks) own.bytes += chunk.length;
     return candidate;
   }
   return null;
@@ -528,6 +555,21 @@ export function listFolderFiles(folders, sub) {
   return { total: files.length, skipped, files: files.slice(0, MAX_LISTED_FILES).map(({ time, ...f }) => f) };
 }
 
+/** What this process has saved in each account's received/ since it started, by attachmentFolders' object. */
+const savedHere = new WeakMap();
+
+/** That count for one received/: `{ files, bytes }`, the object itself, which writeReceived counts up. */
+function savedUsage(folders) {
+  if (!savedHere.has(folders)) savedHere.set(folders, { files: 0, bytes: 0 });
+  return savedHere.get(folders);
+}
+
+/** What received/ holds now: what others had put there when the call counted it, and what this process has saved. */
+function heldNow(folders, others) {
+  const own = savedUsage(folders);
+  return { files: others.files + own.files, bytes: others.bytes + own.bytes };
+}
+
 /** What received/ holds now: its regular files' count and bytes (FS2's quota). */
 function receivedUsage(folders) {
   let files = 0;
@@ -573,9 +615,14 @@ export async function saveAttachment(client, config, folders, uid, a, call) {
   };
   let refusal;
   try {
-    // received/ is listed once per call (call.usage), then counted forward with this call's own saves.
-    call.usage ??= receivedUsage(folders);
-    refusal = quota(leastSize(a), call.usage);
+    // received/ is listed once per call (call.others), then counted forward with every call's own saves.
+    // What this process has saved since it started is counted apart, so calls at the same time stay under it together.
+    if (!call.others) {
+      const held = receivedUsage(folders);
+      const own = savedUsage(folders);
+      call.others = { files: held.files - own.files, bytes: held.bytes - own.bytes };
+    }
+    refusal = quota(leastSize(a), heldNow(folders, call.others));
   } catch (err) {
     if (err instanceof FolderChanged) throw err;
     return { ...entry, failed: err.message };
@@ -602,7 +649,7 @@ export async function saveAttachment(client, config, folders, uid, a, call) {
   let saved;
   try {
     // Checked again with the real size, just before the write.
-    refusal = quota(data.length, call.usage);
+    refusal = quota(data.length, heldNow(folders, call.others));
     if (refusal) return { ...entry, refused: refusal };
     saved = writeReceived(folders, safeFileName(a.filename, a.index, a.content_type), data.chunks, config.receivedHook);
     if (!saved) return { ...entry, failed: `${MAX_NAME_TRIES} files with this name already exist in received/` };
@@ -611,8 +658,6 @@ export async function saveAttachment(client, config, folders, uid, a, call) {
     return { ...entry, failed: err.message };
   }
   call.saved += data.length;
-  call.usage.files++;
-  call.usage.bytes += data.length;
   const mark = await markFromInternet(join(folders.received, saved), config.markOptions);
   return {
     ...entry,

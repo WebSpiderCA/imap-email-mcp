@@ -174,7 +174,7 @@ Your MCP client sends every tool's name, description and arguments to the model 
 | `send` | `send_email`, `send_draft` (only with `ALLOW_SEND=true`) |
 | `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`) |
 
-Measured on 2026-12-28 (2.3.2) as the characters of the `tools/list` result through an MCP client: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 43,100; the default (12 tools) about 29,500; `IMAP_TOOLS=read` about 16,100. A token is roughly three to four characters.
+Measured on 2026-12-28 (2.3.2) as the characters of the `tools/list` result through an MCP client: every tool (`ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR` on, 16 tools) is about 44,000; the default (12 tools) about 29,900; `IMAP_TOOLS=read` about 16,100. A token is roughly three to four characters.
 
 `IMAP_TOOLS` trims the tool list; it is **not a permission boundary**. A tool you leave out can't be called, but the tools you keep do all they do: `drafts` alone can still read any message, from any folder, by forwarding or replying to it in a draft (`create_draft`'s `forward_uid` and `reply_to_uid`) and reading the draft back (`get_draft`), and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`, and your MCP client's approval prompts.
 
@@ -272,8 +272,8 @@ over its own connection (closed before the next opens, so there is one at a time
 Each account's silences (not its total time) are bounded by its own `IMAP_CONNECTION_TIMEOUT` (15 s by default): to
 connect, as always, and then for each command, which fails the account (`timed out: the IMAP server sent nothing for 15 s, …`) when its
 server sends nothing for that long, so a server that greets and then stalls holds up the accounts after it by at most
-that much, not by `IMAP_SOCKET_TIMEOUT` (5 minutes). A server that keeps answering is never cut short, and a call for
-one account alone keeps `IMAP_SOCKET_TIMEOUT`, so a slow account can still be read by name. The result is grouped by
+that much, not by `IMAP_SOCKET_TIMEOUT` (5 minutes). A server that keeps sending has 10 minutes for its account (or
+`IMAP_SOCKET_TIMEOUT`, when that is longer). A call for one account alone has no such limit and keeps `IMAP_SOCKET_TIMEOUT`, so a slow account can still be read by name. The result is grouped by
 account:
 
 ```json
@@ -363,10 +363,10 @@ when, plus a 16-character hash of the account's host, port and user: no password
 no addresses. Nothing is stored on the mail server and nothing is changed there: folders are opened read-only and no
 message is marked read. A mark re-reads the file, merges its entry (keeping the larger UID while the UIDVALIDITY is
 the same), writes a temporary file in the same folder and renames it over `state.json`, so a reader never sees half a
-file. **One state folder is for one server process:** two processes sharing it can lose each other's mark when they
-write at the same moment, and a lost first mark (or a re-baseline after a UIDVALIDITY change) makes the next check a
-first check again, which passes over new mail beyond the newest `limit`. Give each server process its own folder.
-Entries for accounts you no longer configure are kept. At most 20 accounts and 500 folders per account (a mark past that is refused,
+file. Server processes may share the folder: a mark takes a lock in it (`state.lock`), waits for it at most 5 seconds, and
+fails, saying that nothing was marked, when it can't have it. Every process must be 2.3.2 or later, and network drives
+aren't covered. Two servers that use one account name (`default`) for different mailboxes each keep their own marks.
+Entries for accounts you no longer configure are kept. At most 20 mailboxes and 500 folders per account (a mark past that is refused,
 naming the cap), and 1 MiB. A folder whose name is over 1,000 characters or holds a line break can be listed with
 `new_only` but not marked checked.
 
@@ -702,7 +702,7 @@ Set `ATTACHMENT_DIR` to the absolute path of a folder you created for attachment
 - The server never creates `ATTACHMENT_DIR` itself, so a typo stops it at startup instead of making a new folder; it creates `outbox/` and `received/` inside it if they are missing, once the rest of the configuration and the passwords are good (a startup that stops on its settings or passwords creates nothing; if `received/` can't be created, an `outbox/` created just before it stays). All three must be real folders, not symbolic links or junctions, or the server doesn't start. Their real paths are fixed at startup: if `received/` is later moved, removed or replaced by a link, downloads stop with an error until you put the real folder back at the same path (the server takes it again) or fix `ATTACHMENT_DIR` and restart.
 - No tool takes a path. `download_attachment { uid, folder?, index? }` saves one attachment (`index` from `get_email`, embedded images, body text parts and signatures included) or, without `index`, every attachment that isn't one of those (at most 100 are tried per call, refused and failed ones included; the rest are reported as not attempted, to be saved by `index`). Each result gives `index`, the sender's `filename`, and `saved_as` (`received/<name>`, the name actually written) with `size`, or `refused` / `failed` with the reason; results never hold an absolute path.
 - The saved name comes from the attachment's filename, which the sender chose, so it is made safe first: Unicode-normalised (NFKC), only the part after the last `/` or `\`, without control or invisible characters and `<>:"|?*` (so no drive letter, `..`, UNC path or `file:stream`), without leading dots and spaces or trailing dots and spaces, at most 150 characters (and 200 bytes) keeping the extension, and `_` before a Windows device name (`CON`, `NUL`, `COM1`, ... with any extension). A name with nothing left becomes `attachment-<index>` with an extension from the content type, but never one that runs code (`application/x-msdownload` gives `attachment-<index>`, not `.exe`). `../../evil.txt` is saved as `received/evil.txt`.
-- **Executable types.** The sender's own extension is kept, but a saved name ending in a type that runs code when opened (`.exe`, `.scr`, `.js`, `.vbs`, `.ps1`, `.bat`, `.lnk`, `.url`, `.hta`, `.library-ms`, `.msi`, `.jar`, Office files that can hold macros or add-ins, such as `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlsb`, `.xlam`, `.pptm`, `.ppsm` and the 97-2003 `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pot`, `.pps`, `.iso`, `.app`, `.pkg`, `.sh`, ...; the last extension counts, so `invoice.pdf.exe` is an `.exe`) gets `risky: true` in the result. Don't open such a file unless you expected it.
+- **Executable types.** The sender's own extension is kept, but a saved name ending in a type that runs code when opened (`.exe`, `.scr`, `.js`, `.vbs`, `.ps1`, `.bat`, `.lnk`, `.url`, `.hta`, `.library-ms`, `.msi`, `.jar`, Office files that can hold macros or add-ins, such as `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlsb`, `.xlam`, `.pptm`, `.ppsm` and the 97-2003 `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pot`, `.pps`, `.iso`, `.app`, `.pkg`, `.sh`, links and settings such as `.website`, `.webloc`, `.rdp`, `.one` and `.mobileconfig`, ...; the last extension counts, so `invoice.pdf.exe` is an `.exe`) gets `risky: true` in the result. Don't open such a file unless you expected it.
 - **Marked as downloaded.** On Windows each saved file gets the Mark-of-the-Web (a `Zone.Identifier` stream, ZoneId=3, the Internet zone), so SmartScreen, Office's Protected View and its block on macros from the internet apply as to a browser download; on macOS it gets the `com.apple.quarantine` attribute (set with `/usr/bin/xattr`), so Gatekeeper checks it. Linux has no such mark. When the mark can't be written (a FAT/exFAT drive has no streams) the file is still saved and `mark_failed` gives the reason. Saved files are owner-only (`0600`, and `outbox/` and `received/` `0700` when the server creates them) where the system has file modes.
 - **How much is kept.** `received/` holds at most `MAX_RECEIVED_BYTES` (1 GiB by default) and 10,000 files, and one call saves at most 256 MiB: an attachment past any of these is `refused` with the reason, and the others are still tried. Remove files from `received/` to make room.
 - Nothing is overwritten: each file is created new (never through a link at that name), and a name in use gets ` (2)`, ` (3)`, ... before the extension, up to ` (1000)`.
@@ -818,6 +818,18 @@ Once configured, use natural language:
 - **"IMAP_PASSWORD and IMAP_PASSWORD_CREDENTIAL are both set"** (or the SMTP pair): remove one of the two.
 - **"SMTP_HOST "..." is not IMAP_HOST, so the IMAP password is not sent to it"**: with `ALLOW_SEND=true`, a separate SMTP host needs its own `SMTP_PASSWORD` or `SMTP_PASSWORD_CREDENTIAL`; set `SMTP_PASSWORD_CREDENTIAL` to the same name as `IMAP_PASSWORD_CREDENTIAL` if it is the same password.
 - **"IMAP_PASSWORD_CREDENTIAL must not start with "-" or contain a NUL character"** (or the SMTP one): rename the credential (a leading `-` would read as an option to `security` or `secret-tool`).
+
+**"to: "..." can't be read as a recipient, so nothing was saved or sent"** (`create_draft`, `update_draft`, `send_email`; also `cc` and `bcc`)
+- A name without an address, or two addresses without a comma between them. Separate addresses with commas or line breaks, and put a name that holds a comma or an `@` in double quotes: `"Lee, Ann" <ann@example.com>`.
+
+**"Draft UID ... was already sent by this server at ... it is not sent again"** (`send_draft`)
+- This server sent the draft before (the message says when), but it is still in Drafts because it couldn't be removed. Delete it in your mail client. To send it a second time on purpose, change it with `update_draft` first.
+
+**"EMAIL_FROM has no address to send from"** / `no_from` in a draft's result
+- Your login isn't an email address, and `EMAIL_FROM` has none. Set `EMAIL_FROM`, such as `Your Name <you@example.com>`.
+
+**"state.lock was held for all of 5 seconds"** (`mark_checked`)
+- Another server process was writing its mark. Nothing was marked: call again. If it stays so with no other server running, the message `state.lock is not a lock this server made` names a folder to look at and remove.
 
 **"The connection was lost while moving UID … (its state is unknown: …)"** (`move_email` and `delete_email`)
 - The connection dropped while that email was being moved: it may be in the source folder, the target, or both. Check both folders before moving it again. The UIDs after it are in `not_attempted`, untouched; moving them again is safe.

@@ -10,23 +10,23 @@
  * @license MIT
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   closeSync,
   constants as fsConstants,
+  copyFileSync,
   fstatSync,
   fsyncSync,
   mkdirSync,
   openSync,
   readSync,
-  renameSync,
   statSync,
   unlinkSync,
-  writeSync,
 } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { ACCOUNT_NAME, duplicateKey, MAX_ACCOUNTS, othersMayWrite, OWNER_ONLY_ADVICE } from './accounts.js';
-import { InputError } from './errors.js';
+import { EmailMcpError, getErrorField, InputError } from './errors.js';
+import { withStateLock } from './stateLock.js';
 
 /** The setting, as every message about the state names it (never the path). */
 const STATE_VAR = 'IMAP_STATE_DIR';
@@ -42,6 +42,9 @@ export const MAX_STATE_BYTES = 1024 * 1024;
 
 /** The most folders kept per account. */
 export const MAX_STATE_FOLDERS = 500;
+
+/** The most names tried for one kept corrupt file: the time alone, then -1 to -99. */
+const MAX_CORRUPT_NAMES = 100;
 
 /** A folder name in the file: what parseFolder takes (no line break or NUL), at most this long. */
 const MAX_FOLDER_NAME = 1000;
@@ -88,6 +91,39 @@ export function stateDirProblem(dir, options) {
 export function serverId(config) {
   const parts = [String(config.imap.host ?? '').toLowerCase(), Number(config.imap.port), String(config.imap.user ?? '')];
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
+}
+
+/** How much of an account's name a key made of the name and the mailbox has, so that it is an ACCOUNT_NAME too (32 at most). */
+const KEY_NAME_CHARS = 15;
+
+/**
+ * The key of an account's entry. It is the account's name, unless that key has another mailbox's entry: servers with one
+ * account each all call it `default`, and may share IMAP_STATE_DIR (3.0's audit). Then it is a key made of the name and the
+ * mailbox, so neither takes the other's place. The format is unchanged: such a key is a valid account name.
+ *
+ * @param accounts The state's entries.
+ * @param account The account's name.
+ * @param server serverId of the account's config.
+ * @return The key of the entry for this mailbox, or the one to add it under.
+ */
+function stateKey(accounts, account, server) {
+  const named = accounts.get(account);
+  if (named?.server === server) return account;
+  const second = `${account.slice(0, KEY_NAME_CHARS)}-${server}`;
+  return named || accounts.get(second)?.server === server ? second : account;
+}
+
+/**
+ * Find what is stored for an account's mailbox.
+ *
+ * @param accounts The state's entries (readState's).
+ * @param account The account's name.
+ * @param server serverId of the account's config.
+ * @return The mailbox's folders by name; undefined when nothing is stored for it, whatever is stored under the name.
+ */
+export function findFolders(accounts, account, server) {
+  const entry = accounts.get(stateKey(accounts, account, server));
+  return entry?.server === server ? entry.folders : undefined;
 }
 
 const kindOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
@@ -206,56 +242,54 @@ function serialize(accounts) {
   return `${JSON.stringify({ version: STATE_VERSION, accounts: out }, null, 2)}\n`;
 }
 
-/**
- * A corrupt state.json kept beside it as state.json.corrupt-<ISO time, colons replaced>, never deleted or overwritten.
- * The name is claimed first by creating it exclusively (a taken one gets -1, -2, …), so another process keeping its
- * own copy at the same moment can't take the same name; the file is then renamed over its own empty claim.
- */
-function keepCorrupt(dir, now) {
-  const base = join(dir, `${STATE_FILE}.corrupt-${now.toISOString().replace(/:/g, '-')}`);
-  let target = base;
-  for (let n = 1; ; n++) {
-    try {
-      closeSync(openSync(target, 'wx', 0o600));
-      break;
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      target = `${base}-${n}`;
-    }
-  }
+/** Put a file's content on the disk (fsync). Windows takes that only from a handle that may write. */
+function flushFile(path) {
+  const fd = openSync(path, process.platform === 'win32' ? 'r+' : 'r');
   try {
-    renameSync(join(dir, STATE_FILE), target);
-  } catch (err) {
-    try {
-      unlinkSync(target);
-    } catch {
-      // Already gone.
-    }
-    throw err;
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }
 
-/** `text` written to a temporary file in `dir` (owner-only), fsynced, then renamed over state.json. */
-function writeAtomically(dir, text) {
-  const tmp = join(dir, `${STATE_FILE}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`);
-  const data = Buffer.from(text, 'utf8');
-  let fd;
-  try {
-    fd = openSync(tmp, 'wx', 0o600);
-    let written = 0;
-    while (written < data.length) written += writeSync(fd, data, written, data.length - written);
-    fsyncSync(fd);
-    closeSync(fd);
-    fd = undefined;
-    renameSync(tmp, join(dir, STATE_FILE));
-  } catch (err) {
-    if (fd !== undefined) closeSync(fd);
+/**
+ * Keep a corrupt state.json: copy it to state.json.corrupt-<ISO time, colons replaced>, or to that name with -1, -2, …
+ * when it is taken; no file is ever overwritten. It is copied, not renamed, so a process that lost the lock without
+ * knowing can't move another's good file away; the new file then replaces the corrupt one, so the copy's text is on the
+ * disk (fsync) before that. The folder isn't fsynced, so on Linux a power cut could still lose the copy's name.
+ *
+ * @param dir IMAP_STATE_DIR.
+ * @param now The time in the name.
+ * @return The copy's path. Throws what the copy (other than EEXIST) or its fsync throws, the copy then deleted;
+ *   EmailMcpError when all MAX_CORRUPT_NAMES names are taken; and RangeError when `now` is an invalid Date.
+ */
+function keepCorrupt(dir, now) {
+  const base = join(dir, `${STATE_FILE}.corrupt-${now.toISOString().replace(/:/g, '-')}`);
+  for (let n = 0; n < MAX_CORRUPT_NAMES; n++) {
+    const target = n === 0 ? base : `${base}-${n}`;
     try {
-      unlinkSync(tmp);
-    } catch {
-      // Not made, or already renamed.
+      copyFileSync(join(dir, STATE_FILE), target, fsConstants.COPYFILE_EXCL);
+    } catch (err) {
+      if (getErrorField(err, 'code') !== 'EEXIST') throw err;
+      continue;
     }
-    throw err;
+    try {
+      flushFile(target);
+    } catch (err) {
+      removeCopy(target);
+      throw err;
+    }
+    return target;
+  }
+  throw new EmailMcpError(`${MAX_CORRUPT_NAMES} corrupt files of this moment are kept already`);
+}
+
+/** Delete a copy keepCorrupt just made, if it can be: one left behind does no harm. */
+function removeCopy(path) {
+  try {
+    unlinkSync(path);
+  } catch {
+    // Left: a second copy of the same corrupt file.
   }
 }
 
@@ -266,7 +300,7 @@ function writeAtomically(dir, text) {
  * another server is replaced whole. Refused, nothing written, past MAX_ACCOUNTS accounts, MAX_STATE_FOLDERS folders or
  * MAX_STATE_BYTES; a file or folder that can't be written fails naming IMAP_STATE_DIR, saying nothing was marked.
  */
-export function markChecked(dir, { account, server, folder, uidvalidity, uid, now = new Date() }) {
+export async function markChecked(dir, { account, server, folder, uidvalidity, uid, now = new Date() }) {
   const failed = (err) =>
     new Error(`${STATE_VAR}: the state could not be written (${err?.code || err?.message || 'error'}), so nothing was marked checked`);
   // The server names the folder (box.path): one the reader would reject is refused here, before anything is made, so
@@ -290,33 +324,50 @@ export function markChecked(dir, { account, server, folder, uidvalidity, uid, no
   } catch (err) {
     throw failed(err);
   }
-  const current = readState(dir);
-  const accounts = current.accounts;
-  let entry = accounts.get(account);
-  if (!entry || entry.server !== server) {
-    if (!entry && accounts.size >= MAX_ACCOUNTS) {
-      throw new InputError(`${STATE_VAR} holds ${MAX_ACCOUNTS} accounts, the most, so account "${account}" was not marked checked`);
+  const mark = (replace) => {
+    const current = readState(dir);
+    const accounts = current.accounts;
+    const key = stateKey(accounts, account, server);
+    let entry = accounts.get(key);
+    if (!entry || entry.server !== server) {
+      if (!entry && accounts.size >= MAX_ACCOUNTS) {
+        throw new InputError(
+          `${STATE_VAR} holds the marks of ${MAX_ACCOUNTS} mailboxes, the most, so account "${account}" was not marked checked`
+        );
+      }
+      entry = { server, folders: new Map() };
     }
-    entry = { server, folders: new Map() };
-  }
-  const old = entry.folders.get(folder);
-  if (!old && entry.folders.size >= MAX_STATE_FOLDERS) {
-    throw new InputError(
-      `${STATE_VAR} holds ${MAX_STATE_FOLDERS} folders for account "${account}", the most, so this folder was not marked checked`
-    );
-  }
-  const lastUid = old && old.uidvalidity === uidvalidity ? Math.max(old.last_uid, uid) : uid;
-  entry.folders.set(folder, { uidvalidity, last_uid: lastUid, checked_at: now.toISOString() });
-  accounts.set(account, entry);
-  const text = serialize(accounts);
-  if (Buffer.byteLength(text) > MAX_STATE_BYTES) {
-    throw new InputError(`${STATE_VAR}: the state would pass ${MAX_STATE_BYTES} bytes (1 MiB), so nothing was marked checked`);
-  }
-  try {
-    if (current.warning) keepCorrupt(dir, now);
-    writeAtomically(dir, text);
-  } catch (err) {
-    throw failed(err);
-  }
-  return lastUid;
+    const old = entry.folders.get(folder);
+    if (!old && entry.folders.size >= MAX_STATE_FOLDERS) {
+      throw new InputError(
+        `${STATE_VAR} holds ${MAX_STATE_FOLDERS} folders for account "${account}", the most, so this folder was not marked checked`
+      );
+    }
+    const lastUid = old && old.uidvalidity === uidvalidity ? Math.max(old.last_uid, uid) : uid;
+    entry.folders.set(folder, { uidvalidity, last_uid: lastUid, checked_at: now.toISOString() });
+    accounts.set(key, entry);
+    const text = serialize(accounts);
+    if (Buffer.byteLength(text) > MAX_STATE_BYTES) {
+      throw new InputError(
+        `${STATE_VAR}: the state would pass ${MAX_STATE_BYTES} bytes (1 MiB), so nothing was marked checked`
+      );
+    }
+    let kept;
+    if (current.warning) {
+      try {
+        kept = keepCorrupt(dir, now);
+      } catch (err) {
+        throw failed(err);
+      }
+    }
+    try {
+      replace(text);
+    } catch (err) {
+      // Nothing was replaced, so this copy is one too many: the next try makes its own.
+      if (kept !== undefined) removeCopy(kept);
+      throw err;
+    }
+    return lastUid;
+  };
+  return withStateLock(dir, STATE_FILE, mark, failed);
 }

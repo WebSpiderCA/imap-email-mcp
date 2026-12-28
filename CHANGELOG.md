@@ -14,21 +14,25 @@ cut with.
 
 ## [2.3.2] - Unreleased
 
-The fixes of 3.0.1 that 2.3 needs too, most of them from the first tests on a real Gmail mailbox.
+The fixes of 3.0.0 and 3.0.1 that 2.3 needs too: those from the first tests on a real Gmail mailbox, and those that the
+audit of 3.0 found in 2.3 as well.
 
 **Compatibility:** nothing to change in an existing setup, and Node.js 22 as before; update the clone and run
-`npm install`. No tool, argument, setting, result field or entry point was renamed or removed. On Gmail, `list_emails` and
-`search_emails` with `hide_automated` can give `scanned` in place of `total_matches` (Fixed below). A
-recipient that can't be read is an error now, in a call and in a stored draft (Changed below).
+`npm install`. No tool, argument, setting, result field or entry point was renamed or removed. A few arguments that were
+guessed at or ignored are errors now, and nothing is changed then: a recipient that can't be read, `seen`, `flagged` and
+`permanent` with anything but `true` or `false`, and dates before 1900. `send_draft` and `update_draft` refuse some stored
+drafts that they used to take (all under Changed below). Results have more in them: a draft's `bcc`, `not_updated` for one
+`uid` too, `disconnect` after a send, and `attachments_not_listed` for a very long list. On Gmail, `list_emails` and
+`search_emails` with `hide_automated` can give `scanned` in place of `total_matches`.
 
 ### Changed
 
 - **A recipient that can't be read is refused, not left out.** In `to`, `cc` and `bcc`, two addresses with only a space or a
   line break between them, or a name without an address (`Bob, cat@example.com`), were dropped, and the email went to the
   others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read, also an
-  address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft` and `update_draft` answer with `to`, `cc` and `bcc`
-  as saved, where `create_draft` repeated what was asked for. `update_draft` keeps a group that names no one
-  (`undisclosed-recipients:;`), which it dropped.
+  address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft`
+  and `update_draft` answer with `to`, `cc` and `bcc` as saved, where `create_draft` repeated what was asked for.
+  `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped.
 - **A stored draft's recipient that can't be read is refused, not left out.** `send_draft` left out a name without an address,
   and two addresses without a comma between them, and sent the email to the others; `update_draft` dropped it from the new
   version. Both now say which recipient it is, and nothing is sent or changed: give `update_draft` that field again. A
@@ -36,9 +40,58 @@ recipient that can't be read is an error now, in a call and in a stored draft (C
   name, or a name that is another email address, also without quotes. That comes from `mailparser`, which reads addresses
   with `nodemailer` 11 now; an install of 2.3.1 can have that `mailparser` already, and then such a recipient was left out.
   Drafts that this server wrote aren't affected, since it puts such names in quotes.
+- **`mark_email` with one `uid` says when the server refused a change**: `not_updated: [uid]`, as with `uids`, next to the
+  flags as they are now. The refusal used to show only in the flags.
+- **`mark_email`'s `seen` and `flagged` and `delete_email`'s `permanent` must be `true` or `false`.** Anything else counted
+  as not given: `flagged: true` with `seen: "true"` changed only the flag. It is an error now, and nothing is changed.
+- **`since_date` and `before_date` take dates from 1900-01-01 on.** `0050-01-01` was read as 1950.
+- **`update_draft` says when a new `body` leaves the draft's HTML as it was** (`html`): most mail programs show that old
+  text. Give `html` too, or `html: ""` to remove it. What is saved has not changed.
+- **When the mail server refuses something, the error has the server's own reason,** where it was only `Command failed`: a
+  folder that doesn't exist or can't be opened, a full mailbox, a refused copy, flag or delete. A password in it is
+  replaced by `[password]`.
+- **A certificate refused with TLS from the start is explained.** The error was Node's alone, such as `self-signed
+  certificate`. It says now that the password wasn't sent, and names the setting for a certificate you trust.
 
 ### Fixed
 
+- **`send_draft` never sends a draft twice when it couldn't be removed from Drafts.** When the server refused to flag the
+  sent draft, or Drafts couldn't be reopened, a second `send_draft` sent it again. The server remembers such a draft by its
+  content and its UID and refuses it, until it restarts; an edited draft can be sent. A draft that is being sent, or whose
+  send ended "unknown whether it was sent", is refused by its content too.
+- **`update_draft` no longer makes a sent draft look unsent.** For a draft that was sent, or may have been, and is still in
+  Drafts, a call that changes nothing is refused. With a change, the result says so (`sent_before`). A draft that is being
+  sent can't be changed meanwhile. When the sender changes to `EMAIL_FROM`, the result has `from_changed`.
+- **`send_email` no longer sends an email without a sender.** With a login that isn't an address and no address in
+  `EMAIL_FROM`, it sent the email without a From. It is refused now, as `send_draft` always did. `create_draft` and
+  `update_draft` say `no_from` for such a draft.
+- **`send_email` answers in time when the IMAP server is silent after the send.** Saving the copy in Sent waited up to 5
+  minutes, but many clients give up after 60 seconds, so that an email that had gone out looked like a failure. The wait is
+  `IMAP_CONNECTION_TIMEOUT` (15 seconds) now, and longer for a large message; `sent_copy` says that the copy may be missing.
+- **After the SMTP server has accepted a message, the result is always `sent: true`.** A few failures after that could make
+  the call fail; they are in the result now (`disconnect: "failed: <why>"` for a connection that couldn't be closed).
+- **`send_email` and `send_draft` say "unknown whether it was sent" when the sending server's answers are out of step,** and
+  that neither the password nor the message was sent when the STARTTLS handshake fails. A password that an SMTP server
+  repeats in any refusal is replaced.
+- **`send_draft` leaves out a mail program's own notes in the draft,** such as Thunderbird's `Fcc` and `X-Identity-Key`.
+- **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
+  at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
+  attachments, and each says how many it leaves out. The line above a quote ("... wrote:") is one short line.
+- **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
+  recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
+- **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**
+- **Server processes sharing one `IMAP_STATE_DIR` no longer lose each other's marks.** A mark takes a lock in the folder
+  (`state.lock`) and waits for it at most 5 seconds. Two servers that give different mailboxes the same account name
+  (`default`) no longer replace each other's marks. The file's format is unchanged; every process must be this version.
+- **In a read across accounts, a mail server that keeps sending without ever answering no longer holds up the others for
+  ever:** its account fails after 10 minutes, or after `IMAP_SOCKET_TIMEOUT` when that is longer.
+- **`all_folders` leaves out Trash when `IMAP_TRASH_FOLDER` names it without the server's prefix** or in another letter case.
+- **Downloads made at the same time stay under `MAX_RECEIVED_BYTES` together,** and `download_attachment` lists the files it
+  saved when a later one fails unexpectedly.
+- **A blank `IMAP_CONNECTION_TIMEOUT` counts as not set,** so it no longer hides `IMAP_AUTH_TIMEOUT`.
+- Linux: a stored password that isn't UTF-8 is refused at startup, as on Windows and macOS. `SIGNATURE_FILE` can't be a file
+  in an attachment folder by way of a hard link. A folder flagged `\Noselect` in another letter case isn't listed as
+  selectable. A preview leaves `&constructor;` and the like as written.
 - **On Gmail, `permanent: true` really deletes.** `delete_email` said that the email was deleted for good, but it was still
   in All Mail: when an email is removed from a folder there, Gmail only takes the label off. Now the server moves it to Trash
   first and removes it there, so it is gone from every folder. An email that was already in Trash was, and is, deleted for
@@ -49,12 +102,12 @@ recipient that can't be read is an error now, in a call and in a stored draft (C
   had been moved or copied already. Now they say to check both folders before trying again, as they did with `uids`. When
   the copy is known to be made, the result is `partial` and says that the original may still be there, where it said that the
   server refused to flag it; `send_draft` says the same of the draft it sent.
-- **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** There, every list and search of a folder with them failed with "The
-  server refused to search", and a search with `all_folders` found nothing and named them all in `folders_failed`: Gmail
-  can't search for the headers that mark automated mail. The server now reads those headers itself on Gmail, and hides the same
-  emails as elsewhere. When over 2,000 emails would need checking, it may check only a part of them (at most 4,000), and the result
-  says so:
-  see [Ignoring automated senders](README.md#ignoring-automated-senders). Other mail servers are asked as before.
+- **`hide_automated` and `HIDE_AUTOMATED` work on Gmail.** There, every list and search of a folder with them failed with
+  "The server refused to search", and a search with `all_folders` found nothing and named them all in `folders_failed`:
+  Gmail can't search for the headers that mark automated mail. The server now reads those headers itself on Gmail, and hides
+  the same emails as elsewhere. When over 2,000 emails would need checking, it may check only a part of them (at most
+  4,000), and the result says so: see [Ignoring automated senders](README.md#ignoring-automated-senders). Other mail servers
+  are asked as before.
 - **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first
   4 KB of HTML hold no text, up to 32 KB are read now; also when the server sent less than that of a part it says is longer.
   The invisible characters that pad many newsletters (`&zwnj;`, soft
@@ -62,12 +115,15 @@ recipient that can't be read is an error now, in a call and in a stored draft (C
 
 ### Security
 
-- **`npm audit` finds nothing where the server is installed as a package.** 2.3.1 showed 2 high findings there, from `domutils` under
-  `htmlparser2`. `mailparser` goes to 3.15.15, which has the fixed `domutils` inside it, and `htmlparser2` is no longer
-  installed: the check for HTML that is nested too deeply uses the parser inside `mailparser`. `mailparser` is therefore
-  asked for in that exact version. The `overrides` entry is gone from `package.json`.
-- **The mail server is told only this server's name and version again.** From 2.14 on, `imapflow` adds the operating system and
-  its version to the IMAP ID, and an install of 2.3.1 can have such an `imapflow`. Both are left out now, and `imapflow`
+- **`risky: true` marks more types of files:** those that Microsoft and the browsers' makers list because they run code,
+  change settings or lead elsewhere, such as `.website`, `.webloc`, `.rdp`, `.one`, `.mobileconfig` and `.diagcab`.
+- **macOS: the program that marks a download as come from the internet no longer gets your password** in its environment.
+- **`npm audit` finds nothing where the server is installed as a package.** 2.3.1 showed 2 high findings there, from
+  `domutils` under `htmlparser2`. `mailparser` goes to 3.15.15, which has the fixed `domutils` inside it, and `htmlparser2`
+  is no longer installed: the check for HTML that is nested too deeply uses the parser inside `mailparser`. `mailparser` is
+  therefore asked for in that exact version. The `overrides` entry is gone from `package.json`.
+- **The mail server is told only this server's name and version again.** From 2.14 on, `imapflow` adds the operating system
+  and its version to the IMAP ID, and an install of 2.3.1 can have such an `imapflow`. Both are left out now, and `imapflow`
   goes to 2.15.2, so that the tests run with it.
 
 ## [2.3.1] - 2026-12-24

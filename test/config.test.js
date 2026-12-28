@@ -4,7 +4,7 @@
 //   gmail - "/" separator, [Gmail]/... special-use folders, UIDPLUS and MOVE
 //   plain - "." separator, INBOX.Drafts/Sent/Trash, no SPECIAL-USE, UIDPLUS or MOVE
 import { ImapFlow } from 'imapflow';
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,6 +18,10 @@ import { sentCopySkipped, SERVER_ID_NAME_CHARS } from '../src/lib/send.js';
 import { toolDefinitions } from '../src/lib/server.js';
 import { call, connectMcp, envFor, indexEnv, SERVER_SETTINGS, showArg } from './support/mcp.js';
 import { attachmentRoot, hoodiecrow, inspect, LAYOUTS, startImap, startSmtp } from './support/mocks.js';
+import nodemailer from 'nodemailer';
+import { setTimeout as delay } from 'node:timers/promises';
+/** loadConfig on the variables of one account, which makes that account's config. */
+const loadAccount = (env) => loadConfig(env);
 
 /** The variables src/lib/config.js reads from the environment, from its source. */
 const settingsRead = () =>
@@ -27,7 +31,6 @@ describe('test helpers', () => {
   it('SERVER_SETTINGS names every variable server.js reads, so index.js never inherits one (R2.2, DG5)', () => {
     assert.deepEqual([...SERVER_SETTINGS].sort(), settingsRead());
   });
-
 
   it('showArg cuts strings, numbers and bigints at 80 grapheme clusters and shows -0', () => {
     assert.equal(showArg('a'.repeat(80)), JSON.stringify('a'.repeat(80)));
@@ -200,6 +203,64 @@ describe('STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)', () => {
       { IMAP_REQUIRE_TLS: 'false', ...set }
     );
 
+  /** Sends through a server whose TLS breaks once it has the password; `res` is send_email's result. */
+  async function breakAfterAuth(check) {
+    const imap = await startImap('plain');
+    const smtp = await startSmtp({ starttls: true });
+    smtp.server.on('error', () => {}); // the client's TLS alert, which would otherwise end the test process
+    // Between the two: once the server has seen AUTH, its answer is replaced with text that is not TLS.
+    const proxy = createNetServer((client) => {
+      const upstream = connectNet(smtp.port, '127.0.0.1');
+      for (const socket of [client, upstream]) socket.on('error', () => {});
+      client.pipe(upstream);
+      upstream.on('data', (chunk) => client.write(smtp.auths.length ? '250 not TLS any more\r\n' : chunk));
+      client.on('close', () => upstream.destroy());
+    });
+    await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    const mcp = await connectMcp(
+      smtpEnv(imap.address().port, proxy.address().port, { SMTP_TLS_REJECT_UNAUTHORIZED: 'false' })
+    );
+    try {
+      const res = await call(mcp, 'send_email', { to: 'friend@example.com', subject: 'tls', body: 'hello' });
+      assert.equal(smtp.auths.length, 1, 'the password was sent');
+      assert.equal(smtp.received.length, 0);
+      check(res);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => proxy.close(resolve));
+      await new Promise((resolve) => smtp.server.close(resolve));
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  }
+
+  /** Sends through a server that answers STARTTLS's 220 and then does `onHello` to the client's TLS hello. */
+  async function sendToBrokenTls(onHello, check) {
+    const imap = await startImap('plain');
+    const commands = [];
+    const server = createNetServer((socket) => {
+      let isUpgrading = false;
+      socket.on('error', () => {});
+      socket.write('220 test ESMTP\r\n');
+      socket.on('data', (chunk) => {
+        if (isUpgrading) return onHello(socket);
+        const command = String(chunk).trim();
+        commands.push(command);
+        isUpgrading = command === 'STARTTLS';
+        socket.write(isUpgrading ? '220 go ahead\r\n' : '250-test\r\n250-AUTH PLAIN\r\n250 STARTTLS\r\n');
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const mcp = await connectMcp(smtpEnv(imap.address().port, server.address().port));
+    try {
+      check(await call(mcp, 'send_email', { to: 'friend@example.com', subject: 'tls', body: 'hello' }));
+      assert.deepEqual([commands.length, /^EHLO /.test(commands[0]), commands[1]], [2, true, 'STARTTLS']);
+    } finally {
+      await mcp.close();
+      await new Promise((resolve) => server.close(resolve));
+      await new Promise((resolve) => imap.close(resolve));
+    }
+  }
+
   async function sendWith(smtpOptions, set, check) {
     const imap = await startImap('plain');
     const smtp = await startSmtp(smtpOptions);
@@ -309,6 +370,93 @@ describe('STARTTLS required (IMAP_REQUIRE_TLS, SMTP_REQUIRE_TLS)', () => {
       'IMAP_REQUIRE_TLS must be true or false (got "no")',
       'SMTP_REQUIRE_TLS must be true or false (got "0")',
     ]);
+  });
+
+  it('IMAP: with IMAP_TLS=true an untrusted certificate is refused before LOGIN', async () => {
+    await withImapServer(
+      [],
+      async (port, logins) => {
+        const mcp = await connectMcp(tlsEnv(envFor(port, { IMAP_TLS: 'true' })));
+        try {
+          const res = await call(mcp, 'list_folders');
+          // Node 24 and later add advice of their own inside the parentheses
+          assert.match(
+            res.error,
+            /^Error: The IMAP server's certificate was refused \(self-signed certificate.*\), so the password was not sent\. If the server uses a self-signed certificate you trust \(a local bridge, say\), set IMAP_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate\.$/
+          );
+          assert.doesNotMatch(res.error, /testpass/);
+          assert.deepEqual(logins, [], 'the server never saw LOGIN');
+        } finally {
+          await mcp.close();
+        }
+      },
+      { secureConnection: true }
+    );
+  });
+
+  it('SMTP: a STARTTLS answered with something other than TLS says neither the password nor the message was sent', async () => {
+    await sendToBrokenTls(
+      (socket) => socket.write('500 what was that?\r\n'),
+      (res) =>
+        assert.match(
+          res.error,
+          /^Error: STARTTLS with the SMTP server failed \(.*wrong version number.*\S\), so neither the password nor the message was sent\. Use SMTP_SECURE=true \(port 465\), or set SMTP_REQUIRE_TLS=false only for a trusted local server\.$/
+        )
+    );
+  });
+
+  it('SMTP: a connection reset during the STARTTLS handshake says so too', async () => {
+    await sendToBrokenTls(
+      (socket) => socket.resetAndDestroy(),
+      (res) =>
+        assert.match(
+          res.error,
+          /^Error: STARTTLS with the SMTP server failed \(.+\), so neither the password nor the message was sent\. Use SMTP_SECURE=true/
+        )
+    );
+  });
+
+  it("SMTP: nor does it when nodemailer's log says nothing, or something else (another version of it)", async () => {
+    const create = nodemailer.createTransport;
+    const nothing = () => {};
+    const relogs = [
+      () => nothing,
+      (debug) => (entry, message) => debug(entry, `> ${message}`),
+      (debug) => (entry, message) => debug({ ...entry, tnx: 'smtp' }, message),
+    ];
+    for (const relog of relogs) {
+      // The logger smtpClient.js gives: nodemailer calls whichever of its functions there are.
+      mock.method(nodemailer, 'createTransport', (options) =>
+        create({
+          ...options,
+          logger: { debug: relog(options.logger.debug ?? options.logger.info) },
+        })
+      );
+      try {
+        await breakAfterAuth((res) => {
+          assert.match(res.error, /SSL routines/);
+          assert.doesNotMatch(res.error, /STARTTLS|password/);
+        });
+      } finally {
+        mock.restoreAll();
+      }
+    }
+  });
+
+  it('SMTP: with SMTP_SECURE=true an untrusted certificate is refused before AUTH, and nothing is sent', async () => {
+    await sendWith({ secure: true }, { SMTP_SECURE: 'true' }, async (res, smtp) => {
+      // smtp-server's built-in certificate is self-signed and has expired: either may be named, with advice after it
+      assert.match(
+        res.error,
+        /^Error: The SMTP server's certificate was refused \((self-signed certificate|certificate has expired).*\), so neither the password nor the message was sent\. If the server uses a self-signed certificate you trust \(a local bridge, say\), set SMTP_TLS_REJECT_UNAUTHORIZED=false; otherwise check its name and certificate\.$/
+      );
+      assert.doesNotMatch(res.error, /testpass/);
+      assert.deepEqual(smtp.auths, [], 'the server never saw AUTH');
+      assert.equal(smtp.received.length, 0);
+      // The server saw the client leave during the handshake. Its error can come after the client's.
+      for (let i = 0; i < 500 && !smtp.errors.length; i++) await delay(20);
+      assert.equal(smtp.errors.length, 1, smtp.errors.join());
+    });
   });
 });
 
@@ -465,6 +613,15 @@ describe('configuration', () => {
     const { loadConfig: load } = await import('../src/lib/config.js');
     assert.equal(load({ ...base, IMAP_AUTH_TIMEOUT: '7000' }).imap.connectionTimeout, 7000);
     assert.equal(load({ ...base, IMAP_AUTH_TIMEOUT: '7000', IMAP_CONNECTION_TIMEOUT: '9000' }).imap.connectionTimeout, 9000);
+  });
+
+  it('a blank IMAP_CONNECTION_TIMEOUT is not set, so IMAP_AUTH_TIMEOUT counts', () => {
+    for (const blank of ['', ' '])
+      assert.equal(
+        loadAccount({ ...base, IMAP_AUTH_TIMEOUT: '7000', IMAP_CONNECTION_TIMEOUT: blank }).imap.connectionTimeout,
+        7000
+      );
+    assert.equal(loadAccount({ ...base, IMAP_CONNECTION_TIMEOUT: ' ' }).imap.connectionTimeout, 15000);
   });
 });
 

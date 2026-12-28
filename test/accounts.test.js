@@ -315,7 +315,7 @@ describe('several accounts: attachment folders and signatures (B21)', () => {
     }
   });
 
-  it('a SIGNATURE_FILE inside another account\'s ATTACHMENT_DIR is refused at startup and at every compose', () => {
+  it("a SIGNATURE_FILE inside another account's ATTACHMENT_DIR is refused at startup and at every compose", () => {
     const t = tempDir();
     try {
       const a = join(t.dir, 'a');
@@ -326,18 +326,26 @@ describe('several accounts: attachment folders and signatures (B21)', () => {
       const outside = join(t.dir, 'sig.txt');
       writeFileSync(inB, 'Sig');
       writeFileSync(outside, 'Sig');
-      const env = (sig) => ({ ...numbered, IMAP_1_ATTACHMENT_DIR: a, IMAP_1_SIGNATURE_FILE: sig, IMAP_2_ATTACHMENT_DIR: b });
+      const env = (sig) => ({
+        ...numbered,
+        IMAP_1_ATTACHMENT_DIR: a,
+        IMAP_1_SIGNATURE_FILE: sig,
+        IMAP_2_ATTACHMENT_DIR: b,
+      });
       assert.deepEqual(validateConfig(loadConfig(env(outside))), []);
       assert.ok(
         validateConfig(loadConfig(env(inB))).includes(
           `account "work" (IMAP_1_*): IMAP_1_SIGNATURE_FILE "${inB}" is inside another account's attachment folder; keep the signature outside every attachment folder`
         )
       );
-      const config = loadConfig(env(outside));
-      assert.deepEqual(config.accounts[0].otherAttachmentDirs, [b], 'only the paths');
-      assert.equal(readSignature(config.accounts[0]), 'Sig');
+      const [work] = loadConfig(env(outside)).accounts;
+      assert.deepEqual(work.otherAttachmentDirs, [b], 'only the paths');
+      assert.equal(readSignature(work), 'Sig');
       // A signature that comes to be inside another account's folder later is refused when a message is composed.
-      assert.throws(() => readSignature({ ...config.accounts[0], signatureFile: inB }), /^Error: SIGNATURE_FILE is inside another account's attachment folder/);
+      assert.throws(
+        () => readSignature({ ...work, signatureFile: inB }),
+        /^ConfigError: SIGNATURE_FILE is inside another account's attachment folder/
+      );
     } finally {
       t.done();
     }

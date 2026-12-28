@@ -12,8 +12,9 @@ import { searchCompiler } from 'imapflow/lib/search-compiler.js';
 import { AUTOMATED_SEARCH } from './automated.js';
 import { compactList } from './compact.js';
 import { ownSearchAddresses } from './compose.js';
-import { formatAddresses, hasFlag, isoDate } from './format.js';
-import { hasCap, searchUids } from './imapClient.js';
+import { openFolder } from './folderCommands.js';
+import { hasFlag, isoDate, LISTED_ADDRESSES, MAX_LISTED_SUBJECT, MAX_RAW_DATE, shortAddresses, shortText } from './format.js';
+import { hasCap, listedFolder, searchUids } from './imapClient.js';
 import { DATE_BATCH, matchScan } from './matchScan.js';
 import { copyShape, messageIdOf } from './messageIds.js';
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from './messageParts.js';
@@ -27,10 +28,10 @@ export function summarize(msg, { folder, preview } = {}) {
   return {
     uid: msg.uid,
     ...(folder !== undefined ? { folder } : {}),
-    date: isoDate(e.date),
-    from: formatAddresses(e.from),
-    to: formatAddresses(e.to),
-    subject: e.subject,
+    date: shortText(isoDate(e.date), MAX_RAW_DATE),
+    from: shortAddresses(e.from, LISTED_ADDRESSES),
+    to: shortAddresses(e.to, LISTED_ADDRESSES),
+    subject: shortText(e.subject, MAX_LISTED_SUBJECT),
     flags: msg.flags ? [...msg.flags] : [],
     seen: hasFlag(msg.flags, '\\Seen'),
     flagged: hasFlag(msg.flags, '\\Flagged'),
@@ -246,7 +247,7 @@ async function folderMatches(
   scan,
   { byDate = false, dateLimit = DATE_FETCH_LIMIT, sortLimit = SORT_MESSAGE_LIMIT, rules = [] } = {}
 ) {
-  const box = await client.mailboxOpen(folder, { readOnly: true });
+  const box = await openFolder(client, folder, { readOnly: true });
   const query = shownOnly(allMatches, rules);
   const hidden = await hiddenCounts(client, folder, allMatches, rules);
   const sortable = byDate && hasCap(client, 'SORT') && !(box?.exists > sortLimit);
@@ -312,7 +313,7 @@ const MAX_UID = 4294967295;
  * (matchScan's): passedTo is then how far it got when its budget stopped it, which a mark may pass too.
  */
 export async function listMessagesAfter(client, folder, allMatches, limit, { previews = true, after, baseline = false, scan, rules = [], format }) {
-  const box = await client.mailboxOpen(folder, { readOnly: true });
+  const box = await openFolder(client, folder, { readOnly: true });
   // As the folder was opened: a message that arrives later has a UID at or above it.
   const next = box?.uidNext;
   const stored = after(box);
@@ -385,13 +386,17 @@ export const arrival = (msg) => {
  * imapflow also infers from common names, or IMAP_TRASH_FOLDER), INBOX first, at most MAX_SEARCH_FOLDERS.
  */
 async function searchableFolders(client, config) {
-  const boxes = (await client.list()).filter(
+  const listed = await client.list();
+  // As the server opens it, so a name without its prefix, or in other letters, leaves Trash out as a delete finds it.
+  const { trash } = config.folders;
+  const trashPath = trash ? listedFolder(client, listed.map((b) => b.path), trash) : undefined;
+  const boxes = listed.filter(
     (b) =>
       !hasFlag(b.flags, '\\Noselect') &&
       !hasFlag(b.flags, '\\NonExistent') &&
       b.specialUse !== '\\Trash' &&
       b.specialUse !== '\\Junk' &&
-      b.path !== config.folders.trash
+      b.path !== trashPath
   );
   const isInbox = (b) => String(b.path).toUpperCase() === 'INBOX';
   const ordered = [...boxes.filter(isInbox), ...boxes.filter((b) => !isInbox(b))].map((b) => b.path);
@@ -484,7 +489,7 @@ export async function searchAllFolders(client, config, query, limit, { previews 
   if (previews) {
     for (const folder of new Set(chosen.map((c) => c.folder))) {
       const msgs = chosen.filter((c) => c.folder === folder).map((c) => c.msg);
-      await client.mailboxOpen(folder, { readOnly: true });
+      await openFolder(client, folder, { readOnly: true });
       shown.set(folder, await fetchPreviews(client, msgs));
     }
   }
