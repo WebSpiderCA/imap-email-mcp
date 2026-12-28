@@ -175,7 +175,8 @@ describe('2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
               return r.dir;
             },
           }),
-        { message: 'SIGNATURE_FILE was replaced while it was read; try again' },
+        // With Node.js 20 on Windows a file removed while it is open is still there, and can't be looked at.
+        /^ConfigError: SIGNATURE_FILE (was replaced while it was read; try again|can't be read \(EPERM\))$/,
         'a file removed during the read'
       );
       let pointed = 'received';
