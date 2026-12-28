@@ -5862,25 +5862,20 @@ describe('2.2 sweep: update_draft appends before Drafts is opened read-write (2.
   });
 });
 
-// R2.2: a reply's IDs (SE4, SE8), signatures (CS8), and update_draft's removal
-// (the sweep's leftover). INBOX: UID 1 has a 1,200-character Message-ID, also in its References; UID 2 has 25
-// References; UID 3 ends its text with its sender's own signature; UID 4's Message-ID and References are UTF-8 (RFC 6532).
+// R2.2: a reply's IDs (SE4, SE8), and update_draft's removal (the sweep's leftover). INBOX: UID 1 has a 1,200-character
+// Message-ID, also in its References; UID 2 has 25 References; UID 3's Message-ID and References are UTF-8 (RFC 6532).
 describe('plain layout: replies and update_draft (R2.2, SE4, SE8)', () => {
   const LONG = `<${'l'.repeat(1200)}@example.com>`;
   const refs = Array.from({ length: 25 }, (_, i) => `<r-${i}@example.com>`);
   let imap;
   let port;
   let mcp;
-  let sigDir;
   before(async () => {
-    sigDir = mkdtempSync(join(tmpdir(), 'imap-mcp-r22-sig-'));
-    writeFileSync(join(sigDir, 'sig.txt'), 'Me Sig\n');
     const storage = LAYOUTS.plain.storage();
     storage.INBOX = {
       messages: [
         { raw: `From: a@example.com\r\nSubject: long id\r\nMessage-ID: ${LONG}\r\nReferences: <root@example.com>\r\n ${LONG}\r\n <p@example.com>\r\n\r\nhi\r\n` },
         { raw: `From: b@example.com\r\nSubject: deep\r\nMessage-ID: <o25@example.com>\r\nReferences: ${refs.join('\r\n ')}\r\n\r\nhi\r\n` },
-        { raw: 'From: Stranger <s@example.com>\r\nSubject: signed\r\nMessage-ID: <signed@example.com>\r\n\r\nTheir text\r\n-- \r\nStranger Sig\r\n' },
         // hoodiecrow serves a raw string's characters as bytes, so the UTF-8 is given as its bytes
         { raw: Buffer.from('From: c@example.com\r\nSubject: utf id\r\nMessage-ID: <caf\u00e9@example.com>\r\nReferences: <r\u00f6ot@example.com>\r\n\r\nhi\r\n').toString('latin1') },
       ],
@@ -5888,19 +5883,18 @@ describe('plain layout: replies and update_draft (R2.2, SE4, SE8)', () => {
     imap = hoodiecrow({ storage });
     await new Promise((resolve) => imap.listen(0, '127.0.0.1', resolve));
     port = imap.address().port;
-    mcp = await connectMcp(envFor(port, { SIGNATURE_FILE: join(sigDir, 'sig.txt') }));
+    mcp = await connectMcp(envFor(port));
   });
   after(async () => {
     await mcp.close();
     await new Promise((resolve) => imap.close(resolve));
-    rmSync(sigDir, { recursive: true, force: true });
   });
   const drafts = async () => (await inspect(port, LAYOUTS.plain.drafts)).filter((m) => !m.flags.includes('\\Deleted'));
   const latest = async (subject) => (await drafts()).filter((m) => m.parsed.subject === subject).at(-1);
   const longest = (raw) => Math.max(...raw.split('\r\n').map((l) => Buffer.byteLength(l)));
 
   it('a reply leaves out a Message-ID over 900 characters, so no header line passes 998 bytes, on create_draft and update_draft (SE4)', async () => {
-    const res = await call(mcp, 'create_draft', { reply_to_uid: 1, body: 'ok', signature: false });
+    const res = await call(mcp, 'create_draft', { reply_to_uid: 1, body: 'ok' });
     assert.equal(res.created, true, JSON.stringify(res));
     const d = await latest('Re: long id');
     assert.ok(longest(d.raw) <= 998, `longest line ${longest(d.raw)}`);
@@ -5909,7 +5903,7 @@ describe('plain layout: replies and update_draft (R2.2, SE4, SE8)', () => {
     // A draft another client saved with the long ID in both headers
     await appendRaw(port, LAYOUTS.plain.drafts, `To: x@example.com\r\nSubject: stored long\r\nIn-Reply-To: ${LONG}\r\nReferences: <root@example.com> ${LONG}\r\n\r\nold\r\n`);
     const stored = await latest('stored long');
-    const updated = await call(mcp, 'update_draft', { uid: stored.uid, body: 'new', signature: false });
+    const updated = await call(mcp, 'update_draft', { uid: stored.uid, body: 'new' });
     assert.equal(updated.updated, true, JSON.stringify(updated));
     const u = await latest('stored long');
     assert.ok(longest(u.raw) <= 998, `longest line ${longest(u.raw)}`);
@@ -5918,12 +5912,12 @@ describe('plain layout: replies and update_draft (R2.2, SE4, SE8)', () => {
   });
 
   it('a reply keeps a non-ASCII Message-ID (RFC 6532) in In-Reply-To and References, as before 2.2, on create_draft and update_draft (R2.2 review)', async () => {
-    const res = await call(mcp, 'create_draft', { reply_to_uid: 4, body: 'ok', signature: false });
+    const res = await call(mcp, 'create_draft', { reply_to_uid: 3, body: 'ok' });
     assert.equal(res.created, true, JSON.stringify(res));
     const d = await latest('Re: utf id');
     const ids = ['<r\u00f6ot@example.com>', '<caf\u00e9@example.com>'];
     assert.deepEqual([d.parsed.inReplyTo, d.parsed.references], ['<caf\u00e9@example.com>', ids]);
-    const updated = await call(mcp, 'update_draft', { uid: d.uid, body: 'new', signature: false });
+    const updated = await call(mcp, 'update_draft', { uid: d.uid, body: 'new' });
     assert.equal(updated.updated, true, JSON.stringify(updated));
     const u = await latest('Re: utf id');
     assert.deepEqual([u.parsed.text.trim(), u.parsed.inReplyTo, u.parsed.references], ['new', '<caf\u00e9@example.com>', ids]);
@@ -5936,7 +5930,7 @@ describe('plain layout: replies and update_draft (R2.2, SE4, SE8)', () => {
   });
 
   it('a reply\'s References keeps the thread\'s root and the newest 19 (SE8)', async () => {
-    const res = await call(mcp, 'create_draft', { reply_to_uid: 2, body: 'ok', signature: false });
+    const res = await call(mcp, 'create_draft', { reply_to_uid: 2, body: 'ok' });
     assert.equal(res.created, true, JSON.stringify(res));
     const d = await latest('Re: deep');
     assert.deepEqual(d.parsed.references, [refs[0], ...refs.slice(-18), '<o25@example.com>']);
