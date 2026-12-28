@@ -128,7 +128,7 @@ export function sendTools(config) {
         '"not set: <why>" for an ID that can\'t be searched for or too many matches to check, "failed: <why>"), ' +
         'never an error; no answered without In-Reply-To.' +
         SEND_RESULT_HINT +
-        partialHint('the message was sent but its Sent copy failed (sent_copy) or the draft is still in Drafts (draft)'),
+        partialHint('the message was sent but its Sent copy failed (sent_copy) or the draft is or may be still in Drafts (draft)'),
       inputSchema: {
         type: 'object',
         properties: { uid: uidProp('UID of the draft to send (from list_drafts)') },

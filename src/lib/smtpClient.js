@@ -85,7 +85,7 @@ function messageWithoutPassword(config, err) {
  * @param mail The message, as sendMail takes it.
  * @param isUpgrading Whether STARTTLS is the last command sent, so no AUTH or DATA has been. False when that isn't
  *   known: the error is then passed on, never read as "not sent".
- * @return A promise that resolves to sendMail's result. With SMTP_SECURE, when sendMail rejects with ESOCKET on CONN
+ * @return A promise that resolves to sendMail's result. With SMTP_SECURE, or with STARTTLS not required, when sendMail rejects with ESOCKET on CONN
  *   whose `originalCode` is one of Node's certificate codes, it rejects with an SmtpError, that error its cause: the
  *   certificate was refused, with Node's reason, and neither the password nor the message was sent. When STARTTLS is
  *   required and sendMail rejects with ETLS, with ESOCKET on CONN whose `originalCode` is one of Node's certificate
@@ -107,7 +107,7 @@ async function smtpSend(config, transporter, mail, isUpgrading) {
     // nodemailer reports a socket error during the upgrade as ESOCKET on the connection (command CONN).
     const socketCode = code === 'ESOCKET' && command === 'CONN' ? String(getErrorField(err, 'originalCode') ?? '') : '';
     const certificate = TLS_CERT_ERROR.test(socketCode);
-    if (certificate && config.smtp.secure)
+    if (certificate && !smtpRequiresStartTls(config))
       throw new SmtpError(
         `The SMTP server's certificate was refused (${getErrorField(err, 'message')}), so neither the password nor the message was sent. ${certificateAdvice('SMTP')}`,
         { cause: err }

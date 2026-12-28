@@ -194,7 +194,7 @@ export function draftTools(config) {
         'Only a message flagged \\Draft (one a mail client or this server saved as a draft) can be updated. ' +
         `A draft over ${MAX_READ_MIB} is refused.` +
         flaggedHint('updated', 'an old_draft of', quotedKey(OLD_DRAFT_MESSAGES['flagged-deleted']), 'the old draft') +
-        partialHint('the new version was saved but the old one is still in Drafts'),
+        partialHint('the new version was saved, and the old one is or may be still in Drafts (old_draft)'),
       inputSchema: {
         type: 'object',
         properties: {

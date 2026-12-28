@@ -181,6 +181,12 @@ for (const layout of Object.keys(LAYOUTS)) {
       assert.equal((await call(mcp, 'search_emails', { folder: archive, text: 'needle', previews: false })).folder, archive);
     });
 
+    it('include_html given as the text "false" doesn\'t give the HTML, and everything else is read as before', async () => {
+      const given = async (value) => 'html' in (await call(mcp, 'get_email', { uid: 2, include_html: value }));
+      for (const value of ['false', ' FALSE ', false, null, 0, '']) assert.equal(await given(value), false, JSON.stringify(value));
+      for (const value of [true, 'true', 1]) assert.equal(await given(value), true, JSON.stringify(value));
+    });
+
     it('search_emails: flagged and text', async () => {
       assert.deepEqual((await call(mcp, 'search_emails', { flagged: true })).messages.map((m) => m.uid), [10]);
       const unflagged = (await call(mcp, 'search_emails', { flagged: false, limit: 100 })).messages.map((m) => m.uid);

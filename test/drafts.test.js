@@ -1609,6 +1609,20 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
         assert.equal(await saved(), expected);
         writeFileSync(own, 'New Me');
       }
+      // What is a tag before "-- <br>": [the HTML given, whether it is signed already]
+      const tagged = [
+        [`ok<p title="a > b">-- <br>New Me</p>`, true],
+        [`ok<p title=${'a'.repeat(3000)}>-- <br>New Me</p>`, true],
+        [`ok<!-- c -->-- <br>New Me`, false],
+      ];
+      for (const [i, [html, isSigned]] of tagged.entries()) {
+        const subject = `tag ${i}`;
+        const made = await call(client, 'create_draft', { to: 'bob@example.com', subject, body: 'ok', html, signature: false });
+        assert.equal(made.created, true, JSON.stringify(made));
+        const res = await call(client, 'update_draft', { uid: (await latest(subject)).uid, html });
+        assert.equal(res.updated, true, JSON.stringify(res));
+        assert.equal(String((await latest(subject)).parsed.html).trimEnd(), isSigned ? html : `${html}<br><br>-- <br>New Me`);
+      }
       // An old signature that is moved below a forwarded text is part of that text.
       const made = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'moved', body: 'see' });
       assert.equal(made.created, true, JSON.stringify(made));

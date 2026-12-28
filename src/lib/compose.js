@@ -455,7 +455,8 @@ const signatureHtml = (signature) => escapeHtml(signature).replace(/\n/g, '<br>'
 
 /**
  * The body with the signature after it: text + a blank line + "-- " + the signature, in the body's line endings
- * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> + the escaped signature. Trailing
+ * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> (only -- <br> when no own words are above a
+ * forwarded text) + the escaped signature. Trailing
  * line breaks of the body are trimmed first. A reply's quote goes after this, below the signature. In a body with a forwarded
  * text the signature goes above that text, with at least one blank line between, under the user's own words, as withForward has it.
  */
@@ -495,7 +496,7 @@ const FORWARD_IN_TEXT = new RegExp(`^${FORWARD_STARTS}[ \\t]{0,20}$`, 'im');
 /** The same in HTML, between tags or line breaks, in whatever element it is. */
 const FORWARD_IN_HTML = `(?:^|[>\\n])\\s{0,20}${FORWARD_STARTS}\\s{0,20}(?=[<\\n]|$)`;
 /** A tag in HTML, with its quoted attributes: longer ones than these aren't seen as a tag. */
-const TAG = `</?[a-z](?:[^<>"']|"[^"]{0,5000}"|'[^']{0,5000}'){0,1000}>`;
+const TAG = `</?[a-z](?:[^<>"']|"[^"]{0,5000}"|'[^']{0,5000}'){0,5000}>`;
 /** The line above a signature in HTML: first in it, or right after a tag. */
 const SIGNATURE_IN_HTML = `-- <br>(?<=(?:^\\s*|${TAG}\\s{0,20})-- <br>)`;
 /** The first two line breaks that some HTML starts with. */
@@ -568,7 +569,7 @@ function splitForwardInHtml(html) {
 
 /**
  * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
- * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
+ * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML (white space aside) when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
  * through the quote below the signature, which an edit of the draft's own body keeps too. In a draft with a forwarded text, only
  * what is above that text is searched and taken: a "-- " line below it is most likely its sender's (R2.2, CS7).
  */

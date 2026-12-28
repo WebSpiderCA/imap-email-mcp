@@ -98,6 +98,14 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **`all_folders` leaves out Trash when `IMAP_TRASH_FOLDER` names it without the server's prefix** or in another letter case.
 - **Downloads that one server makes at the same time stay under `MAX_RECEIVED_BYTES` together,** and `download_attachment` lists the files it
   saved when a later one fails unexpectedly.
+- **A certificate refused in a STARTTLS that isn't required** (`IMAP_REQUIRE_TLS=false`, `SMTP_REQUIRE_TLS=false`) **is explained
+  too,** with the setting for one that you trust. The error was Node's alone.
+- **A stored recipient that is in the name of the next is no longer lost.** After a quote that is out of place, as in
+  `5" pipes <ann@example.com>, 6" pipes <bob@example.com>`, only Bob counted. `update_draft` and `send_draft` refuse such a
+  draft now, and name the text, until you give that field again.
+- `include_html: "false"`, given as text, no longer gives the HTML.
+- The descriptions of `move_email`, `delete_email`, `update_draft` and `send_draft` say that the original may still be there: after
+  a lost connection that isn't known, as the result says.
 - **A blank `IMAP_CONNECTION_TIMEOUT` counts as not set,** so it no longer hides `IMAP_AUTH_TIMEOUT`.
 - Linux: a stored password that isn't UTF-8 is refused at startup, as on Windows and macOS. `SIGNATURE_FILE` can't be a file
   in an attachment folder by way of a hard link. A folder flagged `\Noselect` in another letter case isn't listed as

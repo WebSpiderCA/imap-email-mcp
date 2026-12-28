@@ -172,6 +172,12 @@ function listingOptions(args) {
  */
 const accountQuery = (query, unanswered) => (config) => (unanswered ? unansweredQuery(query, config) : query);
 
+/**
+ * Whether get_email's include_html asks for the HTML. It takes whatever it took before 2.3.2 but the text "false", which
+ * gave the HTML too.
+ */
+const htmlAsked = (args) => !!args.include_html && !/^\s*false\s*$/i.test(String(args.include_html));
+
 export function readTools(config) {
   return [
     {
@@ -519,7 +525,7 @@ export const readHandlers = {
     const { maxChars, offset, htmlOffset } = parseWindow(config, args);
     const trim = optionalBool(args, 'trim') === true;
     return withImap(config, async (client) => {
-      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: !!args.include_html, trim });
+      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: htmlAsked(args), trim });
       if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
       return publicMessage(msg);
     });

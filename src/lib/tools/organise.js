@@ -30,7 +30,7 @@ export function organiseTools(config) {
       description:
         'Move one email (uid), or many (uids), to another folder (archive, junk, a custom folder).' +
         flaggedHint('moved', ...SOURCE_FLAGGED) +
-        partialHint('moved is false: the email was copied to the target but is still in the source folder') +
+        partialHint('moved is false: the email was copied to the target, and is or may be still in the source folder (source_message)') +
         ` With uids (up to ${MAX_BULK}), each email is moved on its own and the result reports each UID: moved lists ` +
         'the moved ones, not_found those not in the source folder (skipped), and source_message and new_uids are ' +
         'keyed by UID. partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source ' +
@@ -83,7 +83,7 @@ export function organiseTools(config) {
           : 'Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.') +
         ' For one uid:' +
         flaggedHint('deleted', ...SOURCE_FLAGGED) +
-        partialHint('deleted (one uid) is false: the email isn\'t gone (source_message says where it still is)') +
+        partialHint('deleted (one uid) is false: the email isn\'t gone, or may not be (source_message says where it is)') +
         ` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
         '(moved, not_found, partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those; ' +
         'failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in ' +

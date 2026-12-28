@@ -34,8 +34,8 @@ function imapTlsError(client, err) {
 }
 
 /**
- * With IMAP_TLS (TLS from the start), a certificate that failed verification: Node's reason, that the password was not
- * sent, and certificateAdvice.
+ * A certificate that failed verification, with TLS from the start (IMAP_TLS) or in a STARTTLS that isn't required
+ * (IMAP_REQUIRE_TLS=false): Node's reason, that the password was not sent, and certificateAdvice.
  *
  * @param err What connect rejected with.
  * @return `err` as it is when its `code` isn't one of Node's certificate codes (TLS_CERT_ERROR); else an ImapError,
@@ -160,7 +160,7 @@ export async function withImap(config, fn) {
     try {
       await client.connect();
     } catch (err) {
-      const failure = requireStartTls ? imapTlsError(client, err) : config.imap.secure ? imapCertificateError(err) : err;
+      const failure = requireStartTls ? imapTlsError(client, err) : imapCertificateError(err);
       throw loginError(config, client.capabilities, failure);
     }
     nameRefusals(client, { user: config.imap.user, pass: config.imap.pass });
