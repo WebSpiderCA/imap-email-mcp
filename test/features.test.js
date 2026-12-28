@@ -166,6 +166,20 @@ describe('drafts and sending them, with the fixes of 2.1.2', () => {
           assert.equal(await saved(), expected);
           writeFileSync(own, 'New Me');
         }
+        // What is a tag before "-- <br>": [the HTML given, whether it is signed already]
+        const tagged = [
+          [`ok<p title="a > b">-- <br>New Me</p>`, true],
+          [`ok<p title=${'a'.repeat(3000)}>-- <br>New Me</p>`, true],
+          [`ok<!-- c -->-- <br>New Me`, false],
+        ];
+        for (const [i, [html, isSigned]] of tagged.entries()) {
+          const subject = `tag ${i}`;
+          const made = await call(client, 'create_draft', { to: 'bob@example.com', subject, body: 'ok', html, signature: false });
+          assert.equal(made.created, true, JSON.stringify(made));
+          const res = await call(client, 'update_draft', { uid: (await latest(subject)).uid, html });
+          assert.equal(res.updated, true, JSON.stringify(res));
+          assert.equal(String((await latest(subject)).parsed.html).trimEnd(), isSigned ? html : `${html}<br><br>-- <br>New Me`);
+        }
         // An old signature that is moved below a forwarded text is part of that text.
         const made = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'moved', body: 'see' });
         assert.equal(made.created, true, JSON.stringify(made));
@@ -259,6 +273,17 @@ describe('a mail server that ignores the letter case of folder names', () => {
       const { error } = await call(mcp, 'move_email', { uid: inFiled, source_folder: filed.toUpperCase(), target_folder: filed });
       assert.match(error ?? '', /^Error: source_folder and target_folder are the same folder on this server/);
       assert.deepEqual(sent, [], 'nothing was changed');
+    });
+  });
+});
+
+describe("get_email's include_html", () => {
+  it('given as the text "false" doesn\'t give the HTML, and everything else is read as before', async () => {
+    await withServers({}, async ({ mcp, port }) => {
+      const uid = await put(port, archive, 'Subject: page\r\nContent-Type: text/html\r\n\r\n<p>Hi</p>\r\n');
+      const given = async (value) => 'html' in (await call(mcp, 'get_email', { uid, folder: archive, include_html: value }));
+      for (const value of ['false', ' FALSE ', false, null, 0, '']) assert.equal(await given(value), false, JSON.stringify(value));
+      for (const value of [true, 'true', 1]) assert.equal(await given(value), true, JSON.stringify(value));
     });
   });
 });
