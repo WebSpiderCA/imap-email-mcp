@@ -4997,6 +4997,19 @@ const unreadable = (field, entry) =>
       'or sent. Separate addresses with commas, or give each its own line; put a name that holds an address in double quotes.'
   );
 
+/**
+ * The error for a line of recipients with a double quote out of place (hasMisplacedQuote).
+ *
+ * @param field The argument.
+ * @param entry The line, as the caller wrote it.
+ * @return The InputError, for the caller to throw.
+ */
+const misplacedQuote = (field, entry) =>
+  new InputError(
+    `${field}: ${JSON.stringify(shortText(entry, MAX_QUOTED_ENTRY))} has a double quote out of place, so nothing was saved or ` +
+      `sent. Put the whole name in double quotes, with a backslash before a quote in it: "5\\" pipes" <bob@example.com>`
+  );
+
 /** A word and the address in `<...>` after it. The lookbehind starts it at the word's first character only. */
 const NAMED = /(?<![^\s<>(),;"])([^\s<>(),;"]+)(?=\s*<\s*([^\s<>]+)\s*>)/g;
 
@@ -5053,14 +5066,11 @@ function emptyGroup(name) {
 const isWhole = (address, quoted) =>
   PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address)));
 
-/** What may stand before a quoted string (RFC 5322). A quote after anything else, as in `5" pipes`, is out of place. */
-const BEFORE_QUOTED = /^[\s<>(),;:."]?$/;
+/** What may stand before a quoted string, besides another quoted string or a comment. */
+const BEFORE_QUOTED = /^[\s<,;:]?$/;
 
-/** An address to name in an error, more or less: white space may stand around its "@". The bound keeps the search short. */
-const SOME_ADDRESS = /(?:"[^"]{1,64}"|[^\s<>(),;:"@]{1,64})\s{0,9}@\s{0,9}[^\s<>(),;:"@]+/g;
-
-/** How many "@" a text has. */
-const countAts = (text) => text.split('@').length - 1;
+/** Letters that go on right after a quoted string up to an "@": `"ann"x@y.com` would be read as annx@y.com. */
+const GLUED_LOCAL = /[^\s<>(),;:"@.][^\s<>(),;:"@]*@/y;
 
 /**
  * Find the end of a quoted string or a comment.
@@ -5082,64 +5092,30 @@ function closedAt(text, start) {
 }
 
 /**
- * Whether a quote in a recipient header is out of place. When none is, the parser reads the header as it is meant.
+ * Whether a double quote in a recipient text is out of place, as in `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is
+ * read as Bob alone with Ann in the name. What such a text means is a guess, so it is refused as a whole.
  *
- * @param value The header's value, or a line of recipients.
- * @return True when a quote stands inside a word, or when it isn't closed or is in a comment that isn't.
+ * @param value One header as the message has it, or a line of the caller's recipients.
+ * @return True when a quote doesn't stand where a quoted string can start (BEFORE_QUOTED, or right after another one or a
+ *   comment, also with a dot between them), isn't closed, is in a comment that isn't, or goes on as GLUED_LOCAL has it.
  */
 function hasMisplacedQuote(value) {
+  let lastEnd = 0; // where the last quoted string or comment ended
   for (let i = 0; i < value.length; ) {
     const char = value.charAt(i);
     if (char !== '"' && char !== '(') {
       i++;
       continue;
     }
-    if (char === '"' && !BEFORE_QUOTED.test(value.charAt(i - 1))) return true;
+    const isAfterLast = i === lastEnd || (i - 1 === lastEnd && i > 1 && value.charAt(i - 1) === '.');
+    if (char === '"' && !isAfterLast && !BEFORE_QUOTED.test(value.charAt(i - 1))) return true;
     const end = closedAt(value, i);
     if (end === -1) return value.includes('"', i);
-    i = end;
+    GLUED_LOCAL.lastIndex = end;
+    if (char === '"' && GLUED_LOCAL.test(value)) return true;
+    i = lastEnd = end;
   }
   return false;
-}
-
-/** A local part in a text without white space, from its first character. */
-const LOCAL_PART = /(?<!\\)"(?:[^"\\]|\\.)*"(?=@)|(?<![^<>(),;:"])[^<>(),;:"@]+(?=@)/g;
-
-/**
- * Whether a text has the local part of every address, with or without quotes around it, and with any white space.
- *
- * @param text The text to look in.
- * @param addresses The addresses, as the parser read them.
- * @return True when each stands before an `@`; false when one is made of pieces, as 5ann@x.com is of `5" "ann"@x.com`.
- */
-function hasLocalParts(text, addresses) {
-  const written = new Set(text.replace(/\s/g, '').match(LOCAL_PART));
-  return addresses.every((address) => {
-    const local = address.slice(0, address.lastIndexOf('@')).replace(/\s/g, '');
-    return written.has(local) || written.has(`"${local}"`);
-  });
-}
-
-/**
- * A recipient that the parser didn't read, or not as it is written, because a quote is out of place: in
- * `5" pipes <ann@x.com>, 6" pipes <bob@x.com>` Ann is in Bob's name, and `5" "ann"@x.com` is 5ann@x.com. In such a text
- * every "@" counts as a recipient, also one in a name or a comment, since what is a name there is a guess.
- *
- * @param text One header as the message has it, or a line of the caller's recipients.
- * @param read What the parser read from it, a group's members in its place.
- * @return The address, or the whole text when it can't be told which one; undefined when each is read, and for a text
- *   whose quotes are all in place.
- */
-function hiddenRecipient(text, read) {
-  if (!hasMisplacedQuote(text)) return undefined;
-  const addresses = read.map((r) => r.address);
-  const isRead =
-    countAts(text) <= countAts(addresses.join()) &&
-    !read.some((r) => r.name.includes('@')) &&
-    hasLocalParts(text, addresses);
-  if (isRead) return undefined;
-  const known = new Set(addresses.map(unquoted));
-  return text.match(SOME_ADDRESS)?.find((address) => !known.has(unquoted(address))) ?? text;
 }
 
 /**
@@ -5185,8 +5161,9 @@ function parseLine(field, line) {
     }
   }
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-  const lost = lostAddress(line, read) ?? hiddenRecipient(line, flatRecipients(out));
+  const lost = lostAddress(line, read);
   if (lost !== undefined) throw unreadable(field, lost);
+  if (hasMisplacedQuote(line)) throw misplacedQuote(field, line.trim());
   return out;
 }
 
@@ -6045,7 +6022,7 @@ const MAX_QUOTED_NAME = 200;
 /**
  * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
  * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
- * The same for one that a quote out of place hides in the name of the next (hiddenRecipient).
+ * The same for a header with a quote out of place, which can hide a recipient (hasMisplacedQuote).
  *
  * @param parsed The draft as mailparser parsed its headers.
  * @param uid The draft's UID, for the error.
@@ -6059,8 +6036,8 @@ function refuseNameless(parsed, uid, fields, outcome) {
     const unread = headerValues(parsed, field)
       .map((text, i) => {
         const entries = (headers[i]?.value ?? []).flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
-        const read = entries.map((a) => ({ name: a.name, address: a.address ?? '' }));
-        return read.find((a) => a.name && !a.address)?.name ?? hiddenRecipient(text, read);
+        const nameless = entries.find((a) => a.name && !a.address);
+        return nameless?.name ?? (hasMisplacedQuote(text) ? text : undefined);
       })
       .find((text) => text !== undefined);
     if (unread === undefined) continue;

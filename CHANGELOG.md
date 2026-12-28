@@ -107,15 +107,16 @@ drafts that they used to take (all under Changed below). Results have more in th
   saved when a later one fails unexpectedly.
 - **A certificate refused in a STARTTLS that isn't required** (`IMAP_REQUIRE_TLS=false`, `SMTP_REQUIRE_TLS=false`) **is explained
   too,** with the setting for one that you trust. The error was Node's alone.
-- **A stored recipient that is in the name of the next is no longer lost.** After a quote that is out of place, as in
-  `5" pipes <ann@example.com>, 6" pipes <bob@example.com>`, only Bob counted. `update_draft` and `send_draft` refuse such a
-  draft now, and name the text, until you give that field again.
+- **A double quote that is out of place no longer loses a recipient.** Of
+  `5" pipes <ann@example.com>, 6" pipes <bob@example.com>` only Bob was read, with Ann in his name. Such a `to`, `cc` or
+  `bcc` is refused now, also when only one address is in it, and `update_draft` and `send_draft` refuse a stored draft with
+  one until you give that field again. A name with a quote in it is written `"5\" pipes" <bob@example.com>`.
 - `include_html: "false"`, given as text, no longer gives the HTML.
 - The descriptions of `move_email`, `delete_email`, `update_draft` and `send_draft` say that the original may still be there: after
   a lost connection that isn't known, as the result says.
 - **A blank `IMAP_CONNECTION_TIMEOUT` counts as not set,** so it no longer hides `IMAP_AUTH_TIMEOUT`.
-- Windows: `save-password.ps1` saves again when Windows says for a moment that the password isn't there, as it can while another
-  program deletes one.
+- Windows: `save-password.ps1` looks again, and saves again if need be, when Windows doesn't have the password it just saved.
+  That can happen while another program deletes one.
 - Linux: a stored password that isn't UTF-8 is refused at startup, as on Windows and macOS. `SIGNATURE_FILE` can't be a file
   in an attachment folder by way of a hard link. A folder flagged `\Noselect` in another letter case isn't listed as
   selectable. A preview leaves `&constructor;` and the like as written.

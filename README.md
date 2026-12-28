@@ -406,6 +406,7 @@ Once configured, use natural language:
 
 **"to: "..." can't be read as a recipient, so nothing was saved or sent"** (`create_draft`, `update_draft`, `send_email`; also `cc` and `bcc`)
 - A name without an address, or two addresses without a comma between them. Separate addresses with commas or line breaks, and put a name that holds a comma or an `@` in double quotes: `"Lee, Ann" <ann@example.com>`.
+- "has a double quote out of place": a name with a quote in it, such as `5" pipes`, is written `"5\" pipes" <bob@example.com>`.
 
 **"Draft UID ... was already sent by this server at ... it is not sent again"** (`send_draft`)
 - This server sent the draft before (the message says when), but it is still in Drafts because it couldn't be removed. Delete it in your mail client. To send it a second time on purpose, change it with `update_draft` first.
