@@ -4480,6 +4480,37 @@ function hasMisplacedQuote(value) {
 }
 
 /**
+ * A second address in `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
+ * there is read as a part of Ann's name.
+ *
+ * @param line One line of the caller's recipients. (A stored draft's are read by mailparser, which doesn't join the two.)
+ * @return That address with its brackets; undefined when each recipient has one at most, or the same one twice. What is in
+ *   quoted strings and comments doesn't count, nor do brackets with nothing in them.
+ */
+function secondAddress(line) {
+  let first; // what this recipient's first brackets hold
+  let start = -1; // where the brackets that are open began
+  for (let i = 0; i <= line.length; i++) {
+    const char = line.charAt(i);
+    if (char === '"' || char === '(') {
+      const end = closedAt(line, i);
+      if (end === -1) return undefined;
+      i = end - 1;
+      continue;
+    }
+    if (start !== -1 && /^[>,;]?$/.test(char)) {
+      const address = line.slice(start + 1, i).trim();
+      if (address && first !== undefined && address !== first) return `<${address}>`;
+      first ??= address || undefined;
+      start = -1;
+    }
+    if (char === '<') start = i;
+    else if (start === -1 && /[,;:]/.test(char)) first = undefined;
+  }
+  return undefined;
+}
+
+/**
  * An address that a line has and a reading of it lacks: two addresses without a comma between them are read as one, or as
  * none.
  *
@@ -4504,7 +4535,8 @@ function lostAddress(line, read) {
  * @param line The text up to a line break.
  * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
  *   anyone in it, and for an address in the line, outside the
- *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none.
+ *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
+ *   (lostAddress, secondAddress).
  *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field, line) {
@@ -4524,7 +4556,7 @@ function parseLine(field, line) {
     }
   }
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-  const lost = lostAddress(line, read);
+  const lost = lostAddress(line, read) ?? secondAddress(line);
   if (lost !== undefined) throw unreadable(field, lost);
   return out;
 }
@@ -4820,12 +4852,12 @@ function storedSignatureBlocks(stored) {
  * Whether a new update_draft body already has a signature (D15): the exact block this server writes, "-- " then the
  * signature as whole lines (any line endings), with the current signature or the stored draft's own block (so an
  * edit of the draft's own body keeps the signature it was written with after SIGNATURE_FILE changed, and never gets
- * a second). The stored block counts only above a forwarded text. Any other "-- " line is the body's own text, and the body is signed.
+ * a second). Either counts only above a forwarded text, whose own signature can be the same: the user may forward an email
+ * of theirs. Any other "-- " line is the body's own text, and the body is signed.
  */
 const textHasSignature = (text, signature, stored) => {
-  const t = `\n${lfText(text)}\n`;
-  const own = `${splitForwardInText(t).own}\n`;
-  return t.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
+  const own = `${splitForwardInText(`\n${lfText(text)}\n`).own}\n`;
+  return own.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
 };
 /**
  * Whether some HTML has "-- <br>" and then `block` as whole lines, outside a quote (matchesOutsideQuotes). In
@@ -4844,8 +4876,8 @@ function hasHtmlBlock(html, block) {
 
 /** The same in HTML: "-- <br>" then the current signature escaped, or the stored draft's own block. */
 const htmlHasSignature = (html, signature, stored) => {
-  const h = String(html ?? '');
-  return hasHtmlBlock(h, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(splitForwardInHtml(h).own, stored));
+  const { own } = splitForwardInHtml(String(html ?? ''));
+  return hasHtmlBlock(own, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(own, stored));
 };
 
 /** Whether reply_to_uid is given: null counts as not given, as for every other optional argument (2.1.1, CO10). */
@@ -5802,7 +5834,7 @@ export function toolDefinitions(config) {
 
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =
-  " The result's accepted and rejected list the recipient addresses the SMTP server took and refused; disconnect, if " +
+  " The result's accepted and rejected list the recipient addresses the SMTP server took and refused (at most 100 each; accepted_not_listed and rejected_not_listed count the others); disconnect, if " +
   'there, says only that closing the IMAP connection failed: the message was sent.' +
   ' An error saying it is "unknown whether it was sent" means the connection failed after the server had the message: ' +
   'do not retry until the user has checked Sent (or with a recipient), or it may be sent twice. The same holds for a call ' +
@@ -5951,7 +5983,8 @@ async function changeFlags(client, uid, add, remove) {
   const removed = !remove.length || (await client.messageFlagsRemove(String(uid), remove, { uid: true }));
   if (removed) return first;
   const second = refusal();
-  return first?.reason ? { ...first, stop: second.stop } : second;
+  // That the server asks to wait is what the caller must know, whatever it said to the first change.
+  return first?.reason && !second.stop ? first : second;
 }
 
 /**
@@ -6466,7 +6499,7 @@ export const handlers = {
             break;
           }
           (refused === null ? updated : notUpdated).push(one);
-          reason ||= refused?.reason ?? '';
+          if (refused && (!reason || refused.stop)) reason = refused.reason;
           if (refused?.stop) {
             notAttempted = present.slice(i + 1);
             break;

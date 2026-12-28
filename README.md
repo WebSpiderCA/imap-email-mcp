@@ -249,7 +249,7 @@ Set `SIGNATURE_FILE` to a UTF-8 text file (at most 10 KB) and `create_draft` and
 
 - Plain text: your body, a blank line, `-- ` (the standard delimiter, with its trailing space), then the signature. With `html`, the HTML gets `<br><br>-- <br>` (only `-- <br>` when nothing of yours is above a forwarded text) and the signature HTML-escaped, its line breaks as `<br>`.
 - In a reply the order is your body, the signature, then the quoted original, so the signature sits under what you wrote rather than at the end of the thread.
-- A body that has a forwarded text in it gets the signature above that text, under your own words. Such a text starts with a line like `---------- Forwarded message ---------`, as Gmail and Thunderbird write it. A `-- ` line below it is its sender's, never your signature, unless it is your current one.
+- A body that has a forwarded text in it gets the signature above that text, under your own words. Such a text starts with a line like `---------- Forwarded message ---------`, as Gmail and Thunderbird write it. A `-- ` line below it is its sender's, never your signature, also when you forward an email of your own.
 - The file is read on every compose, so edits apply without a restart. Its CRLF or LF line breaks follow the body's, a leading BOM and trailing newlines are dropped, and an empty file means no signature.
 - `signature: false` leaves it out of one message. `update_draft` with a new `body` (or `html`) appends it unless that body already holds the block this server writes: `-- ` then the current signature's lines, or the draft's own block as saved (everything after its last `-- ` line; in HTML, after its last `<br>-- <br>` outside a quote; with a forwarded text in it, only what is above that text, also when `-- <br>` is the first thing there, white space aside). So editing a draft's own text never stacks signatures, even after the file changed: the draft keeps the signature it was written with until you replace it in the body. A `-- ` line of your own, or the signature's lines without the `-- ` line above them, is your text: the body is signed. The one exception is the saved draft's own last such line: a draft saved without a signature whose text has a `-- ` line counts what follows it as its block, so a new body that keeps that part unchanged gets no signature. Without a new body (or `html`) the saved part is kept as is, never signed, so a new `body` with a kept `html` (or the reverse) can carry two different signatures after the file changed. `send_draft` sends the draft as saved and adds nothing.
 - The path is your setting only: no tool argument or email content can choose it. At startup a missing, unreadable, non-UTF-8 or over-10 KB file stops the server; if the file goes missing later, a compose is an error naming `SIGNATURE_FILE` (not its path), and nothing is saved or sent without the signature.
@@ -495,7 +495,7 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
   at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
   attachments, and each says how many it leaves out. A file name over 255 characters is cut in the middle, so its ending shows. So do the results of a draft and a send, for the addresses and files in
-  them (`accepted_not_listed`, `kept_attachments_not_listed`). The line above a quote ("... wrote:") is one short line.
+  them (`accepted_not_listed`, `kept_attachments_not_listed`), where a very long subject, Message-ID or sender is cut too. The line above a quote ("... wrote:") is one short line.
 - **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
   recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
 - **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**
@@ -507,6 +507,8 @@ drafts that they used to take (all under Changed below). Results have more in th
   saved when a later one fails unexpectedly.
 - **A certificate refused in a STARTTLS that isn't required** (`IMAP_REQUIRE_TLS=false`, `SMTP_REQUIRE_TLS=false`) **is explained
   too,** with the setting for one that you trust. The error was Node's alone.
+- **A comma missing between two recipients no longer loses the second,** also when that one has no domain: of
+  `Ann <ann@example.com> Bob <bob>` only Ann was read, with Bob in the name. It is refused now, as in a stored draft.
 - **A double quote that is out of place no longer loses a recipient.** Of
   `5" pipes <ann@example.com>, 6" pipes <bob@example.com>` only Bob was read, with Ann in his name. Such a `to`, `cc` or
   `bcc` is refused now, also when only one address is in it, and `update_draft` and `send_draft` refuse a stored draft with
@@ -545,7 +547,8 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **A forwarded message that a mail program saved as a draft gets your signature** when `update_draft` gives it a new body
   that keeps the forwarded text. The signature of the forwarded email's sender was taken for yours, so yours was left out. It goes under your own words now,
   above the forwarded text; `create_draft` and `send_email` do the same with a forwarded text in `body`. After a change of `SIGNATURE_FILE`,
-  an edit of the forwarded text no longer adds a second one.
+  an edit of the forwarded text no longer adds a second one. A signature in the forwarded text is never taken for
+  the draft's, also when it is the same as yours.
 - `update_draft` saves the new version with its `\Draft` flag on servers that don't let clients keep it, so `send_draft` takes it.
   When the old draft can't be removed after that, the result is `partial`, not an error that invites a second try.
 - A reply's quote is marked `[quoted text truncated]` only when its text was cut, not when the email had a large attachment.
