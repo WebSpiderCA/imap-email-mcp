@@ -256,6 +256,7 @@ a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_
   too, until you give that field again, and keeps a group that names no one (`undisclosed-recipients:;`), which it dropped.
   A double quote that is out of place, as in `5" pipes <bob@example.com>, 6" pipes <cat@example.com>`, is refused in both,
   since it can hide a recipient: write such a name as `"5\" pipes" <bob@example.com>`.
+  So is a second address in `<...>` without a comma before it, as in `Ann <ann@example.com> Bob <bob>`: only Ann was read.
   A group with addresses in it (`Team: ann@example.com, bob@example.com;`) is saved and sent as its addresses, without its
   name. A list shows a group without the empty `<>` that followed its name.
 - **`mark_email` says when the server refused a change**: `not_updated: [uid]` and, when the server gave one,
@@ -297,7 +298,7 @@ a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_
 - **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
   at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
   attachments, and each says how many it leaves out. So do the results of a draft and a send (`accepted_not_listed`,
-  `kept_attachments_not_listed`). A file name over 255 characters is cut in the middle, so its ending shows.
+  `kept_attachments_not_listed`), where a very long subject, Message-ID or sender is cut too. A file name over 255 characters is cut in the middle, so its ending shows.
 - **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
   recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
 - **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**

@@ -2046,6 +2046,37 @@ function hasMisplacedQuote(value) {
 }
 
 /**
+ * A second address in `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
+ * there is read as a part of Ann's name.
+ *
+ * @param line One line of the caller's recipients. (A stored draft's are read by mailparser, which doesn't join the two.)
+ * @return That address with its brackets; undefined when each recipient has one at most, or the same one twice. What is in
+ *   quoted strings and comments doesn't count, nor do brackets with nothing in them.
+ */
+function secondAddress(line) {
+  let first; // what this recipient's first brackets hold
+  let start = -1; // where the brackets that are open began
+  for (let i = 0; i <= line.length; i++) {
+    const char = line.charAt(i);
+    if (char === '"' || char === '(') {
+      const end = closedAt(line, i);
+      if (end === -1) return undefined;
+      i = end - 1;
+      continue;
+    }
+    if (start !== -1 && /^[>,;]?$/.test(char)) {
+      const address = line.slice(start + 1, i).trim();
+      if (address && first !== undefined && address !== first) return `<${address}>`;
+      first ??= address || undefined;
+      start = -1;
+    }
+    if (char === '<') start = i;
+    else if (start === -1 && /[,;:]/.test(char)) first = undefined;
+  }
+  return undefined;
+}
+
+/**
  * An address that a line has and a reading of it lacks: two addresses without a comma between them are read as one, or as
  * none.
  *
@@ -2070,7 +2101,8 @@ function lostAddress(line, read) {
  * @param line The text up to a line break.
  * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
  *   anyone in it, and for an address in the line, outside the
- *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none.
+ *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
+ *   (lostAddress, secondAddress).
  *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field, line) {
@@ -2090,7 +2122,7 @@ function parseLine(field, line) {
     }
   }
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-  const lost = lostAddress(line, read);
+  const lost = lostAddress(line, read) ?? secondAddress(line);
   if (lost !== undefined) throw unreadable(field, lost);
   return out;
 }
@@ -2692,7 +2724,7 @@ export function toolDefinitions(config) {
 
 /** send_email's note on their result, and on an error after the message was handed over. */
 const SEND_RESULT_HINT =
-  " The result's accepted and rejected list the recipient addresses the SMTP server took and refused; disconnect, if " +
+  " The result's accepted and rejected list the recipient addresses the SMTP server took and refused (at most 100 each; accepted_not_listed and rejected_not_listed count the others); disconnect, if " +
   'there, says only that closing the IMAP connection failed: the message was sent.' +
   ' An error saying it is "unknown whether it was sent" means the connection failed after the server had the message: ' +
   'do not retry until the user has checked Sent (or with a recipient), or it may be sent twice. The same holds for a call ' +
@@ -2822,7 +2854,8 @@ async function changeFlags(client, uid, add, remove) {
   const removed = !remove.length || (await client.messageFlagsRemove(String(uid), remove, { uid: true }));
   if (removed) return first;
   const second = refusal();
-  return first?.reason ? { ...first, stop: second.stop } : second;
+  // That the server asks to wait is what the caller must know, whatever it said to the first change.
+  return first?.reason && !second.stop ? first : second;
 }
 
 /**
