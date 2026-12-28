@@ -39,8 +39,9 @@ drafts that they used to take (all under Changed below). Results have more in th
   address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft`
   and `update_draft` answer with `to`, `cc` and `bcc` as saved, where `create_draft` repeated what was asked for.
   `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped. A group with addresses
-  in it (`Team: ann@example.com, bob@example.com;`) is saved and sent as its addresses, without its name. A list shows a
-  group without the empty `<>` that followed its name.
+  in it (`Team: ann@example.com, bob@example.com;`) given to these tools or to `send_email` is saved and sent as its
+  addresses, without its name; `send_draft` sends a stored draft's as it is. A list shows a group without the empty `<>`
+  that followed its name.
 - **A stored draft's recipient that can't be read is refused, not left out.** `send_draft` left out a name without an address,
   and two addresses without a comma between them, and sent the email to the others; `update_draft` dropped it from the new
   version. Both now say which recipient it is, and nothing is sent or changed: give `update_draft` that field again. A

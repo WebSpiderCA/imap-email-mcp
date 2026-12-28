@@ -6312,7 +6312,7 @@ export function toolDefinitions(config) {
         "a body text part or a signature), into the server's attachment folder, received/. No path or name can be chosen: each file is " +
         "named from the attachment's filename, made safe (no folders, no reserved or hidden names, at most " +
         `${MAX_NAME_CHARS} characters), and an existing file is never overwritten: a name in use gets " (2)", " (3)"... ` +
-        'Returns one entry per attachment: index, filename (as the sender named it), and saved_as ("received/<name>", ' +
+        'Returns one entry per attachment: index, filename (as the sender named it, cut in the middle over 255 characters), and saved_as ("received/<name>", ' +
         'the name actually written) with size in bytes, or refused (over the size limit, ' +
         `${config.maxAttachmentBytes} bytes) or failed with the reason; the others are still saved. Also refused when it would ` +
         `take received/ over ${config.maxReceivedBytes} bytes (MAX_RECEIVED_BYTES) or ${MAX_RECEIVED_FILES} files, or this call over ` +
