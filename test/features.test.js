@@ -154,6 +154,8 @@ describe('drafts and sending them, with the fixes of 2.1.2', () => {
           [`ok<div>${line}<br>hi<br>-- <br>New Me</div>`, `ok<br><br>-- <br>New Me<br><br><div>${line}<br>hi<br>-- <br>New Me</div>`],
           ['<br>> -- <br>New Me', '<br>> -- <br>New Me<br><br>-- <br>New Me'],
           ['<p>ok</p><div><br>-- <br>New Me</div>', '<p>ok</p><div><br>-- <br>New Me</div>'],
+          [`ok<br><br>-- <br>New Me\n${line}<br>a`, `ok<br><br>-- <br>New Me\n${line}<br>a`],
+          [`-- <br>New Me \n  ${line}<br>a`, `-- <br>New Me \n  ${line}<br>a`],
           [`<pre>see<br>  ${line}<br>a</pre>`, `<pre>see<br><br>-- <br>New Me<br><br>  ${line}<br>a</pre>`],
           [`\u00a0<div>${line}</div>`, `\u00a0-- <br>New Me<br><br><div>${line}</div>`],
           [`see<br-x>${line}<br>a`, `see<br-x><br><br>-- <br>New Me<br><br>${line}<br>a`],
@@ -203,6 +205,16 @@ describe('drafts and sending them, with the fixes of 2.1.2', () => {
           assert.deepEqual([String(parsed.text).trimEnd(), String(parsed.html).trimEnd()], [body, html]);
         }
         writeFileSync(own, 'New Me');
+        // One that starts with such a line: the draft keeps it when the file has another one.
+        writeFileSync(own, `${line}\nOld`);
+        const old = { to: 'bob@example.com', subject: 'line first', body: 'ok', html: 'ok' };
+        assert.equal((await call(client, 'create_draft', old)).created, true);
+        writeFileSync(own, 'New Me');
+        const edit = { body: `ok2\n\n-- \n${line}\nOld`, html: `ok2<br><br>-- <br>${line}<br>Old` };
+        const edited = await call(client, 'update_draft', { uid: (await latest('line first')).uid, ...edit });
+        assert.equal(edited.updated, true, edited.error);
+        const kept = (await latest('line first')).parsed;
+        assert.deepEqual([String(kept.text).trimEnd(), String(kept.html).trimEnd()], [edit.body, edit.html]);
         // An old signature that is moved below a forwarded text is part of that text.
         const made = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'moved', body: 'see' });
         assert.equal(made.created, true, JSON.stringify(made));
