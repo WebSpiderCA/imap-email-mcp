@@ -114,6 +114,9 @@ change. Also fixed: a connection lost while the original of a copy is removed is
 an unknown and a missing UID, a refused move, and a lost connection. Left, and older than B100: `move_email` says "still in the source folder" too when the connection is
 lost at that point. Its advice, not to try again, is right either way.
 
+**The fix on the real mailbox,** 2026-12-28, with five test emails: three were deleted for good, from a folder, from All Mail and from Trash. Each was gone from every folder, and of 124,631 entries
+in 11 folders, compared by UID and flags, none was gone and none had changed.
+
 ## B101
 
 From the same tests. When Gmail refuses a command, the error is only `Command failed`, or `Server refused to save the draft`, without Gmail's own words. Two cases:
