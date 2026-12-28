@@ -58,6 +58,7 @@ describe('the recipients of a draft and a send', () => {
       // Quotes out of place, which hide a recipient from nodemailer or join two into one address.
       [{ to: '5" pipes <ann@x.com>, 6" pipes <bob@x.com>' }, 'ann@x.com'],
       [{ to: '5" pipes <"ann x"@x.com>, 6" pipes <bob@x.com>' }, '"ann x"@x.com'],
+      [{ to: '5" pipes <"ann x" @x.com>, 6" pipes <bob@x.com>' }, '"ann x" @x.com'],
       [{ to: '"Ann <ann@x.com>, "Bob <bob@x.com>' }, 'ann@x.com'],
       [{ to: '"ann@x.com, bob@x.com"' }, '"ann@x.com, bob@x.com"'],
       [{ to: '["ann@x.com","bob@x.com"]' }, '["ann@x.com","bob@x.com"]'],
@@ -157,6 +158,10 @@ describe('the recipients of a draft and a send', () => {
       ['5" pipes <ann@x.com> (x), 6" pipes <bob@x.com>', 'ann@x.com'],
       ['5" pipes <"ann"@x.com>, 6" pipes <bob@x.com>', '\\"ann\\"@x.com'],
       ['5" pipes "ann x"@x.com 6" pipes <bob@x.com>', '\\"ann x\\"@x.com'],
+      ['5" pipes <"ann x" @x.com>, 6" pipes <bob@x.com>', '\\"ann x\\" @x.com'],
+      ['5" pipes (c <ann@x.com>), 6" pipes <bob@x.com>', 'ann@x.com'],
+      ['5\\" pipes <ann@x.com>, (c 6" pipes <bob@x.com>, cat@x.com', 'ann@x.com'],
+      ['5" pipes =?utf-8?Q?ann?=@x.com, 6" pipes <bob@x.com>', '=?utf-8?Q?ann?=@x.com'],
     ]) {
       const uid = await stored(cc);
       const text = `Error: Draft UID ${uid} has "${hidden}" in cc, which can't be read as a recipient; `;
@@ -171,6 +176,9 @@ describe('the recipients of a draft and a send', () => {
       '"Ann" <ann@x.com> (or bob@x.com)',
       '"Ann" <ann@x.com> (or "bob@x.com" (or cat@y.com) dan@x.com)',
       'Dr. "Ann <ann@y.com>" <ann@x.com>',
+      '"Ann ann@y.com""East" <ann@x.com>, bob@x.com <bob@x.com>',
+      '"Bob" <bob@x.com>, ann@x.com <ann@x.com>, "a@b": cat@x.com;, "c@d":;, dan@[IPv6:::1]',
+      '5" pipes (x"y) <ann@x.com>, bob@x.com',
       '"Ann ann@y.com" "East" <ann@x.com>, "b b"@x.com',
       '"Ann" <ann@x.com>, =?utf-8?Q?Caf=C3=A9?= <bob@x.com>',
     ]) {

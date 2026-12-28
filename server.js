@@ -1976,17 +1976,23 @@ function emptyGroup(name) {
 const isWhole = (address, quoted) =>
   PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address)));
 
-/** What may stand before a quoted string, and after it: white space, list syntax, a dot, or for a local part its "@". */
-const BEFORE_QUOTED = /^[\s<>(),;:.]?$/;
+/** What may stand before a quoted string whose quotes are in place, and after it; "@" follows a quoted local part. */
+const BEFORE_QUOTED = /^[\s<>(),;:."]?$/;
 const AFTER_QUOTED = /^[\s<>(),;:.@"]?$/;
 
-/** An address with a quoted local part, from any quote but an escaped one. */
-const QUOTED_LOCAL = /(?<!\\)"(?:[^"\\]|\\.)*"@[^\s<>(),;"]+/gs;
+/** An address to name in an error, more or less: white space may stand around its "@". The bound keeps the search short. */
+const SOME_ADDRESS = /(?:"[^"]{1,64}"|[^\s<>(),;:"@]{1,64})\s{0,9}@\s{0,9}[^\s<>(),;:"@]+/g;
 
-/** A word that a mail program encoded: a name, never an address. */
-const ENCODED_WORD = /=\?[^\s?]+\?[bq]\?[^\s?]*\?=/gi;
+/** How many "@" a text has. */
+const countAts = (text) => text.split('@').length - 1;
 
-/** Where the quoted string or the comment that starts at `start` ends: after its last character; -1 when it isn't closed. */
+/**
+ * Find the end of a quoted string or a comment.
+ *
+ * @param text The text it is in.
+ * @param start Where its opening character stands.
+ * @return The index after its last character; -1 when it isn't closed.
+ */
 function closedAt(text, start) {
   const isComment = text.charAt(start) === '(';
   let depth = 1;
@@ -2000,73 +2006,73 @@ function closedAt(text, start) {
 }
 
 /**
- * Read the quotes and comments of a recipient header (RFC 5322).
+ * Count the recipients in a header whose quotes and comments are all in place (RFC 5322).
  *
  * @param value The header's value, or a line of recipients.
- * @return `text`: the value with a space for each comment. `isMisplaced`: whether a quote is out of place, inside a word as
- *   in `5" pipes` or without its closing one, so that what follows it may be read as a name.
+ * @return How many entries have an "@" outside quoted strings and comments, so `ann@x.com <ann@x.com>` is one; null when a
+ *   quote stands inside a word, as in `5" pipes`, when a quote or a comment isn't closed, or for a stray `)` or backslash.
  */
-function readQuotes(value) {
-  let text = '';
-  let last = ''; // text's last character: asking a long text for it over and over is slow
-  let isMisplaced = false;
+function countRecipients(value) {
+  let count = 0;
+  let hasAt = false; // whether the entry has an "@" already
   for (let i = 0; i < value.length; ) {
     const char = value.charAt(i);
-    let end = i + (char === '\\' ? 2 : 1);
-    if (char === '(') {
-      const close = closedAt(value, i);
-      // Like the parser, take one that isn't closed to the end.
-      text += ' ';
-      last = ' ';
-      i = close === -1 ? value.length : close;
+    if (char === '"' || char === '(') {
+      const end = closedAt(value, i);
+      if (end === -1) return null;
+      if (char === '"' && !(BEFORE_QUOTED.test(value.charAt(i - 1)) && AFTER_QUOTED.test(value.charAt(end)))) return null;
+      i = end;
       continue;
     }
-    if (char === '"') {
-      const close = BEFORE_QUOTED.test(last) ? closedAt(value, i) : -1;
-      if (close !== -1 && AFTER_QUOTED.test(value.charAt(close))) end = close;
-      else isMisplaced = true;
-    }
-    text += value.slice(i, end);
-    last = value.charAt(end - 1);
-    i = end;
+    // Neither has a place here, and programs differ in what they make of it.
+    if (char === '\\' || char === ')') return null;
+    if (char === '@' && !hasAt) count++;
+    if (char === '@') hasAt = true;
+    else if (char === ',' || char === ';') hasAt = false;
+    i++;
   }
-  return { text, isMisplaced };
+  return count;
+}
+
+/**
+ * A recipient that the text has and the parser didn't read: a quote out of place hides it in the name of the next, as in
+ * `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is Bob alone. Only the numbers are compared, so it doesn't matter how
+ * it is written. In a text with a quote out of place every "@" counts, also one in a name or a comment: what is a name
+ * there is a guess.
+ *
+ * @param values The field's headers as the message has them, or a line of the caller's recipients.
+ * @param read What the parser read from them, a group's members in its place.
+ * @return The address, or the whole text when it can't be told which one; undefined when none is hidden, and for a text
+ *   without a quote.
+ */
+function hiddenRecipient(values, read) {
+  const text = values.join(', ');
+  if (!text.includes('"')) return undefined;
+  const counts = values.map(countRecipients);
+  const isHidden = counts.includes(null)
+    ? countAts(text) > countAts(read.map((r) => r.address).join()) || read.some((r) => r.name.includes('@'))
+    : counts.reduce((sum, count) => sum + count, 0) > read.filter((r) => r.address.includes('@')).length;
+  if (!isHidden) return undefined;
+  const addresses = new Set(read.map((r) => unquoted(r.address)));
+  return text.match(SOME_ADDRESS)?.find((address) => !addresses.has(unquoted(address))) ?? text;
 }
 
 /**
  * An address that a line has and a reading of it lacks: two addresses without a comma between them are read as one, or as
- * none, and a quote out of place hides a recipient in the name of the next.
+ * none.
  *
- * @param line One line of recipients, or a header's value.
+ * @param line One line of the caller's recipients.
  * @param read What the parser made of it: its recipients' addresses, each through `unquoted`.
  * @return The address as it stands in the line, outside a quoted name (findAddresses); undefined when none is lacking.
  */
 function lostAddress(line, read) {
   const { quoted, words } = findAddresses(line);
-  const isLost = (text) => !read.has(unquoted(text));
   return (
-    quoted.find(isLost) ??
+    quoted.find((text) => !read.has(unquoted(text))) ??
     words.find(
       (text) => !(read.has(text) || read.has(text.replace(/^'|'$/g, ''))) || text.indexOf('@') !== text.lastIndexOf('@')
-    ) ??
-    // A quote out of place can pair with the first one of a quoted local part, which findAddresses then doesn't see.
-    (readQuotes(line).isMisplaced ? line.match(QUOTED_LOCAL)?.find(isLost) : undefined)
+    )
   );
-}
-
-/**
- * A recipient that a stored To, Cc or Bcc header hides from every reader after a quote that is out of place, as in
- * `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is Bob alone.
- *
- * @param value The header's value, as the message has it.
- * @return The address; undefined when there is none, as in any header whose quotes are all in place: an address in a
- *   quoted name or in a comment is no recipient.
- */
-function hiddenRecipient(value) {
-  const { text, isMisplaced } = readQuotes(value);
-  if (!isMisplaced) return undefined;
-  const line = text.replace(ENCODED_WORD, ' ');
-  return lostAddress(line, new Set(addressparser(line, { flatten: true }).map((r) => unquoted(r.address ?? ''))));
 }
 
 /**
@@ -2094,7 +2100,7 @@ function parseLine(field, line) {
     }
   }
   const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-  const lost = lostAddress(line, read);
+  const lost = lostAddress(line, read) ?? hiddenRecipient([line], flatRecipients(out));
   if (lost !== undefined) throw unreadable(field, lost);
   return out;
 }
@@ -2427,8 +2433,9 @@ const MAX_QUOTED_NAME = 200;
 function refuseNameless(parsed, uid, fields, outcome) {
   for (const field of fields) {
     const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value);
-    const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
-    const unread = nameless?.name ?? headerValues(parsed, field).map(hiddenRecipient).find((text) => text !== undefined);
+    const read = entries.flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
+    const nameless = read.find((a) => a.name && !a.address);
+    const unread = nameless?.name ?? hiddenRecipient(headerValues(parsed, field), read.map((a) => ({ name: a.name, address: a.address ?? '' })));
     if (unread === undefined) continue;
     throw new InputError(
       `Draft UID ${uid} has ${JSON.stringify(shortText(unread, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
