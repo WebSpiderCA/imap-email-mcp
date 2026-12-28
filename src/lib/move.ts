@@ -12,7 +12,7 @@ import { ImapError, InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
-import { serverSaid, withWords } from "./refusals.ts";
+import { serverSaid, wasRefused, withWords } from "./refusals.ts";
 
 /**
  * A failed tryMove as moveMany's catch reads it: tryMove's own refusal is an ImapError marked `unchanged: true`, and
@@ -53,7 +53,8 @@ export async function removeOne(client: ImapFlow, uid: number): Promise<Original
 		// messageDelete flags \Deleted, then UID EXPUNGE of this one UID
 		if (await client.messageDelete(String(uid), { uid: true })) return "removed";
 		// Refused part-way: report what is left rather than throw, so no caller (after a copy, say) invites a retry
-		return originalState(client, uid);
+		// An EXPUNGE is only sent once the flag is set, so that much is known when the flags can't be read
+		return originalState(client, uid, wasRefused(client, "EXPUNGE") ? "flagged-deleted" : "not-flagged");
 	}
 	const ok = await client.messageFlagsAdd(String(uid), ["\\Deleted"], { uid: true });
 	return ok ? "flagged-deleted" : "not-flagged";
@@ -64,18 +65,22 @@ export async function removeOne(client: ImapFlow, uid: number): Promise<Original
  *
  * @param client The connected client, with the message's folder open.
  * @param uid The message's UID, already through parseUid.
+ * @param unread The state when the fetch fails: `not-flagged` unless more is known, since its advice, do not retry, is
+ *   safe either way.
  * @return A promise that resolves to `removed` when a UID FETCH of its flags finds no message, `flagged-deleted` when
- *   it has \Deleted, else `not-flagged`; and `not-flagged` when the fetch fails (the state unknown: its advice, do not
- *   retry, is safe either way). Never rejects.
+ *   it has \Deleted, else `not-flagged`; and `unread` when the fetch fails. Never rejects.
  */
-async function originalState(client: Pick<ImapFlow, "fetchOne">, uid: number): Promise<OriginalState> {
+async function originalState(
+	client: Pick<ImapFlow, "fetchOne">,
+	uid: number,
+	unread: OriginalState = "not-flagged",
+): Promise<OriginalState> {
 	try {
 		const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
 		if (!msg) return "removed";
 		return hasFlag(msg.flags, "\\Deleted") ? "flagged-deleted" : "not-flagged";
 	} catch {
-		// Unknown: 'not-flagged' is the state whose advice (do not retry) is safe either way
-		return "not-flagged";
+		return unread;
 	}
 }
 
@@ -99,18 +104,14 @@ export const SOURCE_MESSAGES = {
  */
 export type OriginalState = keyof typeof SOURCE_MESSAGES;
 
-/** The command whose refusal leaves the original in a state; a removed one has none. */
-const REFUSED_COMMAND = { "flagged-deleted": "EXPUNGE", "not-flagged": "STORE" } as const;
-
 /**
- * What the mail server said when it refused to remove an original.
+ * What the mail server said when removeOne, just now, was refused: of the EXPUNGE, or of the \Deleted flag before it. Not by
+ * the state: a message that had the flag already is `flagged-deleted` after a refused flag too.
  *
- * @param client The connection that the original was to be removed on.
- * @param state What became of the original.
- * @return serverSaid's text; "" for `removed`, and where nothing was refused (only flagged, without UIDPLUS).
+ * @param client The connection that the message was to be removed on.
+ * @return serverSaid's text; "" where nothing was refused (only flagged, without UIDPLUS).
  */
-export const removalWords = (client: ImapFlow, state: OriginalState): string =>
-	state === "removed" ? "" : serverSaid(client, REFUSED_COMMAND[state]);
+export const removalWords = (client: ImapFlow): string => serverSaid(client, "EXPUNGE") || serverSaid(client, "STORE");
 
 /**
  * What a result says of the original's state, with the mail server's words when it refused to remove it.
@@ -124,7 +125,7 @@ export const originalMessage = (
 	client: ImapFlow,
 	messages: Record<OriginalState, string>,
 	state: OriginalState,
-): string => withWords(messages[state], removalWords(client, state));
+): string => (state === "removed" ? messages[state] : withWords(messages[state], removalWords(client)));
 
 /**
  * Move one message: MOVE where the session has it, else COPY and then removeOne (UID EXPUNGE under UIDPLUS,

@@ -23,11 +23,17 @@ type ExecClient = { exec: (command: string, ...rest: unknown[]) => Promise<unkno
 /** What is known of a refused command's error: the server's words (serverSaid's text), and the message without advice. */
 type Refusal = { words: string; message: string };
 
-/** What each connection's last refusal of a command said (serverSaid's text), by command; none once it is sent again. */
+/** What each connection's last refusal of a command said (serverSaid's text), by command; none once an operation starts. */
 const refusals = new WeakMap<object, Map<string, string>>();
 
 /** What each refused command's own error said, so that an error is never given another one's words. */
 const refusedErrors = new WeakMap<object, Refusal>();
+
+/**
+ * imapflow's operations that give a refusal as just false. Some give false without sending anything, such as a flag that the
+ * folder doesn't take, so each starts without the words of an earlier one. messageDelete is messageFlagsAdd and then EXPUNGE.
+ */
+const OPERATIONS = ["messageCopy", "messageDelete", "messageFlagsAdd", "messageFlagsRemove", "search"] as const;
 
 /** A command's name without "UID", in upper case. */
 const commandName = (command: string): string => command.toUpperCase().replace(/^UID /, "");
@@ -61,6 +67,21 @@ export function nameRefusals(client: ImapFlow, secret: Secret): void {
 	const connection = client as ImapFlow & ExecClient;
 	const said = new Map<string, string>();
 	refusals.set(client, said);
+	for (const name of OPERATIONS) {
+		const operation = client[name].bind(client) as (...args: unknown[]) => unknown;
+		Object.assign(client, {
+			/**
+			 * Runs the operation as imapflow does, without the words of an earlier one.
+			 *
+			 * @param args imapflow's arguments, passed on as they are.
+			 * @return imapflow's own promise.
+			 */
+			[name]: (...args: unknown[]): unknown => {
+				said.clear();
+				return operation(...args);
+			},
+		});
+	}
 	const exec = connection.exec.bind(connection);
 	/**
 	 * Runs a command as imapflow does; only the error's message is changed, before anyone reads it.
@@ -100,6 +121,16 @@ export function nameRefusals(client: ImapFlow, secret: Secret): void {
 export const serverSaid = (client: object, command: RefusableCommand): string =>
 	refusals.get(client)?.get(command) ?? "";
 
+/**
+ * Whether the mail server refused a command of the operation that ran just now, with or without words.
+ *
+ * @param client The connection's client.
+ * @param command The one to look for, such as EXPUNGE after a messageDelete that gave false.
+ * @return True when it was refused; false when it went well, wasn't sent, or got no answer (a lost connection).
+ */
+export const wasRefused = (client: object, command: RefusableCommand): boolean =>
+	refusals.get(client)?.has(command) ?? false;
+
 /** What is known of a refusal by its error, or by the error that is its cause (openFolder's and saveMessage's). */
 const refusalOf = (err: unknown): Refusal | undefined =>
 	[err, getErrorField(err, "cause")]
@@ -125,7 +156,7 @@ export const messageWithoutAdvice = (err: unknown): unknown =>
 	(err instanceof Error ? refusedErrors.get(err)?.message : undefined) ?? getErrorMessage(err);
 
 /**
- * Put the mail server's words in a text, before the advice in brackets that ends it.
+ * Put the mail server's words in a text, before what follows in brackets, such as its advice.
  *
  * @param text The text, such as `still in Drafts: … (do not retry)`.
  * @param words serverSaid's or refusalWords' text.

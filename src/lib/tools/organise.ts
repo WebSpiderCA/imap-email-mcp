@@ -332,7 +332,7 @@ async function expungeGmail(
 		);
 	}
 	if (original !== "removed")
-		return left(`copied to "${trash}", and still in "${folder}"${removalWords(client, original)} (do not retry)`);
+		return left(`copied to "${trash}", and still in "${folder}"${removalWords(client)} (do not retry)`);
 	const uidNotKnown = `moved to "${trash}", but not removed there: its new UID isn't known (do not retry)`;
 	if (newUid === null) return left(uidNotKnown);
 	let outcome: DeletedForGood | NotDeletedForGood;
@@ -349,9 +349,7 @@ async function expungeGmail(
 	}
 	return outcome.deleted
 		? { deleted: true, permanent: true, uid, folder }
-		: left(
-				`moved to "${trash}" as UID ${newUid}, but not removed there${serverSaid(client, "EXPUNGE") || serverSaid(client, "STORE")}`,
-			);
+		: left(`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client)}`);
 }
 
 /**
@@ -367,7 +365,7 @@ async function expungeGmail(
  */
 async function changeFlags(client: ImapFlow, uid: number, add: MarkFlag[], remove: MarkFlag[]): Promise<string | null> {
 	const added = !add.length || (await client.messageFlagsAdd(String(uid), add, { uid: true }));
-	// Read now: the next STORE starts afresh.
+	// Read now: the next change starts afresh.
 	const addSaid = added ? null : serverSaid(client, "STORE");
 	const removed = !remove.length || (await client.messageFlagsRemove(String(uid), remove, { uid: true }));
 	return removed ? addSaid : addSaid || serverSaid(client, "STORE");
@@ -403,8 +401,8 @@ async function expunge(client: ImapFlow, uid: number, folder: string): Promise<D
 		folder,
 		source_message:
 			removed === "flagged-deleted"
-				? `flagged \\Deleted but not removed${serverSaid(client, "EXPUNGE")}: your mail client will purge it (do not retry)`
-				: `unchanged: the server refused to flag it as deleted${serverSaid(client, "STORE")}`,
+				? `flagged \\Deleted but not removed${removalWords(client)}: your mail client will purge it (do not retry)`
+				: `unchanged: the server refused to flag it as deleted${removalWords(client)}`,
 	};
 }
 

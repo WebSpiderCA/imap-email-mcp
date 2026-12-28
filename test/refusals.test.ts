@@ -1,11 +1,18 @@
 // The mail server's own words in an error when it refuses a command (B101), against a mock server that refuses.
 
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { ImapFlow } from "imapflow";
+import { ImapFlow } from "imapflow";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isRefusal, messageWithoutAdvice, nameRefusals, refusalWords, serverSaid } from "../src/lib/refusals.ts";
+import {
+	isRefusal,
+	messageWithoutAdvice,
+	nameRefusals,
+	refusalWords,
+	serverSaid,
+	wasRefused,
+} from "../src/lib/refusals.ts";
 import type { MockPlugin } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
 import { type LayoutName, LAYOUTS, refuse, startImap, startSmtp } from "./support/mocks.ts";
@@ -22,6 +29,12 @@ const clientOf = (...answers: unknown[]): ImapFlow & { exec: (command: string) =
 			if (answer instanceof Error) throw answer;
 			return answer;
 		},
+		...Object.fromEntries(
+			["messageCopy", "messageDelete", "messageFlagsAdd", "messageFlagsRemove", "search"].map((name) => [
+				name,
+				async (): Promise<boolean> => false,
+			]),
+		),
 	} as unknown as ImapFlow & { exec: (command: string) => Promise<unknown> };
 	nameRefusals(client, { user: "me", pass: "pw-Secret" });
 	return client;
@@ -84,6 +97,16 @@ describe("a refused command's error has the mail server's words (B101)", () => {
 		assert.equal(serverSaid(client, "COPY"), "");
 	});
 
+	it("an operation that gives false without a command has no words of an earlier one", async () => {
+		const client = clientOf(refusal("another folder's"), refusal());
+		await assert.rejects(client.exec("UID STORE"));
+		assert.equal(await client.messageFlagsAdd("1", ["\\Answered"], { uid: true }), false);
+		assert.equal(serverSaid(client, "STORE"), "");
+		assert.equal(wasRefused(client, "STORE"), false);
+		await assert.rejects(client.exec("UID STORE"));
+		assert.equal(wasRefused(client, "STORE"), true, "also without words");
+	});
+
 	it("each error keeps its own words, also as another error's cause; the advice can be left out", async () => {
 		const client = clientOf(refusal("first"), refusal("second"));
 		const [first, second] = [
@@ -127,6 +150,20 @@ describe("a refused command's error has the mail server's words (B101)", () => {
 			await new Promise<void>((resolve) => imap.close(resolve));
 		}
 	};
+	/** Sets \Deleted on an INBOX email, on a connection of its own. */
+	const flagDeleted = async (port: number, uid: number): Promise<void> => {
+		const client = new ImapFlow({
+			host: "127.0.0.1",
+			port,
+			secure: false,
+			auth: { user: "testuser", pass: "testpass" },
+			logger: false,
+		});
+		await client.connect();
+		await client.mailboxOpen("INBOX");
+		await client.messageFlagsAdd(String(uid), ["\\Deleted"], { uid: true });
+		await client.logout();
+	};
 	const DRAFT = { to: "a@example.com", subject: "s", body: "x" };
 
 	it("a folder whose LIST is refused has the LIST's words", async () => {
@@ -155,6 +192,36 @@ describe("a refused command's error has the mail server's words (B101)", () => {
 			const { uid } = await call(mcp, "create_draft", DRAFT);
 			const updated = await call(mcp, "update_draft", { uid, body: "y" });
 			assert.equal(updated.old_draft, `flagged \\Deleted, not removed ${FLAGGED}`);
+		});
+	});
+
+	it("an original that had \\Deleted already, with the flag refused, has those words", async () => {
+		let isRefusing = false;
+		const plugins = ["UIDPLUS", refuse("UID STORE", () => isRefusing, "no store")];
+		await on("plain", plugins, async (mcp, port) => {
+			await flagDeleted(port, 9);
+			isRefusing = true;
+			const moved = await call(mcp, "move_email", { uid: 9, target_folder: LAYOUTS.plain.archive });
+			assert.equal(
+				moved.source_message,
+				'flagged \\Deleted in the source folder, not removed (the server said "no store") (your mail client will purge it)',
+			);
+		});
+	});
+
+	it('a refused EXPUNGE whose flags can\'t be read afterwards: still flagged, not "refused to flag"', async () => {
+		let isExpunged = false;
+		const plugins = [
+			"UIDPLUS",
+			refuse("UID EXPUNGE", () => (isExpunged = true), "cannot expunge"),
+			refuse("UID FETCH", () => isExpunged, "cannot fetch"),
+		];
+		await on("plain", plugins, async (mcp) => {
+			const moved = await call(mcp, "move_email", { uid: 9, target_folder: LAYOUTS.plain.archive });
+			assert.equal(
+				moved.source_message,
+				'flagged \\Deleted in the source folder, not removed (the server said "cannot expunge") (your mail client will purge it)',
+			);
 		});
 	});
 
