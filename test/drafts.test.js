@@ -1579,6 +1579,13 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
         [`see<br>${line}<br>a`, `see<br><br>-- <br>New Me<br><br>${line}<br>a`],
         [`see\n${line}\na`, `see\n<br><br>-- <br>New Me<br><br>${line}\na`],
         [`<div>${line}<br>a</div>`, `-- <br>New Me<br><br><div>${line}<br>a</div>`],
+        [`see<br><br><br><br><div>${line}<br>a</div>`, `see<br><br>-- <br>New Me<br><br><div>${line}<br>a</div>`],
+        [`\n${line}<br>a`, `-- <br>New Me<br><br>${line}<br>a`],
+        [`see <b>${line}</b><br>a`, `see <br><br>-- <br>New Me<br><br><b>${line}</b><br>a`],
+        // The owner's own signature in a quote, and one that only starts like it
+        ['<p>ok</p><blockquote>hi<br>-- <br>New Me</blockquote>', '<p>ok</p><blockquote>hi<br>-- <br>New Me</blockquote><br><br>-- <br>New Me'],
+        [`ok<div>${line}<br>-- <br>New Men</div>`, `ok<br><br>-- <br>New Me<br><br><div>${line}<br>-- <br>New Men</div>`],
+        ['-- <br>my own line', '-- <br>my own line<br><br>-- <br>New Me'],
       ];
       for (const [i, [html, expected]] of cases.entries()) {
         const subject = `forward or not ${i}`;
