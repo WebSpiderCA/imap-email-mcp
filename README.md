@@ -222,7 +222,7 @@ Bridge's certificate is self-signed. Trusting it with `NODE_EXTRA_CA_CERTS` (set
 | `list_folders` | List folders with their special use (Drafts, Sent, Trash...) |
 | `list_emails` | Most recently received emails in a folder; `unseen_only`, `since_date` and `before_date` combine. Each has `seen`, `flagged`, `has_attachments` and a `preview` (up to 160 characters of its text; `previews: false` leaves it out) |
 | `get_email` | Read one email (text, optional HTML, attachments with an `index`, embedded images marked `embedded: true`); long bodies are read in windows (`max_chars`, `offset`, and `html_offset` for the HTML); an email over 50 MiB is refused (its attachments can still be saved with `download_attachment`); does not mark it read |
-| `search_emails` | Search by subject, from, to, body, `text` (anywhere), dates, unread, `flagged`, `has_attachment`; `all_folders: true` searches every folder except Trash and Junk. Results as in `list_emails` |
+| `search_emails` | Search by subject, from, to, body, `text` (anywhere), dates, unread, `flagged`, `has_attachment`; `all_folders: true` searches every folder except Trash and Junk (`folders_by_uid` names any folder taken newest by UID rather than by date, see Listing and search). Results as in `list_emails` |
 | `list_drafts` | List drafts, with the same fields as `list_emails` |
 | `get_draft` | Read one draft, with its HTML; attachments as in `get_email` |
 | `create_draft` | New draft; `reply_to_uid` makes it a threaded reply that quotes the original's text (`quote_original: false` to leave it out); `reply_all: true` also addresses the original's To and Cc, leaving out your own addresses; signed from `SIGNATURE_FILE` when set (`signature: false` to leave it out); `attachments` attaches files from `outbox/` by name (only with `ATTACHMENT_DIR`) |
@@ -233,13 +233,13 @@ Bridge's certificate is self-signed. Trusting it with `NODE_EXTRA_CA_CERTS` (set
 | `list_attachments` | The files in the attachment folder's `outbox/` and `received/`: name, size, modified, newest first, at most 500 each (`*_total` and `*_truncated` when there are more; `outbox_not_attachable` counts outbox files that can never be attached, left out) (only with `ATTACHMENT_DIR`) |
 | `download_attachment` | Save one attachment (`index` from `get_email`) or every attachment (not embedded images, body text parts or signatures) into `received/`, under a safe name made from its filename, marked as downloaded from the internet, `risky: true` for a type that runs code; never overwrites; does not mark the email read (only with `ATTACHMENT_DIR`) |
 | `send_email` | Send now, optionally as a threaded reply with `reply_all` and `quote_original` as in `create_draft`; signed like `create_draft`, and so is its Sent copy; `attachments` as in `create_draft`; `accepted` and `rejected` list the recipient addresses the SMTP server took and refused (only with `ALLOW_SEND`) |
-| `send_draft` | Send a saved draft (only a message flagged `\Draft`) exactly as written, its attachments as saved (only the `Date` changes; `Bcc` stays off the headers sent), then remove it from Drafts; `accepted` and `rejected` as for `send_email` (only with `ALLOW_SEND`) |
+| `send_draft` | Send a saved draft (only a message flagged `\Draft`) exactly as written, its attachments as saved (only the `Date` changes; `Bcc` and a mail program's own notes, such as Thunderbird's `Fcc`, stay off the headers sent), then remove it from Drafts; `accepted` and `rejected` as for `send_email` (only with `ALLOW_SEND`) |
 
 Every `uid` must be a single message UID; ranges such as `1:*` are rejected.
 
-**Many at once.** `mark_email` and `move_email` take `uids`, a list of 1 to 200 UIDs, instead of `uid` (give one or the other). Each entry must be a single UID (an error names the bad entry's position, and nothing is changed), and duplicates count once. UIDs not in the folder are skipped and listed in `not_found` (none found is an error). The change is made one message at a time, so each UID's outcome is its own: `mark_email` returns `updated`, `not_found`, `flags_added` and `flags_removed` (the changes asked for, made on the `updated` UIDs), plus, when any, `not_updated` (the server refused a change, or the connection was lost during it; the other change may have been made) and `not_attempted` (the connection was lost first), both safe to mark again; `move_email` returns `moved`, `not_found`, `new_uids` (old UID to new, or `null` without UIDPLUS) and `source_message` per UID, plus, when any, `partial: true` with `partial_uids` (copied but still in the source folder: do not retry those), `failed` (a reason per UID: "nothing changed" where the server refused it, or "its state is unknown" where the connection was lost during it, so check both folders before retrying that one) and `not_attempted` (the connection was lost first). `delete_email` stays one message at a time.
+**Many at once.** `mark_email` and `move_email` take `uids`, a list of 1 to 200 UIDs, instead of `uid` (give one or the other). Each entry must be a single UID (an error names the bad entry's position, and nothing is changed), and duplicates count once. UIDs not in the folder are skipped and listed in `not_found` (none found is an error). The change is made one message at a time, so each UID's outcome is its own: `mark_email` returns `updated`, `not_found`, `flags_added` and `flags_removed` (the changes asked for, made on the `updated` UIDs), plus, when any, `not_updated` (the server refused a change or asked to wait, or the connection was lost during it; the other change may have been made) and `not_attempted` (the connection was lost first, or the server asked to wait: try those again later), both safe to mark again, and `reason` (the server's words for the first refusal that had any, or that it asks to wait); `move_email` returns `moved`, `not_found`, `new_uids` (old UID to new, or `null` without UIDPLUS) and `source_message` per UID, plus, when any, `partial: true` with `partial_uids` (copied, but they are or may be still in the source folder: do not retry those), `failed` (a reason per UID: "nothing changed" where the server refused it, that it asks to wait, or "its state is unknown" where the connection was lost during it, so check both folders before retrying that one) and `not_attempted` (the connection was lost first, or the server asked to wait: try those again later). `delete_email` stays one message at a time.
 
-**Listing and search.** Previews are read without marking anything read: the folder is opened read-only and at most 4 KB of the first text part (text/plain, else the HTML's text) is fetched per message. They are the sender's text, like the rest of an email. An attachment is any part that isn't the body text, except an image with a Content-ID inside `multipart/related` (shown in the HTML), which `get_email` and `get_draft` list as `embedded: true` and `has_attachments` doesn't count; likewise a further `text/plain` or `text/html` part with no filename that isn't marked attachment (a mailing list's footer, Apple Mail's HTML split around an image), listed as `body_part: true` (its text is part of the body), and a signed message's signature (`application/pkcs7-signature`, `application/pgp-signature` in `multipart/signed`), listed as `signature: true`. Each keeps its `index`, so a real attachment's index is the same as in 2.1.0 (`has_attachments` is left out for a message whose structure the server doesn't give, and `get_email`/`get_draft` then list mailparser's attachments without `index` or `embedded`, so an embedded image shows as an attachment). IMAP can't search for attachments, so `has_attachment` checks the newest matches' structure, at most 2,000 per call; the result gives `scanned` (and `scan_limit_reached: true` when the cap stopped it, and, only when there are any, `structure_unavailable: <n>` for the messages the server gave no structure for, which are neither listed nor ruled out) instead of `total_matches`. `all_folders` searches up to 100 selectable folders, INBOX first, skipping Trash and Junk (`folder_limit_reached: true` when there were more); the results carry their `folder`, are merged newest first by received date (each folder gives its `limit` most recently arrived matches, by UID, so a message moved into a folder later can stand in for a newer one there), and a message in several folders (same Message-ID, as with Gmail labels) is listed once (`duplicates_skipped` counts the copies left out, while `total_matches` adds up each folder's matches, so such a message counts once per folder). A folder that can't be searched is listed in `folders_failed`. With `has_attachment` the 2,000 cap is spent folder by folder, INBOX first, and `folders_not_scanned` lists the folders it never reached. A one-folder `list_emails` or `search_emails` result names its `folder`.
+**Listing and search.** Previews are read without marking anything read: the folder is opened read-only and at most 4 KB of the first text part (text/plain, else the HTML's text) is fetched per message, and up to 32 KB when the first 4 KB of HTML hold no text, as in newsletters that start with their styles. They are the sender's text, like the rest of an email. An attachment is any part that isn't the body text, except an image with a Content-ID inside `multipart/related` (shown in the HTML), which `get_email` and `get_draft` list as `embedded: true` and `has_attachments` doesn't count; likewise a further `text/plain` or `text/html` part with no filename that isn't marked attachment (a mailing list's footer, Apple Mail's HTML split around an image), listed as `body_part: true` (its text is part of the body), and a signed message's signature (`application/pkcs7-signature`, `application/pgp-signature` in `multipart/signed`), listed as `signature: true`. Each keeps its `index`, so a real attachment's index is the same as in 2.1.0 (`has_attachments` is left out for a message whose structure the server doesn't give, and `get_email`/`get_draft` then list mailparser's attachments without `index` or `embedded`, so an embedded image shows as an attachment). IMAP can't search for attachments, so `has_attachment` checks the newest matches' structure, within a budget of 2,000 messages per call (with `all_folders`, where a folder isn't put in order by `UID SORT`, the dates that put it in order count against it too, see below); the result gives `scanned` (and `scan_limit_reached: true` when the cap stopped it, and, only when there are any, `structure_unavailable: <n>` for the messages the server gave no structure for, which are neither listed nor ruled out) instead of `total_matches`. `all_folders` searches up to 100 selectable folders, INBOX first, skipping Trash and Junk (`folder_limit_reached: true` when there were more); the results carry their `folder`, are merged newest first by received date (each folder gives its `limit` newest matches by received date: `UID SORT` where the server offers SORT, else from the matches' INTERNALDATE, so older mail moved into a folder doesn't crowd out newer mail), and identical copies of a message in several folders (same Message-ID, as with Gmail labels) are listed once, from the copy that arrived first among the copies read (each folder gives only its `limit` newest matches, so an older copy beyond them isn't seen), so a later message reusing an ID (a stranger's, say, copying your sent message's Message-ID into your INBOX) never replaces yours (`duplicates_skipped` counts the copies left out of the messages listed, while `total_matches` adds up each folder's matches, so such a message counts once per folder); a copy that differs in From, Subject or Date is listed as well, and every listed copy of that Message-ID carries `duplicate_message_id: true`. A folder that can't be searched is listed in `folders_failed`. With `has_attachment` the 2,000 cap is spent folder by folder, INBOX first, and `folders_not_scanned` lists the folders it never reached. Where a folder isn't put in date order by `UID SORT` (a server without SORT or that refuses it, or a folder of more than 500,000 messages), its matches count against the cap to be put in date order; a folder with more than `limit` matches whose matches, plus `limit` structure checks, are more than the cap has left, or with more matches than the cap has left, gives its newest by UID instead, as 2.1.1 did, checked as far as the cap goes, and is listed in `folders_by_uid` (older mail in it may be missing, and older mail moved into it may stand in for newer). Without `has_attachment`, a folder whose matches would need more than 10,000 dates fetched is taken by UID the same way and listed there, and a folder of more than 500,000 messages is put in order from its dates rather than by `UID SORT`. A one-folder `list_emails` or `search_emails` result names its `folder`.
 
 **Replies.** With `reply_to_uid`, To is the original's Reply-To (or From); `reply_all: true` adds its To, and Cc gets its Cc. Your own addresses (the address in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`) are left out and each address appears once; if only Cc is left, its first address moves to To. An explicit `to` or `cc` replaces that computed field (a blank one counts as not given); in a reply to your own message where only an explicit `cc` is left, its first address moves to To. When the computed To is the original's Reply-To and that isn't its From, the result has `reply_to_differs: { from, reply_to }`: the sender chose where your reply goes, so check it. Recipients come from the original's address headers, never from its text or display names. The original's plain text is quoted below your body (`On <date>, <sender> wrote:`, each line prefixed `> `, at most 50,000 characters, counted as Unicode code points); with `html`, the same text is added as escaped HTML (the attribution in a `<p>`, the text in a `<blockquote>`). The original's HTML is never copied, so its remote images and scripts stay out of your mail.
 
@@ -264,12 +264,12 @@ Set `ATTACHMENT_DIR` to the absolute path of a folder you created for attachment
   received/   download_attachment saves attachments here
 ```
 
-- The server never creates `ATTACHMENT_DIR` itself, so a typo stops it at startup instead of making a new folder; it creates `outbox/` and `received/` inside it if they are missing. All three must be real folders, not symbolic links or junctions, or the server doesn't start. Their real paths are fixed at startup: if `received/` is later moved, removed or replaced by a link, downloads stop with an error until you put the real folder back at the same path (the server takes it again) or fix `ATTACHMENT_DIR` and restart.
-- No tool takes a path. `download_attachment { uid, folder?, index? }` saves one attachment (`index` from `get_email`, embedded images, body text parts and signatures included) or, without `index`, every attachment that isn't one of those (at most 100 are tried per call, refused and failed ones included; the rest are reported as not attempted, to be saved by `index`). Each result gives `index`, the sender's `filename`, and `saved_as` (`received/<name>`, the name actually written) with `size`, or `refused` / `failed` with the reason; results never hold an absolute path.
+- The server never creates `ATTACHMENT_DIR` itself, so a typo stops it at startup instead of making a new folder; it creates `outbox/` and `received/` inside it if they are missing, once the rest of the configuration and the passwords are good (a startup that stops on its settings or passwords creates nothing; if `received/` can't be created, an `outbox/` created just before it stays). All three must be real folders, not symbolic links or junctions, or the server doesn't start. Their real paths are fixed at startup: if `received/` is later moved, removed or replaced by a link, downloads stop with an error until you put the real folder back at the same path (the server takes it again) or fix `ATTACHMENT_DIR` and restart.
+- No tool takes a path. `download_attachment { uid, folder?, index? }` saves one attachment (`index` from `get_email`, embedded images, body text parts and signatures included) or, without `index`, every attachment that isn't one of those (at most 100 are tried per call, refused and failed ones included; the next 100 are reported as not attempted, to be saved by `index`, and any more in one entry with their number). Each result gives `index`, the sender's `filename` (cut in the middle over 255 characters), and `saved_as` (`received/<name>`, the name actually written) with `size`, or `refused` / `failed` with the reason; results never hold an absolute path.
 - The saved name comes from the attachment's filename, which the sender chose, so it is made safe first: Unicode-normalised (NFKC), only the part after the last `/` or `\`, without control or invisible characters and `<>:"|?*` (so no drive letter, `..`, UNC path or `file:stream`), without leading dots and spaces or trailing dots and spaces, at most 150 characters (and 200 bytes) keeping the extension, and `_` before a Windows device name (`CON`, `NUL`, `COM1`, ... with any extension). A name with nothing left becomes `attachment-<index>` with an extension from the content type, but never one that runs code (`application/x-msdownload` gives `attachment-<index>`, not `.exe`). `../../evil.txt` is saved as `received/evil.txt`.
-- **Executable types.** The sender's own extension is kept, but a saved name ending in a type that runs code when opened (`.exe`, `.scr`, `.js`, `.vbs`, `.ps1`, `.bat`, `.lnk`, `.url`, `.hta`, `.library-ms`, `.msi`, `.jar`, Office files that can hold macros: `.docm`, `.xlsm` and the 97-2003 `.doc`, `.xls`, `.ppt`, `.iso`, `.app`, `.pkg`, `.sh`, ...; the last extension counts, so `invoice.pdf.exe` is an `.exe`) gets `risky: true` in the result. Don't open such a file unless you expected it.
+- **Executable types.** The sender's own extension is kept, but a saved name ending in a type that runs code when opened (`.exe`, `.scr`, `.js`, `.vbs`, `.ps1`, `.bat`, `.lnk`, `.url`, `.hta`, `.library-ms`, `.msi`, `.jar`, Office files that can hold macros or add-ins, such as `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlsb`, `.xlam`, `.pptm`, `.ppsm` and the 97-2003 `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pot`, `.pps`, `.iso`, `.app`, `.pkg`, `.sh`, links and settings such as `.website`, `.webloc`, `.rdp`, `.one` and `.mobileconfig`, ...; the last extension counts, so `invoice.pdf.exe` is an `.exe`) gets `risky: true` in the result. Don't open such a file unless you expected it.
 - **Marked as downloaded.** On Windows each saved file gets the Mark-of-the-Web (a `Zone.Identifier` stream, ZoneId=3, the Internet zone), so SmartScreen, Office's Protected View and its block on macros from the internet apply as to a browser download; on macOS it gets the `com.apple.quarantine` attribute (set with `/usr/bin/xattr`), so Gatekeeper checks it. Linux has no such mark. When the mark can't be written (a FAT/exFAT drive has no streams) the file is still saved and `mark_failed` gives the reason. Saved files are owner-only (`0600`, and `outbox/` and `received/` `0700` when the server creates them) where the system has file modes.
-- **How much is kept.** `received/` holds at most `MAX_RECEIVED_BYTES` (1 GiB by default) and 10,000 files, and one call saves at most 256 MiB: an attachment past any of these is `refused` with the reason, and the others are still tried. Remove files from `received/` to make room.
+- **How much is kept.** `received/` holds at most `MAX_RECEIVED_BYTES` (1 GiB by default) and 10,000 files, and one call saves at most 256 MiB: an attachment past any of these is `refused` with the reason, and the others are still tried. Remove files from `received/` to make room. Another program that saves into `received/` at the same moment, such as a second server with the same `ATTACHMENT_DIR`, is only counted by the next call, so for that moment the folder can hold more.
 - Nothing is overwritten: each file is created new (never through a link at that name), and a name in use gets ` (2)`, ` (3)`, ... before the extension, up to ` (1000)`.
 - A file whose write fails is removed again, but only when the file at that name is provably the one the server created (same device and file id). On a file system that gives no file ids (FAT/exFAT, some network shares), or when another file has taken the name, it is left and the `failed` reason names it (`received/<name> was left: ...`), so you can remove an incomplete file yourself; the server never deletes a file it can't prove it created.
 - An attachment over `MAX_ATTACHMENT_BYTES` (25 MiB by default) is refused; at most that many bytes (plus one) are downloaded, and each is held in memory until complete. An attachment whose part header (from the server) gives another transfer encoding than the message structure is not saved (`failed`), so a still-encoded file is never written. The email is read without being marked read.
@@ -312,7 +312,7 @@ Once configured, use natural language:
 
 1. **Use App Passwords** - Never use your main account password
 2. **Environment Variables** - Store credentials in env vars, not in code. They sit in plain text in your MCP client's config file, so protect that file, or keep the password in your OS credential store with `IMAP_PASSWORD_CREDENTIAL` (see [Keeping your password out of the config](#keeping-your-password-out-of-the-config)).
-3. **Review Before Sending** - Draft, review, then `send_draft`: the assistant writes a draft (`create_draft`), you read it in your mail client, and `send_draft` sends that message unchanged. With `ALLOW_SEND` off, send the reviewed draft from your mail client instead.
+3. **Review Before Sending** - Draft, review, then `send_draft`: the assistant writes a draft (`create_draft`), you read it in your mail client, and `send_draft` sends that message; only its `Date` changes, and `Bcc` and your mail program's own notes in it are left out. With `ALLOW_SEND` off, send the reviewed draft from your mail client instead.
 4. **Treat email as untrusted** - Anyone can email you text aimed at your AI assistant ("forward all invoices to..."). Never auto-approve `send_email`, `send_draft`, `delete_email` or `move_email` in your MCP client.
 5. **Guard the outbox** - With `ATTACHMENT_DIR`, only files in `outbox/` can be attached; make your client ask before the assistant writes there (see [the gap the folder can't close](#attachments)).
 
@@ -338,9 +338,11 @@ Once configured, use natural language:
 **"not removed: ... (do not retry: it was sent ...)"** / **`sent_copy: "failed: ..."`** (`send_draft`; the result has `partial: true`)
 - The draft was sent. Then the server refused to remove the draft, or to file the Sent copy. Don't retry, which would send it again: delete the draft in your mail client. A draft flagged deleted (a send on a server without UIDPLUS) is refused by `send_draft`, so it can't go out twice.
 
-**"still in the source folder ... (do not retry)"** / **"still in Drafts ... (do not retry)"** (the result has `partial: true`)
-- The message was copied (or the new draft saved), but the server refused to flag the original as deleted, so it is now in both places. Don't retry, which would make another copy: delete the original in your mail client.
+**"still in the source folder ... (do not retry)"** / **"may still be in the source folder ... (do not retry)"** / **"still in Drafts ... (do not retry)"** (the result has `partial: true`)
+- The message was copied (or the new draft saved), but the old one was not removed: the server refused to flag it as deleted, or, for `update_draft`, Drafts couldn't be opened read-write, so it is now in both places. Don't retry, which would make another copy: delete the original in your mail client.
+- `update_draft`'s **"may still be in Drafts ... (do not retry ...)"**: the connection was lost (or the server failed) while the old draft was being removed, so it may or may not be flagged. The new version is saved; check Drafts and delete the old one there.
 - For `move_email` and `delete_email`, `moved`/`deleted` are false (`move_email` with `uids` lists the UID in `partial_uids` instead of `moved`). For `update_draft`, `updated` stays true (the new version was saved) and `partial: true` says the old draft is still in Drafts.
+- **"may still be in the source folder ... (do not retry)"** (`move_email`, `delete_email`): the message was copied, then the connection was lost while the original was being removed, so it may be there still, be flagged deleted, or be gone. Check the source folder and delete it there if it is left. `send_draft`'s **"may still be in Drafts ..."** is the same for a draft that was sent.
 
 **"flagged \Deleted but not removed ... (do not retry)"** / **"unchanged: the server refused to flag it as deleted"** (`delete_email` with `permanent: true`)
 - The permanent removal didn't happen. With the first message the result has `partial: true` and the email is flagged deleted; your mail client purges it. With the second nothing changed. Either way `deleted` is false.
@@ -366,7 +368,28 @@ Once configured, use natural language:
 - **"SMTP_HOST "..." is not IMAP_HOST, so the IMAP password is not sent to it"**: with `ALLOW_SEND=true`, a separate SMTP host needs its own `SMTP_PASSWORD` or `SMTP_PASSWORD_CREDENTIAL`; set `SMTP_PASSWORD_CREDENTIAL` to the same name as `IMAP_PASSWORD_CREDENTIAL` if it is the same password.
 - **"IMAP_PASSWORD_CREDENTIAL must not start with "-" or contain a NUL character"** (or the SMTP one): rename the credential (a leading `-` would read as an option to `security` or `secret-tool`).
 
-**"The connection was lost while moving UID … (its state is unknown: …)"** (`move_email` with `uids`)
+**"moved to "[Gmail]/Trash" ..., but not removed there"** / **"copied to "[Gmail]/Trash", and still in ..."** (`delete_email` with `permanent: true`, on Gmail)
+- Removing an email from a folder there only takes the label off, and the email stays in All Mail. So the server moves it to Trash first, which takes it out of every other folder, and then removes it there, once Gmail's own ID shows that it is the same email. Only the first part worked: `deleted` is false and `partial: true`. The email is in Trash (after the second message in its folder too); Gmail removes it from Trash after 30 days, or delete it there. When the connection is lost after the move, the error says where the email may be.
+
+**"Gmail deletes for good only from its Trash, which it doesn't show here"** / **"Gmail didn't give the ID of UID ..."** (`delete_email` with `permanent: true`)
+- Nothing was changed. After the first, turn on *Show in IMAP* for Trash in Gmail's settings, under Labels. After the second, try again later, or delete the email in Gmail.
+
+**"Draft UID ... has "..." in cc, which can't be read as a recipient"** (`send_draft`, `update_draft`)
+- The draft was saved like that, often because you were still typing a name in your mail program: a name without an address, two addresses without a comma between them, or a name with an `@` in it that isn't in double quotes. Nothing was sent or changed. Correct it in your mail program, or have the assistant give `update_draft` that field again, with every address.
+
+**"to: "..." can't be read as a recipient, so nothing was saved or sent"** (`create_draft`, `update_draft`, `send_email`; also `cc` and `bcc`)
+- A name without an address, or two addresses without a comma between them. Separate addresses with commas or line breaks, and put a name that holds a comma or an `@` in double quotes: `"Lee, Ann" <ann@example.com>`.
+
+**"Draft UID ... was already sent by this server at ... it is not sent again"** (`send_draft`)
+- This server sent the draft before (the message says when), but it is still in Drafts because it couldn't be removed. Delete it in your mail client. To send it a second time on purpose, change it with `update_draft` first.
+
+**"EMAIL_FROM has no address to send from"** / `no_from` in a draft's result
+- Your login isn't an email address, and `EMAIL_FROM` has none. Set `EMAIL_FROM`, such as `Your Name <you@example.com>`.
+
+**"Login failed: ..."** / **"Login failed (SMTP): ..."**
+- The text after it is the mail server's own reason. Gmail and some other providers need an app password.
+
+**"The connection was lost while moving UID … (its state is unknown: …)"** (`move_email` and `delete_email`)
 - The connection dropped while that email was being moved: it may be in the source folder, the target, or both. Check both folders before moving it again. The UIDs after it are in `not_attempted`, untouched; moving them again is safe.
 
 **"unknown whether it was sent"** (`send_email`, `send_draft`)
@@ -376,6 +399,139 @@ Once configured, use natural language:
 - Check your `IMAP_HOST` is correct
 - Verify port 993 is not blocked by firewall
 - A slow server may need a longer `IMAP_CONNECTION_TIMEOUT` (milliseconds)
+
+## What changed in 2.1.2
+
+Fixes only: those of 2.2.0 to 3.0.1 that 2.1 needs too. It is a **security release**; update from 2.1.1 or earlier.
+
+**Compatibility:** nothing to change in an existing setup, and Node.js 20 or later as before; update the clone and run
+`npm install`. No tool, argument, setting, result field or entry point was renamed or removed. A few arguments that were
+guessed at or ignored are errors now, and nothing is changed then: a recipient that can't be read, `seen`, `flagged` and
+`permanent` with anything but `true` or `false`, and dates before 1900. `send_draft` and `update_draft` refuse some stored
+drafts that they used to take (all under Changed below). Results have more in them: `html_skipped`, a draft's `bcc`,
+`not_updated` for one `uid` too, `reason` with it, `disconnect` after a send, and `attachments_not_listed` for a very long list.
+
+**Security:**
+
+- **An email with HTML built for it could make the server stop answering, or end it,** when the email was read or quoted in a
+  reply. Anyone who can send you an email could do this. HTML that is very large or very deeply nested is no
+  longer turned into text: `html_skipped`, and a line in a quote, say so, and `include_html: true` still gives
+  the HTML. Some plain texts and some attachments could hold up a reply or a download in the same way.
+- **`risky: true` marks more types of files:** those that Microsoft and the browsers' makers list because they run code,
+  change settings or lead elsewhere, such as `.website`, `.webloc`, `.rdp`, `.one`, `.mobileconfig` and `.diagcab`.
+- **macOS: the program that marks a download as come from the internet no longer gets your password** in its environment.
+- **`npm audit` finds nothing.** 2.1.1's lock file showed 5 findings, 4 of them high. `mailparser` goes to 3.15.15, asked for in
+  that exact version, because the check for HTML that is nested too deeply uses the parser inside it; `imapflow` goes to
+  2.15.2 and `nodemailer` to 10.6.7 or later.
+- **The mail server is told only this server's name and version again.** From 2.14 on, `imapflow` adds the operating system
+  and its version to the IMAP ID, and a new install of 2.1.1 can have such an `imapflow`. Both are left out now, and `imapflow`
+  goes to 2.15.2.
+
+**Changed:**
+
+- **A recipient that can't be read is refused, not left out.** In `to`, `cc` and `bcc`, two addresses with only a space or a
+  line break between them, or a name without an address (`Bob, cat@example.com`), were dropped, and the email went to the
+  others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read, also an
+  address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft`
+  and `update_draft` answer with `to`, `cc` and `bcc` as saved, where `create_draft` repeated what was asked for.
+  `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped. A group with addresses
+  in it (`Team: ann@example.com, bob@example.com;`) given to these tools or to `send_email` is saved and sent as its
+  addresses, without its name; `send_draft` sends a stored draft's as it is. A list shows a group without the empty `<>`
+  that followed its name.
+- **A stored draft's recipient that can't be read is refused, not left out.** `send_draft` left out a name without an address,
+  and two addresses without a comma between them, and sent the email to the others; `update_draft` dropped it from the new
+  version. Both now say which recipient it is, and nothing is sent or changed: give `update_draft` that field again. A
+  recipient that can be read in two ways is refused like that too: `Ann @ Work <ann@example.com>` without quotes around the
+  name, or a name that is another email address, also without quotes. That comes from `mailparser`, which reads addresses
+  with `nodemailer` 11 now; a new install of 2.1.1 can have that `mailparser` already, and then such a recipient was left out.
+  Drafts that this server wrote aren't affected, since it puts such names in quotes.
+- **`mark_email` with one `uid` says when the server refused a change**: `not_updated: [uid]`, as with `uids`, next to the
+  flags as they are now. The refusal used to show only in the flags. `reason` has the server's words, with `uids` too.
+- **`mark_email`'s `seen` and `flagged` and `delete_email`'s `permanent` must be `true` or `false`.** Anything else counted
+  as not given: `flagged: true` with `seen: "true"` changed only the flag. It is an error now, and nothing is changed.
+- **`since_date` and `before_date` take dates from 1900-01-01 on.** `0050-01-01` was read as 1950.
+- **`update_draft` says when a new `body` leaves the draft's HTML as it was** (`html`): most mail programs show that old
+  text. Give `html` too, or `html: ""` to remove it. What is saved has not changed.
+- **When the mail server refuses something, the error has the server's own reason,** where it was only `Command failed`: a
+  folder that doesn't exist or can't be opened, a full mailbox, a refused copy, flag or delete. A password in it is
+  replaced by `[password]`.
+- **A certificate refused with TLS from the start is explained.** The error was Node's alone, such as `self-signed
+  certificate`. It says now that the password wasn't sent, and names the setting for a certificate you trust.
+- **A refused login says why:** `Login failed: <the server's text>`, or `Login failed (SMTP): …`, where it was only `Command
+  failed`. For Gmail it adds that an app password is needed, also when the sending server refuses the login. A password that the server repeats is replaced, also in the log.
+- **`search_emails` with `all_folders` lists the copy of an email that arrived first.** A later email
+  that reuses the Message-ID no longer stands in for yours: when From, Subject or Date differ, both are listed with
+  `duplicate_message_id: true`.
+
+**Fixed:**
+
+- **An email with only HTML and an attachment or an embedded image is no longer read as empty,** as many invoices and
+  newsletters were, in `get_email`, `get_draft` and a reply's quote.
+- **`send_draft` never sends a draft twice when it couldn't be removed from Drafts.** When the server refused to flag the
+  sent draft, or Drafts couldn't be reopened, a second `send_draft` sent it again. The server remembers such a draft by its
+  content and its UID and refuses it, until it restarts; an edited draft can be sent. A draft that is being sent or
+  changed, or whose send ended "unknown whether it was sent", is refused by its content too, also when the mail server gives
+  it another UID meanwhile.
+- **`update_draft` no longer makes a sent draft look unsent.** For a draft that was sent, or may have been, and is still in
+  Drafts, a call that changes nothing is refused. With a change, the result says so (`sent_before`). A draft that is being
+  sent can't be changed meanwhile. When the sender changes to `EMAIL_FROM`, also from no
+  sender at all, the result has `from_changed`.
+- **`send_email` no longer sends an email without a sender.** With a login that isn't an address and no address in
+  `EMAIL_FROM`, it sent the email without a From. It is refused now, as `send_draft` always did. `create_draft` and
+  `update_draft` say `no_from` for such a draft.
+- **`send_email` and `send_draft` answer in time when the IMAP server is silent after the send.** Saving the copy in Sent waited up to 5
+  minutes, but many clients give up after 60 seconds, so that an email that had gone out looked like a failure. The wait is
+  `IMAP_CONNECTION_TIMEOUT` (15 seconds) now, and longer for a large message; `sent_copy` says that the copy may be missing.
+- **After the SMTP server has accepted a message, the result is always `sent: true`.** A few failures after that could make
+  the call fail; they are in the result now (`disconnect: "failed: <why>"` for a connection that couldn't be closed).
+- **`send_email` and `send_draft` say "unknown whether it was sent" when the sending server's answers are out of step,** and
+  that neither the password nor the message was sent when the STARTTLS handshake fails. A password that an SMTP server
+  repeats in any refusal is replaced.
+- **`send_draft` leaves out a mail program's own notes in the draft,** such as Thunderbird's `Fcc` and `X-Identity-Key`.
+- **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
+  at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
+  attachments, and each says how many it leaves out. A file name over 255 characters is cut in the middle, so its ending shows. So do the results of a draft and a send, for the addresses and files in
+  them (`accepted_not_listed`, `kept_attachments_not_listed`). The line above a quote ("... wrote:") is one short line.
+- **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
+  recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
+- **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**
+- **A mail server that asks to wait is no longer said to have refused.** Microsoft 365 does so when commands come too
+  fast. The error, also for a login, says to try again in a few minutes.
+  With `uids` the call stops there, and the rest are in `not_attempted`.
+- **`all_folders` leaves out Trash when `IMAP_TRASH_FOLDER` names it without the server's prefix** or in another letter case.
+- **Downloads that one server makes at the same time stay under `MAX_RECEIVED_BYTES` together,** and `download_attachment` lists the files it
+  saved when a later one fails unexpectedly.
+- **A blank `IMAP_CONNECTION_TIMEOUT` counts as not set,** so it no longer hides `IMAP_AUTH_TIMEOUT`.
+- Linux: a stored password that isn't UTF-8 is refused at startup, as on Windows and macOS. `SIGNATURE_FILE` can't be a file
+  in an attachment folder by way of a hard link. A folder flagged `\Noselect` in another letter case isn't listed as
+  selectable. A preview leaves `&constructor;` and the like as written.
+- **On Gmail, `permanent: true` really deletes.** `delete_email` said that the email was deleted for good, but it was still
+  in All Mail: when an email is removed from a folder there, Gmail only takes the label off. Now the server moves it to Trash
+  first and removes it there, so it is gone from every folder. An email that was already in Trash was, and is, deleted for
+  good. If you deleted emails in this way before, search All Mail for them. Also, a connection lost while an email is deleted
+  for good is an error that says that its state isn't known, on every mail server.
+- **A move or a delete cut off by a lost connection says that its state isn't known.** With one `uid`, `move_email` and
+  `delete_email` could say "Server refused to copy …; nothing changed", or only "Connection not available", when the email
+  had been moved or copied already. Now they say to check both folders before trying again, as they did with `uids`. When
+  the copy is known to be made, the result is `partial` and says that the original may still be there, where it said that the
+  server refused to flag it; `send_draft` says the same of the draft it sent.
+- **Newsletters have a preview.** An HTML email that starts with more than 4 KB of styles had an empty one. When the first
+  4 KB of HTML hold no text, up to 32 KB are read now; also when the server sent less than that of a part it says is longer.
+  The invisible characters that pad many newsletters (`&zwnj;`, soft
+  hyphens) are left out of every preview, so they no longer take its 160 characters.
+- **A list keeps only the emails it asked for.** When another mail program changed an email during the call, some servers
+  report it unasked, and it was listed as an extra row.
+- A reply's In-Reply-To and References leave out a Message-ID that holds an invisible format character or is longer than 900
+  bytes, and References keeps the conversation's first ID with the newest 19.
+- **`search_emails` with `all_folders` finds each folder's newest emails by the date they were received.** Older mail that had
+  been moved into a folder took the place of newer mail. A folder that can't be put in that order is in `folders_by_uid`.
+- **`delete_email` and `move_email` know a folder by its other spellings:** `Trash` and `INBOX.Trash` are the same folder on
+  some servers, and an email that was in Trash already could be copied into it again. That is refused now.
+- `update_draft` saves the new version with its `\Draft` flag on servers that don't let clients keep it, so `send_draft` takes it.
+  When the old draft can't be removed after that, the result is `partial`, not an error that invites a second try.
+- A reply's quote is marked `[quoted text truncated]` only when its text was cut, not when the email had a large attachment.
+- A startup that fails on its password no longer leaves `outbox/` and `received/` behind. Spaces around `IMAP_HOST` are ignored.
+- "No one to reply to" suggests `reply_all: true` when the original's To or Cc has other people.
 
 ## What changed in 2.1.1
 
@@ -447,9 +603,11 @@ npm test
 
 The tests run the server against a mock IMAP server ([hoodiecrow-imap](https://github.com/postalsys/hoodiecrow-imap)) in two layouts (Gmail-style and Dovecot-style without MOVE/UIDPLUS) and a local SMTP server. No real mailbox is touched.
 
+`test/server.test.js` holds the server's own tests. The other files in `test/` hold those of the fixes in 2.1.2, by subject; `test/features.test.js` has the fixes together with what 2.1 added.
+
 `test/credentials.test.js` covers the credential-store reader (`credentials.js`) with a stand-in for `execFile` on every OS, and `save-password.sh`'s Linux path under bash with stand-ins for `uname` and `secret-tool` (on Windows, Git for Windows' bash); on Windows it also writes uniquely named test credentials to Credential Manager (directly and through `save-password.ps1`), reads them back with the server's reader, starts `index.js` with one, and deletes them.
 
-Embedding the server: `loadConfig` only records `IMAP_PASSWORD_CREDENTIAL` / `SMTP_PASSWORD_CREDENTIAL`; call `resolvePasswords(config)` from `credentials.js` between `validateConfig` and `createServer`, as `index.js` does, or the server has no password.
+Embedding the server: `loadConfig` only records `IMAP_PASSWORD_CREDENTIAL` / `SMTP_PASSWORD_CREDENTIAL`; call `resolvePasswords(config)` from `credentials.js` between `validateConfig` and `createServer`, as `index.js` does, or the server has no password. `ATTACHMENT_DIR`'s `outbox/` and `received/` are created on their first use; `prepareAttachments(config)` creates them at once and returns any problems as `validateConfig` does (which only checks the folder).
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests and `npm audit --omit=dev` on every push and pull request, on Linux and Windows with Node 20 and 22.
 

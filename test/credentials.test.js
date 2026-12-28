@@ -25,6 +25,11 @@ import {
   resolvePasswords,
 } from '../credentials.js';
 import { loadConfig, validateConfig } from '../server.js';
+import { indexEnv, SERVER_SETTINGS } from './support/mcp.js';
+
+/** The variables server.js reads from the environment, from its source. */
+const settingsRead = () =>
+  [...new Set([...readFileSync(fileURLToPath(new URL('../server.js', import.meta.url)), 'utf8').matchAll(/env\.([A-Z_]+)\b|env, '([A-Z_]+)'|'(IMAP_(?:AUTH|CONNECTION)_TIMEOUT)'/g)].map((m) => m[1] ?? m[2] ?? m[3]))].sort();
 
 const SECRET = 'S3cret-pw "q" $(x)';
 /** A name with every character a shell or script would treat specially, including a line break. */
@@ -197,6 +202,16 @@ describe('credential store: reading the output and the failures (B8)', () => {
     }
   });
 
+  it('Linux and macOS: a value that is not UTF-8 is refused, never read with other characters in it, and not shown', async () => {
+    const bytes = Buffer.concat([Buffer.from(SECRET), Buffer.from([0xff, 0xfe])]);
+    const e = await rejection(readCredential('n', { platform: 'linux', env: {}, execFile: fakeExec([null, bytes]) }));
+    assert.match(e.message, /its stored value is not UTF-8 text, so it was not used/);
+    assert.ok(!e.message.includes('S3cret'), e.message);
+    assert.equal(e.cause, undefined);
+    // A BOM is a part of the value: a password that starts with one is sent as it is stored.
+    assert.equal(await readCredential('n', { platform: 'linux', env: {}, execFile: fakeExec([null, `\ufeff${SECRET}`]) }), `\ufeff${SECRET}`);
+  });
+
   it('a non-zero exit, a timeout, a missing tool or an empty value is an error naming the credential, never the value', async () => {
     const cases = [
       ['win32', Object.assign(new Error(`Command failed: ${SECRET}`), { code: 2 }), /no Generic credential has this name/],
@@ -212,6 +227,8 @@ describe('credential store: reading the output and the failures (B8)', () => {
       ['win32', Object.assign(new Error('x'), { code: 5 }), /its stored value is not UTF-16 text/],
       ['darwin', Object.assign(new Error('x'), { killed: true, signal: 'SIGTERM', code: null }), /longer than 30 s/],
       ['win32', Object.assign(new Error('x'), { killed: true, signal: 'SIGTERM', code: null }), /longer than 30 s/],
+      // Ended by another program, not by the time limit.
+      ['linux', Object.assign(new Error('x'), { killed: false, signal: 'SIGKILL', code: null }), /the command was ended by SIGKILL/],
       ['linux', null, /it is empty/],
       ['win32', null, /it is empty/],
     ];
@@ -373,10 +390,13 @@ describe('IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)'
     assert.equal(e.message, 'SMTP_PASSWORD_CREDENTIAL: Could not read the credential "s"');
   });
 
+  it('SERVER_SETTINGS names every variable server.js reads, so index.js never inherits one (R2.2, DG5)', () => {
+    assert.deepEqual([...SERVER_SETTINGS].sort(), settingsRead());
+  });
+
   it('index.js stops at startup with the credential named when it cannot be read', async () => {
     const name = `imap-email-mcp-test-missing-${randomUUID()}`;
-    const env = { ...process.env, IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name };
-    for (const k of ['IMAP_PASSWORD', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL']) delete env[k];
+    const env = indexEnv({ IMAP_HOST: '127.0.0.1', IMAP_USER: 'u', IMAP_PASSWORD_CREDENTIAL: name });
     const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d) => (stderr += d));
@@ -392,8 +412,7 @@ describe('IMAP_PASSWORD_CREDENTIAL and SMTP_PASSWORD_CREDENTIAL at startup (B8)'
  * on stdio (so it exits 0), and resolves { code, stderr }.
  */
 function startIndex(settings) {
-  const env = { ...process.env, ...settings };
-  for (const k of ['IMAP_PASSWORD', 'SMTP_PASSWORD', 'SMTP_PASSWORD_CREDENTIAL']) delete env[k];
+  const env = indexEnv(settings);
   const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (d) => {
