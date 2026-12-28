@@ -324,13 +324,14 @@ describe('one state folder, several processes (B66)', { concurrency: true }, () 
       unfinished('5', { pid: 1, host: 'f'.repeat(16) }),
       unfinished('6', { holder: false }),
     ];
-    // Not only this server's own: they stay, with what is in them, and the others are still removed (they come after).
+    // Not only this server's own: they stay, with what is in them, and the others are still removed. Several of each, as
+    // the file system chooses the order in which a folder is listed.
     const stale = `1.${Date.now() - MINUTE}.${'f'.repeat(16)}.${'ab'.repeat(12)}`;
     const old = new Date(Date.now() - MINUTE);
     const foreign = [
       ['00', ['mine']],
-      ['01', [stale, 'mine']],
-      ['02', [stale, `${stale}/file`]],
+      ...['01', '03', '05', '07'].map((letters) => [letters, [stale, 'mine']]),
+      ...['02', '04', '06', '08'].map((letters) => [letters, [stale, `${stale}/file`]]),
     ].map(([letters, folders]) => {
       const name = `${LOCK_FOLDER}.${letters.padStart(24, '0')}.tmp`;
       for (const folder of folders) mkdirSync(join(dir, name, folder), { recursive: true });

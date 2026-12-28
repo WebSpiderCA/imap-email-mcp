@@ -52,7 +52,7 @@ export function attachmentTools(config) {
         `${config.maxAttachmentBytes} bytes) or failed with the reason; the others are still saved. Also refused when it would ` +
         `take received/ over ${config.receivedLimit ?? `${config.maxReceivedBytes} bytes (MAX_RECEIVED_BYTES)`} or ${MAX_RECEIVED_FILES} files, or this call over ` +
         `${config.downloadCallBytes ?? MAX_DOWNLOAD_CALL_BYTES} bytes saved. At most ${MAX_SAVES} ` +
-        `attachments are tried per call (saved, refused or failed); the next ${MAX_SAVES} are listed as not attempted, or with the reason why saving stopped, any more in one entry without an index. Does not mark the email as read. ` +
+        `attachments are tried per call (saved, refused or failed); the next ${MAX_SAVES} are listed as not attempted, any more in one entry without an index. When saving stops part-way, every one after it has that reason. Does not mark the email as read. ` +
         'A saved file is marked as downloaded from the internet where the system has such a mark (Windows ' +
         'Mark-of-the-Web, macOS quarantine); mark_failed gives the reason when that failed. risky: true ' +
         'means its name ends in a type that runs code when opened (.exe, .js, .lnk, a macro document, ...): never open ' +

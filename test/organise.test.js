@@ -176,7 +176,7 @@ for (const layout of Object.keys(LAYOUTS)) {
       assert.match(tool('move_email').description, /not_attempted lists the UIDs left untouched because the connection was lost/);
       assert.match(tool('move_email').description, /"its state is unknown" where the connection was lost during it \("The connection was lost while moving UID <uid> to "<folder>" \(its state is unknown: check both folders before retrying\)": it may have been copied or moved\)/);
       assert.doesNotMatch(tool('move_email').description, /failed gives the reason for each UID the server refused \(nothing changed/);
-      assert.match(tool('mark_email').description, /not_updated \(the server refused a change for those, or the connection was lost during it; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any\) and not_attempted/);
+      assert.match(tool('mark_email').description, /not_updated \(the server refused a change for those or asked to wait, or the connection was lost during it; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/);
       assert.match(tool('mark_email').description, /flags_added and flags_removed are the changes asked for, made on the updated UIDs/);
     });
 
@@ -313,7 +313,7 @@ for (const layout of Object.keys(LAYOUTS)) {
         assert.deepEqual([properties.uids.type, properties.uids.items, properties.uids.minItems, properties.uids.maxItems], ['array', { type: 'integer', minimum: 1 }, 1, 200]);
         assert.ok(!required.includes('uid'), 'uid is optional now');
         assert.match(tool.description, /^Move one email \(uid\), or many \(uids\), to Trash/);
-        assert.match(tool.description, /partial and partial_uids: copied to Trash but still in the folder, do not retry those/);
+        assert.match(tool.description, /partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those/);
         assert.match(tool.description, /with deleted_to, the Trash folder, in place of to/);
         assert.match(tool.description, /uids in the Trash folder itself \(by any spelling of its name\) are refused: a delete with uids never deletes for good/);
       }

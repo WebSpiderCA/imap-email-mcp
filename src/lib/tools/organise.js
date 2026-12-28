@@ -35,7 +35,7 @@ export function organiseTools(config) {
         'the moved ones, not_found those not in the source folder (skipped), and source_message and new_uids are ' +
         'keyed by UID. partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source ' +
         'folder: do not retry those; tell the user. failed gives a reason per UID: "nothing changed" where the server ' +
-        'refused it, or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
+        'refused it, that it asks to wait (move it again in a few minutes), or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
         'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
         'have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, ' +
         'or because the server asked to wait (failed has that for the UID before them): move those again later.',
@@ -56,11 +56,11 @@ export function organiseTools(config) {
       description:
         'Mark one email (uid), or many (uids), read/unread and/or flagged/unflagged.' +
         ` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
-        'any, not_updated (the server refused a change for those, or the connection was lost during it; the other ' +
-        'change may have been made; marking them again is safe), reason (the server\'s words for the first refusal that had any) and not_attempted (the connection was lost or the server asked to wait before ' +
+        'any, not_updated (the server refused a change for those or asked to wait, or the connection was lost during it; the other ' +
+        'change may have been made; marking them again is safe), reason (the server\'s words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before ' +
         'those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the ' +
         'updated UIDs. With uid the result has the email\'s flags as they are now, and not_updated and reason as above when ' +
-        'the server refused a change.',
+        'the server refused a change or asked to wait.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -85,7 +85,7 @@ export function organiseTools(config) {
         flaggedHint('deleted', ...SOURCE_FLAGGED) +
         partialHint('deleted (one uid) is false: the email isn\'t gone (source_message says where it still is)') +
         ` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
-        '(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; ' +
+        '(moved, not_found, partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those; ' +
         'failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in ' +
         'the Trash folder itself (by any spelling of its name) are refused: a delete with uids never deletes for good.',
       inputSchema: {
