@@ -189,15 +189,17 @@ export function hasMisplacedQuote(value) {
  * A second `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
  * there is read as a part of Ann's name.
  *
- * @param line One line of the caller's recipients. (mailparser gives such an entry of a stored draft no address, and
- *   refuseNameless refuses it.)
+ * @param line One line of the caller's recipients. (In a stored draft mailparser gives an entry whose address comes first no
+ *   address, and refuseNameless refuses it.)
  * @return It, with its brackets, also when it is no address but a remark; undefined when each recipient has one at most, or
- *   the same one twice. What is in quoted strings and comments doesn't count, nor do brackets with nothing in them. Brackets
- *   that aren't closed end at the next comma or semicolon, or with the line.
+ *   the same one twice. What is in quoted strings and closed comments doesn't count, nor do brackets with nothing in them.
+ *   After a comment that isn't closed any brackets are too many. Brackets that aren't closed end at the next comma or
+ *   semicolon, or with the line; a route's (`<@a.com,...`) at the next `<` or with the line.
  */
 function secondAddress(line) {
   let first; // what this recipient's first brackets hold
   let start = -1; // where the brackets that are open began
+  let isRoute; // whether they hold a route (`<@a.com,@b.com:ann@x.com>`), whose commas end nothing
   let isUnclosed = false; // whether a comment without an end was found: looking for more ends would take minutes
   for (let i = 0; i <= line.length; i++) {
     const char = line.charAt(i);
@@ -205,20 +207,25 @@ function secondAddress(line) {
       const end = closedAt(line, i);
       isUnclosed = end === -1;
       if (!isUnclosed) {
+        if (char === '"') isRoute ??= false;
         i = end - 1;
         continue;
       }
+      // The parser drops all that follows such a comment, so no other brackets can stand there.
+      if (start === -1) first ??= '';
     }
-    // The commas in a route (`<@a.com,@b.com:ann@x.com>`) end nothing.
-    const isRoute = start !== -1 && line.charAt(start + 1) === '@';
-    if (start !== -1 && (isRoute ? /^>?$/ : /^[>,;]?$/).test(char)) {
+    if (start !== -1 && (isRoute ? /^[<>]?$/ : /^[>,;]?$/).test(char)) {
       const address = line.slice(start + 1, i).trim();
       if (address && first !== undefined && address !== first) return `<${address}>`;
       first ??= address || undefined;
       start = -1;
     }
-    if (char === '<') start = i;
-    else if (start === -1 && /[,;:]/.test(char)) first = undefined;
+    if (char === '<') {
+      start = i;
+      isRoute = undefined;
+    } else if (start !== -1) {
+      if (char.trim()) isRoute ??= char === '@';
+    } else if (!isUnclosed && /[,;:]/.test(char)) first = undefined;
   }
   return undefined;
 }
@@ -249,7 +256,8 @@ function lostAddress(line, read) {
  * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
  *   anyone in it, and for an address in the line, outside the
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
- *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too, whatever it holds.
+ *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too,
+ *   also when it is no address but a remark; not when it is empty or the same one again.
  *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field, line) {

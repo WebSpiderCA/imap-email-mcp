@@ -79,6 +79,10 @@ describe('the recipients of a draft and a send', () => {
       [{ to: 'Ann <ann@x.com> <bob>, cat@x.com' }, '<bob>'],
       [{ to: 'Ann <@a.com,@b.com:ann@x.com> <bob>' }, '<bob>'],
       [{ to: 'Ann <ann@x.com> (see <bob>' }, '<bob>'],
+      [{ to: 'Ann <ann@x.com> (oops, <bob>' }, '<bob>'],
+      [{ to: 'ann@x.com (oops: <bob>' }, '<bob>'],
+      [{ to: 'Ann < @a.com,@b.com:ann@x.com> <bob>' }, '<bob>'],
+      [{ to: 'Ann <@a.com,@b.com:bob@x.com, Bob <bob@x.com>' }, '<bob@x.com>'],
       [{ to: 'team: Ann <ann@x.com> "Bob" <bob>;' }, '<bob>'],
       [{ to: 'Ann <ann@x.com> <bob' }, '<bob>'],
       [{ to: 'ann @ x.com bob @ y.com' }, 'ann @ x.com bob @ y.com'],
@@ -252,6 +256,8 @@ describe('the recipients of a draft and a send', () => {
       ['Ann <> <ann@x.com>, "Bob <b>" <bob@x.com> (<c>), a > b <cat@x.com>', ['ann@x.com', 'bob@x.com', 'cat@x.com']],
       ['team: Ann <ann@x.com>; Bob <bob@x.com>', ['ann@x.com', 'bob@x.com']],
       ['Ann <@a.com,@b.com:ann@x.com>, Bob <bob@x.com>', ['ann@x.com', 'bob@x.com']],
+      ['Ann < @a.com,@b.com:ann@x.com>, Bob <bob@x.com>', ['ann@x.com', 'bob@x.com']],
+      ['Ann <"ann"@x.com>, Bob <bob@x.com>', ['"ann"@x.com', 'bob@x.com']],
     ])
       assert.deepEqual(recipientsArg({ to }, 'to')?.map((r) => (typeof r === 'string' ? r : r.address)), addresses);
   });

@@ -8,6 +8,7 @@
 // imapflow's UID-set packing and its merge of one message's FETCH rows (package export ./lib/*.js), for fetchByUid
 import { mergeFetchRows, packMessageRange } from 'imapflow/lib/tools.js';
 import { codePointCut, shortFilename } from './format.js';
+import { withoutEmbeddedBytes } from './mailText.js';
 
 /**
  * A UID FETCH of `uids` (with `query`; the UIDs sent as a packed set) in the open folder: a row for each UID asked for
@@ -102,6 +103,8 @@ export function messageParts(structure) {
     const signature = parent === 'multipart/signed' && SIGNATURE_TYPES.has(type);
     // The charset a text attachment's bytes are in, for a forward that carries it (B14); never shown in a result.
     const charset = typeof node.parameters?.charset === 'string' && CHARSET.test(node.parameters.charset) ? node.parameters.charset : undefined;
+    // What an invitation asks of its reader (RFC 6047): without it a mail program offers no answer to a forwarded one.
+    const method = calendarMethod(type, node.parameters?.method);
     out.attachments.push({
       index: out.attachments.length,
       part,
@@ -112,6 +115,7 @@ export function messageParts(structure) {
       disposition,
       embedded,
       ...(charset ? { charset } : {}),
+      ...(method ? { method } : {}),
       ...(bodyPart ? { body_part: true } : {}),
       ...(signature ? { signature: true } : {}),
     });
@@ -229,7 +233,7 @@ export function previewText(buf, body) {
   const bytes =
     body.encoding === 'base64' ? decodeBase64(buf) : body.encoding === 'quoted-printable' ? decodeQuotedPrintable(buf) : buf;
   let text = decodeCharset(bytes, body.charset);
-  if (body.type === 'text/html') text = htmlText(text);
+  text = withoutEmbeddedBytes(body.type === 'text/html' ? htmlText(text) : text);
   // Bidi controls and zero-width characters, which can hide or reorder text, are dropped, and so are the soft hyphen and
   // the combining grapheme joiner, which pad newsletters. In some scripts and emoji a few of them change how the letters
   // around them are drawn: a preview does without that, get_email's text keeps them.
@@ -291,6 +295,16 @@ async function readPreviews(client, part, bodies, maxBytes, previews) {
 
 /** A charset parameter as a bare token (RFC 2978 names: letters, digits and a few marks). */
 export const CHARSET = /^[a-z0-9][a-z0-9!#$%&'+^_`{}~.-]{0,39}$/i;
+
+/**
+ * What a calendar file asks of its reader (RFC 6047), as its Content-Type names it.
+ *
+ * @param type The part's type, in lower case.
+ * @param method Its `method` parameter, or undefined (untrusted).
+ * @return The method, such as REQUEST; undefined for another type, and for what isn't one word of letters and dashes.
+ */
+export const calendarMethod = (type, method) =>
+  type === 'text/calendar' && typeof method === 'string' && /^[a-z-]{1,40}$/i.test(method) ? method : undefined;
 
 /**
  * HTML character references in an attribute value decoded: &amp; &quot; &apos; &lt; &gt; and numeric ones. A numeric

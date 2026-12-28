@@ -26,7 +26,7 @@ import { execFile as nodeExecFile } from 'node:child_process';
 import { MAX_SEND_BYTES, MAX_SEND_MIB } from './constants.js';
 import { childEnvironment } from './credentials.js';
 import { EncodingMismatch, FolderChanged, getErrorField, InputError } from './errors.js';
-import { CHARSET, decodedSize, PART_NUMBER } from './messageParts.js';
+import { calendarMethod, CHARSET, decodedSize, PART_NUMBER } from './messageParts.js';
 import { optionalString } from './validation.js';
 
 /** The most files received/ may hold; download_attachment refuses to add more (config.maxReceivedFiles lowers it in tests). */
@@ -918,7 +918,7 @@ export const attachedList = (files) =>
 /**
  * A stored draft's attachments (mailparser's), for update_draft to keep: the stored bytes, never a file. The filename
  * loses any control character; the type is the one the part declares (mailparser guesses one from the filename for
- * application/octet-stream), with its charset, and one that isn't a bare type/subtype becomes application/octet-stream;
+ * application/octet-stream), with its charset and a calendar file's method, and one that isn't a bare type/subtype becomes application/octet-stream;
  * a Content-ID is kept only as printable characters without <>, so an embedded image stays embedded. MailComposer
  * encodes them.
  */
@@ -927,6 +927,7 @@ export function keptAttachments(parsed) {
     const declared = a.headers?.get?.('content-type');
     const type = String(declared?.value || a.contentType || '').toLowerCase();
     const charset = declared?.params?.charset;
+    const method = calendarMethod(type, declared?.params?.method);
     const filename = typeof a.filename === 'string' ? a.filename.replace(/[\p{Cc}]/gu, '') : '';
     const cid = typeof a.cid === 'string' && /^[\x21-\x3b\x3d\x3f-\x7e]+$/.test(a.cid) ? a.cid : undefined;
     return {
@@ -934,9 +935,9 @@ export function keptAttachments(parsed) {
       content: a.content,
       contentType: !MIME_TYPE.test(type)
         ? 'application/octet-stream'
-        : typeof charset === 'string' && CHARSET.test(charset)
-          ? `${type}; charset=${charset}`
-          : type,
+        : type +
+          (typeof charset === 'string' && CHARSET.test(charset) ? `; charset=${charset}` : '') +
+          (method ? `; method=${method}` : ''),
       contentDisposition: a.contentDisposition === 'inline' ? 'inline' : 'attachment',
       ...(cid ? { cid } : {}),
     };

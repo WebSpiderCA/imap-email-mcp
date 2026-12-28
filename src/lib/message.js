@@ -11,7 +11,7 @@ import { InputError } from './errors.js';
 import { openFolder } from './folderCommands.js';
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from './format.js';
 
-import { readMail } from './mailText.js';
+import { readMail, withoutEmbeddedBytes } from './mailText.js';
 import { attachmentList } from './messageParts.js';
 import { trimFields, trimText } from './trim.js';
 
@@ -224,7 +224,7 @@ export async function readMessage(
   Object.assign(out, fields);
   if (htmlSkipped) out.html_skipped = includeHtml ? htmlSkipped : htmlSkippedHint(htmlSkipped);
   if (includeHtml && parsed.html) {
-    addWindow(out, 'html', textWindow(parsed.html, htmlOffset, maxChars), htmlOffset);
+    addWindow(out, 'html', textWindow(withoutEmbeddedBytes(parsed.html), htmlOffset, maxChars), htmlOffset);
   } else if (parsed.html) {
     out.has_html = true;
   }
