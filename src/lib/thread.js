@@ -7,7 +7,9 @@
 
 import { fromOwner, ownAddresses } from './compose.js';
 import { InputError } from './errors.js';
+import { openFolder } from './folderCommands.js';
 import { hasFlag } from './format.js';
+import { messageWithoutAdvice } from './refusals.js';
 import { hasCap, resolveSpecialFolder, searchUids } from './imapClient.js';
 import { readMail } from './mailText.js';
 import { htmlSkippedHint, messageText } from './message.js';
@@ -116,7 +118,7 @@ async function threadByGmailId(client, allMail, threadId, failed) {
   const msgs = new Map();
   let incomplete = false;
   try {
-    await client.mailboxOpen(allMail, { readOnly: true });
+    await openFolder(client, allMail, { readOnly: true });
     let uids = (await searchUids(client, { threadId }, allMail)).sort((a, b) => a - b);
     if (uids.length > MAX_THREAD_SCAN) {
       incomplete = true;
@@ -243,7 +245,7 @@ async function threadByHeaders(client, folders, start, found, failed, searched, 
   if (subject) {
     for (const folder of folders) {
       try {
-        await client.mailboxOpen(folder, { readOnly: true });
+        await openFolder(client, folder, { readOnly: true });
       } catch (err) {
         if (!client.usable) throw err;
         failure(folder, err);
@@ -278,7 +280,7 @@ async function threadByHeaders(client, folders, start, found, failed, searched, 
       if (!usable(folder)) continue;
       const have = pool.get(folder);
       try {
-        await client.mailboxOpen(folder, { readOnly: true });
+        await openFolder(client, folder, { readOnly: true });
         const uids = new Set();
         for (let i = 0; i < pending.length; i += THREAD_ID_GROUP) {
           if (searches.get(folder) >= MAX_THREAD_SEARCHES) {
@@ -317,7 +319,7 @@ async function threadByHeaders(client, folders, start, found, failed, searched, 
  * included.
  */
 async function findThread(client, config, folder, uid) {
-  await client.mailboxOpen(folder, { readOnly: true });
+  await openFolder(client, folder, { readOnly: true });
   const gmail = hasCap(client, 'X-GM-EXT-1');
   const start = await client.fetchOne(String(uid), { ...THREAD_FETCH, ...(gmail ? { threadId: true } : {}) }, { uid: true });
   if (!start) throw new InputError(`No message with UID ${uid} in "${folder}"`);
@@ -396,7 +398,7 @@ export async function readThread(client, config, folder, uid, { previews, text }
   const shown = new Map();
   if (previews) {
     for (const f of new Set(chosen.map((c) => c.folder))) {
-      await client.mailboxOpen(f, { readOnly: true });
+      await openFolder(client, f, { readOnly: true });
       shown.set(f, await fetchPreviews(client, chosen.filter((c) => c.folder === f).map((c) => c.msg)));
     }
   }
@@ -443,7 +445,7 @@ async function batchTexts(client, batch, { trim, budget }) {
   for (const f of new Set(batch.map((c) => c.folder))) {
     const here = batch.filter((c) => c.folder === f);
     try {
-      await client.mailboxOpen(f, { readOnly: true });
+      await openFolder(client, f, { readOnly: true });
       const sizes = new Map();
       for (const row of await fetchByUid(client, here.map((c) => c.msg.uid), { size: true })) {
         sizes.set(row.uid, row.size);
@@ -540,7 +542,7 @@ export async function newerInThread(client, config, folder, uid) {
   try {
     found = await findThread(client, config, folder, uid);
   } catch (err) {
-    return { status: `not checked: the conversation could not be read (${err?.message || String(err)})` };
+    return { status: `not checked: the conversation could not be read (${messageWithoutAdvice(err)})` };
   }
   if (found.unlinked) return { status: 'not checked: the message has no usable Message-ID, In-Reply-To or References to find its conversation by' };
   if (found.incomplete) {

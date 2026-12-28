@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loginError, withImap } from '../src/lib/imapClient.js';
-import { assertQuotesValue, call, connectMcp, envFor } from './support/mcp.js';
+import { assertQuotesValue, call, connectMcp, envFor, sendEnv } from './support/mcp.js';
 import { appendRaw, inspect, LAYOUTS, startImap, startSmtp } from './support/mocks.js';
 
 /** A raw message without the named header fields (each with its folded lines); the body is left alone. */
@@ -847,5 +847,81 @@ describe('loginError: what a refused login says (2.3 live check)', () => {
       console.error = error;
     }
     assert.deepEqual(logged, ['[imap-email-mcp] IMAP connection error: socket said [password] and [password]']);
+  });
+});
+
+describe("what the mail server refuses is named (3.0's audit)", () => {
+  const refusedFolder =
+    'Error: Could not open the folder "Nope": the mail server refused (the server said "Mailbox does not exist"). Check its name (list_folders has them all)';
+
+  it("a folder that isn't there, in every tool that takes one", async (t) => {
+    const imap = await startImap('gmail');
+    t.after(() => imap.close());
+    const mcp = await connectMcp(envFor(imap.address().port));
+    t.after(() => mcp.close());
+    const reply = { to: 'a@example.com', subject: 's', body: 'x' };
+    for (const [tool, args] of [
+      ['list_emails', { folder: 'Nope' }],
+      ['get_email', { uid: 1, folder: 'Nope' }],
+      ['search_emails', { folder: 'Nope', subject: 'x' }],
+      ['get_thread', { uid: 1, folder: 'Nope' }],
+      ['mark_email', { uid: 1, folder: 'Nope', seen: true }],
+      ['mark_email', { uids: [1, 2], folder: 'Nope', seen: true }],
+      ['move_email', { uid: 1, source_folder: 'Nope', target_folder: 'Archive' }],
+      ['delete_email', { uid: 1, folder: 'Nope' }],
+      ['create_draft', { ...reply, reply_to_uid: 1, reply_to_folder: 'Nope' }],
+      ['create_draft', { ...reply, forward_uid: 1, forward_folder: 'Nope' }],
+    ]) {
+      assert.equal((await call(mcp, tool, args)).error, refusedFolder, `${tool} ${JSON.stringify(args)}`);
+    }
+  });
+
+  it("a draft and a Sent copy that aren't saved, with the server's reason, or that the mailbox is full", async (t) => {
+    let isFull = false;
+    let isRefusing = false;
+    const refuseSave = (server) => {
+      const append = server.getCommandHandler('APPEND');
+      server.setCommandHandler('APPEND', (connection, parsed, data, callback) => {
+        if (!isRefusing) return append(connection, parsed, data, callback);
+        const code = isFull ? [{ type: 'SECTION', section: [{ type: 'ATOM', value: 'OVERQUOTA' }] }] : [];
+        const attributes = [...code, { type: 'TEXT', value: 'own words of the server' }];
+        connection.send({ tag: parsed.tag, command: 'NO', attributes }, 'REFUSED', parsed, data);
+        return callback();
+      });
+    };
+    const imap = await startImap('gmail', [refuseSave]);
+    t.after(() => imap.close());
+    const smtp = await startSmtp();
+    t.after(() => smtp.server.close());
+    const mcp = await connectMcp(envFor(imap.address().port, sendEnv(smtp)));
+    t.after(() => mcp.close());
+    const { drafts, sent } = LAYOUTS.gmail;
+    const message = { to: 'a@example.com', subject: 's', body: 'x' };
+    const { uid } = await call(mcp, 'create_draft', message);
+    isRefusing = true;
+    for (const reason of [' (the server said "own words of the server")', ': the mailbox is full']) {
+      isFull = reason.startsWith(':');
+      const created = await call(mcp, 'create_draft', message);
+      assert.equal(created.error, `Error: Server refused to save the draft in "${drafts}"${reason}`);
+      assert.equal(
+        (await call(mcp, 'update_draft', { uid, body: 'y' })).error,
+        `Error: Server refused to save the new draft in "${drafts}"; the old draft is unchanged${reason}`
+      );
+      const copy = `failed: the mail server refused to save the copy in "${sent}"${reason}`;
+      assert.equal((await call(mcp, 'send_email', message)).sent_copy, copy);
+    }
+  });
+
+  it('a draft that is larger than the server says it takes (APPENDLIMIT)', async (t) => {
+    const limit = (server) => server.registerCapability('APPENDLIMIT=1000');
+    const imap = await startImap('gmail', [limit]);
+    t.after(() => imap.close());
+    const mcp = await connectMcp(envFor(imap.address().port));
+    t.after(() => mcp.close());
+    const { uid } = await call(mcp, 'create_draft', { to: 'a@example.com', subject: 's', body: 'x' });
+    assert.equal(
+      (await call(mcp, 'update_draft', { uid, body: 'y'.repeat(2000) })).error,
+      `Error: Server refused to save the new draft in "${LAYOUTS.gmail.drafts}"; the old draft is unchanged: it is larger than the server takes`
+    );
   });
 });

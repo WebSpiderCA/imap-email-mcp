@@ -4,10 +4,12 @@
  * @license MIT
  */
 
-import { InputError } from '../errors.js';
+import { ImapError, InputError } from '../errors.js';
+import { openFolder } from '../folderCommands.js';
 import { hasCap, requireSpecialFolder, sameFolder, withImap } from '../imapClient.js';
-import { assertExists, mayBeLeft, moveMany, moveOne, partitionExisting, removeOne, SOURCE_MESSAGES } from '../move.js';
-import { MAX_BULK, parseFolder, parseUidTarget } from '../validation.js';
+import { assertExists, mayBeLeft, moveMany, moveOne, originalMessage, partitionExisting, removalWords, removeOne, SOURCE_MESSAGES } from '../move.js';
+import { askedToWait, refusalWords, serverSaid } from '../refusals.js';
+import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from '../validation.js';
 import { flaggedHint, folderProp, partialHint, quotedKey, uidProp } from './common.js';
 
 const SOURCE_FLAGGED = ['a source_message of', quotedKey(SOURCE_MESSAGES['flagged-deleted']), 'the original'];
@@ -28,14 +30,15 @@ export function organiseTools(config) {
       description:
         'Move one email (uid), or many (uids), to another folder (archive, junk, a custom folder).' +
         flaggedHint('moved', ...SOURCE_FLAGGED) +
-        partialHint('moved is false: the email was copied to the target but is still in the source folder') +
+        partialHint('moved is false: the email was copied to the target, and is or may be still in the source folder (source_message)') +
         ` With uids (up to ${MAX_BULK}), each email is moved on its own and the result reports each UID: moved lists ` +
         'the moved ones, not_found those not in the source folder (skipped), and source_message and new_uids are ' +
-        'keyed by UID. partial: true there means the UIDs in partial_uids were copied but are still in the source ' +
+        'keyed by UID. partial: true there means the UIDs in partial_uids were copied but are, or may be, still in the source ' +
         'folder: do not retry those; tell the user. failed gives a reason per UID: "nothing changed" where the server ' +
-        'refused it, or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
+        'refused it, that it asks to wait (move it again in a few minutes), or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
         'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
-        'have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost.',
+        'have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, ' +
+        'or because the server asked to wait (failed or source_message has that for the UID before them): move those again later.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -53,10 +56,11 @@ export function organiseTools(config) {
       description:
         'Mark one email (uid), or many (uids), read/unread and/or flagged/unflagged.' +
         ` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
-        'any, not_updated (the server refused a change for those, or the connection was lost during it; the other ' +
-        'change may have been made; marking them again is safe) and not_attempted (the connection was lost before ' +
+        'any, not_updated (the server refused a change for those or asked to wait, or the connection was lost during it; the other ' +
+        'change may have been made; marking them again is safe), reason (the server\'s words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before ' +
         'those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the ' +
-        'updated UIDs.',
+        'updated UIDs. With uid the result has the email\'s flags as they are now, and not_updated and reason as above when ' +
+        'the server refused a change or asked to wait.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -79,9 +83,9 @@ export function organiseTools(config) {
           : 'Move one email (uid), or many (uids), to Trash (recoverable). Permanent deletion is disabled on this server.') +
         ' For one uid:' +
         flaggedHint('deleted', ...SOURCE_FLAGGED) +
-        partialHint('deleted (one uid) is false: the email isn\'t gone (source_message says where it still is)') +
+        partialHint('deleted (one uid) is false: the email isn\'t gone, or may not be (source_message says where it is)') +
         ` With uids (up to ${MAX_BULK}), each email is moved to Trash on its own and the result is move_email's for uids ` +
-        '(moved, not_found, partial and partial_uids: copied to Trash but still in the folder, do not retry those; ' +
+        '(moved, not_found, partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those; ' +
         'failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in ' +
         'the Trash folder itself (by any spelling of its name) are refused: a delete with uids never deletes for good.',
       inputSchema: {
@@ -134,36 +138,65 @@ async function expungeGmail(client, uid, folder) {
   if (await sameFolder(client, trash, folder)) return expunge(client, uid, folder);
   const emailId = await getEmailId(client, uid);
   if (emailId === null) {
-    throw new Error(`Gmail didn't give the ID of UID ${uid}, without which another email could be deleted for good. Nothing was changed.`);
+    throw new ImapError(`Gmail didn't give the ID of UID ${uid}, without which another email could be deleted for good. Nothing was changed.`);
   }
   const { newUid, original } = await moveOne(client, uid, trash);
   // Read off a lost connection, a refusal may not be one (as in expunge).
   if (original !== 'removed' && !client.usable) {
-    throw new Error(
+    throw new ImapError(
       `The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too`
     );
   }
   /** The result when the message is still somewhere. */
   const left = (sourceMessage) => ({ deleted: false, partial: true, permanent: true, uid, folder, source_message: sourceMessage });
-  if (original !== 'removed') return left(`copied to "${trash}", and still in "${folder}" (do not retry)`);
+  if (original !== 'removed') return left(`copied to "${trash}", and still in "${folder}"${removalWords(client)} (do not retry)`);
   const uidNotKnown = `moved to "${trash}", but not removed there: its UID there isn't certain (do not retry)`;
-  const notRemoved = `moved to "${trash}" as UID ${newUid}, but not removed there (do not retry)`;
   if (newUid === null) return left(uidNotKnown);
   let outcome;
   try {
-    await client.mailboxOpen(trash);
+    await openFolder(client, trash);
     if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
     outcome = await expunge(client, newUid, trash);
   } catch (err) {
-    if (client.usable) return left(notRemoved);
-    throw new Error(
+    if (client.usable) return left(`moved to "${trash}" as UID ${newUid}, but not removed there${refusalWords(err)} (do not retry)`);
+    throw new ImapError(
       `The connection was lost while deleting UID ${uid} for good: it was moved to "${trash}" as UID ${newUid}, and may still be there`,
       { cause: err }
     );
   }
   return outcome.deleted
     ? { deleted: true, permanent: true, uid, folder }
-    : left(notRemoved);
+    : left(`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client)} (do not retry)`);
+}
+
+/**
+ * Add and remove flags on one message. Both are tried even when the first is refused (imapflow's false), so the other
+ * isn't silently skipped, unless the server asks to wait.
+ *
+ * @param client The connected client, with the folder open read-write.
+ * @param uid The message's UID, already through parseUid.
+ * @param add The flags to add; none skips it.
+ * @param remove The flags to remove; none skips it.
+ * @return A promise of null when nothing was refused, else the refusal to report, the one that asks to wait or the first with
+ *   words: `reason`, for the result ("" when the server gave none), and `stop` when it asks to wait. Rejects with imapflow's error, as on a lost connection.
+ */
+async function changeFlags(client, uid, add, remove) {
+  /** What came of a change that imapflow gave as refused. */
+  const refusal = () => {
+    const wait = askedToWait(client, 'STORE');
+    if (wait) return { reason: wait.message, stop: true };
+    const words = serverSaid(client, 'STORE');
+    return { reason: words && `the server refused${words}`, stop: false };
+  };
+  const added = !add.length || (await client.messageFlagsAdd(String(uid), add, { uid: true }));
+  // Read now: the next change starts afresh.
+  const first = added ? null : refusal();
+  if (first?.stop) return first;
+  const removed = !remove.length || (await client.messageFlagsRemove(String(uid), remove, { uid: true }));
+  if (removed) return first;
+  const second = refusal();
+  // That the server asks to wait is what the caller must know, whatever it said to the first change.
+  return first?.reason && !second.stop ? first : second;
 }
 
 /**
@@ -175,7 +208,7 @@ async function expunge(client, uid, folder) {
   // check can't turn into a "deleted" for a message that is still in the folder.
   /** The error for a lost connection. Read off one, a refusal may not be one: the server may have done it before that. */
   const lost = (cause) =>
-    new Error(
+    new ImapError(
       `The connection was lost while deleting UID ${uid} for good (its state is unknown: check "${folder}" before retrying)`,
       { cause }
     );
@@ -187,6 +220,7 @@ async function expunge(client, uid, folder) {
   }
   if (removed === 'removed') return { deleted: true, permanent: true, uid, folder };
   if (!client.usable) throw lost();
+  const wait = removed === 'not-flagged' ? askedToWait(client, 'STORE') : null;
   // flagged but not purged is partial, like a copy whose original stayed; refused outright changed nothing
   return {
     deleted: false,
@@ -196,8 +230,8 @@ async function expunge(client, uid, folder) {
     folder,
     source_message:
       removed === 'flagged-deleted'
-        ? 'flagged \\Deleted but not removed: your mail client will purge it (do not retry)'
-        : 'unchanged: the server refused to flag it as deleted',
+        ? `flagged \\Deleted but not removed${removalWords(client)}: your mail client will purge it (do not retry)`
+        : `unchanged: ${wait?.message ?? `the server refused to flag it as deleted${removalWords(client)}`}`,
   };
 }
 
@@ -218,7 +252,7 @@ export const organiseHandlers = {
         );
       }
       if (uids) return moveMany(client, uids, source, target);
-      await client.mailboxOpen(source);
+      await openFolder(client, source);
       await assertExists(client, uid, source);
       const moved = await moveOne(client, uid, target);
       const partial = mayBeLeft(moved.original);
@@ -229,7 +263,7 @@ export const organiseHandlers = {
         from: source,
         to: target,
         new_uid: moved.newUid,
-        source_message: SOURCE_MESSAGES[moved.original],
+        source_message: originalMessage(client, SOURCE_MESSAGES, moved.original),
       };
     });
   },
@@ -237,22 +271,23 @@ export const organiseHandlers = {
   async mark_email(config, args) {
     const { uid, uids } = parseUidTarget(args);
     const folder = parseFolder(args.folder, 'INBOX');
-    if (typeof args.seen !== 'boolean' && typeof args.flagged !== 'boolean') {
-      throw new InputError('Give seen and/or flagged');
-    }
+    const seen = optionalBool(args, 'seen');
+    const flagged = optionalBool(args, 'flagged');
+    if (seen === undefined && flagged === undefined) throw new InputError('Give seen and/or flagged');
     const add = [];
     const remove = [];
-    if (args.seen === true) add.push('\\Seen');
-    if (args.seen === false) remove.push('\\Seen');
-    if (args.flagged === true) add.push('\\Flagged');
-    if (args.flagged === false) remove.push('\\Flagged');
+    if (seen === true) add.push('\\Seen');
+    if (seen === false) remove.push('\\Seen');
+    if (flagged === true) add.push('\\Flagged');
+    if (flagged === false) remove.push('\\Flagged');
     return withImap(config, async (client) => {
-      await client.mailboxOpen(folder);
+      await openFolder(client, folder);
       if (uids) {
         const { present, notFound } = await partitionExisting(client, uids, folder);
         const updated = [];
         const notUpdated = [];
         let notAttempted = [];
+        let reason = '';
         // One message at a time, each a single validated UID: a refusal is known per message. Both changes are
         // tried even when the first is refused, so the other isn't silently skipped. A lost connection (or any
         // other error: imapflow reports a refused STORE as false, so a throw on a live connection isn't expected)
@@ -262,22 +297,26 @@ export const organiseHandlers = {
             notAttempted = present.slice(i);
             break;
           }
-          let added;
-          let removed;
+          let refused;
           try {
-            added = !add.length || (await client.messageFlagsAdd(String(one), add, { uid: true }));
-            removed = !remove.length || (await client.messageFlagsRemove(String(one), remove, { uid: true }));
+            refused = await changeFlags(client, one, add, remove);
           } catch {
             notUpdated.push(one);
             notAttempted = present.slice(i + 1);
             break;
           }
-          (added && removed ? updated : notUpdated).push(one);
+          (refused === null ? updated : notUpdated).push(one);
+          if (refused && (!reason || refused.stop)) reason = refused.reason;
+          if (refused?.stop) {
+            notAttempted = present.slice(i + 1);
+            break;
+          }
         }
         return {
           updated,
           not_found: notFound,
           ...(notUpdated.length ? { not_updated: notUpdated } : {}),
+          ...(reason ? { reason } : {}),
           ...(notAttempted.length ? { not_attempted: notAttempted } : {}),
           folder,
           flags_added: add,
@@ -285,17 +324,24 @@ export const organiseHandlers = {
         };
       }
       await assertExists(client, uid, folder);
-      if (add.length) await client.messageFlagsAdd(String(uid), add, { uid: true });
-      if (remove.length) await client.messageFlagsRemove(String(uid), remove, { uid: true });
+      const refused = await changeFlags(client, uid, add, remove);
       const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
-      return { uid, folder, flags: msg?.flags ? [...msg.flags] : [] };
+      // fetchOne gives false for no message, so `&&` rather than `?.`: the same result for every value it can give
+      const flags = msg && msg.flags ? [...msg.flags] : [];
+      return {
+        uid,
+        folder,
+        flags,
+        ...(refused === null ? {} : { not_updated: [uid] }),
+        ...(refused?.reason ? { reason: refused.reason } : {}),
+      };
     });
   },
 
   async delete_email(config, args) {
     const { uid, uids } = parseUidTarget(args);
     const folder = parseFolder(args.folder, 'INBOX');
-    const permanent = args.permanent === true;
+    const permanent = optionalBool(args, 'permanent') === true;
     // D20: bulk is to Trash only, whatever ALLOW_PERMANENT_DELETE says, so this comes before that setting's check
     if (uids && permanent) {
       throw new InputError(
@@ -319,7 +365,7 @@ export const organiseHandlers = {
       throw new InputError('Permanent deletion is disabled (set ALLOW_PERMANENT_DELETE=true to enable it)');
     }
     return withImap(config, async (client) => {
-      await client.mailboxOpen(folder);
+      await openFolder(client, folder);
       await assertExists(client, uid, folder);
       if (permanent) {
         if (!hasCap(client, 'UIDPLUS')) {
@@ -346,7 +392,7 @@ export const organiseHandlers = {
         folder,
         moved_to: trash,
         new_uid: moved.newUid,
-        source_message: SOURCE_MESSAGES[moved.original],
+        source_message: originalMessage(client, SOURCE_MESSAGES, moved.original),
       };
     });
   },

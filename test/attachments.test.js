@@ -18,8 +18,21 @@ import { loadConfig } from '../src/lib/config.js';
 import { createServer } from '../src/lib/server.js';
 import { call, connectMcp, envFor, escapeRegExp, indexEnv, sendEnv } from './support/mcp.js';
 import { appendRaw, attachmentRoot, attachmentsOf, encodedWord, hoodiecrow, inspect, LAYOUTS, mime, startImap, startSmtp } from './support/mocks.js';
+import { getErrorField } from '../src/lib/errors.js';
 
 const require = createRequire(import.meta.url);
+/** The first message with a subject; undefined when there is none. */
+const withSubject = (messages, subject) => messages.find((m) => m.parsed.subject === subject);
+
+/** The source of the message a capturing server accepted last. */
+const lastSentRaw = (smtp) => smtp.received.at(-1).raw;
+
+/** A temporary folder and the ATTACHMENT_DIR in it (attachmentRoot). */
+
+/** A config's test hook for each file attached from outbox/. */
+
+/** An item of a list that has it; reading a field of a missing one throws. */
+const at = (list, i) => list[i];
 
 // B9: the attachment folder (ATTACHMENT_DIR) and download_attachment. Every folder is made under a temp directory and
 // removed after; ATTACHMENT_DIR sits three levels down, so a "../../" that escaped would land inside the temp tree.
@@ -972,17 +985,27 @@ describe('attachments: what is never attached (B10)', () => {
     await refused(['inbound.txt'], outboxFile('inbound.txt', 'does not exist \\(see list_attachments\\)'));
     await refused(['nope.txt'], outboxFile('nope.txt', 'does not exist \\(see list_attachments\\)'));
     await refused(['sub'], outboxFile('sub', 'is a folder: only a file directly in outbox/ can be attached'));
-    await refused(['linkdir'], outboxFile('linkdir', 'is a symbolic link or junction: only a real file in outbox/ can be attached'));
-    await refused(['hard.txt'], outboxFile('hard.txt', 'has 2 hard links: only a file with no other link can be attached'));
+    await refused(
+      ['linkdir'],
+      outboxFile('linkdir', 'is a symbolic link or junction: only a real file in outbox/ can be attached')
+    );
+    await refused(
+      ['hard.txt'],
+      outboxFile('hard.txt', 'has 2 hard links: only a file with no other link can be attached')
+    );
     // A file symbolic link needs a privilege on Windows: tested where it can be made
     let fileLink = true;
     try {
       symlinkSync(join(root.base, 'secret.txt'), join(outbox, 'link.txt'), 'file');
     } catch (err) {
-      if (err.code !== 'EPERM') throw err;
+      if (getErrorField(err, 'code') !== 'EPERM') throw err;
       fileLink = false;
     }
-    if (fileLink) await refused(['link.txt'], outboxFile('link.txt', 'is a symbolic link or junction: only a real file in outbox/ can be attached'));
+    if (fileLink)
+      await refused(
+        ['link.txt'],
+        outboxFile('link.txt', 'is a symbolic link or junction: only a real file in outbox/ can be attached')
+      );
     assert.ok(fileLink || process.platform === 'win32', 'a file link can be made off Windows');
     // A good file before a bad one: still nothing saved or sent
     await refused(['ok.txt', 'hard.txt'], /outbox\/hard\.txt has 2 hard links/);
@@ -1114,7 +1137,6 @@ describe('attachments: limits of a whole message, swaps and the read (B10)', () 
   });
 
   it('a file replaced after the checks: what is sent is the checked file, read once, never the replacement', async () => {
-    let s;
     let swapped = false;
     const opened = [];
     const hook = (stage, name) => {
@@ -1126,19 +1148,30 @@ describe('attachments: limits of a whole message, swaps and the read (B10)', () 
         swapped = true;
       } catch (err) {
         // Windows refuses to replace a file that is open
-        if (process.platform !== 'win32' || err.code !== 'EPERM') throw err;
+        if (process.platform !== 'win32' || getErrorField(err, 'code') !== 'EPERM') throw err;
       }
     };
-    s = setup({ 'live.txt': 'CHECKED CONTENT' }, { hook });
+    const s = setup({ 'live.txt': 'CHECKED CONTENT' }, { hook });
     const mcp = await connectConfig(s.config);
     try {
-      const res = await call(mcp, 'send_email', { to: 'r@example.com', subject: 'replaced', body: 'x', attachments: ['live.txt'] });
+      const res = await call(mcp, 'send_email', {
+        to: 'r@example.com',
+        subject: 'replaced',
+        body: 'x',
+        attachments: ['live.txt'],
+      });
       assert.equal(res.sent, true, JSON.stringify(res));
       assert.ok(swapped || process.platform === 'win32', 'the replacement happened');
       assert.deepEqual(opened, ['live.txt'], 'read once: the send and its Sent copy are built from the same bytes');
-      assert.deepEqual((await attachmentsOf(smtp.received.at(-1).raw)).map((a) => a.content.toString()), ['CHECKED CONTENT']);
-      const copy = (await inspect(port, LAYOUTS.gmail.sent)).find((m) => m.parsed.subject === 'replaced');
-      assert.deepEqual((await attachmentsOf(copy.raw)).map((a) => a.content.toString()), ['CHECKED CONTENT']);
+      assert.deepEqual(
+        (await attachmentsOf(lastSentRaw(smtp))).map((a) => a.content.toString()),
+        ['CHECKED CONTENT']
+      );
+      const copy = withSubject(await inspect(port, LAYOUTS.gmail.sent), 'replaced');
+      assert.deepEqual(
+        (await attachmentsOf(copy.raw)).map((a) => a.content.toString()),
+        ['CHECKED CONTENT']
+      );
     } finally {
       await mcp.close();
     }
@@ -1416,6 +1449,17 @@ describe('2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
     assert.match(calls[0].args[2], /^0081;[0-9a-f]+;imap-email-mcp;$/);
     assert.equal(calls[0].args[3], '/m/received/x.pdf');
     assert.equal(calls[0].options.shell, undefined);
+    const { IMAP_PASSWORD, SMTP_PASSWORD } = process.env;
+    Object.assign(process.env, { IMAP_PASSWORD: 'pw-one', SMTP_PASSWORD: 'pw-two' });
+    try {
+      await markFromInternet('/m/x', { platform: 'darwin', execFile: exec(false) });
+    } finally {
+      delete process.env.IMAP_PASSWORD;
+      delete process.env.SMTP_PASSWORD;
+      Object.assign(process.env, JSON.parse(JSON.stringify({ IMAP_PASSWORD, SMTP_PASSWORD })));
+    }
+    const { env } = calls.at(-1).options;
+    assert.ok(env && !JSON.stringify(env).includes('pw-'), 'the program does not get the passwords');
     assert.equal(await markFromInternet('/m/x', { platform: 'darwin', execFile: exec(true) }), 'the quarantine attribute could not be set (exit 1)');
     assert.equal(await markFromInternet('/m/x', { platform: 'linux' }), false, 'no such mark on Linux');
     const { mcp, received } = await client({}, (config) => {
@@ -1524,6 +1568,71 @@ describe('2.1.1: saved attachments: executable types, Mark-of-the-Web, quotas an
       await call(mcp, 'download_attachment', { uid: 1, index: 3 });
       assert.equal(statSync(received('report.pdf')).mode & 0o777, 0o600);
       for (const sub of ['outbox', 'received']) assert.equal(statSync(join(r.dir, sub)).mode & 0o777, 0o700, sub);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it('a save that throws fails only its own entry: the files saved before and after it are listed', async () => {
+    // markOptions (a test hook) is read after a file is written: null makes that attachment's save throw.
+    let reads = 0;
+    const { mcp, received } = await client({}, (config) =>
+      Object.defineProperty(config, 'markOptions', {
+        get: () => (++reads === 2 ? null : { platform: 'linux' }),
+      })
+    );
+    try {
+      const res = await call(mcp, 'download_attachment', { uid: 2 });
+      assert.ok(!res.error, res.error);
+      assert.deepEqual(
+        [res[0], res[2]],
+        [
+          { index: 0, filename: 'q1.bin', saved_as: 'received/q1.bin', size: 10 },
+          { index: 2, filename: 'q3.bin', saved_as: 'received/q3.bin', size: 10 },
+        ]
+      );
+      const { failed, ...rest } = at(res, 1);
+      assert.deepEqual(rest, { index: 1, filename: 'q2.bin' });
+      assert.match(
+        failed,
+        /^unexpected error \(.*null.*\): the file may have been saved, so look in received\/ before trying again$/
+      );
+      assert.equal(readFileSync(received('q2.bin'), 'utf8'), 'abcdefghij', 'as the entry says, it may be there');
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it('a save that throws an error with no text still gives a reason', async () => {
+    const { mcp } = await client({}, (config) =>
+      Object.defineProperty(config, 'markOptions', {
+        get: () => {
+          throw new Error('');
+        },
+      })
+    );
+    try {
+      const res = await call(mcp, 'download_attachment', { uid: 2, index: 0 });
+      assert.match(at(res, 0).failed, /^unexpected error \(no error text\): the file may have been saved/);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it('calls at the same time stay under MAX_RECEIVED_BYTES together (R3.0a)', async () => {
+    const { mcp, r } = await client({ MAX_RECEIVED_BYTES: '25' });
+    try {
+      const all = await Promise.all([0, 1, 2].map((index) => call(mcp, 'download_attachment', { uid: 2, index })));
+      const results = all.flat();
+      assert.equal(results.filter((x) => x.saved_as).length, 2, JSON.stringify(results));
+      assert.match(
+        results.find((x) => x.refused)?.refused ?? '',
+        /^received\/ holds 20 bytes and this is 10; the most/
+      );
+      assert.equal(readdirSync(join(r.dir, 'received')).length, 2);
+      // A file taken away makes room again.
+      rmSync(join(r.dir, 'received', readdirSync(join(r.dir, 'received'))[0]));
+      assert.ok(at(await call(mcp, 'download_attachment', { uid: 2, index: 0 }), 0).saved_as);
     } finally {
       await mcp.close();
     }

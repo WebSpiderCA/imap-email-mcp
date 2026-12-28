@@ -4,9 +4,10 @@
  * @license MIT
  */
 
-import { markChecked, readState, serverId } from '../checkState.js';
+import { findFolders, markChecked, readState, serverId } from '../checkState.js';
 import { accountName } from '../config.js';
 import { InputError } from '../errors.js';
+import { hasFlag } from '../format.js';
 import { withImap } from '../imapClient.js';
 import { MAX_READ_MIB, publicMessage, readMessage } from '../message.js';
 import { COMPACT_PREVIEW_CHARS } from '../compact.js';
@@ -171,6 +172,13 @@ function listingOptions(args) {
  */
 const accountQuery = (query, unanswered) => (config) => (unanswered ? unansweredQuery(query, config) : query);
 
+/**
+ * Whether get_email's include_html asks for the HTML. It takes whatever it took before 2.3.2 but the text "false", which
+ * gave the HTML too.
+ */
+const htmlAsked = (args) =>
+  !!args.include_html && !(typeof args.include_html === 'string' && /^\s*false\s*$/i.test(args.include_html));
+
 export function readTools(config) {
   return [
     {
@@ -210,6 +218,7 @@ export function readTools(config) {
         'when text_truncated is true, call again with offset = text_next_offset. With include_html the HTML is ' +
         'windowed separately (html_offset = html_next_offset), so a call returns up to max_chars of each. ' +
         'text_past_end (or html_past_end) means the offset was at or past the end: the body is text_total_chars long. ' +
+        'A list of over 100 addresses or attachments is cut and says how many are left out. ' +
         'html_skipped says why HTML that belongs in the text is missing from it; include_html still gives that HTML. ' +
         `An email over ${MAX_READ_MIB} is refused (its attachments can still be saved with download_attachment). ` +
         GET_EMAIL_TRIM_HINT +
@@ -350,7 +359,7 @@ async function listNew(config, folder, query, limit, { previews, mark, hiding, f
   const account = accountName(config);
   const server = serverId(config);
   const state = readState(dir);
-  const entry = state.accounts.get(account);
+  const folders = findFolders(state.accounts, account, server);
   let reason = null;
   let uidvalidity;
   let key;
@@ -367,7 +376,7 @@ async function listNew(config, folder, query, limit, { previews, mark, hiding, f
         uidvalidity = String(box.uidValidity);
         // The folder as the server was asked for it (INBOX in any case is INBOX), so one folder has one entry.
         key = typeof box.path === 'string' && box.path ? box.path : folder;
-        const stored = entry && entry.server === server ? entry.folders.get(key) : undefined;
+        const stored = folders?.get(key);
         if (!stored) reason = 'first_check';
         else if (stored.uidvalidity !== uidvalidity) reason = 'uidvalidity_changed';
         return reason ? null : stored.last_uid;
@@ -377,7 +386,7 @@ async function listNew(config, folder, query, limit, { previews, mark, hiding, f
   let marked;
   if (mark) {
     const uid = reason ? listing.highest : listing.listed.reduce((m, listed) => Math.max(m, listed), listing.passedTo ?? listing.stored);
-    marked = markChecked(dir, { account, server, folder: key, uidvalidity, uid });
+    marked = await markChecked(dir, { account, server, folder: key, uidvalidity, uid });
   }
   return {
     folder,
@@ -408,7 +417,7 @@ export const accountReads = {
           return boxes.map((b) => ({
             path: b.path,
             special_use: b.specialUse || undefined,
-            selectable: !b.flags?.has('\\Noselect'),
+            selectable: !hasFlag(b.flags, '\\Noselect'),
           }));
         }),
     };
@@ -517,7 +526,7 @@ export const readHandlers = {
     const { maxChars, offset, htmlOffset } = parseWindow(config, args);
     const trim = optionalBool(args, 'trim') === true;
     return withImap(config, async (client) => {
-      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: !!args.include_html, trim });
+      const msg = await readMessage(client, folder, uid, { maxChars, offset, htmlOffset, includeHtml: htmlAsked(args), trim });
       if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
       return publicMessage(msg);
     });

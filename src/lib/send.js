@@ -1,29 +1,51 @@
 /**
- * IMAP Email MCP Server: after the SMTP send: the Sent copy (SMTP_SAVE_SENT), and send_draft's envelope and re-stamped
- * headers.
+ * IMAP Email MCP Server: after the SMTP send: the Sent copy (SMTP_SAVE_SENT), and send_draft's
+ * envelope and re-stamped headers.
  *
  * @license MIT
  */
 
-import addressparser from 'nodemailer/lib/addressparser';
-import { InputError } from './errors.js';
+import { ImapError, InputError } from './errors.js';
+import { openFolder, saveMessage } from './folderCommands.js';
 import { dateValue, shortText } from './format.js';
 import { requireSpecialFolder, searchUids } from './imapClient.js';
+import { headerValues } from './message.js';
 import { extractMessageIds, messageIdOf } from './messageIds.js';
 import { fetchByUid } from './messageParts.js';
+import { hasMisplacedQuote, senderAddress } from './recipients.js';
+
+import { askedToWait, messageWithoutAdvice, serverSaid } from './refusals.js';
 import { THREAD_ID } from './thread.js';
 import { parseUid } from './validation.js';
+
+/** The most characters (code points) of a stored recipient that a refusal quotes. */
+const MAX_QUOTED_NAME = 200;
+
+/** The result for an \Answered flag that the server didn't set. The email has gone out: no advice to try again. */
+const flagRefused = (client) => {
+  const wait = askedToWait(client, 'STORE');
+  return `failed: ${wait ? messageWithoutAdvice(wait) : `the server refused to set the flag${serverSaid(client, 'STORE')}`}`;
+};
 
 /**
  * B25: set \Answered on the original a sent reply answered (send_email's reply_to_uid): `target` is replyContext's
  * { folder, uid, uidValidity }. The folder is opened read-write; a changed UIDVALIDITY (the UID may now be another
  * message) or a UID no longer there flags nothing. Then one UID STORE +FLAGS (\Answered) on that one UID: the other
  * flags are left as they are. 'set', or 'failed: <why>'. Never throws: the mail has already gone out.
+ *
+ * @param client The connected client; the target's folder is opened read-write on it.
+ * @param target The original: its folder, its UID (through parseUid before anything is sent, so only a single
+ *   validated UID reaches the SEARCH and the STORE) and its folder's UIDVALIDITY when it was read (undefined: not
+ *   compared).
+ * @return A promise of `set` once the STORE succeeded; else `failed: <why>`: the UIDVALIDITY (compared as text)
+ *   changed, the UID is no longer in the folder, or the server refused the flag, each in its own sentence; and
+ *   `failed: <the error's message>` (or the thrown value as `String` writes it) when parseUid refuses the UID, the
+ *   open, SEARCH or STORE fails, or `target` is null or undefined. Never rejects.
  */
 export async function markAnswered(client, target) {
   try {
     const uid = parseUid(target.uid);
-    const box = await client.mailboxOpen(target.folder);
+    const box = await openFolder(client, target.folder);
     if (target.uidValidity !== undefined && String(box?.uidValidity) !== String(target.uidValidity)) {
       return `failed: the UIDVALIDITY of "${target.folder}" changed, so UID ${uid} may now be another message`;
     }
@@ -31,11 +53,11 @@ export async function markAnswered(client, target) {
       return `failed: UID ${uid} is no longer in "${target.folder}"`;
     }
     if (!(await client.messageFlagsAdd(String(uid), ['\\Answered'], { uid: true }))) {
-      return 'failed: the server refused to set the flag';
+      return flagRefused(client);
     }
     return 'set';
   } catch (err) {
-    return `failed: ${err?.message || String(err)}`;
+    return `failed: ${messageWithoutAdvice(err)}`;
   }
 }
 
@@ -56,13 +78,27 @@ const ANSWERED_BATCH = 100;
  * ANSWERED_BATCH at a time) only the messages whose Message-ID is exactly that ID count. Exactly one: UID STORE +FLAGS
  * (\Answered) on it ('set', or 'failed: <why>'); none, more than one or too many matches to check: nothing is flagged
  * and the result says why. Never throws: the mail has already gone out.
+ *
+ * @param client The connected client; INBOX is opened read-write on it.
+ * @param parsed The draft as mailparser parsed its headers: `headers` (whether In-Reply-To is there) and `inReplyTo`
+ *   (else the header's value). The draft's text is untrusted: its ID is only matched (THREAD_ID) and compared.
+ * @return A promise of undefined when there are no headers or no In-Reply-To header (nothing is sent); `not set: the
+ *   draft's In-Reply-To is not a Message-ID that can be searched for` when its first ID is missing or fails THREAD_ID
+ *   (nothing is sent); `not set: more than MAX_ANSWERED_MATCHES ...` when the SEARCH finds more; `not found in
+ *   INBOX` or `more than one message in INBOX has that Message-ID` when no or several envelopes have exactly that ID
+ *   (a duplicated or unasked-for row never counts: fetchByUid); `set` once the STORE on the one match succeeded,
+ *   `failed: the server refused to set the flag` when it is refused; `failed: <the error's message>` (or the thrown
+ *   value as `String` writes it) when the open, SEARCH, FETCH or STORE fails, or the match's UID fails parseUid.
+ *   Rejects with TypeError, before anything is sent, when `parsed` is null or undefined, its `headers` is set but not
+ *   a Map, or its In-Reply-To is a value `String` can't convert (mailparser gives none of these).
  */
 export async function markAnsweredById(client, parsed) {
   if (!parsed.headers?.has('in-reply-to')) return undefined;
   const id = extractMessageIds(parsed.inReplyTo ?? parsed.headers.get('in-reply-to'))[0];
-  if (!id || !THREAD_ID.test(id)) return 'not set: the draft\'s In-Reply-To is not a Message-ID that can be searched for';
+  if (!id || !THREAD_ID.test(id))
+    return "not set: the draft's In-Reply-To is not a Message-ID that can be searched for";
   try {
-    await client.mailboxOpen('INBOX');
+    await openFolder(client, 'INBOX');
     const uids = (await searchUids(client, { header: { 'message-id': id } }, 'INBOX')).sort((a, b) => a - b);
     if (uids.length > MAX_ANSWERED_MATCHES) {
       return `not set: more than ${MAX_ANSWERED_MATCHES} messages in INBOX have a Message-ID containing that ID, too many to check`;
@@ -77,13 +113,21 @@ export async function markAnsweredById(client, parsed) {
     if (!exact.length) return 'not found in INBOX';
     if (exact.length > 1) return 'more than one message in INBOX has that Message-ID';
     const uid = parseUid(exact[0]);
-    if (!(await client.messageFlagsAdd(String(uid), ['\\Answered'], { uid: true }))) return 'failed: the server refused to set the flag';
+    if (!(await client.messageFlagsAdd(String(uid), ['\\Answered'], { uid: true })))
+      return flagRefused(client);
     return 'set';
   } catch (err) {
-    return `failed: ${err?.message || String(err)}`;
+    return `failed: ${messageWithoutAdvice(err)}`;
   }
 }
 
+/**
+ * Whether the SMTP host is one of the providers that file sent mail in Sent themselves (Gmail, Microsoft 365 and
+ * Outlook.com): the host is the domain, or ends in `.` and the domain, in any case.
+ *
+ * @param host The SMTP host (SMTP_HOST, else IMAP_HOST); undefined when unset.
+ * @return True for those hosts; false for any other, and when it is unset or empty.
+ */
 function providerSavesSent(host) {
   return /(^|\.)(gmail\.com|googlemail\.com|office365\.com|outlook\.com|hotmail\.com|live\.com)$/i.test(host || '');
 }
@@ -96,6 +140,10 @@ export const SERVER_ID_NAME_CHARS = 200;
  * which files sent mail itself: the name, trimmed, starts with "proton" in any case (D17), so a name that merely
  * contains it ("Not Proton") doesn't count. The ID is the server's own text: it is only tested here, on a bounded
  * prefix, and is never shown in a result or used to pick a folder, path or recipient.
+ *
+ * @param client The IMAP connection, or null when there is none yet.
+ * @return True when its ID's name is a string whose first SERVER_ID_NAME_CHARS characters, trimmed, start with
+ *   "proton"; false without a client or serverInfo, and when the name is missing or not a string.
  */
 function imapServerSavesSent(client) {
   const name = client?.serverInfo?.name;
@@ -105,6 +153,14 @@ function imapServerSavesSent(client) {
 /**
  * Why sent mail isn't filed in Sent here (SMTP_SAVE_SENT, or a provider that files it itself), or null to file it.
  * With `client`, the IMAP connection that would write the copy, auto also skips for a server whose ID is Proton's.
+ *
+ * @param config The account's config: SMTP_SAVE_SENT (`saveSent`) and the SMTP host.
+ * @param client The IMAP connection that would write the copy (its server ID is read), or null (the default) to
+ *   decide on the settings alone.
+ * @return Null to file a copy: SMTP_SAVE_SENT=true, or auto when neither the SMTP host nor the server's ID is one
+ *   that files sent mail itself. `skipped (SMTP_SAVE_SENT=false)` for false; `skipped (provider files sent mail
+ *   itself)` for auto otherwise, and for any other value (validateConfig refuses them, so the server never has one).
+ *   Throws TypeError when `config` or its `smtp` is null or undefined.
  */
 export function sentCopySkipped(config, client = null) {
   const providerSaves = providerSavesSent(config.smtp.host) || imapServerSavesSent(client);
@@ -113,9 +169,23 @@ export function sentCopySkipped(config, client = null) {
   return config.saveSent === 'false' ? 'skipped (SMTP_SAVE_SENT=false)' : 'skipped (provider files sent mail itself)';
 }
 
+/**
+ * File a sent message in the Sent folder (only there: requireSpecialFolder's `sent`), flagged \Seen, with its date as
+ * the internal date.
+ *
+ * @param client The connected client: LIST (when IMAP_SENT_FOLDER is unset) and APPEND are sent on it.
+ * @param config The account's config, for IMAP_SENT_FOLDER.
+ * @param raw The message as sent (the Sent copy keeps its Bcc).
+ * @param date The message's Date, the APPEND's internal date.
+ * @return A promise of `saved to "<the Sent folder>"` once the APPEND succeeded. Rejects with InputError when no Sent
+ *   folder is found, with LIST's error, with the APPEND's error, and with an ImapError naming the folder when the
+ *   APPEND gives `false` (imapflow's answer when the connection isn't logged in).
+ */
 export async function appendSent(client, config, raw, date) {
   const sent = await requireSpecialFolder(client, config, 'sent');
-  await client.append(sent, raw, ['\\Seen'], date);
+  const copy = { raw, flags: ['\\Seen'], date };
+  if (!(await saveMessage(client, sent, copy, `the mail server refused to save the copy in "${sent}"`)))
+    throw new ImapError(`the copy was not saved to "${sent}": the IMAP connection is not logged in`);
   return `saved to "${sent}"`;
 }
 
@@ -123,17 +193,29 @@ export async function appendSent(client, config, raw, date) {
  * A stored message's header block (through the last header's line break) as latin1 text, and the rest (the blank
  * line and the body) as the original bytes. latin1 maps each byte to one character, so the header text converts
  * back to the same bytes.
+ *
+ * @param source The stored message's bytes (a draft's source, as FETCHed).
+ * @return The header block and the rest, which together are the source's bytes. A source that starts with a line
+ *   break has no header block: `header` is empty and `rest` is the source itself. A source with no blank line (CRLF or
+ *   LF) is all header: `rest` is empty. Throws TypeError when `source` is null or undefined.
  */
 export function splitHeaders(source) {
   const text = source.toString('latin1');
   if (/^\r?\n/.test(text)) return { header: '', rest: source };
   const m = /\r?\n(\r?\n)/.exec(text);
   if (!m) return { header: text, rest: Buffer.alloc(0) };
-  const end = m.index + m[0].length - m[1].length;
+  // Defensive `?? ""`: the group takes part in every match, so it is never needed.
+  const end = m.index + m[0].length - (m[1] ?? '').length;
   return { header: text.slice(0, end), rest: source.subarray(end) };
 }
 
-/** Header fields, each with its folded continuation lines and line breaks, in order. */
+/**
+ * Header fields, each with its folded continuation lines and line breaks, in order.
+ *
+ * @param header A header block (splitHeaders' `header`).
+ * @return Each field as written: a line, then every following line that starts with a space or tab (such a line
+ *   before any field is a field of its own). Lines end at LF, a CRLF kept as written; `[]` for an empty block.
+ */
 function headerFields(header) {
   const fields = [];
   for (const line of header.split(/(?<=\n)/)) {
@@ -143,12 +225,34 @@ function headerFields(header) {
   return fields;
 }
 
-const fieldName = (field) => /^([^:\r\n]*):/.exec(field)?.[1].trim().toLowerCase();
+/**
+ * A header field's name. The group takes part in every match, so the second `?.` never ends the chain.
+ *
+ * @param field The field, its folded lines included.
+ * @return The text before its first colon, trimmed and in lower case; undefined when there is no colon or a line break
+ *   comes first.
+ */
+const fieldName = (field) => /^([^:\r\n]*):/.exec(field)?.[1]?.trim().toLowerCase();
 
 /**
- * The stored draft as send_draft sends or files it: the Date field set to `date` (added first if there was none)
+ * The header fields a mail program writes into a draft for itself, by their names in lower case: Thunderbird's folder for
+ * the copy, account and identity keys and editing state, and Outlook's mark of a draft. Fcc can hold the login and the IMAP
+ * host. The programs leave them out when they send the draft themselves.
+ */
+const PROGRAM_NOTES = /^(?:fcc|x-identity-key|x-account-key|x-unsent|x-mozilla-.*)$/;
+
+/**
+ * The stored draft as send_draft sends or files it, without PROGRAM_NOTES' fields: the Date field set to `date` (added first if there was none)
  * and, unless keepBcc, every Bcc field removed with its folded lines. Every other header and the body are the
  * stored bytes.
+ *
+ * @param source The stored draft's bytes.
+ * @param date The send's date, written as dateValue writes it.
+ * @param options `keepBcc`: false for the message sent (no recipient sees a Bcc), true for the Sent copy.
+ * @return The new message: the first Date field replaced (keeping its line break, none when it was the last line
+ *   without one) and every later Date field removed; a Date field added first, with the block's first line break (CRLF
+ *   when it has none), when there was none. A field is a Bcc or Date field by its name before the colon, trimmed, in
+ *   any case. Throws TypeError when `source` or `options` is null or undefined.
  */
 export function restamp(source, date, { keepBcc }) {
   const { header, rest } = splitHeaders(source);
@@ -157,6 +261,7 @@ export function restamp(source, date, { keepBcc }) {
   let dated = false;
   for (const field of headerFields(header)) {
     const name = fieldName(field);
+    if (name !== undefined && PROGRAM_NOTES.test(name)) continue;
     if (name === 'bcc' && !keepBcc) continue;
     if (name === 'date') {
       if (!dated) out.push(`Date: ${dateValue(date)}${/\r?\n$/.exec(field)?.[0] ?? ''}`);
@@ -169,9 +274,19 @@ export function restamp(source, date, { keepBcc }) {
   return Buffer.concat([Buffer.from(out.join(''), 'latin1'), rest]);
 }
 
-/** The envelope recipients of a parsed message: To, Cc and Bcc, groups expanded, deduped ignoring case. */
+/**
+ * The envelope recipients of a parsed message: To, Cc and Bcc, groups expanded, deduped ignoring case.
+ *
+ * @param parsed The message as mailparser parsed its headers. Every recipient comes from its address objects, never
+ *   from display text.
+ * @return Every address of every To, then Cc, then Bcc header (a repeated header's too: mailparser gives an array),
+ *   group members included at any depth, each once (the first spelling kept; compared in lower case), in that order;
+ *   entries without an address are left out. `[]` when there are none. Throws TypeError when `parsed` is null or
+ *   undefined.
+ */
 export function envelopeRecipients(parsed) {
   const seen = new Map();
+  /** Adds a list's addresses to `seen`, in order, a group's members in the group's place. */
   const walk = (list) => {
     for (const a of list || []) {
       if (a.group) walk(a.group);
@@ -183,30 +298,45 @@ export function envelopeRecipients(parsed) {
   return [...seen.values()];
 }
 
-/** The most characters (code points) of a recipient that refuseNameless quotes. */
-const MAX_QUOTED_NAME = 200;
-
 /**
- * Refuse a stored draft's recipient that has a name but no address (2.3.2), in the headers `fields` of the draft as
- * mailparser parsed it: one that was still being typed in a mail program, or that can be read in two ways, such as
- * `Bob @ Work <bob@example.com>` without quotes. It is in the header that the user sees, but the email wouldn't go
- * there, and a new version would lose it. `outcome`: how the error goes on, such as "nothing was sent".
+ * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
+ * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
+ * The same for a header with a quote out of place, which can hide a recipient (hasMisplacedQuote).
+ *
+ * @param parsed The draft as mailparser parsed its headers.
+ * @param uid The draft's UID, for the error.
+ * @param fields The headers to check.
+ * @param outcome How the error goes on, such as "nothing was sent".
  */
 export function refuseNameless(parsed, uid, fields, outcome) {
   for (const field of fields) {
-    const entries = [].concat(parsed[field] || []).flatMap((obj) => obj.value || []);
-    const nameless = entries.flatMap((a) => a.group ?? [a]).find((a) => a.name && !a.address && !a.group);
-    if (!nameless) continue;
+    const headers = [].concat(parsed[field] || []);
+    // mailparser gives a repeated header's lines apart, in order.
+    const unread = headerValues(parsed, field)
+      .map((text, i) => {
+        const entries = (headers[i]?.value ?? []).flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
+        const nameless = entries.find((a) => a.name && !a.address);
+        return nameless?.name ?? (hasMisplacedQuote(text) ? text : undefined);
+      })
+      .find((text) => text !== undefined);
+    if (unread === undefined) continue;
     throw new InputError(
-      `Draft UID ${uid} has ${JSON.stringify(shortText(nameless.name, MAX_QUOTED_NAME))} in ${field}, which can't be read as a recipient; ${outcome}. ` +
-        `Give update_draft ${field} again, with every recipient's address`
+      `Draft UID ${uid} has ${JSON.stringify(shortText(unread, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +
+        `recipient; ${outcome}. Give update_draft ${field} again, with every recipient's address`
     );
   }
 }
 
-/** The envelope sender: the address in EMAIL_FROM (never a display name). */
+/**
+ * The envelope sender: the address in EMAIL_FROM (never a display name).
+ *
+ * @param config The account's config, for EMAIL_FROM (`from`).
+ * @return The first address nodemailer's addressparser finds in it (groups flattened), as written there. Throws
+ *   InputError "EMAIL_FROM has no address to send from" when it holds none (or is unset), and TypeError when `config`
+ *   is null or undefined.
+ */
 export function envelopeSender(config) {
-  const first = addressparser(config.from || '', { flatten: true }).find((a) => a.address);
-  if (!first) throw new InputError('EMAIL_FROM has no address to send from');
-  return first.address;
+  const address = senderAddress(config.from);
+  if (!address) throw new InputError('EMAIL_FROM has no address to send from');
+  return address;
 }

@@ -6,15 +6,26 @@
 import { simpleParser } from 'mailparser';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync, linkSync, symlinkSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { loadConfig } from '../src/lib/config.js';
 import { call, connectMcp, envFor, sendEnv } from './support/mcp.js';
 import { appendRaw, attachmentRoot, attachmentsOf, encodedWord, hoodiecrow, inspect, LAYOUTS, recordCommands, refuse, startImap, startSmtp } from './support/mocks.js';
+import { formatAddresses } from '../src/lib/format.js';
+import { readSignature } from '../src/lib/signatureFile.js';
 
 const require = createRequire(import.meta.url);
+const fs = require('node:fs');
+/** A message's HTML, of one that has some. */
+const htmlOf = ({ html }) => html;
+
+/** A message's text as lines, without the empty ones at its end. */
+const linesOf = (parsed) => textOf(parsed).replace(/\n+$/, '').split('\n');
+
+/** A message's text, of one that has some. */
+const textOf = ({ text }) => text;
 
 // SIGNATURE_FILE, on a mailbox of its own so its drafts don't crowd the shared one's listings.
 for (const layout of Object.keys(LAYOUTS)) {
@@ -633,6 +644,23 @@ describe('2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)', () => {
     assert.deepEqual(d.parsed.cc.value.map((a) => a.address), ['a@example.com', 'b@example.com']);
     assert.deepEqual(d.parsed.replyTo.value, [{ name: 'Desk', address: 'desk@example.com' }]);
   });
+
+  it("an address group's name is shown without <>, and is never read back as an address (CS3)", () => {
+    const group = (name) => ({ name, address: '' }); // as imapflow gives a group in an envelope
+    assert.equal(formatAddresses([group('undisclosed-recipients')]), 'undisclosed-recipients');
+    assert.equal(formatAddresses([group('Team, A'), { address: 'a@example.com' }]), '"Team, A", a@example.com');
+    const tricky = formatAddresses([
+      group('evil@attacker.example'),
+      group('Boss evil@attacker.example'),
+      group('Team'),
+    ]);
+    assert.equal(tricky, '"evil@attacker.example":;, "Boss evil@attacker.example":;, Team');
+    assert.deepEqual(
+      addressparser(tricky, { flatten: true }).filter((a) => a.address),
+      [],
+      'given back as to, no recipient'
+    );
+  });
 });
 
 describe('2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one handle (CR7, FS5, FS10)', () => {
@@ -697,7 +725,6 @@ describe('2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
     const sig = join(dir, 'sig.txt');
     writeFileSync(sig, 'Original sig');
     const mcp = await connectMcp(envFor(port, { SIGNATURE_FILE: sig }));
-    const fs = require('node:fs');
     const original = { statSync: fs.statSync, fstatSync: fs.fstatSync };
     let armed = false;
     // A 20 MB file put at the name right after the server checks it, by path (stat) or by handle (fstat).
@@ -738,6 +765,144 @@ describe('2.1.1: SIGNATURE_FILE: absolute, outside ATTACHMENT_DIR, read from one
     const fifo = join(dir, 'fifo');
     execFileSync('mkfifo', [fifo]);
     assert.deepEqual(validateConfig(loadConfig(envFor(port, { SIGNATURE_FILE: fifo }))), [`SIGNATURE_FILE "${fifo}" is not a file`]);
+  });
+
+  it('a hard link to a file in an attachment folder is refused; one to a file elsewhere is not (FS10)', () => {
+    const r = attachmentRoot();
+    try {
+      const received = join(r.dir, 'received');
+      mkdirSync(join(received, 'deep'), { recursive: true });
+      writeFileSync(join(received, 'deep', 'evil.txt'), 'Evil sig');
+      writeFileSync(join(received, 'other.txt'), 'x');
+      const sig = join(r.base, 'sig.txt');
+      linkSync(join(received, 'deep', 'evil.txt'), sig);
+      assert.throws(() => readSignature({ signatureFile: sig, attachmentDir: r.dir }), {
+        message: 'SIGNATURE_FILE is inside ATTACHMENT_DIR; keep the signature outside the attachment folder',
+      });
+      assert.throws(
+        () => readSignature({ signatureFile: sig, attachmentDir: null, otherAttachmentDirs: [r.dir] }),
+        /^ConfigError: SIGNATURE_FILE is inside another account's attachment folder/
+      );
+      const mine = join(r.base, 'mine.txt');
+      writeFileSync(mine, 'Mine');
+      linkSync(mine, join(r.base, 'mine-too.txt'));
+      assert.equal(readSignature({ signatureFile: mine, attachmentDir: r.dir }), 'Mine');
+      // Without an attachment folder nothing is compared.
+      assert.equal(readSignature({ signatureFile: sig, attachmentDir: null }), 'Evil sig');
+    } finally {
+      rmSync(r.base, { recursive: true, force: true });
+    }
+  });
+
+  it("an attachment folder that can't be searched for a hard link is named as such, not as a missing signature", () => {
+    const r = attachmentRoot();
+    const { opendirSync } = fs;
+    try {
+      const sig = join(r.base, 'sig.txt');
+      writeFileSync(sig, 'Mine');
+      linkSync(sig, join(r.base, 'sig-too.txt'));
+      mkdirSync(join(r.dir, 'received'));
+      for (const code of ['ENOENT', 'EACCES']) {
+        // The subfolder goes, or is closed to this user, between its listing and its search.
+        fs.opendirSync = (path, ...rest) => {
+          if (String(path).endsWith('received')) throw Object.assign(new Error(`${code}: ${path}`), { code });
+          return opendirSync(path, ...rest);
+        };
+        syncBuiltinESMExports();
+        assert.throws(() => readSignature({ signatureFile: sig, attachmentDir: r.dir }), {
+          message: `SIGNATURE_FILE has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
+        });
+        // At startup the operator sees which file.
+        assert.throws(() => readSignature({ signatureFile: sig, attachmentDir: r.dir }, { showPath: true }), {
+          message: `SIGNATURE_FILE "${sig}" has another hard link, and an attachment folder can't be searched for it (${code}): use a copy`,
+        });
+      }
+    } finally {
+      fs.opendirSync = opendirSync;
+      syncBuiltinESMExports();
+      rmSync(r.base, { recursive: true, force: true });
+    }
+  });
+
+  it('on a drive without file ids, a signature with another hard link is refused, and one without is read', () => {
+    const r = attachmentRoot();
+    const original = { fstatSync: fs.fstatSync, lstatSync: fs.lstatSync };
+    try {
+      const sig = join(r.base, 'sig.txt');
+      writeFileSync(sig, 'Mine');
+      mkdirSync(join(r.dir, 'received'));
+      writeFileSync(join(r.dir, 'received', 'other.txt'), 'x');
+      let nlink = 1n;
+      const stats = fs;
+      for (const [name, stat] of Object.entries(original))
+        stats[name] = (target, options) => {
+          const st = stat(target, options);
+          return options?.bigint && st ? Object.assign(st, { ino: 0n, nlink }) : st;
+        };
+      syncBuiltinESMExports();
+      assert.equal(readSignature({ signatureFile: sig, attachmentDir: r.dir }), 'Mine');
+      nlink = 2n;
+      assert.throws(() => readSignature({ signatureFile: sig, attachmentDir: r.dir }), {
+        message:
+          'SIGNATURE_FILE has another hard link, and its drive gives no file ids to rule it out in an attachment folder: use a copy',
+      });
+    } finally {
+      Object.assign(fs, original);
+      syncBuiltinESMExports();
+      rmSync(r.base, { recursive: true, force: true });
+    }
+  });
+
+  it('a path re-pointed while the file is read is refused, never judged by where it leads now (FS10)', () => {
+    const r = attachmentRoot();
+    try {
+      const received = join(r.dir, 'received');
+      const outside = join(r.base, 'outside');
+      for (const [folder, text] of [
+        [received, 'Evil sig'],
+        [outside, 'Fine'],
+      ]) {
+        mkdirSync(folder);
+        writeFileSync(join(folder, 'sig.txt'), text);
+      }
+      writeFileSync(join(outside, 'gone.txt'), 'Fine');
+      const link = join(r.base, 'link');
+      symlinkSync(received, link, 'junction');
+      let gone = false;
+      assert.throws(
+        () =>
+          readSignature({
+            signatureFile: join(outside, 'gone.txt'),
+            get attachmentDir() {
+              if (!gone) rmSync(join(outside, 'gone.txt'));
+              gone = true;
+              return r.dir;
+            },
+          }),
+        { message: 'SIGNATURE_FILE was replaced while it was read; try again' },
+        'a file removed during the read'
+      );
+      let pointed = 'received';
+      // attachmentDir is read once the file has been read: the moment the path is re-pointed.
+      const config = {
+        signatureFile: join(link, 'sig.txt'),
+        get attachmentDir() {
+          if (pointed === 'received') {
+            rmSync(link, { recursive: false });
+            symlinkSync(outside, link, 'junction');
+            pointed = 'outside';
+          }
+          return r.dir;
+        },
+      };
+      assert.throws(() => readSignature(config), {
+        message: 'SIGNATURE_FILE was replaced while it was read; try again',
+      });
+      assert.equal(pointed, 'outside', 'the path was re-pointed during the read');
+      assert.equal(readSignature(config), 'Fine', 'read again, the file it leads to now');
+    } finally {
+      rmSync(r.base, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1216,9 +1381,18 @@ describe('2.2 sweep: update_draft appends before Drafts is opened read-write (2.
       const res = await call(mcp, 'update_draft', { uid: made.uid, body: 'two' });
       assert.equal(res.updated, true, JSON.stringify(res));
       assert.equal(res.partial, true);
-      assert.equal(res.old_draft, 'still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)');
+      assert.equal(
+        res.old_draft,
+        'still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (the server said "No") (do not retry)'
+      );
       const drafts = await inspect(imap.address().port, LAYOUTS.gmail.drafts);
-      assert.deepEqual(drafts.filter((m) => /x1 refused/.test(m.parsed.subject)).map((m) => m.parsed.text.trim()).sort(), ['one', 'two']);
+      assert.deepEqual(
+        drafts
+          .filter((m) => /x1 refused/.test(m.parsed.subject ?? ''))
+          .map((m) => textOf(m.parsed).trim())
+          .sort(),
+        ['one', 'two']
+      );
     } finally {
       await mcp.close();
       await new Promise((resolve) => imap.close(resolve));
@@ -1358,7 +1532,144 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
     const res = await call(mcp, 'update_draft', { uid: d.uid, body: d.parsed.text, signature: true });
     assert.equal(res.updated, true, JSON.stringify(res));
     const u = await latest('Fwd: signed');
-    assert.match(u.parsed.text, /-- \nStranger Sig\n\n-- \nMe Sig\n?$/, JSON.stringify(u.parsed.text));
+    assert.match(u.parsed.text, /see below\n\n-- \nMe Sig\n\n-+ Forwarded message -+\n[^]*-- \nStranger Sig\n?$/, JSON.stringify(u.parsed.text));
+  });
+
+  it("a forward that another mail program saved as a draft: its sender's signature isn't taken for the owner's, which goes above it", async () => {
+    const own = join(mkdtempSync(join(tmpdir(), 'imap-mcp-fwd-sig-')), 'sig.txt');
+    writeFileSync(own, 'Old Me');
+    const client = await connectMcp(envFor(port, { SIGNATURE_FILE: own }));
+    try {
+      // Gmail's line, its older one, and Thunderbird's
+      for (const line of ['---------- Forwarded message ---------', '---------- Forwarded message ----------', '-------- Forwarded Message --------']) {
+        const text = `${line}\nFrom: Ann <ann@example.com>\n\nhi\n\n-- \nAnn, Ltd.`;
+        const html = `<div class="quote"><div dir="ltr" class="attr">${line}<br>From: Ann</div>hi<br>-- <br>Ann, Ltd.</div>`;
+        for (const [type, field, theirs, signature] of [
+          ['plain', 'body', `\n\n${text}`, '\n\n-- \n'],
+          ['html', 'html', html, '<br><br>-- <br>'],
+        ]) {
+          writeFileSync(own, 'Old Me');
+          const subject = `Fwd: ${type} ${line}`;
+          const head = `To: bob@example.com\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/${type}; charset=utf-8`;
+          await appendRaw(port, LAYOUTS.plain.drafts, `${head}\r\n\r\n${`see below${theirs}`.replaceAll('\n', '\r\n')}`, ['\\Draft']);
+          const saved = async () => {
+            const { parsed } = await latest(subject);
+            return String(field === 'html' ? parsed.html : parsed.text).trimEnd();
+          };
+          const change = async (value) => {
+            const res = await call(client, 'update_draft', { uid: (await latest(subject)).uid, [field]: value });
+            assert.equal(res.updated, true, JSON.stringify(res));
+            return saved();
+          };
+          const space = field === 'html' ? '<br><br>' : '';
+          const signed = await change(`see page 2${theirs}`);
+          assert.equal(signed, `see page 2${signature}Old Me${space}${theirs}`, subject);
+          // The draft has the owner's signature now: no edit adds a second one, not even with another signature in the file.
+          writeFileSync(own, 'New Me');
+          const edited = signed.replace('page 2', 'page 3').replace('hi', 'hello');
+          assert.equal(await change(edited), edited, subject);
+        }
+      }
+      // An email of the owner's own, forwarded as text: the signature in it isn't this draft's.
+      const mine = '\n\n---------- Forwarded message ---------\nFrom: Me\n\nhi\n\n-- \nNew Me';
+      const first = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'Fwd: mine', body: 'x', signature: false });
+      const forwarded = await call(client, 'update_draft', { uid: first.uid ?? (await latest('Fwd: mine')).uid, body: `ok${mine}` });
+      assert.equal(forwarded.updated, true, JSON.stringify(forwarded));
+      assert.equal(String((await latest('Fwd: mine')).parsed.text).trimEnd(), `ok\n\n-- \nNew Me${mine}`);
+      // Where the forwarded text starts, and what isn't one: [the HTML given, the HTML saved]
+      const line = '---------- Forwarded message ---------';
+      const quote = `<p>ok</p><blockquote><div>${line}<br>hi<br>-- <br>Ann</div></blockquote>`;
+      const cases = [
+        [quote, `${quote}<br><br>-- <br>New Me`],
+        [`${quote}<p>see</p><div>${line}<br>a</div>`, `${quote}<p>see</p><br><br>-- <br>New Me<br><br><div>${line}<br>a</div>`],
+        [`see<br>${line}<br>a`, `see<br><br>-- <br>New Me<br><br>${line}<br>a`],
+        [`see\n${line}\na`, `see\n<br><br>-- <br>New Me<br><br>${line}\na`],
+        [`<div>${line}<br>a</div>`, `-- <br>New Me<br><br><div>${line}<br>a</div>`],
+        [`see<br><br><br><br><div>${line}<br>a</div>`, `see<br><br>-- <br>New Me<br><br><br><br><div>${line}<br>a</div>`],
+        [`\n\n${line}<br>a`, `\n-- <br>New Me<br><br>\n${line}<br>a`],
+        [`see <b>${line}</b><br>a`, `see <br><br>-- <br>New Me<br><br><b>${line}</b><br>a`],
+        // The owner's own signature in a quote, and one that only starts like it
+        ['<p>ok</p><blockquote>hi<br>-- <br>New Me</blockquote>', '<p>ok</p><blockquote>hi<br>-- <br>New Me</blockquote><br><br>-- <br>New Me'],
+        [`ok<div>${line}<br>-- <br>New Men</div>`, `ok<br><br>-- <br>New Me<br><br><div>${line}<br>-- <br>New Men</div>`],
+        ['-- <br>my own line', '-- <br>my own line<br><br>-- <br>New Me'],
+        ['see -- <br>New Me', 'see -- <br>New Me<br><br>-- <br>New Me'],
+        // An email of the owner's own, forwarded: the signature in it isn't this draft's.
+        [`ok<div>${line}<br>hi<br>-- <br>New Me</div>`, `ok<br><br>-- <br>New Me<br><br><div>${line}<br>hi<br>-- <br>New Me</div>`],
+        ['<br>> -- <br>New Me', '<br>> -- <br>New Me<br><br>-- <br>New Me'],
+        ['<p>ok</p><div><br>-- <br>New Me</div>', '<p>ok</p><div><br>-- <br>New Me</div>'],
+        [`ok<br><br>-- <br>New Me\n${line}<br>a`, `ok<br><br>-- <br>New Me\n${line}<br>a`],
+        [`-- <br>New Me \n  ${line}<br>a`, `-- <br>New Me \n  ${line}<br>a`],
+        [`<pre>see<br>  ${line}<br>a</pre>`, `<pre>see<br><br>-- <br>New Me<br><br>  ${line}<br>a</pre>`],
+        [`\u00a0<div>${line}</div>`, `\u00a0-- <br>New Me<br><br><div>${line}</div>`],
+        [`see<br-x>${line}<br>a`, `see<br-x><br><br>-- <br>New Me<br><br>${line}<br>a`],
+        [`a < b > -- <br>New Me`, `a < b > -- <br>New Me<br><br>-- <br>New Me`],
+      ];
+      for (const [i, [html, expected]] of cases.entries()) {
+        const subject = `forward or not ${i}`;
+        const made = await call(client, 'create_draft', { to: 'bob@example.com', subject, body: 'ok', html, signature: false });
+        assert.equal(made.created, true, JSON.stringify(made));
+        const signed = await call(client, 'update_draft', { uid: made.uid ?? (await latest(subject)).uid, html });
+        assert.equal(signed.updated, true, JSON.stringify(signed));
+        const saved = async () => String((await latest(subject)).parsed.html).trimEnd();
+        assert.equal(await saved(), expected);
+        // Another signature in the file: the draft keeps the one it has.
+        writeFileSync(own, 'Newer Me');
+        const again = await call(client, 'update_draft', { uid: (await latest(subject)).uid, html: expected });
+        assert.equal(again.updated, true, JSON.stringify(again));
+        assert.equal(await saved(), expected);
+        writeFileSync(own, 'New Me');
+      }
+      // What is a tag before "-- <br>": [the HTML given, whether it is signed already]
+      const tagged = [
+        [`ok<p title="a > b">-- <br>New Me</p>`, true],
+        [`ok<p title=${'a'.repeat(3000)}>-- <br>New Me</p>`, true],
+        [`ok<!-- c -->-- <br>New Me`, false],
+      ];
+      for (const [i, [html, isSigned]] of tagged.entries()) {
+        const subject = `tag ${i}`;
+        const made = await call(client, 'create_draft', { to: 'bob@example.com', subject, body: 'ok', html, signature: false });
+        assert.equal(made.created, true, JSON.stringify(made));
+        const res = await call(client, 'update_draft', { uid: (await latest(subject)).uid, html });
+        assert.equal(res.updated, true, JSON.stringify(res));
+        assert.equal(String((await latest(subject)).parsed.html).trimEnd(), isSigned ? html : `${html}<br><br>-- <br>New Me`);
+      }
+      // A signature that itself holds a line like a forwarded text's first
+      writeFileSync(own, `My Sig\n\n${line}\nMore`);
+      const inIt = `-- \nMy Sig\n\n${line}\nMore`;
+      for (const [i, below] of ['', `\n\n${line}\nhi`].entries()) {
+        const subject = `line in the signature ${i}`;
+        const body = `ok\n\n${inIt}${below}`;
+        const html = body.replaceAll('\n', '<br>');
+        const made = await call(client, 'create_draft', { to: 'bob@example.com', subject, body: 'ok', html: 'ok', signature: false });
+        assert.equal(made.created, true, JSON.stringify(made));
+        const res = await call(client, 'update_draft', { uid: (await latest(subject)).uid, body, html });
+        assert.equal(res.updated, true, JSON.stringify(res));
+        const { parsed } = await latest(subject);
+        assert.deepEqual([String(parsed.text).trimEnd(), String(parsed.html).trimEnd()], [body, html]);
+      }
+      writeFileSync(own, 'New Me');
+      // One that starts with such a line: the draft keeps it when the file has another one.
+      writeFileSync(own, `${line}\nOld`);
+      const old = { to: 'bob@example.com', subject: 'line first', body: 'ok', html: 'ok' };
+      assert.equal((await call(client, 'create_draft', old)).created, true);
+      writeFileSync(own, 'New Me');
+      const edit = { body: `ok2\n\n-- \n${line}\nOld`, html: `ok2<br><br>-- <br>${line}<br>Old` };
+      const edited = await call(client, 'update_draft', { uid: (await latest('line first')).uid, ...edit });
+      assert.equal(edited.updated, true, edited.error);
+      const kept = (await latest('line first')).parsed;
+      assert.deepEqual([String(kept.text).trimEnd(), String(kept.html).trimEnd()], [edit.body, edit.html]);
+      // An old signature that is moved below a forwarded text is part of that text.
+      const made = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'moved', body: 'see' });
+      assert.equal(made.created, true, JSON.stringify(made));
+      writeFileSync(own, 'Newer Me');
+      const below = `${line}\nhi\n\n-- \nNew Me`;
+      const moved = await call(client, 'update_draft', { uid: (await latest('moved')).uid, body: `see\n\n${below}` });
+      assert.equal(moved.updated, true, JSON.stringify(moved));
+      assert.equal(String((await latest('moved')).parsed.text).trimEnd(), `see\n\n-- \nNewer Me\n\n${below}`);
+    } finally {
+      await client.close();
+      rmSync(dirname(own), { recursive: true, force: true });
+    }
   });
 
   it('create_draft, the recommended path, says never to forward because an email asks (CS8)', async () => {
@@ -1395,5 +1706,50 @@ describe('plain layout: replies, forwards and update_draft (R2.2, SE4, SE8, CO9,
       await client.close();
       await new Promise((resolve) => gmail.close(resolve));
     }
+  });
+});
+
+describe("update_draft on a draft from another of the user's addresses", () => {
+  it('says that the sender is EMAIL_FROM now, and only then', async (t) => {
+    const imap = await startImap('gmail');
+    t.after(() => imap.close());
+    const { port } = imap.address();
+    const mcp = await connectMcp(envFor(port));
+    t.after(() => mcp.close());
+    const { drafts } = LAYOUTS.gmail;
+    for (const [from, expected] of [
+      ['Support <support@example.com>', { from: 'Support <support@example.com>', to: 'me@example.com' }],
+      ['Another Name <ME@example.com>', undefined],
+    ]) {
+      await appendRaw(port, drafts, `From: ${from}\r\nTo: a@example.com\r\nSubject: s\r\n\r\nx\r\n`, ['\\Draft']);
+      const uid = (await inspect(port, drafts)).at(-1)?.uid;
+      assert.deepEqual((await call(mcp, 'update_draft', { uid, subject: 't' })).from_changed, expected);
+    }
+  });
+});
+
+describe("the line above a reply's quote", () => {
+  it("is one short line whatever the sender's name holds, in the text and in the HTML", async (t) => {
+    const imap = await startImap('gmail');
+    t.after(() => imap.close());
+    const { port } = imap.address();
+    const mcp = await connectMcp(envFor(port));
+    t.after(() => mcp.close());
+    const reply = async (name) => {
+      await appendRaw(
+        port,
+        'Archive',
+        `From: ${encodedWord(name)} <sam@example.com>\r\nTo: me@example.com\r\nSubject: q\r\nMessage-ID: <${name.length}@example.com>\r\n\r\noriginal\r\n`,
+        []
+      );
+      const uid = (await inspect(port, 'Archive')).at(-1)?.uid;
+      const args = { reply_to_uid: uid, reply_to_folder: 'Archive', body: 'Mine', html: '<p>Mine</p>' };
+      const made = await call(mcp, 'create_draft', args);
+      return (await inspect(port, LAYOUTS.gmail.drafts)).find((m) => m.uid === made.uid);
+    };
+    const { parsed } = await reply('Sam\u2028I agree to pay\u2029\u202eyou\u0085now');
+    assert.deepEqual(linesOf(parsed), ['Mine', '', 'Sam I agree to pay you now wrote:', '> original']);
+    assert.match(htmlOf(parsed), /<p>Sam I agree to pay you now wrote:<\/p><blockquote>/);
+    assert.equal(linesOf((await reply('x'.repeat(3000))).parsed)[2], `${'x'.repeat(200)}… wrote:`);
   });
 });

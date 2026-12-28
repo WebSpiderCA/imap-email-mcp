@@ -8,6 +8,7 @@
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import { simpleParser } from 'mailparser';
+import { getErrorMessage, InputError } from './errors.js';
 
 /**
  * The HTML parser inside mailparser, the one its converter reads with. It has to be that very copy: another version of
@@ -104,6 +105,23 @@ const EMBEDDED_BYTES = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%-]+/gi;
 const QUOTED_BYTES = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%\s-]+/gi;
 
 /**
+ * The bytes of a file written into a text as a `data:` address: 60 characters or more, also folded into lines, of which only the
+ * first can be shorter, as a short line can be the text after it. Fewer do no harm. A repeat with a count (`{60,}`) isn't used for
+ * the rest: over megabytes it runs out of stack.
+ */
+const BYTES_IN_TEXT =
+  /(\bdata:[^:,<>"'\s]{0,200};base64,)(?:[\w+/=%-]{60}[\w+/=%-]*|[\w+/=%-]{0,59}(?=\r?\n[ \t]{0,20}[\w+/=%-]{60}))(?:\r?\n[ \t]{0,20}(?=[\w+/=%-]{60})[\w+/=%-]+)*/gi;
+
+/**
+ * A text without the bytes of the files written into it as `data:` addresses: a picture in it can be tens of thousands of
+ * characters, and the words after it are then past what a tool shows.
+ *
+ * @param text A message's text, HTML or preview, as shown (untrusted).
+ * @return The text with `[left out]` in the place of such bytes.
+ */
+export const withoutEmbeddedBytes = (text) => text.replace(BYTES_IN_TEXT, '$1[left out]');
+
+/**
  * HTML of over MAX_HTML_CHARS without what makes it long and adds no word to its text: its comments, what is in its style
  * sheets and scripts, and the bytes of the pictures written into its tags. An email with a few pasted pictures is then
  * still read. The converter's own parser finds them, and the markup stays, so all else is read as it would have been.
@@ -167,6 +185,62 @@ function withoutBulk(html) {
   return kept.join('');
 }
 
+/**
+ * HTML with its tables written so that the converter, to which a table is nothing, keeps what stands in them apart: each
+ * row becomes a line (a <main>, an element that is only a block, and that emails don't use), and each cell ends with a
+ * space. Otherwise the cells 12 and 34 are read as 1234.
+ *
+ * @param html The HTML (untrusted), short and shallow enough to be converted (isNestedTooDeep). No element gets deeper.
+ * @return The HTML with them; all else is as it was.
+ */
+function withTableBreaks(html) {
+  const kept = [];
+  let from = 0;
+  /** Keeps the HTML up to `to`, then `instead` for what stands there up to `next`. */
+  const replace = (to, instead, next) => {
+    kept.push(html.slice(from, to), instead);
+    from = next;
+  };
+  /** Where the last piece of text ends. */
+  let textEnd = 0;
+  /** The index after the first `>` from `at` on, or the HTML's end. */
+  const afterTag = (at) => html.indexOf('>', at) + 1 || html.length;
+  /**
+   * Where the tag starts that is being read. After an end tag with more than its name (`</td >`) the parser's own index is in
+   * that tag.
+   *
+   * @return The index of its `<`.
+   */
+  const tagStart = () => {
+    const at = parser.startIndex;
+    return at === 0 || at === textEnd || html[at - 1] === '>' ? at : afterTag(at);
+  };
+  const parser = new HtmlParser({
+    /** Notes where a text ends. */
+    ontext() {
+      textEnd = parser.endIndex + 1;
+    },
+    /** Starts a row's block. */
+    onopentag(name) {
+      if (name !== 'tr') return;
+      const at = tagStart() + 1;
+      replace(at, 'main', at + name.length);
+    },
+    /** Ends a cell or a row, also one that ends without an end tag. */
+    onclosetag(name, isImplied) {
+      const at = tagStart();
+      if (name === 'td' || name === 'th') replace(at, ' ', at);
+      if (name === 'tr') replace(at, '</main>', isImplied ? at : afterTag(parser.endIndex));
+    },
+  });
+  parser.end(html);
+  kept.push(html.slice(from));
+  return kept.join('');
+}
+
+/** mailparser's errors for a message with too many parts, or a part with too long a header, which it doesn't read. */
+const TOO_BIG_TO_PARSE = /^Max (?:allowed child nodes|header size for a MIME node) exceeded/i;
+
 /** A message's source as a stream for simpleParser, which keeps the parser it is piped to, for the parser's tree. */
 class Source extends Readable {
   parser = {};
@@ -197,6 +271,28 @@ class Source extends Readable {
   pipe(parser) {
     this.parser = parser;
     return super.pipe(parser);
+  }
+}
+
+/**
+ * mailparser's simpleParser, with an error that says what to do for a message it refuses to read.
+ *
+ * @param source The message's source (untrusted).
+ * @param options mailparser's options.
+ * @return A promise of the parsed message. Rejects with InputError for a message with too many parts or too long a
+ *   header, and with mailparser's error otherwise.
+ */
+export async function parse(source, options) {
+  try {
+    return await simpleParser(source, options);
+  } catch (err) {
+    const message = String(getErrorMessage(err));
+    if (!TOO_BIG_TO_PARSE.test(message)) throw err;
+    throw new InputError(
+      `This email has too many parts, or too long a header, to be read (${message}). list_emails and search_emails ` +
+        'still show its sender, subject and preview, and download_attachment still saves its attachments.',
+      { cause: err }
+    );
   }
 }
 
@@ -260,9 +356,9 @@ async function convertEntries(entries) {
     if (!isTooLarge && isNestedTooDeep(text, message)) htmlSkipped ??= 'nested too deeply to turn into text';
     else if (!isTooLarge) {
       // mailparser makes an LF of each CRLF, once more here: with this it stores the text as it is.
-      const body = text.replaceAll('\r\n', '\r\r\n');
+      const body = withTableBreaks(text).replaceAll('\r\n', '\r\r\n');
       const source = Buffer.from(`Content-Type: text/html; charset=utf-8\r\n\r\n${body}`);
-      const converted = await simpleParser(source, { skipTextToHtml: true, keepCidLinks: true });
+      const converted = await parse(source, { skipTextToHtml: true, keepCidLinks: true });
       if (converted.textConversionError) htmlSkipped ??= 'could not be turned into text';
       made = converted.text || '';
     }
@@ -278,7 +374,8 @@ async function convertEntries(entries) {
  * HTML of over MAX_HTML_CHARS in all (then tried withoutBulk), or nested deeper than MAX_HTML_NESTING, is never turned
  * into text: the converter could then hold the server up, or end it. So mailparser never converts the source itself: it
  * only takes it apart, and convertEntries does the rest. The message is the sender's, untrusted: parsed as data, never
- * acted on.
+ * acted on. The text is without the bytes of files written into it (withoutEmbeddedBytes); `mail.text` still has them, so an
+ * update of a draft keeps them.
  *
  * @param source The message's source, whole or its start.
  * @param options `html` (default false): `mail.html` is wanted; beside plain text of over MAX_HTML_CHARS it is only the
@@ -294,9 +391,9 @@ export async function readMail(source, { html: wantsHtml = false, keepCidLinks =
   const input = new Source(source);
   // With 0 as its longest HTML mailparser converts none, and textConversionError says that it would have. Images are
   // left out, so the HTML is measured as the sender wrote it.
-  const mail = await simpleParser(input, { maxHtmlLengthToParse: 0, skipTextToHtml: true, keepCidLinks: true });
+  const mail = await parse(input, { maxHtmlLengthToParse: 0, skipTextToHtml: true, keepCidLinks: true });
   const plain = mail.text || '';
-  if (!mail.html) return { mail, text: plain, htmlSkipped: undefined };
+  if (!mail.html) return { mail, text: withoutEmbeddedBytes(plain), htmlSkipped: undefined };
   const isInText = mail.textConversionError !== undefined;
   const { tree } = input.parser;
   let text = plain;
@@ -315,7 +412,8 @@ export async function readMail(source, { html: wantsHtml = false, keepCidLinks =
     } else if (isInText || !tree) htmlSkipped = 'could not be turned into text';
   }
   // mailparser makes HTML of the plain text too, which for a very long one can take all the memory there is.
-  if (!wantsHtml || plain.length > MAX_HTML_CHARS) return { mail, text, htmlSkipped };
-  const whole = await simpleParser(source, { skipHtmlToText: true, keepCidLinks });
-  return { mail: { ...mail, html: whole.html || mail.html }, text, htmlSkipped };
+  const shown = { text: withoutEmbeddedBytes(text), htmlSkipped };
+  if (!wantsHtml || plain.length > MAX_HTML_CHARS) return { mail, ...shown };
+  const whole = await parse(source, { skipHtmlToText: true, keepCidLinks });
+  return { mail: { ...mail, html: whole.html || mail.html }, ...shown };
 }

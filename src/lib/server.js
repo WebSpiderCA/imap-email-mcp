@@ -31,6 +31,9 @@ import { MAX_ACCOUNTS } from './accounts.js';
 import { ATTACHMENTS_DISABLED } from './attachments.js';
 import { accountName, accountsOf, toolSelection, toolView } from './config.js';
 import { VERSION } from './constants.js';
+import { getErrorField, getErrorMessage } from './errors.js';
+import { codePointCut } from './format.js';
+import { withShortTimeout } from './imapClient.js';
 import { attachmentHandlers, attachmentTools } from './tools/attachments.js';
 import { draftHandlers, draftTools } from './tools/drafts.js';
 import { organiseHandlers, organiseTools } from './tools/organise.js';
@@ -167,8 +170,14 @@ function accountRefusal(name, account, args, accounts) {
 }
 
 /** An `account` value for a message: a string JSON-quoted and cut at 40 characters, anything else by its kind. */
+/** An unknown account's name, cut at 40 characters (code points). */
+const shortName = (name) => {
+  const end = codePointCut(name, 40);
+  return end === -1 ? name : `${name.slice(0, end)}...`;
+};
+
 const shownAccount = (v) =>
-  typeof v === 'string' ? JSON.stringify(v.length > 40 ? `${v.slice(0, 40)}...` : v) : `of type ${v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v}`;
+  typeof v === 'string' ? JSON.stringify(shortName(v)) : `of type ${v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v}`;
 
 /**
  * The account a call names, and its arguments without `account`; or the refusal. With one account `account` may be
@@ -227,21 +236,44 @@ function singleAccountOnly(tool, accounts, args) {
 }
 
 /**
+ * The most time one account has in a read across accounts, 10 minutes: a server that keeps sending but never answers would
+ * otherwise hold up the accounts after it for ever. A listing takes seconds. An honest server can be busy for minutes with
+ * a search of a very large mailbox, and says so meanwhile, so the limit is well above that.
+ */
+const MAX_ACCOUNT_READ_MS = 10 * 60 * 1000;
+
+/** The longest time a timer takes, about 24 days: Node fires one with a longer time at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
  * An account's config for its part of a read across accounts (2.3 audit, AC1): its IMAP socket timeout (how long a
  * command may wait with nothing from the server) no longer than its connection timeout, so a server that greets and
  * then stalls ends only its own part, as failed, after IMAP_CONNECTION_TIMEOUT (15 s by default) instead of holding up
- * every account after it for IMAP_SOCKET_TIMEOUT (5 minutes). A server that keeps answering is never cut short.
+ * every account after it for IMAP_SOCKET_TIMEOUT (5 minutes). A server that keeps answering has MAX_ACCOUNT_READ_MS, or
+ * IMAP_SOCKET_TIMEOUT when that is longer.
+ *
+ * @param account The account's config, which is not changed.
+ * @return A copy with the shorter of the two timeouts as its socket timeout, and the limit (a test's own is kept).
  */
 function acrossAccounts(account) {
-  const { connectionTimeout, socketTimeout } = account.imap;
-  if (!(connectionTimeout < socketTimeout)) return account;
-  return { ...account, imap: { ...account.imap, socketTimeout: connectionTimeout } };
+  const { readLimit = Math.min(Math.max(MAX_ACCOUNT_READ_MS, account.imap.socketTimeout), MAX_TIMER_MS) } =
+    account.imap;
+  const short = withShortTimeout(account);
+  return { ...short, imap: { ...short.imap, readLimit } };
 }
+
+/** The error of an account whose read threw a value with no text. */
+const NO_ERROR_TEXT = 'the read failed, and the error has no text';
 
 /** The error of an account that timed out in a read across accounts (acrossAccounts), naming the bound. */
 function acrossError(account, err) {
-  const message = err?.message || String(err);
-  if (err?.code !== 'ETIMEOUT' && !/^Socket timeout/i.test(message)) return message;
+  let message;
+  try {
+    message = `${getErrorMessage(err)}`;
+  } catch {
+    return NO_ERROR_TEXT;
+  }
+  if (getErrorField(err, 'code') !== 'ETIMEOUT' && !/^Socket timeout/i.test(message)) return message;
   const { connectionTimeout, socketTimeout } = account.imap;
   if (!(connectionTimeout < socketTimeout)) return message;
   return (

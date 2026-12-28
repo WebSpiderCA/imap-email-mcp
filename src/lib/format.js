@@ -84,3 +84,92 @@ export function withoutFinalBreaks(text) {
   while (text[end - 1] === '\n') end -= text[end - 2] === '\r' ? 2 : 1;
   return text.slice(0, end);
 }
+
+/** The most characters (code points) of a subject a listing shows, and of one a message read whole does. */
+export const MAX_LISTED_SUBJECT = 500;
+
+export const MAX_READ_SUBJECT = 2000;
+
+/** The most characters (code points) of a Date header that isn't a date. */
+export const MAX_RAW_DATE = 100;
+
+/** A listing's From and To, which only tell the message apart from others. */
+export const LISTED_ADDRESSES = { count: 20, chars: 1000 };
+
+/** The addresses of a message read whole. */
+export const READ_ADDRESSES = { count: 100, chars: 10_000 };
+
+/** The most characters (code points) of one address's name, and of the address (RFC 5321 allows 254). */
+const MAX_NAME = 200;
+
+const MAX_ADDRESS = 320;
+
+/** The most characters (code points) of an attachment's filename, and how many of them are its end. */
+const MAX_FILENAME = 255;
+
+const FILENAME_END = 55;
+
+/**
+ * A sender's filename cut in the middle when it is very long: its end says what kind of file it is.
+ *
+ * @param filename The filename (untrusted), or undefined.
+ * @return The filename, at most MAX_FILENAME code points and "…"; undefined for undefined.
+ */
+export function shortFilename(filename) {
+  if (filename === undefined || codePointCut(filename, MAX_FILENAME) === -1) return filename;
+  const chars = [...filename];
+  return `${chars.slice(0, MAX_FILENAME - FILENAME_END).join('')}…${chars.slice(-FILENAME_END).join('')}`;
+}
+
+/** The most files or addresses that one list in a result has. */
+const MAX_IN_RESULT = 100;
+
+/**
+ * A result's list of files whose names a sender chose, with a limit, as get_email's attachments have.
+ *
+ * @param field The list's name in the result.
+ * @param files The files; a `filename` is shortened when it is very long.
+ * @return The field, and `<field>_not_listed` when there are more files than MAX_IN_RESULT; no field without files.
+ */
+export function shownFiles(field, files) {
+  if (!files.length) return {};
+  const list = files.slice(0, MAX_IN_RESULT).map((file) => ({ ...file, filename: shortFilename(file.filename) }));
+  return { [field]: list, ...(files.length > list.length ? { [`${field}_not_listed`]: files.length - list.length } : {}) };
+}
+
+/**
+ * Whom the SMTP server took and refused, for a result: an email can have thousands of recipients.
+ *
+ * @param info What sendMessage gave.
+ * @return `accepted` and `rejected`, at most MAX_IN_RESULT of each, and `accepted_not_listed` or `rejected_not_listed`
+ *   with how many more there are.
+ */
+export function sentTo({ accepted, rejected }) {
+  const out = {};
+  for (const [field, list] of Object.entries({ accepted, rejected })) {
+    out[field] = list.slice(0, MAX_IN_RESULT);
+    if (list.length > MAX_IN_RESULT) out[`${field}_not_listed`] = list.length - MAX_IN_RESULT;
+  }
+  return out;
+}
+
+/**
+ * An address list as formatAddresses writes it, with a limit; how many addresses were left out is always said.
+ *
+ * @param list The addresses, as imapflow's envelope or mailparser gives them.
+ * @param limits How much is shown.
+ * @return The list as text, " +<n>" at its end when n more aren't shown (the first always is), and a very long name or
+ *   address cut with "…"; undefined when there is no list or it is empty.
+ */
+export function shortAddresses(list, { count, chars }) {
+  if (!list || !list.length) return undefined;
+  const shown = [];
+  let length = 0;
+  for (const { name, address } of list.slice(0, count)) {
+    const text = formatAddress({ name: shortText(name, MAX_NAME), address: shortText(address, MAX_ADDRESS) });
+    length += text.length;
+    if (shown.length && length > chars) break;
+    shown.push(text);
+  }
+  return shown.join(', ') + (shown.length < list.length ? ` +${list.length - shown.length}` : '');
+}

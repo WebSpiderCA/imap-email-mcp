@@ -448,3 +448,146 @@ describe('an email with only HTML inside a multipart', () => {
     assert.equal(found?.html_skipped, undefined);
   });
 });
+
+describe('an email that mailparser refuses to read', () => {
+  it('the error says what still works', async (t) => {
+    const imap = await startImap('gmail');
+    t.after(() => new Promise((done) => imap.close(() => done())));
+    const { port } = imap.address();
+    const parts = mime('mixed', Array(1100).fill('Content-Type: text/plain\r\n\r\nx'));
+    await appendRaw(port, 'Archive', message('parts', parts), []);
+    await appendRaw(port, 'Archive', message('header', `X-Long: ${'x'.repeat(1_100_000)}\r\n\r\nx`), []);
+    const client = await connectMcp(envFor(port));
+    t.after(() => client.close());
+    for (const uid of [1, 2]) {
+      const { error } = await call(client, 'get_email', { uid, folder: 'Archive' });
+      assert.match(
+        error,
+        /^Error: This email has too many parts, or too long a header, to be read \(Max .* exceeded\)\. list_emails and search_emails still show .*, and download_attachment still saves its attachments\.$/
+      );
+    }
+    assert.equal((await call(client, 'list_emails', { folder: 'Archive' })).messages.length, 2);
+  });
+});
+
+describe('what an email has in it besides words', () => {
+  let imap;
+  let client;
+  let port;
+  const bytes = 'A'.repeat(60_000);
+  const picture = `data:image/png;base64,${bytes}`;
+  const leftOut = 'data:image/png;base64,[left out]';
+  const invitation =
+    'Content-Type: text/calendar; charset=utf-8; method=REQUEST; name=i.ics\r\nContent-Disposition: attachment; filename=i.ics\r\n\r\nBEGIN:VCALENDAR';
+
+  /** The newest message in a folder. */
+  const last = async (folder) => {
+    const found = (await inspect(port, folder)).at(-1);
+    assert.ok(found);
+    return found;
+  };
+
+  /** Stores a message in INBOX. Returns its UID. */
+  const receive = async (id, rest) => {
+    await appendRaw(port, 'INBOX', message(id, rest), []);
+    return (await last('INBOX')).uid;
+  };
+
+  before(async () => {
+    imap = await startImap('gmail');
+    ({ port } = imap.address());
+    client = await connectMcp(envFor(port));
+  });
+
+  after(async () => {
+    await client.close();
+    await new Promise((done) => imap.close(() => done()));
+  });
+
+  it("a table's cells and rows are kept apart", async () => {
+    for (const [html, expected] of [
+      ['<table><tr><th>Item</th><th>Qty</th></tr><tr><td>Tea</td><td>12</td><td>34</td></tr></table>', 'Item Qty\nTea 12 34'],
+      ['<TABLE><TR class="a"><TD>Tea<TD>12<TR><TD>Milk<TD>3</TABLE>after', 'Tea 12\nMilk 3\n\nafter'],
+      // A table that only places blocks has no more empty lines than before.
+      ['<table><tr><td><p>One</p></td></tr><tr><td><p>Two</p></td></tr></table>', 'One\n\nTwo'],
+      ['<table><tr><td><div>Tax</div></td><td><div>$9</div></td></tr></table>', 'Tax\n$9'],
+      // An end tag too many ends nothing.
+      ['<blockquote><table><tr><td>a</div></td><td>b</td></tr></table>c</blockquote>', '> a b\n> \n> c'],
+    ])
+      assert.equal((await readMail(Buffer.from(HTML + html))).text, expected, html);
+  });
+
+  it('a blank in an end tag changes nothing in a table', async () => {
+    const table = '<table><tr><td>12</td><td>34</td></tr><tr><th>a</th><td>b</td></tr></table><p>end</p>';
+    /** The text that get_email gives for this HTML. */
+    const textOf = async (html) =>
+      (await call(client, 'get_email', { uid: await receive('table', `${HTML}${html}\r\n`) })).text.trim();
+    const expected = await textOf(table);
+    assert.match(expected, /^12 34\s+a b\s+end$/);
+    for (const html of [
+      table.replaceAll(/<\/(\w+)>/g, '</$1 >'),
+      table.replaceAll(/<\/(\w+)>/g, '</$1\r\n>'),
+      table.replaceAll('</td><td>', '</td ><td class="x">').replace('</tr><tr>', '<tr id="y">'),
+      table.replaceAll('</td>', '</td x=1></b >'),
+    ])
+      assert.equal(await textOf(html), expected, html);
+  });
+
+  it("a picture of megabytes written into an email doesn't stop it from being read or updated", async () => {
+    const { drafts } = LAYOUTS.gmail;
+    const large = `data:image/png;base64,${'A'.repeat(7_000_000)}`;
+    const folded = `data:image/png;base64,${'A'.repeat(53)}${`\r\n${'B'.repeat(76)}`.repeat(90_000)}`;
+    for (const [rest, expected] of [
+      [`\r\nSee ${large} here\r\n`, `See ${leftOut} here`],
+      [`\r\nSee ${folded}\r\nhere\r\n`, `See ${leftOut}\nhere`],
+      [`${HTML}<p>See</p><img src="${large}"><p>here</p>\r\n`, null],
+    ]) {
+      const email = await call(client, 'get_email', { uid: await receive('large', rest), include_html: true });
+      assert.equal(email.error, undefined);
+      if (expected) assert.equal(email.text.trim(), expected);
+      else assert.ok(email.html.includes(`src="${leftOut}"><p>here</p>`));
+      await appendRaw(port, drafts, message('own', rest), ['\\Draft']);
+      const res = await call(client, 'update_draft', { uid: (await last(drafts)).uid, subject: 'new' });
+      assert.equal(res.updated, true, res.error);
+    }
+  });
+
+  it('the bytes of a picture written into the text or the HTML are left out, and the words after it are shown', async () => {
+    const folded = `data:image/png;base64,${'A'.repeat(76)}\r\n${'B'.repeat(76)}`;
+    for (const [rest, expected] of [
+      [`\r\nSee ${picture} here\r\n`, `See ${leftOut} here`],
+      [`\r\nSee ${folded}\r\nhere\r\n`, `See ${leftOut}\nhere`],
+      [`${HTML}<p>See</p><img alt="logo" src="${picture}"><p>here</p>\r\n`, `See\n\nlogo\n[${leftOut}]\n\nhere`],
+      ['\r\nSee data:image/gif;base64,R0lGODlhAQABAAAAACw= here\r\n', 'See data:image/gif;base64,R0lGODlhAQABAAAAACw= here'],
+    ]) {
+      const uid = await receive('picture', rest);
+      const email = await call(client, 'get_email', { uid, include_html: rest.startsWith(HTML) });
+      assert.equal(email.text.trim(), expected);
+      assert.equal(email.text_truncated, undefined);
+      if (rest.startsWith(HTML)) assert.ok(email.html.includes(`src="${leftOut}"><p>here</p>`), email.html);
+      const [listed] = (await call(client, 'list_emails', { limit: 1 })).messages;
+      assert.doesNotMatch(String(listed.preview), /A{20}|B{20}/);
+    }
+  });
+
+  it('update_draft keeps such a picture in the part that it leaves', async () => {
+    const { drafts } = LAYOUTS.gmail;
+    await appendRaw(port, drafts, message('own', `\r\nSee ${picture} here\r\n`), ['\\Draft']);
+    const res = await call(client, 'update_draft', { uid: (await last(drafts)).uid, subject: 'new' });
+    assert.equal(res.updated, true, res.error);
+    assert.equal(String((await last(drafts)).parsed.text).trim(), `See ${picture} here`);
+  });
+
+  it("an invitation's file still asks for an answer", async () => {
+    const { drafts } = LAYOUTS.gmail;
+    const rest = mime('mixed', ['Content-Type: text/plain\r\n\r\nCome', invitation]);
+    await appendRaw(port, drafts, message('own', rest), ['\\Draft']);
+    const kept = await call(client, 'update_draft', { uid: (await last(drafts)).uid, subject: 'new' });
+    assert.equal(kept.updated, true, kept.error);
+    assert.match((await last(drafts)).raw, /Content-Type: text\/calendar; charset=utf-8; method=REQUEST;/);
+    const uid = await receive('invitation', rest);
+    const forwarded = await call(client, 'create_draft', { forward_uid: uid, to: 'bob@example.com', body: 'x' });
+    assert.equal(forwarded.created, true, forwarded.error);
+    assert.match((await last(drafts)).raw, /Content-Type: text\/calendar; charset=utf-8; method=REQUEST;/);
+  });
+});

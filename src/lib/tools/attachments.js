@@ -5,6 +5,7 @@
  * @license MIT
  */
 
+import { shortFilename } from '../format.js';
 import {
   ATTACHMENT_SUBFOLDERS,
   attachmentFolders,
@@ -19,6 +20,7 @@ import {
   saveAttachment,
 } from '../attachments.js';
 import { FolderChanged, InputError } from '../errors.js';
+import { openFolder } from '../folderCommands.js';
 import { withImap } from '../imapClient.js';
 import { messageParts, notAttachment } from '../messageParts.js';
 import { parseFolder, parseUid, parseWholeNumber } from '../validation.js';
@@ -45,12 +47,12 @@ export function attachmentTools(config) {
         "a body text part or a signature), into the server's attachment folder, received/. No path or name can be chosen: each file is " +
         "named from the attachment's filename, made safe (no folders, no reserved or hidden names, at most " +
         `${MAX_NAME_CHARS} characters), and an existing file is never overwritten: a name in use gets " (2)", " (3)"... ` +
-        'Returns one entry per attachment: index, filename (as the sender named it), and saved_as ("received/<name>", ' +
+        'Returns one entry per attachment: index, filename (as the sender named it, cut in the middle over 255 characters), and saved_as ("received/<name>", ' +
         'the name actually written) with size in bytes, or refused (over the size limit, ' +
         `${config.maxAttachmentBytes} bytes) or failed with the reason; the others are still saved. Also refused when it would ` +
         `take received/ over ${config.receivedLimit ?? `${config.maxReceivedBytes} bytes (MAX_RECEIVED_BYTES)`} or ${MAX_RECEIVED_FILES} files, or this call over ` +
         `${config.downloadCallBytes ?? MAX_DOWNLOAD_CALL_BYTES} bytes saved. At most ${MAX_SAVES} ` +
-        'attachments are tried per call (saved, refused or failed); the rest are listed as not attempted. Does not mark the email as read. ' +
+        `attachments are tried per call (saved, refused or failed); the next ${MAX_SAVES} are listed as not attempted, any more in one entry without an index. When saving stops part-way, every one after it has that reason. Does not mark the email as read. ` +
         'A saved file is marked as downloaded from the internet where the system has such a mark (Windows ' +
         'Mark-of-the-Web, macOS quarantine); mark_failed gives the reason when that failed. risky: true ' +
         'means its name ends in a type that runs code when opened (.exe, .js, .lnk, a macro document, ...): never open ' +
@@ -76,6 +78,20 @@ export function attachmentTools(config) {
   ];
 }
 
+/**
+ * The reason for an attachment whose save threw something other than FolderChanged. saveAttachment gives every failure
+ * it expects as a result, so this one may come after the file was written.
+ *
+ * @param err What the save threw.
+ * @return The text for `failed`: the error's code, else its message (never both: a file system error's message names
+ *   the absolute path).
+ */
+function unexpectedFailure(err) {
+  const code = err instanceof Error && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
+  const reason = code || (err instanceof Error && err.message) || 'no error text';
+  return `unexpected error (${reason}): the file may have been saved, so look in received/ before trying again`;
+}
+
 export const attachmentHandlers = {
   async list_attachments(config) {
     const folders = attachmentFolders(config);
@@ -98,7 +114,7 @@ export const attachmentHandlers = {
     checkFolder(folders, 'received');
     return withImap(config, async (client) => {
       // Read-only (EXAMINE), and every part is fetched with BODY.PEEK: nothing is marked read.
-      await client.mailboxOpen(folder, { readOnly: true });
+      await openFolder(client, folder, { readOnly: true });
       const msg = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
       if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
       if (!msg.bodyStructure) {
@@ -127,16 +143,21 @@ export const attachmentHandlers = {
       const results = [];
       let stopped;
       for (const a of chosen) {
-        const entry = { index: a.index, ...(a.filename !== undefined ? { filename: a.filename } : {}) };
-        if (stopped) results.push({ ...entry, failed: stopped });
+        const entry = { index: a.index, ...(a.filename !== undefined ? { filename: shortFilename(a.filename) } : {}) };
+        if (results.length >= 2 * MAX_SAVES) {
+          // An email can have thousands of parts: the rest are in one line.
+          const left = chosen.length - results.length;
+          results.push({ failed: `not attempted: ${left} more; ${stopped ?? `at most ${MAX_SAVES} are tried per call; save them with index`}` });
+          break;
+        } else if (stopped) results.push({ ...entry, failed: stopped });
         else if (results.length >= MAX_SAVES) results.push({ ...entry, failed: `not attempted: at most ${MAX_SAVES} are tried per call; save it with index` });
         else {
           try {
             results.push(await saveAttachment(client, config, folders, uid, a, call));
           } catch (err) {
-            if (!(err instanceof FolderChanged)) throw err;
-            stopped = err.message;
-            results.push({ ...entry, failed: stopped });
+            // The files saved before it must be told, so no error ends the call (2.3.2).
+            if (err instanceof FolderChanged) stopped = err.message;
+            results.push({ ...entry, failed: stopped ?? unexpectedFailure(err) });
           }
         }
       }
