@@ -122,6 +122,8 @@ drafts that they used to take (all under Changed below). Results have more in th
   4 KB of HTML hold no text, up to 32 KB are read now; also when the server sent less than that of a part it says is longer.
   The invisible characters that pad many newsletters (`&zwnj;`, soft
   hyphens) are left out of every preview, so they no longer take its 160 characters.
+- **A forward that Gmail or Thunderbird saved as a draft gets your signature** when `update_draft` gives it a new body that
+  keeps the forwarded text. The signature of the forwarded email's sender was taken for yours, so yours was left out.
 
 ### Security
 
