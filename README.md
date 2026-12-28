@@ -253,7 +253,9 @@ a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_
   others with `sent: true`. A line break separates addresses as a comma does now. Anything else that can't be read, also an
   address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft`
   and `update_draft` answer with `to`, `cc` and `bcc` as saved. `update_draft` refuses a stored draft with such a recipient
-  too, or one that is in the name of the next after a quote that is out of place, until you give that field again, and keeps a group that names no one (`undisclosed-recipients:;`), which it dropped.
+  too, until you give that field again, and keeps a group that names no one (`undisclosed-recipients:;`), which it dropped.
+  A double quote that is out of place, as in `5" pipes <bob@example.com>, 6" pipes <cat@example.com>`, is refused in both,
+  since it can hide a recipient: write such a name as `"5\" pipes" <bob@example.com>`.
   A group with addresses in it (`Team: ann@example.com, bob@example.com;`) is saved and sent as its addresses, without its
   name. A list shows a group without the empty `<>` that followed its name.
 - **`mark_email` says when the server refused a change**: `not_updated: [uid]` and, when the server gave one,

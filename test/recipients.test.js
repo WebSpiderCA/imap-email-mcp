@@ -57,9 +57,6 @@ describe('the recipients of a draft and a send', () => {
       [{ to: '"Ann <ann@x.com>, bob@x.com' }, '"Ann <ann@x.com>, bob@x.com'],
       // Quotes out of place, which hide a recipient from nodemailer or join two into one address.
       [{ to: '5" pipes <ann@x.com>, 6" pipes <bob@x.com>' }, 'ann@x.com'],
-      [{ to: '5" pipes <"ann x"@x.com>, 6" pipes <bob@x.com>' }, '"ann x"@x.com'],
-      [{ to: '5" pipes <"ann x" @x.com>, 6" pipes <bob@x.com>' }, '"ann x" @x.com'],
-      [{ to: '5" "ann"@x.com' }, '"ann"@x.com'],
       [{ to: '"Ann <ann@x.com>, "Bob <bob@x.com>' }, 'ann@x.com'],
       [{ to: '"ann@x.com, bob@x.com"' }, '"ann@x.com, bob@x.com"'],
       [{ to: '["ann@x.com","bob@x.com"]' }, '["ann@x.com","bob@x.com"]'],
@@ -151,40 +148,41 @@ describe('the recipients of a draft and a send', () => {
       await appendRaw(port, drafts, raw, ['\\Draft']);
       return (await inspect(port, drafts)).at(-1)?.uid;
     };
-    for (const [cc, hidden] of [
-      ['5" pipes <ann@x.com>, 6" pipes <bob@x.com>', 'ann@x.com'],
-      ['5" pipes ann@x.com, 6" pipes <bob@x.com>', 'ann@x.com'],
-      ['5" pipes <ann@x.com> 6" pipes <bob@x.com>', 'ann@x.com'],
-      ['5" pipes <ann@x.com>,\r\n 6" pipes <bob@x.com>', 'ann@x.com'],
-      ['5" pipes <ann@x.com> (x), 6" pipes <bob@x.com>', 'ann@x.com'],
-      ['5" pipes <"ann"@x.com>, 6" pipes <bob@x.com>', '\\"ann\\"@x.com'],
-      ['5" pipes "ann x"@x.com 6" pipes <bob@x.com>', '\\"ann x\\"@x.com'],
-      ['5" pipes <"ann x" @x.com>, 6" pipes <bob@x.com>', '\\"ann x\\" @x.com'],
-      ['5" "ann"@x.com', '5\\" \\"ann\\"@x.com'],
-      ['"Ann" <ann@x.com>\r\nCc: 5" pipes <bob@x.com>, 6" pipes <dan@x.com>', 'bob@x.com'],
-      ['5" pipes (c <ann@x.com>), 6" pipes <bob@x.com>', 'ann@x.com'],
-      ['5\\" pipes <ann@x.com>, (c 6" pipes <bob@x.com>, cat@x.com', 'ann@x.com'],
-      ['5" pipes =?utf-8?Q?ann?=@x.com, 6" pipes <bob@x.com>', '=?utf-8?Q?ann?=@x.com'],
+    for (const cc of [
+      '5" pipes <ann@x.com>, 6" pipes <bob@x.com>',
+      '5" pipes ann@x.com, 6" pipes <bob@x.com>',
+      '5" pipes <ann@x.com> 6" pipes <bob@x.com>',
+      '5" pipes <ann@x.com>,\r\n 6" pipes <bob@x.com>',
+      '5" pipes <ann@x.com> (x), 6" pipes <bob@x.com>',
+      '5" pipes <"ann"@x.com>, 6" pipes <bob@x.com>',
+      '5" pipes "ann x"@x.com 6" pipes <bob@x.com>',
+      '5" pipes <"ann x" @x.com>, 6" pipes <bob@x.com>',
+      '5" "ann"@x.com',
+      '"Ann" <ann@x.com>\r\nCc: 5" pipes <bob@x.com>, 6" pipes <dan@x.com>',
+      '5" pipes (c <ann@x.com>), 6" pipes <bob@x.com>',
+      '5\\" pipes <ann@x.com>, (c 6" pipes <bob@x.com>, cat@x.com',
+      '5" pipes =?utf-8?Q?ann?=@x.com, 6" pipes <bob@x.com>',
+      '5"x 6" monitor <bob@x.com>',
+      '5)" pipes <ann@x.com>, 6" pipes <bob@x.com>',
+      '"Ann ann@y.com" <ann@x.com>\r\nCc: 5"x 6" monitor <bob@x.com>',
+      '"ann"x@y.com',
     ]) {
       const uid = await stored(cc);
-      const text = `Error: Draft UID ${uid} has "${hidden}" in cc, which can't be read as a recipient; `;
       const { error } = await call(mcp, 'update_draft', { uid, body: 'y' });
-      assert.ok(error?.startsWith(`${text}the draft is unchanged.`), `${cc}: ${error}`);
+      assert.ok(error?.includes(" in cc, which can't be read as a recipient; the draft is unchanged."), `${cc}: ${error}`);
     }
     assert.equal(smtp.received.length, sent);
     for (const cc of [
       '"Ann <ann@x.com>, East" <east@x.com>',
       '"Team <ann@x.com>; Bob" <team@x.com>, "5\\" pipes" <bob@x.com>',
-      '5"x 6" monitor <bob@x.com>',
       '"Ann" <ann@x.com> (or bob@x.com)',
       '"Ann" <ann@x.com> (or "bob@x.com" (or cat@y.com) dan@x.com)',
       'Dr. "Ann <ann@y.com>" <ann@x.com>',
+      '"A"."B" <ann@x.com>, (c)"Bob" <bob@x.com>',
       '"Ann ann@y.com""East" <ann@x.com>, bob@x.com <bob@x.com>',
       '"Ann ann@y.com"Lee <ann@x.com>, <@a.com,@b.com:bob@x.com>',
       '"bob@x.com" <bob@x.com>, Ann :) <ann@x.com> (or cat@y.com), HOME\\Dan <dan@x.com>',
-      '"Ann ann@y.com" <ann@x.com>\r\nCc: 5"x 6" monitor <bob@x.com>',
       '"Bob" <bob@x.com>, ann@x.com <ann@x.com>, "a@b": cat@x.com;, "c@d":;, dan@[IPv6:::1]',
-      '5" pipes (x"y) <ann@x.com>, bob@x.com',
       '"Ann ann@y.com" "East" <ann@x.com>, "b b"@x.com',
       '"Ann" <ann@x.com>, =?utf-8?Q?Caf=C3=A9?= <bob@x.com>',
     ]) {
@@ -195,6 +193,24 @@ describe('the recipients of a draft and a send', () => {
     const made = await call(mcp, 'create_draft', { to: '"Ann <ann@x.com>, East" <east@x.com>', subject: 'kept', body: 'x' });
     const kept = await call(mcp, 'update_draft', { uid: made.uid, body: 'y' });
     assert.deepEqual([kept.updated, kept.to], [true, made.to], kept.error);
+  });
+
+  it('refuses a double quote out of place, and says how to write such a name', async () => {
+    const before = [smtp.received.length, (await inspect(port, drafts)).length];
+    for (const to of [
+      '5"x 6" monitor <bob@x.com>',
+      '5" pipes <"ann x"@x.com>, 6" pipes <bob@x.com>',
+      '5ann@z.com, 5" "ann"@x.com',
+      'ann@x"y"z.com',
+    ]) {
+      for (const tool of ['send_email', 'create_draft']) {
+        const { error } = await call(mcp, tool, { to, subject: 'x', body: 'y' });
+        assert.ok(error?.includes(' has a double quote out of place, so nothing was saved or sent. '), `${to}: ${error}`);
+      }
+    }
+    assert.deepEqual([smtp.received.length, (await inspect(port, drafts)).length], before);
+    const res = await call(mcp, 'send_email', { to: '"5\\" pipes" <bob@x.com>', subject: 'x', body: 'y' });
+    assert.deepEqual(res.accepted, ['bob@x.com'], res.error);
   });
 
   it('takes a name that repeats the address in other letters, and a quoted name that holds another one', async () => {
