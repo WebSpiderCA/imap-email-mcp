@@ -166,6 +166,8 @@ describe('the recipients of a draft and a send', () => {
       '5)" pipes <ann@x.com>, 6" pipes <bob@x.com>',
       '"Ann ann@y.com" <ann@x.com>\r\nCc: 5"x 6" monitor <bob@x.com>',
       '"ann"x@y.com',
+      '"ann"x (c) @y.com',
+      'J."Ann <ann@x.com>" <bob@x.com>',
     ]) {
       const uid = await stored(cc);
       const { error } = await call(mcp, 'update_draft', { uid, body: 'y' });
@@ -178,7 +180,7 @@ describe('the recipients of a draft and a send', () => {
       '"Ann" <ann@x.com> (or bob@x.com)',
       '"Ann" <ann@x.com> (or "bob@x.com" (or cat@y.com) dan@x.com)',
       'Dr. "Ann <ann@y.com>" <ann@x.com>',
-      '"A"."B" <ann@x.com>, (c)"Bob" <bob@x.com>',
+      '"A"."B" <ann@x.com>, (c)"Bob" <bob@x.com>, "C" ."D" <cat@x.com>, (c) . "E" <dan@x.com>',
       '"Ann ann@y.com""East" <ann@x.com>, bob@x.com <bob@x.com>',
       '"Ann ann@y.com"Lee <ann@x.com>, <@a.com,@b.com:bob@x.com>',
       '"bob@x.com" <bob@x.com>, Ann :) <ann@x.com> (or cat@y.com), HOME\\Dan <dan@x.com>',
@@ -201,6 +203,8 @@ describe('the recipients of a draft and a send', () => {
       '5"x 6" monitor <bob@x.com>',
       '5" pipes <"ann x"@x.com>, 6" pipes <bob@x.com>',
       '5ann@z.com, 5" "ann"@x.com',
+      '"ann"x @y.com',
+      '"ann"x (c) @y.com',
       'ann@x"y"z.com',
     ]) {
       for (const tool of ['send_email', 'create_draft']) {
