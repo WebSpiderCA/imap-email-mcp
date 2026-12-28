@@ -5053,6 +5053,63 @@ function emptyGroup(name) {
 const isWhole = (address, quoted) =>
   PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address)));
 
+/** What may stand before a quoted string, and after it: white space, list syntax, a dot, or for a local part its "@". */
+const BEFORE_QUOTED = /^[\s<>(),;:.]?$/;
+const AFTER_QUOTED = /^[\s<>(),;:.@"]?$/;
+
+/** An address with a quoted local part, from any quote but an escaped one. */
+const QUOTED_LOCAL = /(?<!\\)"(?:[^"\\]|\\.)*"@[^\s<>(),;"]+/gs;
+
+/** A word that a mail program encoded: a name, never an address. */
+const ENCODED_WORD = /=\?[^\s?]+\?[bq]\?[^\s?]*\?=/gi;
+
+/** Where the quoted string or the comment that starts at `start` ends: after its last character; -1 when it isn't closed. */
+function closedAt(text, start) {
+  const isComment = text.charAt(start) === '(';
+  let depth = 1;
+  for (let i = start + 1; i < text.length; i++) {
+    const char = text.charAt(i);
+    if (char === '\\') i++;
+    else if (isComment && char === '(') depth++;
+    else if (char === (isComment ? ')' : '"') && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/**
+ * Read the quotes and comments of a recipient header (RFC 5322).
+ *
+ * @param value The header's value, or a line of recipients.
+ * @return `text`: the value with a space for each comment. `isMisplaced`: whether a quote is out of place, inside a word as
+ *   in `5" pipes` or without its closing one, so that what follows it may be read as a name.
+ */
+function readQuotes(value) {
+  let text = '';
+  let last = ''; // text's last character: asking a long text for it over and over is slow
+  let isMisplaced = false;
+  for (let i = 0; i < value.length; ) {
+    const char = value.charAt(i);
+    let end = i + (char === '\\' ? 2 : 1);
+    if (char === '(') {
+      const close = closedAt(value, i);
+      // Like the parser, take one that isn't closed to the end.
+      text += ' ';
+      last = ' ';
+      i = close === -1 ? value.length : close;
+      continue;
+    }
+    if (char === '"') {
+      const close = BEFORE_QUOTED.test(last) ? closedAt(value, i) : -1;
+      if (close !== -1 && AFTER_QUOTED.test(value.charAt(close))) end = close;
+      else isMisplaced = true;
+    }
+    text += value.slice(i, end);
+    last = value.charAt(end - 1);
+    i = end;
+  }
+  return { text, isMisplaced };
+}
+
 /**
  * An address that a line has and a reading of it lacks: two addresses without a comma between them are read as one, or as
  * none, and a quote out of place hides a recipient in the name of the next.
@@ -5063,28 +5120,30 @@ const isWhole = (address, quoted) =>
  */
 function lostAddress(line, read) {
   const { quoted, words } = findAddresses(line);
+  const isLost = (text) => !read.has(unquoted(text));
   return (
-    quoted.find((text) => !read.has(unquoted(text))) ??
+    quoted.find(isLost) ??
     words.find(
       (text) => !(read.has(text) || read.has(text.replace(/^'|'$/g, ''))) || text.indexOf('@') !== text.lastIndexOf('@')
-    )
+    ) ??
+    // A quote out of place can pair with the first one of a quoted local part, which findAddresses then doesn't see.
+    (readQuotes(line).isMisplaced ? line.match(QUOTED_LOCAL)?.find(isLost) : undefined)
   );
 }
 
-/** What is no recipient in a header, and could look like one: a comment and an encoded word. Quoted strings are matched to be kept. */
-const NO_RECIPIENT = /"(?:[^"\\]|\\.)*(?:"|\\?$)|\((?:[^()"\\]|\\.)*\)|=\?[^\s?]+\?[bq]\?[^\s?]*\?=/gis;
-
 /**
  * A recipient that a stored To, Cc or Bcc header hides from every reader after a quote that is out of place, as in
- * `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is Bob alone. An address in a quoted name is no recipient.
+ * `5" pipes <ann@x.com>, 6" pipes <bob@x.com>`, which is Bob alone.
  *
  * @param value The header's value, as the message has it.
- * @return The address; undefined when there is none, as in any header without a quote.
+ * @return The address; undefined when there is none, as in any header whose quotes are all in place: an address in a
+ *   quoted name or in a comment is no recipient.
  */
 function hiddenRecipient(value) {
-  if (!value.includes('"')) return undefined;
-  const text = value.replace(NO_RECIPIENT, (part) => (part.startsWith('"') ? part : ' '));
-  return lostAddress(text, new Set(addressparser(text, { flatten: true }).map((r) => unquoted(r.address ?? ''))));
+  const { text, isMisplaced } = readQuotes(value);
+  if (!isMisplaced) return undefined;
+  const line = text.replace(ENCODED_WORD, ' ');
+  return lostAddress(line, new Set(addressparser(line, { flatten: true }).map((r) => unquoted(r.address ?? ''))));
 }
 
 /**
