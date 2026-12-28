@@ -20,7 +20,7 @@ review ends when no defect is left ([D75](PLAN-3.1.md#decisions), the rules in [
 | **B99** | Previews of newsletters | S | Built; reviewed by omp |
 | **B100** | `permanent: true` on Gmail really deletes | S | Built; reviewed by omp |
 | **B101** | A refusal gives the mail server's reason | S | Built; reviewed by omp |
-| **B102** | The faults found while the fixes were carried back to 2.x (D70) | M | Built |
+| **B102** | The faults found while the fixes were carried back to 2.x (D70) | M | Built; reviewed by omp, and all of 3.0.1 by pi |
 
 ## B96
 
@@ -230,6 +230,8 @@ connection lost while sending or moving, and mail servers without UIDPLUS or MOV
 | D71 | 2026-12-28 | The owner ("Yes update all packages to latest in 3.1"): 3.1 starts with two items that take every package to its latest version, `nodemailer` 11 included (B103, B104 in `PLAN-3.1.md`). `@types/node` follows the lowest Node.js supported, 22. This changes D60, by which 3.1 has features only. |
 
 ## Close
+
+Started by the owner on 2026-12-28, with pull request [#121](https://github.com/WebSpiderCA/imap-email-mcp/pull/121), after `omp` and `pi` had approved it (`pi`: no defect, two small remarks).
 
 The version in every place at once, as in [3.0's close](PLAN-3.0.md#close-after-b95-the-owner-starts-it-d36), then the merge, the tag
 `v3.0.1`, the GitHub Release and the email. The release's address changes with the version, in the README, the guide and the plugin

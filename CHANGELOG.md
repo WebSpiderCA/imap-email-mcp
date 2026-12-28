@@ -11,11 +11,19 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
-## [Unreleased]
+## [3.0.1] - 2026-12-28
 
-Newer dependencies, and fixes from the first tests on a real Gmail mailbox.
+PR [#121](https://github.com/WebSpiderCA/imap-email-mcp/pull/121), merging [#111](https://github.com/WebSpiderCA/imap-email-mcp/pull/111) (B96, B97), [#112](https://github.com/WebSpiderCA/imap-email-mcp/pull/112) (B98, B99), [#113](https://github.com/WebSpiderCA/imap-email-mcp/pull/113) (B100), [#114](https://github.com/WebSpiderCA/imap-email-mcp/pull/114) (B101) and [#120](https://github.com/WebSpiderCA/imap-email-mcp/pull/120) (B102); tag [`v3.0.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.1).
 
-**Compatibility:** nothing to change in an existing setup. No tool, argument, setting or result field was renamed or removed.
+Newer dependencies, and fixes from the first tests on a real Gmail mailbox. The fixes that apply to older versions are in
+[2.3.2](https://github.com/WebSpiderCA/imap-email-mcp/releases/tag/v2.3.2), [2.2.1](https://github.com/WebSpiderCA/imap-email-mcp/releases/tag/v2.2.1), [2.1.2](https://github.com/WebSpiderCA/imap-email-mcp/releases/tag/v2.1.2) and [2.0.2](https://github.com/WebSpiderCA/imap-email-mcp/releases/tag/v2.0.2) too.
+Those four are tagged on branches of their own, and each one's notes are with its release.
+
+**To update,** put the new address in your MCP client's configuration in place of the one for 3.0.0, and restart the client. The package, `@webspiderca/imap-email-mcp`,
+isn't on npm yet, so the address is that of the GitHub Release:
+`https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.1/webspiderca-imap-email-mcp-3.0.1.tgz`
+
+**Compatibility:** nothing else to change in an existing setup. No tool, argument, setting or result field was renamed or removed.
 On Gmail, `list_emails` with `hide_automated` can give `scanned` in place of `total_matches` (Fixed below). `send_draft` and `update_draft` refuse some stored drafts that they used to take (Changed below).
 
 ### Changed
@@ -699,7 +707,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Deleting, moving or replacing one message never purges other messages marked deleted (UID EXPUNGE where the server supports it; otherwise the original is only flagged).
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
-[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.1...v3.0.0
 [2.3.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.2.0...v2.3.0
