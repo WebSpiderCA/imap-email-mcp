@@ -4597,25 +4597,24 @@ const signatureHtml = (signature) => escapeHtml(signature).replace(/\n/g, '<br>'
  * The body with the signature after it: text + a blank line + "-- " + the signature, in the body's line endings
  * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> + the escaped signature. Trailing
  * line breaks of the body are trimmed first. A reply's quote goes after this, below the signature. In a body with a forwarded
- * text the signature goes above that text, one blank line before and after it, under the user's own words.
+ * text the signature goes above that text, with a blank line between, under the user's own words.
  */
 function withSignature({ text, html }, signature) {
   if (!signature) return { text, html };
   const body = text === undefined || text === null ? '' : String(text);
   const eol = body.includes('\r\n') ? '\r\n' : '\n';
-  const { own, forwarded } = splitForwardInText(withoutFinalBreaks(body));
+  const textParts = splitForwardInText(withoutFinalBreaks(body));
   const signed = {
     text:
-      `${own ? `${own}${eol}${eol}` : ''}-- ${eol}${signature.replace(/\n/g, eol)}` +
-      (forwarded ? `${eol}${eol}${forwarded}` : ''),
+      `${textParts.own ? `${textParts.own}${eol}${eol}` : ''}-- ${eol}${signature.replace(/\n/g, eol)}` +
+      (textParts.forwarded ? `${eol}${eol}${textParts.forwarded}` : ''),
     html,
   };
   if (html !== undefined && html !== null && html !== '') {
     const parts = splitForwardInHtml(String(html));
-    // A blank line below the signature, of which the forwarded text may have a part already.
-    const breaks = /^(?:<br\b[^<>]{0,100}>\s{0,20}){0,2}/i.exec(parts.forwarded)?.[0].match(/<br/gi)?.length ?? 0;
-    const space = parts.forwarded ? '<br>'.repeat(2 - breaks) : '';
-    signed.html = `${parts.own ? `${parts.own}<br><br>` : ''}-- <br>${signatureHtml(signature)}${space}${parts.forwarded}`;
+    const own = parts.own.trim() || !parts.forwarded ? `${parts.own}<br><br>` : '';
+    const forwarded = parts.forwarded && `<br><br>${parts.forwarded.replace(BREAKS_FIRST, '')}`;
+    signed.html = `${own}-- <br>${signatureHtml(signature)}${forwarded}`;
   }
   return signed;
 }
@@ -4629,12 +4628,14 @@ const lfText = (text) => withoutFinalBreaks(String(text ?? '').replace(/\r\n?/g,
  */
 const FORWARD_STARTS = '-{4,40} Forwarded message -{4,40}';
 const FORWARD_IN_TEXT = new RegExp(`^${FORWARD_STARTS}[ \\t]{0,20}$`, 'im');
-/** The same in HTML: a line of its own, in whatever element it is. */
+/** The same in HTML, between tags or line breaks, in whatever element it is. */
 const FORWARD_IN_HTML = `(?:^|[>\\n])\\s{0,20}${FORWARD_STARTS}\\s{0,20}(?=[<\\n]|$)`;
-/** The line above a signature in HTML, as withSignature writes it. */
-const SIGNATURE_IN_HTML = '(?:^|<br>)-- (?=<br>)';
+/** The line above a signature in HTML. */
+const SIGNATURE_IN_HTML = '-- <br>';
+/** The line breaks that some HTML starts with: no more than forwardStartInHtml goes back over. */
+const BREAKS_FIRST = /^(?:<br\b[^<>]{0,1000}>\s{0,20}){0,50}/i;
 /** An element's start or a line break at the end of some HTML, as a forwarded text has right before its first line. */
-const ELEMENT_BEFORE = /<(?:div|p|span|font|br)\b[^<>]{0,1000}>\s{0,20}$/i;
+const ELEMENT_BEFORE = /<(?:div|p|span|font|b|i|strong|em|br)\b[^<>]{0,1000}>\s{0,20}$/i;
 /** How much HTML is given to ELEMENT_BEFORE: more than the longest that it matches. */
 const MAX_ELEMENT_CHARS = 1100;
 /** The most elements looked at before a forwarded text's first line; mail programs have a few. */
@@ -4701,15 +4702,16 @@ function splitForwardInHtml(html) {
 
 /**
  * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
- * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>). Null when there is none (or nothing follows it). A reply's block runs on
+ * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or its first "-- <br>" when only a forwarded text follows. Null when there is none (or nothing follows it). A reply's block runs on
  * through the quote below the signature, which an edit of the draft's own body keeps too. In a draft with a forwarded text, only
  * what is above that text is searched and taken: a "-- " line below it is most likely its sender's (R2.2, CS7).
  */
 function storedSignatureBlocks(stored) {
   const text = `\n${splitForwardInText(lfText(stored.text)).own}`;
   const ti = text.lastIndexOf('\n-- \n');
-  const html = splitForwardInHtml(String(stored.html || '')).own;
-  const line = matchesOutsideQuotes(html, SIGNATURE_IN_HTML).at(-1);
+  const { own: html, forwarded } = splitForwardInHtml(String(stored.html || ''));
+  // First in the HTML, the line is withSignature's only above a forwarded text.
+  const line = matchesOutsideQuotes(html, `${forwarded ? '(?:^|<br>)' : '<br>'}-- (?=<br>)`).at(-1);
   return {
     text: ti === -1 ? null : text.slice(ti + 5) || null,
     html: line ? html.slice(line.end + '<br>'.length) || null : null,
@@ -4727,12 +4729,24 @@ const textHasSignature = (text, signature, stored) => {
   const own = `${splitForwardInText(t).own}\n`;
   return t.includes(`\n-- \n${signature}\n`) || Boolean(stored && own.includes(`\n-- \n${stored}\n`));
 };
+/**
+ * Whether some HTML has "-- <br>" and then `block` as whole lines, outside a quote (matchesOutsideQuotes).
+ *
+ * @param html The HTML to search.
+ * @param block The signature as HTML.
+ * @return true when it has.
+ */
+function hasHtmlBlock(html, block) {
+  return matchesOutsideQuotes(html, SIGNATURE_IN_HTML).some(({ end }) => {
+    const next = end + block.length;
+    return html.startsWith(block, end) && (block.endsWith('>') || /^\s*(?:<|$)/.test(html.slice(next, next + MAX_ELEMENT_CHARS)));
+  });
+}
+
 /** The same in HTML: "-- <br>" then the current signature escaped, or the stored draft's own block. */
 const htmlHasSignature = (html, signature, stored) => {
   const h = String(html ?? '');
-  return (
-    h.includes(`-- <br>${signatureHtml(signature)}`) || Boolean(stored && splitForwardInHtml(h).own.includes(`-- <br>${stored}`))
-  );
+  return hasHtmlBlock(h, signatureHtml(signature)) || (stored !== null && hasHtmlBlock(splitForwardInHtml(h).own, stored));
 };
 
 /** Whether reply_to_uid is given: null counts as not given, as for every other optional argument (2.1.1, CO10). */
