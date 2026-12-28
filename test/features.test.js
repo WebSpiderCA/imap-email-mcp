@@ -90,33 +90,48 @@ describe('drafts and sending them, with the fixes of 2.1.2', () => {
     });
   });
 
-  it("a forwarded message that a mail program saved as a draft: its sender's signature isn't taken for the owner's", async () => {
+  it("a forward that another mail program saved as a draft: its sender's signature isn't taken for the owner's, which goes above it", async () => {
     const { base, dir } = attachmentRoot();
+    const own = join(dir, 'sig.txt');
+    writeFileSync(own, 'Old Me');
     try {
-      const file = join(dir, 'signature.txt');
-      writeFileSync(file, 'Me, Inc.');
-      await withServers({ settings: { SIGNATURE_FILE: file } }, async ({ mcp, port }) => {
-        const top = 'From: testuser@example.com\r\nTo: bob@example.com\r\nSubject: Fwd: plan\r\nMIME-Version: 1.0\r\n';
+      await withServers({ settings: { SIGNATURE_FILE: own } }, async ({ mcp: client, port }) => {
+        const latest = async (subject) => (await inspect(port, drafts)).filter((m) => m.parsed.subject === subject && !m.flags.includes('\\Deleted')).at(-1);
         // Gmail's line, its older one, and Thunderbird's
         for (const line of ['---------- Forwarded message ---------', '---------- Forwarded message ----------', '-------- Forwarded Message --------']) {
-          const theirs = `${line}\nFrom: Ann <ann@example.com>\n\nhello\n\n-- \nAnn, Ltd.\n`;
-          const uid = await put(port, drafts, `${top}\r\nsee below\r\n\r\n${theirs.replaceAll('\n', '\r\n')}`, ['\\Draft']);
-          const res = await call(mcp, 'update_draft', { uid, body: `see page 2\n\n${theirs}` });
-          assert.ok(!res.error, res.error);
-          const { text } = (await inspect(port, drafts)).at(-1).parsed;
-          assert.match(text, /^see page 2\n/);
-          assert.match(text, /\n-- \nAnn, Ltd\.\n\n-- \nMe, Inc\.\n$/, `${line}: the owner has a signature of their own`);
-          // The new version has it, so another change doesn't add a second one.
-          const again = await call(mcp, 'update_draft', { uid: res.new_uid, body: text });
-          assert.ok(!again.error, again.error);
-          assert.equal((await inspect(port, drafts)).at(-1).parsed.text.split('Me, Inc.').length, 2);
-
-          const html = `<div class="quote"><div dir="ltr" class="attr">${line}<br>From: Ann</div>hello<br>-- <br>Ann, Ltd.</div>`;
-          const inHtml = await put(port, drafts, `${top}Content-Type: text/html; charset=utf-8\r\n\r\n<p>see below</p>${html}`, ['\\Draft']);
-          const made = await call(mcp, 'update_draft', { uid: inHtml, html: `<p>see page 2</p>${html}` });
-          assert.ok(!made.error, made.error);
-          assert.match(String((await inspect(port, drafts)).at(-1).parsed.html), /Ann, Ltd\.[^]*-- <br>Me, Inc\./, `${line}, HTML`);
+          const text = `${line}\nFrom: Ann <ann@example.com>\n\nhi\n\n-- \nAnn, Ltd.`;
+          const html = `<div class="quote"><div dir="ltr" class="attr">${line}<br>From: Ann</div>hi<br>-- <br>Ann, Ltd.</div>`;
+          for (const [type, field, theirs, signature] of [
+            ['plain', 'body', `\n\n${text}`, '\n\n-- \n'],
+            ['html', 'html', html, '<br><br>-- <br>'],
+          ]) {
+            writeFileSync(own, 'Old Me');
+            const subject = `Fwd: ${type} ${line}`;
+            const head = `To: bob@example.com\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/${type}; charset=utf-8`;
+            await appendRaw(port, drafts, `${head}\r\n\r\n${`see below${theirs}`.replaceAll('\n', '\r\n')}`, ['\\Draft']);
+            const saved = async () => {
+              const { parsed } = await latest(subject);
+              return String(field === 'html' ? parsed.html : parsed.text).trimEnd();
+            };
+            const change = async (value) => {
+              const res = await call(client, 'update_draft', { uid: (await latest(subject)).uid, [field]: value });
+              assert.equal(res.updated, true, JSON.stringify(res));
+              return saved();
+            };
+            const space = field === 'html' ? '<br><br>' : '';
+            const signed = await change(`see page 2${theirs}`);
+            assert.equal(signed, `see page 2${signature}Old Me${space}${theirs}`, subject);
+            // The draft has the owner's signature now: no edit adds a second one, not even with another signature in the file.
+            writeFileSync(own, 'New Me');
+            const edited = signed.replace('page 2', 'page 3').replace('hi', 'hello');
+            assert.equal(await change(edited), edited, subject);
+          }
         }
+        // In a quote the line is part of the email replied to, and the signature goes where it always does.
+        const quote = '<p>ok</p><blockquote><div>---------- Forwarded message ---------<br>hi</div></blockquote>';
+        const made = await call(client, 'create_draft', { to: 'bob@example.com', subject: 'quoted forward', body: 'ok', html: quote });
+        assert.equal(made.created, true, JSON.stringify(made));
+        assert.equal(String((await latest('quoted forward')).parsed.html).trimEnd(), `${quote}<br><br>-- <br>New Me`);
       });
     } finally {
       rmSync(base, { recursive: true, force: true });

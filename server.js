@@ -4596,17 +4596,32 @@ const signatureHtml = (signature) => escapeHtml(signature).replace(/\n/g, '<br>'
 /**
  * The body with the signature after it: text + a blank line + "-- " + the signature, in the body's line endings
  * (CRLF when the body has any); HTML (only when there is HTML) + <br><br>-- <br> + the escaped signature. Trailing
- * line breaks of the body are trimmed first. A reply's quote goes after this, below the signature.
+ * line breaks of the body are trimmed first. A reply's quote goes after this, below the signature. In a body with a forwarded
+ * text the signature goes above that text, under the user's own words.
  */
 function withSignature({ text, html }, signature) {
   if (!signature) return { text, html };
-  const body = text === undefined || text === null ? '' : String(text);
+  const body = withoutFinalBreaks(text === undefined || text === null ? '' : String(text));
   const eol = body.includes('\r\n') ? '\r\n' : '\n';
-  const trimmed = withoutFinalBreaks(body);
-  return {
-    text: `${trimmed ? `${trimmed}${eol}${eol}` : ''}-- ${eol}${signature.replace(/\n/g, eol)}`,
-    html: html !== undefined && html !== null && html !== '' ? `${html}<br><br>-- <br>${signatureHtml(signature)}` : html,
+  const textEnd = body.search(FORWARD_IN_TEXT);
+  const own = textEnd === -1 ? body : withoutFinalBreaks(body.slice(0, textEnd));
+  const signed = {
+    text:
+      `${own ? `${own}${eol}${eol}` : ''}-- ${eol}${signature.replace(/\n/g, eol)}` +
+      (textEnd === -1 ? '' : `${eol}${eol}${body.slice(textEnd)}`),
+    html,
   };
+  if (html !== undefined && html !== null && html !== '') {
+    const whole = String(html);
+    const htmlEnd = forwardStartInHtml(whole);
+    const forwarded = htmlEnd === -1 ? '' : whole.slice(htmlEnd);
+    const ownHtml = htmlEnd === -1 ? whole : whole.slice(0, htmlEnd);
+    signed.html =
+      `${ownHtml}<br><br>-- <br>${signatureHtml(signature)}` +
+      (forwarded && !/^<br\b/i.test(forwarded) ? '<br><br>' : '') +
+      forwarded;
+  }
+  return signed;
 }
 
 /** Text with LF line breaks and no trailing ones. */
@@ -4616,28 +4631,57 @@ const lfText = (text) => withoutFinalBreaks(String(text ?? '').replace(/\r\n?/g,
  * The line that starts a forwarded message, as mail programs write it: Gmail's has 10 dashes and 9 (10 in
  * its older emails), Thunderbird's has 8 and "Message".
  */
-const FORWARD_STARTS = '-{4,} Forwarded message -{4,}';
-const FORWARD_IN_TEXT = new RegExp(`^${FORWARD_STARTS}[ \\t]*$`, 'im');
+const FORWARD_STARTS = '-{4,40} Forwarded message -{4,40}';
+const FORWARD_IN_TEXT = new RegExp(`^${FORWARD_STARTS}[ \\t]{0,20}$`, 'im');
 /** The same in HTML, in whatever element it is. */
-const FORWARD_IN_HTML = new RegExp(`(?:^|>)\\s*${FORWARD_STARTS}\\s*(?:<|$)`, 'i');
+const FORWARD_IN_HTML = new RegExp(`(?:^|>)\\s{0,20}${FORWARD_STARTS}\\s{0,20}(?:<|$)`, 'i');
+/** An element's start or a line break at the end of some HTML, as a forwarded text has right before its first line. */
+const ELEMENT_BEFORE = /<(?:div|p|span|font|br)\b[^<>]{0,1000}>\s{0,20}$/i;
+/** The longest HTML that ELEMENT_BEFORE can match. */
+const MAX_ELEMENT_CHARS = 1100;
+/** The most elements looked at before a forwarded text's first line; mail programs have a few. */
+const MAX_ELEMENTS_BEFORE = 50;
+
+/**
+ * Where a forwarded text starts in some HTML: the line that starts it, with the elements that open right before it. A line in a
+ * <blockquote> doesn't count: there it belongs to the email that a reply quotes.
+ *
+ * @param html The HTML to search: a stored draft's, or a new body's.
+ * @return The index, or -1 when no forwarded text is in it.
+ */
+function forwardStartInHtml(html) {
+  const found = FORWARD_IN_HTML.exec(html);
+  if (!found) return -1;
+  let start = found.index + (found[0].startsWith('>') ? 1 : 0);
+  const before = html.slice(0, start);
+  if ((before.match(/<blockquote\b/gi) ?? []).length > (before.match(/<\/blockquote\b/gi) ?? []).length) return -1;
+  for (let i = 0; i < MAX_ELEMENTS_BEFORE; i++) {
+    const tail = html.slice(Math.max(0, start - MAX_ELEMENT_CHARS), start);
+    const element = ELEMENT_BEFORE.exec(tail);
+    if (!element) break;
+    start -= tail.length - element.index;
+  }
+  return start;
+}
 
 /**
  * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
- * HTML, what follows its last "<br>-- <br>" (on a forwarded draft, the last one above the forwarded block). Null when there is none (or nothing follows it). A reply's block runs on
- * through the quote below the signature, which an edit of the draft's own body keeps too.
+ * HTML, what follows its last "<br>-- <br>". Null when there is none (or nothing follows it). A reply's block runs on
+ * through the quote below the signature, which an edit of the draft's own body keeps too. In a draft with a forwarded text, only
+ * what is above that text is searched and taken: the "-- " line below it is its sender's (R2.2, CS7).
  */
 function storedSignatureBlocks(stored) {
-  // On a forwarded draft only what is above the forwarded block is the user's: the original's text below it may end in
-  // its sender's own "-- " line (R2.2, CS7).
   const t = `\n${lfText(stored.text)}`;
-  const tf = t.search(FORWARD_IN_TEXT);
-  const ti = t.lastIndexOf('\n-- \n', tf === -1 ? Infinity : tf);
+  const textEnd = t.search(FORWARD_IN_TEXT);
+  const ownText = textEnd === -1 ? t : withoutFinalBreaks(t.slice(0, textEnd));
+  const ti = ownText.lastIndexOf('\n-- \n');
   const h = String(stored.html || '');
-  const hf = h.search(FORWARD_IN_HTML);
-  const hi = h.lastIndexOf('<br>-- <br>', hf === -1 ? Infinity : hf);
+  const htmlEnd = forwardStartInHtml(h);
+  const ownHtml = htmlEnd === -1 ? h : h.slice(0, htmlEnd);
+  const hi = ownHtml.lastIndexOf('<br>-- <br>');
   return {
-    text: ti === -1 ? null : t.slice(ti + 5) || null,
-    html: hi === -1 ? null : h.slice(hi + 11) || null,
+    text: ti === -1 ? null : ownText.slice(ti + 5) || null,
+    html: hi === -1 ? null : ownHtml.slice(hi + 11) || null,
   };
 }
 
