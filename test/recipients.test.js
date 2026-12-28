@@ -140,20 +140,41 @@ describe('the recipients of a draft and a send', () => {
     }
   });
 
-  it("a stored draft's recipient that is in the name of the next, after a quote out of place, is refused, not lost", async () => {
+  it("a stored draft's recipient that a quote out of place hides is refused, not lost, and a quoted name is just a name", async () => {
     const sent = smtp.received.length;
-    const raw = 'From: me@example.com\r\nTo: cat@x.com\r\nCc: 5" pipes <ann@x.com>, 6" pipes <bob@x.com>\r\nSubject: quotes\r\n\r\nx\r\n';
-    await appendRaw(port, drafts, raw, ['\\Draft']);
-    const uid = (await inspect(port, drafts)).at(-1)?.uid;
-    const text = `Error: Draft UID ${uid} has "5 pipes <ann@x.com>, 6 pipes" in cc, which can't be read as a recipient; `;
-    assert.ok((await call(mcp, 'update_draft', { uid, body: 'y' })).error?.startsWith(`${text}the draft is unchanged.`));
+    /** The UID of a draft with this Cc, as another mail program saved it. */
+    const stored = async (cc) => {
+      const raw = `From: me@example.com\r\nTo: cat@x.com\r\nCc: ${cc}\r\nSubject: quotes\r\n\r\nx\r\n`;
+      await appendRaw(port, drafts, raw, ['\\Draft']);
+      return (await inspect(port, drafts)).at(-1)?.uid;
+    };
+    for (const [cc, hidden] of [
+      ['5" pipes <ann@x.com>, 6" pipes <bob@x.com>', 'ann@x.com'],
+      ['5" pipes ann@x.com, 6" pipes <bob@x.com>', 'ann@x.com'],
+      ['5" pipes <ann@x.com> 6" pipes <bob@x.com>', 'ann@x.com'],
+      ['5" pipes <ann@x.com>,\r\n 6" pipes <bob@x.com>', 'ann@x.com'],
+      ['5" pipes <ann@x.com> (x), 6" pipes <bob@x.com>', 'ann@x.com'],
+    ]) {
+      const uid = await stored(cc);
+      const text = `Error: Draft UID ${uid} has "${hidden}" in cc, which can't be read as a recipient; `;
+      const { error } = await call(mcp, 'update_draft', { uid, body: 'y' });
+      assert.ok(error?.startsWith(`${text}the draft is unchanged.`), `${cc}: ${error}`);
+    }
     assert.equal(smtp.received.length, sent);
-    // Only a name with an address in it is fine.
-    const res = await call(mcp, 'update_draft', { uid, cc: '"Ann <ann@x.com>" <ann@x.com>, "List, for dan@x.com" <list@x.com>' });
-    assert.equal(res.updated, true, res.error);
-    const again = await call(mcp, 'update_draft', { uid: res.new_uid, body: 'z' });
-    assert.equal(again.updated, true, again.error);
-    assert.equal(again.cc, res.cc);
+    for (const cc of [
+      '"Ann <ann@x.com>, East" <east@x.com>',
+      '"Team <ann@x.com>; Bob" <team@x.com>, "5\\" pipes" <bob@x.com>',
+      '5"x 6" monitor <bob@x.com>',
+      '"Ann" <ann@x.com> (or bob@x.com)',
+      '"Ann" <ann@x.com>, =?utf-8?Q?Caf=C3=A9?= <bob@x.com>',
+    ]) {
+      const res = await call(mcp, 'update_draft', { uid: await stored(cc), body: 'y' });
+      assert.equal(res.updated, true, `${cc}: ${res.error}`);
+    }
+    // What create_draft takes, update_draft keeps.
+    const made = await call(mcp, 'create_draft', { to: '"Ann <ann@x.com>, East" <east@x.com>', subject: 'kept', body: 'x' });
+    const kept = await call(mcp, 'update_draft', { uid: made.uid, body: 'y' });
+    assert.deepEqual([kept.updated, kept.to], [true, made.to], kept.error);
   });
 
   it('takes a name that repeats the address in other letters, and a quoted name that holds another one', async () => {

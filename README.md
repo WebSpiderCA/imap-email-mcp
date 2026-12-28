@@ -256,7 +256,8 @@ a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_
   too, or one that is in the name of the next after a quote that is out of place, until you give that field again, and keeps a group that names no one (`undisclosed-recipients:;`), which it dropped.
   A group with addresses in it (`Team: ann@example.com, bob@example.com;`) is saved and sent as its addresses, without its
   name. A list shows a group without the empty `<>` that followed its name.
-- **`mark_email` says when the server refused a change**: `not_updated: [uid]` and `reason`, next to the flags as they are now.
+- **`mark_email` says when the server refused a change**: `not_updated: [uid]` and, when the server gave one,
+  `reason`, next to the flags as they are now.
   The refusal used to show only in the flags.
 - **`mark_email`'s `seen` and `flagged` and `delete_email`'s `permanent` must be `true` or `false`.** Anything else counted
   as not given: `flagged: true` with `seen: "true"` changed only the flag.
@@ -309,7 +310,7 @@ a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_
 - **`update_draft` doesn't remove the old draft when the folder's UIDVALIDITY changed** during the call: its UID may be
   another email then. The new version is saved, and the result is `partial`.
 - **A reply says when it goes to another address than the sender's** (`reply_to_differs`), because of a Reply-To.
-- An empty or blank `to` or `cc`, and `reply_to_uid: null`, count as not given: a reply goes to the sender then. They were errors.
+- A reply with an empty or blank `to` goes to the sender, and `reply_to_uid: null` counts as not given. Both were errors.
 - `include_html: "false"`, given as text, no longer gives the HTML.
 - A password of only spaces counts as not set.
 - A reply's In-Reply-To and References leave out a Message-ID that holds an invisible format character or is longer than 900
