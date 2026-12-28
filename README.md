@@ -298,7 +298,7 @@ a line break. Results have more in them: `html_skipped`, a draft's `bcc`, `kept_
 - **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
   at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
   attachments, and each says how many it leaves out. So do the results of a draft and a send (`accepted_not_listed`,
-  `kept_attachments_not_listed`), where a very long subject, Message-ID or sender is cut too. A file name over 255 characters is cut in the middle, so its ending shows.
+  `kept_attachments_not_listed`), where a very long subject, Message-ID or sender from an email is cut too. A file name over 255 characters is cut in the middle, so its ending shows.
 - **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
   recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
 - **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**

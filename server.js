@@ -2046,25 +2046,32 @@ function hasMisplacedQuote(value) {
 }
 
 /**
- * A second address in `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
+ * A second `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
  * there is read as a part of Ann's name.
  *
- * @param line One line of the caller's recipients. (A stored draft's are read by mailparser, which doesn't join the two.)
- * @return That address with its brackets; undefined when each recipient has one at most, or the same one twice. What is in
- *   quoted strings and comments doesn't count, nor do brackets with nothing in them.
+ * @param line One line of the caller's recipients. (mailparser gives such an entry of a stored draft no address, and
+ *   refuseNameless refuses it.)
+ * @return It, with its brackets, also when it is no address but a remark; undefined when each recipient has one at most, or
+ *   the same one twice. What is in quoted strings and comments doesn't count, nor do brackets with nothing in them. Brackets
+ *   that aren't closed end at the next comma or semicolon, or with the line.
  */
 function secondAddress(line) {
   let first; // what this recipient's first brackets hold
   let start = -1; // where the brackets that are open began
+  let isUnclosed = false; // whether a comment without an end was found: looking for more ends would take minutes
   for (let i = 0; i <= line.length; i++) {
     const char = line.charAt(i);
-    if (char === '"' || char === '(') {
+    if (!isUnclosed && (char === '"' || char === '(')) {
       const end = closedAt(line, i);
-      if (end === -1) return undefined;
-      i = end - 1;
-      continue;
+      isUnclosed = end === -1;
+      if (!isUnclosed) {
+        i = end - 1;
+        continue;
+      }
     }
-    if (start !== -1 && /^[>,;]?$/.test(char)) {
+    // The commas in a route (`<@a.com,@b.com:ann@x.com>`) end nothing.
+    const isRoute = start !== -1 && line.charAt(start + 1) === '@';
+    if (start !== -1 && (isRoute ? /^>?$/ : /^[>,;]?$/).test(char)) {
       const address = line.slice(start + 1, i).trim();
       if (address && first !== undefined && address !== first) return `<${address}>`;
       first ??= address || undefined;
@@ -2102,7 +2109,7 @@ function lostAddress(line, read) {
  * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
  *   anyone in it, and for an address in the line, outside the
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
- *   (lostAddress, secondAddress).
+ *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too, whatever it holds.
  *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field, line) {
@@ -2836,8 +2843,8 @@ async function expungeGmail(client, uid, folder) {
  * @param uid The message's UID, already through parseUid.
  * @param add The flags to add; none skips it.
  * @param remove The flags to remove; none skips it.
- * @return A promise of null when nothing was refused, else the first refusal: `reason`, for the result ("" when the server
- *   gave none), and `stop` when it asks to wait. Rejects with imapflow's error, as on a lost connection.
+ * @return A promise of null when nothing was refused, else the refusal to report, the one that asks to wait or the first with
+ *   words: `reason`, for the result ("" when the server gave none), and `stop` when it asks to wait. Rejects with imapflow's error, as on a lost connection.
  */
 async function changeFlags(client, uid, add, remove) {
   /** What came of a change that imapflow gave as refused. */
