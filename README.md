@@ -531,7 +531,7 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **A forwarded message that a mail program saved as a draft gets your signature** when `update_draft` gives it a new body
   that keeps the forwarded text. The signature of the forwarded email's sender was taken for yours, so yours was left out. It goes under your own words now,
   above the forwarded text; `create_draft` and `send_email` do the same with a forwarded text in `body`. After a change of `SIGNATURE_FILE`,
-  an edit below your signature no longer adds a second one.
+  an edit of the forwarded text no longer adds a second one.
 - `update_draft` saves the new version with its `\Draft` flag on servers that don't let clients keep it, so `send_draft` takes it.
   When the old draft can't be removed after that, the result is `partial`, not an error that invites a second try.
 - A reply's quote is marked `[quoted text truncated]` only when its text was cut, not when the email had a large attachment.
