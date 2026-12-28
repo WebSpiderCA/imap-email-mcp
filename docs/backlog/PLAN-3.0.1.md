@@ -94,6 +94,20 @@ others are read as before. On the real mailbox none of the 100 is blank now; the
 - **Time:** the pattern that removes styles took 49 ms for 32 KB of unclosed `<head`, so 5 seconds for a list of 100. It is linear now, and gives the same text on
   400,000 generated pieces of HTML.
 
+## Tests on real mailboxes
+
+What D68 covers, on two of the owner's mailboxes: Gmail (an INBOX of about 62,000 emails) and a Dovecot server at a web host (17). Each result was compared with
+what the mail server itself says.
+
+| Part | Date | Gmail | Dovecot | Both in one server |
+|---|---|---|---|---|
+| Reading: folders, lists, searches, emails, conversations, new mail, the ignore list, automated mail | 2026-12-27 | Passed, but for B98 and B99 | Passed | Passed |
+| Changing: marking, moving, archiving, attachments, drafts (new, updated, reply, forward), deleting to Trash, what is refused | 2026-12-28 | Passed | Passed | To do |
+| Sending: only to the owner's own addresses, each with their OK | | To do | To do | To do |
+
+The changing part used only emails that it made itself, in folders of its own. No other email was changed, and what it made is in Trash. Not covered: a Google
+Workspace account, and long conversations with much quoted text, which neither mailbox has.
+
 ## Decisions
 
 | # | Date | Decision |
