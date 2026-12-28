@@ -46,7 +46,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "imapflow": "^2.15.2",
     "mailparser": "3.15.15",
-    "nodemailer": "^10.6.7"
+    "nodemailer": "^10.6.11"
   },
   "devDependencies": {
     "hoodiecrow-imap": "^3.3.1",

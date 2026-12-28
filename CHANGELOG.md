@@ -33,8 +33,9 @@ drafts that they used to take (all under Changed below). Results have more in th
   address without a domain (`Bob <bob>`), stops the call: nothing is saved or sent, and the error names it. `create_draft`
   and `update_draft` answer with `to`, `cc` and `bcc` as saved, where `create_draft` repeated what was asked for.
   `update_draft` keeps a group that names no one (`undisclosed-recipients:;`), which it dropped. A group with addresses
-  in it (`Team: ann@example.com, bob@example.com;`) is saved and sent as its addresses, without its name. A list shows a
-  group without the empty `<>` that followed its name.
+  in it (`Team: ann@example.com, bob@example.com;`) given to these tools or to `send_email` is saved and sent as its
+  addresses, without its name; `send_draft` sends a stored draft's as it is. A list shows a group without the empty `<>`
+  that followed its name.
 - **A stored draft's recipient that can't be read is refused, not left out.** `send_draft` left out a name without an address,
   and two addresses without a comma between them, and sent the email to the others; `update_draft` dropped it from the new
   version. Both now say which recipient it is, and nothing is sent or changed: give `update_draft` that field again. A
@@ -131,6 +132,8 @@ drafts that they used to take (all under Changed below). Results have more in th
   `domutils` under `htmlparser2`. `mailparser` goes to 3.15.15, which has the fixed `domutils` inside it, and `htmlparser2`
   is no longer installed: the check for HTML that is nested too deeply uses the parser inside `mailparser`. `mailparser` is
   therefore asked for in that exact version. The `overrides` entry is gone from `package.json`.
+- **`nodemailer`, which sends the emails, goes to 10.6.11**, the newest 10.x. A recipient that can't be read is refused as before; for some,
+  the error names the whole entry instead of one address in it.
 - **The mail server is told only this server's name and version again.** From 2.14 on, `imapflow` adds the operating system
   and its version to the IMAP ID, and an install of 2.3.1 can have such an `imapflow`. Both are left out now, and `imapflow`
   goes to 2.15.2, so that the tests run with it.
