@@ -71,6 +71,12 @@ drafts that they used to take (all under Changed below). Results have more in th
 
 - **An email with only HTML and an attachment or an embedded image is no longer read as empty,** as many invoices and
   newsletters were, in `get_email`, `get_draft`, a reply's quote and a forward.
+- **The cells of a table are no longer run together.** In an email with only HTML, the cells 12 and 34 were read as `1234`. Each row is
+  a line now, with a space between its cells; in a quote and a forward too.
+- **A picture written into the text no longer hides the words after it.** Some emails have a picture as a long `data:` address in
+  their text or HTML, which used up what `get_email`, a preview or a quote shows. `[left out]` stands in its place now. An update of a draft keeps it.
+- **An invitation keeps what makes it one** when it is forwarded, or in a draft that is updated: its `method`, without which a mail program doesn't offer
+  to accept it.
 - **`send_draft` never sends a draft twice when it couldn't be removed from Drafts.** When the server refused to flag the
   sent draft, or Drafts couldn't be reopened, a second `send_draft` sent it again. The server remembers such a draft by its
   content and its UID and refuses it, until it restarts; an edited draft can be sent. A draft that is being sent or
@@ -95,7 +101,7 @@ drafts that they used to take (all under Changed below). Results have more in th
 - **One email can no longer make a list too long to use.** A very long subject or address list was shown whole. A list shows
   at most 500 characters of a subject and 20 addresses, `get_email` and `get_draft` 2,000 characters, 100 addresses and 100
   attachments, and each says how many it leaves out. A file name over 255 characters is cut in the middle, so its ending shows. So do the results of a draft and a send, for the addresses and files in
-  them (`accepted_not_listed`, `kept_attachments_not_listed`), where a very long subject, Message-ID or sender from an email is cut too. The line above a quote ("... wrote:") is one short line.
+  them (`accepted_not_listed`, `kept_attachments_not_listed`), where a very long subject, Message-ID or sender is cut too. The line above a quote ("... wrote:") is one short line.
 - **`get_email` and `get_draft` show every recipient and sender when a message repeats a header.** A sender could hide
   recipients by writing To twice. For a Date header that isn't a date they give its text; they gave the time of the call.
 - **An email with over 1,000 parts, or over 1 MiB of headers, gives an error that says what still works.**

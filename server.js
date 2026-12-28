@@ -1579,6 +1579,8 @@ export function messageParts(structure) {
     const signature = parent === 'multipart/signed' && SIGNATURE_TYPES.has(type);
     // The charset a text attachment's bytes are in, for a forward that carries it (B14); never shown in a result.
     const charset = typeof node.parameters?.charset === 'string' && CHARSET.test(node.parameters.charset) ? node.parameters.charset : undefined;
+    // What an invitation asks of its reader (RFC 6047): without it a mail program offers no answer to a forwarded one.
+    const method = calendarMethod(type, node.parameters?.method);
     out.attachments.push({
       index: out.attachments.length,
       part,
@@ -1589,6 +1591,7 @@ export function messageParts(structure) {
       disposition,
       embedded,
       ...(charset ? { charset } : {}),
+      ...(method ? { method } : {}),
       ...(bodyPart ? { body_part: true } : {}),
       ...(signature ? { signature: true } : {}),
     });
@@ -1706,7 +1709,7 @@ export function previewText(buf, body) {
   const bytes =
     body.encoding === 'base64' ? decodeBase64(buf) : body.encoding === 'quoted-printable' ? decodeQuotedPrintable(buf) : buf;
   let text = decodeCharset(bytes, body.charset);
-  if (body.type === 'text/html') text = htmlText(text);
+  text = withoutEmbeddedBytes(body.type === 'text/html' ? htmlText(text) : text);
   // Bidi controls and zero-width characters, which can hide or reorder text, are dropped, and so are the soft hyphen and
   // the combining grapheme joiner, which pad newsletters. In some scripts and emoji a few of them change how the letters
   // around them are drawn: a preview does without that, get_email's text keeps them.
@@ -2636,9 +2639,19 @@ const attachedList = (files) =>
 const CHARSET = /^[a-z0-9][a-z0-9!#$%&'+^_`{}~.-]{0,39}$/i;
 
 /**
+ * What a calendar file asks of its reader (RFC 6047), as its Content-Type names it.
+ *
+ * @param type The part's type, in lower case.
+ * @param method Its `method` parameter, or undefined (untrusted).
+ * @return The method, such as REQUEST; undefined for another type, and for what isn't one word of letters and dashes.
+ */
+const calendarMethod = (type, method) =>
+  type === 'text/calendar' && typeof method === 'string' && /^[a-z-]{1,40}$/i.test(method) ? method : undefined;
+
+/**
  * A stored draft's attachments (mailparser's), for update_draft to keep: the stored bytes, never a file. The filename
  * loses any control character; the type is the one the part declares (mailparser guesses one from the filename for
- * application/octet-stream), with its charset, and one that isn't a bare type/subtype becomes application/octet-stream;
+ * application/octet-stream), with its charset and a calendar file's method, and one that isn't a bare type/subtype becomes application/octet-stream;
  * a Content-ID is kept only as printable characters without <>, so an embedded image stays embedded. MailComposer
  * encodes them.
  */
@@ -2647,6 +2660,7 @@ function keptAttachments(parsed) {
     const declared = a.headers?.get?.('content-type');
     const type = String(declared?.value || a.contentType || '').toLowerCase();
     const charset = declared?.params?.charset;
+    const method = calendarMethod(type, declared?.params?.method);
     const filename = typeof a.filename === 'string' ? a.filename.replace(/[\p{Cc}]/gu, '') : '';
     const cid = typeof a.cid === 'string' && /^[\x21-\x3b\x3d\x3f-\x7e]+$/.test(a.cid) ? a.cid : undefined;
     return {
@@ -2654,9 +2668,9 @@ function keptAttachments(parsed) {
       content: a.content,
       contentType: !MIME_TYPE.test(type)
         ? 'application/octet-stream'
-        : typeof charset === 'string' && CHARSET.test(charset)
-          ? `${type}; charset=${charset}`
-          : type,
+        : type +
+          (typeof charset === 'string' && CHARSET.test(charset) ? `; charset=${charset}` : '') +
+          (method ? `; method=${method}` : ''),
       contentDisposition: a.contentDisposition === 'inline' ? 'inline' : 'attachment',
       ...(cid ? { cid } : {}),
     };
@@ -3643,6 +3657,21 @@ const EMBEDDED_BYTES = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%-]+/gi;
 const QUOTED_BYTES = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%\s-]+/gi;
 
 /**
+ * The bytes of a file written into a text as a `data:` address, also folded into lines of 60 characters or more. Shorter ones do
+ * no harm.
+ */
+const BYTES_IN_TEXT = /(\bdata:[^:,<>"'\s]{0,200};base64,)[\w+/=%-]{60,}(?:\r?\n[ \t]{0,20}[\w+/=%-]{60,})*/gi;
+
+/**
+ * A text without the bytes of the files written into it as `data:` addresses: a picture in it can be tens of thousands of
+ * characters, and the words after it are then past what a tool shows.
+ *
+ * @param text A message's text, HTML or preview, as shown (untrusted).
+ * @return The text with `[left out]` in the place of such bytes.
+ */
+export const withoutEmbeddedBytes = (text) => text.replace(BYTES_IN_TEXT, '$1[left out]');
+
+/**
  * HTML of over MAX_HTML_CHARS without what makes it long and adds no word to its text: its comments, what is in its style
  * sheets and scripts, and the bytes of the pictures written into its tags. An email with a few pasted pictures is then
  * still read. The converter's own parser finds them, and the markup stays, so all else is read as it would have been.
@@ -3699,6 +3728,38 @@ function withoutBulk(html) {
         hidden = undefined;
       }
       elements--;
+    },
+  });
+  parser.end(html);
+  kept.push(html.slice(from));
+  return kept.join('');
+}
+
+/**
+ * HTML with its tables written so that the converter, to which a table is nothing, keeps what stands in them apart: each
+ * row becomes a line (a <main>, an element that is only a block, and that emails don't use), and each cell ends with a
+ * space. Otherwise the cells 12 and 34 are read as 1234.
+ *
+ * @param html The HTML (untrusted), short and shallow enough to be converted (isNestedTooDeep). No element gets deeper.
+ * @return The HTML with them; all else is as it was.
+ */
+function withTableBreaks(html) {
+  const kept = [];
+  let from = 0;
+  /** Keeps the HTML up to `to`, then `instead` for what stands there up to `next`. */
+  const replace = (to, instead, next) => {
+    kept.push(html.slice(from, to), instead);
+    from = next;
+  };
+  const parser = new HtmlParser({
+    /** Starts a row's block. */
+    onopentag(name) {
+      if (name === 'tr') replace(parser.startIndex + 1, 'main', parser.startIndex + 1 + name.length);
+    },
+    /** Ends a cell or a row, also one that ends without an end tag. */
+    onclosetag(name, isImplied) {
+      if (name === 'td' || name === 'th') replace(parser.startIndex, ' ', parser.startIndex);
+      if (name === 'tr') replace(parser.startIndex, '</main>', isImplied ? parser.startIndex : parser.endIndex + 1);
     },
   });
   parser.end(html);
@@ -3824,7 +3885,7 @@ async function convertEntries(entries) {
     if (!isTooLarge && isNestedTooDeep(text, message)) htmlSkipped ??= 'nested too deeply to turn into text';
     else if (!isTooLarge) {
       // mailparser makes an LF of each CRLF, once more here: with this it stores the text as it is.
-      const body = text.replaceAll('\r\n', '\r\r\n');
+      const body = withTableBreaks(text).replaceAll('\r\n', '\r\r\n');
       const source = Buffer.from(`Content-Type: text/html; charset=utf-8\r\n\r\n${body}`);
       const converted = await parse(source, { skipTextToHtml: true, keepCidLinks: true });
       if (converted.textConversionError) htmlSkipped ??= 'could not be turned into text';
@@ -3842,7 +3903,8 @@ async function convertEntries(entries) {
  * HTML of over MAX_HTML_CHARS in all (then tried withoutBulk), or nested deeper than MAX_HTML_NESTING, is never turned
  * into text: the converter could then hold the server up, or end it. So mailparser never converts the source itself: it
  * only takes it apart, and convertEntries does the rest. The message is the sender's, untrusted: parsed as data, never
- * acted on.
+ * acted on. The text is without the bytes of files written into it (withoutEmbeddedBytes); `mail.text` still has them, so an
+ * update of a draft keeps them.
  *
  * @param source The message's source, whole or its start.
  * @param options `html` (default false): `mail.html` is wanted; beside plain text of over MAX_HTML_CHARS it is only the
@@ -3860,7 +3922,7 @@ export async function readMail(source, { html: wantsHtml = false, keepCidLinks =
   // left out, so the HTML is measured as the sender wrote it.
   const mail = await parse(input, { maxHtmlLengthToParse: 0, skipTextToHtml: true, keepCidLinks: true });
   const plain = mail.text || '';
-  if (!mail.html) return { mail, text: plain, htmlSkipped: undefined };
+  if (!mail.html) return { mail, text: withoutEmbeddedBytes(plain), htmlSkipped: undefined };
   const isInText = mail.textConversionError !== undefined;
   const { tree } = input.parser;
   let text = plain;
@@ -3879,9 +3941,10 @@ export async function readMail(source, { html: wantsHtml = false, keepCidLinks =
     } else if (isInText || !tree) htmlSkipped = 'could not be turned into text';
   }
   // mailparser makes HTML of the plain text too, which for a very long one can take all the memory there is.
-  if (!wantsHtml || plain.length > MAX_HTML_CHARS) return { mail, text, htmlSkipped };
+  const shown = { text: withoutEmbeddedBytes(text), htmlSkipped };
+  if (!wantsHtml || plain.length > MAX_HTML_CHARS) return { mail, ...shown };
   const whole = await parse(source, { skipHtmlToText: true, keepCidLinks });
-  return { mail: { ...mail, html: whole.html || mail.html }, text, htmlSkipped };
+  return { mail: { ...mail, html: whole.html || mail.html }, ...shown };
 }
 
 /** A window of `text` from `offset`, at most `max` characters. */
@@ -4067,7 +4130,7 @@ async function readMessage(
   addWindow(out, 'text', textWindow(whole, offset, maxChars), offset);
   if (htmlSkipped) out.html_skipped = includeHtml ? htmlSkipped : htmlSkippedHint(htmlSkipped);
   if (includeHtml && parsed.html) {
-    addWindow(out, 'html', textWindow(parsed.html, htmlOffset, maxChars), htmlOffset);
+    addWindow(out, 'html', textWindow(withoutEmbeddedBytes(parsed.html), htmlOffset, maxChars), htmlOffset);
   } else if (parsed.html) {
     out.has_html = true;
   }
@@ -4854,7 +4917,7 @@ function fitsEightBit(buf) {
  * so no more than that is ever held. The structure's sizes are checked first, so an original that is clearly too big is
  * refused before anything is fetched. Each becomes a MailComposer attachment of bytes: the filename the sender gave
  * (without control characters; none: attachment-<index> as download_attachment names it), the declared type (one
- * that isn't a bare type/subtype, or a multipart one, is application/octet-stream; a text type keeps its charset),
+ * that isn't a bare type/subtype, or a multipart one, is application/octet-stream; a text type keeps its charset, a calendar file its method),
  * Content-Disposition: attachment. Nothing in them is interpreted. A part that can't be read safely fails the call.
  */
 async function forwardedAttachments(client, uid, parts, budget, outbox) {
@@ -4895,7 +4958,7 @@ async function forwardedAttachments(client, uid, parts, budget, outbox) {
       content,
       contentType: !MIME_TYPE.test(type) || type.startsWith('multipart/') || (type.startsWith('message/') && !asMessage)
         ? 'application/octet-stream'
-        : a.charset && type.startsWith('text/') ? `${type}; charset=${a.charset}` : type,
+        : type + (a.charset && type.startsWith('text/') ? `; charset=${a.charset}` : '') + (a.method ? `; method=${a.method}` : ''),
       contentDisposition: 'attachment',
     });
   }
@@ -5126,15 +5189,17 @@ function hasMisplacedQuote(value) {
  * A second `<...>` in one recipient, as `<bob>` in `Ann <ann@x.com> Bob <bob>`: a comma is missing, and what stands
  * there is read as a part of Ann's name.
  *
- * @param line One line of the caller's recipients. (mailparser gives such an entry of a stored draft no address, and
- *   refuseNameless refuses it.)
+ * @param line One line of the caller's recipients. (In a stored draft mailparser gives an entry whose address comes first no
+ *   address, and refuseNameless refuses it.)
  * @return It, with its brackets, also when it is no address but a remark; undefined when each recipient has one at most, or
- *   the same one twice. What is in quoted strings and comments doesn't count, nor do brackets with nothing in them. Brackets
- *   that aren't closed end at the next comma or semicolon, or with the line.
+ *   the same one twice. What is in quoted strings and closed comments doesn't count, nor do brackets with nothing in them.
+ *   After a comment that isn't closed any brackets are too many. Brackets that aren't closed end at the next comma or
+ *   semicolon, or with the line; a route's (`<@a.com,...`) at the next `<` or with the line.
  */
 function secondAddress(line) {
   let first; // what this recipient's first brackets hold
   let start = -1; // where the brackets that are open began
+  let isRoute; // whether they hold a route (`<@a.com,@b.com:ann@x.com>`), whose commas end nothing
   let isUnclosed = false; // whether a comment without an end was found: looking for more ends would take minutes
   for (let i = 0; i <= line.length; i++) {
     const char = line.charAt(i);
@@ -5142,20 +5207,25 @@ function secondAddress(line) {
       const end = closedAt(line, i);
       isUnclosed = end === -1;
       if (!isUnclosed) {
+        if (char === '"') isRoute ??= false;
         i = end - 1;
         continue;
       }
+      // The parser drops all that follows such a comment, so no other brackets can stand there.
+      if (start === -1) first ??= '';
     }
-    // The commas in a route (`<@a.com,@b.com:ann@x.com>`) end nothing.
-    const isRoute = start !== -1 && line.charAt(start + 1) === '@';
-    if (start !== -1 && (isRoute ? /^>?$/ : /^[>,;]?$/).test(char)) {
+    if (start !== -1 && (isRoute ? /^[<>]?$/ : /^[>,;]?$/).test(char)) {
       const address = line.slice(start + 1, i).trim();
       if (address && first !== undefined && address !== first) return `<${address}>`;
       first ??= address || undefined;
       start = -1;
     }
-    if (char === '<') start = i;
-    else if (start === -1 && /[,;:]/.test(char)) first = undefined;
+    if (char === '<') {
+      start = i;
+      isRoute = undefined;
+    } else if (start !== -1) {
+      if (char.trim()) isRoute ??= char === '@';
+    } else if (!isUnclosed && /[,;:]/.test(char)) first = undefined;
   }
   return undefined;
 }
@@ -5186,7 +5256,8 @@ function lostAddress(line, read) {
  * @return The recipients. Throws InputError for an entry without an address, for a group with neither a name nor
  *   anyone in it, and for an address in the line, outside the
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
- *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too, whatever it holds.
+ *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too,
+ *   also when it is no address but a remark; not when it is empty or the same one again.
  *   Also for a line with a double quote out of place (hasMisplacedQuote).
  */
 function parseLine(field, line) {
@@ -5403,6 +5474,8 @@ const FORWARD_IN_HTML = `(?:^|[>\\n])\\s{0,20}${FORWARD_STARTS}\\s{0,20}(?=[<\\n
 const TAG = `</?[a-z](?:[^<>"']|"[^"]{0,5000}"|'[^']{0,5000}'){0,5000}>`;
 /** The line above a signature in HTML: first in it, or right after a tag. */
 const SIGNATURE_IN_HTML = `-- <br>(?<=(?:^\\s*|${TAG}\\s{0,20})-- <br>)`;
+/** What stands below a signature in HTML: a tag, the end, or a forwarded text after a line break or a blank. */
+const LINE_END_IN_HTML = new RegExp(`^(?:\\s*(?:<|$)|\\s+${FORWARD_STARTS}\\s{0,20}(?:[<\\n]|$))`, 'i');
 /** The first two line breaks that some HTML starts with. */
 const BREAKS_FIRST = /^(?:<br(?=[\s/>])[^<>]{0,1000}>\s{0,20}){0,2}/i;
 /** An element's start or a line break at the end of some HTML, as a forwarded text has right before its first line. */
@@ -5478,14 +5551,21 @@ function splitForwardInHtml(html) {
  * what is above that text is searched and taken: a "-- " line below it is most likely its sender's (R2.2, CS7).
  */
 function storedSignatureBlocks(stored) {
-  const text = `\n${splitForwardInText(lfText(stored.text)).own}`;
-  const ti = text.lastIndexOf('\n-- \n');
-  const { own: html, forwarded } = splitForwardInHtml(String(stored.html || ''));
+  const text = `\n${lfText(stored.text)}`;
+  const { own } = splitForwardInText(text);
+  // A forwarded text's first line right below the "-- " line is the signature's own first line.
+  const isAll = own.length < text.length && own.endsWith('\n-- ');
+  const ti = isAll ? own.length - '\n-- '.length : own.lastIndexOf('\n-- \n');
+  const html = String(stored.html || '');
+  const forward = forwardStartInHtml(html);
   // First in the HTML, the line is withSignature's only above a forwarded text.
-  const line = matchesOutsideQuotes(html, `${forwarded ? '(?:^\\s*|<br>)' : '<br>'}-- (?=<br>)`).at(-1);
+  const line = matchesOutsideQuotes(html, `${forward === -1 ? '<br>' : '(?:^\\s*|<br>)'}-- (?=<br>)`)
+    .filter(({ start }) => forward === -1 || start < forward)
+    .at(-1);
+  const from = line ? line.end + '<br>'.length : 0;
   return {
-    text: ti === -1 ? null : text.slice(ti + 5) || null,
-    html: line ? html.slice(line.end + '<br>'.length) || null : null,
+    text: ti === -1 ? null : (isAll ? text : own).slice(ti + '\n-- \n'.length) || null,
+    html: line ? html.slice(from, forward === -1 || forward < from ? undefined : forward) || null : null,
   };
 }
 
@@ -5520,7 +5600,7 @@ function hasHtmlBlock(html, block) {
     if (forward !== -1 && start >= forward) return false;
     const next = end + block.length;
     const rest = html.slice(next, next + MAX_ELEMENT_CHARS);
-    const isLineEnd = block.endsWith('>') || next === forward || /^\s*(?:<|$)/.test(rest);
+    const isLineEnd = block.endsWith('>') || next === forward || LINE_END_IN_HTML.test(rest);
     return html.startsWith(block, end) && isLineEnd;
   });
 }
