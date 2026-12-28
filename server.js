@@ -5098,7 +5098,8 @@ function closedAt(text, start) {
  * @param value One header as the message has it, or a line of the caller's recipients.
  * @return True when a quote doesn't stand where a quoted string can start (BEFORE_QUOTED, or after another one or a comment
  *   with nothing, blanks or one dot between them), isn't closed, or is in a comment that isn't. Also when characters are glued
- *   to a quoted string and an "@" comes before the next "<", ",", ";" or ":", since `"ann"x@y.com` is read as annx@y.com.
+ *   to a quoted string and, outside quoted strings and comments, an "@" comes before the next "<", ",", ";" or ":", since
+ *   `"ann"x@y.com` is read as annx@y.com.
  */
 function hasMisplacedQuote(value) {
   let lastEnd = 0; // where the last quoted string or comment ended
