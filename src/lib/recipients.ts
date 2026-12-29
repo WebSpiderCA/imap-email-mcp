@@ -8,6 +8,8 @@
 
 import addressparser from "nodemailer/lib/addressparser";
 
+import { domainToASCII } from "node:url";
+
 import type { ToolArgs } from "../types/index.ts";
 import { InputError } from "./errors.ts";
 import { formatAddresses, shortText } from "./format.ts";
@@ -261,6 +263,35 @@ function lostAddress(line: string, read: Set<string>): string | undefined {
 				!(read.has(text) || read.has(text.replace(/^'|'$/g, ""))) || text.indexOf("@") !== text.lastIndexOf("@"),
 		)
 	);
+}
+
+/** An address that stands as the name of the first recipient in a text, as in `ann@old.com <ann@x.com>`. */
+const ADDRESS_AS_NAME = /^\s*[^\s<>(),;:"]+(?=\s*<)/;
+
+/**
+ * An address in the one form that two readings of it share: without needless quotes or blanks, in lower case, and a domain
+ * in other letters than ASCII as mail servers have it (`xn--...`), while mailparser gives its letters.
+ *
+ * @param address The address, from the envelope or as mailparser gives it.
+ * @return It in that form, only to compare.
+ */
+export function sameForm(address: string): string {
+	const plain = unquoted(address).toLowerCase();
+	const at = plain.lastIndexOf("@");
+	const domain = plain.slice(at + 1).replace(/\s/g, "");
+	return `${plain.slice(0, Math.max(at, 0)).trim()}@${domainToASCII(domain) || domain}`;
+}
+
+/**
+ * The addresses in an entry of a received email that isn't one recipient, as in `Ann <ann@x.com> Bob <bob@x.com>`.
+ *
+ * @param entry A recipient that mailparser couldn't read, or a header with a quote out of place.
+ * @return Every address in it (findAddresses), but not one that stands as the name of the first (ADDRESS_AS_NAME): some mail
+ *   programs write such names, and the email goes to what is in the brackets.
+ */
+export function addressesIn(entry: string): string[] {
+	const { quoted, words } = findAddresses(hasMisplacedQuote(entry) ? entry : entry.replace(ADDRESS_AS_NAME, ""));
+	return [...quoted, ...words];
 }
 
 /**

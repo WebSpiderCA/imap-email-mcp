@@ -12,7 +12,7 @@ import { accountName } from "../config.ts";
 import { MAX_UID } from "../constants.ts";
 import { ImapError, InputError } from "../errors.ts";
 import { openFolder } from "../folderCommands.ts";
-import { hasCap, requireSpecialFolder, sameFolder, withImap } from "../imapClient.ts";
+import { hasCap, requireSpecialFolder, sameFolder, withImapChange } from "../imapClient.ts";
 import type { LogFields } from "../logger.ts";
 import { loggerOf } from "../logger.ts";
 import {
@@ -26,7 +26,7 @@ import {
 	removeOne,
 	SOURCE_MESSAGES,
 } from "../move.ts";
-import { askedToWait, refusalWords, serverSaid } from "../refusals.ts";
+import { askedToWait, messageWithoutAdvice, refusalWords, serverSaid } from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import { flaggedHint, folderProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
 
@@ -75,9 +75,16 @@ type MarkManyResult = {
 /**
  * mark_email's result for one uid: the message's flags as fetched after the change ([] when the fetch finds none), and,
  * only when the server refused a change, `not_updated` with the UID, as MarkManyResult has it (the other change may
- * have been made: `flags` shows it) and `reason`.
+ * have been made: `flags` shows it) and `reason`. When the flags couldn't be read, `flags` is null and `flags_error` says why.
  */
-type MarkOneResult = { uid: number; folder: string; flags: string[]; not_updated?: number[]; reason?: string };
+type MarkOneResult = {
+	uid: number;
+	folder: string;
+	flags: string[] | null;
+	flags_error?: string;
+	not_updated?: number[];
+	reason?: string;
+};
 
 /** mark_email's result: MarkManyResult for uids, MarkOneResult for one uid. */
 type MarkResult = MarkManyResult | MarkOneResult;
@@ -244,7 +251,7 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				"any, not_updated (the server refused a change for those or asked to wait, or the connection was lost during it; the other " +
 				"change may have been made; marking them again is safe), reason (the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before " +
 				"those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the " +
-				"updated UIDs. With uid the result has the email's flags as they are now, and not_updated and reason as above when " +
+				"updated UIDs. With uid the result has the email's flags as they are now (null when they couldn't be read after the change, with flags_error), and not_updated and reason as above when " +
 				"the server refused a change or asked to wait.",
 			input: MARK_EMAIL_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false },
@@ -466,7 +473,7 @@ export const organiseHandlers = {
 		/** The error for a move whose source and target are given alike. */
 		const same = (): InputError => new InputError("source_folder and target_folder are the same");
 		if (source === target) throw same();
-		return withImap(config, async (client: ImapFlow): Promise<MoveResult> => {
+		return withImapChange(config, async (client: ImapFlow): Promise<MoveResult> => {
 			// The same mailbox spelled another way (without its namespace prefix, or in another case): refused before anything
 			// is opened, so no copy or expunge runs inside the one folder (R2.2, DG1).
 			if (await sameFolder(client, source, target)) {
@@ -506,8 +513,8 @@ export const organiseHandlers = {
 	 *   in this order: with InputError as parseUidTarget throws, when folder isn't valid, when seen, then flagged, isn't
 	 *   true or false, and when neither is given ("Give seen and/or flagged"), all before connecting; then as withImap's
 	 *   connect and mailboxOpen reject. Then for uids as partitionExisting rejects (InputError when none of them is in
-	 *   the folder); for one uid with InputError when the UID isn't in the folder (assertExists), then as either STORE or
-	 *   the fetch rejects.
+	 *   the folder); for one uid with InputError when the UID isn't in the folder (assertExists), then as either STORE
+	 *   rejects. A fetch that rejects is in `flags_error`.
 	 */
 	async mark_email(config: AccountConfig, args: ArgsOf<typeof MARK_EMAIL_INPUT>): Promise<MarkResult> {
 		const { uid, uids } = parseUidTarget(args);
@@ -521,7 +528,7 @@ export const organiseHandlers = {
 		if (seen === false) remove.push("\\Seen");
 		if (flagged === true) add.push("\\Flagged");
 		if (flagged === false) remove.push("\\Flagged");
-		return withImap(config, async (client: ImapFlow): Promise<MarkResult> => {
+		return withImapChange(config, async (client: ImapFlow): Promise<MarkResult> => {
 			await openFolder(client, folder);
 			if (uids) {
 				const { present, notFound } = await partitionExisting(client, uids, folder);
@@ -566,13 +573,21 @@ export const organiseHandlers = {
 			}
 			await assertExists(client, uid, folder);
 			const refused = await changeFlags(client, uid, add, remove);
-			const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
-			// fetchOne gives false for no message, so `&&` rather than `?.`: the same result for every value it can give
-			const flags = msg && msg.flags ? [...msg.flags] : [];
+			let flags: string[] | null = null;
+			let flagsError: string | undefined;
+			try {
+				const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
+				// fetchOne gives false for no message, so `&&` rather than `?.`: the same result for every value it can give
+				flags = msg && msg.flags ? [...msg.flags] : [];
+			} catch (err) {
+				// The change is made (or refused, below) by now, so the call doesn't fail for this (B114).
+				flagsError = messageWithoutAdvice(err);
+			}
 			return {
 				uid,
 				folder,
 				flags,
+				...(flagsError === undefined ? {} : { flags_error: `not read after the change: ${flagsError}` }),
 				...(refused === null ? {} : { not_updated: [uid] }),
 				...(refused?.reason ? { reason: refused.reason } : {}),
 			};
@@ -613,7 +628,7 @@ export const organiseHandlers = {
 			);
 		}
 		if (uids) {
-			const work = withImap(config, async (client: ImapFlow): Promise<DeleteManyResult> => {
+			const work = withImapChange(config, async (client: ImapFlow): Promise<DeleteManyResult> => {
 				const trash = await requireSpecialFolder(client, config, "trash");
 				// A move from Trash to Trash is no deletion, and the only one left would expunge: refused before anything, for
 				// any spelling of the Trash folder (R2.2, DG1, DG3). The error names no other way to delete them (DG6).
@@ -637,7 +652,7 @@ export const organiseHandlers = {
 		if (permanent && !config.allowPermanentDelete) {
 			throw new InputError("Permanent deletion is disabled (set ALLOW_PERMANENT_DELETE=true to enable it)");
 		}
-		const work = withImap(config, async (client: ImapFlow): Promise<DeleteResult> => {
+		const work = withImapChange(config, async (client: ImapFlow): Promise<DeleteResult> => {
 			await openFolder(client, folder);
 			await assertExists(client, uid, folder);
 			if (permanent) {

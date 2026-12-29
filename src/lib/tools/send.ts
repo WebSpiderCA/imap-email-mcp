@@ -24,7 +24,7 @@ import { MAX_SEND_BYTES, MAX_SEND_MIB } from "../constants.ts";
 import { InputError, SendOutcomeUnknownError } from "../errors.ts";
 import { openFolder } from "../folderCommands.ts";
 import { hasFlag, sentTo, shortText } from "../format.ts";
-import { requireSpecialFolder, shortenTimeout, withImap, withShortTimeout } from "../imapClient.ts";
+import { requireSpecialFolder, shortenTimeout, withImapChange, withShortTimeout } from "../imapClient.ts";
 import { parse } from "../mailText.ts";
 import { MAX_READ_ID } from "../message.ts";
 import { assertExists, mayBeLeft, originalMessage, removeOne } from "../move.ts";
@@ -274,7 +274,7 @@ export const sendHandlers = {
 
 		let mail: SentMail;
 		if (forward || replyGiven(args)) {
-			mail = await withImap(config, (client: ImapFlow) => draftFromArgs(client, config, args, forward, files));
+			mail = await withImapChange(config, (client: ImapFlow) => draftFromArgs(client, config, args, forward, files));
 		} else {
 			mail = mailFromArgs(config, args, undefined, replyOptions(args));
 		}
@@ -295,7 +295,7 @@ export const sendHandlers = {
 		const target = mail.replyTarget;
 		if (!sentCopy || target) {
 			try {
-				await withImap(withShortTimeout(config, info.messageSize), async (client: ImapFlow): Promise<void> => {
+				await withImapChange(withShortTimeout(config, info.messageSize), async (client: ImapFlow): Promise<void> => {
 					if (!sentCopy) {
 						try {
 							sentCopy =
@@ -382,7 +382,7 @@ export const sendHandlers = {
 		// another error, closing the connection.
 		const done: { result?: SendDraftResult; failed?: { error: unknown } } = {};
 		try {
-			return await withImap(config, async (client: ImapFlow): Promise<SendDraftResult> => {
+			return await withImapChange(config, async (client: ImapFlow): Promise<SendDraftResult> => {
 				const folder = await requireSpecialFolder(client, config, "drafts");
 				// Read-only for the fetch: nothing about the draft changes unless the send succeeds.
 				const box = await openFolder(client, folder, { readOnly: true });

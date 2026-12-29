@@ -11,6 +11,22 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
+## [Unreleased]
+
+### Changed
+
+- **A reply that would leave someone out is refused.** When the original's recipients are written wrong, as in `To: Ann <ann@example.com> Bob <bob@example.com>`
+  without a comma, `reply_all` wrote to Ann only and didn't say so. Now `send_email` and `create_draft` name the address that would be left out, and nothing is sent or
+  saved: give `to` or `cc` yourself. The same goes for a Reply-To or From written that way. (B112)
+
+### Fixed
+
+- **An email is no longer copied twice when Microsoft 365 asks to wait.** The server waited as long as it was asked to, up to 2.5 minutes, before it answered. A client that
+  gave up before then never read "do not retry", and a second `move_email` made a second copy. The tools that change or send email now wait for no more than 5 seconds on a connection. (B111)
+- **A reply no longer goes to a made-up address.** For a name without an address, such as `Bob`, some mail servers give `Bob@missing_domain`, which a reply to all wrote to. (B112)
+- **A search of all folders no longer misses an email that has just arrived in a second folder.** Its place in the list was that of the older copy, which could be past `limit`. (B113)
+- **`mark_email` no longer fails after the email was marked.** When the mail server marks an email but then doesn't give its flags, `flags` is `null` and the new field `flags_error` says why. (B114)
+
 ## [3.0.1] - 2026-12-28
 
 PR [#121](https://github.com/WebSpiderCA/imap-email-mcp/pull/121), merging [#111](https://github.com/WebSpiderCA/imap-email-mcp/pull/111) (B96, B97), [#112](https://github.com/WebSpiderCA/imap-email-mcp/pull/112) (B98, B99), [#113](https://github.com/WebSpiderCA/imap-email-mcp/pull/113) (B100), [#114](https://github.com/WebSpiderCA/imap-email-mcp/pull/114) (B101) and [#120](https://github.com/WebSpiderCA/imap-email-mcp/pull/120) (B102); tag [`v3.0.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.1).

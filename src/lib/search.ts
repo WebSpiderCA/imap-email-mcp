@@ -181,6 +181,7 @@ type Candidate = {
 	msg: FetchMessageObject;
 	duplicate?: boolean;
 	copies?: number;
+	newest?: number;
 };
 
 /** searchAllFolders' result (see searchAllFolders): each key with `?` present only when it applies. */
@@ -874,6 +875,7 @@ export async function searchAllFolders(
 			if (same) {
 				// Every candidate put in shapes was given copies (0) below before the next is read.
 				same.copies!++;
+				same.newest = arrival(c.msg);
 				continue;
 			}
 			shapes.set(shape, c);
@@ -882,9 +884,12 @@ export async function searchAllFolders(
 			else if (shapes.size > 2) c.duplicate = true;
 		}
 		c.copies = 0;
+		c.newest = arrival(c.msg);
 		kept.push(c);
 	}
-	kept.sort((a, b) => arrival(b.msg) - arrival(a.msg) || a.order - b.order || b.msg.uid - a.msg.uid);
+	// By the newest of its copies, which is the last one read above: placed by the first one's age, an email that has just
+	// arrived in a second folder would be past `limit`, and nothing would say so (B113).
+	kept.sort((a, b) => b.newest! - a.newest! || a.order - b.order || b.msg.uid - a.msg.uid);
 	const chosen = kept.slice(0, limit);
 	// The copies left out of the messages listed (those of a message past `limit` are not counted, as before). Every
 	// kept candidate was given copies above.
