@@ -1,0 +1,30 @@
+# What older versions could get
+
+Features and fixes of a newer version that a released one could use too. An entry is written on the day it is found or built, after it was tried in each
+version by running it. Being on this list decides nothing: the owner says what goes into which version, and when.
+
+## Open
+
+| Item | What | Kind | Built in | Versions that have the fault, or lack the feature | Decision |
+|---|---|---|---|---|---|
+| B103 | `update_draft` loses a Reply-To that it can't read, such as `Desk <desk@example..com>`, without a word. The fix refuses such a draft and leaves it as it is | Fix, low: it needs a draft with a malformed Reply-To | 3.1, commit 344c171 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+
+No feature of 3.1 is on the list yet, since none is built. When one is, it gets a line here if the owner wants it in an older version, or if it would be safe
+and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.
+
+The rest of B103 is not for older versions: its other fixes are about what `nodemailer` 11 and `markdown-it` 15.2 do, and those versions keep the packages
+that they have.
+
+## Decided against
+
+| Item | What | Versions | Decision |
+|---|---|---|---|
+| B111 | An email can be copied twice when Microsoft 365 asks to wait and the client gives up first | 2.3.2, 2.2.1, 2.1.2, 2.0.2 | D78 |
+| B112 | A reply to all can leave someone out when the original's `To` is malformed | 2.3.2, 2.2.1, 2.1.2 | D78 |
+| B113 | A search of all folders can leave out an email that is in two folders | 2.3.2, 2.2.1, 2.1.2 | D78 |
+| B114 | `mark_email` can report a failure after the email was marked | 2.3.2, 2.2.1, 2.1.2, 2.0.2 | D78 |
+
+## Done
+
+Nothing since this list was begun, on 2026-12-29. What went into older versions before that is in the plans of [3.0.1](PLAN-3.0.1.md) and
+[3.0.2](PLAN-3.0.2.md).
