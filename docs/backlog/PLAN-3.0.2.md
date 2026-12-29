@@ -3,7 +3,7 @@
 **Focus:** fixes only: what `pi` found when it read 3.0.1 and the four older releases of the same day (2.3.2, 2.2.1, 2.1.2, 2.0.2). A patch release after
 3.0.1 and before 3.1. No new feature, and no change to a tool's arguments.
 
-**State:** open for planning since 2026-12-28 (D76). The four bugs are built together, in one pull request, so that they are reviewed once (D77). `omp` approved them. The nits come after it. `pi` has read all five
+**State:** open for planning since 2026-12-28 (D76). The four bugs are built together, in one pull request, so that they are reviewed once (D77). `omp` approved them. The nits came after it, and `pi` approved the whole. What is left is the release. `pi` has read all five
 versions, in 14 parts. It approved 13; the one that it didn't is 2.1.2's first, for B111.
 
 **Base:** branch `backlog-v3.0.2`, cut from `main` at 3.0.1. **Reviews:** the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed), run as
@@ -46,6 +46,15 @@ recipients is to add no exceptions ([AGENTS.md](../../AGENTS.md#working-on-this-
 - In 2.3.2 only: a comment in `src/lib/errors.js` names `describeError`, which that version doesn't have.
 
 The nits that 3.0.1's own reviews left are in [3.1's plan](PLAN-3.1.md#leftover-nits-from-301s-reviews-d75).
+
+### Leftover nits
+
+From `pi`'s read of the version, which it approved in both parts:
+
+- `To: Dr. ann@example.com <ann@example.org>`, without quotes around the name: a reply to all is refused, since the address in the name counts as a recipient. Without the `Dr.` it is taken as a name. It is safe: give `to`. 3.0.1 wrote to `ann@example.org`.
+- An email with two `From` lines (which no mail program should write): someone who can't be read in the second is left out of a reply without a word. 3.0.1 does the same.
+- When a mail server gives an encoded word as an address, a second address that it lacks in that header isn't noticed. The comment in `missedIn` could say so.
+- The comment above `mark_email` doesn't say that `flags` can be `null`.
 
 ## For the owner to decide
 
