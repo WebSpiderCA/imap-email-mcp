@@ -22,7 +22,7 @@ cut with.
 ### Fixed
 
 - **An email is no longer copied twice when Microsoft 365 asks to wait.** The server waited as long as it was asked to, up to 2.5 minutes, before it answered. A client that
-  gave up before then never read "do not retry", and a second `move_email` made a second copy. The tools that change or send email now wait 5 seconds at most. (B111)
+  gave up before then never read "do not retry", and a second `move_email` made a second copy. The tools that change or send email now wait for no more than 5 seconds on a connection. (B111)
 - **A reply no longer goes to a made-up address.** For a name without an address, such as `Bob`, some mail servers give `Bob@missing_domain`, which a reply to all wrote to. (B112)
 - **A search of all folders no longer misses an email that has just arrived in a second folder.** Its place in the list was that of the older copy, which could be past `limit`. (B113)
 - **`mark_email` no longer fails after the email was marked.** When the mail server marks an email but then doesn't give its flags, `flags` is `null` and the new field `flags_error` says why. (B114)

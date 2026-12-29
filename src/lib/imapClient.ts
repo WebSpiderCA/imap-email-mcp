@@ -197,12 +197,17 @@ export function shortenTimeout(client: ImapFlow, account: AccountConfig, upload:
  *
  * @param config The account's config: its IMAP settings and name.
  * @param fn What to do on the connection, given the connected client.
+ * @param prepare What to do with the client before it connects.
  * @return A promise that resolves to what `fn` resolves to, once the client has logged out (or closed, when LOGOUT
  *   fails). It rejects with `fn`'s error after the same logout; or, when connect fails (nothing to log out), with
  *   imapTlsError's, imapCertificateError's or loginError's error (or the TypeError one throws), else imapflow's as it
  *   is; or with withinLimit's at the limit.
  */
-export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
+export async function withImap<T>(
+	config: AccountConfig,
+	fn: (client: ImapFlow) => Promise<T>,
+	prepare?: (client: ImapFlow) => void,
+): Promise<T> {
 	const requireStartTls = !config.imap.secure && config.imap.requireTls;
 	const client = new ImapFlow({
 		host: config.imap.host,
@@ -231,6 +236,7 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 			"os-version": null,
 		} as unknown as IdInfoObject,
 	});
+	prepare?.(client);
 	// An 'error' event with no listener would crash the process. The awaited command reports the
 	// failure to the caller; the event is logged to stderr for the operator, an echoed password replaced as in
 	// loginError.
@@ -271,8 +277,8 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 }
 
 /**
- * The longest wait, in ms, that a tool which changes or sends something takes when the server asks for one. Many clients
- * give up on a call after 60 s, and a second call then copies or sends the email again. A FETCH is tried up to 4 times.
+ * The most time, in ms, that a tool which changes or sends something waits on one connection when the server asks for it. Many
+ * clients give up on a call after 60 s, and a second call then copies or sends the email again.
  */
 const MAX_CHANGE_WAIT = 5000;
 
@@ -280,16 +286,22 @@ const MAX_CHANGE_WAIT = 5000;
 type WithWait = { throttleWait?: (ms: number) => Promise<boolean> };
 
 /**
- * Take no longer wait than MAX_CHANGE_WAIT on an open connection, however long the server asks for. The command fails as
- * after the whole wait, and its error says to try again in a few minutes.
+ * Wait no longer than MAX_CHANGE_WAIT on a connection, all its waits together, however long the server asks for. The command
+ * fails as after the whole wait, and its error says to try again in a few minutes. A FETCH is tried up to 4 times, with a wait
+ * after each and before the next.
  *
- * @param client The connected client.
+ * @param client The client, not connected yet: a login can be asked to wait too.
  */
 export function limitWaits(client: ImapFlow): void {
 	const connection = client as unknown as WithWait;
 	const wait = connection.throttleWait?.bind(client);
-	/** The same wait, but no longer than MAX_CHANGE_WAIT. */
-	const shorter = (ms: number): Promise<boolean> => wait!(Math.min(ms, MAX_CHANGE_WAIT));
+	let left = MAX_CHANGE_WAIT;
+	/** The same wait, but no longer than what is left. */
+	const shorter = (ms: number): Promise<boolean> => {
+		const taken = Math.min(Math.max(ms, 0), left);
+		left -= taken;
+		return wait!(taken);
+	};
 	if (wait) connection.throttleWait = shorter;
 }
 
@@ -301,10 +313,7 @@ export function limitWaits(client: ImapFlow): void {
  * @return withImap's promise.
  */
 export const withImapChange = <T>(config: AccountConfig, fn: (client: ImapFlow) => Promise<T>): Promise<T> =>
-	withImap(config, (client) => {
-		limitWaits(client);
-		return fn(client);
-	});
+	withImap(config, fn, limitWaits);
 
 /**
  * The special folders' roles: each one's SPECIAL-USE flag (RFC 6154) and the common names it is found by on a server

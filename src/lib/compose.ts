@@ -39,7 +39,7 @@ import { MAX_READ_BYTES, MAX_READ_MIB, unreadEntries } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.ts";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.ts";
-import { flatRecipients, missedAddresses, recipientsArg } from "./recipients.ts";
+import { addressesIn, flatRecipients, recipientsArg, sameForm } from "./recipients.ts";
 import type { Recipient, Recipients } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from "./validation.ts";
@@ -95,7 +95,7 @@ type ReplyContextOptions = { quote: boolean; replyAll?: boolean };
 /** The headers of the original that a reply's recipients come from, as mailparser names them. */
 type ReplySource = "replyTo" | "from" | "to" | "cc";
 
-/** An address that the mail server's reading of the original leaves out, and the entry it stands in. */
+/** An address that the mail server's reading of the original leaves out, and the entry it stands in, or itself. */
 type MissedRecipient = { header: string; entry: string; address: string };
 
 /**
@@ -397,12 +397,24 @@ const REFERENCES = /^references:(.*(?:\r?\n[ \t].*)*)/gim;
  * @param headers The original's headers, as mailparser parsed them.
  * @param source The header.
  * @param read The recipients that the envelope has for it.
- * @return Each address that is only in an entry that can't be read; [] when none is.
+ * @return Each address that is only in an entry that can't be read (addressesIn), or that mailparser reads there and the mail
+ *   server doesn't, such as the second of two with a semicolon between them; [] when none is.
  */
-const missedIn = (headers: ParsedMail, source: ReplySource, read: readonly Recipient[]): MissedRecipient[] =>
-	unreadEntries(headers, source).flatMap((entry) =>
-		missedAddresses(entry, read).map((address) => ({ header: HEADER_NAMES[source], entry, address })),
-	);
+function missedIn(headers: ParsedMail, source: ReplySource, read: readonly Recipient[]): MissedRecipient[] {
+	// Made once: a header can hold thousands of entries.
+	const known = new Set(read.map((a) => sameForm(a.address)));
+	const parsed = [headers[source] ?? []]
+		.flat()
+		.flatMap((line) => line.value.flatMap((a) => a.group ?? [a]))
+		.flatMap(({ address }) => (address?.includes("@") ? { entry: address, address } : []));
+	return [
+		...unreadEntries(headers, source).flatMap((entry) => addressesIn(entry).map((address) => ({ entry, address }))),
+		// With as many read, one that looks different is the same one in another spelling, such as an encoded word.
+		...(parsed.length > read.length ? parsed : []),
+	]
+		.filter(({ address }) => !known.has(sameForm(address)))
+		.map((missed) => ({ header: HEADER_NAMES[source], ...missed }));
+}
 
 /** The most message IDs a reply's References carries: the root and the newest. */
 const MAX_REFERENCES = 20;
@@ -790,8 +802,8 @@ const MAX_QUOTED_ENTRY = 200;
  */
 const leftOut = (field: "to" | "cc", { header, entry, address }: MissedRecipient): InputError =>
 	new InputError(
-		`The original's ${header} has ${JSON.stringify(shortText(entry, MAX_QUOTED_ENTRY))}, which can't be read as recipients: the ` +
-			`reply would leave out ${JSON.stringify(shortText(address, MAX_QUOTED_ENTRY))}. Nothing was saved or sent. Check with the ` +
+		`The original's ${header} has ${JSON.stringify(shortText(entry, MAX_QUOTED_ENTRY))}, which the mail server can't read as recipients: ` +
+			`the reply would leave out ${JSON.stringify(shortText(address, MAX_QUOTED_ENTRY))}. Nothing was saved or sent. Check with the ` +
 			`user who should get the reply, and give ${field} with every address`,
 	);
 
@@ -823,13 +835,19 @@ function replyRecipients(
 			return true;
 		});
 	for (const a of flatRecipients(to ?? [])) taken.add(a.address.toLowerCase());
-	const { missed } = reply;
+	const { missed, replyTo } = reply;
+	// Everyone who gets it, whichever field they are in.
+	const heard = [
+		...flatRecipients(cc ?? (replyAll ? reply.cc : [])),
+		...(to ? [] : [...replyTo, ...(replyAll ? reply.to : [])]),
+	];
+	const reached = new Set([...taken, ...heard.map((a) => a.address)].map(sameForm));
 	// Left out in silence, someone wouldn't get the reply, and nobody would know (B112).
 	for (const [field, list] of [
 		["to", to ? [] : [...missed.replyTo, ...(replyAll ? missed.to : [])]],
 		["cc", cc || !replyAll ? [] : missed.cc],
 	] as const) {
-		const left = list.find(({ address }) => !taken.has(address.toLowerCase()));
+		const left = list.find(({ address }) => !reached.has(sameForm(address)));
 		if (left) throw leftOut(field, left);
 	}
 	const toList = to ?? take([...reply.replyTo, ...(replyAll ? reply.to : [])]);

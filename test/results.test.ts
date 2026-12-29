@@ -737,6 +737,20 @@ describe("an answer that comes before the client gives up (B111)", () => {
 		});
 	});
 
+	it("a login and the tries of a FETCH together wait 5 s at most too", async () => {
+		const args = { reply_to_uid: 5, body: "b" };
+		await Promise.all(
+			["LOGIN", "UID FETCH"].map((command) =>
+				withServers({ layout: "plain", plugins: [refuse(command, () => true, HOUR)] }, async ({ mcp }) => {
+					const at = Date.now();
+					const { error } = await call(mcp, "create_draft", args);
+					assert.match(error ?? "", /asks to wait/, command);
+					assert.ok(Date.now() - at < 9000, `${command}: ${Date.now() - at} ms`);
+				}),
+			),
+		);
+	});
+
 	it("create_draft does too", async () => {
 		await withServers({ layout: "plain", plugins: [refuse("APPEND", () => true, HOUR)] }, async ({ mcp }) => {
 			const reply = await mcp.callTool({ name: "create_draft", arguments: NEW_DRAFT }, undefined, { timeout: 20_000 });
@@ -759,6 +773,8 @@ describe("a reply to an email whose recipients are written wrong (B112)", () => 
 				[[FROM, "Cc: Ann <ann@example.com> Bob <bob@example.com>"], "Cc", "cc"],
 				[[FROM, "To: Ann <ann@example.com> bob@example.com"], "To", "to"],
 				[[FROM, "To: Eve, Ann <ann@example.com> Bob <bob@example.com>"], "To", "to"],
+				[[FROM, "To: ann@example.com Bob <bob@example.com>"], "To", "to"],
+				[[FROM, "To: Ann <ann@example.com>; Bob <bob@example.com>"], "To", "to"],
 				[[FROM, 'To: 5" pipes <ann@example.com>, bob@example.com, 6" pipes <cat@example.com>'], "To", "to"],
 			] as const) {
 				const uid = await put(port, "INBOX", original([...headers]));
@@ -776,7 +792,36 @@ describe("a reply to an email whose recipients are written wrong (B112)", () => 
 				const alone = await call(mcp, "send_email", { ...args, reply_all: false });
 				assert.deepEqual(alone.accepted, ["zoe@example.com"], alone.error);
 			}
-			assert.equal(smtp.received.length, 12);
+			assert.equal(smtp.received.length, 16);
+		});
+	});
+
+	it("isn't refused when the call names that person in another field", async () => {
+		await withServers({}, async ({ mcp, port }) => {
+			const uid = await put(port, "INBOX", original([FROM, "To: Ann <ann@example.com> Bob <bob@example.com>"]));
+			const args = { reply_to_uid: uid, reply_all: true, reply_to_latest: false, body: "b" };
+			const res = await call(mcp, "send_email", { ...args, cc: "Bob@Example.com" });
+			assert.deepEqual(res.accepted, ["zoe@example.com", "ann@example.com", "Bob@example.com"], res.error);
+			const both = ["To: Ann <ann@example.com> Bob <bob@example.com>", "Cc: bob@example.com"];
+			const inCc = await call(mcp, "send_email", {
+				...args,
+				reply_to_uid: await put(port, "INBOX", original([FROM, ...both])),
+			});
+			assert.deepEqual(inCc.accepted, ["zoe@example.com", "ann@example.com", "bob@example.com"], inCc.error);
+		});
+	});
+
+	it("thousands of names and addresses in one header don't hold up the server", async () => {
+		await withServers({}, async ({ mcp, port }) => {
+			const to = Array.from({ length: 10_000 }, (_, i) => `a${i}@example.com, Name${i},${i % 20 ? "" : "\r\n"}`).join(
+				" ",
+			);
+			const uid = await put(port, "INBOX", original([FROM, `To: ${to}`]));
+			const args = { reply_to_uid: uid, reply_all: true, reply_to_latest: false, body: "b" };
+			const at = Date.now();
+			const res = await call(mcp, "create_draft", { ...args, to: "zoe@example.com" });
+			assert.equal(res.to, "zoe@example.com", res.error);
+			assert.ok(Date.now() - at < 4000, `${Date.now() - at} ms`);
 		});
 	});
 
@@ -812,6 +857,15 @@ describe("a reply to an email whose recipients are written wrong (B112)", () => 
 				body: "b",
 			});
 			assert.deepEqual(plain.accepted, ["zoe@example.com", "ann@example.com"], plain.error);
+			const letters = original([FROM, "To: J <j@xn--mnchen-3ya.de>, <kim @example.com>, 'dan'@example.com"]);
+			const uidn = await put(port, "INBOX", letters);
+			const idn = await call(mcp, "create_draft", {
+				reply_to_uid: uidn,
+				reply_all: true,
+				reply_to_latest: false,
+				body: "b",
+			});
+			assert.equal(idn.error, undefined);
 			const to =
 				`"Ann, or ann@old.example" <ann@example.com>, team: bob@example.com, Cat <cat@example.com>;, ` +
 				"dan@example.com (dan@old.example), =?utf-8?Q?J=C3=BCrg?= <jurg@example.com>";

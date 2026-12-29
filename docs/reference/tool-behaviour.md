@@ -102,7 +102,7 @@ With `reply_to_uid`, `create_draft` and `send_email` write a reply to that email
 - A `to` or `cc` that you give takes the place of that line. An empty one counts as not given.
 - When only Cc is left, its first address moves to To.
 - The addresses come from the original's address lines, never from its text or from a sender's name.
-- When the original's recipients are written wrong, as in `To: Ann <ann@example.com> Bob <bob@example.com>` without a comma, a reply that would leave one of them out is refused. The error names the address: give `to` or `cc` with everyone who should get the reply. A name without an address (`Bob`) is left out, since no email can reach it.
+- When the original's recipients are written wrong, as in `To: Ann <ann@example.com> Bob <bob@example.com>` without a comma, a reply that would leave one of them out is refused. The error names the address: give `to` or `cc` with everyone who should get the reply. An address that stands where a name should, as in `ann@example.com <ann@example.org>`, counts as a name. A name without an address (`Bob`) is left out, since no email can reach it.
 
 **The quote.** The original's plain text stands below yours, with `On <date>, <sender> wrote:` above it and `> ` before each line. It has at most 50,000 characters, and `[quoted text truncated]` marks a cut. `[the original is HTML that could not be turned into text]` stands there for [HTML that isn't made into text](#the-text-of-an-email). With `html`, the same text is added there too, as text. The original's own HTML is never copied, so its images and scripts stay out of your mail. `quote_original: false` leaves the quote out.
 
@@ -176,7 +176,7 @@ Each email is changed on its own, so the result has the outcome of each UID:
 
 With one `uid`, `mark_email` gives the email's `flags` as they are after the change. When the mail server doesn't give them, `flags` is `null` and `flags_error` says why: the email was marked all the same, unless `not_updated` names it.
 
-**When the mail server asks to wait,** as Microsoft 365 does, a tool that changes or sends email waits 5 seconds at most before it answers, so that your client hears what was done before it gives up. `IMAP_SOCKET_TIMEOUT` doesn't change that. The tools that only read wait as long as they are asked to, up to half of `IMAP_SOCKET_TIMEOUT` for each command.
+**When the mail server asks to wait,** as Microsoft 365 does, a tool that changes or sends email waits for no more than 5 seconds in all on a connection to the mail server, so that your client hears what was done before it gives up. A sent email's copy in Sent is saved over a second connection. The tools that only read wait as long as they are asked to, up to half of `IMAP_SOCKET_TIMEOUT` for each command.
 
 ## Moving, deleting and sending drafts
 
