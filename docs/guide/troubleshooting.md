@@ -668,7 +668,7 @@ A double quote (`"`) isn't closed, or stands in the middle of a name, as in `5" 
 Draft UID <n> has "<entry>" in <to, cc or bcc>, which can't be read as a recipient; …
 ```
 
-The draft was saved like that, often because you were still typing a name in your mail program. A double quote that is out of place does it too (see above). Correct it there, or have the assistant give the draft all addresses of that field again.
+The draft was saved like that, often because you were still typing a name in your mail program. A double quote that is out of place does it too (see above), and so does a single quote before an address, as in `Ann 'ann@example.com`. Correct it there, or have the assistant give the draft all addresses of that field again.
 
 ```text
 "<address>" isn't an address that an email can go to, so nothing was saved or sent. …

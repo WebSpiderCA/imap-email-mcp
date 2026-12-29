@@ -28,6 +28,7 @@ cut with.
 ### Fixed
 
 - **`update_draft` lost a Reply-To that it couldn't read,** such as `Desk <desk@example..com>`, without a word. It refuses such a draft now, and leaves it as it is. (B103)
+- **A stored draft with a single quote before an address,** such as `Ann 'ann@example.com`, was sent to `'ann@example.com`, another address. `send_draft` and `update_draft` refuse it now, and name it. (B103)
 
 ## [3.0.2] - 2026-12-29
 

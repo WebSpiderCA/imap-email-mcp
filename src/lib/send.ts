@@ -15,10 +15,10 @@ import { openFolder, saveMessage } from "./folderCommands.ts";
 import { dateValue, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
-import { unreadEntries } from "./message.ts";
+import { headerValues, unreadEntries } from "./message.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
-import { senderAddress } from "./recipients.ts";
+import { halfQuoted, senderAddress } from "./recipients.ts";
 import type { RecipientField } from "./recipients.ts";
 import { askedToWait, messageWithoutAdvice, serverSaid } from "./refusals.ts";
 import { parseUid } from "./validation.ts";
@@ -359,7 +359,8 @@ export function envelopeRecipients(parsed: RecipientHeaders): string[] {
 /**
  * Refuse a stored draft's recipient that has a name but no address, such as one that was still being typed in a mail
  * program: it is in the header that the user sees, but the email wouldn't go there, and a new version would lose it.
- * The same for a header with a quote out of place, which can hide a recipient (hasMisplacedQuote).
+ * The same for a header with a quote out of place, which can hide a recipient (hasMisplacedQuote) or change its address
+ * (halfQuoted).
  *
  * @param parsed The draft as mailparser parsed its headers.
  * @param uid The draft's UID, for the error.
@@ -373,7 +374,7 @@ export function refuseNameless(
 	outcome: string,
 ): void {
 	for (const field of fields) {
-		const [unread] = unreadEntries(parsed, field);
+		const unread = unreadEntries(parsed, field)[0] ?? headerValues(parsed, field).map(halfQuoted).find(Boolean);
 		if (unread === undefined) continue;
 		throw new InputError(
 			`Draft UID ${uid} has ${JSON.stringify(shortText(unread, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +

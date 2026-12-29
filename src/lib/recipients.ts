@@ -172,11 +172,11 @@ const WORD_START = /^[^<>(),;]/;
  * An address with a single quote in front of it and other words beside it, as in `Ann 'ann@x.com`: the quote is read as the
  * address's first letter, which makes it someone else's.
  *
- * @param line One line of the caller's recipients.
+ * @param line One line of the caller's recipients, or a header.
  * @return The address with its quote; undefined when there is none. Not one that is a name with its address after it
  *   (`Ann 'ann@x.com' <ann@x.com>`), nor what is in double quotes.
  */
-function halfQuoted(line: string): string | undefined {
+export function halfQuoted(line: string): string | undefined {
 	const tokens = line.replace(QUOTED, '""').match(LINE_TOKEN) ?? [];
 	return tokens.find((token, i) => {
 		if (!token.startsWith("'") || !token.includes("@") || tokens[i + 1] === "<") return false;

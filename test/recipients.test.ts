@@ -124,6 +124,8 @@ describe("the recipients of a draft and a send", () => {
 			["Bob @ Work <bob@x.com>, cat@x.com", "Bob @ Work <bob@x.com>"],
 			["dan@x.com <bob@x.com>, cat@x.com", "dan@x.com <bob@x.com>"],
 			["<bob@x.com> <dan@x.com>, cat@x.com", "<bob@x.com> <dan@x.com>"],
+			["Ann 'ann@x.com, cat@x.com", "'ann@x.com"],
+			["cat@x.com\r\nCc: Ann\r\n 'ann'@x.com", "'ann'@x.com"],
 		] as const) {
 			const raw = `From: me@example.com\r\nTo: ann@x.com\r\nCc: ${cc}\r\nSubject: typed\r\n\r\nx\r\n`;
 			await appendRaw(port, drafts, raw, ["\\Draft"]);
@@ -191,6 +193,7 @@ describe("the recipients of a draft and a send", () => {
 			'"Ann <ann@x.com>, East" <east@x.com>',
 			'"Team <ann@x.com>; Bob" <team@x.com>, "5\\" pipes" <bob@x.com>',
 			'"Ann" <ann@x.com> (or bob@x.com)',
+			"Ann 'ann@x.com' <ann@x.com>, 'cat@x.com, \"Lee 'bob@x.com\" <'bob@x.com>",
 			'"Ann" <ann@x.com> (or "bob@x.com" (or cat@y.com) dan@x.com)',
 			'Dr. "Ann <ann@y.com>" <ann@x.com>',
 			'"A"."B" <ann@x.com>, (c)"Bob" <bob@x.com>, "C" ."D" <cat@x.com>, (c) . "E" <dan@x.com>',
