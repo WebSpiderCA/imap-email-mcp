@@ -3,7 +3,7 @@
 **Focus:** fixes only: what `pi` found when it read 3.0.1 and the four older releases of the same day (2.3.2, 2.2.1, 2.1.2, 2.0.2). A patch release after
 3.0.1 and before 3.1. No new feature, and no change to a tool's arguments.
 
-**State:** open for planning since 2026-12-28 (D76). The four bugs are built together, in one pull request, so that they are reviewed once (D77). `omp` approved them. The nits came after it, and `pi` approved the whole. What is left is the release. `pi` has read all five
+**State:** released on 2026-12-29. Opened for planning on 2026-12-28 (D76). The four bugs are built together, in one pull request, so that they are reviewed once (D77). `omp` approved them. The nits came after it, and `pi` approved the whole. `pi` has read all five
 versions, in 14 parts. It approved 13; the one that it didn't is 2.1.2's first, for B111.
 
 **Base:** branch `backlog-v3.0.2`, cut from `main` at 3.0.1. **Reviews:** the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed), run as
@@ -68,5 +68,7 @@ From `pi`'s read of the version, which it approved in both parts:
 | D77 | 2026-12-28 | The owner ("Please start on the plan"): all of this plan is built. After the first review only defects are fixed, and it stops once a review returns only nits. |
 
 ## Close
+
+Started by the owner on 2026-12-29 ("Release 3.0.2"), with pull request [#124](https://github.com/WebSpiderCA/imap-email-mcp/pull/124), after `omp` and `pi` had approved it.
 
 As [3.0.1's](PLAN-3.0.1.md#close), with the version 3.0.2.
