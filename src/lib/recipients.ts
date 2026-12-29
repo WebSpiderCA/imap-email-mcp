@@ -340,7 +340,7 @@ const QUOTED_NAME = /"[^"\\@<>]*"(?=\s*<)/g;
 const withWholeNames = (text: string): string =>
 	text.replace(QUOTED_NAME, (name, offset: number) => {
 		const before = text.slice(0, offset).trimEnd();
-		const isStart = /^[,;]?$/.test(before.slice(-1)) || LINE_BREAKS.test(text.slice(before.length, offset));
+		const isStart = ENTRY_START.test(before.slice(-1)) || LINE_BREAKS.test(text.slice(before.length, offset));
 		if (!isStart) return name;
 		return name
 			.split(LINE_BREAKS)

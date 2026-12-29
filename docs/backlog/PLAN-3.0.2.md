@@ -38,7 +38,7 @@ One sweep, after the bugs. The second to the sixth are done. The first stays as 
 recipients is to add no exceptions ([AGENTS.md](../../AGENTS.md#working-on-this-project)). The last is for 2.3's own branch, should there be another 2.3 release.
 
 - A recipient with another address in a closed comment, `ann@example.com (see <bob@example.com>)`, is refused. It is safe, but it stops an email that could be sent. All five versions.
-- A quoted name with a line break in it is refused as a quote out of place. All five versions.
+- A quoted name with a line break in it is refused as a quote out of place, also as the first in a group. All five versions.
 - `get_email` and `get_draft` give no date when an empty `Date:` comes before the real one; the lists do. All five versions.
 - A picture written into HTML of over 512 KB leaves `[data:image/png;base64,]`, without `[left out]`. All five versions.
 - When a server asks to wait at the end of a bulk move, `source_message` has its words, but not "try again in a few minutes". All but 2.0.2, which has no bulk move.
@@ -46,10 +46,6 @@ recipients is to add no exceptions ([AGENTS.md](../../AGENTS.md#working-on-this-
 - In 2.3.2 only: a comment in `src/lib/errors.js` names `describeError`, which that version doesn't have.
 
 The nits that 3.0.1's own reviews left are in [3.1's plan](PLAN-3.1.md#leftover-nits-from-301s-reviews-d75).
-
-### Leftover nits
-
-- A quoted name over two lines is still refused when it is the first in a group: `Group: "Lee,` and then `Bob" <bob@example.com>;`. It is safe and rare, and 3.0.1 does the same.
 
 ## For the owner to decide
 
