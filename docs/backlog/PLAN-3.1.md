@@ -40,8 +40,8 @@ the tag `v3.1.0`, the GitHub Release and the email.
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
-| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | [B103](specs/B103-server-packages.md) | Built |
-| **B104** | The development packages go to their latest versions, TypeScript 7 and ESLint 10 included | M | B104 | To do |
+| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | [B103](specs/B103-server-packages.md) | Approved, #125 |
+| **B104** | The development packages go to their latest versions, ESLint 10 included; TypeScript 7 waits for two tools | M | [B104](specs/B104-development-packages.md) | Built |
 | **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | B75 | To do |
 | **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | B109 | To do |
 | **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | B76 | To do |
@@ -464,6 +464,7 @@ Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch relea
 - An invitation's `method` with a digit in it is dropped. No standard one has a digit.
 - Wording: `messageParts` doesn't name `method`; `storedSignatureBlocks` doesn't name the signature that starts with a forwarded line; the reference says
   that a table's cells have a space between them, and with a block in each cell it is a line break.
+- A stored draft whose recipient has a comment with an address in single quotes, `Ann <ann@x.com> (was 'ann@old.com')`, is refused since B103, and needs its field given again.
 - B105's tool description can only say that `MOVE_TARGETS` applies, and not name each account's folders.
 
 ## Not in 3.1 (recorded, for a later decision)

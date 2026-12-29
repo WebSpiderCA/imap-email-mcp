@@ -30,7 +30,7 @@ src/
 
 - **Prettier** formats: `{ "useTabs": true, "printWidth": 120, "endOfLine": "auto" }`. Double quotes, semicolons,
   trailing commas. Never hand-format against it.
-- **ESLint 9** flat config for `*.ts`: `@typescript-eslint/parser` with `parserOptions.project`,
+- **ESLint 10** flat config for `*.ts`: `@typescript-eslint/parser` with `parserOptions.project`,
   `tsPlugin.configs.recommended.rules`, `eslint-config-prettier`, and `"prettier/prettier": "error"`. Plus:
   - `@typescript-eslint/no-explicit-any`: `warn`
   - `@typescript-eslint/no-unused-vars`: `error`, with `argsIgnorePattern: "^_"`
