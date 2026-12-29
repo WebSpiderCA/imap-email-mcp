@@ -47,6 +47,10 @@ recipients is to add no exceptions ([AGENTS.md](../../AGENTS.md#working-on-this-
 
 The nits that 3.0.1's own reviews left are in [3.1's plan](PLAN-3.1.md#leftover-nits-from-301s-reviews-d75).
 
+### Leftover nits
+
+- A quoted name over two lines is still refused when it is the first in a group: `Group: "Lee,` and then `Bob" <bob@example.com>;`. It is safe and rare, and 3.0.1 does the same.
+
 ## For the owner to decide
 
 - Whether the older lines get another release. [SECURITY.md](../../SECURITY.md) and [D70](PLAN-3.0.1.md#decisions) say that no more are planned.
