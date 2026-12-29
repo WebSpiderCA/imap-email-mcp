@@ -18,10 +18,12 @@ The indirect packages in `package-lock.json` are at the latest version that thei
 ## TypeScript 7 has to wait
 
 - `typescript-eslint` 8.79 takes TypeScript below 6.1, and `typedoc` 0.28.20 up to 6.0.
-- `typescript` 7 has no JavaScript interface under its own name any more. `scripts/fix-dts-imports.js`, `test/docs.test.ts` and `test/tls.test.ts` use it.
+- `typescript` 7 has no JavaScript interface under its own name any more. Four files use it: `scripts/fix-dts-imports.js`, `test/docs.test.ts`,
+  `test/tls.test.ts` and `test/support/messages.ts`. With 7.1.2 installed, the tests' type check gives 112 errors, all in the last three.
 
-Our code is ready for it: 7.1.2 passes both type checks without a change, its JavaScript is the same byte for byte, and its declarations differ only in the order
-of some properties in one file. When both tools take it, what is left is to move those three files to its new interface.
+The server's own code is ready for it: 7.1.2 checks and builds `src/` without a change. The JavaScript is the same byte for byte, and the declarations differ only in
+the order of some properties, in three files (`drafts`, `read` and `send` in `dist/lib/tools/`). When both tools take it, those four files have to move to its new
+interface.
 
 ## Checked
 
@@ -29,3 +31,8 @@ of some properties in one file. When both tools take it, what is left is to move
 - **The rules still work:** a file with a planted error for each of nine rules is reported for each, and for ESLint 10's new `no-useless-assignment` as well. The code itself has no finding.
 - **`npm audit`:** nothing in what the server runs with. In the development packages the same five as before: `typedoc`'s `minimatch`, and the mock IMAP server's old `nodemailer`.
   Neither has a release with a fix yet. They read only our own files and the tests' mail.
+
+## The review
+
+`omp` read it once and found no fault in the code. Its two findings are corrected here: this file said that the tests pass TypeScript 7's check too, and named three
+of the four files; and `AGENTS.md` named an ESLint setting that the project doesn't use (`parserOptions.project`, where it is `projectService`).
