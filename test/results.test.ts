@@ -550,7 +550,8 @@ describe("a mail server that asks to wait", () => {
 					[left ? [] : [1], left ? [1] : undefined, [2, 3]],
 					res.error,
 				);
-				assert.ok((res.source_message as unknown as Record<number, string>)[1]?.includes("Request is throttled"));
+				const said = (res.source_message as unknown as Record<number, string>)[1] ?? "";
+				assert.match(said, /Request is throttled.*; try the ones in not_attempted again in a few minutes$/);
 				assert.equal((await inspect(port, target)).length, 1);
 			});
 		}

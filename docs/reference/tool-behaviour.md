@@ -22,7 +22,7 @@ Three things hold for all of them:
 
 **One folder.** `list_emails` and `search_emails` look in `INBOX` unless another folder is named, and give the emails that arrived last, by UID. `total_matches` counts all that matched.
 
-**Very long headers.** So that one email can't make a list too long to use, a list shows at most 500 characters of a subject, and at most 20 addresses of a From or a To. ` +7` after them says that there are 7 more. `get_email` and `get_draft` show up to 2,000 characters and 100 addresses, and up to 100 attachments: `attachments_not_listed` counts the others. The results of a draft and a send have the same limits: `kept_attachments_not_listed`, `removed_images_not_listed` and `forwarded_attachments_not_listed` count the files they leave out. `…` marks a cut in a text or a file name.
+**Very long headers.** So that one email can't make a list too long to use, a list shows at most 500 characters of a subject, and at most 20 addresses of a From or a To. ` +7` after them says that there are 7 more. `get_email` and `get_draft` show up to 2,000 characters and 100 addresses, and up to 100 attachments: `attachments_not_listed` counts the others. The results of a draft and a send have the same limits: `kept_attachments_not_listed` and `removed_images_not_listed` count the files they leave out. `…` marks a cut in a text or a file name.
 
 **Previews.** A preview has up to 160 characters. For it, at most 4 KB of the first text part of the email are read (plain text if there is one, else the HTML's text). When the first 4 KB of HTML hold no text, as in newsletters that start with their styles, up to 32 KB are read. It is the sender's text, like the rest of an email.
 

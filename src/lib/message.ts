@@ -235,12 +235,12 @@ async function everyAddress(
  * Give a message's Date header as the listings give it. mailparser's own date is the time of the call for a header it
  * can't read, which would look like the message's.
  * @param mail The message as mailparser parsed it.
- * @return The date (isoDate's), or the header's text when it isn't a date; undefined without a Date header, or for a
- *   blank one.
+ * @return The date (isoDate's), or the header's text when it isn't a date, of the first Date header that isn't blank;
+ *   undefined without one.
  */
-function sentDate(mail: Pick<ParsedMail, "date" | "headerLines">): string | undefined {
-	const [text] = headerValues(mail, "date");
-	return shortText(isoDate(text === undefined || Number.isNaN(Date.parse(text)) ? text : mail.date), MAX_RAW_DATE);
+function sentDate(mail: Pick<ParsedMail, "headerLines">): string | undefined {
+	const text = headerValues(mail, "date").find((value) => value !== "");
+	return shortText(isoDate(text === undefined || Number.isNaN(Date.parse(text)) ? text : new Date(text)), MAX_RAW_DATE);
 }
 
 /** The largest message get_email, get_draft and update_draft read: its whole source is held and parsed in memory. */

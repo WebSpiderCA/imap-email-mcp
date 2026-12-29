@@ -171,7 +171,7 @@ describe("which HTML is turned into text", () => {
 		const style = `<style>${"p { color: red } ".repeat(MAX_HTML_CHARS / 8)}</style>`;
 		const comment = `<!-- ${"x ".repeat(MAX_HTML_CHARS)} -->`;
 		const html = `<p>Before</p>${style}${picture}${comment}<p>After</p>`;
-		const expected = /^Before\s+\[data:image\/png;base64,\]\s+After$/;
+		const expected = /^Before\s+\[data:image\/png;base64,\[left out\]\]\s+After$/;
 		for (const raw of [HTML + html, mime("related", [HTML + html, PNG])]) {
 			const { text, htmlSkipped, mail } = await readMail(Buffer.from(raw), { html: true });
 			assert.match(text, expected);
@@ -348,7 +348,7 @@ describe("which HTML is turned into text", () => {
 			for (const raw of [html, mime("mixed", [plain, html]), mime("related", [html, PNG])]) {
 				const { text, htmlSkipped } = await readMail(Buffer.from(raw));
 				assert.equal(htmlSkipped, undefined, tag.slice(0, 40));
-				assert.match(text, /Before\s+Photo \[data:image\/png;base64,\s*\][^]*After$/i, tag.slice(0, 40));
+				assert.match(text, /Before\s+Photo \[data:image\/png;base64,\s*\[left out\]\][^]*After$/i, tag.slice(0, 40));
 			}
 		}
 	});
@@ -522,6 +522,21 @@ describe("what an email has in it besides words", () => {
 	after(async () => {
 		await client.close();
 		await new Promise<void>((done) => imap.close(() => done()));
+	});
+
+	it("a picture in very long HTML is marked as left out, with and without quotes", async () => {
+		const long = "A".repeat(600_000);
+		const html = `<p>one <img src="data:image/png;base64,${long}"> two <img src=data:image/png;base64,${long} width=1> three</p>`;
+		const uid = await receive("longpicture", `Content-Type: text/html\r\n\r\n${html}`);
+		const { text } = await call(client, "get_email", { uid });
+		assert.equal(text?.trim().replace(/\s+/g, " "), `one [${leftOut}] two [${leftOut}] three`);
+	});
+
+	it("the date is that of the first Date header that isn't blank", async () => {
+		const headers = "Date: \r\nDate: Mon, 05 Jan 2026 09:00:00 +0000";
+		await appendRaw(port, "INBOX", `From: a@example.com\r\nSubject: d\r\n${headers}\r\n\r\nhi\r\n`, []);
+		const { uid } = await last("INBOX");
+		assert.equal((await call(client, "get_email", { uid })).date, "2026-01-05T09:00:00.000Z");
 	});
 
 	it("a table's cells and rows are kept apart", async () => {
