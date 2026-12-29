@@ -271,6 +271,42 @@ export async function withImap<T>(config: AccountConfig, fn: (client: ImapFlow) 
 }
 
 /**
+ * The longest wait, in ms, that a tool which changes or sends something takes when the server asks for one. Many clients
+ * give up on a call after 60 s, and a second call then copies or sends the email again. A FETCH is tried up to 4 times.
+ */
+const MAX_CHANGE_WAIT = 5000;
+
+/** imapflow's wait after a command that the server asks to wait for, which its types leave out. */
+type WithWait = { throttleWait?: (ms: number) => Promise<boolean> };
+
+/**
+ * Take no longer wait than MAX_CHANGE_WAIT on an open connection, however long the server asks for. The command fails as
+ * after the whole wait, and its error says to try again in a few minutes.
+ *
+ * @param client The connected client.
+ */
+export function limitWaits(client: ImapFlow): void {
+	const connection = client as unknown as WithWait;
+	const wait = connection.throttleWait?.bind(client);
+	/** The same wait, but no longer than MAX_CHANGE_WAIT. */
+	const shorter = (ms: number): Promise<boolean> => wait!(Math.min(ms, MAX_CHANGE_WAIT));
+	if (wait) connection.throttleWait = shorter;
+}
+
+/**
+ * withImap for a tool that changes or sends something: its answer must come before the client gives up (limitWaits).
+ *
+ * @param config The account's config.
+ * @param fn What to do on the connection, given the connected client.
+ * @return withImap's promise.
+ */
+export const withImapChange = <T>(config: AccountConfig, fn: (client: ImapFlow) => Promise<T>): Promise<T> =>
+	withImap(config, (client) => {
+		limitWaits(client);
+		return fn(client);
+	});
+
+/**
  * The special folders' roles: each one's SPECIAL-USE flag (RFC 6154) and the common names it is found by on a server
  * without the flag, in lower case. Its keys are SpecialFolder's values.
  */

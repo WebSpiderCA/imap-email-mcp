@@ -3,7 +3,7 @@
 **Focus:** fixes only: what `pi` found when it read 3.0.1 and the four older releases of the same day (2.3.2, 2.2.1, 2.1.2, 2.0.2). A patch release after
 3.0.1 and before 3.1. No new feature, and no change to a tool's arguments.
 
-**State:** open for planning since 2026-12-28 (D76). Nothing is built yet: the owner decides what goes in. `pi` has read all five
+**State:** open for planning since 2026-12-28 (D76). The four bugs are built together, in one pull request, so that they are reviewed once (D77). The nits come after it. `pi` has read all five
 versions, in 14 parts. It approved 13; the one that it didn't is 2.1.2's first, for B111.
 
 **Base:** branch `backlog-v3.0.2`, cut from `main` at 3.0.1. **Reviews:** the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed), run as
@@ -15,10 +15,10 @@ Each was run against the tests' mock servers, in all five versions.
 
 | Item | What goes wrong | Severity | Versions | Status |
 |---|---|---|---|---|
-| **B111** | An email can be copied twice when Microsoft 365 asks to wait and the client gives up first | Medium | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | To do |
-| **B112** | A reply to all can leave someone out when the original's `To` is malformed | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | To do |
-| **B113** | A search of all folders can leave out an email that is in two folders | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | To do |
-| **B114** | `mark_email` can report a failure after the email was marked | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | To do |
+| **B111** | An email can be copied twice when Microsoft 365 asks to wait and the client gives up first | Medium | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | Built, in review |
+| **B112** | A reply to all can leave someone out when the original's `To` is malformed | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | Built, in review |
+| **B113** | A search of all folders can leave out an email that is in two folders | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | Built, in review |
+| **B114** | `mark_email` can report a failure after the email was marked | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | Built, in review |
 
 - **B111.** To `Request is throttled. Suggested Backoff Time: 60000 milliseconds`, `imapflow` waits that long before it gives the error, up to half of
   `IMAP_SOCKET_TIMEOUT` (2.5 minutes). A client that stops waiting before then never sees "do not retry". When the copy was made already and the wait came with the next command, a
@@ -48,7 +48,6 @@ The nits that 3.0.1's own reviews left are in [3.1's plan](PLAN-3.1.md#leftover-
 
 ## For the owner to decide
 
-- What goes into 3.0.2.
 - Whether the older lines get another release. [SECURITY.md](../../SECURITY.md) and [D70](PLAN-3.0.1.md#decisions) say that no more are planned.
 
 ## Decisions
@@ -56,6 +55,7 @@ The nits that 3.0.1's own reviews left are in [3.1's plan](PLAN-3.1.md#leftover-
 | # | Date | Decision |
 |---|---|---|
 | D76 | 2026-12-28 | The owner ("Lets open a 3.0.2 branch"): `backlog-v3.0.2` is opened from 3.0.1. |
+| D77 | 2026-12-28 | The owner ("Please start on the plan"): all of this plan is built. After the first review only defects are fixed, and it stops once a review returns only nits. |
 
 ## Close
 

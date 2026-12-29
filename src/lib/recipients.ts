@@ -263,6 +263,24 @@ function lostAddress(line: string, read: Set<string>): string | undefined {
 	);
 }
 
+/** An address in `<...>`, in a text that isn't one recipient. */
+const BRACKETED = /<\s*([^\s<>]+@[^\s<>]+)\s*>/;
+
+/**
+ * The addresses that a reading of a received email's recipient lacks, as Bob's in `Ann <ann@x.com> Bob <bob@x.com>`.
+ *
+ * @param entry A recipient that mailparser couldn't read, or a header with a quote out of place.
+ * @param read The addresses that the mail server gave for that header.
+ * @return Every address in it (findAddresses), less those in `read`, in any letter case. What stands before the first `<...>`
+ *   is a name, unless a quote is out of place. [] when none is lacking.
+ */
+export function missedAddresses(entry: string, read: readonly Recipient[]): string[] {
+	const known = new Set(read.map(({ address }) => unquoted(address).toLowerCase()));
+	const first = hasMisplacedQuote(entry) ? null : BRACKETED.exec(entry);
+	const { quoted, words } = findAddresses(first ? entry.slice(first.index) : entry);
+	return [...quoted, ...words].filter((address) => !known.has(unquoted(address).toLowerCase()));
+}
+
 /**
  * The recipients in one line, in order, a group's members in its place.
  *

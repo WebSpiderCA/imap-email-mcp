@@ -34,12 +34,12 @@ import {
 	shortText,
 	withoutFinalBreaks,
 } from "./format.ts";
-import { MAX_HTML_CHARS, readMail } from "./mailText.ts";
-import { MAX_READ_BYTES, MAX_READ_MIB } from "./message.ts";
+import { MAX_HTML_CHARS, parse, readMail } from "./mailText.ts";
+import { MAX_READ_BYTES, MAX_READ_MIB, unreadEntries } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.ts";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.ts";
-import { flatRecipients, recipientsArg } from "./recipients.ts";
+import { flatRecipients, missedAddresses, recipientsArg } from "./recipients.ts";
 import type { Recipient, Recipients } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from "./validation.ts";
@@ -89,13 +89,20 @@ type QuotedText = { text: string | undefined; cut: boolean; htmlSkipped?: boolea
 /** The original a sent reply answers (B25): its folder, UID and the folder's UIDVALIDITY as read then. */
 type ReplyTarget = { folder: string; uid: number; uidValidity: bigint | undefined };
 
-/** replyContext's options: `quote`, whether the original's text is read for the quote. */
-type ReplyContextOptions = { quote: boolean };
+/** replyContext's options: `quote`, whether the original's text is read for the quote, and `replyAll` (replyOptions'). */
+type ReplyContextOptions = { quote: boolean; replyAll?: boolean };
+
+/** The headers of the original that a reply's recipients come from, as mailparser names them. */
+type ReplySource = "replyTo" | "from" | "to" | "cc";
+
+/** An address that the mail server's reading of the original leaves out, and the entry it stands in. */
+type MissedRecipient = { header: string; entry: string; address: string };
 
 /**
  * A reply's context (replyContext): the threading headers (undefined when there is none), the original's subject,
  * Reply-To (else its From), To, Cc and first From (structured, from the envelope), its date, the text to quote,
- * whether it was cut and whether HTML was left out of it, and the original as `target`.
+ * whether it was cut and whether HTML was left out of it, the original as `target`, and the addresses that its Reply-To
+ * (else From), To and Cc have but `replyTo`, `to` and `cc` lack.
  */
 type ReplyContext = {
 	inReplyTo: string | undefined;
@@ -111,6 +118,7 @@ type ReplyContext = {
 	textCut: boolean;
 	htmlSkipped: boolean;
 	target: ReplyTarget;
+	missed: Record<"replyTo" | "to" | "cc", MissedRecipient[]>;
 };
 
 /** forwardOptions' result: the original's UID and folder, and whether its attachments are carried. */
@@ -370,6 +378,32 @@ const envelopeAddresses = (list: readonly MessageAddressObject[] | undefined): R
 		.filter((a): a is MessageAddressObject & { address: string } => Boolean(a.address))
 		.map((a) => ({ name: a.name || "", address: a.address }));
 
+/** The domain that a mail server makes up for a name without an address: Dovecot's and UW IMAP's. */
+const MADE_UP_DOMAIN = /@(?:missing_domain|\.missing-host-name\.|\.syntax-error\.)$/i;
+
+/** envelopeAddresses, without those that no email can reach (MADE_UP_DOMAIN). */
+const replyAddresses = (list: readonly MessageAddressObject[] | undefined): Recipient[] =>
+	envelopeAddresses(list).filter((a) => !MADE_UP_DOMAIN.test(a.address));
+
+/** Each header's name, by mailparser's. */
+const HEADER_NAMES: Record<ReplySource, string> = { replyTo: "Reply-To", from: "From", to: "To", cc: "Cc" };
+
+/** The References header in a block of headers, its folded lines too. */
+const REFERENCES = /^references:(.*(?:\r?\n[ \t].*)*)/gim;
+
+/**
+ * The addresses of one header of the original that a reply would leave out without a word (B112).
+ *
+ * @param headers The original's headers, as mailparser parsed them.
+ * @param source The header.
+ * @param read The recipients that the envelope has for it.
+ * @return Each address that is only in an entry that can't be read; [] when none is.
+ */
+const missedIn = (headers: ParsedMail, source: ReplySource, read: readonly Recipient[]): MissedRecipient[] =>
+	unreadEntries(headers, source).flatMap((entry) =>
+		missedAddresses(entry, read).map((address) => ({ header: HEADER_NAMES[source], entry, address })),
+	);
+
 /** The most message IDs a reply's References carries: the root and the newest. */
 const MAX_REFERENCES = 20;
 
@@ -382,7 +416,7 @@ const MAX_REFERENCES = 20;
  * @param client The connection.
  * @param folder The original's folder, already through parseFolder.
  * @param uid The original's UID, already through parseUid: the only UID fetched.
- * @param options `quote`: read the original's text for the quote.
+ * @param options `quote`: read the original's text for the quote; `replyAll`: read its To and Cc headers too.
  * @return A promise of the context: In-Reply-To (its Message-ID, when one of at most 900 bytes) and References (the
  *   thread's root and the newest 19, each ID of at most 900 bytes), each undefined when there is none; the subject
  *   ("" when none); its Reply-To (else its From), To and Cc and its first From, structured; its date (undefined when
@@ -394,37 +428,47 @@ export async function replyContext(
 	client: Pick<ImapFlow, "mailboxOpen" | "fetchOne">,
 	folder: string,
 	uid: number,
-	{ quote }: ReplyContextOptions,
+	{ quote, replyAll = false }: ReplyContextOptions,
 ): Promise<ReplyContext> {
 	const box = await openFolder(client, folder, { readOnly: true });
 	const query: FetchQueryObject = {
 		uid: true,
 		envelope: true,
-		headers: ["references"],
+		headers: ["references", "reply-to", "from", ...(replyAll ? ["to", "cc"] : [])],
 		...(quote ? { bodyStructure: true } : {}),
 	};
 	const msg = await client.fetchOne(String(uid), query, { uid: true });
 	if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}" to reply to`);
+	const headers = await parse(msg.headers ?? Buffer.alloc(0));
 	const quoted = quote ? await quotedText(client, uid, msg.bodyStructure) : undefined;
 	const env: MessageEnvelopeObject = msg.envelope || {};
 	// Only IDs of at most 900 bytes (replyableId), so no header line passes RFC 5322's 998 (R2.2, SE4); a longer one is
 	// left out. References keeps the thread's root and the newest 19 (RFC 5322 §3.6.4), so later replies still name the
 	// root (R2.2, SE8).
-	const prior = extractMessageIds(msg.headers ? msg.headers.toString().replace(/^references:/im, "") : "").filter(
-		replyableId,
-	);
+	const named = [...(msg.headers?.toString() ?? "").matchAll(REFERENCES)].map(([, ids]) => ids);
+	const prior = extractMessageIds(named.join("\n")).filter(replyableId);
 	const messageId = firstId(env.messageId);
 	const chain = messageId ? [...prior.filter((id) => id !== messageId), messageId] : prior;
 	const references = chain.length > MAX_REFERENCES ? [chain[0], ...chain.slice(1 - MAX_REFERENCES)] : chain;
 	const from = envelopeAddresses(env.from);
+	const hasReplyTo = Boolean(env.replyTo?.length);
+	const replyTo = replyAddresses(hasReplyTo ? env.replyTo : env.from);
+	const to = replyAddresses(env.to);
+	const cc = replyAddresses(env.cc);
 	return {
 		inReplyTo: messageId || undefined,
 		references: references.length ? references.join(" ") : undefined,
 		subject: env.subject || "",
-		replyTo: env.replyTo?.length ? envelopeAddresses(env.replyTo) : from,
-		hasReplyTo: Boolean(env.replyTo?.length),
-		to: envelopeAddresses(env.to),
-		cc: envelopeAddresses(env.cc),
+		replyTo,
+		hasReplyTo,
+		to,
+		cc,
+		missed: {
+			// A server gives the From as the Reply-To when there is none.
+			replyTo: missedIn(headers, headers.replyTo?.value.length ? "replyTo" : "from", replyTo),
+			to: missedIn(headers, "to", to),
+			cc: missedIn(headers, "cc", cc),
+		},
 		from: from[0],
 		// imapflow keeps an unparsable Date header as a string
 		date: env.date instanceof Date && !Number.isNaN(env.date.getTime()) ? env.date : undefined,
@@ -734,6 +778,23 @@ export const ownSearchAddresses = (config: OwnConfig): string[] =>
 export const fromOwner = (msg: Pick<FetchMessageObject, "envelope">, own: ReadonlySet<string>): boolean =>
 	(msg.envelope?.from || []).some((a) => a.address && own.has(String(a.address).trim().toLowerCase()));
 
+/** The most characters (code points) of an entry of the original that leftOut quotes. */
+const MAX_QUOTED_ENTRY = 200;
+
+/**
+ * The error for a reply that would leave someone out: the original's header names them where no address can be read.
+ *
+ * @param field The argument that takes the header's place.
+ * @param missed The address, its header and its entry (untrusted).
+ * @return The InputError, for the caller to throw.
+ */
+const leftOut = (field: "to" | "cc", { header, entry, address }: MissedRecipient): InputError =>
+	new InputError(
+		`The original's ${header} has ${JSON.stringify(shortText(entry, MAX_QUOTED_ENTRY))}, which can't be read as recipients: the ` +
+			`reply would leave out ${JSON.stringify(shortText(address, MAX_QUOTED_ENTRY))}. Nothing was saved or sent. Check with the ` +
+			`user who should get the reply, and give ${field} with every address`,
+	);
+
 /**
  * A reply's To and Cc. To: the original's Reply-To (or From), plus its To with replyAll; Cc: its Cc with replyAll.
  * The account's own addresses are dropped and an address appears once (To wins). An explicit to or cc replaces its
@@ -744,11 +805,12 @@ export const fromOwner = (msg: Pick<FetchMessageObject, "envelope">, own: Readon
  * @param reply The original's context (replyContext): its Reply-To (else From), To and Cc.
  * @param options `replyAll`, and the caller's `to` and `cc` (undefined when not given or blank).
  * @return To and Cc (undefined when none). Throws InputError ("No one to reply to") when no address is left: every
- *   computed address is the owner's (or there is none) and no cc was given, or the cc given has no address.
+ *   computed address is the owner's (or there is none) and no cc was given, or the cc given has no address; and for a
+ *   computed field that would lack an address the original has in it (`missed`), unless that is the owner's.
  */
 function replyRecipients(
 	config: OwnConfig,
-	reply: Pick<ReplyContext, "replyTo" | "to" | "cc">,
+	reply: Pick<ReplyContext, "replyTo" | "to" | "cc" | "missed">,
 	{ replyAll, to, cc }: ReplyRecipientsOptions,
 ): ReplyRecipients {
 	const taken = new Set(ownAddresses(config));
@@ -761,6 +823,15 @@ function replyRecipients(
 			return true;
 		});
 	for (const a of flatRecipients(to ?? [])) taken.add(a.address.toLowerCase());
+	const { missed } = reply;
+	// Left out in silence, someone wouldn't get the reply, and nobody would know (B112).
+	for (const [field, list] of [
+		["to", to ? [] : [...missed.replyTo, ...(replyAll ? missed.to : [])]],
+		["cc", cc || !replyAll ? [] : missed.cc],
+	] as const) {
+		const left = list.find(({ address }) => !taken.has(address.toLowerCase()));
+		if (left) throw leftOut(field, left);
+	}
 	const toList = to ?? take([...reply.replyTo, ...(replyAll ? reply.to : [])]);
 	const ccList = cc ?? (replyAll ? take(reply.cc) : []);
 	if (!toList.length) {
