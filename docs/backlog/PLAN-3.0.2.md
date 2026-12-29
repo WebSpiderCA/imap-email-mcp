@@ -45,7 +45,7 @@ recipients is to add no exceptions ([AGENTS.md](../../AGENTS.md#working-on-this-
 - [The reference](../reference/tool-behaviour.md) names `forwarded_attachments_not_listed`, which can never be there: a forward has at most 100 files. 3.0.1 only.
 - In 2.3.2 only: a comment in `src/lib/errors.js` names `describeError`, which that version doesn't have.
 
-The nits that 3.0.1's own reviews left are in [3.1's plan](PLAN-3.1.md#leftover-nits-from-301s-reviews-d75).
+The nits that 3.0.1's own reviews left are in [3.1's plan](PLAN-3.1.md#leftover-nits-from-301s-and-302s-reviews-d75).
 
 ### Leftover nits
 

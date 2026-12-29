@@ -19,12 +19,12 @@ The safety model is unchanged:
 - email is treated as untrusted;
 - the model never changes its own account setup.
 
-**Not started until 3.0 is released and the owner says so** (3.0's D65). The owner starts 3.0 (D42). This plan is committed when 3.0's backlog branch
+**Started on 2026-12-29** (D79), after 3.0.2. The owner started 3.0 too (D42). This plan is committed when 3.0's backlog branch
 is cut, alongside 3.0's own plan, and its items were renumbered then from P1–P16 to B75–B90, to follow 3.0's last
 item (B74). 3.0 moves the code to TypeScript, built by `tsc` with zod schemas (D35). The specs are written for that layout,
 each just before its build, and each one's Step 0 checks it against 3.0's actual code.
 
-**Base:** branch `backlog-v3.1`, cut from `main` at 3.0.1 (D60). Items are **stacked** as in 2.2 and 2.3: the first item
+**Base:** branch `backlog-v3.1`, cut from `main` at 3.0.2 (D60, D79). Items are **stacked** as in 2.2 and 2.3: the first item
 branches off `backlog-v3.1`, and each later item branches off the previous item's branch once that one's review is
 confirmed. 3.1 is built one item at a time, never in parallel (D35).
 
@@ -450,9 +450,10 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
 - **Audit:** an Opus audit of `main...` the stack head (4 lenses), then its fixes in their own PR with an omp review.
 - **Close:** then the close as above.
 
-### Leftover nits from 3.0.1's reviews (D75)
+### Leftover nits from 3.0.1's and 3.0.2's reviews (D75)
 
-Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch releases found, for the sweep:
+Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch releases found, for the sweep. The four that `pi` left in 3.0.2 are in
+[its plan](PLAN-3.0.2.md#leftover-nits) and belong to the sweep too.
 
 - `Ann <ann@x.com (oops <bob>`, with a comment that isn't closed inside the first brackets, is taken as `ann@x.com`; `Ann <foo <bob@x.com>` as `bob@x.com`. The
   descriptions of `secondAddress` and `parseLine` say otherwise.
@@ -537,3 +538,5 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D73 | 2026-12-28 | The owner: look through the forks of nikolausm/imap-mcp-server and their pull requests for features (read only; ideas only, no code taken), then: add the four that Claude recommended ("Add all four"). They are B107 (save an email as a file), B108 (copy an email), B109 (folders outside the account's own tree) and B110 (the installer for Claude Desktop). The names, bounds and defaults are Claude's, and the owner may change any before an item is built. |
 | D74 | 2026-12-28 | The owner: B76 also reports the spam score that the mail server itself wrote into the email ("Add it"). This server still computes none of its own, looks nothing up, and acts on none. |
 | D75 | 2026-12-28 | The owner ("Switch to it", then: "The rules state only do fixes and nits until it returns only nits then round them up for end of version. I think we are wasting a lot of tokens here."): reviews follow the rules of the owner's other project, now in `CONTRIBUTING.md`. One full review by `omp`, whose nits are fixed too; after that only defects and failing checks are fixed; at most five checks of the fixes, then the owner decides; the nits are fixed in one sweep at the end of the version; `pi` reads a version once, after `omp`. The same fix in several versions is reviewed in one of them. A pull request has one comment with the state of its review ("there is way too much noise on them"). Why: 3.0.1 and the 2.x patch releases had about 20 rounds each, and small fixes made after a review caused new faults. This replaces the part of 3.0.1's D69 by which a check had to leave nothing at all to fix; a task's branch is still made only once the one before is approved. |
+| D78 | 2026-12-29 | The owner ("Leave them as they are"): 2.3.2, 2.2.1, 2.1.2 and 2.0.2 don't get the fixes of 3.0.2, though the first three have B111 to B114 and 2.0.2 has B111 and B114. SECURITY.md already says that no more releases of those lines are planned; who is affected moves to 3.0.2. |
+| D79 | 2026-12-29 | The owner ("Start 3.1"): `backlog-v3.1` is cut from `main` at 3.0.2, and B103 is built first. |
