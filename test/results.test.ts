@@ -20,6 +20,7 @@ import {
 	inspect,
 	LAYOUTS,
 	mime,
+	refuse,
 	stall,
 	startImap,
 	startSmtp,
@@ -549,7 +550,8 @@ describe("a mail server that asks to wait", () => {
 					[left ? [] : [1], left ? [1] : undefined, [2, 3]],
 					res.error,
 				);
-				assert.ok((res.source_message as unknown as Record<number, string>)[1]?.includes("Request is throttled"));
+				const said = (res.source_message as unknown as Record<number, string>)[1] ?? "";
+				assert.match(said, /Request is throttled.*; try the ones in not_attempted again in a few minutes$/);
 				assert.equal((await inspect(port, target)).length, 1);
 			});
 		}
@@ -716,6 +718,211 @@ describe("recipients: what an address and a name are", () => {
 			assert.deepEqual([res.to, res.cc], ["undisclosed-recipients:;", "ann@x.com"], res.error);
 			const saved = (await inspect(port, drafts)).find((m) => m.uid === res.new_uid)?.raw ?? "";
 			assert.match(saved, /^To: "?undisclosed-recipients"?:;\r?$/m);
+		});
+	});
+});
+
+describe("an answer that comes before the client gives up (B111)", () => {
+	const HOUR = "Request is throttled. Suggested Backoff Time: 3600000 milliseconds";
+
+	it("a tool that changes email waits 5 s at most, however long the server asks for", async () => {
+		await withServers({ layout: "plain", plugins: [refuse("UID STORE", () => true, HOUR)] }, async ({ mcp, port }) => {
+			const args = { uid: 5, target_folder: LAYOUTS.plain.archive };
+			const before = (await inspect(port, LAYOUTS.plain.archive)).length;
+			const reply = await mcp.callTool({ name: "move_email", arguments: args }, undefined, { timeout: 20_000 });
+			const { text } = (reply.content as { text: string }[])[0]!;
+			const res = JSON.parse(text) as { moved: boolean; partial?: boolean; source_message?: string };
+			assert.deepEqual([res.moved, res.partial], [false, true], text);
+			assert.match(res.source_message ?? "", /asked to wait.*do not retry/);
+			assert.equal((await inspect(port, LAYOUTS.plain.archive)).length, before + 1);
+		});
+	});
+
+	it("a login and the tries of a FETCH together wait 5 s at most too", async () => {
+		const args = { reply_to_uid: 5, body: "b" };
+		await Promise.all(
+			["LOGIN", "UID FETCH"].map((command) =>
+				withServers({ layout: "plain", plugins: [refuse(command, () => true, HOUR)] }, async ({ mcp }) => {
+					const at = Date.now();
+					const { error } = await call(mcp, "create_draft", args);
+					assert.match(error ?? "", /asks to wait/, command);
+					assert.ok(Date.now() - at < 9000, `${command}: ${Date.now() - at} ms`);
+				}),
+			),
+		);
+	});
+
+	it("create_draft does too", async () => {
+		await withServers({ layout: "plain", plugins: [refuse("APPEND", () => true, HOUR)] }, async ({ mcp }) => {
+			const reply = await mcp.callTool({ name: "create_draft", arguments: NEW_DRAFT }, undefined, { timeout: 20_000 });
+			assert.match((reply.content as { text: string }[])[0]!.text, /asks to wait/);
+		});
+	});
+});
+
+describe("a reply to an email whose recipients are written wrong (B112)", () => {
+	/** An original with these headers. */
+	const original = (headers: string[]): string =>
+		`${headers.join("\r\n")}\r\nSubject: q\r\nMessage-ID: <q@example.com>\r\n\r\nhi\r\n`;
+	const FROM = "From: Zoe <zoe@example.com>";
+
+	it("is refused when it would leave someone out, and says whom", async () => {
+		await withServers({}, async ({ mcp, port, smtp }) => {
+			for (const [headers, header, field] of [
+				[[FROM, "To: Ann <ann@example.com> Bob <bob@example.com>"], "To", "to"],
+				[[FROM, "To: ann@example.com bob@example.com"], "To", "to"],
+				[[FROM, "Cc: Ann <ann@example.com> Bob <bob@example.com>"], "Cc", "cc"],
+				[[FROM, "To: Ann <ann@example.com> bob@example.com"], "To", "to"],
+				[[FROM, "To: Eve, Ann <ann@example.com> Bob <bob@example.com>"], "To", "to"],
+				[[FROM, "To: ann@example.com Bob <bob@example.com>"], "To", "to"],
+				[[FROM, "To: Ann <ann@example.com>; Bob <bob@example.com>"], "To", "to"],
+				[[FROM, "To: ann@example.com, bob@example.com;"], "To", "to"],
+				[[FROM, 'To: 5" pipes <ann@example.com>, bob@example.com, 6" pipes <cat@example.com>'], "To", "to"],
+			] as const) {
+				const uid = await put(port, "INBOX", original([...headers]));
+				const args = { reply_to_uid: uid, reply_all: true, reply_to_latest: false, body: "b" };
+				for (const tool of ["send_email", "create_draft"] as const) {
+					const { error } = await call(mcp, tool, args);
+					assert.match(
+						error ?? "",
+						new RegExp(`original's ${header} has .*leave out "(ann|bob)@example.com".*give ${field} `),
+					);
+				}
+				// The user's own list takes its place, and a reply to the sender alone needs none of them.
+				const own = await call(mcp, "send_email", { ...args, [field]: "ann@example.com, bob@example.com" });
+				assert.ok(own.accepted?.includes("bob@example.com"), own.error);
+				const alone = await call(mcp, "send_email", { ...args, reply_all: false });
+				assert.deepEqual(alone.accepted, ["zoe@example.com"], alone.error);
+			}
+			assert.equal(smtp.received.length, 18);
+		});
+	});
+
+	it("isn't refused when the call names that person in another field", async () => {
+		await withServers({}, async ({ mcp, port }) => {
+			const uid = await put(port, "INBOX", original([FROM, "To: Ann <ann@example.com> Bob <bob@example.com>"]));
+			const args = { reply_to_uid: uid, reply_all: true, reply_to_latest: false, body: "b" };
+			const res = await call(mcp, "send_email", { ...args, cc: "Bob@Example.com" });
+			assert.deepEqual(res.accepted, ["zoe@example.com", "ann@example.com", "Bob@example.com"], res.error);
+			const both = ["To: Ann <ann@example.com> Bob <bob@example.com>", "Cc: bob@example.com"];
+			const inCc = await call(mcp, "send_email", {
+				...args,
+				reply_to_uid: await put(port, "INBOX", original([FROM, ...both])),
+			});
+			assert.deepEqual(inCc.accepted, ["zoe@example.com", "ann@example.com", "bob@example.com"], inCc.error);
+		});
+	});
+
+	it("thousands of names and addresses in one header don't hold up the server", async () => {
+		await withServers({}, async ({ mcp, port }) => {
+			const to = Array.from({ length: 10_000 }, (_, i) => `a${i}@example.com, Name${i},${i % 20 ? "" : "\r\n"}`).join(
+				" ",
+			);
+			const uid = await put(port, "INBOX", original([FROM, `To: ${to}`]));
+			const args = { reply_to_uid: uid, reply_all: true, reply_to_latest: false, body: "b" };
+			const at = Date.now();
+			const res = await call(mcp, "create_draft", { ...args, to: "zoe@example.com" });
+			assert.equal(res.to, "zoe@example.com", res.error);
+			assert.ok(Date.now() - at < 4000, `${Date.now() - at} ms`);
+		});
+	});
+
+	it("the same for a Reply-To, and not for an address of the account's own", async () => {
+		await withServers({}, async ({ mcp, port }) => {
+			const wrong = await put(port, "INBOX", original([FROM, "Reply-To: Ann <ann@example.com> Bob <bob@example.com>"]));
+			const { error } = await call(mcp, "send_email", { reply_to_uid: wrong, reply_to_latest: false, body: "b" });
+			assert.match(error ?? "", /original's Reply-To has .*give to /);
+			const mine = await put(port, "INBOX", original([FROM, "To: Ann <ann@example.com> Me <me@example.com>"]));
+			const args = { reply_to_uid: mine, reply_all: true, reply_to_latest: false, body: "b" };
+			const res = await call(mcp, "send_email", args);
+			assert.deepEqual(res.accepted, ["zoe@example.com", "ann@example.com"], res.error);
+		});
+	});
+
+	it("a name without an address gets no made-up one", async () => {
+		await withServers({}, async ({ mcp, port }) => {
+			const uid = await put(port, "INBOX", original([FROM, "To: Bob <bob>, Eve, cat@example.com"]));
+			const args = { reply_to_uid: uid, reply_all: true, reply_to_latest: false, body: "b" };
+			const res = await call(mcp, "create_draft", args);
+			assert.equal(res.to, "Zoe <zoe@example.com>, cat@example.com", res.error);
+		});
+	});
+
+	it("names, groups, quotes and comments written right are no reason to refuse", async () => {
+		await withServers({}, async ({ mcp, port }) => {
+			// Not in quotes, a name that is an address is still a name when its own address follows.
+			const old = await put(port, "INBOX", original([FROM, "To: ann@old.example <ann@example.com>"]));
+			const plain = await call(mcp, "send_email", {
+				reply_to_uid: old,
+				reply_all: true,
+				reply_to_latest: false,
+				body: "b",
+			});
+			assert.deepEqual(plain.accepted, ["zoe@example.com", "ann@example.com"], plain.error);
+			const letters = original([
+				FROM,
+				"To: J <j@xn--mnchen-3ya.de>, <kim @example.com>, 'dan'@example.com, jörg@example.com",
+			]);
+			const uidn = await put(port, "INBOX", letters);
+			const idn = await call(mcp, "create_draft", {
+				reply_to_uid: uidn,
+				reply_all: true,
+				reply_to_latest: false,
+				body: "b",
+			});
+			assert.equal(idn.error, undefined);
+			const to =
+				`"Ann, or ann@old.example" <ann@example.com>, team: bob@example.com, Cat <cat@example.com>;, ` +
+				"dan@example.com (dan@old.example), =?utf-8?Q?J=C3=BCrg?= <jurg@example.com>";
+			const uid = await put(port, "INBOX", original([FROM, `To: ${to}`, "Cc: undisclosed-recipients:;"]));
+			const args = { reply_to_uid: uid, reply_all: true, reply_to_latest: false, body: "b" };
+			const res = await call(mcp, "send_email", args);
+			assert.equal(res.error, undefined);
+			assert.ok(["ann", "dan", "jurg"].every((name) => res.accepted?.includes(`${name}@example.com`)));
+		});
+	});
+});
+
+describe("search_emails with all_folders: an email that has just arrived in a second folder (B113)", () => {
+	it("is listed by its newest copy's date, as the copy that arrived first", async () => {
+		await withServers({}, async ({ mcp, imap, port }) => {
+			/** Puts an email in a folder, as if it had arrived on that day of June 2030. */
+			const arrive = async (folder: string, subject: string, day: number): Promise<void> => {
+				await put(
+					port,
+					folder,
+					`From: l@example.com\r\nSubject: ${subject}\r\nMessage-ID: <${subject}@example.com>\r\n\r\nb\r\n`,
+				);
+				const { messages } = imap.getMailbox(folder) as { messages: { internaldate: string }[] };
+				messages.at(-1)!.internaldate = `${String(day).padStart(2, "0")}-Jun-2030 12:00:00 +0000`;
+			};
+			await arrive("INBOX", "twice", 1);
+			for (const day of [10, 11, 12]) await arrive(drafts, `other${day}`, day);
+			await arrive(archive, "twice", 20);
+			const res = await call(mcp, "search_emails", { all_folders: true, from: "l@example.com", limit: 3 });
+			assert.deepEqual(
+				res.messages?.map((m) => [m.folder, m.subject]),
+				[
+					["INBOX", "twice"],
+					[drafts, "other12"],
+					[drafts, "other11"],
+				],
+				res.error,
+			);
+			assert.equal(res.duplicates_skipped, 1);
+		});
+	});
+});
+
+describe("mark_email when the flags can't be read after the change (B114)", () => {
+	it("says that the email was marked", async () => {
+		const plugins = [refuse("UID FETCH", () => true, "no reading now")];
+		await withServers({ plugins }, async ({ mcp, imap }) => {
+			const res = await call(mcp, "mark_email", { uid: 1, seen: true });
+			assert.deepEqual([res.error, res.uid, res.flags, res.not_updated], [undefined, 1, null, undefined]);
+			assert.match(res.flags_error ?? "", /^not read after the change: .*no reading now/);
+			const { messages } = imap.getMailbox("INBOX") as { messages: { flags: string[] }[] };
+			assert.ok(messages[0]!.flags.includes("\\Seen"));
 		});
 	});
 });

@@ -107,7 +107,7 @@ for (const server of ["full", "basic"] as const) {
 		it("mark_email sets and clears the flags of one message and of a list", async () => {
 			const res = await call(mcp, "mark_email", { uid: two, seen: false, flagged: true });
 			assert.deepEqual(
-				res.flags.filter((flag) => flag !== "\\Recent"),
+				res.flags!.filter((flag) => flag !== "\\Recent"),
 				["\\Flagged"],
 			);
 			const many = await call(mcp, "mark_email", { uids: [one, three], seen: true });

@@ -329,6 +329,7 @@ export async function moveMany(
 		// The copy is made, but the server asks to wait: it would only do so again for the next one.
 		if (res.original !== "removed" && (askedToWait(client, "STORE") || askedToWait(client, "EXPUNGE"))) {
 			notAttempted = present.slice(i + 1);
+			if (notAttempted.length) sourceMessage[uid] += "; try the ones in not_attempted again in a few minutes";
 			break;
 		}
 	}

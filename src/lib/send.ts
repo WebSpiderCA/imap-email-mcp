@@ -15,10 +15,10 @@ import { openFolder, saveMessage } from "./folderCommands.ts";
 import { dateValue, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
-import { headerValues } from "./message.ts";
+import { unreadEntries } from "./message.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
-import { hasMisplacedQuote, senderAddress } from "./recipients.ts";
+import { senderAddress } from "./recipients.ts";
 import type { RecipientField } from "./recipients.ts";
 import { askedToWait, messageWithoutAdvice, serverSaid } from "./refusals.ts";
 import { parseUid } from "./validation.ts";
@@ -367,21 +367,13 @@ export function envelopeRecipients(parsed: RecipientHeaders): string[] {
  * @param outcome How the error goes on, such as "nothing was sent".
  */
 export function refuseNameless(
-	parsed: RecipientHeaders & Pick<ParsedMail, "headerLines">,
+	parsed: ParsedMail,
 	uid: number,
 	fields: readonly RecipientField[],
 	outcome: string,
 ): void {
 	for (const field of fields) {
-		const headers = ([] as AddressObject[]).concat(parsed[field] || []);
-		// mailparser gives a repeated header's lines apart, in order.
-		const unread = headerValues(parsed, field)
-			.map((text, i) => {
-				const entries = (headers[i]?.value ?? []).flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
-				const nameless = entries.find((a) => a.name && !a.address);
-				return nameless?.name ?? (hasMisplacedQuote(text) ? text : undefined);
-			})
-			.find((text) => text !== undefined);
+		const [unread] = unreadEntries(parsed, field);
 		if (unread === undefined) continue;
 		throw new InputError(
 			`Draft UID ${uid} has ${JSON.stringify(shortText(unread, MAX_QUOTED_NAME))} in ${field}, which can't be read as a ` +

@@ -273,8 +273,10 @@ describe("reading a Dovecot mailbox", () => {
 	it("all_folders merges the folders by received date, without Trash and Junk", async () => {
 		const found = await call(mcp, "search_emails", { all_folders: true, limit: 5 });
 		assert.deepEqual([...found.folders_searched].sort(), ["Archive", "Drafts", "INBOX", "Projects", "Sent"]);
-		assert.deepEqual(subjects(found), [note, digest, logo, "Project plan", menu]);
-		assert.equal(found.messages[3]?.folder, "Projects");
+		// The figures stand where their newer copy, in Projects, puts them (B113).
+		assert.deepEqual(subjects(found), [note, digest, logo, figures, "Project plan"]);
+		assert.equal(found.messages[3]?.folder, "INBOX");
+		assert.equal(found.messages[4]?.folder, "Projects");
 		assert.equal(found.folders_failed, undefined);
 		assert.equal(found.folders_by_uid, undefined);
 	});

@@ -623,9 +623,9 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 
 		it("mark_email sets and clears flags", async () => {
 			const res = await call(mcp, "mark_email", { uid: 7, seen: true, flagged: true });
-			assert.ok(res.flags.includes("\\Seen") && res.flags.includes("\\Flagged"));
+			assert.ok(res.flags!.includes("\\Seen") && res.flags!.includes("\\Flagged"));
 			const res2 = await call(mcp, "mark_email", { uid: 7, seen: false });
-			assert.ok(!res2.flags.includes("\\Seen") && res2.flags.includes("\\Flagged"));
+			assert.ok(!res2.flags!.includes("\\Seen") && res2.flags!.includes("\\Flagged"));
 		});
 
 		if (layout === "gmail") {

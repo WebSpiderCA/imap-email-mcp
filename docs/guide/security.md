@@ -173,7 +173,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
      "mcpServers": {
        "imap-email-check": {
          "command": "npx",
-         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.1/webspiderca-imap-email-mcp-3.0.1.tgz"],
+         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
          "env": {
            "IMAP_HOST": "imap.example.com",
            "IMAP_USER": "you@example.com",

@@ -166,6 +166,23 @@ describe("drafts and sending through Dovecot and Mailpit", () => {
 		assert.deepEqual(await inboxFlags(), [[], []]);
 	});
 
+	it("a reply to all, to an email whose To is written wrong, never leaves an address out in silence", async () => {
+		for (const to of [
+			"Ann <ann@example.net> Bob <bob@example.net>",
+			"ann@example.net bob@example.net",
+			"Eve, Cy <cy>, ann@example.net, bob@example.net",
+		]) {
+			await reset("alice");
+			const raw = `From: Sam <sam@example.net>\r\nTo: ${to}\r\nSubject: Hi\r\nMessage-ID: <wrong@example.net>\r\n\r\nHi\r\n`;
+			const [uid] = await seed("alice", [{ raw }]);
+			const draft = await call(mcp, "create_draft", { reply_to_uid: uid, reply_all: true, body: "Yes" });
+			// Each mail server reads such a line in its own way: both are written to, or the reply is refused.
+			if (draft.error) assert.match(draft.error, /original's To has .*leave out "(ann|bob)@example\.net"/, to);
+			else
+				assert.match(draft.to ?? "", /^Sam <sam@example\.net>, [^,]*ann@example\.net>?, [^,]*bob@example\.net>?$/, to);
+		}
+	});
+
 	it("a wrong SMTP password sends nothing, and the error doesn't show it", async () => {
 		const wrong = await connect(accountEnv("alice", { SMTP_PASSWORD: "not-the-password" }));
 		try {

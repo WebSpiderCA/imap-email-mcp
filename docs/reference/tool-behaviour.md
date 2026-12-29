@@ -22,7 +22,7 @@ Three things hold for all of them:
 
 **One folder.** `list_emails` and `search_emails` look in `INBOX` unless another folder is named, and give the emails that arrived last, by UID. `total_matches` counts all that matched.
 
-**Very long headers.** So that one email can't make a list too long to use, a list shows at most 500 characters of a subject, and at most 20 addresses of a From or a To. ` +7` after them says that there are 7 more. `get_email` and `get_draft` show up to 2,000 characters and 100 addresses, and up to 100 attachments: `attachments_not_listed` counts the others. The results of a draft and a send have the same limits: `kept_attachments_not_listed`, `removed_images_not_listed` and `forwarded_attachments_not_listed` count the files they leave out. `…` marks a cut in a text or a file name.
+**Very long headers.** So that one email can't make a list too long to use, a list shows at most 500 characters of a subject, and at most 20 addresses of a From or a To. ` +7` after them says that there are 7 more. `get_email` and `get_draft` show up to 2,000 characters and 100 addresses, and up to 100 attachments: `attachments_not_listed` counts the others. The results of a draft and a send have the same limits: `kept_attachments_not_listed` and `removed_images_not_listed` count the files they leave out. `…` marks a cut in a text or a file name.
 
 **Previews.** A preview has up to 160 characters. For it, at most 4 KB of the first text part of the email are read (plain text if there is one, else the HTML's text). When the first 4 KB of HTML hold no text, as in newsletters that start with their styles, up to 32 KB are read. It is the sender's text, like the rest of an email.
 
@@ -59,7 +59,7 @@ With either of them, the 2,000 are used up folder by folder. `folders_not_scanne
 
 An email can be in several folders, as with Gmail's labels. Copies with the same Message-ID, From, Subject and Date are listed once. `duplicates_skipped` counts the copies left out, while `total_matches` counts the email in each folder.
 
-A sender can also reuse the Message-ID of another email, such as one that you sent. So **the copy that arrived first is the one listed,** and a later one never takes its place. A copy that differs in From, Subject or Date is listed as well, and all listed copies then have `duplicate_message_id: true`. "First" is among the emails read, which are each folder's newest up to `limit`.
+A sender can also reuse the Message-ID of another email, such as one that you sent. So **the copy that arrived first is the one listed,** and a later one never takes its place. A copy that differs in From, Subject or Date is listed as well, and all listed copies then have `duplicate_message_id: true`. "First" is among the emails read, which are each folder's newest up to `limit`. The email's place in the list is that of its newest copy, so one that has just arrived in a second folder stands near the top.
 
 ## The text of an email
 
@@ -102,6 +102,7 @@ With `reply_to_uid`, `create_draft` and `send_email` write a reply to that email
 - A `to` or `cc` that you give takes the place of that line. An empty one counts as not given.
 - When only Cc is left, its first address moves to To.
 - The addresses come from the original's address lines, never from its text or from a sender's name.
+- When the original's recipients are written wrong, as in `To: Ann <ann@example.com> Bob <bob@example.com>` without a comma, a reply that would leave one of them out is refused. The error names the address: give `to` or `cc` with everyone who should get the reply. An address that stands where a name should, as in `ann@example.com <ann@example.org>`, counts as a name. A name without an address (`Bob`) is left out, since no email can reach it.
 
 **The quote.** The original's plain text stands below yours, with `On <date>, <sender> wrote:` above it and `> ` before each line. It has at most 50,000 characters, and `[quoted text truncated]` marks a cut. `[the original is HTML that could not be turned into text]` stands there for [HTML that isn't made into text](#the-text-of-an-email). With `html`, the same text is added there too, as text. The original's own HTML is never copied, so its images and scripts stay out of your mail. `quote_original: false` leaves the quote out.
 
@@ -172,6 +173,10 @@ Each email is changed on its own, so the result has the outcome of each UID:
 | `not_attempted`                 | all          | Not reached, since the connection was lost or the mail server asked to wait                                                                                                                                                                            |
 
 `delete_email` with `uids` only ever moves to Trash, and names that folder in `deleted_to`. `permanent: true` isn't allowed with `uids`, not even with `ALLOW_PERMANENT_DELETE`. Neither are `uids` that are already in Trash.
+
+With one `uid`, `mark_email` gives the email's `flags` as they are after the change. When the mail server doesn't give them, `flags` is `null` and `flags_error` says why: the email was marked all the same, unless `not_updated` names it.
+
+**When the mail server asks to wait,** as Microsoft 365 does, a tool that changes or sends email waits for no more than 5 seconds in all on a connection to the mail server, so that your client hears what was done before it gives up. A sent email's copy in Sent is saved over a second connection. The tools that only read wait as long as they are asked to, up to half of `IMAP_SOCKET_TIMEOUT` for each command.
 
 ## Moving, deleting and sending drafts
 

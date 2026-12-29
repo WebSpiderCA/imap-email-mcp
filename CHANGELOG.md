@@ -11,6 +11,36 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
+## [3.0.2] - 2026-12-29
+
+PR [#124](https://github.com/WebSpiderCA/imap-email-mcp/pull/124), merging [#122](https://github.com/WebSpiderCA/imap-email-mcp/pull/122) (B111, B112, B113, B114) and [#123](https://github.com/WebSpiderCA/imap-email-mcp/pull/123) (smaller fixes); tag [`v3.0.2`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.2).
+
+Fixes only, for faults that a review of 3.0.1 found. Most of them are in the older releases too.
+
+**To update,** put the new address in your MCP client's configuration in place of the one for 3.0.1, and restart the client. The package, `@webspiderca/imap-email-mcp`,
+isn't on npm yet, so the address is that of the GitHub Release:
+`https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz`
+
+**Compatibility:** nothing else to change in an existing setup. No tool, argument, setting or result field was renamed or removed.
+A reply to all is refused for some malformed emails that used to get one (Changed below), and `flags` of `mark_email` can be `null` (Fixed below).
+
+### Changed
+
+- **A reply that would leave someone out is refused.** When the original's recipients are written wrong, as in `To: Ann <ann@example.com> Bob <bob@example.com>`
+  without a comma, `reply_all` wrote to Ann only and didn't say so. Now `send_email` and `create_draft` name the address that would be left out, and nothing is sent or
+  saved: give `to` or `cc` yourself. The same goes for a Reply-To or From written that way. (B112)
+
+### Fixed
+
+- **An email is no longer copied twice when Microsoft 365 asks to wait.** The server waited as long as it was asked to, up to 2.5 minutes, before it answered. A client that
+  gave up before then never read "do not retry", and a second `move_email` made a second copy. The tools that change or send email now wait for no more than 5 seconds on a connection. (B111)
+- **A reply no longer goes to a made-up address.** For a name without an address, such as `Bob`, some mail servers give `Bob@missing_domain`, which a reply to all wrote to. (B112)
+- **A search of all folders no longer misses an email that has just arrived in a second folder.** Its place in the list was that of the older copy, which could be past `limit`. (B113)
+- **`mark_email` no longer fails after the email was marked.** When the mail server marks an email but then doesn't give its flags, `flags` is `null` and the new field `flags_error` says why. (B114)
+- **Smaller ones.** A name in double quotes can go over two lines in `to`, `cc` and `bcc`. `get_email` and `get_draft` give the date when an empty `Date` header comes before the real one.
+  A picture in very long HTML is marked `[left out]`, as elsewhere. When the mail server asks to wait during a move of many emails, `source_message` says to try the others again in a few
+  minutes.
+
 ## [3.0.1] - 2026-12-28
 
 PR [#121](https://github.com/WebSpiderCA/imap-email-mcp/pull/121), merging [#111](https://github.com/WebSpiderCA/imap-email-mcp/pull/111) (B96, B97), [#112](https://github.com/WebSpiderCA/imap-email-mcp/pull/112) (B98, B99), [#113](https://github.com/WebSpiderCA/imap-email-mcp/pull/113) (B100), [#114](https://github.com/WebSpiderCA/imap-email-mcp/pull/114) (B101) and [#120](https://github.com/WebSpiderCA/imap-email-mcp/pull/120) (B102); tag [`v3.0.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.1).
@@ -707,7 +737,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Deleting, moving or replacing one message never purges other messages marked deleted (UID EXPUNGE where the server supports it; otherwise the original is only flagged).
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
-[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.2...HEAD
+[3.0.2]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.1...v3.0.0
 [2.3.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.0...v2.3.1

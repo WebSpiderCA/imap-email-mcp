@@ -39,7 +39,7 @@ import {
 	shownFiles,
 	type ShownFiles,
 } from "../format.ts";
-import { requireSpecialFolder, withImap } from "../imapClient.ts";
+import { requireSpecialFolder, withImap, withImapChange } from "../imapClient.ts";
 import { textOfHtml } from "../mailText.ts";
 import type { HtmlSkipReason } from "../mailText.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
@@ -505,7 +505,7 @@ export const draftHandlers = {
 		const forward = forwardOptions(args);
 		// Read once, before connecting: the draft is built from these bytes.
 		const files = outboxAttachments(config, args);
-		return withImap(config, async (client: ImapFlow): Promise<CreatedDraft> => {
+		return withImapChange(config, async (client: ImapFlow): Promise<CreatedDraft> => {
 			const mail = attachFiles(await draftFromArgs(client, config, args, forward, files), files);
 			const folder = await requireSpecialFolder(client, config, "drafts");
 			const raw = await buildRaw(mail, { keepBcc: true });
@@ -575,7 +575,7 @@ export const draftHandlers = {
 		// A draft that is being sent isn't replaced, nor sent while it is replaced: a copy that looks unsent would be left.
 		const claim = sentDrafts.claimUid(config, uid, "update");
 		let claimed: ContentClaim | undefined;
-		const work = withImap(config, async (client: ImapFlow): Promise<UpdatedDraft> => {
+		const work = withImapChange(config, async (client: ImapFlow): Promise<UpdatedDraft> => {
 			const folder = await requireSpecialFolder(client, config, "drafts");
 			const old = await readMessage(client, folder, uid, {
 				maxChars: Infinity,

@@ -1183,7 +1183,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 		assert.match(
 			// No setting changes mark_email's text.
 			organiseTools({ allowPermanentDelete: false }).find((t) => t.name === "mark_email")?.description ?? "",
-			/With uid the result has the email's flags as they are now, and not_updated and reason/,
+			/With uid the result has the email's flags as they are now \(null when they couldn't be read after the change, with flags_error\), and not_updated and reason/,
 		);
 	});
 });

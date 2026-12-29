@@ -11,8 +11,8 @@ From 3.0.0 on, GitHub Actions builds, tests and packs each release once, from it
 GitHub signs a statement of which workflow built the tarball, and from which tag. To check it, use the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh release download v3.0.1 -R WebSpiderCA/imap-email-mcp
-gh attestation verify webspiderca-imap-email-mcp-3.0.1.tgz -R WebSpiderCA/imap-email-mcp --signer-workflow WebSpiderCA/imap-email-mcp/.github/workflows/release.yml --source-ref refs/tags/v3.0.1
+gh release download v3.0.2 -R WebSpiderCA/imap-email-mcp
+gh attestation verify webspiderca-imap-email-mcp-3.0.2.tgz -R WebSpiderCA/imap-email-mcp --signer-workflow WebSpiderCA/imap-email-mcp/.github/workflows/release.yml --source-ref refs/tags/v3.0.2
 ```
 
 - **The list of dependencies** is signed as a statement about the tarball. The second command checks it when you add `--predicate-type https://spdx.dev/Document/v2.3`. It still names the `.tgz`. The list has the versions that the release was built and tested with. An install may pick newer ones.
@@ -26,7 +26,7 @@ With `npx`, npm looks for the server in the folder that your client starts it in
 2. Run this line there:
 
    ```bash
-   npm install --prefix . --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.1/webspiderca-imap-email-mcp-3.0.1.tgz
+   npm install --prefix . --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
    ```
 
    `--prefix .` makes npm install into this folder: without it, npm can choose one above it. npm 11 and 12 may warn about an install script, `prepare`. You don't need it, because the release is already built.

@@ -15,6 +15,7 @@ import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses
 import type { HtmlSkipReason } from "./mailText.ts";
 import { readMail, withoutEmbeddedBytes } from "./mailText.ts";
 import { attachmentList } from "./messageParts.ts";
+import { hasMisplacedQuote } from "./recipients.ts";
 import { trimFields, trimText } from "./trim.ts";
 
 /** The client readMessage reads with: imapflow's, of which only mailboxOpen and fetchOne are used. */
@@ -193,6 +194,23 @@ export const headerValues = (mail: Pick<ParsedMail, "headerLines">, key: string)
 		.map((value) => value.replace(/\r?\n/g, "").trim());
 
 /**
+ * What a header of addresses has that can't be read as a recipient.
+ * @param mail The message, or its headers, as mailparser parsed it.
+ * @param key The header, as mailparser names it.
+ * @return Each name without an address, in order; a line that has none, but has a double quote out of place
+ *   (hasMisplacedQuote), as a whole.
+ */
+export function unreadEntries(mail: ParsedMail, key: "from" | "replyTo" | "to" | "cc" | "bcc"): string[] {
+	const headers = [mail[key] ?? []].flat();
+	// mailparser gives the lines of a repeated To, Cc or Bcc apart, in order; of a From or Reply-To only the first.
+	return headerValues(mail, key === "replyTo" ? "reply-to" : key).flatMap((text, i) => {
+		const entries = (headers[i]?.value ?? []).flatMap((a) => a.group ?? [a]).filter((a) => !a.group);
+		const nameless = entries.filter((a) => a.name && !a.address).map((a) => a.name);
+		return nameless.length || !hasMisplacedQuote(text) ? nameless : text;
+	});
+}
+
+/**
  * Give a From or Reply-To header as shownAddresses does, but for a message that repeats it with every header's addresses:
  * mailparser keeps the first only, while a reply goes to all that the mail server gives.
  * @param mail The message as mailparser parsed it.
@@ -217,12 +235,12 @@ async function everyAddress(
  * Give a message's Date header as the listings give it. mailparser's own date is the time of the call for a header it
  * can't read, which would look like the message's.
  * @param mail The message as mailparser parsed it.
- * @return The date (isoDate's), or the header's text when it isn't a date; undefined without a Date header, or for a
- *   blank one.
+ * @return The date (isoDate's), or the header's text when it isn't a date, of the first Date header that isn't blank;
+ *   undefined without one.
  */
-function sentDate(mail: Pick<ParsedMail, "date" | "headerLines">): string | undefined {
-	const [text] = headerValues(mail, "date");
-	return shortText(isoDate(text === undefined || Number.isNaN(Date.parse(text)) ? text : mail.date), MAX_RAW_DATE);
+function sentDate(mail: Pick<ParsedMail, "headerLines">): string | undefined {
+	const text = headerValues(mail, "date").find((value) => value !== "");
+	return shortText(isoDate(text === undefined || Number.isNaN(Date.parse(text)) ? text : new Date(text)), MAX_RAW_DATE);
 }
 
 /** The largest message get_email, get_draft and update_draft read: its whole source is held and parsed in memory. */

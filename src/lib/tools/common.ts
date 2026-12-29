@@ -443,7 +443,7 @@ export async function draftFromArgs(
 	} else if (replyGiven(args)) {
 		const uid = parseUid(args.reply_to_uid, "reply_to_uid");
 		const folder = parseFolder(args.reply_to_folder, "INBOX", "reply_to_folder");
-		reply = await replyContext(client, folder, uid, { quote: options.quote });
+		reply = await replyContext(client, folder, uid, options);
 		latest = options.latest ? await latestCheck(client, config, folder, uid) : "skipped";
 	}
 	const mail: DraftMail = mailFromArgs(config, args, reply, options, fwd);

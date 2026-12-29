@@ -100,7 +100,7 @@ The plugin names one exact version of the server, so a new release changes nothi
 The release has scripts that ask for the password twice, save it and check that it can be read back. Get them into a new folder, here `imap-email-scripts`:
 
 ```bash
-npm install --prefix ./imap-email-scripts --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.1/webspiderca-imap-email-mcp-3.0.1.tgz
+npm install --prefix ./imap-email-scripts --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
 ```
 
 Then run the one for your system:

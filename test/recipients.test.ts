@@ -4,6 +4,7 @@ import addressparser from "nodemailer/lib/addressparser";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { InputError } from "../src/lib/errors.ts";
 import { recipientsArg } from "../src/lib/recipients.ts";
 import type { MockImapServer } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
@@ -246,6 +247,8 @@ describe("the recipients of a draft and a send", () => {
 			["Ann <@a.com,@b.com:ann@x.com>, Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
 			["Ann < @a.com,@b.com:ann@x.com>, Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
 			['Ann <"ann"@x.com>, Bob <bob@x.com>', ['"ann"@x.com', "bob@x.com"]],
+			['team: "Lee,\r\n Ann" <ann@x.com>, bob@x.com;', ["ann@x.com", "bob@x.com"]],
+			['Ann <ann@x.com>, "Lee,\r\n Bob" <bob@x.com>\n"Cat\n" <cat@x.com>', ["ann@x.com", "bob@x.com", "cat@x.com"]],
 		] as const)
 			assert.deepEqual(
 				recipientsArg({ to }, "to")?.map((r) => (typeof r === "string" ? r : r.address)),
@@ -253,7 +256,20 @@ describe("the recipients of a draft and a send", () => {
 			);
 	});
 
+	it("still refuses what a quoted name over two lines could hide", () => {
+		for (const to of [
+			'"Ann <ann@x.com>\n"Bob <bob@x.com>',
+			'"Ann ann@x.com\n" <bob@x.com>',
+			'5" pipes <ann@x.com>\n6" pipes <bob@x.com>',
+			'Ann "Lee\n" <ann@x.com>',
+		])
+			assert.throws(() => recipientsArg({ to }, "to"), InputError, to);
+	});
+
 	it("reads a long run of quotes in one pass", () => {
+		const long = performance.now();
+		assert.throws(() => recipientsArg({ to: `"a${"\n".repeat(100_000)}`.repeat(3) }, "to"), InputError);
+		assert.ok(performance.now() - long < 2000);
 		const start = performance.now();
 		assert.throws(() => recipientsArg({ to: '\\"'.repeat(100_000) }, "to"), /has a double quote out of place/);
 		const name = '"\\"" '.repeat(50_000); // quotes that are all in place
