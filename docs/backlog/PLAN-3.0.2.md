@@ -3,7 +3,8 @@
 **Focus:** fixes only: what `pi` found when it read 3.0.1 and the four older releases of the same day (2.3.2, 2.2.1, 2.1.2, 2.0.2). A patch release after
 3.0.1 and before 3.1. No new feature, and no change to a tool's arguments.
 
-**State:** open for planning since 2026-12-28 (D76). Nothing is built yet: the owner decides what goes in once `pi` has read the last part of 2.0.2.
+**State:** open for planning since 2026-12-28 (D76). Nothing is built yet: the owner decides what goes in. `pi` has read all five
+versions, in 14 parts. It approved 13; the one that it didn't is 2.1.2's first, for B111.
 
 **Base:** branch `backlog-v3.0.2`, cut from `main` at 3.0.1. **Reviews:** the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed), run as
 [REVIEWS.md](REVIEWS.md) says. A task's branch is made once the one before is approved ([D69](PLAN-3.0.1.md#decisions)). The gate is [3.0's](PLAN-3.0.md#gate-every-item).
