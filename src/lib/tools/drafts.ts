@@ -42,14 +42,14 @@ import {
 import { requireSpecialFolder, withImap, withImapChange } from "../imapClient.ts";
 import { textOfHtml } from "../mailText.ts";
 import type { HtmlSkipReason } from "../mailText.ts";
-import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
+import { MAX_READ_MIB, publicMessage, readMessage, unreadEntries } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
 import { originalMessage, removeOne } from "../move.ts";
-import { emptyGroup, recipientsArg, senderAddress } from "../recipients.ts";
+import { emptyGroup, findUnwritable, recipientsArg, senderAddress } from "../recipients.ts";
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
-import { refuseNameless, splitHeaders } from "../send.ts";
+import { MAX_QUOTED_NAME, refuseNameless, splitHeaders } from "../send.ts";
 import { refusalWords, withWords } from "../refusals.ts";
 import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
 import { oneLine, optionalBool, optionalString, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
@@ -594,6 +594,14 @@ export const draftHandlers = {
 			// Only the fields that are kept: a new list replaces the old one.
 			const keptFields = (["to", "cc", "bcc"] as const).filter((field) => !recipients[field]);
 			refuseNameless(p, uid, keptFields, "the draft is unchanged");
+			const replyTo = keptAddresses(p.replyTo);
+			const lost = unreadEntries(p, "replyTo").find((entry) => entry.includes("@")) ?? findUnwritable({ to: replyTo });
+			if (lost !== undefined) {
+				throw new InputError(
+					`Draft UID ${uid} has ${JSON.stringify(shortText(lost, MAX_QUOTED_NAME))} in Reply-To, which can't be read as an address; ` +
+						"the draft is unchanged. Correct it in your mail program, or make a new draft",
+				);
+			}
 			// A draft another program saved may be from another of the user's addresses; every draft here is from EMAIL_FROM.
 			const oldFrom = keptAddresses(p.from)?.[0];
 			const isFromChanged = oldFrom?.address.toLowerCase() !== senderAddress(config.from)?.toLowerCase();
@@ -618,7 +626,7 @@ export const draftHandlers = {
 				to: addr("to"),
 				cc: addr("cc"),
 				bcc: addr("bcc"),
-				replyTo: keptAddresses(p.replyTo),
+				replyTo,
 				subject: oneLine(pick("subject", p.subject || "")),
 				// With html "" the HTML goes and its text stays, also when the draft had no plain text beside it.
 				text: made ? made.text || undefined : pick("body", (newHtml ? old._fullText : p.text) || ""),

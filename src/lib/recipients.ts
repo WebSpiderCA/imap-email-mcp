@@ -159,8 +159,31 @@ export function emptyGroup(name: string): EmptyGroup {
 const isWhole = (address: string | undefined, quoted: ReadonlySet<string>): address is string =>
 	!!address && (PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address))));
 
-/** An address that starts with a single quote, without another one before its "@". */
-const HALF_QUOTED = /^'[^']*@/;
+/** A line's words, and each of the characters that part them. */
+const LINE_TOKEN = /[^\s<>(),;"]+|[<>(),;"]/g;
+
+/** The end of what stands before a recipient of its own: a comma, a semicolon, a group's colon, or a `<`. */
+const BEFORE_ADDRESS = /[<,;:]$/;
+
+/** The start of a token that is a word, or a quoted string. An invisible character is a word too. */
+const WORD_START = /^[^<>(),;]/;
+
+/**
+ * An address with a single quote in front of it and other words beside it, as in `Ann 'ann@x.com`: the quote is read as the
+ * address's first letter, which makes it someone else's.
+ *
+ * @param line One line of the caller's recipients.
+ * @return The address with its quote; undefined when there is none. Not one that is a name with its address after it
+ *   (`Ann 'ann@x.com' <ann@x.com>`), nor what is in double quotes.
+ */
+function halfQuoted(line: string): string | undefined {
+	const tokens = line.replace(QUOTED, '""').match(LINE_TOKEN) ?? [];
+	return tokens.find((token, i) => {
+		if (!token.startsWith("'") || !token.includes("@") || tokens[i + 1] === "<") return false;
+		const hasWordBefore = i > 0 && !BEFORE_ADDRESS.test(tokens[i - 1] ?? "");
+		return hasWordBefore || WORD_START.test(tokens[i + 1] ?? "");
+	});
+}
 
 /** What may stand before a quoted string, besides another quoted string or a comment. */
 const BEFORE_QUOTED = /^[\s<,;:]?$/;
@@ -321,8 +344,8 @@ export function addressesIn(entry: string): string[] {
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
  *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too,
  *   also when it is no address but a remark; not when it is empty or the same one again.
- *   Also for a line with a double quote out of place (hasMisplacedQuote), and for an address after a single quote that
- *   nothing closes (HALF_QUOTED), unless it is in `<...>`.
+ *   Also for a line with a double quote out of place (hasMisplacedQuote), and for an address with a single quote in front of it
+ *   and other words beside it (halfQuoted).
  */
 function parseLine(field: RecipientField, line: string): Recipients {
 	// The parser gives an entry for a line of blanks that aren't ASCII, such as a no-break space.
@@ -339,13 +362,11 @@ function parseLine(field: RecipientField, line: string): Recipients {
 		// nodemailer flattens a group in a group, so a group's members are never groups.
 		for (const { name, address } of entry.group ?? [entry]) {
 			if (!isWhole(address, quotedLocals)) throw unreadable(field, name || line.trim());
-			// Half a pair of quotes, as in `Ann 'ann@x.com`: the parser takes it as the address's first letter.
-			if (HALF_QUOTED.test(address) && !line.includes(`<${address}>`)) throw unreadable(field, address);
 			out.push({ name, address });
 		}
 	}
 	const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-	const lost = lostAddress(line, read) ?? secondAddress(line);
+	const lost = lostAddress(line, read) ?? secondAddress(line) ?? halfQuoted(line);
 	if (lost !== undefined) throw unreadable(field, lost);
 	return out;
 }
@@ -392,36 +413,53 @@ export function recipientsArg<Args extends ToolArgs>(
 	return list;
 }
 
-/** One sender with an "@" in a name without quotes, as in `Ann @ Work <ann@x.com>`. */
-const NAME_WITH_AT = /^\s*([^"<>()\\,;:]*@[^"<>()\\,;:]*?)\s*(<[^<>]*>)\s*$/;
+/** One sender whose name isn't in `<...>`, with a comment after the address at most. */
+const NAMED_SENDER = /^([^<>]*)(<[^<>]*>)\s*(?:\([^()]*\))?\s*$/;
 
 /**
- * EMAIL_FROM with quotes around such a name (NAME_WITH_AT), which nodemailer refuses without them: the owner wrote this one
- * sender, so what stands in the brackets is no guess, as it would be for a recipient.
+ * EMAIL_FROM for nodemailer, which reads no address in one whose name has an "@", as in `Ann @ Work <ann@x.com>`: that name
+ * is put in quotes. The owner wrote this one sender, so what stands in the brackets is no guess, as it would be for a
+ * recipient.
  *
  * @param from The setting.
- * @return It, for nodemailer; as it is when the name needs no quotes.
+ * @return It, with the whole name in quotes (its own quotes and backslashes left out); as it is when nodemailer reads an
+ *   address in it, or reads none either way.
  */
-export const quotedSender = (from: string): string => from.replace(NAME_WITH_AT, '"$1" $2');
+export function quotedSender(from: string): string {
+	const [, name = "", address] = NAMED_SENDER.exec(from.trim()) ?? [];
+	if (address === undefined || senderAddress(from)) return from;
+	const quoted = `"${name.replace(/["\\]/g, "").trim()}" ${address}`;
+	return senderAddress(quoted) ? quoted : from;
+}
 
 /**
- * Refuse a message with a recipient that nodemailer doesn't write, such as an address that a mail server gave for a
- * malformed header. nodemailer leaves it out of the message, and sends it to the others.
+ * The first address that nodemailer doesn't write, such as one that a mail server gave for a malformed header. It leaves
+ * it out of the message without an error.
  *
- * @param mail The message, or an `envelope` in place of its recipients.
+ * @param mail The recipients, or an `envelope` in place of them.
+ * @return The entry; undefined when it writes them all.
  */
-export function refuseUnwritable({
+export function findUnwritable({
 	to,
 	cc,
 	bcc,
 	envelope,
-}: Pick<MailComposerOptions, "to" | "cc" | "bcc" | "envelope">): void {
+}: Pick<MailComposerOptions, "to" | "cc" | "bcc" | "envelope">): string | undefined {
 	const node = new MailComposer({ to, cc, bcc, ...(envelope ? { envelope } : {}) }).compile();
-	const [refused] = node.getRefusedAddresses().to;
+	return node.getRefusedAddresses().to[0];
+}
+
+/**
+ * Refuse a message with a recipient that nodemailer would leave out (findUnwritable), while it sends to the others.
+ *
+ * @param mail The message, or an `envelope` in place of its recipients: a stored draft's.
+ */
+export function refuseUnwritable(mail: Pick<MailComposerOptions, "to" | "cc" | "bcc" | "envelope">): void {
+	const refused = findUnwritable(mail);
 	if (refused === undefined) return;
 	throw new InputError(
-		`${JSON.stringify(shortText(refused, MAX_QUOTED_ENTRY))} isn't an address that an email can go to, so nothing was saved or ` +
-			"sent. Give to, cc and bcc yourself, without it.",
+		`${JSON.stringify(shortText(refused, MAX_QUOTED_ENTRY))} isn't an address that an email can go to, so nothing was saved or sent. ` +
+			(mail.envelope ? "Give update_draft that field again, without it." : "Give to, cc and bcc yourself, without it."),
 	);
 }
 

@@ -13,7 +13,7 @@
 | `@modelcontextprotocol/sdk` | 1.32.2 | 1.32.3 |
 | `smtp-server` (tests only) | 3.21.12 | 3.23.5 |
 
-`zod` was the latest already. An install has one copy of `nodemailer` now instead of two. `npm audit --omit=dev` finds nothing, and `npm audit signatures`
+`zod` was the latest already. The server has one copy of `nodemailer` now instead of two; a development install has 10.0.14 too, for the mock IMAP server. `npm audit --omit=dev` finds nothing, and `npm audit signatures`
 finds each package signed by the registry.
 
 ## What the new versions change for us

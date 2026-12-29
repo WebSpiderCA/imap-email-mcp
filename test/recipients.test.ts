@@ -83,6 +83,11 @@ describe("the recipients of a draft and a send", () => {
 			[{ to: "ann@x.com (Lee" }, "ann@x.com (Lee"],
 			// Half a pair of quotes would become the address's first letter.
 			[{ to: "Ann 'ann@x.com" }, "'ann@x.com"],
+			[{ to: "Ann ''ann@x.com" }, "''ann@x.com"],
+			[{ to: "'ann@x.com \u200b" }, "'ann@x.com"],
+			[{ to: "Ann 'a 'ann@x.com" }, "'ann@x.com"],
+			[{ to: "Ann 'ann'@x.com" }, "'ann'@x.com"],
+			[{ to: "Ann 'ann@x.com, Bob <'ann@x.com>" }, "'ann@x.com"],
 			[{ to: "ann@x.com，bob@x.com" }, "ann@x.com，bob@x.com"],
 			[{ to: boss, cc: "," }, ","],
 		] as const) {
@@ -261,6 +266,8 @@ describe("the recipients of a draft and a send", () => {
 			["Ann <@a.com,@b.com:ann@x.com>, Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
 			["Ann < @a.com,@b.com:ann@x.com>, Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
 			['Ann <"ann"@x.com>, Bob <bob@x.com>', ["ann@x.com", "bob@x.com"]],
+			["'ann@x.com, Team: 'bob'@x.com;, Cat <'cat@x.com>", ["'ann@x.com", "'bob'@x.com", "'cat@x.com"]],
+			["Ann 'ann@x.com' <ann@x.com>", ["ann@x.com"]],
 			['team: "Lee,\r\n Ann" <ann@x.com>, bob@x.com;', ["ann@x.com", "bob@x.com"]],
 			['Ann <ann@x.com>, "Lee,\r\n Bob" <bob@x.com>\n"Cat\n" <cat@x.com>', ["ann@x.com", "bob@x.com", "cat@x.com"]],
 		] as const)
@@ -309,7 +316,9 @@ describe("the recipients of a draft and a send", () => {
 				await assert.rejects(sendMessage(config, mail), error, address);
 			}
 			const envelope = { from: "me@example.com", to: [good.address, address] };
-			await assert.rejects(sendMessage(config, { raw: "Subject: x\r\n\r\nx", envelope }), error, address);
+			// A stored draft's: send_draft takes no recipients.
+			const stored = { name: "InputError", message: /nothing was saved or sent\. Give update_draft that field again/ };
+			await assert.rejects(sendMessage(config, { raw: "Subject: x\r\n\r\nx", envelope }), stored, address);
 		}
 		assert.equal(smtp.received.length, before);
 	});
@@ -320,6 +329,9 @@ describe("the recipients of a draft and a send", () => {
 			["Me@Example.com <me@example.com>", "me@example.com"],
 			["old@example.com <me@example.com>", "me@example.com"],
 			['"Me, @ Work" <me@example.com>', "me@example.com"],
+			["Doe, John @ Acme <me@example.com>", "me@example.com"],
+			["Me @ Work (Contractor) <me@example.com> (mobile)", "me@example.com"],
+			['"Me" @ Work <me@example.com>', "me@example.com"],
 			["one@example.com, Two <two@example.com>", "one@example.com"],
 		] as const) {
 			const config = loadConfig({ ...envFor(port), EMAIL_FROM: from }) as AccountConfig;

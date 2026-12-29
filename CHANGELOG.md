@@ -15,15 +15,19 @@ cut with.
 
 ### Changed
 
-- **Newer packages:** `nodemailer` 11, `markdown-it` 15.2, and the latest `mailparser`, `imapflow` and `@modelcontextprotocol/sdk`. An install has one copy of `nodemailer` instead of two. (B103)
+- **Newer packages:** `nodemailer` 11, `markdown-it` 15.2, and the latest `mailparser`, `imapflow` and `@modelcontextprotocol/sdk`. The server has one copy of `nodemailer` instead of two. (B103)
 - **Fewer malformed recipients are guessed at.** `to`, `cc` and `bcc` refuse some entries that they used to repair: a name with an `@` and no quotes (`Ann @ Work <ann@example.com>`), text after
-  an address, the same address twice in one entry, a comment that isn't closed, and half a pair of single quotes. The error names the entry, and nothing is saved or sent.
+  an address, the same address twice in one entry, a comment that isn't closed, and a single quote before the address (`Ann 'ann@example.com`). The error names the entry, and nothing is saved or sent.
   A name that only repeats the address in other letters (`Ann@Example.com <ann@example.com>`) is still taken. (B103)
 - **`EMAIL_FROM` is read as strictly.** With text after the address or a comment that isn't closed, it holds no address: a server with `ALLOW_SEND` then stops at the start and says so. Write it as
   `Your Name <you@example.com>`. A name with an `@` in it still works there. (B103)
 - **A reply to an address that no email can go to is refused,** such as `bob@x.com@y.com` in a malformed original: give `to`, `cc` and `bcc` yourself. (B103)
 - **An attachment without a name** is called `attachment-0.bin` in a forward, instead of `attachment-0`. (B103)
 - **Markdown is read closer to its standard** in rare cases, such as a `>` that is indented by four blanks. (B103)
+
+### Fixed
+
+- **`update_draft` lost a Reply-To that it couldn't read,** such as `Desk <desk@example..com>`, without a word. It refuses such a draft now, and leaves it as it is. (B103)
 
 ## [3.0.2] - 2026-12-29
 

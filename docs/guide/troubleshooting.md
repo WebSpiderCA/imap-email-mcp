@@ -670,6 +670,18 @@ Draft UID <n> has "<entry>" in <to, cc or bcc>, which can't be read as a recipie
 
 The draft was saved like that, often because you were still typing a name in your mail program. A double quote that is out of place does it too (see above). Correct it there, or have the assistant give the draft all addresses of that field again.
 
+```text
+"<address>" isn't an address that an email can go to, so nothing was saved or sent. …
+```
+
+The address comes from the email that you reply to, or from a stored draft, and is malformed, such as `bob@example..com`. For a reply, give `to`, `cc` and `bcc` yourself. For a draft, have the assistant give that field again.
+
+```text
+Draft UID <n> has "<entry>" in Reply-To, which can't be read as an address; …
+```
+
+`update_draft` would lose that Reply-To. Correct it in your mail program, or make a new draft.
+
 ### There is no one to send it to
 
 ```text

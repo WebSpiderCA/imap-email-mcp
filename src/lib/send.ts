@@ -24,7 +24,7 @@ import { askedToWait, messageWithoutAdvice, serverSaid } from "./refusals.ts";
 import { parseUid } from "./validation.ts";
 
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
-const MAX_QUOTED_NAME = 200;
+export const MAX_QUOTED_NAME = 200;
 
 /** The client markAnswered flags with: imapflow's, of which mailboxOpen, search (searchUids) and messageFlagsAdd are used. */
 type AnsweredClient = Pick<ImapFlow, "mailboxOpen" | "search" | "messageFlagsAdd">;
