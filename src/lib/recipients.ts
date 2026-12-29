@@ -328,8 +328,28 @@ function parseLine(field: RecipientField, line: string): Recipients {
 	return out;
 }
 
+/** A quoted name before its `<`. One with an "@" or a bracket in it isn't matched: it can be two recipients. */
+const QUOTED_NAME = /"[^"\\@<>]*"(?=\s*<)/g;
+
 /**
- * A call's to, cc or bcc. A line break separates as a comma does.
+ * A call's recipients with each quoted name on one line, as in one that was copied from an email's folded header.
+ *
+ * @param text The argument.
+ * @return It, with a blank for the line breaks in a quoted name that starts a recipient.
+ */
+const withWholeNames = (text: string): string =>
+	text.replace(QUOTED_NAME, (name, offset: number) => {
+		const before = text.slice(0, offset).trimEnd();
+		const isStart = /^[,;]?$/.test(before.slice(-1)) || LINE_BREAKS.test(text.slice(before.length, offset));
+		if (!isStart) return name;
+		return name
+			.split(LINE_BREAKS)
+			.map((part) => part.trim())
+			.join(" ");
+	});
+
+/**
+ * A call's to, cc or bcc. A line break separates as a comma does, but not in a quoted name (withWholeNames).
  *
  * @param args The call's arguments (untrusted).
  * @param field The argument to read.
@@ -343,7 +363,9 @@ export function recipientsArg<Args extends ToolArgs>(
 ): Recipients | undefined {
 	const text = textArg(args, field);
 	if (text === undefined) return undefined;
-	const list = text.split(LINE_BREAKS).flatMap((line) => parseLine(field, line));
+	const list = withWholeNames(text)
+		.split(LINE_BREAKS)
+		.flatMap((line) => parseLine(field, line));
 	if (!list.length && text.trim()) throw unreadable(field, text.trim());
 	return list;
 }

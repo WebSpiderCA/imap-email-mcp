@@ -3,7 +3,7 @@
 **Focus:** fixes only: what `pi` found when it read 3.0.1 and the four older releases of the same day (2.3.2, 2.2.1, 2.1.2, 2.0.2). A patch release after
 3.0.1 and before 3.1. No new feature, and no change to a tool's arguments.
 
-**State:** open for planning since 2026-12-28 (D76). The four bugs are built together, in one pull request, so that they are reviewed once (D77). The nits come after it. `pi` has read all five
+**State:** open for planning since 2026-12-28 (D76). The four bugs are built together, in one pull request, so that they are reviewed once (D77). `omp` approved them. The nits come after it. `pi` has read all five
 versions, in 14 parts. It approved 13; the one that it didn't is 2.1.2's first, for B111.
 
 **Base:** branch `backlog-v3.0.2`, cut from `main` at 3.0.1. **Reviews:** the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed), run as
@@ -15,10 +15,10 @@ Each was run against the tests' mock servers, in all five versions.
 
 | Item | What goes wrong | Severity | Versions | Status |
 |---|---|---|---|---|
-| **B111** | An email can be copied twice when Microsoft 365 asks to wait and the client gives up first | Medium | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | Built, in review |
-| **B112** | A reply to all can leave someone out when the original's `To` is malformed | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | Built, in review |
-| **B113** | A search of all folders can leave out an email that is in two folders | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | Built, in review |
-| **B114** | `mark_email` can report a failure after the email was marked | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | Built, in review |
+| **B111** | An email can be copied twice when Microsoft 365 asks to wait and the client gives up first | Medium | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | Approved, #122 |
+| **B112** | A reply to all can leave someone out when the original's `To` is malformed | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | Approved, #122 |
+| **B113** | A search of all folders can leave out an email that is in two folders | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | Approved, #122 |
+| **B114** | `mark_email` can report a failure after the email was marked | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | Approved, #122 |
 
 - **B111.** To `Request is throttled. Suggested Backoff Time: 60000 milliseconds`, `imapflow` waits that long before it gives the error, up to half of
   `IMAP_SOCKET_TIMEOUT` (2.5 minutes). A client that stops waiting before then never sees "do not retry". When the copy was made already and the wait came with the next command, a
@@ -34,7 +34,8 @@ Each was run against the tests' mock servers, in all five versions.
 
 ## Nits
 
-For one sweep at the end of the version:
+One sweep, after the bugs. The second to the sixth are done. The first stays as it is: a test refuses such an address on purpose, and the rule for
+recipients is to add no exceptions ([AGENTS.md](../../AGENTS.md#working-on-this-project)). The last is for 2.3's own branch, should there be another 2.3 release.
 
 - A recipient with another address in a closed comment, `ann@example.com (see <bob@example.com>)`, is refused. It is safe, but it stops an email that could be sent. All five versions.
 - A quoted name with a line break in it is refused as a quote out of place. All five versions.

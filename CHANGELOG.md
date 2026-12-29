@@ -27,6 +27,10 @@ cut with.
 - **A search of all folders no longer misses an email that has just arrived in a second folder.** Its place in the list was that of the older copy, which could be past `limit`. (B113)
 - **`mark_email` no longer fails after the email was marked.** When the mail server marks an email but then doesn't give its flags, `flags` is `null` and the new field `flags_error` says why. (B114)
 
+- **Smaller ones.** A name in double quotes can go over two lines in `to`, `cc` and `bcc`. `get_email` and `get_draft` give the date when an empty `Date` header comes before the real one.
+  A picture in very long HTML is marked `[left out]`, as elsewhere. When the mail server asks to wait during a move of many emails, `source_message` says to try the others again in a few
+  minutes.
+
 ## [3.0.1] - 2026-12-28
 
 PR [#121](https://github.com/WebSpiderCA/imap-email-mcp/pull/121), merging [#111](https://github.com/WebSpiderCA/imap-email-mcp/pull/111) (B96, B97), [#112](https://github.com/WebSpiderCA/imap-email-mcp/pull/112) (B98, B99), [#113](https://github.com/WebSpiderCA/imap-email-mcp/pull/113) (B100), [#114](https://github.com/WebSpiderCA/imap-email-mcp/pull/114) (B101) and [#120](https://github.com/WebSpiderCA/imap-email-mcp/pull/120) (B102); tag [`v3.0.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.1).

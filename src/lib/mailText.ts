@@ -207,7 +207,10 @@ function withoutBulk(html: string): string {
 		onattribute(name, value, quote) {
 			if (!hidden && name !== "alt" && value.length > 100) {
 				const attribute = html.slice(parser.startIndex, parser.endIndex);
-				const short = attribute.replace(quote ? QUOTED_BYTES : EMBEDDED_BYTES, "$1");
+				// As withoutEmbeddedBytes says it. Without quotes a plain blank would end the attribute.
+				const short = quote
+					? attribute.replace(QUOTED_BYTES, "$1[left out]")
+					: attribute.replace(EMBEDDED_BYTES, "$1[left&#32;out]");
 				if (short !== attribute) replace(parser.startIndex, short, parser.endIndex);
 			}
 			check();
