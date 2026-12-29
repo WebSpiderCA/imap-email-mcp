@@ -4,8 +4,12 @@ import addressparser from "nodemailer/lib/addressparser";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { buildRaw, ownAddresses } from "../src/lib/compose.ts";
+import { loadConfig } from "../src/lib/config.ts";
 import { InputError } from "../src/lib/errors.ts";
-import { recipientsArg } from "../src/lib/recipients.ts";
+import { recipientsArg, senderAddress } from "../src/lib/recipients.ts";
+import { sendMessage } from "../src/lib/smtpClient.ts";
+import type { AccountConfig } from "../src/types/index.ts";
 import type { MockImapServer } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
 import { appendRaw, type CapturingSmtp, encodedWord, inspect, LAYOUTS, startImap, startSmtp } from "./support/mocks.ts";
@@ -70,8 +74,15 @@ describe("the recipients of a draft and a send", () => {
 			[{ to: "Bob\nCat <cat@x.com>" }, "Bob"],
 			[{ to: "team: ann@x.com, Bob;" }, "Bob"],
 			[{ to: ".a@x.com, cat@x.com" }, ".a@x.com"],
-			[{ to: "bob@, cat@x.com" }, "bob@, cat@x.com"],
-			[{ to: "@x.com, cat@x.com" }, "@x.com, cat@x.com"],
+			[{ to: "bob@, cat@x.com" }, "bob@"],
+			[{ to: "@x.com, cat@x.com" }, "@x.com"],
+			// nodemailer 11 reads two people, or text it can't place, in these.
+			[{ to: "Ann <ann@x.com> <ann@x.com>" }, "Ann <ann@x.com> <ann@x.com>"],
+			[{ to: "Ann @ Work <ann@x.com>" }, "Ann @ Work <ann@x.com>"],
+			[{ to: "ann@x.com Lee" }, "ann@x.com Lee"],
+			[{ to: "ann@x.com (Lee" }, "ann@x.com (Lee"],
+			// Half a pair of quotes would become the address's first letter.
+			[{ to: "Ann 'ann@x.com" }, "'ann@x.com"],
 			[{ to: "ann@x.com，bob@x.com" }, "ann@x.com，bob@x.com"],
 			[{ to: boss, cc: "," }, ","],
 		] as const) {
@@ -83,7 +94,7 @@ describe("the recipients of a draft and a send", () => {
 			] as const) {
 				const { error } = await call(mcp, tool, { ...more, ...args });
 				const field = "bcc" in args ? "bcc" : "cc" in args ? "cc" : "to";
-				// nodemailer 10.6.11 takes some of these whole as a name, where older ones read an address out of it.
+				// nodemailer takes some of these whole as a name.
 				const given = (args as Record<string, string>)[field];
 				const isNamed = [entry, given].some((name) =>
 					error?.startsWith(`Error: ${field}: ${JSON.stringify(name)} ${text}`),
@@ -230,23 +241,26 @@ describe("the recipients of a draft and a send", () => {
 
 	it("takes a name that repeats the address in other letters, and a quoted name that holds another one", async () => {
 		const to =
-			'Ann@X.com <ann@x.com>, "bob@x.com" <bob@y.com>, "Cat, or dan@x.com" <cat@x.com>, "e,f"@x.com, "gus"@x.com';
+			"Ann@X.com <ann@x.com>, 'Hal@X.com' <hal@x.com>, Ida Ida@X.com <ida@x.com>, " +
+			'"bob@x.com" <bob@y.com>, "Cat, or dan@x.com" <cat@x.com>, "e,f"@x.com, "gus"@x.com';
 		const res = await call(mcp, "send_email", { to, subject: "names", body: "b" });
-		assert.deepEqual(res.accepted, ["ann@x.com", "bob@y.com", "cat@x.com", '"e,f"@x.com', "gus@x.com"], res.error);
+		const all = ["ann@x.com", "hal@x.com", "ida@x.com", "bob@y.com", "cat@x.com", '"e,f"@x.com', "gus@x.com"];
+		assert.deepEqual(res.accepted, all, res.error);
 		assert.deepEqual(sentTo(), res.accepted);
 		// The test's SMTP server takes no address with a blank in it.
 		const draft = await call(mcp, "create_draft", { to: '"a\\ b"@x.com', subject: "escaped", body: "b" });
 		assert.equal(draft.to, '"a b"@x.com', draft.error);
 	});
 
-	it("takes brackets that hold nothing, the same address twice, or stand in quotes, a comment or a name", () => {
+	it("takes brackets that hold nothing, or stand in quotes, a comment or a name", () => {
 		for (const [to, addresses] of [
-			["Ann <ann@x.com> <ann@x.com>, I <3 you <bob@x.com>", ["ann@x.com", "bob@x.com"]],
+			["Ann <ann@x.com>, I <3 you <bob@x.com>", ["ann@x.com", "bob@x.com"]],
+			["ann@x.com\n\u00a0\n<'bob@x.com>", ["ann@x.com", "'bob@x.com"]],
 			['Ann <> <ann@x.com>, "Bob <b>" <bob@x.com> (<c>), a > b <cat@x.com>', ["ann@x.com", "bob@x.com", "cat@x.com"]],
 			["team: Ann <ann@x.com>; Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
 			["Ann <@a.com,@b.com:ann@x.com>, Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
 			["Ann < @a.com,@b.com:ann@x.com>, Bob <bob@x.com>", ["ann@x.com", "bob@x.com"]],
-			['Ann <"ann"@x.com>, Bob <bob@x.com>', ['"ann"@x.com', "bob@x.com"]],
+			['Ann <"ann"@x.com>, Bob <bob@x.com>', ["ann@x.com", "bob@x.com"]],
 			['team: "Lee,\r\n Ann" <ann@x.com>, bob@x.com;', ["ann@x.com", "bob@x.com"]],
 			['Ann <ann@x.com>, "Lee,\r\n Bob" <bob@x.com>\n"Cat\n" <cat@x.com>', ["ann@x.com", "bob@x.com", "cat@x.com"]],
 		] as const)
@@ -275,8 +289,43 @@ describe("the recipients of a draft and a send", () => {
 		const name = '"\\"" '.repeat(50_000); // quotes that are all in place
 		assert.throws(() => recipientsArg({ to: name }, "to"), /can't be read as a recipient/);
 		assert.equal(recipientsArg({ to: `${name}<ann@x.com>` }, "to")?.length, 1);
-		assert.equal(recipientsArg({ to: `ann@x.com ${"(x ".repeat(100_000)}` }, "to")?.length, 1); // comments without an end
+		const comments = `ann@x.com ${"(x ".repeat(100_000)}`; // without an end
+		assert.throws(() => recipientsArg({ to: comments }, "to"), /can't be read as a recipient/);
 		assert.ok(performance.now() - start < 2000);
+	});
+
+	it("a message with a recipient that nodemailer would leave out is refused, not sent to the others", async () => {
+		const config = loadConfig(envFor(port, sendEnv(smtp))) as AccountConfig;
+		const before = smtp.received.length;
+		const good = { name: "Ann", address: "ann@example.com" };
+		for (const address of ["bob@x.com@y.com", "bob@x..com", '"b<b"@x.com']) {
+			const error = {
+				name: "InputError",
+				message: /isn't an address that an email can go to, so nothing was saved or sent/,
+			};
+			for (const field of ["to", "cc", "bcc"]) {
+				const mail = { from: "me@example.com", to: [good], [field]: [good, { name: "", address }], text: "x" };
+				await assert.rejects(buildRaw(mail, { keepBcc: true }), error, address);
+				await assert.rejects(sendMessage(config, mail), error, address);
+			}
+			const envelope = { from: "me@example.com", to: [good.address, address] };
+			await assert.rejects(sendMessage(config, { raw: "Subject: x\r\n\r\nx", envelope }), error, address);
+		}
+		assert.equal(smtp.received.length, before);
+	});
+
+	it("EMAIL_FROM keeps its address when its name has an @", () => {
+		for (const [from, address] of [
+			["Me @ Work <me@example.com>", "me@example.com"],
+			["Me@Example.com <me@example.com>", "me@example.com"],
+			["old@example.com <me@example.com>", "me@example.com"],
+			['"Me, @ Work" <me@example.com>', "me@example.com"],
+			["one@example.com, Two <two@example.com>", "one@example.com"],
+		] as const) {
+			const config = loadConfig({ ...envFor(port), EMAIL_FROM: from }) as AccountConfig;
+			assert.equal(senderAddress(config.from), address, from);
+			assert.ok(ownAddresses(config).has(address), from);
+		}
 	});
 
 	it("reads a line break as a comma", async () => {

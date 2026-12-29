@@ -39,7 +39,7 @@ import { MAX_READ_BYTES, MAX_READ_MIB, unreadEntries } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.ts";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.ts";
-import { addressesIn, flatRecipients, recipientsArg, sameForm } from "./recipients.ts";
+import { addressesIn, flatRecipients, recipientsArg, refuseUnwritable, sameForm } from "./recipients.ts";
 import type { Recipient, Recipients } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from "./validation.ts";
@@ -251,10 +251,12 @@ export function checkMessageSize(raw: Buffer, files: OutboxFiles, forwarded: num
  *
  * @param mail The message, as MailComposer's options.
  * @param options `keepBcc`: write the Bcc header (a draft, the Sent copy) or leave it out (the message sent).
- * @return A promise of the message's bytes. Rejects with nodemailer's error when the message can't be built (a part
- *   given as a file path or a URL among them: NO_CONTENT_ACCESS).
+ * @return A promise of the message's bytes. Rejects with InputError for a recipient that would be left out
+ *   (refuseUnwritable), and with nodemailer's error when the message can't be built (a part given as a file path or a URL
+ *   among them: NO_CONTENT_ACCESS).
  */
 export async function buildRaw(mail: MailComposerOptions, { keepBcc }: BuildOptions): Promise<Buffer> {
+	refuseUnwritable(mail);
 	const node = new MailComposer({ ...mail, ...NO_CONTENT_ACCESS }).compile();
 	node.keepBcc = keepBcc;
 	return node.build();

@@ -23,6 +23,7 @@ import {
 	withGmailAdvice,
 } from "./errors.ts";
 import { loggerOf } from "./logger.ts";
+import { refuseUnwritable } from "./recipients.ts";
 
 /** The transporter smtpTransport makes: nodemailer's SMTP transport, whose sendMail resolves to SMTPSentMessageInfo. */
 type SmtpTransporter = Transporter<SMTPSentMessageInfo, SMTPTransportOptions>;
@@ -223,9 +224,11 @@ function smtpLoginError(config: AccountConfig, err: unknown): SmtpError {
  *   with smtpSend's error (the STARTTLS errors, or nodemailer's: a refused part's ESTREAM, its
  *   `originalCode` EFILEACCESS or EURLACCESS, among them), as it is unless the server's reply echoes the password: then
  *   an SmtpError with messageWithoutPassword's message. It rejects with TypeError when smtpSend, sendUnknown or
- *   smtpLoginError throws one.
+ *   smtpLoginError throws one. Before any connection it rejects with InputError for a recipient that nodemailer would leave
+ *   out (refuseUnwritable).
  */
 export async function sendMessage(config: AccountConfig, mail: SendMailOptions): Promise<SMTPSentMessageInfo> {
+	refuseUnwritable(mail);
 	// Stays false if nodemailer ever stops logging its commands: no failure is then said to come before the password.
 	let upgrading = false;
 	const transporter = smtpTransport(config, (command) => {

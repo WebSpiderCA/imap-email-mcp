@@ -7,6 +7,8 @@
  */
 
 import addressparser from "nodemailer/lib/addressparser";
+import MailComposer from "nodemailer/lib/mail-composer";
+import type { MailComposerOptions } from "nodemailer/lib/mail-composer";
 
 import { domainToASCII } from "node:url";
 
@@ -92,6 +94,20 @@ const misplacedQuote = (field: RecipientField, entry: string): InputError =>
 /** A word and the address in `<...>` after it. The lookbehind starts it at the word's first character only. */
 const NAMED = /(?<![^\s<>(),;"])([^\s<>(),;"]+)(?=\s*<\s*([^\s<>]+)\s*>)/g;
 
+/** Whether the word before `<...>` only repeats its address in other letters, single quotes around it aside. */
+const isRepeated = (word: string, address: string): boolean =>
+	word.replace(/^'|'$/g, "").toLowerCase() === address.toLowerCase();
+
+/**
+ * A line with each name that only repeats its address in other letters written as the address, as in `Ann@X.com <ann@x.com>`:
+ * address books have such names, and nodemailer reads two people there and refuses them.
+ *
+ * @param line One line of the caller's recipients.
+ * @return It, for the parser. No address in `<...>` changes.
+ */
+const withSameLetters = (line: string): string =>
+	line.replace(NAMED, (word, _word, address: string) => (isRepeated(word, address) ? address : word));
+
 /** An address as nodemailer means it, to compare: `"ann"@x.com` is `ann@x.com`, and `"a\ b"@x.com` is `"a b"@x.com`. */
 const unquoted = (address: string): string =>
 	address.replace(/^"((?:[^"\\]|\\.)*)"(?=@)/s, (_match, local: string) => local.replace(/\\(.)/gs, "$1"));
@@ -116,9 +132,7 @@ function findAddresses(text: string): { quoted: string[]; words: string[] } {
 				(/^\s?$/.test(text.charAt(offset - 1)) && NAME_PART.test(string) && REST_OF_NAME.test(text));
 			return domain || isName ? " " : string;
 		})
-		.replace(NAMED, (word, _word, address: string) =>
-			word.replace(/^'|'$/g, "").toLowerCase() === address.toLowerCase() ? " " : word,
-		);
+		.replace(NAMED, (word, _word, address: string) => (isRepeated(word, address) ? " " : word));
 	const words = [...rest.matchAll(WORD)]
 		.flatMap(([word]) => {
 			const literal = word.indexOf("@[");
@@ -144,6 +158,9 @@ export function emptyGroup(name: string): EmptyGroup {
  */
 const isWhole = (address: string | undefined, quoted: ReadonlySet<string>): address is string =>
 	!!address && (PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address))));
+
+/** An address that starts with a single quote, without another one before its "@". */
+const HALF_QUOTED = /^'[^']*@/;
 
 /** What may stand before a quoted string, besides another quoted string or a comment. */
 const BEFORE_QUOTED = /^[\s<,;:]?$/;
@@ -304,14 +321,17 @@ export function addressesIn(entry: string): string[] {
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
  *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too,
  *   also when it is no address but a remark; not when it is empty or the same one again.
- *   Also for a line with a double quote out of place (hasMisplacedQuote).
+ *   Also for a line with a double quote out of place (hasMisplacedQuote), and for an address after a single quote that
+ *   nothing closes (HALF_QUOTED), unless it is in `<...>`.
  */
 function parseLine(field: RecipientField, line: string): Recipients {
+	// The parser gives an entry for a line of blanks that aren't ASCII, such as a no-break space.
+	if (!line.trim()) return [];
 	if (hasMisplacedQuote(line)) throw misplacedQuote(field, line.trim());
 	const out: Recipients = [];
 	const { quoted } = findAddresses(line);
 	const quotedLocals = new Set(quoted.map(unquoted));
-	for (const entry of addressparser(line)) {
+	for (const entry of addressparser(withSameLetters(line))) {
 		if (entry.group && !entry.group.length) {
 			if (!entry.name) throw unreadable(field, line.trim());
 			out.push(emptyGroup(entry.name));
@@ -319,6 +339,8 @@ function parseLine(field: RecipientField, line: string): Recipients {
 		// nodemailer flattens a group in a group, so a group's members are never groups.
 		for (const { name, address } of entry.group ?? [entry]) {
 			if (!isWhole(address, quotedLocals)) throw unreadable(field, name || line.trim());
+			// Half a pair of quotes, as in `Ann 'ann@x.com`: the parser takes it as the address's first letter.
+			if (HALF_QUOTED.test(address) && !line.includes(`<${address}>`)) throw unreadable(field, address);
 			out.push({ name, address });
 		}
 	}
@@ -368,6 +390,39 @@ export function recipientsArg<Args extends ToolArgs>(
 		.flatMap((line) => parseLine(field, line));
 	if (!list.length && text.trim()) throw unreadable(field, text.trim());
 	return list;
+}
+
+/** One sender with an "@" in a name without quotes, as in `Ann @ Work <ann@x.com>`. */
+const NAME_WITH_AT = /^\s*([^"<>()\\,;:]*@[^"<>()\\,;:]*?)\s*(<[^<>]*>)\s*$/;
+
+/**
+ * EMAIL_FROM with quotes around such a name (NAME_WITH_AT), which nodemailer refuses without them: the owner wrote this one
+ * sender, so what stands in the brackets is no guess, as it would be for a recipient.
+ *
+ * @param from The setting.
+ * @return It, for nodemailer; as it is when the name needs no quotes.
+ */
+export const quotedSender = (from: string): string => from.replace(NAME_WITH_AT, '"$1" $2');
+
+/**
+ * Refuse a message with a recipient that nodemailer doesn't write, such as an address that a mail server gave for a
+ * malformed header. nodemailer leaves it out of the message, and sends it to the others.
+ *
+ * @param mail The message, or an `envelope` in place of its recipients.
+ */
+export function refuseUnwritable({
+	to,
+	cc,
+	bcc,
+	envelope,
+}: Pick<MailComposerOptions, "to" | "cc" | "bcc" | "envelope">): void {
+	const node = new MailComposer({ to, cc, bcc, ...(envelope ? { envelope } : {}) }).compile();
+	const [refused] = node.getRefusedAddresses().to;
+	if (refused === undefined) return;
+	throw new InputError(
+		`${JSON.stringify(shortText(refused, MAX_QUOTED_ENTRY))} isn't an address that an email can go to, so nothing was saved or ` +
+			"sent. Give to, cc and bcc yourself, without it.",
+	);
 }
 
 /**

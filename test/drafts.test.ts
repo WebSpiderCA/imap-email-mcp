@@ -1613,7 +1613,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.equal(res.subject, "Fwd: odd one");
 			assert.deepEqual(
 				res.forwarded_attachments.map((a) => a.filename),
-				["attachment-0", "attachment-1.eml"],
+				["attachment-0.bin", "attachment-1.eml"],
 			);
 			const d = await draft("Fwd: odd one");
 			assert.deepEqual(lines(d), [
@@ -1627,7 +1627,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			]);
 			const [unnamed, eml] = await attachmentsOf(d.raw);
 			assert.deepEqual(unnamed, {
-				filename: "attachment-0",
+				filename: "attachment-0.bin",
 				contentType: "application/octet-stream",
 				content: FWD_PDF.subarray(0, 40),
 			});

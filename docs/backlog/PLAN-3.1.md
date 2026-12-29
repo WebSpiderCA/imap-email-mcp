@@ -40,7 +40,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
-| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | B103 | To do |
+| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | [B103](specs/B103-server-packages.md) | Built |
 | **B104** | The development packages go to their latest versions, TypeScript 7 and ESLint 10 included | M | B104 | To do |
 | **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | B75 | To do |
 | **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | B109 | To do |
