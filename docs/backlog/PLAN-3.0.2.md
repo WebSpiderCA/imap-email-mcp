@@ -1,0 +1,61 @@
+# Backlog 3.0.2: plan
+
+**Focus:** fixes only: what `pi` found when it read 3.0.1 and the four older releases of the same day (2.3.2, 2.2.1, 2.1.2, 2.0.2). A patch release after
+3.0.1 and before 3.1. No new feature, and no change to a tool's arguments.
+
+**State:** open for planning since 2026-12-28 (D76). Nothing is built yet: the owner decides what goes in once `pi` has read the last part of 2.0.2.
+
+**Base:** branch `backlog-v3.0.2`, cut from `main` at 3.0.1. **Reviews:** the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed), run as
+[REVIEWS.md](REVIEWS.md) says. A task's branch is made once the one before is approved ([D69](PLAN-3.0.1.md#decisions)). The gate is [3.0's](PLAN-3.0.md#gate-every-item).
+
+## Bugs
+
+Each was run against the tests' mock servers, in all five versions.
+
+| Item | What goes wrong | Severity | Versions | Status |
+|---|---|---|---|---|
+| **B111** | An email can be copied twice when Microsoft 365 asks to wait and the client gives up first | Medium | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | To do |
+| **B112** | A reply to all can leave someone out when the original's `To` is malformed | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | To do |
+| **B113** | A search of all folders can leave out an email that is in two folders | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2 | To do |
+| **B114** | `mark_email` can report a failure after the email was marked | Low | 3.0.1, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | To do |
+
+- **B111.** To `Request is throttled. Suggested Backoff Time: 60000 milliseconds`, `imapflow` waits that long before it gives the error, up to half of
+  `IMAP_SOCKET_TIMEOUT` (2.5 minutes). A client that stops waiting before then never sees "do not retry". When the copy was made already and the wait came with the next command, a
+  second `move_email` makes a second copy. 3.0.0, 2.2.0, 2.1.1 and 2.0.1 do the same. First idea: a shorter wait for the commands that change something, as
+  `shortenTimeout` does after a send.
+- **B112.** `To: Ann <ann@example.com> Bob <bob@example.com>`, without a comma: `reply_all` writes to Ann only, and nothing says so. `To: Bob, cat@example.com` adds
+  `Bob@missing_domain`, which the sending server refuses. A draft made as a reply has the same recipients. `get_email` shows such an entry as one text already. 2.2.0 does the same. Mail servers
+  read such a line in their own ways, so try it on the test suite's real servers too.
+- **B113.** Two copies of an email arrived at different times. The older copy is kept, and its age decides the place in the list, so with a small `limit` the email isn't listed,
+  and `duplicates_skipped` doesn't count it. 2.2.0 and 2.1.1 listed it; 3.0.0 didn't. First idea: keep the older copy, and sort by the newest one.
+- **B114.** The flag is set, and then the server refuses to give the email's flags: the call fails and advises reading again. First idea: say that the change was made and that the
+  flags couldn't be read.
+
+## Nits
+
+For one sweep at the end of the version:
+
+- A recipient with another address in a closed comment, `ann@example.com (see <bob@example.com>)`, is refused. It is safe, but it stops an email that could be sent. All five versions.
+- A quoted name with a line break in it is refused as a quote out of place. All five versions.
+- `get_email` and `get_draft` give no date when an empty `Date:` comes before the real one; the lists do. All five versions.
+- A picture written into HTML of over 512 KB leaves `[data:image/png;base64,]`, without `[left out]`. All five versions.
+- When a server asks to wait at the end of a bulk move, `source_message` has its words, but not "try again in a few minutes". All but 2.0.2, which has no bulk move.
+- [The reference](../reference/tool-behaviour.md) names `forwarded_attachments_not_listed`, which can never be there: a forward has at most 100 files. 3.0.1 only.
+- In 2.3.2 only: a comment in `src/lib/errors.js` names `describeError`, which that version doesn't have.
+
+The nits that 3.0.1's own reviews left are in [3.1's plan](PLAN-3.1.md#leftover-nits-from-301s-reviews-d75).
+
+## For the owner to decide
+
+- What goes into 3.0.2.
+- Whether the older lines get another release. [SECURITY.md](../../SECURITY.md) and [D70](PLAN-3.0.1.md#decisions) say that no more are planned.
+
+## Decisions
+
+| # | Date | Decision |
+|---|---|---|
+| D76 | 2026-12-28 | The owner ("Lets open a 3.0.2 branch"): `backlog-v3.0.2` is opened from 3.0.1. |
+
+## Close
+
+As [3.0.1's](PLAN-3.0.1.md#close), with the version 3.0.2.
