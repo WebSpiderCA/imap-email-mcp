@@ -409,8 +409,8 @@ function missedIn(headers: ParsedMail, source: ReplySource, read: readonly Recip
 		.flatMap(({ address }) => (address?.includes("@") ? { entry: address, address } : []));
 	return [
 		...unreadEntries(headers, source).flatMap((entry) => addressesIn(entry).map((address) => ({ entry, address }))),
-		// With as many read, one that looks different is the same one in another spelling, such as an encoded word.
-		...(parsed.length > read.length ? parsed : []),
+		// mailparser decodes an encoded word in an address, and mail servers don't: with as many read, it is the same one.
+		...(parsed.length > read.length || !read.some((a) => a.address.includes("=?")) ? parsed : []),
 	]
 		.filter(({ address }) => !known.has(sameForm(address)))
 		.map((missed) => ({ header: HEADER_NAMES[source], ...missed }));

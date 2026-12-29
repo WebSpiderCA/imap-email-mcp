@@ -775,6 +775,7 @@ describe("a reply to an email whose recipients are written wrong (B112)", () => 
 				[[FROM, "To: Eve, Ann <ann@example.com> Bob <bob@example.com>"], "To", "to"],
 				[[FROM, "To: ann@example.com Bob <bob@example.com>"], "To", "to"],
 				[[FROM, "To: Ann <ann@example.com>; Bob <bob@example.com>"], "To", "to"],
+				[[FROM, "To: ann@example.com, bob@example.com;"], "To", "to"],
 				[[FROM, 'To: 5" pipes <ann@example.com>, bob@example.com, 6" pipes <cat@example.com>'], "To", "to"],
 			] as const) {
 				const uid = await put(port, "INBOX", original([...headers]));
@@ -792,7 +793,7 @@ describe("a reply to an email whose recipients are written wrong (B112)", () => 
 				const alone = await call(mcp, "send_email", { ...args, reply_all: false });
 				assert.deepEqual(alone.accepted, ["zoe@example.com"], alone.error);
 			}
-			assert.equal(smtp.received.length, 16);
+			assert.equal(smtp.received.length, 18);
 		});
 	});
 
@@ -857,7 +858,10 @@ describe("a reply to an email whose recipients are written wrong (B112)", () => 
 				body: "b",
 			});
 			assert.deepEqual(plain.accepted, ["zoe@example.com", "ann@example.com"], plain.error);
-			const letters = original([FROM, "To: J <j@xn--mnchen-3ya.de>, <kim @example.com>, 'dan'@example.com"]);
+			const letters = original([
+				FROM,
+				"To: J <j@xn--mnchen-3ya.de>, <kim @example.com>, 'dan'@example.com, jörg@example.com",
+			]);
 			const uidn = await put(port, "INBOX", letters);
 			const idn = await call(mcp, "create_draft", {
 				reply_to_uid: uidn,
