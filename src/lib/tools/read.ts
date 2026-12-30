@@ -361,7 +361,10 @@ const SEARCH_EMAILS_INPUT = z.object({
 		"true = only emails with an attachment (embedded images don't count), false = only without",
 	),
 	all_folders: switchProp(
-		`Search every selectable folder except Trash and Junk, at most ${MAX_SEARCH_FOLDERS} (default false)`,
+		`Search every selectable folder of the account except Trash and Junk, at most ${MAX_SEARCH_FOLDERS} (default false)`,
+	),
+	shared_folders: switchProp(
+		"Only with all_folders: also search the folders that other users share and public ones (default false)",
 	),
 	limit: limitProp,
 	...previewsProp,
@@ -416,6 +419,7 @@ const SEARCH_EMAILS_OUTPUT = z.object({
 	folder: z.string().optional(),
 	folders_searched: z.array(z.string()).optional(),
 	folder_limit_reached: onlyTrue,
+	shared_folders_skipped: z.int().optional(),
 	folders_failed: failedFolders,
 	folders_not_scanned: z.array(z.string()).optional(),
 	folders_by_uid: z.array(z.string()).optional(),
@@ -521,6 +525,8 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 			name: "list_folders",
 			description:
 				"List the folders in the mailbox, with their special use (Drafts, Sent, Trash, Junk...) where known." +
+				" owner marks one outside the account's own folders: other_user (another user shares it) or shared (shared or " +
+				"public); every tool that takes a folder takes its path." +
 				" counts: true gives each selectable folder messages (all in it) and unseen (the unread ones), without opening " +
 				"or changing it: the cheapest way to see where new mail is. A folder that couldn't be counted has counts_error " +
 				"with the reason instead, which doesn't mean that it is empty.",
@@ -572,7 +578,9 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"total_matches, scan_limit_reached: true when the cap stopped the check before limit were found, and, only " +
 				"when there are any, structure_unavailable: <n>, the number of scanned messages the server gave no structure " +
 				"for (neither listed nor ruled out)." +
-				` all_folders searches every selectable folder except Trash and Junk (at most ${MAX_SEARCH_FOLDERS}): ` +
+				` all_folders searches every selectable folder of the account except Trash and Junk (at most ${MAX_SEARCH_FOLDERS}), ` +
+				"and with shared_folders: true then those outside it (list_folders' owner; shared_folders_skipped counts any the " +
+				"server listed that were left out): " +
 				"each message has its folder, the merged list is newest first by received date and limit applies to it " +
 				"(each folder gives its limit newest matches by received date, so older mail moved into a folder later does " +
 				"not crowd out newer mail), " +
@@ -834,7 +842,7 @@ export const accountReads: AccountReads = {
 	 * search_emails: a folder's newest matches, or with all_folders every folder's (searchAllFolders). Folders are opened
 	 * read-only, so nothing is marked read.
 	 *
-	 * @param args The call's arguments (untrusted): all_folders, folder (default INBOX; not read with all_folders),
+	 * @param args The call's arguments (untrusted): all_folders, shared_folders (only with all_folders), folder (default INBOX; not read with all_folders),
 	 *   limit, subject, from, to, body, text, since_date, before_date, unseen_only, flagged, has_attachment, previews
 	 *   (default true), include_ignored, hide_automated, format and unanswered.
 	 * @return `limit` (the parsed limit), and `read`: a promise of the listing, which rejects as withImap and
@@ -843,6 +851,12 @@ export const accountReads: AccountReads = {
 	 */
 	search_emails(args: SearchEmailsArgs): CheckedRead<SearchResult> {
 		const allFolders = optionalBool(args, "all_folders") === true;
+		const shared = optionalBool(args, "shared_folders") === true;
+		if (shared && !allFolders) {
+			throw new InputError(
+				"shared_folders: true needs all_folders: true (to search one shared folder, give its path as folder)",
+			);
+		}
 		// With all_folders the folder argument is ignored, as the schema says.
 		const folder = allFolders ? undefined : parseFolder(args.folder, "INBOX");
 		const limit = parseLimit(args.limit);
@@ -876,7 +890,7 @@ export const accountReads: AccountReads = {
 					const checks = listingChecks(client, config, { ...hiding, want: hasAttachment, unanswered });
 					const options = { previews, ...checks, format };
 					// folder is undefined exactly with all_folders.
-					if (folder === undefined) return searchAllFolders(client, config, q, limit, options);
+					if (folder === undefined) return searchAllFolders(client, config, q, limit, { ...options, shared });
 					return { folder, ...(await listMessages(client, folder, q, limit, options)) };
 				});
 			},

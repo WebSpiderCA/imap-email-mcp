@@ -431,7 +431,13 @@ Each account has its own settings. Turn it on for this account too, if you want 
 Could not open the folder "<folder>": the mail server refused (the server said "<its words>"). Check its name (list_folders has them all)
 ```
 
-Usually there is no folder of that name. Ask for the list of folders, and use a path as it stands there. A name in the list with `selectable: false` only holds other folders.
+Usually there is no folder of that name. Ask for the list of folders, and use a path as it stands there. A name in the list with `selectable: false` only holds other folders, or is a shared folder whose path also means one of your own.
+
+```text
+"<folder>" could be two folders: this account's own, which "<path>" names too, or one outside the account, which can't be opened while both are there. Nothing was done
+```
+
+A folder that is shared with you has the same path as one of your own has without your mail server's prefix. Give your own by its whole path, the second one in the message. To open the shared one, rename your own first.
 
 ### The mail server refused something
 

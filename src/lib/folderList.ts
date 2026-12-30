@@ -13,6 +13,7 @@ import { ImapError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap } from "./imapClient.ts";
 import { askedToWait, serverSaid, wasRefused } from "./refusals.ts";
+import { type FolderOwner, listShared, ownerOf } from "./sharedFolders.ts";
 
 /** What STATUS is asked for. It opens no folder, so it changes nothing on the server. */
 const COUNTED = { messages: true, unseen: true };
@@ -25,10 +26,16 @@ type FolderCounts =
 	| { messages: number; unseen: number; counts_error?: never }
 	| { counts_error: string; messages?: never; unseen?: never };
 
-/** One folder: its path, its special use where known, whether it can be opened, and its counts when they were asked for. */
-export type FolderEntry = { path: string; special_use: string | undefined; selectable: boolean } & (
-	FolderCounts | { [Name in keyof FolderCounts]?: never }
-);
+/**
+ * One folder: its path, its special use where known, whether it can be opened, whose it is when it isn't the account's own,
+ * and its counts when they were asked for.
+ */
+export type FolderEntry = {
+	path: string;
+	special_use: string | undefined;
+	selectable: boolean;
+	owner?: FolderOwner;
+} & (FolderCounts | { [Name in keyof FolderCounts]?: never });
 
 /** An untagged answer as imapflow's parser has it. */
 type Untagged = { attributes?: unknown[] };
@@ -96,7 +103,7 @@ async function statusOfAll(client: ImapFlow, boxes: readonly ListResponse[]): Pr
 }
 
 /**
- * List the account's folders.
+ * List the account's folders, then those outside its own tree that it can see (listShared).
  *
  * With `counts` each selectable folder's come from STATUS: in one command for all where the server can do that (LIST-STATUS,
  * as Gmail and Dovecot can), else, and for a folder left out of that answer, by one STATUS for each folder, one after another.
@@ -104,12 +111,16 @@ async function statusOfAll(client: ImapFlow, boxes: readonly ListResponse[]): Pr
  * @param client The connected client.
  * @param counts Whether to count each folder's messages and unread ones.
  * @return A promise of the folders, in imapflow's order. `special_use` is undefined when imapflow knows none, and
- *   `selectable` is false only for a folder flagged \Noselect, in any letter case; such a folder has no counts. When the server
- *   asks to wait, the folders not counted yet all say so, and it isn't asked again. Rejects as imapflow's list rejects, and
+ *   `selectable` is false only for a folder flagged \Noselect, in any letter case, and for one outside the account's own tree
+ *   whose path also means one of the account's own; such a folder has no counts. When the server
+ *   asks to wait, the folders not counted yet all say so, and it isn't asked again. Rejects as imapflow's list and listShared reject, and
  *   when the connection is lost while counting.
  */
 export async function listFolders(client: ImapFlow, counts: boolean): Promise<FolderEntry[]> {
-	const boxes = await client.list();
+	const listed = await client.list();
+	const own = listed.filter((box) => ownerOf(client, box.path) === undefined);
+	const shared = await listShared(client, listed);
+	const boxes = [...own, ...shared.map(({ box }) => box)];
 	const answers = counts && hasCap(client, "LIST-STATUS") ? await statusOfAll(client, boxes) : new Map<string, never>();
 	let waiting = counts ? askedToWait(client, "LIST")?.message : undefined;
 	/**
@@ -137,14 +148,18 @@ export async function listFolders(client: ImapFlow, counts: boolean): Promise<Fo
 		return { counts_error: waiting ?? `the server gave no counts for this folder${words}` };
 	};
 	const entries: FolderEntry[] = [];
-	for (const box of boxes) {
-		const selectable = !hasFlag(box.flags, "\\Noselect");
+	/** Adds one folder. */
+	const add = async (box: ListResponse, canOpen: boolean, owner?: FolderOwner): Promise<void> => {
+		const selectable = canOpen && !hasFlag(box.flags, "\\Noselect");
 		entries.push({
 			path: box.path,
-			special_use: box.specialUse || undefined,
+			special_use: (!owner && box.specialUse) || undefined,
 			selectable,
+			...(owner ? { owner } : {}),
 			...(counts && selectable ? await count(box) : {}),
 		});
-	}
+	};
+	for (const box of own) await add(box, true);
+	for (const { box, owner, isClear } of shared) await add(box, isClear, owner);
 	return entries;
 }

@@ -16,9 +16,13 @@ cut with.
 ### Added
 
 - **How many emails are in each folder.** `list_folders` with `counts: true` gives `messages` and `unseen` for each folder that can be opened, without opening it, or says why it couldn't be counted. It works for one account or all. Without it, nothing changes. (B75)
+- **Folders that aren't your own:** those that another user shares with you, and shared or public ones. `list_folders` marks them with `owner`. On a mail server that puts a prefix such as `INBOX.` before your own folders they
+  weren't listed and couldn't be opened; now every tool takes their path. `search_emails` with `all_folders` and the new `shared_folders: true` searches them too. (B109)
 
 ### Changed
 
+- **`all_folders` searches only your own folders.** On a mail server that lists shared folders among your own, they used to be searched as well: `shared_folders: true` does that now, and `shared_folders_skipped` says how many
+  were left out. Such a folder is also never taken for your Trash, Drafts or Sent, unless a setting names it. (B109)
 - **Newer packages:** `nodemailer` 11, `markdown-it` 15.2, and the latest `mailparser`, `imapflow` and `@modelcontextprotocol/sdk`. The server has one copy of `nodemailer` instead of two. (B103)
 - **Fewer malformed recipients are guessed at.** `to`, `cc` and `bcc` refuse some entries that they used to repair: a name with an `@` and no quotes (`Ann @ Work <ann@example.com>`), text after
   an address, the same address twice in one entry, a comment that isn't closed, and a single quote before the address (`Ann 'ann@example.com`). The error names the entry, and nothing is saved or sent.

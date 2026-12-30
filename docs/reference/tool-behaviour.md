@@ -55,6 +55,16 @@ When the mail server doesn't give an email's structure, `has_attachments` is mis
 
 With either of them, the 2,000 are used up folder by folder. `folders_not_scanned` names the folders that weren't reached.
 
+**Folders that aren't your own** are left out: those that another user shares with you, and shared or public ones. `shared_folders: true` searches them too, after your own. When your mail server lists them among your own folders, `shared_folders_skipped` says how many were left out.
+
+### Folders that aren't your own
+
+`list_folders` ends with the folders outside your account that you may see. `owner` is `other_user` for one that another user shares with you, and `shared` for a shared or public one. Your own folders have no `owner`.
+
+- Every tool that takes a folder takes theirs: give the `path` as it is listed. What you may do there is up to the mail server. When it refuses, the error has its words.
+- An email that you delete there goes to your own Trash. Drafts and sent emails are saved in your own folders too, never in one of these, unless a setting such as `IMAP_SENT_FOLDER` names it.
+- On a mail server that puts a prefix such as `INBOX.` before your own folders, one path can mean two: `shared.team`, and your own `INBOX.shared.team`, which may also be named without the prefix. Then that path is refused, and the shared folder has `selectable: false`. Give your own folder's whole path, or rename it.
+
 ### How many emails are in each folder
 
 `list_folders` with `counts: true` gives each folder that can be opened `messages`, all that are in it, and `unseen`, the unread ones. No folder is opened for it, and nothing changes. It works for all accounts in one call too.

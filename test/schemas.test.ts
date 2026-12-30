@@ -115,6 +115,7 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 			flagged: FLAG,
 			has_attachment: FLAG,
 			all_folders: FLAG,
+			shared_folders: FLAG,
 			limit: LIMIT,
 			previews: FLAG,
 			...LISTING,
@@ -319,7 +320,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		// These say something only next to another argument, which each refuses to do without.
 		const WITH: Record<string, ToolArgs> = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
 		const switches = args((p) => p.type === "boolean");
-		assert.equal(switches.length, 36);
+		assert.equal(switches.length, 37);
 		for (const [tool, key] of switches) {
 			for (const value of ["true", 1]) {
 				const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], uid: 1, ...WITH[key], [key]: value });
@@ -416,6 +417,7 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 			folder: TEXT,
 			folders_searched: TEXTS,
 			folder_limit_reached: TRUE,
+			shared_folders_skipped: NUMBER,
 			folders_failed: FAILED,
 			folders_not_scanned: TEXTS,
 			folders_by_uid: TEXTS,

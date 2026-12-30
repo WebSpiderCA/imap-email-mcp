@@ -7,10 +7,8 @@
 
 import type { IdInfoObject, SearchObject } from "imapflow";
 import { ImapFlow } from "imapflow";
-// imapflow's own check (package export ./lib/*.js), so our gates agree with the library's choice of MOVE/UID EXPUNGE;
-// and its path normalization, so a folder argument is compared with Trash as the server will be asked for it
-// (R2.2, DG1)
-import { hasCapability, normalizePath } from "imapflow/lib/tools.js";
+// imapflow's own check (package export ./lib/*.js), so our gates agree with the library's choice of MOVE/UID EXPUNGE.
+import { hasCapability } from "imapflow/lib/tools.js";
 
 import type { AccountConfig } from "../types/index.ts";
 import { accountName } from "./config.ts";
@@ -29,6 +27,7 @@ import {
 import { hasFlag } from "./format.ts";
 import { loggerOf } from "./logger.ts";
 import { isThrottled, loginWaitError, nameRefusals, serverSaid } from "./refusals.ts";
+import { areBothFolders, openSharedFolders, ownerOf, resolveFolder } from "./sharedFolders.ts";
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
 const IMAP_TLS_ADVICE = "Use IMAP_TLS=true (port 993), or set IMAP_REQUIRE_TLS=false only for a trusted local server.";
@@ -266,6 +265,7 @@ export async function withImap<T>(
 			throw refused;
 		}
 		nameRefusals(client, { user: config.imap.user, pass: config.imap.pass });
+		openSharedFolders(client);
 		try {
 			return await fn(client);
 		} finally {
@@ -332,7 +332,8 @@ const SPECIAL = {
 export type SpecialFolder = keyof typeof SPECIAL;
 
 /**
- * Find the Drafts/Sent/Trash folder: env override, then SPECIAL-USE, then common names.
+ * Find the Drafts/Sent/Trash folder: env override, then SPECIAL-USE, then common names. Without the override it is always one
+ * of the account's own: mail must never be saved in, or deleted to, a folder that others see.
  *
  * @param client The connected client; LIST is sent only when no override is set.
  * @param config The account's config, for its folder overrides.
@@ -349,7 +350,9 @@ export async function resolveSpecialFolder(
 	kind: SpecialFolder,
 ): Promise<string | null> {
 	if (config.folders[kind]) return config.folders[kind];
-	const boxes = (await client.list()).filter((b) => !hasFlag(b.flags, "\\Noselect"));
+	const boxes = (await client.list()).filter(
+		(b) => !hasFlag(b.flags, "\\Noselect") && ownerOf(client, b.path) === undefined,
+	);
 	const byUse = boxes.find((b) => b.specialUse === SPECIAL[kind].use);
 	if (byUse) return byUse.path;
 	const byName = boxes.filter((b) => SPECIAL[kind].names.includes(String(b.name).toLowerCase()));
@@ -384,7 +387,7 @@ export async function requireSpecialFolder(
 /**
  * Whether folder names `a` and `b` name the same mailbox on this server (R2.2, DG1, DG3), so no check that refuses a
  * folder (Trash for a delete, the source for a move) can be passed by another spelling of it. Each is compared as
- * imapflow will send it (normalizePath: the personal namespace's prefix added where missing, as `INBOX.` on Courier or
+ * the server is asked for it (resolveFolder: the personal namespace's prefix added where missing, as `INBOX.` on Courier or
  * a cPanel Dovecot, and INBOX in any case). Names that differ only in case are the same mailbox unless the server lists
  * both (a case-sensitive server with two such folders): a server that ignores case (Exchange, Gmail's labels) opens
  * either for the other. A LIST is sent only for that last question.
@@ -393,28 +396,33 @@ export async function requireSpecialFolder(
  * @param a One folder name.
  * @param b The other.
  * @return True when both normalize to the same path, or to paths that differ only in case and the server doesn't
- *   list both; false otherwise. Rejects with LIST's error.
+ *   list both; false otherwise. Rejects with LIST's error, and as resolveFolder rejects.
  */
 export async function sameFolder(client: ImapFlow, a: string, b: string): Promise<boolean> {
-	const x = normalizePath(client, a);
-	const y = normalizePath(client, b);
+	const x = await resolveFolder(client, a);
+	const y = await resolveFolder(client, b);
 	if (x === y) return true;
 	if (x.toLowerCase() !== y.toLowerCase()) return false;
+	if (ownerOf(client, x) || ownerOf(client, y)) return !(await areBothFolders(client, x, y));
 	const listed = new Set((await client.list()).map((box) => box.path));
 	return !(listed.has(x) && listed.has(y));
 }
 
 /**
- * The listed folder that a setting's folder name means, as sameFolder compares names: as imapflow will send it, and
+ * The listed folder that a setting's folder name means, as sameFolder compares names: as the server is asked for it, and
  * without regard to case when no listed folder has the name as written.
  *
  * @param client The connected client, for its namespace.
  * @param listed The folders' paths, as LIST gave them.
  * @param name The folder, as the setting has it.
- * @return The folder's path as listed; undefined when none is it.
+ * @return A promise of the folder's path as listed; undefined when none is it. Rejects as resolveFolder rejects.
  */
-export function listedFolder(client: ImapFlow, listed: readonly string[], name: string): string | undefined {
-	const path = normalizePath(client, name);
+export async function listedFolder(
+	client: ImapFlow,
+	listed: readonly string[],
+	name: string,
+): Promise<string | undefined> {
+	const path = await resolveFolder(client, name);
 	return listed.find((p) => p === path) ?? listed.find((p) => p.toLowerCase() === path.toLowerCase());
 }
 

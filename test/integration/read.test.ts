@@ -205,6 +205,36 @@ describe("reading a Dovecot mailbox", () => {
 		}
 	});
 
+	it("a public folder beside a prefixed account is listed, read and moved to and from, on a real Dovecot (B109)", async () => {
+		await reset("alice", "basic");
+		const [uid] = await seed("alice", [{ raw: mail({ id: "public", subject: "For the team" }) }], "basic");
+		const basic = await connect(accountEnv("alice", { server: "basic" }));
+		try {
+			const folders = await call(basic, "list_folders", { counts: true });
+			const team = folders.find((f) => f.path === "Shared.Team");
+			assert.deepEqual([team?.owner, team?.selectable, team?.counts_error], ["shared", true, undefined]);
+			assert.ok(
+				folders.every((f) => /^(?:INBOX$|INBOX\.|Shared)/.test(f.path) && Boolean(f.owner) === /^Shared/.test(f.path)),
+			);
+			const there = await call(basic, "move_email", { uid, target_folder: "Shared.Team" });
+			assert.equal(there.to, "Shared.Team", JSON.stringify(there));
+			const listed = await call(basic, "list_emails", { folder: "Shared.Team" });
+			assert.deepEqual(subjects(listed), ["For the team"]);
+			const without = await call(basic, "search_emails", { subject: "For the team", all_folders: true });
+			assert.ok(!without.folders_searched.includes("Shared.Team"));
+			const asked = await call(basic, "search_emails", {
+				subject: "For the team",
+				all_folders: true,
+				shared_folders: true,
+			});
+			assert.ok(asked.folders_searched.includes("Shared.Team"));
+			const gone = await call(basic, "delete_email", { uid: listed.messages[0]?.uid, folder: "Shared.Team" });
+			assert.equal(gone.moved_to, "INBOX.Trash", JSON.stringify(gone));
+		} finally {
+			await basic.close();
+		}
+	});
+
 	it("list_emails lists the newest first, with previews, flags and attachments", async () => {
 		const listed = await call(mcp, "list_emails", { limit: 3 });
 		assert.equal(listed.total_matches, 5);

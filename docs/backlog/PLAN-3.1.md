@@ -42,8 +42,8 @@ the tag `v3.1.0`, the GitHub Release and the email.
 |---|---|---|---|---|
 | **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | [B103](specs/B103-server-packages.md) | Merged, #125 |
 | **B104** | The development packages go to their latest versions, ESLint 10 included; TypeScript 7 waits for two tools | M | [B104](specs/B104-development-packages.md) | Merged, #126 |
-| **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | [B75](specs/B75-folder-counts.md) | Built |
-| **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | B109 | To do |
+| **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | [B75](specs/B75-folder-counts.md) | Approved, [#127](https://github.com/WebSpiderCA/imap-email-mcp/pull/127) |
+| **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | [B109](specs/B109-shared-folders.md) | Built |
 | **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | B76 | To do |
 | **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | B77 | To do |
 | **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | B78 | To do |
@@ -130,8 +130,8 @@ lists only what is under the prefix and puts the prefix before every other name,
 Tried on the mock server on 2026-12-28: all versions have it.
 
 - **`list_folders`** gives them too, marked as shared or as another user's (NAMESPACE, RFC 2342).
-- **Every tool that takes a folder** can open them by the path listed. A name without the prefix still means the account's own folder when there is one, so nothing
-  that works today changes.
+- **Every tool that takes a folder** can open them by the path listed. A name without the prefix still means the account's own folder. When a shared folder has that very path too,
+  the name is refused (B109's spec).
 - **`all_folders`** leaves them out unless asked: a shared tree can be very large.
 - **The checks on Trash and on the source of a move** must know both spellings of a folder, as they do now for the prefix.
 - **Step 0** decides how to get past `imapflow`'s prefix without a change to its code, and what an access right that is missing looks like (reading allowed, deleting not).
