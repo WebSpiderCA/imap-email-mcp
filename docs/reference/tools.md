@@ -36,9 +36,11 @@ Every tool of the server, with every setting on. The text under a tool, and the 
 
 **Effect:** Reads only.
 
-List the folders in the mailbox, with their special use (Drafts, Sent, Trash, Junk...) where known.
+List the folders in the mailbox, with their special use (Drafts, Sent, Trash, Junk...) where known. counts: true gives each selectable folder messages (all in it) and unseen (the unread ones), without opening or changing it: the cheapest way to see where new mail is. A folder that couldn't be counted has counts_error with the reason instead, which doesn't mean that it is empty.
 
-It takes no arguments.
+| Argument | Type    | Required | Bounds | Default | Meaning                                                               |
+| -------- | ------- | -------- | ------ | ------- | --------------------------------------------------------------------- |
+| `counts` | boolean | no       |        | false   | Also count each folder's messages and unread messages (default false) |
 
 ### `list_emails`
 

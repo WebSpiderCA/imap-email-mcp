@@ -13,6 +13,10 @@ cut with.
 
 ## [Unreleased]
 
+### Added
+
+- **How many emails are in each folder.** `list_folders` with `counts: true` gives each folder's `messages` and `unseen`, without opening it, for one account or all. Without it, nothing changes. (B75)
+
 ### Changed
 
 - **Newer packages:** `nodemailer` 11, `markdown-it` 15.2, and the latest `mailparser`, `imapflow` and `@modelcontextprotocol/sdk`. The server has one copy of `nodemailer` instead of two. (B103)

@@ -1,0 +1,246 @@
+// B75: list_folders with counts: true. Each selectable folder's messages and unread ones come from STATUS, in the one LIST
+// where the server has LIST-STATUS, and a folder that can't be counted says why and is never shown as empty.
+import { describe, it, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { CommandHandler, MockCommand, MockConnection, MockPlugin, MockStorage } from "./support/hoodiecrow.ts";
+import { call, connectMcp, envFor } from "./support/mcp.ts";
+import { hoodiecrow, type LayoutName, LAYOUTS, recordCommands, refuse, startImap } from "./support/mocks.ts";
+
+/** Every command that opens a folder or changes something, and those that list and count. */
+const RECORDED = ["LIST", "STATUS", "SELECT", "EXAMINE", "STORE", "UID STORE", "APPEND", "UID FETCH", "UID SEARCH"];
+
+/** An answer to one command, in place of the server's own. */
+type Answer = (connection: MockConnection, parsed: MockCommand, data: string) => void;
+
+/** Makes a plugin that answers the STATUS commands `when` takes with `answer`. */
+const onStatus =
+	(when: (data: string) => boolean, answer: Answer): MockPlugin =>
+	(server) => {
+		const original = server.getCommandHandler("STATUS") as CommandHandler;
+		server.setCommandHandler("STATUS", (connection, parsed, data, callback) => {
+			if (!when(data)) return original(connection, parsed, data, callback);
+			answer(connection, parsed, data);
+			return callback();
+		});
+	};
+
+/** Connects a client to a mock server for one test; both are closed at its end. */
+async function connected(
+	t: TestContext,
+	layout: LayoutName | MockStorage,
+	plugins: (string | MockPlugin)[] = [],
+): Promise<Client> {
+	const server =
+		typeof layout === "string" ? await startImap(layout, plugins) : hoodiecrow({ storage: layout, plugins });
+	if (typeof layout !== "string") await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const mcp = await connectMcp(envFor(server.address().port));
+	t.after(async () => {
+		await mcp.close();
+		await new Promise<void>((resolve) => server.close(resolve));
+	});
+	return mcp;
+}
+
+/** How many folders of a layout can be opened. */
+const SELECTABLE = 6;
+
+describe("list_folders with counts (B75)", () => {
+	for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
+		it(`${layout}: each selectable folder has its messages and unread ones, and none is opened`, async (t) => {
+			const sent: string[] = [];
+			const mcp = await connected(t, layout, [recordCommands(RECORDED, sent)]);
+			const folders = await call(mcp, "list_folders", { counts: true });
+			assert.equal(folders.filter((f) => f.selectable).length, SELECTABLE);
+			assert.equal(sent.filter((c) => / STATUS /.test(c)).length, SELECTABLE, "one STATUS for each");
+			assert.deepEqual(
+				sent.filter((c) => !/ (?:STATUS|LIST) /.test(c)),
+				[],
+				"nothing is opened or changed",
+			);
+			const inbox = folders.find((f) => f.path === "INBOX");
+			// 15 of the 30, and the one flagged \Deleted.
+			assert.deepEqual([inbox?.messages, inbox?.unseen], [31, 16]);
+			for (const folder of folders) {
+				if (!folder.selectable) {
+					assert.deepEqual(Object.keys(folder), ["path", "selectable"], folder.path);
+					continue;
+				}
+				const listed = async (args: { unseen_only?: boolean }): Promise<number> =>
+					(await call(mcp, "list_emails", { folder: folder.path, limit: 1, previews: false, ...args })).total_matches;
+				assert.equal(folder.messages, await listed({}), folder.path);
+				assert.equal(folder.unseen, await listed({ unseen_only: true }), folder.path);
+				assert.ok(!("counts_error" in folder), folder.path);
+			}
+		});
+	}
+
+	it("without counts it stays one LIST, and the result has no counts", async (t) => {
+		const sent: string[] = [];
+		const mcp = await connected(t, "gmail", ["LIST-STATUS", recordCommands(RECORDED, sent)]);
+		for (const args of [{}, { counts: false }, { counts: null }]) {
+			sent.length = 0;
+			const folders = await call(mcp, "list_folders", args);
+			assert.ok(folders.every((f) => !("messages" in f || "unseen" in f || "counts_error" in f)));
+			assert.ok(!sent.some((c) => /STATUS/.test(c)), sent.join());
+		}
+	});
+
+	it("counts must be true or false", async (t) => {
+		const mcp = await connected(t, "gmail");
+		for (const counts of ["true", 1, []])
+			assert.equal(
+				(await call(mcp, "list_folders", { counts })).error,
+				"Error: counts must be true or false",
+				String(counts),
+			);
+	});
+
+	it("a server with LIST-STATUS counts all in the LIST, with the same result", async (t) => {
+		const sent: string[] = [];
+		const one = await connected(t, "gmail", ["LIST-STATUS", recordCommands(RECORDED, sent)]);
+		const each = await connected(t, "gmail");
+		assert.deepEqual(
+			await call(one, "list_folders", { counts: true }),
+			await call(each, "list_folders", { counts: true }),
+		);
+		assert.ok(!sent.some((c) => / STATUS "?[A-Z[]/i.test(c) && !/ LIST /.test(c)), sent.join());
+	});
+
+	it("a folder that the LIST gave no counts for is asked for by itself", async (t) => {
+		const sent: string[] = [];
+		/** Drops one folder's counts from what LIST gives; a STATUS for it is answered. */
+		const dropped: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				const send = connection.send;
+				connection.send = (response, ...rest): void => {
+					const [path] = (response.attributes ?? []) as [unknown];
+					const name = typeof path === "object" ? (path as { value: string } | null)?.value : path;
+					if (response.command === "STATUS" && name === "Archive") return;
+					send.call(connection, response, ...rest);
+				};
+				return list(connection, parsed, data, () => {
+					connection.send = send;
+					callback();
+				});
+			});
+		};
+		const mcp = await connected(t, "gmail", ["LIST-STATUS", dropped, recordCommands(["STATUS"], sent)]);
+		const folders = await call(mcp, "list_folders", { counts: true });
+		assert.equal(sent.length, 1);
+		assert.match(sent[0] ?? "", /STATUS "?Archive/);
+		assert.deepEqual(
+			folders.filter((f) => f.selectable && typeof f.messages !== "number"),
+			[],
+		);
+	});
+
+	it("a refused folder says why, and the others are counted", async (t) => {
+		const mcp = await connected(t, "gmail", [refuse("STATUS", (data) => /Archive/.test(data), "Permission denied")]);
+		const folders = await call(mcp, "list_folders", { counts: true });
+		assert.deepEqual(
+			folders.find((f) => f.path === "Archive"),
+			{
+				path: "Archive",
+				special_use: "\\Archive",
+				selectable: true,
+				counts_error: 'the server gave no counts for this folder (the server said "Permission denied")',
+			},
+		);
+		assert.equal(folders.filter((f) => typeof f.messages === "number").length, SELECTABLE - 1);
+	});
+
+	it("an answer without one of the counts is no count", async (t) => {
+		const partial = onStatus(
+			(data) => /Archive/.test(data),
+			(connection, parsed, data) => {
+				const items = [{ type: "ATOM", value: "MESSAGES" }, 3];
+				connection.send(
+					{ tag: "*", attributes: [{ type: "ATOM", value: "STATUS" }, "Archive", items] },
+					"STATUS",
+					parsed,
+					data,
+				);
+				connection.send({ tag: parsed.tag, command: "OK" }, "STATUS", parsed, data);
+			},
+		);
+		const mcp = await connected(t, "gmail", [partial]);
+		const archive = (await call(mcp, "list_folders", { counts: true })).find((f) => f.path === "Archive");
+		assert.equal(archive?.counts_error, "the server gave no counts for this folder");
+		assert.ok(!("messages" in archive));
+	});
+
+	it("a folder deleted meanwhile has counts_error, and the call goes on", async (t) => {
+		let gone = false;
+		const missing: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				// imapflow asks for the one folder after the NO: it isn't there any more.
+				if (!gone || !/Archive/.test(data)) return list(connection, parsed, data, callback);
+				connection.send({ tag: parsed.tag, command: "OK" }, "LIST", parsed, data);
+				return callback();
+			});
+		};
+		const no = refuse("STATUS", (data) => (gone = /Archive/.test(data)), "No such mailbox");
+		const mcp = await connected(t, "gmail", [missing, no]);
+		const folders = await call(mcp, "list_folders", { counts: true });
+		assert.match(folders.find((f) => f.path === "Archive")?.counts_error ?? "", /"No such mailbox"/);
+		assert.equal(folders.filter((f) => typeof f.messages === "number").length, SELECTABLE - 1);
+	});
+
+	it("a server that asks to wait isn't asked again: the folders left say so", async (t) => {
+		const sent: string[] = [];
+		const throttled = onStatus(
+			() => sent.length >= 2,
+			(connection, parsed, data) => {
+				const value = "Request is throttled. Suggested Backoff Time: 50 milliseconds";
+				connection.send(
+					{ tag: parsed.tag, command: "BAD", attributes: [{ type: "TEXT", value }] },
+					"STATUS",
+					parsed,
+					data,
+				);
+			},
+		);
+		const mcp = await connected(t, "gmail", [throttled, recordCommands(["STATUS"], sent)]);
+		const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => f.selectable);
+		assert.equal(sent.length, 2);
+		assert.equal(folders.filter((f) => typeof f.messages === "number").length, 1);
+		const left = folders.filter((f) => "counts_error" in f);
+		assert.equal(left.length, SELECTABLE - 1);
+		for (const f of left)
+			assert.match(f.counts_error, /^The mail server asks to wait before the next command .*try again/);
+	});
+
+	it("a connection lost while counting fails the call", async (t) => {
+		let asked = 0;
+		const lost = onStatus(
+			() => ++asked === 3,
+			(connection) => connection.socket.destroy(),
+		);
+		const mcp = await connected(t, "gmail", [lost]);
+		assert.match((await call(mcp, "list_folders", { counts: true })).error, /^Error: .*(?:connection|Connection)/);
+		assert.equal(asked, 3);
+	});
+
+	it("folders with spaces, quotes, backslashes and other letters are counted", async (t) => {
+		// Each name as a mail server has it (IMAP's modified UTF-7), and as it is shown.
+		const names = {
+			"Two words": "Two words",
+			'A "quoted" one': 'A "quoted" one',
+			"back\\slash": "back\\slash",
+			"Entw&APw-rfe": "Entwürfe",
+			"&ZeVnLIqe-": "日本語",
+			"100% &- more*": "100% & more*",
+		};
+		const message = { raw: "Subject: x\r\n\r\nx" };
+		const mcp = await connected(t, {
+			INBOX: {},
+			"": { separator: "/", folders: Object.fromEntries(Object.keys(names).map((n) => [n, { messages: [message] }])) },
+		});
+		const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => f.path !== "INBOX");
+		assert.deepEqual(folders.map((f) => f.path).sort(), Object.values(names).sort());
+		for (const f of folders) assert.deepEqual([f.messages, f.unseen, f.counts_error], [1, 1, undefined], f.path);
+	});
+});

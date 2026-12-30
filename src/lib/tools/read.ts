@@ -22,7 +22,7 @@ import { findFolders, markChecked, readState, serverId } from "../checkState.ts"
 import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
 import { accountName } from "../config.ts";
 import { ImapError, InputError } from "../errors.ts";
-import { hasFlag } from "../format.ts";
+import { type FolderEntry, listFolders } from "../folderList.ts";
 import {
 	MAX_LINK_IDS,
 	MAX_SUBJECT_SCAN,
@@ -125,9 +125,6 @@ type ReportedFolder = { uidValidity?: unknown; path?: unknown };
  */
 type FolderCheck = { reason: NewestReason | null; uidvalidity: string; key: string };
 
-/** One folder of list_folders' result: its path, its special use where known, and whether it can be opened. */
-type FolderEntry = { path: string; special_use: string | undefined; selectable: boolean };
-
 /** One folder's listing with its name (list_emails without new_only, search_emails without all_folders). */
 type FolderMessages = { folder: string } & Awaited<ReturnType<typeof listMessages>>;
 
@@ -164,7 +161,7 @@ type EmailResult = ReturnType<typeof publicMessage>;
 /** get_thread's result: the conversation. */
 type ThreadResult = Fits<Awaited<ReturnType<typeof readThread>>, typeof GET_THREAD_OUTPUT>;
 
-/** list_folders' arguments (untrusted): none. */
+/** list_folders' arguments (untrusted). */
 type ListFoldersArgs = ArgsOf<typeof LIST_FOLDERS_INPUT>;
 
 /** list_emails' arguments (untrusted). */
@@ -313,8 +310,10 @@ const LISTING_PROPS = {
 		.optional(),
 };
 
-/** list_folders' arguments: none. */
-const LIST_FOLDERS_INPUT = z.object({});
+/** list_folders' arguments. */
+const LIST_FOLDERS_INPUT = z.object({
+	counts: switchProp("Also count each folder's messages and unread messages (default false)"),
+});
 
 /** list_emails' arguments; new_only and mark_checked are listed only with IMAP_STATE_DIR. */
 const LIST_EMAILS_INPUT = z.object({
@@ -521,7 +520,10 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 		{
 			name: "list_folders",
 			description:
-				"List the folders in the mailbox, with their special use (Drafts, Sent, Trash, Junk...) where known.",
+				"List the folders in the mailbox, with their special use (Drafts, Sent, Trash, Junk...) where known." +
+				" counts: true gives each selectable folder messages (all in it) and unseen (the unread ones), without opening " +
+				"or changing it: the cheapest way to see where new mail is. A folder that couldn't be counted has counts_error " +
+				"with the reason instead, which doesn't mean that it is empty.",
 			input: LIST_FOLDERS_INPUT,
 			annotations: { readOnlyHint: true },
 		},
@@ -738,25 +740,19 @@ async function listNew(
  */
 export const accountReads: AccountReads = {
 	/**
-	 * list_folders: every folder the server lists. It takes no arguments.
+	 * list_folders: every folder the server lists, with counts: true also how many messages and unread ones each has.
 	 *
-	 * @return `limit` 0, and `read`: a promise of each folder's path, special_use (undefined when imapflow knows none)
-	 *   and selectable (false only for a folder flagged \Noselect, in any letter case), in imapflow's order. `read`
-	 *   rejects as withImap and imapflow's list reject.
+	 * @param args The call's arguments (untrusted): counts (default false).
+	 * @return `limit` 0, and `read`: a promise of the folders (listFolders), which rejects as withImap and listFolders reject.
+	 *   Throws InputError, before any connection, when counts isn't true or false.
 	 */
-	list_folders(): CheckedRead<FolderEntry[]> {
+	list_folders(args: ListFoldersArgs): CheckedRead<FolderEntry[]> {
+		const counts = optionalBool(args, "counts") === true;
 		return {
 			limit: 0,
 			/** Lists one account's folders. */
 			read: (config: AccountConfig): Promise<FolderEntry[]> =>
-				withImap(config, async (client: ImapFlow): Promise<FolderEntry[]> => {
-					const boxes = await client.list();
-					return boxes.map((b) => ({
-						path: b.path,
-						special_use: b.specialUse || undefined,
-						selectable: !hasFlag(b.flags, "\\Noselect"),
-					}));
-				}),
+				withImap(config, (client: ImapFlow): Promise<FolderEntry[]> => listFolders(client, counts)),
 		};
 	},
 
@@ -898,8 +894,9 @@ export const readHandlers = {
 	 * list_folders: the account's folders (accountReads.list_folders).
 	 *
 	 * @param config The account's config: its IMAP settings.
-	 * @param args Not read.
-	 * @return A promise of the folders. It rejects as accountReads.list_folders' `read` does.
+	 * @param args The call's arguments (untrusted), as accountReads.list_folders reads them.
+	 * @return A promise of the folders. It rejects with what accountReads.list_folders throws, before connecting, and as its
+	 *   `read` rejects.
 	 */
 	async list_folders(config: AccountConfig, args: ListFoldersArgs): Promise<FolderEntry[]> {
 		return accountReads.list_folders(args).read(config);

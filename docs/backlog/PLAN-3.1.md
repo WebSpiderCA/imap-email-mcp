@@ -40,9 +40,9 @@ the tag `v3.1.0`, the GitHub Release and the email.
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
-| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | [B103](specs/B103-server-packages.md) | Approved, #125 |
-| **B104** | The development packages go to their latest versions, ESLint 10 included; TypeScript 7 waits for two tools | M | [B104](specs/B104-development-packages.md) | Built |
-| **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | B75 | To do |
+| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | [B103](specs/B103-server-packages.md) | Merged, #125 |
+| **B104** | The development packages go to their latest versions, ESLint 10 included; TypeScript 7 waits for two tools | M | [B104](specs/B104-development-packages.md) | Merged, #126 |
+| **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | [B75](specs/B75-folder-counts.md) | Built |
 | **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | B109 | To do |
 | **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | B76 | To do |
 | **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | B77 | To do |
@@ -116,7 +116,7 @@ On 2026-12-28: `typescript` 7.1.2 (from 6.0.3), `eslint` and `@eslint/js` 10 (fr
 
 `list_folders` with `counts: true` adds `messages` and `unseen` per selectable folder from one `STATUS` per folder.
 STATUS does not open the folder, so nothing changes on the server. It works across accounts with B22's `"all"` or a
-list, grouped as B22 groups reads.
+list, grouped as B22 groups reads. A server with `LIST-STATUS` (RFC 5819) gives them all in the one `LIST` (B75's spec).
 
 - **Bounds:** at most the folders `list_folders` already lists, one STATUS at a time on the one connection. A folder
   whose STATUS fails gets `counts_error` and is never shown as 0.
@@ -542,3 +542,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D78 | 2026-12-29 | The owner ("Leave them as they are"): 2.3.2, 2.2.1, 2.1.2 and 2.0.2 don't get the fixes of 3.0.2, though the first three have B111 to B114 and 2.0.2 has B111 and B114. SECURITY.md already says that no more releases of those lines are planned; who is affected moves to 3.0.2. |
 | D79 | 2026-12-29 | The owner ("Start 3.1"): `backlog-v3.1` is cut from `main` at 3.0.2, and B103 is built first. |
 | D80 | 2026-12-29 | The owner ("Keep a list of features that need to be backported"): [BACKPORTS.md](BACKPORTS.md) lists what older versions could get, and what was decided on each. |
+| D81 | 2026-12-30 | The owner ("Merge them and delete local and remote branches", then: "Please build the first 3 then stop once they are approved"): #125 and #126 are merged into `backlog-v3.1`; B75, B109 and B76 are built, and work stops when `omp` has approved them. |

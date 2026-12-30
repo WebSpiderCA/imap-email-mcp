@@ -184,6 +184,27 @@ describe("reading a Dovecot mailbox", () => {
 		assert.ok(folders.every((f) => f.selectable));
 	});
 
+	it("list_folders with counts gives each folder's messages and unread ones, on both Dovecots (B75)", async () => {
+		const folders = await call(mcp, "list_folders", { counts: true });
+		assert.deepEqual(Object.fromEntries(folders.map((f) => [f.path, [f.messages, f.unseen, f.counts_error]])), {
+			INBOX: [5, 3, undefined],
+			Archive: [0, 0, undefined],
+			Drafts: [0, 0, undefined],
+			Junk: [1, 1, undefined],
+			Projects: [3, 3, undefined],
+			Sent: [0, 0, undefined],
+			Trash: [1, 1, undefined],
+		});
+		const basic = await connect(accountEnv("alice", { server: "basic" }));
+		try {
+			const listed = await call(basic, "list_folders", { counts: true });
+			assert.ok(listed.length > 0);
+			for (const f of listed) assert.ok(!f.selectable || (f.messages >= 0 && f.unseen >= 0), JSON.stringify(f));
+		} finally {
+			await basic.close();
+		}
+	});
+
 	it("list_emails lists the newest first, with previews, flags and attachments", async () => {
 		const listed = await call(mcp, "list_emails", { limit: 3 });
 		assert.equal(listed.total_matches, 5);

@@ -271,6 +271,18 @@ describe("reads across accounts (B22)", () => {
 		assert.deepEqual(listed, { accounts: [await call(two, "list_folders", { account: "home" })] });
 	});
 
+	it('list_folders with counts: "all" counts each account\'s folders, over one connection for each (B75)', async () => {
+		const { out, counts } = await reached(() => call(three, "list_folders", { account: "all", counts: true }));
+		assert.deepEqual(names(out), ["work", "home", "side"]);
+		assert.deepEqual(counts, { work: 1, home: 1, side: 1 });
+		for (const { account, folders } of out.accounts) {
+			assert.equal(folders.find((f) => f.path === "INBOX")?.messages, 32, account);
+			assert.ok(folders.every((f) => !f.selectable || typeof f.unseen === "number"));
+		}
+		const bad = await call(two, "list_folders", { account: "all", counts: "yes" });
+		assert.equal(bad.error, "Error: counts must be true or false");
+	});
+
 	it("an account whose login is refused is listed with its error and in accounts_failed, the others' messages kept", async () => {
 		for (const [tool, args] of [
 			["list_emails", { limit: 2 }],
