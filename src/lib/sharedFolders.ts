@@ -19,8 +19,8 @@ import { isRefusal } from "./refusals.ts";
 /** Whose a folder outside the account's own is: one that another user shares, or a shared or public one. */
 export type FolderOwner = "other_user" | "shared";
 
-/** One of the server's other namespaces: how the names of its folders start (it can be ""), and what is between their parts. */
-type Namespace = { owner: FolderOwner; prefix: string; delimiter: string };
+/** One of the server's other namespaces, and how the names of its folders start (it can be ""). */
+type Namespace = { owner: FolderOwner; prefix: string };
 
 /** What is known of a connection whose server has other namespaces. */
 type SharedAccess = {
@@ -90,9 +90,9 @@ export function ownerOf(client: object, path: string): FolderOwner | undefined {
 	const access = connections.get(client);
 	if (!access || isInbox(path)) return undefined;
 	const { ownPrefix, others } = access;
-	// The namespace itself can be listed too, without what follows its name: `shared` for `shared.`.
+	// Only what is under the prefix: the account can have a folder of its own that is called `shared`, beside `shared.`.
 	const [closest] = others
-		.filter(({ prefix, delimiter }) => (path + delimiter).startsWith(prefix))
+		.filter(({ prefix }) => path.startsWith(prefix))
 		.sort((a, b) => b.prefix.length - a.prefix.length);
 	if (!closest) return undefined;
 	// The account's own are those under the longer of the prefixes that fit; with none at all, nothing tells them apart.
@@ -228,10 +228,9 @@ type FolderOperations = Pick<ImapFlow, "append" | "list" | "mailboxOpen" | "mess
 export function openSharedFolders(client: ImapFlow): void {
 	const { namespace, namespaces } = client;
 	const others = (["other", "shared"] as const).flatMap((kind) =>
-		(namespaces?.[kind] || []).map(({ prefix, delimiter }): Namespace => ({
+		(namespaces?.[kind] || []).map(({ prefix }): Namespace => ({
 			owner: kind === "other" ? "other_user" : "shared",
 			prefix,
-			delimiter: delimiter ?? "",
 		})),
 	);
 	if (!namespace || !others.length) return;

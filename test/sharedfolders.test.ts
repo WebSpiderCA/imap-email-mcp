@@ -256,10 +256,22 @@ describe("folders outside the account's own tree (B109)", () => {
 				return list(connection, parsed, data, callback);
 			});
 		};
-		const { mcp } = await connected(t, prefixed({ shared: holding("mine") }), [root]);
-		const folders = (await call(mcp, "list_folders")).map((f) => f.path);
-		assert.ok(folders.includes("INBOX.shared") && folders.includes("shared.team") && !folders.includes("shared"));
-		assert.deepEqual(await subjectsIn(mcp, "shared"), ["mine"]);
+		const flat: MockStorage = {
+			...plain(),
+			"": { separator: ".", type: "personal", folders: { ...own(), shared: holding("mine") } },
+		};
+		for (const [storage, path] of [
+			[prefixed({ shared: holding("mine") }), "INBOX.shared"],
+			[flat, "shared"],
+		] as const) {
+			const { mcp } = await connected(t, storage, [root]);
+			const folders = await call(mcp, "list_folders");
+			assert.deepEqual(sharedOf(folders), SHARED);
+			assert.ok(folders.some((f) => f.path === path && !f.owner && f.selectable));
+			assert.deepEqual(await subjectsIn(mcp, "shared"), ["mine"]);
+			const searched = await call(mcp, "search_emails", { all_folders: true });
+			assert.ok(searched.folders_searched.includes(path) && !("folders_failed" in searched));
+		}
 	});
 
 	it("shared_folders needs all_folders", async (t) => {

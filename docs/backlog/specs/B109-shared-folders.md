@@ -52,4 +52,7 @@ Reading works. The server refuses the move or the delete with `NO`, and the erro
    breaks the protocol: it is left out now, so `shared` always means the account's own.
 4. A shared folder that can't be opened because its path means two was searched all the same, and reported as failed.
 
+The first check of the fixes found the third one open on a server without a prefix: there the account's own folder `shared` was taken for a shared one. Now only what is
+under a namespace's prefix belongs to it.
+
 The nits: the texts didn't say that a shared Trash and Junk are left out, what `shared_folders_skipped` counts, and one `LIST` too many before each folder was opened.
