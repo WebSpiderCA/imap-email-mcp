@@ -9,7 +9,8 @@
  */
 
 import type { ImapFlow, ListResponse } from "imapflow";
-import { normalizePath } from "imapflow/lib/tools.js";
+import { specialUse } from "imapflow/lib/special-use.js";
+import { hasCapability, normalizePath } from "imapflow/lib/tools.js";
 
 import { InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
@@ -29,6 +30,9 @@ type SharedAccess = {
 	/** The path on the server of each name asked about, so that it is asked once. */
 	paths: Map<string, string>;
 };
+
+/** How imapflow knows a folder's special use, the surest first (its commands/list.js). */
+const USE_SOURCES: readonly string[] = ["extension", "name", "name-guess"];
 
 /** Each connection whose server has other namespaces. */
 const connections = new WeakMap<object, SharedAccess>();
@@ -162,7 +166,10 @@ export async function listShared(
 		// A server without a prefix for the account's own folders lists the others with them, but for those that it hides.
 		const isListed = prefix === "" ? ownPrefix === "" : listed.some((box) => box.path.startsWith(prefix));
 		if (isListed) continue;
-		for (const box of await listNames(client, prefix, "*")) if (!found.has(box.path)) found.set(box.path, box);
+		for (const box of await listNames(client, prefix, "*")) {
+			// Nothing else can match, and resolveFolder wouldn't know such a name as another namespace's.
+			if (box.path.startsWith(prefix) && !found.has(box.path)) found.set(box.path, box);
+		}
 	}
 	const shared: { box: ListResponse; owner: FolderOwner; isClear: boolean }[] = [];
 	for (const box of found.values()) {
@@ -176,14 +183,45 @@ export async function listShared(
 	return shared.sort((a, b) => a.box.path.localeCompare(b.box.path));
 }
 
+/**
+ * Give the account's own folders the special uses that imapflow gave to a folder outside its own tree: it gives each use to
+ * one folder of all that are listed, and a shared folder flagged \\Trash comes before an own one that is only named so.
+ *
+ * @param client The connected client (openSharedFolders).
+ * @param listed What imapflow's list gave. The boxes are changed.
+ */
+function keepUsesOwn(client: ImapFlow, listed: ListResponse[]): void {
+	const own = listed.filter((box) => ownerOf(client, box.path) === undefined);
+	const hasUses = hasCapability(client, "XLIST") || hasCapability(client, "SPECIAL-USE");
+	for (const box of listed) {
+		const use = box.specialUse;
+		if (!use || ownerOf(client, box.path) === undefined) continue;
+		delete box.specialUse;
+		delete box.specialUseSource;
+		const candidates = own
+			.filter((b) => !b.specialUse && !hasFlag(b.flags, "\\NonExistent"))
+			.map((b) => ({ box: b, ...specialUse(hasUses, b) }))
+			.filter(({ flag }) => flag === use);
+		// As imapflow chooses: the server's flag, then a name, then one that only looks like it; the highest in the tree.
+		const [first] = candidates.sort(
+			(a, b) =>
+				USE_SOURCES.indexOf(a.source ?? "name") - USE_SOURCES.indexOf(b.source ?? "name") ||
+				a.box.parent.length - b.box.parent.length,
+		);
+		if (!first) continue;
+		first.box.specialUse = use;
+		first.box.specialUseSource = first.source === "extension" ? "extension" : "name";
+	}
+}
+
 /** imapflow's operations that take a folder, as they are changed here. */
 type FolderOperations = Pick<ImapFlow, "append" | "list" | "mailboxOpen" | "messageCopy" | "messageMove" | "status">;
 
 /**
  * Make the folders outside the account's own tree reachable on a connection. Where the server has a prefix for the
  * account's own folders and other namespaces too, imapflow no longer puts the prefix before a name: resolveFolder does, and
- * knows the names that aren't the account's. The list stays that of the account's own folders. On every other server
- * nothing changes but that ownerOf can tell whose a folder is.
+ * knows the names that aren't the account's. The list stays that of the account's own folders. Without a prefix the list has
+ * all of them, and only the special uses in it change (keepUsesOwn). On a server without other namespaces nothing changes.
  *
  * @param client The client, once logged in: imapflow has asked for the namespaces by then.
  */
@@ -199,12 +237,25 @@ export function openSharedFolders(client: ImapFlow): void {
 	if (!namespace || !others.length) return;
 	const ownPrefix = namespace.prefix;
 	connections.set(client, { ownPrefix, others, paths: new Map() });
-	if (!ownPrefix) return;
+	const { append, list, mailboxOpen, messageCopy, messageMove, status } = client;
+	if (!ownPrefix) {
+		/** All folders as imapflow lists them, with the special uses kept to the account's own. */
+		client.list = async (options) => {
+			const listed = await list.call(client, options);
+			keepUsesOwn(client, listed);
+			return listed;
+		};
+		return;
+	}
 	const { run } = client as unknown as RunClient;
-	const { append, mailboxOpen, messageCopy, messageMove, status } = client;
 	const changed: FolderOperations = {
 		/** The account's own folders, as imapflow lists them: what is under the prefix, and INBOX. */
-		list: async (options = {}) => (await run.call(client, "LIST", ownPrefix, "*", options)) as ListResponse[],
+		list: async (options = {}) => {
+			const listed = (await run.call(client, "LIST", ownPrefix, "*", options)) as ListResponse[];
+			// imapflow's own list keeps them too, and opens a folder that it has here without listing it first.
+			Object.assign(client, { folders: new Map(listed.map((box) => [box.path, box])) });
+			return listed;
+		},
 		/** Opens a folder by its path on the server. */
 		mailboxOpen: async (path, options) => mailboxOpen.call(client, await resolveFolder(client, path), options),
 		/** Asks for a folder's STATUS by its path on the server. */

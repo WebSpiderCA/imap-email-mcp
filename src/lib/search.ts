@@ -10,6 +10,7 @@ import type {
 	FetchQueryObject,
 	ImapFlow,
 	ImapResponse,
+	ListResponse,
 	MailboxObject,
 	SearchObject,
 } from "imapflow";
@@ -779,39 +780,34 @@ async function searchableFolders(
 	shared: boolean,
 ): Promise<SearchedFolders> {
 	const listed = await client.list();
+	// A shared folder whose path also means one of the account's own can't be opened (listShared).
+	const others = shared
+		? (await listShared(client, listed)).filter(({ isClear }) => isClear).map(({ box }) => box)
+		: listed.filter((b) => ownerOf(client, b.path) !== undefined);
 	const { trash } = config.folders;
 	// The setting may name Trash without the server's prefix, or in another case, as a delete also takes it.
 	const trashPath = trash
-		? await listedFolder(
-				client,
-				listed.map((b) => b.path),
-				trash,
-			)
+		? await listedFolder(client, [...new Set([...listed, ...others].map((b) => b.path))], trash)
 		: undefined;
-	const searchable = listed.filter(
-		(b) =>
-			!hasFlag(b.flags, "\\Noselect") &&
-			!hasFlag(b.flags, "\\NonExistent") &&
-			b.specialUse !== "\\Trash" &&
-			b.specialUse !== "\\Junk" &&
-			b.path !== trashPath,
-	);
-	const boxes = searchable.filter((b) => ownerOf(client, b.path) === undefined);
-	const others = shared ? (await listShared(client, listed)).map(({ box }) => box) : [];
-	// imapflow gives each special use to one folder only, so here each folder's own flags and name are asked.
-	const chosen = others.filter(
-		(b) =>
-			!hasFlag(b.flags, "\\Noselect") &&
-			!["\\Trash", "\\Junk"].includes(specialUse(true, b).flag ?? "") &&
-			b.path !== trashPath,
-	);
+	/** Whether a folder can be opened and isn't Trash or Junk, by the use given. */
+	const isSearched = (b: ListResponse, use: string | null | undefined): boolean =>
+		!hasFlag(b.flags, "\\Noselect") &&
+		!hasFlag(b.flags, "\\NonExistent") &&
+		use !== "\\Trash" &&
+		use !== "\\Junk" &&
+		b.path !== trashPath;
+	const boxes = listed.filter((b) => ownerOf(client, b.path) === undefined && isSearched(b, b.specialUse));
+	// Only the account's own have a special use in the list, so for the others each one's flags and name are asked.
+	const chosen = others.filter((b) => isSearched(b, specialUse(true, b).flag));
 	/** Whether a folder is INBOX, a name that counts in any case. */
 	const isInbox = (b: { path: string }): boolean => String(b.path).toUpperCase() === "INBOX";
-	const ordered = [...boxes.filter(isInbox), ...boxes.filter((b) => !isInbox(b)), ...chosen].map((b) => b.path);
+	const ordered = [...boxes.filter(isInbox), ...boxes.filter((b) => !isInbox(b)), ...(shared ? chosen : [])].map(
+		(b) => b.path,
+	);
 	return {
 		folders: ordered.slice(0, MAX_SEARCH_FOLDERS),
 		more: ordered.length > MAX_SEARCH_FOLDERS,
-		sharedSkipped: shared ? 0 : searchable.length - boxes.length,
+		sharedSkipped: shared ? 0 : chosen.length,
 	};
 }
 

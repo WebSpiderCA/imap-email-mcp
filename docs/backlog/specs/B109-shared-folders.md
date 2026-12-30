@@ -18,7 +18,9 @@ could be listed or opened.
 
 `src/lib/sharedFolders.ts`, called once in `withImap` after the login:
 
-- **Nothing is changed for a server without other namespaces:** the same commands, the same results. Without a prefix only `ownerOf` is new.
+- **Nothing is changed for a server without other namespaces:** the same commands, the same results.
+- **Without a prefix** the list has the shared folders too, and `imapflow` gives each special use to one folder of all. A shared folder flagged `\Trash` comes before
+  an own one that is only named so, so `keepUsesOwn` gives the use back to the account's own.
 - **With a prefix and other namespaces** `imapflow`'s prefix is set to nothing on that connection, and the six operations that take a folder (`list`, `mailboxOpen`,
   `status`, `append`, `messageCopy`, `messageMove`) get the path from `resolveFolder`. No code of `imapflow` is changed.
 - **`resolveFolder`:** INBOX in any case; a name with the prefix as it is; a name that no other namespace starts like gets the prefix, without asking the server.
@@ -40,3 +42,14 @@ Reading works. The server refuses the move or the delete with `NO`, and the erro
 `test/sharedfolders.test.ts` on the mock server, with and without a prefix, and one in `test/integration/read.test.ts` with a public folder on a real Dovecot.
 
 ## The review
+
+`omp` read it once at e674a11: four defects and three nits, all fixed.
+
+1. Without a prefix, a shared folder could take the special use from the account's own Trash, Drafts or Sent: then `all_folders` searched the own Trash, and a delete
+   didn't find one with a name in another language.
+2. `IMAP_TRASH_FOLDER` naming a shared folder didn't keep it out of `shared_folders: true`.
+3. A server that lists `shared` itself for `LIST "shared." "*"` had it shown, but it couldn't be opened, or the account's own `INBOX.shared` was opened. That answer
+   breaks the protocol: it is left out now, so `shared` always means the account's own.
+4. A shared folder that can't be opened because its path means two was searched all the same, and reported as failed.
+
+The nits: the texts didn't say that a shared Trash and Junk are left out, what `shared_folders_skipped` counts, and one `LIST` too many before each folder was opened.

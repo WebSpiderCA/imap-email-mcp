@@ -364,7 +364,7 @@ const SEARCH_EMAILS_INPUT = z.object({
 		`Search every selectable folder of the account except Trash and Junk, at most ${MAX_SEARCH_FOLDERS} (default false)`,
 	),
 	shared_folders: switchProp(
-		"Only with all_folders: also search the folders that other users share and public ones (default false)",
+		"Only with all_folders: also search the folders that other users share and public ones, except their Trash and Junk (default false)",
 	),
 	limit: limitProp,
 	...previewsProp,
@@ -579,7 +579,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"when there are any, structure_unavailable: <n>, the number of scanned messages the server gave no structure " +
 				"for (neither listed nor ruled out)." +
 				` all_folders searches every selectable folder of the account except Trash and Junk (at most ${MAX_SEARCH_FOLDERS}), ` +
-				"and with shared_folders: true then those outside it (list_folders' owner; shared_folders_skipped counts any the " +
+				"and with shared_folders: true then those outside it, except their Trash and Junk (list_folders' owner; shared_folders_skipped counts any the " +
 				"server listed that were left out): " +
 				"each message has its folder, the merged list is newest first by received date and limit applies to it " +
 				"(each folder gives its limit newest matches by received date, so older mail moved into a folder later does " +

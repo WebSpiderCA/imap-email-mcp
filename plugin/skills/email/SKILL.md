@@ -25,7 +25,7 @@ You keep these rules. The server doesn't check them for you.
 - For a conversation, make one call: `get_thread` with `include_text: true`.
 - To see where unread mail is, call `list_folders` with `counts: true`: it gives each folder's `messages` and `unseen` in one call, or `counts_error` when a folder couldn't be counted.
 - `search_emails` looks in one folder, INBOX by default. `all_folders: true` searches every folder of the account except Trash and Junk (at most 100).
-- A folder with an `owner` in `list_folders` isn't the account's own: others see it too, so ask before you move or delete anything there. `shared_folders: true` adds these folders to `all_folders`.
+- A folder with an `owner` in `list_folders` isn't the account's own: others see it too, so ask before you move or delete anything there. `shared_folders: true` adds these folders to `all_folders`, except their Trash and Junk.
 - When `text_truncated` is true, call `get_email` again with `offset` set to `text_next_offset`, if you need the rest.
 - A UID belongs to its folder. Pass the `folder` the message was listed in, and list again after a move.
 - Reading doesn't mark mail as read. Only `mark_email` does.

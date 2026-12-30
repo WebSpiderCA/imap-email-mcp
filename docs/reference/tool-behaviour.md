@@ -55,7 +55,7 @@ When the mail server doesn't give an email's structure, `has_attachments` is mis
 
 With either of them, the 2,000 are used up folder by folder. `folders_not_scanned` names the folders that weren't reached.
 
-**Folders that aren't your own** are left out: those that another user shares with you, and shared or public ones. `shared_folders: true` searches them too, after your own. When your mail server lists them among your own folders, `shared_folders_skipped` says how many were left out.
+**Folders that aren't your own** are left out: those that another user shares with you, and shared or public ones. `shared_folders: true` searches them too, after your own, but not a Trash or Junk among them. When your mail server lists them among your own folders, `shared_folders_skipped` says how many of them it would have searched.
 
 ### Folders that aren't your own
 

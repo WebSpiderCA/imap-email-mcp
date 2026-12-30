@@ -204,6 +204,64 @@ describe("folders outside the account's own tree (B109)", () => {
 		assert.equal((await call(mcp, "list_emails", {})).total_matches, 31);
 	});
 
+	it("a shared Trash that the server flags takes no role from the account's own, also with a name in another language", async (t) => {
+		for (const name of ["Trash", "Papierkorb"]) {
+			// The mock lists only the account's own namespace, so the shared folders are in it.
+			const shared = {
+				folders: { Trash: { ...holding("theirs"), "special-use": "\\Trash" }, Sent: { "special-use": "\\Sent" } },
+			};
+			const { mcp } = await connected(
+				t,
+				{
+					INBOX: inbox(),
+					"": { separator: ".", type: "personal", folders: { [name]: holding("old"), Sent: {}, shared } },
+					"shared.": { separator: ".", type: "shared", folders: {} },
+				},
+				["SPECIAL-USE", "UIDPLUS", "MOVE"],
+			);
+			const folders = await call(mcp, "list_folders");
+			const uses = Object.fromEntries(folders.map((f) => [f.path, f.special_use]));
+			assert.deepEqual(
+				[uses[name], uses.Sent, uses["shared.Trash"], uses["shared.Sent"]],
+				["\\Trash", "\\Sent", undefined, undefined],
+			);
+			for (const shared_folders of [false, true]) {
+				const { folders_searched: searched } = await call(mcp, "search_emails", { all_folders: true, shared_folders });
+				assert.ok(!searched.includes(name) && !searched.includes("shared.Trash"), searched.join());
+			}
+			assert.equal((await call(mcp, "delete_email", { uid: 1 })).moved_to, name);
+		}
+	});
+
+	it("IMAP_TRASH_FOLDER can name a shared folder: deleted emails go there, and it isn't searched", async (t) => {
+		for (const storage of [prefixed(), plain()]) {
+			const { mcp } = await connected(t, storage, ["UIDPLUS", "MOVE"], { IMAP_TRASH_FOLDER: "shared.team" });
+			const found = await call(mcp, "search_emails", { all_folders: true, shared_folders: true });
+			assert.ok(found.folders_searched.includes("user.bob") && !found.folders_searched.includes("shared.team"));
+			assert.equal((await call(mcp, "delete_email", { uid: 1 })).moved_to, "shared.team");
+		}
+	});
+
+	it("a namespace that is listed as a folder of its own isn't shown: its name means the account's own", async (t) => {
+		const root: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				if (/"?shared\."? "?\*/.test(data))
+					connection.send(
+						{ tag: "*", attributes: [{ type: "ATOM", value: "LIST" }, [], ".", "shared"] },
+						"LIST",
+						parsed,
+						data,
+					);
+				return list(connection, parsed, data, callback);
+			});
+		};
+		const { mcp } = await connected(t, prefixed({ shared: holding("mine") }), [root]);
+		const folders = (await call(mcp, "list_folders")).map((f) => f.path);
+		assert.ok(folders.includes("INBOX.shared") && folders.includes("shared.team") && !folders.includes("shared"));
+		assert.deepEqual(await subjectsIn(mcp, "shared"), ["mine"]);
+	});
+
 	it("shared_folders needs all_folders", async (t) => {
 		const { mcp } = await connected(t, plain());
 		const { error } = await call(mcp, "search_emails", { shared_folders: true });
@@ -217,6 +275,8 @@ describe("folders outside the account's own tree (B109)", () => {
 		]);
 		const entry = (await call(mcp, "list_folders", { counts: true })).find((f) => f.path === "shared.team");
 		assert.deepEqual(entry, { path: "shared.team", selectable: false, owner: "shared" });
+		const searched = await call(mcp, "search_emails", { all_folders: true, shared_folders: true });
+		assert.ok(!searched.folders_searched.includes("shared.team") && !("folders_failed" in searched));
 		sent.length = 0;
 		for (const [tool, args] of [
 			["list_emails", { folder: "shared.team" }],
