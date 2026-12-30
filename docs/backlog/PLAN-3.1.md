@@ -40,7 +40,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 
 | Item | What | Size | Spec | Status |
 |---|---|---|---|---|
-| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | B103 | To do |
+| **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | [B103](specs/B103-server-packages.md) | Built |
 | **B104** | The development packages go to their latest versions, TypeScript 7 and ESLint 10 included | M | B104 | To do |
 | **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | B75 | To do |
 | **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | B109 | To do |
@@ -540,3 +540,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D75 | 2026-12-28 | The owner ("Switch to it", then: "The rules state only do fixes and nits until it returns only nits then round them up for end of version. I think we are wasting a lot of tokens here."): reviews follow the rules of the owner's other project, now in `CONTRIBUTING.md`. One full review by `omp`, whose nits are fixed too; after that only defects and failing checks are fixed; at most five checks of the fixes, then the owner decides; the nits are fixed in one sweep at the end of the version; `pi` reads a version once, after `omp`. The same fix in several versions is reviewed in one of them. A pull request has one comment with the state of its review ("there is way too much noise on them"). Why: 3.0.1 and the 2.x patch releases had about 20 rounds each, and small fixes made after a review caused new faults. This replaces the part of 3.0.1's D69 by which a check had to leave nothing at all to fix; a task's branch is still made only once the one before is approved. |
 | D78 | 2026-12-29 | The owner ("Leave them as they are"): 2.3.2, 2.2.1, 2.1.2 and 2.0.2 don't get the fixes of 3.0.2, though the first three have B111 to B114 and 2.0.2 has B111 and B114. SECURITY.md already says that no more releases of those lines are planned; who is affected moves to 3.0.2. |
 | D79 | 2026-12-29 | The owner ("Start 3.1"): `backlog-v3.1` is cut from `main` at 3.0.2, and B103 is built first. |
+| D80 | 2026-12-29 | The owner ("Keep a list of features that need to be backported"): [BACKPORTS.md](BACKPORTS.md) lists what older versions could get, and what was decided on each. |

@@ -7,6 +7,8 @@
  */
 
 import addressparser from "nodemailer/lib/addressparser";
+import MailComposer from "nodemailer/lib/mail-composer";
+import type { MailComposerOptions } from "nodemailer/lib/mail-composer";
 
 import { domainToASCII } from "node:url";
 
@@ -92,6 +94,20 @@ const misplacedQuote = (field: RecipientField, entry: string): InputError =>
 /** A word and the address in `<...>` after it. The lookbehind starts it at the word's first character only. */
 const NAMED = /(?<![^\s<>(),;"])([^\s<>(),;"]+)(?=\s*<\s*([^\s<>]+)\s*>)/g;
 
+/** Whether the word before `<...>` only repeats its address in other letters, single quotes around it aside. */
+const isRepeated = (word: string, address: string): boolean =>
+	word.replace(/^'|'$/g, "").toLowerCase() === address.toLowerCase();
+
+/**
+ * A line with each name that only repeats its address in other letters written as the address, as in `Ann@X.com <ann@x.com>`:
+ * address books have such names, and nodemailer reads two people there and refuses them.
+ *
+ * @param line One line of the caller's recipients.
+ * @return It, for the parser. No address in `<...>` changes.
+ */
+const withSameLetters = (line: string): string =>
+	line.replace(NAMED, (word, _word, address: string) => (isRepeated(word, address) ? address : word));
+
 /** An address as nodemailer means it, to compare: `"ann"@x.com` is `ann@x.com`, and `"a\ b"@x.com` is `"a b"@x.com`. */
 const unquoted = (address: string): string =>
 	address.replace(/^"((?:[^"\\]|\\.)*)"(?=@)/s, (_match, local: string) => local.replace(/\\(.)/gs, "$1"));
@@ -116,9 +132,7 @@ function findAddresses(text: string): { quoted: string[]; words: string[] } {
 				(/^\s?$/.test(text.charAt(offset - 1)) && NAME_PART.test(string) && REST_OF_NAME.test(text));
 			return domain || isName ? " " : string;
 		})
-		.replace(NAMED, (word, _word, address: string) =>
-			word.replace(/^'|'$/g, "").toLowerCase() === address.toLowerCase() ? " " : word,
-		);
+		.replace(NAMED, (word, _word, address: string) => (isRepeated(word, address) ? " " : word));
 	const words = [...rest.matchAll(WORD)]
 		.flatMap(([word]) => {
 			const literal = word.indexOf("@[");
@@ -144,6 +158,32 @@ export function emptyGroup(name: string): EmptyGroup {
  */
 const isWhole = (address: string | undefined, quoted: ReadonlySet<string>): address is string =>
 	!!address && (PLAIN_ADDRESS.test(address) || (QUOTED_ADDRESS.test(address) && quoted.has(unquoted(address))));
+
+/** A line's words, and each of the characters that part them. */
+const LINE_TOKEN = /[^\s<>(),;"]+|[<>(),;"]/g;
+
+/** The end of what stands before a recipient of its own: a comma, a semicolon, a group's colon, or a `<`. */
+const BEFORE_ADDRESS = /[<,;:]$/;
+
+/** The start of a token that is a word, or a quoted string. An invisible character is a word too. */
+const WORD_START = /^[^<>(),;]/;
+
+/**
+ * An address with a single quote in front of it and other words beside it, as in `Ann 'ann@x.com`: the quote is read as the
+ * address's first letter, which makes it someone else's.
+ *
+ * @param line One line of the caller's recipients, or a header.
+ * @return The address with its quote; undefined when there is none. Not one that is a name with its address after it
+ *   (`Ann 'ann@x.com' <ann@x.com>`), nor what is in double quotes.
+ */
+export function halfQuoted(line: string): string | undefined {
+	const tokens = line.replace(QUOTED, '""').match(LINE_TOKEN) ?? [];
+	return tokens.find((token, i) => {
+		if (!token.startsWith("'") || !token.includes("@") || tokens[i + 1] === "<") return false;
+		const hasWordBefore = i > 0 && !BEFORE_ADDRESS.test(tokens[i - 1] ?? "");
+		return hasWordBefore || WORD_START.test(tokens[i + 1] ?? "");
+	});
+}
 
 /** What may stand before a quoted string, besides another quoted string or a comment. */
 const BEFORE_QUOTED = /^[\s<,;:]?$/;
@@ -304,14 +344,17 @@ export function addressesIn(entry: string): string[] {
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
  *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too,
  *   also when it is no address but a remark; not when it is empty or the same one again.
- *   Also for a line with a double quote out of place (hasMisplacedQuote).
+ *   Also for a line with a double quote out of place (hasMisplacedQuote), and for an address with a single quote in front of it
+ *   and other words beside it (halfQuoted).
  */
 function parseLine(field: RecipientField, line: string): Recipients {
+	// The parser gives an entry for a line of blanks that aren't ASCII, such as a no-break space.
+	if (!line.trim()) return [];
 	if (hasMisplacedQuote(line)) throw misplacedQuote(field, line.trim());
 	const out: Recipients = [];
 	const { quoted } = findAddresses(line);
 	const quotedLocals = new Set(quoted.map(unquoted));
-	for (const entry of addressparser(line)) {
+	for (const entry of addressparser(withSameLetters(line))) {
 		if (entry.group && !entry.group.length) {
 			if (!entry.name) throw unreadable(field, line.trim());
 			out.push(emptyGroup(entry.name));
@@ -323,7 +366,7 @@ function parseLine(field: RecipientField, line: string): Recipients {
 		}
 	}
 	const read = new Set(flatRecipients(out).map((r) => unquoted(r.address)));
-	const lost = lostAddress(line, read) ?? secondAddress(line);
+	const lost = lostAddress(line, read) ?? secondAddress(line) ?? halfQuoted(line);
 	if (lost !== undefined) throw unreadable(field, lost);
 	return out;
 }
@@ -368,6 +411,56 @@ export function recipientsArg<Args extends ToolArgs>(
 		.flatMap((line) => parseLine(field, line));
 	if (!list.length && text.trim()) throw unreadable(field, text.trim());
 	return list;
+}
+
+/** One sender whose name isn't in `<...>`, with a comment after the address at most. */
+const NAMED_SENDER = /^([^<>]*)(<[^<>]*>)\s*(?:\([^()]*\))?\s*$/;
+
+/**
+ * EMAIL_FROM for nodemailer, which reads no address in one whose name has an "@", as in `Ann @ Work <ann@x.com>`: that name
+ * is put in quotes. The owner wrote this one sender, so what stands in the brackets is no guess, as it would be for a
+ * recipient.
+ *
+ * @param from The setting.
+ * @return It, with the whole name in quotes (its own quotes and backslashes left out); as it is when nodemailer reads an
+ *   address in it, or reads none either way.
+ */
+export function quotedSender(from: string): string {
+	const [, name = "", address] = NAMED_SENDER.exec(from.trim()) ?? [];
+	if (address === undefined || senderAddress(from)) return from;
+	const quoted = `"${name.replace(/["\\]/g, "").trim()}" ${address}`;
+	return senderAddress(quoted) ? quoted : from;
+}
+
+/**
+ * The first address that nodemailer doesn't write, such as one that a mail server gave for a malformed header. It leaves
+ * it out of the message without an error.
+ *
+ * @param mail The recipients, or an `envelope` in place of them.
+ * @return The entry; undefined when it writes them all.
+ */
+export function findUnwritable({
+	to,
+	cc,
+	bcc,
+	envelope,
+}: Pick<MailComposerOptions, "to" | "cc" | "bcc" | "envelope">): string | undefined {
+	const node = new MailComposer({ to, cc, bcc, ...(envelope ? { envelope } : {}) }).compile();
+	return node.getRefusedAddresses().to[0];
+}
+
+/**
+ * Refuse a message with a recipient that nodemailer would leave out (findUnwritable), while it sends to the others.
+ *
+ * @param mail The message, or an `envelope` in place of its recipients: a stored draft's.
+ */
+export function refuseUnwritable(mail: Pick<MailComposerOptions, "to" | "cc" | "bcc" | "envelope">): void {
+	const refused = findUnwritable(mail);
+	if (refused === undefined) return;
+	throw new InputError(
+		`${JSON.stringify(shortText(refused, MAX_QUOTED_ENTRY))} isn't an address that an email can go to, so nothing was saved or sent. ` +
+			(mail.envelope ? "Give update_draft that field again, without it." : "Give to, cc and bcc yourself, without it."),
+	);
 }
 
 /**

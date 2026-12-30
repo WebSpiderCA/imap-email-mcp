@@ -27,7 +27,7 @@ import { STATE_FILE, stateDirProblem } from "./checkState.ts";
 import { ownAddresses } from "./compose.ts";
 import { logFileNames, logFileProblem } from "./logFile.ts";
 import { LOG_LEVELS, Logger } from "./logger.ts";
-import { senderAddress } from "./recipients.ts";
+import { quotedSender, senderAddress } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { LOCK_FOLDER } from "./stateLock.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
@@ -432,6 +432,7 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 	const invalid: string[] = [];
 	const imapUser = envText(env, "IMAP_USER");
 	const smtpUser = envText(env, "SMTP_USER");
+	const from = envText(env, "EMAIL_FROM");
 	// A password is used as written, but one that is blank (only white space) is unset, as a blank credential name is.
 	const imapPass = envText(env, "IMAP_PASSWORD");
 	const smtpPass = envText(env, "SMTP_PASSWORD");
@@ -484,7 +485,7 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 			// With SMTP_SECURE=false: authenticate and send only after STARTTLS has upgraded the connection.
 			requireTls: envTrueFalse(env, "SMTP_REQUIRE_TLS", true, invalid),
 		},
-		from: envText(env, "EMAIL_FROM") ?? smtpUser ?? imapUser,
+		from: from === undefined ? (smtpUser ?? imapUser) : quotedSender(from),
 		allowSend: envSwitch(env, "ALLOW_SEND", invalid),
 		allowPermanentDelete: envSwitch(env, "ALLOW_PERMANENT_DELETE", invalid),
 		saveSent: (envName(env, "SMTP_SAVE_SENT") ?? "auto").toLowerCase(),

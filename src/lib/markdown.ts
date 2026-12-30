@@ -113,6 +113,8 @@ function readLink(state: StateInline, silent: boolean, start: number = state.pos
 	NO_ADDRESS.lastIndex = labelEnd + 1;
 	if (labelEnd < 0 || NO_ADDRESS.test(state.src)) return false;
 	const tokenCount = state.tokens.length;
+	// markdown-it's own limit (15.2) leaves later references as typed, without a word: recordLink's refuses the body instead.
+	state.env.referenceBudget = Infinity;
 	if (!parseLink(state, silent)) return false;
 	if (!silent) recordLink(state, tokenCount, { start, labelStart: bracket + 1, labelEnd });
 	return true;

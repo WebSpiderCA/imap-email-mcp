@@ -943,6 +943,26 @@ describe("2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)", () => {
 		assert.deepEqual(addressesOf(d.parsed.cc), ["a@example.com", "b@example.com"]);
 		assert.deepEqual((d.parsed.replyTo as AddressObject).value, [{ name: "Desk", address: "desk@example.com" }]);
 	});
+
+	it("update_draft refuses a draft whose Reply-To it can't write again, and leaves it as it is", async () => {
+		for (const [i, [header, entry]] of [
+			["Desk <desk@x..com>", "Desk <desk@x..com>"],
+			["a@b@example.com", "a@b@example.com"],
+			['Ann <ann@example.com>, "b<b"@example.com', '"b<b"@example.com'],
+		].entries()) {
+			const subject = `lost reply-to ${i}`;
+			await appendRaw(
+				port,
+				L.drafts,
+				`From: me@example.com\r\nTo: one@example.com\r\nReply-To: ${header}\r\nSubject: ${subject}\r\n\r\nbody\r\n`,
+			);
+			const { uid } = await newest(subject);
+			const res = await call(mcp, "update_draft", { uid, text: "new" });
+			assert.ok(res.error?.includes(`has ${JSON.stringify(entry)} in Reply-To`), res.error);
+			assert.match(res.error ?? "", /the draft is unchanged/);
+			assert.equal((await newest(subject)).uid, uid);
+		}
+	});
 });
 
 /** fs.fstatSync or fs.lstatSync, as a test's stand-in for both is called. */
@@ -1613,7 +1633,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.equal(res.subject, "Fwd: odd one");
 			assert.deepEqual(
 				res.forwarded_attachments.map((a) => a.filename),
-				["attachment-0", "attachment-1.eml"],
+				["attachment-0.bin", "attachment-1.eml"],
 			);
 			const d = await draft("Fwd: odd one");
 			assert.deepEqual(lines(d), [
@@ -1627,7 +1647,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			]);
 			const [unnamed, eml] = await attachmentsOf(d.raw);
 			assert.deepEqual(unnamed, {
-				filename: "attachment-0",
+				filename: "attachment-0.bin",
 				contentType: "application/octet-stream",
 				content: FWD_PDF.subarray(0, 40),
 			});

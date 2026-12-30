@@ -389,6 +389,12 @@ describe("renderMarkdown: its limits (B68)", () => {
 		}
 	});
 
+	it("a reference used often is a link each time", () => {
+		// markdown-it leaves those after 100,000 characters as typed.
+		const source = `[a]: https://b.c/${"x".repeat(5_000)}\n\n${"[a] ".repeat(100)}`;
+		assert.equal(render(source).links.length, 100);
+	});
+
 	/** How long `run` takes, in seconds, the better of two runs: a test's timeout can't stop code that never waits. */
 	const secondsOf = (run: () => void): number => {
 		const once = (): number => {
