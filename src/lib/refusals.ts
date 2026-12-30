@@ -11,8 +11,11 @@ import type { ImapFlow } from "imapflow";
 import type { Secret } from "./errors.ts";
 import { getErrorField, getErrorMessage, ImapError, serverText } from "./errors.ts";
 
-/** The commands of which imapflow gives a refusal as just false, without the "UID" that they are sent with. */
-type RefusableCommand = "COPY" | "EXPUNGE" | "MOVE" | "SEARCH" | "STATUS" | "STORE";
+/**
+ * The commands of which imapflow gives a refusal as just false, without the "UID" that they are sent with, and LIST, which
+ * folderList.ts sends itself.
+ */
+type RefusableCommand = "COPY" | "EXPUNGE" | "LIST" | "MOVE" | "SEARCH" | "STATUS" | "STORE";
 
 /**
  * imapflow's exec, which runs one command; imapflow marks it internal, so its published types leave it out. Every command

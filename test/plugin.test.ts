@@ -324,6 +324,7 @@ describe("the plugin's skill (B70)", () => {
 			"text_truncated",
 			"text_next_offset",
 			"removed_images",
+			"counts_error",
 		]);
 		const used = [...skill.matchAll(/`([a-z]+(?:_[a-z]+)+|[a-z]+(?=: (?:true|false|")))/g)].map(([, word]) => word);
 		assert.ok(used.length > 40, `${used.length} names`);

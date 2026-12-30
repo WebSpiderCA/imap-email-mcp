@@ -15,7 +15,7 @@ cut with.
 
 ### Added
 
-- **How many emails are in each folder.** `list_folders` with `counts: true` gives each folder's `messages` and `unseen`, without opening it, for one account or all. Without it, nothing changes. (B75)
+- **How many emails are in each folder.** `list_folders` with `counts: true` gives `messages` and `unseen` for each folder that can be opened, without opening it, or says why it couldn't be counted. It works for one account or all. Without it, nothing changes. (B75)
 
 ### Changed
 

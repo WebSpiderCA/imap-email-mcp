@@ -10,8 +10,10 @@
 ## How
 
 - **`src/lib/folderList.ts`** has the folder list, taken out of `tools/read.ts`. B109 builds on it.
-- **In one answer where that is possible.** The plan had one `STATUS` for each folder. A server with `LIST-STATUS` (Gmail and Dovecot) gives all of them with the
-  one `LIST`, which `imapflow` can ask for, so that is used. For a folder that it leaves out, and on other servers, there is one `STATUS` each, one after another.
+- **In one answer where that is possible.** The plan had one `STATUS` for each folder. A server with `LIST-STATUS` (Gmail and Dovecot) gives all of them in the
+  answer to one more `LIST`. For a folder that it leaves out, and on other servers, there is one `STATUS` each, one after another.
+- **That second `LIST` is sent by this server itself** (`statusOfAll`), and the list of folders is always the plain one. `imapflow` can ask for both at once, but when
+  the server refuses, it asks for each folder without looking at what the server says, and a `NO` fails the whole list. A refusal here means one `STATUS` each.
 - **What STATUS says is taken as it is.** An answer without one of the two numbers is no count.
 - **A server that asks to wait** isn't asked again in this call: the folders left say so.
 - **A lost connection fails the call,** as in every other reading tool. `imapflow` gives it as a plain `false`, like a refusal, so the connection is looked at.
@@ -32,3 +34,11 @@ The mock server with 100 folders, on this computer:
 `test/foldercounts.test.ts`, one test across accounts in `test/multiread.test.ts`, and one on the two real Dovecots in `test/integration/read.test.ts`.
 
 ## The review
+
+`omp` read it once at e0d2f9c: three defects and a nit, all real and fixed. All three defects came from leaving `LIST-STATUS` to `imapflow`:
+
+1. When the server refused it with `BAD`, or gave no counts, `imapflow` asked for each folder, also after the server had asked to wait; and a refused folder was asked for twice.
+2. When the server refused it with `NO`, the whole call failed.
+3. An answer without one of the numbers was thrown away and the folder asked for again.
+
+The nit: some documents left out the folders that can't be opened or counted.

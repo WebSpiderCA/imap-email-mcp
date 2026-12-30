@@ -57,11 +57,11 @@ With either of them, the 2,000 are used up folder by folder. `folders_not_scanne
 
 ### How many emails are in each folder
 
-`list_folders` with `counts: true` gives each folder `messages`, all that are in it, and `unseen`, the unread ones. No folder is opened for it, and nothing changes. It works for all accounts in one call too.
+`list_folders` with `counts: true` gives each folder that can be opened `messages`, all that are in it, and `unseen`, the unread ones. No folder is opened for it, and nothing changes. It works for all accounts in one call too.
 
 - A folder that can't be counted has `counts_error` with the reason, and no numbers. That doesn't mean that it is empty.
 - Emails that another mail program has marked as deleted, but not removed yet, count too, as they do in `total_matches`.
-- Mail servers with `LIST-STATUS` count all folders in one answer. Others are asked for each folder, one after another, which takes longer in a mailbox with many folders.
+- Many mail servers, such as Gmail and Dovecot, count all folders in one answer (`LIST-STATUS`). Others, and any folder left out of that answer, are asked for each folder, one after another, which takes longer in a mailbox with many folders.
 
 ### Copies of one email
 

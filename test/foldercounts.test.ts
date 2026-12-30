@@ -13,12 +13,12 @@ const RECORDED = ["LIST", "STATUS", "SELECT", "EXAMINE", "STORE", "UID STORE", "
 /** An answer to one command, in place of the server's own. */
 type Answer = (connection: MockConnection, parsed: MockCommand, data: string) => void;
 
-/** Makes a plugin that answers the STATUS commands `when` takes with `answer`. */
-const onStatus =
-	(when: (data: string) => boolean, answer: Answer): MockPlugin =>
+/** Makes a plugin that answers those of a command that `when` takes with `answer`. */
+const onCommand =
+	(command: string, when: (data: string) => boolean, answer: Answer): MockPlugin =>
 	(server) => {
-		const original = server.getCommandHandler("STATUS") as CommandHandler;
-		server.setCommandHandler("STATUS", (connection, parsed, data, callback) => {
+		const original = server.getCommandHandler(command) as CommandHandler;
+		server.setCommandHandler(command, (connection, parsed, data, callback) => {
 			if (!when(data)) return original(connection, parsed, data, callback);
 			answer(connection, parsed, data);
 			return callback();
@@ -41,6 +41,39 @@ async function connected(
 	});
 	return mcp;
 }
+
+/** Makes a plugin that changes the STATUS answers in a LIST: `change` gives what is sent, or null for nothing. */
+const listAnswers =
+	(change: (name: unknown, attributes: unknown[]) => unknown[] | null): MockPlugin =>
+	(server) => {
+		const list = server.getCommandHandler("LIST") as CommandHandler;
+		server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+			const send = connection.send;
+			connection.send = (response, ...rest): void => {
+				if (response.command !== "STATUS") return send.call(connection, response, ...rest);
+				const given = response.attributes ?? [];
+				const name = typeof given[0] === "object" ? (given[0] as { value: string } | null)?.value : given[0];
+				const attributes = change(name, given);
+				if (attributes) send.call(connection, { ...response, attributes }, ...rest);
+			};
+			return list(connection, parsed, data, () => {
+				connection.send = send;
+				callback();
+			});
+		});
+	};
+
+/** One item and its value, as a STATUS answer has them. */
+const items = (name: string, value: number): unknown[] => [{ type: "ATOM", value: name }, value];
+
+/** What Microsoft 365 says when it is asked too fast. */
+const THROTTLED = "Request is throttled. Suggested Backoff Time: 50 milliseconds";
+
+/** Makes an answer that refuses a command: with NO or BAD, and the server's words. */
+const sayTo =
+	(command: string, value: string): Answer =>
+	(connection, parsed, data) =>
+		connection.send({ tag: parsed.tag, command, attributes: [{ type: "TEXT", value }] }, parsed.command, parsed, data);
 
 /** How many folders of a layout can be opened. */
 const SELECTABLE = 6;
@@ -109,23 +142,7 @@ describe("list_folders with counts (B75)", () => {
 
 	it("a folder that the LIST gave no counts for is asked for by itself", async (t) => {
 		const sent: string[] = [];
-		/** Drops one folder's counts from what LIST gives; a STATUS for it is answered. */
-		const dropped: MockPlugin = (server) => {
-			const list = server.getCommandHandler("LIST") as CommandHandler;
-			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
-				const send = connection.send;
-				connection.send = (response, ...rest): void => {
-					const [path] = (response.attributes ?? []) as [unknown];
-					const name = typeof path === "object" ? (path as { value: string } | null)?.value : path;
-					if (response.command === "STATUS" && name === "Archive") return;
-					send.call(connection, response, ...rest);
-				};
-				return list(connection, parsed, data, () => {
-					connection.send = send;
-					callback();
-				});
-			});
-		};
+		const dropped = listAnswers((name, attributes) => (name === "Archive" ? null : attributes));
 		const mcp = await connected(t, "gmail", ["LIST-STATUS", dropped, recordCommands(["STATUS"], sent)]);
 		const folders = await call(mcp, "list_folders", { counts: true });
 		assert.equal(sent.length, 1);
@@ -134,6 +151,47 @@ describe("list_folders with counts (B75)", () => {
 			folders.filter((f) => f.selectable && typeof f.messages !== "number"),
 			[],
 		);
+	});
+
+	it("a server that has LIST-STATUS but refuses it is asked for each folder", async (t) => {
+		for (const command of ["NO", "BAD"]) {
+			const sent: string[] = [];
+			const mcp = await connected(t, "gmail", [
+				"LIST-STATUS",
+				onCommand("LIST", (data) => /RETURN/.test(data) && /STATUS/.test(data), sayTo(command, "Not today")),
+				recordCommands(["LIST", "STATUS"], sent),
+			]);
+			const folders = await call(mcp, "list_folders", { counts: true });
+			assert.equal(folders.filter((f) => typeof f.messages === "number").length, SELECTABLE, command);
+			assert.equal(sent.filter((c) => /RETURN.*STATUS/.test(c)).length, 1, command);
+			assert.equal(sent.filter((c) => !/ LIST /.test(c)).length, SELECTABLE, `${command}: each folder once`);
+		}
+	});
+
+	it("a server that asks to wait on LIST-STATUS isn't asked for each folder", async (t) => {
+		const sent: string[] = [];
+		const mcp = await connected(t, "gmail", [
+			"LIST-STATUS",
+			onCommand("LIST", (data) => /RETURN/.test(data) && /STATUS/.test(data), sayTo("BAD", THROTTLED)),
+			recordCommands(["STATUS"], sent),
+		]);
+		const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => f.selectable);
+		assert.deepEqual(sent, []);
+		assert.equal(folders.length, SELECTABLE);
+		for (const f of folders) assert.match(f.counts_error, /^The mail server asks to wait/);
+	});
+
+	it("an answer in LIST-STATUS without one of the counts is no count, and isn't asked for again", async (t) => {
+		const sent: string[] = [];
+		const cut = listAnswers((name, attributes) =>
+			name === "Archive" ? [attributes[0], items("MESSAGES", 3)] : attributes,
+		);
+		const mcp = await connected(t, "gmail", ["LIST-STATUS", cut, recordCommands(["STATUS"], sent)]);
+		const folders = await call(mcp, "list_folders", { counts: true });
+		const archive = folders.find((f) => f.path === "Archive");
+		assert.equal(archive?.counts_error, "the server gave no counts for this folder");
+		assert.ok(!("messages" in archive || "unseen" in archive));
+		assert.deepEqual(sent, []);
 	});
 
 	it("a refused folder says why, and the others are counted", async (t) => {
@@ -152,12 +210,12 @@ describe("list_folders with counts (B75)", () => {
 	});
 
 	it("an answer without one of the counts is no count", async (t) => {
-		const partial = onStatus(
+		const partial = onCommand(
+			"STATUS",
 			(data) => /Archive/.test(data),
 			(connection, parsed, data) => {
-				const items = [{ type: "ATOM", value: "MESSAGES" }, 3];
 				connection.send(
-					{ tag: "*", attributes: [{ type: "ATOM", value: "STATUS" }, "Archive", items] },
+					{ tag: "*", attributes: [{ type: "ATOM", value: "STATUS" }, "Archive", items("MESSAGES", 3)] },
 					"STATUS",
 					parsed,
 					data,
@@ -191,18 +249,7 @@ describe("list_folders with counts (B75)", () => {
 
 	it("a server that asks to wait isn't asked again: the folders left say so", async (t) => {
 		const sent: string[] = [];
-		const throttled = onStatus(
-			() => sent.length >= 2,
-			(connection, parsed, data) => {
-				const value = "Request is throttled. Suggested Backoff Time: 50 milliseconds";
-				connection.send(
-					{ tag: parsed.tag, command: "BAD", attributes: [{ type: "TEXT", value }] },
-					"STATUS",
-					parsed,
-					data,
-				);
-			},
-		);
+		const throttled = onCommand("STATUS", () => sent.length >= 2, sayTo("BAD", THROTTLED));
 		const mcp = await connected(t, "gmail", [throttled, recordCommands(["STATUS"], sent)]);
 		const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => f.selectable);
 		assert.equal(sent.length, 2);
@@ -215,7 +262,8 @@ describe("list_folders with counts (B75)", () => {
 
 	it("a connection lost while counting fails the call", async (t) => {
 		let asked = 0;
-		const lost = onStatus(
+		const lost = onCommand(
+			"STATUS",
 			() => ++asked === 3,
 			(connection) => connection.socket.destroy(),
 		);
@@ -235,12 +283,17 @@ describe("list_folders with counts (B75)", () => {
 			"100% &- more*": "100% & more*",
 		};
 		const message = { raw: "Subject: x\r\n\r\nx" };
-		const mcp = await connected(t, {
-			INBOX: {},
-			"": { separator: "/", folders: Object.fromEntries(Object.keys(names).map((n) => [n, { messages: [message] }])) },
-		});
-		const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => f.path !== "INBOX");
-		assert.deepEqual(folders.map((f) => f.path).sort(), Object.values(names).sort());
-		for (const f of folders) assert.deepEqual([f.messages, f.unseen, f.counts_error], [1, 1, undefined], f.path);
+		const folders_ = Object.fromEntries(Object.keys(names).map((n) => [n, { messages: [message] }]));
+		for (const plugins of [[], ["LIST-STATUS"]]) {
+			const sent: string[] = [];
+			const mcp = await connected(t, { INBOX: {}, "": { separator: "/", folders: folders_ } }, [
+				...plugins,
+				recordCommands(["STATUS"], sent),
+			]);
+			const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => f.path !== "INBOX");
+			assert.deepEqual(folders.map((f) => f.path).sort(), Object.values(names).sort());
+			for (const f of folders) assert.deepEqual([f.messages, f.unseen, f.counts_error], [1, 1, undefined], f.path);
+			assert.equal(sent.length, plugins.length ? 0 : folders.length + 1);
+		}
 	});
 });

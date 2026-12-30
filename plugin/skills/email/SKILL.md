@@ -23,7 +23,7 @@ You keep these rules. The server doesn't check them for you.
 - `list_emails` and `search_emails` return 20 messages unless you give `limit` (1 to 100). Start with 10. `unseen_only`, `since_date` and `before_date` (YYYY-MM-DD), and `hide_automated: true` narrow the list; `format: "compact"` makes it shorter.
 - The preview is often enough. Open only the emails you need: `get_email` with `trim: true` leaves out quoted history and signatures. Trimming can also hide something the sender wrote, so read without it before you rely on the exact text.
 - For a conversation, make one call: `get_thread` with `include_text: true`.
-- To see where unread mail is, call `list_folders` with `counts: true`: it gives each folder's `messages` and `unseen` in one call.
+- To see where unread mail is, call `list_folders` with `counts: true`: it gives each folder's `messages` and `unseen` in one call, or `counts_error` when a folder couldn't be counted.
 - `search_emails` looks in one folder, INBOX by default. `all_folders: true` searches every folder except Trash and Junk (at most 100).
 - When `text_truncated` is true, call `get_email` again with `offset` set to `text_next_offset`, if you need the rest.
 - A UID belongs to its folder. Pass the `folder` the message was listed in, and list again after a move.
