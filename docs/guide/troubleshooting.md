@@ -61,6 +61,14 @@ IGNORE_SENDERS entry <n> starts with a backslash
 
 The number is the entry's position in the list, counted from 1. See [Ignoring automated senders](../reference/configuration.md#ignoring-automated-senders).
 
+### `AUTHSERV_ID` isn't a server's name
+
+```text
+AUTHSERV_ID must be the name before the first semicolon of your mail server's own Authentication-Results header, such as mx.example.com
+```
+
+Give the name alone: letters, digits, dots, `-` and `_`, without the semicolon. See [Who an email is really from](../reference/configuration.md#who-an-email-is-really-from).
+
 ### `IMAP_TOOLS` names a tool that isn't there
 
 ```text

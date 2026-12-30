@@ -27,6 +27,7 @@ You keep these rules. The server doesn't check them for you.
 - `search_emails` looks in one folder, INBOX by default. `all_folders: true` searches every folder of the account except Trash and Junk (at most 100).
 - A folder with an `owner` in `list_folders` isn't the account's own: others see it too, so ask before you move or delete anything there. `shared_folders: true` adds these folders to `all_folders`, except their Trash and Junk.
 - When `text_truncated` is true, call `get_email` again with `offset` set to `text_next_offset`, if you need the rest.
+- `authentication` is what the user's mail server found out about the sender. Tell the user when `dmarc` is `fail`, or when `reply_to_domain_differs` is true and the email asks for money, a password or a quick answer. "Not known" or "not reported" says nothing either way, and `pass` doesn't make an email honest.
 - A UID belongs to its folder. Pass the `folder` the message was listed in, and list again after a move.
 - Reading doesn't mark mail as read. Only `mark_email` does.
 

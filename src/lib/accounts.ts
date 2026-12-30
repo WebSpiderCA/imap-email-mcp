@@ -118,6 +118,9 @@ export const ACCOUNT_SETTINGS = {
 	// The listings' ignore list and hide_automated's default (B24): a comma-separated string in the file too.
 	IGNORE_SENDERS: "string",
 	HIDE_AUTOMATED: "boolean",
+	// Which headers about an email's sender are the mail server's own (B76).
+	AUTHSERV_ID: "string",
+	SPAM_HEADERS: "boolean",
 } as const;
 
 /** The settings that are the server's, not an account's: set once, as plain variables, whichever way accounts are configured. */

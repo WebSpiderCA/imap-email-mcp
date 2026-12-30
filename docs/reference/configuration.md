@@ -28,11 +28,11 @@ The server reads its settings from environment variables, and only when it start
 
 Yes-or-no settings come in three kinds. Spaces around the value don't matter, except for the `false` of the TLS ones.
 
-| Kind   | On                                           | Off                                              | Settings                                                                                  |
-| ------ | -------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| Switch | `true`, `yes`, `on`, `1`, in any letter case | `false`, `no`, `off`, `0`, in any letter case    | `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`                                                    |
-| TLS    | `true`, in any letter case                   | Only exactly `false`: lower case, without spaces | `IMAP_TLS`, `SMTP_SECURE`, `IMAP_TLS_REJECT_UNAUTHORIZED`, `SMTP_TLS_REJECT_UNAUTHORIZED` |
-| Plain  | `true`, in any letter case                   | `false`, in any letter case                      | `IMAP_REQUIRE_TLS`, `SMTP_REQUIRE_TLS`, `HIDE_AUTOMATED`, `IMAP_LOG_CONTENT`              |
+| Kind   | On                                           | Off                                              | Settings                                                                                     |
+| ------ | -------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Switch | `true`, `yes`, `on`, `1`, in any letter case | `false`, `no`, `off`, `0`, in any letter case    | `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`                                                       |
+| TLS    | `true`, in any letter case                   | Only exactly `false`: lower case, without spaces | `IMAP_TLS`, `SMTP_SECURE`, `IMAP_TLS_REJECT_UNAUTHORIZED`, `SMTP_TLS_REJECT_UNAUTHORIZED`    |
+| Plain  | `true`, in any letter case                   | `false`, in any letter case                      | `IMAP_REQUIRE_TLS`, `SMTP_REQUIRE_TLS`, `HIDE_AUTOMATED`, `SPAM_HEADERS`, `IMAP_LOG_CONTENT` |
 
 ## Every setting
 
@@ -58,6 +58,8 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 | `IMAP_TRASH_FOLDER`            | found    | The Trash folder, in the same way                                                                                                                                         |
 | `IGNORE_SENDERS`               | none     | [Senders to leave out](#ignoring-automated-senders) of lists and searches                                                                                                 |
 | `HIDE_AUTOMATED`               | `false`  | [Leave out automated mail](#ignoring-automated-senders) unless a call says otherwise                                                                                      |
+| `AUTHSERV_ID`                  | none     | [The name of the server whose results count](#who-an-email-is-really-from) for SPF, DKIM and DMARC. Gmail needs none                                                      |
+| `SPAM_HEADERS`                 | `false`  | [Show your mail server's spam score](#who-an-email-is-really-from), wherever its filter writes it. `true` only when your mail server has such a filter                    |
 | `MAX_BODY_CHARS`               | `20000`  | Server-wide. How many characters of an email's text, and of its HTML, one call returns: 100 to 100000. Also the budget of [a conversation's texts](#a-whole-conversation) |
 | `IMAP_STATE_DIR`               | none     | Server-wide. A folder in which the server keeps [which mail it has listed](#new-mail-since-the-last-check)                                                                |
 
@@ -236,7 +238,7 @@ IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
 }
 ```
 
-- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `HIDE_AUTOMATED`. All others are text, `IGNORE_SENDERS` too, with commas in it.
+- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `HIDE_AUTOMATED` and `SPAM_HEADERS`. All others are text, `IGNORE_SENDERS` too, with commas in it.
 - **No passwords.** `IMAP_PASSWORD` and `SMTP_PASSWORD` are refused. Name a [stored password](#passwords).
 - **It is UTF-8 text of at most 1 MiB.**
 - **Only you may be able to change it,** since it says which server each password goes to. On Linux and macOS the server doesn't start when others can write to the file or to a folder above it, or when one of them belongs to someone other than you or root. `chmod go-w` fixes the first. A shared folder where each user's files stay their own, such as `/tmp`, may be above it. When a path goes through a link, the folders on both ways are checked. Windows has no such modes: keep the file in your own user folder, and see under Properties > Security that nobody else can write to it.
@@ -385,6 +387,34 @@ IGNORE_SENDERS=noreply@,@news.example.com,alerts@bank.example
 - With `all_folders`, `folders_not_scanned` and `folders_by_uid` can be there, as [for `has_attachment`](tool-behaviour.md#emails-with-attachments).
 - With `new_only` and a stored mark it starts from the oldest of the new ones. When it stops at 2,000, `more_new: true` is there, and `mark_checked` stores the last email **checked**: each one up to there was listed, or hidden and counted. So the next call goes on after it.
 - An email that `IGNORE_SENDERS` hides isn't checked, so it isn't in `automated_hidden` too.
+
+## Who an email is really from
+
+Anyone can write any name and address into an email's From. Your mail server checks who sent it, and `get_email` and `get_thread` give what it found:
+
+- **`authentication`** has the results of `spf`, `dkim` and `dmarc`, such as `pass`, `fail` or `none`, and the `server` that wrote them. A result other than `pass` is a reason for care, not proof. A `pass` shows which domain sent the email, not that it is honest.
+- **`reply_to_domain_differs`** and **`unsubscribe_domain_differs`** are `true` when a reply, or unsubscribing, goes to another domain than From's. Newsletters often do that. A domain above or below From's, such as `news.example.com`, is no other one.
+- **`spam`** is what your mail server's spam filter said: `is_spam`, its `score` and the `threshold` from which an email is spam. `scl` is Microsoft's level. A low score proves nothing.
+
+This server checks nothing itself and asks nobody: it only reads the email's headers.
+
+**A sender can write the same headers.** So they count only where your mail server must have written them: above the first `Received` line, which it puts over everything that came with the email. On Gmail its own results count wherever they are. Otherwise `authentication` says why there are none:
+
+- `not reported by the server`: the email has no such header.
+- `not known: ...`: it has one, but the sender could have written it, or it can't be read.
+
+### Tell it which results are your mail server's
+
+Many mail servers write their results a little lower. Then name the server:
+
+1. Open an email in your mail program and show its source (its headers). Take an email that somebody else sent to you.
+2. Find the first line that begins with `Authentication-Results:`. The name up to the first semicolon is your mail server's, if it belongs to your mail provider.
+3. Look at a few emails from other senders. The same name must be in each. If not, your mail server writes no results: leave the setting out, or a sender could write that name and be believed.
+4. Set `AUTHSERV_ID` to that name, such as `mx.example.com`. Only the topmost header with it counts.
+
+**The spam score** is written lower by many web hosts too, cPanel's among them. When every email that you get from others has an `X-Spam-Status` line, set `SPAM_HEADERS=true`. An email that your filter didn't look at, such as a very large one, can then show a score that its sender wrote. A header that is there twice with two values is never shown.
+
+Microsoft 365 writes no server name in its results, so they can't be told from a sender's and aren't shown.
 
 ## Compact lists
 

@@ -42,6 +42,7 @@ import {
 	searchAllFolders,
 	unansweredQuery,
 } from "../search.ts";
+import { senderChecks, type SenderChecks } from "../senderChecks.ts";
 import { MAX_THREAD, MAX_THREAD_TEXT_BYTES, readThread } from "../thread.ts";
 import { MAX_TRIM_CHARS } from "../trim.ts";
 import {
@@ -156,7 +157,7 @@ type SearchResult = Fits<
 >;
 
 /** get_email's result: the message, without mailparser's own object. */
-type EmailResult = ReturnType<typeof publicMessage>;
+type EmailResult = ReturnType<typeof publicMessage> & SenderChecks;
 
 /** get_thread's result: the conversation. */
 type ThreadResult = Fits<Awaited<ReturnType<typeof readThread>>, typeof GET_THREAD_OUTPUT>;
@@ -262,6 +263,14 @@ const TRIM_RULES =
 /** The caveat every trimmed text carries: the rules read the sender's text, so it can hide some of its own. */
 const TRIM_CAVEAT =
 	"A message can make its own text look like quoted history, so a trimmed text may hide some of what its sender wrote, never anything else.";
+
+/** What get_email and get_thread say about senderChecks' fields (B76). */
+const SENDER_CHECKS_HINT =
+	"authentication has the receiving mail server's own SPF, DKIM and DMARC results, or says why there are none; a result other " +
+	"than pass is a reason for care, not proof, and a pass only shows which domain sent the email, not that it is honest. " +
+	"reply_to_domain_differs and unsubscribe_domain_differs mean that answers or unsubscribing go to another domain than " +
+	"From's, which is common in newsletters. spam is what the mail server's filter said (is_spam, its score, the threshold from " +
+	"which it is spam; scl is Microsoft's level): a low score proves nothing. ";
 
 /** get_email's word on trim (B26). */
 const GET_EMAIL_TRIM_HINT =
@@ -431,6 +440,29 @@ const SEARCH_EMAILS_OUTPUT = z.object({
 	...LISTING_OUTPUT,
 });
 
+/** What senderChecks gives, in get_thread's messages. */
+const SENDER_CHECKS_OUTPUT = {
+	authentication: z.union([
+		z.string(),
+		z.object({
+			server: z.string().optional(),
+			spf: z.string().optional(),
+			dkim: z.string().optional(),
+			dmarc: z.string().optional(),
+		}),
+	]),
+	reply_to_domain_differs: onlyTrue,
+	unsubscribe_domain_differs: onlyTrue,
+	spam: z
+		.object({
+			is_spam: z.boolean().optional(),
+			score: z.number().optional(),
+			threshold: z.number().optional(),
+			scl: z.number().optional(),
+		})
+		.optional(),
+};
+
 /** get_thread's result; `text` and the fields after it only with include_text. */
 const GET_THREAD_OUTPUT = z.object({
 	folder: z.string(),
@@ -446,6 +478,7 @@ const GET_THREAD_OUTPUT = z.object({
 		FOUND_MESSAGE.extend({
 			message_id: z.string().optional(),
 			in_reply_to: z.string().optional(),
+			...SENDER_CHECKS_OUTPUT,
 			text: z.string().optional(),
 			text_truncated: onlyTrue,
 			text_omitted: z.string().optional(),
@@ -561,6 +594,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"A list of over 100 addresses or attachments is cut, and says how many more there are (+n, attachments_not_listed). " +
 				"html_skipped says why HTML that belongs in the text is missing from it; include_html still gives that HTML. " +
 				`An email over ${MAX_READ_MIB} is refused (its attachments can still be saved with download_attachment). ` +
+				SENDER_CHECKS_HINT +
 				GET_EMAIL_TRIM_HINT +
 				"Does not mark it as read." +
 				UNTRUSTED,
@@ -630,7 +664,8 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"a different From, Subject or Date (only the first copy is listed, and the start message too when it is a later " +
 				"one): one of them may be a stranger's, so read it with get_email before relying on it. folders_searched lists the folders searched, folders_failed any " +
 				"where a search failed. Each message is as list_emails shows it, with its folder, message_id and " +
-				"in_reply_to (the first ID of each header, of at most 900 bytes); read one in full with get_email. Does not mark anything read." +
+				"in_reply_to (the first ID of each header, of at most 900 bytes); read one in full with get_email. Does not mark anything read. " +
+				SENDER_CHECKS_HINT.trimEnd() +
 				LISTED +
 				includeTextHint(config) +
 				UNTRUSTED,
@@ -955,7 +990,7 @@ export const readHandlers = {
 				trim,
 			});
 			if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
-			return publicMessage(msg);
+			return { ...publicMessage(msg), ...(await senderChecks(client, config, msg._raw)) };
 		});
 	},
 

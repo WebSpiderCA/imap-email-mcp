@@ -244,6 +244,22 @@ function ignoreEntryProblem(entry: string): string | null {
 }
 
 /**
+ * AUTHSERV_ID (B76): the name that the account's mail server writes at the start of its Authentication-Results headers.
+ *
+ * @param env The account's settings.
+ * @param invalid The problems found so far, which gets a line for a value that can't be such a name.
+ * @return The name, in lower case; undefined when unset, blank or invalid.
+ */
+function envAuthservId(env: NodeJS.ProcessEnv, invalid: string[]): string | undefined {
+	const name = envName(env, "AUTHSERV_ID")?.toLowerCase();
+	if (name === undefined || /^[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?$/.test(name)) return name;
+	invalid.push(
+		"AUTHSERV_ID must be the name before the first semicolon of your mail server's own Authentication-Results header, such as mx.example.com",
+	);
+	return undefined;
+}
+
+/**
  * IGNORE_SENDERS (B24, D33): the From substrings the account's listings leave out, comma-separated, each trimmed; null
  * when unset or blank. A bad entry or more than MAX_IGNORE_SENDERS is reported by validateConfig, naming the entry by
  * its position, never its text; the list is then null.
@@ -512,6 +528,9 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 		// IGNORE_SENDERS and HIDE_AUTOMATED (B24): what list_emails and search_emails leave out for this account.
 		ignoreSenders: envIgnoreSenders(env, invalid),
 		hideAutomated: envTrueFalse(env, "HIDE_AUTOMATED", false, invalid),
+		// Which headers about an email's sender are the mail server's own (B76, senderChecks.ts).
+		authservId: envAuthservId(env, invalid),
+		spamHeaders: envTrueFalse(env, "SPAM_HEADERS", false, invalid),
 		// IMAP_TOOLS (B16, D26): the tool names and groups to expose, as written (trimmed, blank entries dropped); null
 		// when unset or blank, which is every tool the other settings allow. toolSelection reads it.
 		tools:

@@ -211,6 +211,23 @@ export function unreadEntries(mail: ParsedMail, key: "from" | "replyTo" | "to" |
 }
 
 /**
+ * Read every From or Reply-To header of a message: mailparser keeps the first only.
+ * @param mail The message as mailparser parsed it.
+ * @param key The header, in lower case.
+ * @return A promise of each header's addresses, in order; [] without one. Rejects with mailparser's error, which no
+ *   header it has read before gives.
+ */
+export async function everyHeader(
+	mail: Pick<ParsedMail, "headerLines">,
+	key: "from" | "reply-to",
+): Promise<AddressObject[]> {
+	const lines = mail.headerLines.filter((header) => header.key === key);
+	// Read again as To headers, of which mailparser keeps every one.
+	const source = lines.map(({ line }) => `To${line.slice(line.indexOf(":"))}\r\n`).join("");
+	return lines.length ? [(await simpleParser(Buffer.from(`${source}\r\n`, "latin1"))).to ?? []].flat() : [];
+}
+
+/**
  * Give a From or Reply-To header as shownAddresses does, but for a message that repeats it with every header's addresses:
  * mailparser keeps the first only, while a reply goes to all that the mail server gives.
  * @param mail The message as mailparser parsed it.
@@ -224,11 +241,8 @@ async function everyAddress(
 	key: "from" | "reply-to",
 	first: AddressObject | undefined,
 ): Promise<string | undefined> {
-	const lines = mail.headerLines.filter((header) => header.key === key);
-	if (lines.length < 2) return shownAddresses(first);
-	// Read again as To headers, of which mailparser keeps every one.
-	const source = lines.map(({ line }) => `To${line.slice(line.indexOf(":"))}\r\n`).join("");
-	return shownAddresses((await simpleParser(Buffer.from(`${source}\r\n`, "latin1"))).to);
+	const isRepeated = mail.headerLines.filter((header) => header.key === key).length > 1;
+	return shownAddresses(isRepeated ? await everyHeader(mail, key) : first);
 }
 
 /**
