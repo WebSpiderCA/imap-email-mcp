@@ -12,6 +12,9 @@ limit where mail can be moved, and keep German subject prefixes. From its forks 
 copy an email to another folder, open folders outside the account's own folder tree, and install in Claude Desktop with one click. Before the features, all packages go to
 their latest versions (D71). Released as **3.1.0**.
 
+**State:** released on 2026-12-31, on GitHub only. `omp` approved each pull request. `pi` hasn't read this version, no Opus audit was made, and the installer for Claude Desktop
+wasn't tried by hand (D96).
+
 The safety model is unchanged:
 
 - single validated UIDs, and no folder-wide purge;
@@ -576,3 +579,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D93 | 2026-12-30 | Claude (B88): an error is written by its kind, its code and the setting that it names, and never by its words, which can quote an email or an argument; the plan had asked for the words. The Message-ID is written only for a sent email: for the others it would take one more request, and a sender wrote it. `copy_email` is logged too, and an outcome `unknown` was added for an email that may have been sent. `download_attachment` and `save_email` change nothing in the mailbox and aren't logged. |
 | D94 | 2026-12-31 | Claude (B110): the form has no required field, since the accounts file is the other way to give an account and a saved credential the other way to give a password. The settings that few need, `PDF_TEXT` among them, aren't in it: Claude Desktop's own Node.js refuses to start another process, which reading a PDF needs. The file isn't signed in the format's own way, which would need a certificate to buy; GitHub's attestation says where it was built. |
 | D95 | 2026-12-31 | Claude (B89): the smoke test makes two folders, since moving and copying need a second one, and at the end deletes both itself when they are empty, which no tool of the server can. Permanent delete stays off, so the test can't delete an email for good. The account's settings that would hide the test's emails or tools from it (`IGNORE_SENDERS`, `MOVE_TARGETS`, `IMAP_TOOLS` and the like) are left out. |
+| D96 | 2026-12-31 | The owner ("Release without both"): 3.1.0 is released without `pi`'s review, whose model server was off, and without the installer tried by hand in Claude Desktop. If `pi` reads it later, its defects go into a patch release. |
