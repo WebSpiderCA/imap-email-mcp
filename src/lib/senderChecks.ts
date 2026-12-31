@@ -279,7 +279,7 @@ function domainOf(address: string): string | undefined {
 /**
  * The domains that a List-Unsubscribe address leads to.
  *
- * @param address The address: `mailto:` with one or more email addresses, or a web address.
+ * @param address The address, without white space: `mailto:` with one or more email addresses, or a web address.
  * @return The domains; none for anything else.
  */
 function unsubscribeDomains(address: string): (string | undefined)[] {
@@ -289,7 +289,7 @@ function unsubscribeDomains(address: string): (string | undefined)[] {
 		const parts = emails.replace(/%40/g, "@").match(/(?:"[^"]*"|[^",;])+/g) ?? [];
 		return parts.map(domainOf);
 	}
-	const url = /^https?:/i.test(address) ? URL.parse(address.replace(/\s/g, "")) : null;
+	const url = /^https?:/i.test(address) ? URL.parse(address) : null;
 	return url ? [domainOf(`@${url.hostname}`)] : [];
 }
 
@@ -317,12 +317,18 @@ function leadsAway(senders: readonly (string | undefined)[], targets: readonly (
 /** The most addresses of a List-Unsubscribe header that are looked at; an ordinary one has two. */
 const MAX_UNSUBSCRIBE = 10;
 
-/** The addresses in a message's List-Unsubscribe headers, each between < and >, as the sender wrote them; at most MAX_UNSUBSCRIBE. */
+/**
+ * Read the addresses in a message's List-Unsubscribe headers, each between < and >. White space in one is left out, as RFC 2369 2
+ * says: a mail server on the way may have folded the header there.
+ *
+ * @param mail The message as mailparser parsed it.
+ * @return At most MAX_UNSUBSCRIBE addresses, in the headers' order; none without the header.
+ */
 const unsubscribeAddresses = (mail: HeaderLines): string[] =>
 	headerValues(mail, "list-unsubscribe")
 		.flatMap((value) => [...value.slice(0, MAX_HEADER).matchAll(/<([^<>]+)>/g)])
 		.slice(0, MAX_UNSUBSCRIBE)
-		.map(([, address = ""]) => address.trim());
+		.map(([, address = ""]) => address.replace(/\s/g, ""));
 
 /** The domains that a message's List-Unsubscribe headers lead to. */
 const unsubscribeTargets = (mail: HeaderLines): (string | undefined)[] =>
@@ -343,11 +349,11 @@ const MAX_UNSUBSCRIBE_CHARS = 2000;
  *
  * @param mail The message as mailparser parsed it.
  * @return `bulk` as bulkKind gives it, and `unsubscribe`: the first https and the first mailto address of List-Unsubscribe, and
- *   `one_click` when RFC 8058's header says that a POST to the first is enough. Each only when there is one.
+ *   `one_click` when RFC 8058's header says that a POST of `List-Unsubscribe=One-Click` to the https one is enough. Each only when there is one.
  */
 export function bulkMail(mail: HeaderLines): BulkMail {
 	const bulk = bulkKind(AUTOMATED_FIELDS.flatMap((name) => headerValues(mail, name).map((value) => ({ name, value }))));
-	const addresses = unsubscribeAddresses(mail).map((address) => address.replace(/\s/g, ""));
+	const addresses = unsubscribeAddresses(mail);
 	/**
 	 * Find the first address of a kind that can be given.
 	 *

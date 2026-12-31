@@ -291,7 +291,7 @@ A `save_email` tool in the attachments group: `uid`, `folder` and the account. I
 
 ### B84: bulk-mail markers
 
-`list_emails`, `search_emails`, `get_email` and `get_thread`'s messages gain `bulk: "newsletter"` or
+`list_emails`, `search_emails`, `list_drafts`, `get_email` and `get_thread`'s messages gain `bulk: "newsletter"` or
 `bulk: "automated"`. It is absent for ordinary mail.
 
 - **Newsletter:** `List-Unsubscribe` (RFC 2369), `List-Id` (RFC 2919) or `Precedence: list`.

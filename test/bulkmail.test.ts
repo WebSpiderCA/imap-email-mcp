@@ -29,7 +29,8 @@ const INBOX = [
 	mail("plain"),
 	mail("unsubscribe", "List-Unsubscribe: <mailto:u@example.com>"),
 	mail("list", "List-Id: News <news.example.com>"),
-	mail("other", "List-Id: News <news.example.com>"),
+	// The next email of the same list, with the same subject: only the List-Id could link it.
+	{ raw: String(mail("other", "List-Id: News <news.example.com>").raw).replace("Subject: other", "Subject: Re: list") },
 	mail("robot", "Auto-Submitted: auto-generated"),
 	mail("person", "Auto-Submitted: no"),
 	mail("answer", "In-Reply-To: <list@example.com>", "References: <list@example.com>", "Precedence: bulk"),
@@ -69,6 +70,8 @@ describe("bulk mail (B84)", () => {
 			[["Auto-Submitted: auto-notified"], "automated"],
 			[["Auto-Submitted: No"], undefined],
 			[["Auto-Submitted: no (a person); x=y"], undefined],
+			[["Auto-Submitted: (a person) (x) no"], undefined],
+			[["Auto-Submitted: (no) auto-replied"], "automated"],
 			[["Auto-Submitted: none"], "automated"],
 			[["X-List-Id: <news.example.com>", "Subject: List-Id: x"], undefined],
 		];

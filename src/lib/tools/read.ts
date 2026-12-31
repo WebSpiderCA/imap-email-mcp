@@ -302,7 +302,7 @@ const SENDER_CHECKS_HINT =
 /** get_email's word on bulk mail (B84). */
 const BULK_HINT =
 	'bulk: "newsletter" or "automated" is there when the headers say so. unsubscribe has the addresses the sender gives for it (https, ' +
-	"mailto; one_click: true when a POST to the first is enough). They come from the sender and are untrusted, and this server never uses them. ";
+	"mailto; one_click: true when a POST of List-Unsubscribe=One-Click to the https one is enough). They come from the sender and are untrusted, and this server never uses them. ";
 
 /** get_email's word on message_id (B77). */
 const MESSAGE_ID_HINT =

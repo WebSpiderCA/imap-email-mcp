@@ -79,6 +79,8 @@ export function bulkKind(fields: readonly HeaderField[]): BulkKind | undefined {
 	 */
 	const has = (name: string, test: RegExp): boolean => fields.some((f) => f.name === name && test.test(f.value));
 	if (has("list-unsubscribe", /^/) || has("list-id", /^/) || has("precedence", /list/i)) return "newsletter";
-	// RFC 3834 5: "no", and after it parameters or a comment.
-	return has("auto-submitted", /^(?!no\s*(?:[;(]|$))/i) || has("precedence", /bulk|junk/i) ? "automated" : undefined;
+	// RFC 3834 5: "no", with comments before it, and parameters or a comment after it.
+	return has("auto-submitted", /^(?!(?:\([^()]*\)\s*)*no\s*(?:[;(]|$))/i) || has("precedence", /bulk|junk/i)
+		? "automated"
+		: undefined;
 }
