@@ -93,6 +93,18 @@ It always searches all of them. Anyone can send an email with an ID that another
 
 An ID with quotes, backslashes or letters outside ASCII, or with over 900 characters, can't be looked for. Use `uid` and `folder` for such an email.
 
+## Who sends the most mail
+
+`sender_stats` counts the emails of each sender in a folder, `INBOX` unless another is named, or in all that `all_folders` searches. `since_date` and `before_date` limit the days. `senders` lists the 50 with the most emails, each with `messages` and `newest`, when the newest arrived. `senders_not_listed` counts the other senders.
+
+- **`group_by: "domain"`** counts by the part after the `@`, so `news@shop.example` and `info@shop.example` are one sender.
+- **It counts at most 10,000 emails, the newest first,** and with `all_folders` folder by folder. When there are more, the result has `scan_limit_reached: true`, and `scanned` in place of `total_matches`. `folders_not_scanned` names the folders that it didn't reach. Fewer days give the rest.
+- **With `all_folders`,** copies of an email count once (`duplicates_skipped`), and a folder that couldn't be read is in `folders_failed`.
+- **Hidden mail counts too:** `IGNORE_SENDERS` and `HIDE_AUTOMATED` hide nothing here.
+- `no_sender` counts emails without an address in From. Anyone can write any address there, so a count is no proof of who sent the emails.
+
+Only the headers are read. Nothing is marked as read, and nothing changes. On Gmail, 10,000 emails take about 17 seconds.
+
 ## The text of an email
 
 `get_email`, `get_draft` and `get_thread` with `include_text` give an email's plain text. When it has only HTML, the text is made from that: each row of a table is a line, with a space between its cells.

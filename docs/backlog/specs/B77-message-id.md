@@ -37,3 +37,5 @@ The nit: the user's document left out the limits.
 
 **Check 1** (81d29ac): two of the same kind were left, both fixed. A header with a comment and no angle brackets, and one that begins with an ID of over 900 bytes, still gave
 an ID in `get_email` that didn't find the email.
+
+**Check 2** (2f7634a): approved. One nit is left for the end of the version, in the plan.

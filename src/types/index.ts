@@ -168,7 +168,7 @@ type SmtpSettings = {
 /**
  * Settings only the tests set on a config, to lower a limit or watch a step; never read from the environment, so the
  * server never has them. Each is read where it applies: attachmentFolder.ts, attachments.ts and tools/attachments.ts,
- * matchScan.ts, search.ts, server.ts.
+ * matchScan.ts, search.ts, senderStats.ts, server.ts.
  */
 type TestSettings = {
 	/** Lowers server.ts's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
@@ -177,6 +177,8 @@ type TestSettings = {
 	attachmentScanLimit?: number;
 	/** Lowers search.ts's DATE_FETCH_LIMIT, the most dates all_folders fetches for one folder. */
 	dateFetchLimit?: number;
+	/** Lowers senderStats.ts's SENDER_SCAN_LIMIT, the most emails one sender_stats call counts. */
+	senderScanLimit?: number;
 	/** Lowers search.ts's SORT_MESSAGE_LIMIT, the largest folder all_folders asks for UID SORT. */
 	sortMessageLimit?: number;
 	/** Lowers attachments.ts's MAX_RECEIVED_FILES, the most files received/ may hold. */

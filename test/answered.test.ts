@@ -1322,6 +1322,7 @@ describe("by itself the server names another account's address in no command, wh
 				await run("search_emails", { account: "all", unanswered: true, ...more });
 			}
 			await run("list_folders", { account: "all" });
+			await run("sender_stats", { account: "all" });
 			for (const account of ["work", "home"]) {
 				await run("get_email", { account, uid: 1 });
 				assert.equal((await run("get_thread", { account, uid: 1 })).total, 2);

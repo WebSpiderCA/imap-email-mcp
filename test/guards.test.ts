@@ -103,6 +103,7 @@ describe("rules that hold whatever the call or the server says", () => {
 			["get_email", { uid }],
 			["list_emails", {}],
 			["search_emails", { subject: "file" }],
+			["sender_stats", {}],
 		] as const) {
 			commands.length = 0;
 			const res = await call(mcp, tool, args);
