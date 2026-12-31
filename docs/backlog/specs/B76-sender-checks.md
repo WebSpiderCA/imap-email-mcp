@@ -69,3 +69,5 @@ server`, with a spam score on 24 of them once `SPAM_HEADERS` was on. 100 emails 
 The nits: `previews: false` of `get_thread` still reads headers and now says so; words in the documents; two `X-Spam-Status` headers let cPanel's ten times higher score through.
 
 **First check of the fixes** (898386b): all nine fixed. One new defect of the fixes: an email without a domain in From was said to differ. Fixed, with a test.
+
+**Second check** (7b54f3a): approved.
