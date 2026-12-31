@@ -37,3 +37,7 @@ Read-only, on Gmail and on a cPanel host, 2026-12-30: 6 checks passed on each, n
 ## Tests
 
 `test/listtexts.test.ts`, the lists of arguments and results in `test/schemas.test.ts`, and B26's own in `test/trim.test.ts`.
+
+## Review
+
+**omp's full review** (444b919): approved. It had four nits, in descriptions, documents and a comment, and all are fixed.

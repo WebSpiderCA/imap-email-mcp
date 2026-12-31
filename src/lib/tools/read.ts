@@ -194,8 +194,8 @@ type SenderStatsArgs = ArgsOf<typeof SENDER_STATS_INPUT>;
 type CheckedRead<T> = Omit<ReturnType<AccountRead>, "read"> & { read: (config: AccountConfig) => Promise<T> };
 
 /**
- * accountReads' type: each an AccountRead whose result is known. Of the server's config only MAX_BODY_CHARS is read, and by
- * list_emails IMAP_STATE_DIR.
+ * accountReads' type: each an AccountRead whose result is known. Of the server's config, list_emails and search_emails read
+ * MAX_BODY_CHARS, and list_emails also IMAP_STATE_DIR.
  */
 type AccountReads = {
 	list_folders: (args: ListFoldersArgs) => CheckedRead<FolderEntry[]>;

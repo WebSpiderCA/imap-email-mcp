@@ -17,6 +17,12 @@ them as such already. Without them, the same fault would stay for those language
 
 `test/subjects.test.ts`.
 
+## Tried on the owner's mail servers
+
+On Gmail and on a cPanel web host, 2026-12-30, with test emails in test folders. No other email changed.
+
+- A reply draft to `AW: …` keeps that subject, and a forward has `Fwd: AW: …`. Nothing was sent.
+
 ## Review
 
 **omp's full review** (3c63708): approved. It had five nits, all in documents, and all are fixed.

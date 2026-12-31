@@ -56,3 +56,9 @@ The first check of the fixes found the third one open on a server without a pref
 under a namespace's prefix belongs to it.
 
 The nits: the texts didn't say that a shared Trash and Junk are left out, what `shared_folders_skipped` counts, and one `LIST` too many before each folder was opened.
+
+## Tried on the owner's mail servers
+
+Read-only, on Gmail and on a cPanel web host, 2026-12-30.
+
+- Neither account has folders of others. The listing and `search_emails` with `shared_folders: true` work, on Gmail and with the web host's prefix.

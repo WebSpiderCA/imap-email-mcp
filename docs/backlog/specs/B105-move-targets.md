@@ -26,6 +26,12 @@ reference says so.
 
 `test/movetargets.test.ts`.
 
+## Tried on the owner's mail servers
+
+On Gmail and on a cPanel web host, 2026-12-30, with test emails in test folders. No other email changed.
+
+- A move and a copy to a folder that isn't on the list are refused, one to the listed folder works, and a list that names no folder of the account allows nothing.
+
 ## Review
 
 **omp's full review** (f37bc0f): one defect in the code, two in the documents and five nits, all fixed.

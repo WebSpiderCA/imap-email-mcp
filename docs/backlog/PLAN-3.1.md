@@ -52,7 +52,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B105** | A per-account list of the only folders that `move_email` may move to (`MOVE_TARGETS`, off by default) | S | [B105](specs/B105-move-targets.md) | Merged, #134 |
 | **B108** | Copy an email to another folder of the same account, in the organise group | S | [B108](specs/B108-copy-email.md) | Merged, #135 |
 | **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | [B106](specs/B106-subject-prefixes.md) | Merged, #136 |
-| **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | [B81](specs/B81-list-text.md) | Built |
+| **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | [B81](specs/B81-list-text.md) | Approved, #137 |
 | **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | B82 | To do |
 | **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | B83 | To do |
 | **B107** | Save a whole email as an `.eml` file in the attachment folder | S | B107 | To do |

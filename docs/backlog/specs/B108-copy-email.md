@@ -15,9 +15,11 @@
 - **A lost connection** says that the copy may be there, and not to copy again before looking: a second copy would be one more email.
 - **Folders that others share** are left to the server, which says what may be done there.
 
-## Not tried on a real mailbox
+## Tried on the owner's mail servers
 
-That needs the owner's yes, and test emails. Two real Dovecots test it on GitHub.
+On Gmail and on a cPanel web host, 2026-12-30, with test emails in test folders. No other email changed.
+
+- One and several emails are copied and the originals stay. A UID that isn't there is in `not_found`, and a copy to Trash is refused.
 
 ## Tests
 

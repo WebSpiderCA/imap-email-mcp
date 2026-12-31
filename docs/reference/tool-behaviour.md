@@ -129,7 +129,7 @@ A picture or another file written into the text or the HTML as a long `data:` ad
 
 HTML of over 524,288 characters (comments, style sheets and pasted pictures not counted), or with more than 25 quotes, lists, links and headings inside each other (fewer with very many lines in them), isn't turned into text: that could stop the server from answering for a long time. `html_skipped` then says why, next to the text there is. `get_email` with `include_html: true` gives the HTML itself; beside a plain text of over 524,288 characters, the HTML comes without that text in it and with its `cid:` links as they are. An ordinary email comes nowhere near these limits.
 
-In a conversation, `has_html: true` marks an email that has HTML but no text, for example one with only pictures.
+In a conversation, and in a list with `include_text`, `has_html: true` marks an email that has HTML but no text, for example one with only pictures.
 
 `get_email` and `get_thread` also say what your mail server found out about the sender: [Who an email is really from](configuration.md#who-an-email-is-really-from).
 
