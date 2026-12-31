@@ -72,6 +72,25 @@ describe("create_folder (B80)", () => {
 		assert.equal(untagged(sent).filter((line) => line.startsWith("CREATE")).length, 1);
 	});
 
+	it("the folders in a path that are there may be in any letter case: no second one is made beside them", async (t) => {
+		const { mcp } = await connected(t, prefixed());
+		assert.equal((await call(mcp, "create_folder", { path: "inbox.projects" })).path, "INBOX.Projects");
+		for (const [path, made] of [
+			["inbox.projects.A", "INBOX.Projects.A"],
+			["projects.a.B", "INBOX.Projects.A.B"],
+			["Inbox.New", "INBOX.New"],
+			["INBOX.new.x", "INBOX.New.x"],
+		] as const)
+			assert.deepEqual(await call(mcp, "create_folder", { path }), { path: made, created: true, separator: "." });
+		assert.match((await call(mcp, "create_folder", { path: "inbox.trash.x" })).error, /is inside Trash/);
+		assert.match(
+			(await call(mcp, "create_folder", { path: "Shared.Team.x" })).error,
+			/outside this account's own folders/,
+		);
+		const plain = await connected(t, slashed());
+		assert.equal((await call(plain.mcp, "create_folder", { path: "projects/x" })).path, "Projects/x");
+	});
+
 	it("a folder that is there is no error, in any letter case, and nothing is sent", async (t) => {
 		const { mcp, sent } = await connected(t, slashed());
 		for (const [path, found] of [
@@ -118,6 +137,12 @@ describe("create_folder (B80)", () => {
 			(await call(dotted.mcp, "create_folder", { path: "Projects/X" })).error,
 			'Error: This mail server puts "." between folders, not "/": give path as "Projects.X". Nothing was made',
 		);
+		for (const path of ["/Projects", "Projects/", "a//b", "/"])
+			assert.match(
+				(await call(dotted.mcp, "create_folder", { path })).error,
+				/puts "\." between folders, not "\/"\. Nothing was made$/,
+				path,
+			);
 		assert.deepEqual([...sent, ...dotted.sent], []);
 	});
 
@@ -126,6 +151,10 @@ describe("create_folder (B80)", () => {
 		for (const path of ["Trash.x", "INBOX.Trash.x.y", "trash.x"]) {
 			assert.match((await call(mcp, "create_folder", { path })).error, /is inside Trash \("INBOX\.Trash"\)/, path);
 		}
+		const old = slashed();
+		(old[""]?.folders?.Trash as MockFolder).folders = { Old: {} };
+		const there = await connected(t, old);
+		assert.match((await call(there.mcp, "create_folder", { path: "Trash/Old" })).error, /is inside Trash \("Trash"\)/);
 		const set = await connected(t, prefixed(), [], { IMAP_TRASH_FOLDER: "Projects" });
 		assert.match(
 			(await call(set.mcp, "create_folder", { path: "Projects.x" })).error,
@@ -144,6 +173,11 @@ describe("create_folder (B80)", () => {
 		assert.match(
 			(await call(mcp, "create_folder", { path: "shared.team.x" })).error,
 			/outside this account's own folders/,
+		);
+		assert.match(
+			(await call(mcp, "create_folder", { path: "shared.team" })).error,
+			/outside this account's own folders/,
+			"also when it is there",
 		);
 		assert.deepEqual(sent, []);
 		assert.equal((await call(mcp, "create_folder", { path: "INBOX.shared" })).created, true);

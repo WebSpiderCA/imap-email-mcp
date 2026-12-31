@@ -310,7 +310,7 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 			description:
 				"Make a new folder; on Gmail that is a label. Look at list_folders first: its paths show the separator, which is / on some " +
 				"servers and . on others (Projects/2026 or Projects.2026, also shown as INBOX.Projects.2026). The result has path, the folder as the " +
-				"other tools take it, and created: true, or already_existed: true when it was there (in any letter case), which is no error. " +
+				"other tools take it, separator, and created: true, or created: false with already_existed: true when it was there (in any letter case), which is no error. " +
 				"It can't be inside Trash. There is no tool to rename or delete a folder, so ask the user before you make one that they didn't name.",
 			input: CREATE_FOLDER_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },

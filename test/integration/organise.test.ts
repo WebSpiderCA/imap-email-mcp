@@ -149,6 +149,8 @@ for (const server of ["full", "basic"] as const) {
 			assert.deepEqual(made, { path: path(short), created: true, separator });
 			const again = await call(mcp, "create_folder", { path: path(short).toLowerCase() });
 			assert.deepEqual(again, { path: path(short), created: false, already_existed: true, separator });
+			const inner = await call(mcp, "create_folder", { path: `${path("Projects").toLowerCase()}${separator}In` });
+			assert.deepEqual(inner, { path: path(`Projects${separator}In`), created: true, separator });
 			assert.equal((await call(mcp, "move_email", { uid: one, target_folder: made.path })).moved, true);
 			assert.match((await call(mcp, "create_folder", { path: `Trash${separator}x` })).error, /is inside Trash/);
 		});

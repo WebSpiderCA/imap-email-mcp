@@ -186,8 +186,9 @@ export async function asUser<T>(user: UserName, server: DovecotName, fn: (client
 export const reset = (user: UserName, server: DovecotName = "full"): Promise<void> =>
 	asUser(user, server, async (client) => {
 		const boxes = await client.list();
-		for (const { path } of boxes.filter((box) => !STANDARD_FOLDERS.includes(box.name)))
-			await client.mailboxDelete(path);
+		// The inner ones first: Dovecot deletes no folder that has others in it.
+		const made = boxes.filter((box) => !STANDARD_FOLDERS.includes(box.name)).map((box) => box.path);
+		for (const path of made.sort((a, b) => b.length - a.length)) await client.mailboxDelete(path);
 		const standard = boxes.filter((box) => STANDARD_FOLDERS.includes(box.name)).map((box) => box.path);
 		for (const path of new Set(["INBOX", ...standard])) {
 			const { exists } = await client.mailboxOpen(path);

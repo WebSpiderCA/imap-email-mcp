@@ -41,6 +41,9 @@ export function parseNewFolder(value: unknown): string {
 	return path;
 }
 
+/** Whether a part of a path is empty, or starts or ends with a space. */
+const hasBadPart = (parts: readonly string[]): boolean => parts.some((part) => !part || part !== part.trim());
+
 /**
  * Refuse a path that would make another folder than the one that was meant.
  *
@@ -49,7 +52,7 @@ export function parseNewFolder(value: unknown): string {
  */
 function checkParts(path: string, separator: string | null): void {
 	const parts = separator ? path.split(separator) : [path];
-	if (parts.some((part) => !part || part !== part.trim())) {
+	if (hasBadPart(parts)) {
 		throw new InputError(
 			`path "${path}" has a part that is empty or that starts or ends with a space. Nothing was made`,
 		);
@@ -57,11 +60,34 @@ function checkParts(path: string, separator: string | null): void {
 	// "/" is what most people write. In a name on a server that separates with "." it is nearly always meant as the separator;
 	// the other way round it isn't: "v1.0" is a good name.
 	if (separator && separator !== USUAL_SEPARATOR && path.includes(USUAL_SEPARATOR)) {
+		const meant = path.replaceAll(USUAL_SEPARATOR, separator);
+		const hint = hasBadPart(meant.split(separator)) ? "" : `: give path as "${meant}"`;
 		throw new InputError(
-			`This mail server puts "${separator}" between folders, not "${USUAL_SEPARATOR}": give path as ` +
-				`"${path.replaceAll(USUAL_SEPARATOR, separator)}". Nothing was made`,
+			`This mail server puts "${separator}" between folders, not "${USUAL_SEPARATOR}"${hint}. Nothing was made`,
 		);
 	}
+}
+
+/**
+ * A path with its folders that are there written as the server lists them. "inbox.projects.x" would else make a second "projects" on a
+ * server that tells the cases apart, or an "INBOX.inbox" where the account's folders start with "INBOX.".
+ *
+ * @param listed The folders that are there.
+ * @param separator The server's separator; null when it has none.
+ * @param path The path, as given or with the server's prefix.
+ * @return The path, with the longest part that is a listed folder in any case as listed; the same path when none is.
+ */
+function asListed(listed: readonly ListResponse[], separator: string | null, path: string): string {
+	if (!separator) return path;
+	// Not every server lists INBOX, but each has it.
+	const paths = [...listed.map((box) => box.path), "INBOX"];
+	const parts = path.split(separator);
+	for (let length = parts.length; length > 0; length--) {
+		const start = parts.slice(0, length).join(separator);
+		const found = paths.find((one) => one === start) ?? paths.find((one) => one.toLowerCase() === start.toLowerCase());
+		if (found) return [found, ...parts.slice(length)].join(separator);
+	}
+	return path;
 }
 
 /**
@@ -70,7 +96,8 @@ function checkParts(path: string, separator: string | null): void {
  *
  * @param client The connected client.
  * @param config The account's config, for its Trash folder.
- * @param path The folder's path, from parseNewFolder; the server's prefix (`INBOX.`) may be left out.
+ * @param path The folder's path, from parseNewFolder; the server's prefix (`INBOX.`) may be left out. The folders in it that are there
+ *   may be in any letter case.
  * @return A promise of the result. Rejects with InputError, before anything is sent, for a path that isn't one on this server
  *   (checkParts), that is outside the account's own folders, or that is inside Trash; with an ImapError that has the server's
  *   words when it refuses; and with imapflow's error when it asks to wait, or when LIST fails or the connection is lost. Making it
@@ -83,7 +110,9 @@ export async function createFolder(
 ): Promise<NewFolder> {
 	const listed = await client.list();
 	const separator = listed.find((box) => box.delimiter)?.delimiter ?? null;
-	const wanted = await resolveFolder(client, path);
+	// Before and after the server's prefix is added, since the path may have it already, in another case.
+	const named = asListed(listed, separator, path);
+	const wanted = asListed(listed, separator, await resolveFolder(client, named));
 	/** The listed folder of this path, in any case: most servers take the two for one, and where not, one of them is a slip. */
 	const existing = (): ListResponse | undefined => {
 		const usable = listed.filter((box) => !hasFlag(box.flags, "\\Noselect") && !hasFlag(box.flags, "\\NonExistent"));
@@ -91,20 +120,16 @@ export async function createFolder(
 			usable.find((box) => box.path === wanted) ?? usable.find((box) => box.path.toLowerCase() === wanted.toLowerCase())
 		);
 	};
-	const found = existing();
-	if (found) return { path: found.path, created: false, already_existed: true, separator };
-	checkParts(path, separator);
-	if (isNamedShared(client, path) || ownerOf(client, wanted)) {
+	if (isNamedShared(client, named) || ownerOf(client, wanted)) {
 		throw new InputError(
 			`"${path}" is outside this account's own folders, where others would see it. Nothing was made`,
 		);
 	}
 	// The one that is set, and also the server's own: that one is emptied whatever the setting says.
-	const asFound = { folders: { ...config.folders, trash: null } };
-	for (const trash of [
-		await resolveSpecialFolder(client, config, "trash"),
-		await resolveSpecialFolder(client, asFound, "trash"),
-	]) {
+	const trashes = [await resolveSpecialFolder(client, config, "trash")];
+	if (config.folders.trash)
+		trashes.push(await resolveSpecialFolder(client, { folders: { ...config.folders, trash: null } }, "trash"));
+	for (const trash of trashes) {
 		if (!trash || !separator) continue;
 		const inTrash = (await resolveFolder(client, trash)).toLowerCase() + separator;
 		if (wanted.toLowerCase().startsWith(inTrash)) {
@@ -113,6 +138,10 @@ export async function createFolder(
 			);
 		}
 	}
+	const found = existing();
+	if (found) return { path: found.path, created: false, already_existed: true, separator };
+	// Only now: a folder that is there may have such a name.
+	checkParts(path, separator);
 	try {
 		const { created } = await client.mailboxCreate(wanted);
 		return { path: wanted, created, ...(created ? {} : { already_existed: true }), separator };

@@ -101,7 +101,7 @@ export function ownerOf(client: object, path: string): FolderOwner | undefined {
 }
 
 /**
- * Whether a name starts like a folder outside the account's own tree, also when there is none of that name: resolveFolder then
+ * Whether a name starts like a folder outside the account's own tree, in any letter case, also when there is none of that name: resolveFolder then
  * takes it as one of the account's own.
  *
  * @param client The connected client, or a test's own.
@@ -110,7 +110,12 @@ export function ownerOf(client: object, path: string): FolderOwner | undefined {
  */
 export function isNamedShared(client: object, name: string): boolean {
 	const { ownPrefix, others } = connections.get(client) ?? { ownPrefix: "", others: [] };
-	return !!ownPrefix && !name.startsWith(ownPrefix) && others.some(({ prefix }) => prefix && name.startsWith(prefix));
+	const lower = name.toLowerCase();
+	return (
+		!!ownPrefix &&
+		!name.startsWith(ownPrefix) &&
+		others.some(({ prefix }) => prefix && lower.startsWith(prefix.toLowerCase()))
+	);
 }
 
 /**
