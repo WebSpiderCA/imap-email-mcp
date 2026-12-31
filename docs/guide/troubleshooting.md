@@ -451,7 +451,7 @@ inline: true needs index: the attachment's index in get_email's attachments
 Attachment <n> of UID <uid> <why>: inline: true gives only PNG, JPEG, GIF and WebP images
 ```
 
-`download_attachment` shows one image at a time, of at most 5 MiB. What a file is, is told by its bytes, whatever its name says. Any other file can be [saved](../reference/configuration.md#saving-attachments).
+`download_attachment` shows one image at a time, of at most 5 MiB. The email must call the file an image or give no type, and its bytes must be one of these. Any other file can be [saved](../reference/configuration.md#saving-attachments).
 
 ### A folder can't be opened
 

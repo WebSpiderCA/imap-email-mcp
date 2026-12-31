@@ -29,3 +29,7 @@ On Gmail and on a cPanel web host, 2026-12-30: all checks passed on both, none f
 ## Tests
 
 `test/inlineimage.test.ts`; the lists in `test/config.test.ts`, `test/schemas.test.ts` and `test/plugin.test.ts`; and `test/docs.test.ts` for a tool that does less without a setting.
+
+## Review
+
+**omp's full review** (a1d28ed): the code is as it should be. Three sentences in the documents weren't true any more, and it had four nits, in documents and a comment. All are fixed.

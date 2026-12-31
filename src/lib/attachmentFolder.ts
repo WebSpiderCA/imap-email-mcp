@@ -91,7 +91,7 @@ const READ_OUTBOX = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0) | (fsCo
 /** Bytes per read while a file is read from outbox/. */
 const READ_CHUNK = 1024 * 1024;
 
-/** The error every attachment tool and argument gives when the account has no ATTACHMENT_DIR. */
+/** The error that listing, saving and attaching files give when the account has no ATTACHMENT_DIR. */
 export const ATTACHMENTS_DISABLED =
 	"Attachments are disabled on this server (set ATTACHMENT_DIR to the folder for them).";
 
