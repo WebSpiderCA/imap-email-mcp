@@ -1,0 +1,25 @@
+# B89: live smoke test
+
+**Size:** M. **Decisions:** D95. In 3.1. **Base:** B110.
+
+## What it does
+
+`npm run smoke` starts the built server over stdio, as a client does, and tries every tool against one real mailbox. A person runs it before a release; CI never does. [CONTRIBUTING.md](../../../CONTRIBUTING.md#the-live-smoke-test) says how.
+
+## How
+
+- **`scripts/smoke.js`** finds the account that `SMOKE_ACCOUNT` names with the server's own code, and gives the server that account's settings alone. Permanent delete is always off. Sending is off without `SMOKE_SEND=true`, and `SEND_LIMIT` is 2 with it.
+- **It writes only what is its own:** two folders with the time in their names, five emails written with IMAP's APPEND, one draft, and with sending two emails to the account's own address. Each has a random word in its subject. The clean-up takes only emails with that word.
+- **It checks with a connection of its own,** read-only, where a tool's own answer wouldn't prove anything: that an email is in one folder and no longer in the other, that a file has the same bytes.
+- **It can't forget a tool:** the last checks compare the tools it called with those the server lists, and the audit log with the calls that change something.
+- **Results** have no address and no text of an email. Errors lose addresses, quoted words and what is in parentheses. Only the test's own two folder names are printed.
+
+A mail server without MOVE leaves each moved email in its folder, flagged as deleted. The test can't remove those, so it leaves the folders and says so.
+
+## Tried
+
+On Gmail and a cPanel web host, 2026-12-31, without sending and with `SMOKE_KEEP_FOLDERS=true`: all checks passed on both, in about 61 and 17 seconds. With sending: only against the mock servers so far.
+
+## Tests
+
+`test/smoke.test.ts` runs the script against mock mail servers: the mailbox is as it was, two emails go to the account alone, nothing is sent unasked, a failing tool is named and all is still cleaned up, and nothing happens without `SMOKE_ACCOUNT`.
