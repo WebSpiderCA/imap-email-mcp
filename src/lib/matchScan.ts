@@ -77,7 +77,7 @@ export class MatchScan {
 	 * Create it, with nothing checked.
 	 *
 	 * @param want has_attachment's answer looked for; undefined when it isn't asked.
-	 * @param others The owner's addresses in the other accounts, lower-case; empty when their mail isn't left out.
+	 * @param others The owner's addresses in the other accounts, in ownForm; empty when their mail isn't left out.
 	 * @param budget The most messages to check, and as many again for a total: a whole number of at least 0
 	 *   (attachmentScanBudget), or scanMatches would never end.
 	 * @param hideAutomated Whether automated mail is left out here, and counted (default false).

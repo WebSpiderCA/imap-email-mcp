@@ -230,6 +230,10 @@ export type AccountConfig = TestSettings & {
 	smtp: SmtpSettings;
 	/** EMAIL_FROM, else SMTP_USER, else IMAP_USER. */
 	from: string | undefined;
+	/** SEND_AS (B90): the other addresses that the account may send as; null when unset. */
+	sendAs: { name: string; address: string }[] | null;
+	/** REPLY_FROM_ALIAS (B90): a reply to an email that came to one of them is from it. */
+	replyFromAlias: boolean;
 	/** ALLOW_SEND: sending tools exist only when true. */
 	allowSend: boolean;
 	/** ALLOW_PERMANENT_DELETE: delete_email's permanent=true is allowed only when true. */
@@ -345,6 +349,8 @@ export type ToolView = {
 	anyIgnoreSenders: boolean;
 	/** Whether there is more than one account (a file or numbered variables may hold only one). */
 	severalAccounts: boolean;
+	/** Whether any account has SEND_AS. */
+	sendAs: boolean;
 	/** Whether any account has ATTACHMENT_DIR. */
 	attachmentDir: boolean;
 	/** Whether any account has PDF_TEXT. */

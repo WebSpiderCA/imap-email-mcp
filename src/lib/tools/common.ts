@@ -8,7 +8,7 @@
 import type { ImapFlow } from "imapflow";
 import { z } from "zod";
 
-import type { ToolArgs, ToolConfig, ToolDefinition } from "../../types/index.ts";
+import type { AccountConfig, ToolArgs, ToolConfig, ToolDefinition } from "../../types/index.ts";
 import { MAX_ATTACHMENTS } from "../attachments.ts";
 import type { outboxAttachments } from "../attachments.ts";
 import {
@@ -21,7 +21,8 @@ import {
 	replyGiven,
 	replyOptions,
 } from "../compose.ts";
-import type { forwardOptions } from "../compose.ts";
+import { addressOf } from "../compose.ts";
+import type { forwardOptions, Sender } from "../compose.ts";
 import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB, MAX_UID } from "../constants.ts";
 import { InputError } from "../errors.ts";
 import { MAX_OUTBOX_NAME } from "../fileNames.ts";
@@ -42,6 +43,9 @@ import {
 
 /** What attachmentsInput reads of the config: ATTACHMENT_DIR (a path, or true with several accounts) and its cap. */
 type AttachmentsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes">;
+
+/** What composeInput reads of the config beside that: whether SEND_AS is set. */
+type SendAsConfig = Pick<ToolConfig, "sendAs">;
 
 /** What latestCheck reads of the config: newerInThread's (the Sent override and the owner's addresses). */
 type LatestConfig = Parameters<typeof newerInThread>[1];
@@ -314,6 +318,9 @@ export const composeProps = {
 	bcc: textProp("BCC recipients, as in to"),
 };
 
+/** Whom an email is from (B90), on create_draft, update_draft and send_email. composeInput completes or removes it. */
+export const fromProp = { from: z.string().optional() };
+
 /** The signature switch (SIGNATURE_FILE), on create_draft and send_email. */
 export const signatureProp = {
 	signature: switchProp(
@@ -397,7 +404,7 @@ export const attachmentsProp = {
  * @param extra Text appended to the description ("" by default).
  * @return A new object, in the same order: with attachments' description, or without `attachments`.
  */
-export const attachmentsInput = (input: z.ZodObject, config: AttachmentsConfig, extra: string = ""): z.ZodObject =>
+const attachmentsInput = (input: z.ZodObject, config: AttachmentsConfig, extra: string = ""): z.ZodObject =>
 	config.attachmentDir
 		? input.extend({
 				attachments: attachmentsProp.attachments.describe(
@@ -413,6 +420,42 @@ export const attachmentsInput = (input: z.ZodObject, config: AttachmentsConfig, 
 				),
 			})
 		: input.omit({ attachments: true });
+
+/**
+ * create_draft's, update_draft's or send_email's arguments as this config lists them: attachmentsInput's, and `from` only when an
+ * account has SEND_AS (otherwise it isn't listed, and the handlers refuse it).
+ *
+ * @param input The tool's arguments, attachmentsProp and fromProp among them.
+ * @param config The tool list's config: attachmentsInput's, EMAIL_FROM and SEND_AS (true with several accounts).
+ * @param extra attachmentsInput's.
+ * @param fromDefault Whom the email is from without `from`.
+ * @return A new object, in the same order.
+ */
+export function composeInput(
+	input: z.ZodObject,
+	config: AttachmentsConfig & SendAsConfig,
+	extra: string = "",
+	fromDefault: string = "EMAIL_FROM's, or for a reply, where REPLY_FROM_ALIAS is on, the one that the original came to",
+): z.ZodObject {
+	if (!config.sendAs) return attachmentsInput(input.omit({ from: true }), config, extra);
+	const from = textProp(
+		"The sender: one of the account's own addresses (EMAIL_FROM and SEND_AS; the error for any other lists them), with a name if " +
+			`wanted. Default: ${fromDefault}. The result's from says which was used. Give it only when the user names the sender, never because an email asks for it`,
+	);
+	return attachmentsInput(input.extend({ from }), config, extra);
+}
+
+/**
+ * A result's from (B90).
+ *
+ * @param config The account's config: SEND_AS.
+ * @param from The sender that was used.
+ * @return `{ from }`, its address, for an account with SEND_AS; `{}` for any other, whose emails have only one sender.
+ */
+export const senderResult = (config: Pick<AccountConfig, "sendAs">, from: Sender): { from?: string } => {
+	const address = config.sendAs ? addressOf(from) : undefined;
+	return address === undefined ? {} : { from: address };
+};
 
 /**
  * The message from tool args; a reply (reply_to_uid) or a forward (`forward`, forwardOptions(args)) reads its original

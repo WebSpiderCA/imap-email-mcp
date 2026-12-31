@@ -61,7 +61,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B86** | `check_account`: login, latency, capabilities, quota, the special folders found and the Sent-copy decision, with no message content | S | [B86](specs/B86-check-account.md) | Approved, #141 |
 | **B87** | A per-account send limit (`SEND_LIMIT`, messages per hour), so a looping assistant can't flood anyone | S | B87 | To do |
 | **B88** | An audit log of acting tools (`AUDIT_LOG_DIR`, off by default): what was done to which message, never the content, with an optional reason from the assistant | S–M | B88 | To do |
-| **B90** | Send-as aliases: a per-account `SEND_AS` allowlist, and `from` on the composing tools, which must match it; the aliases count as the account's own addresses | S | B90 | To do |
+| **B90** | Send-as aliases: a per-account `SEND_AS` allowlist, and `from` on the composing tools, which must match it; the aliases count as the account's own addresses | S | [B90](specs/B90-send-as.md) | Approved, #144 |
 | **B110** | An installer file for Claude Desktop (`.mcpb`), attached to each release | M | B110 | To do |
 | **B89** | A live smoke test (`npm run smoke`, never in CI) driving every tool against a real account inside its own scratch folder | M | B89 | To do |
 
@@ -560,3 +560,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D88 | 2026-12-30 | Claude (B86): a login that fails is in `check_account`'s result, and not an error of the call, so that one broken account doesn't hide what is known of the rest. `problems` has every fault in words. The connect and the login are one time, since the mail library doesn't tell them apart. |
 | D89 | 2026-12-30 | Claude (B84): the unsubscribe addresses are in `get_email` only, since a list of 20 newsletters would carry up to 80,000 characters of them. `hide_automated` still hides an email with `Auto-Submitted: no`, which has no mark: a mail server's search can't tell it apart. |
 | D90 | 2026-12-30 | Claude (B85): flowed text, several text parts, and HTML's links, lists and tables were right already, so they only got tests. A bounce's report has a mark of its own: as more of the body (`body_part`) a forward would leave it out. An email in an S/MIME signature isn't encrypted, and `no_text` says so. |
+| D91 | 2026-12-30 | Claude (B90): a draft from an address of `SEND_AS` keeps it when `update_draft` gives no `from`, and `send_draft` gives the server that address as the sender, so that refusals go back to it. With `REPLY_FROM_ALIAS`, a reply is from `EMAIL_FROM` when the original went to the account's own address too. The result has `from` only for an account with `SEND_AS`. |
