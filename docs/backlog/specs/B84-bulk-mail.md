@@ -36,3 +36,5 @@ On Gmail and on a cPanel web host, 2026-12-30, with the built program and readin
   Now both read it without.
 - **`Auto-Submitted: (a comment) no`** was marked as automated. A comment before the word is allowed (RFC 3834 5).
 - The nits: the documents didn't name `Auto-Submitted: no` as the exception; the test on `List-Id` would have passed without the filter; what one-click needs was put loosely; and `list_drafts`, which has the mark too, wasn't in this spec.
+
+**Check 1** (c365485): approved, with nothing new. A comment within a comment before the `no` is still not understood: rare, and it only gives a mark too many.
