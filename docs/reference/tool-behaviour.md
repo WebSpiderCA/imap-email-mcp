@@ -105,6 +105,17 @@ An ID with quotes, backslashes or letters outside ASCII, or with over 900 charac
 
 Only the headers are read. Nothing is marked as read, and nothing changes. On Gmail, 10,000 emails take about 17 seconds.
 
+## Does the account work
+
+`check_account` logs in and says what it found. With `account: "all"` it does so for each account. `ok: false` comes with `problems`, a list in words. A login that fails is in there too, and is no error of the call.
+
+- **`imap`** has `login` (`accepted` or `failed`), `ms`, how long it took, and `encryption`: `tls_from_start`, `starttls` or `none`. `capabilities` lists what the mail server can do of the things that matter here, such as `MOVE` and `UIDPLUS`.
+- **`folders`** names the folders used as `drafts`, `sent` and `trash`, or `null` when there is none. One that a setting names is looked for, too.
+- **`quota`** has `used_bytes`, `limit_bytes` and `used_percent`, when the mail server tells them.
+- **With `ALLOW_SEND`** it logs in to the SMTP server as well, and sends nothing. `smtp` has the same fields. Its `login` can also be `not offered`: such a server takes email without one. `sent_copy` says what becomes of the copy of a sent email.
+
+It reads no email, opens no folder and changes nothing. It shows no password, and not the name you log in with, unless the mail server's own words have it. A server that is silent for `IMAP_CONNECTION_TIMEOUT` (15 seconds) ends its part. After a refused login, correct the setting before you try again, since a mail server can lock an account after several.
+
 ## Keywords
 
 A keyword is a mark of your own on an email, such as `$todo`. `mark_email` sets it with `add_keywords` and takes it away with `remove_keywords`, each a list of up to 20. Other mail programs see it too: Thunderbird shows some as tags.

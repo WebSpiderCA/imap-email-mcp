@@ -272,7 +272,7 @@ With several accounts every tool takes `account`, the name, and needs it. The se
 
 ### Reading several accounts in one call
 
-`list_folders`, `list_emails`, `search_emails` and `sender_stats` also take `account: "all"`, which is every account in the order you set them up, or a list of names (`["work", "home"]`), which is read in that order. Every other tool takes one account, so no call changes two mailboxes.
+`list_folders`, `list_emails`, `search_emails`, `sender_stats` and `check_account` also take `account: "all"`, which is every account in the order you set them up, or a list of names (`["work", "home"]`), which is read in that order. Every other tool takes one account, so no call changes two mailboxes.
 
 The accounts are read one after another. Every other argument counts for each account, as it would alone. The result has one entry for each:
 
@@ -289,7 +289,7 @@ The accounts are read one after another. Every other argument counts for each ac
 }
 ```
 
-- **An account that fails** has its `error` and is named in `accounts_failed`. It is never shown as an empty inbox. A folder that only some accounts have fails only for the others.
+- **An account that fails** has its `error` and is named in `accounts_failed`. Only `check_account` gives a failed connection or login as a result, with `ok: false` and `problems`. It is never shown as an empty inbox. A folder that only some accounts have fails only for the others.
 - **At most 100 emails are listed in one call.** An account is read only while the emails listed so far and `limit` come to 100 or less. With the usual `limit` of 20, that is at least five accounts. The others have `not_read`, and a smaller `limit` reaches more of them.
 - **A mail server that stops answering doesn't hold up the others for long.** In such a call, a command that gets nothing from the server for `IMAP_CONNECTION_TIMEOUT` (15 seconds) fails that account, and not only after `IMAP_SOCKET_TIMEOUT` (5 minutes), unless that is the shorter one. A server that keeps sending has 10 minutes for the whole of its account, or `IMAP_SOCKET_TIMEOUT` if you set that longer. A call for one account has no limit on its whole time, and keeps the longer limit, so a slow account can still be read by its name.
 - **A bad list is refused before anything is read:** an unknown name, a name given twice, or an empty list.
@@ -303,7 +303,7 @@ A client gives the model the name and description of every tool, often with each
 
 | Group         | Tools                                                                                                                           |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`                                       |
+| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`, `check_account`                      |
 | `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                                                       |
 | `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                                                      |
 | `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                                                        |

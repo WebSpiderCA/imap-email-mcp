@@ -1,4 +1,4 @@
-// B22: the read tools across accounts. list_folders, list_emails, search_emails and sender_stats take account: "all" or a list of
+// B22: the read tools across accounts. list_folders, list_emails, search_emails, sender_stats and check_account take account: "all" or a list of
 // names; the accounts are read one after another, each over its own connection, and the result is grouped by account,
 // a failed account listed as failed (never as empty), the accounts past the total cap listed as not read. Every other
 // tool takes one account. Each account has its own mock IMAP server, accepting only its own user and password.
@@ -147,7 +147,7 @@ describe("reads across accounts (B22)", () => {
 		for (const tool of tools) {
 			const prop = tool.inputSchema.properties.account;
 			assert.ok(tool.inputSchema.required.includes("account"), tool.name);
-			if (["list_folders", "list_emails", "search_emails", "sender_stats"].includes(tool.name)) {
+			if (["list_folders", "list_emails", "search_emails", "sender_stats", "check_account"].includes(tool.name)) {
 				assert.deepEqual(
 					prop.anyOf,
 					[
@@ -172,7 +172,7 @@ describe("reads across accounts (B22)", () => {
 				assert.deepEqual([prop.type, prop.enum], ["string", ["work", "home", "side"]], tool.name);
 				assert.match(
 					prop.description,
-					/one account, never "all" or a list \(only list_folders, list_emails, search_emails, sender_stats read several\)/,
+					/one account, never "all" or a list \(only list_folders, list_emails, search_emails, sender_stats, check_account read several\)/,
 					tool.name,
 				);
 			}
@@ -381,22 +381,22 @@ describe("reads across accounts (B22)", () => {
 			[
 				"get_email",
 				{ account: "all", uid: 1 },
-				`Error: get_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats read several (${list})`,
+				`Error: get_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (${list})`,
 			],
 			[
 				"get_thread",
 				{ account: ["work"], uid: 1 },
-				`Error: get_thread takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats read several (${list})`,
+				`Error: get_thread takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (${list})`,
 			],
 			[
 				"send_email",
 				{ account: "all", to: "x@example.com", subject: "s", body: "b" },
-				`Error: send_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats read several (${list})`,
+				`Error: send_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (${list})`,
 			],
 			[
 				"move_email",
 				{ account: ["work", "home"], uid: 1, target_folder: "Archive" },
-				`Error: move_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats read several (${list})`,
+				`Error: move_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (${list})`,
 			],
 		];
 		for (const [tool, args, error] of cases) {
@@ -710,7 +710,7 @@ describe("reads across accounts with one account (B22)", () => {
 			});
 			assert.equal(
 				(await call(single, "get_email", { account: "all", uid: 1 })).error,
-				'Error: get_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats read several (the accounts are default)',
+				'Error: get_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (the accounts are default)',
 			);
 			assert.equal(
 				(await call(numbered, "list_emails", { account: ["default"] })).error,

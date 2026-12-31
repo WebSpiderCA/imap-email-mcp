@@ -158,7 +158,7 @@ Ask:
 
 **From now on, say which account you mean:** "draft a reply from work", "search home for the invoice". The assistant has to name an account in every call. If it leaves the name out, the server refuses the call and lists the names. It never guesses.
 
-- The tools `list_folders`, `list_emails`, `search_emails` and `sender_stats` can read all accounts in one call.
+- The tools `list_folders`, `list_emails`, `search_emails`, `sender_stats` and `check_account` can read all accounts in one call.
 - Every other tool works on one account at a time, so one call never changes two mailboxes.
 - A call for all accounts lists at most 100 emails together. With the usual 20 for each account, at least five accounts are read. The result says which weren't: ask for fewer from each, or for those by name.
 

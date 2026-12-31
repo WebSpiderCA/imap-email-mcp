@@ -1,6 +1,6 @@
 /**
  * IMAP Email MCP Server (Enterprise Fork): the read group's tools (B16): list_folders, list_emails, get_email,
- * search_emails, get_thread, sender_stats.
+ * search_emails, get_thread, sender_stats, check_account.
  *
  * @license MIT
  */
@@ -18,6 +18,7 @@ import type {
 	ToolConfig,
 	ToolSpec,
 } from "../../types/index.ts";
+import { type AccountCheck, checkAccount } from "../accountCheck.ts";
 import { findFolders, markChecked, readState, serverId } from "../checkState.ts";
 import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
 import { accountName } from "../config.ts";
@@ -190,6 +191,9 @@ type ListingArgs = Pick<
 /** sender_stats' arguments (untrusted). */
 type SenderStatsArgs = ArgsOf<typeof SENDER_STATS_INPUT>;
 
+/** check_account's arguments: none. */
+const CHECK_ACCOUNT_INPUT = z.object({});
+
 /** An AccountRead's result (types/index.ts) whose `read` resolves to a known type. */
 type CheckedRead<T> = Omit<ReturnType<AccountRead>, "read"> & { read: (config: AccountConfig) => Promise<T> };
 
@@ -202,6 +206,7 @@ type AccountReads = {
 	list_emails: (args: ListEmailsArgs, server: Pick<Config, "stateDir" | "maxBodyChars">) => CheckedRead<EmailsResult>;
 	search_emails: (args: SearchEmailsArgs, server: Pick<Config, "maxBodyChars">) => CheckedRead<SearchResult>;
 	sender_stats: (args: SenderStatsArgs) => CheckedRead<SenderStats>;
+	check_account: () => CheckedRead<AccountCheck>;
 };
 
 /** list_emails' description with IMAP_STATE_DIR set (B23). */
@@ -681,12 +686,12 @@ const accountQuery =
 
 /**
  * The read group's tool definitions, in this order: list_folders, list_emails, get_email, search_emails, get_thread,
- * sender_stats. All are read-only. The bounds the descriptions and schemas state are the constants the code applies.
+ * sender_stats, check_account. All are read-only. The bounds the descriptions and schemas state are the constants the code applies.
  *
  * @param config The tool list's config. With `stateDir` set, list_emails has new_only and mark_checked and its
  *   description explains them; with an ignore list (hidingHint), list_emails' and search_emails' descriptions say so;
  *   `maxBodyChars` is stated as max_chars' default (get_email) and as include_text's budget (get_thread).
- * @return A new list each call, of the six definitions. Throws TypeError when `config` is null or undefined.
+ * @return A new list each call, of the seven definitions. Throws TypeError when `config` is null or undefined.
  */
 export function readTools(config: ReadToolsConfig): ToolSpec[] {
 	const emailsOutput = config.stateDir ? LIST_EMAILS_OUTPUT : FOLDER_OUTPUT;
@@ -833,6 +838,18 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"From is what each sender wrote, so it isn't proof of who sent an email. Changes nothing and marks nothing read." +
 				UNTRUSTED,
 			input: SENDER_STATS_INPUT,
+			annotations: { readOnlyHint: true },
+		},
+		{
+			name: "check_account",
+			description:
+				"Check whether the account works, when a call failed or after a change of the settings. ok: false comes with problems, each in " +
+				"words. Reports the IMAP login (login, ms, encryption, and those of the server's capabilities that matter here), which folders " +
+				"are used as drafts, sent and trash (null: none found), and quota, how much space is used, when the server tells it. Where " +
+				"sending is on, also the SMTP login, without sending anything, and sent_copy: what becomes of the copy of a sent email. " +
+				"Reads no email and changes nothing. A failed login doesn't get better by trying again: tell the user what problems says, " +
+				"since a mail server can lock an account after several.",
+			input: CHECK_ACCOUNT_INPUT,
 			annotations: { readOnlyHint: true },
 		},
 	];
@@ -1146,6 +1163,15 @@ export const accountReads: AccountReads = {
 				),
 		};
 	},
+
+	/**
+	 * check_account: whether the account works (checkAccount). No folder is opened.
+	 *
+	 * @return `limit` 0, since no message is listed, and `read`: a promise of the check, in which a failed login is a result.
+	 */
+	check_account(): CheckedRead<AccountCheck> {
+		return { limit: 0, read: checkAccount };
+	},
 };
 
 /**
@@ -1262,5 +1288,15 @@ export const readHandlers = {
 	 */
 	async sender_stats(config: AccountConfig, args: SenderStatsArgs): Promise<SenderStats> {
 		return accountReads.sender_stats(args).read(config);
+	},
+
+	/**
+	 * check_account: whether the account works (accountReads.check_account).
+	 *
+	 * @param config The account's config.
+	 * @return A promise of the check.
+	 */
+	async check_account(config: AccountConfig): Promise<AccountCheck> {
+		return accountReads.check_account().read(config);
 	},
 };
