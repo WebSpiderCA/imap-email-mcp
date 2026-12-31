@@ -56,7 +56,7 @@ In Claude Code, use [the line from Getting started](getting-started.md#claude-co
 
 - `IMAP_ACCOUNTS_FILE` lets one assistant read all the mailboxes in the file, so an email in one can try to steer what it says about the others.
 - `IMAP_STATE_DIR` lets the assistant mark mail as checked, so that the next check skips it. Give the full path of a folder in your own user folder. The server makes the folder. It writes a file there with your account and folder names, and no email text.
-- `IMAP_TOOLS` with `read` opens nothing. It leaves only the six reading tools, so this entry can't send, delete, move or draft, even when an account in the file may send.
+- `IMAP_TOOLS` with `read` opens nothing. It leaves only the seven reading tools, so this entry can't send, delete, move or draft, even when an account in the file may send.
 
 [Security](security.md#what-each-setting-opens) has more on each.
 

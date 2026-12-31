@@ -123,6 +123,7 @@ async function foldersOf(
 		});
 		if (status) continue;
 		folders[kind] = null;
+		if (kind === "sent" && !needsSent) continue;
 		problems.push(
 			`${setting} is "${path}", which the mail server couldn't open${serverSaid(client, "STATUS")}, so ${FOLDER_USES[kind]} (list_folders has the names)`,
 		);

@@ -146,7 +146,8 @@ describe("check_account (B86)", () => {
 		closers.push(() => mcp.close());
 		const from = performance.now();
 		const res = await check(mcp);
-		assert.ok(performance.now() - from < 10_000);
+		// One after the other, the two would take 2 seconds at least.
+		assert.ok(performance.now() - from < 1900);
 		assert.deepEqual([res.ok, res.imap.login, res.smtp.login], [false, "failed", "failed"]);
 		assert.deepEqual(
 			res.problems.map((p) => p.slice(0, 6)),
@@ -164,6 +165,19 @@ describe("check_account (B86)", () => {
 			res.problems[0] as string,
 			/^IMAP_TRASH_FOLDER is "INBOX\.Nowhere", which the mail server couldn't open.*so delete_email can't move email to Trash/,
 		);
+		// Nothing would be saved in Sent, so it needn't be there: it is only shown as missing.
+		const smtp = await startSmtp();
+		closers.push(() => new Promise<void>((resolve) => smtp.server.close(resolve)));
+		const noCopy = { ...sendEnv(smtp), SMTP_SAVE_SENT: "false" };
+		for (const [env, isProblem] of [
+			[{}, false],
+			[noCopy, false],
+			[sendEnv(smtp), true],
+		] as const) {
+			const other = await check((await start("plain", { ...env, IMAP_SENT_FOLDER: "INBOX.Nowhere" })).mcp);
+			assert.deepEqual([other.ok, other.folders.sent], [!isProblem, null]);
+			assert.equal(other.problems?.length ?? 0, isProblem ? 1 : 0);
+		}
 		const patch = mock.method(ImapFlow.prototype, "list", async () => []);
 		try {
 			const bare = await start("plain");
@@ -175,8 +189,6 @@ describe("check_account (B86)", () => {
 				problems.map((p) => p.replace(/,.*/, "")),
 				["No drafts folder was found", "No trash folder was found"],
 			);
-			const smtp = await startSmtp();
-			closers.push(() => new Promise<void>((resolve) => smtp.server.close(resolve)));
 			const sending = await check((await start("plain", sendEnv(smtp))).mcp);
 			assert.equal(sending.problems.length, 3);
 			assert.equal(sending.sent_copy, "not saved");

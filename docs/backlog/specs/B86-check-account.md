@@ -11,7 +11,7 @@ A new tool, `check_account`, in the `read` group, without arguments but for the 
 - **SMTP, only with `ALLOW_SEND`:** `checkSmtp` in `smtpClient.ts` uses nodemailer's `verify`: EHLO, STARTTLS where it applies, AUTH and QUIT. The errors are `sendMessage`'s, but speak only of the password. The server may be silent for
   `IMAP_CONNECTION_TIMEOUT`, and has 45 seconds in all; nodemailer's own limits are minutes.
 - **A server without a login** isn't a fault: a local relay is one, and email goes out through it.
-- **What isn't shown:** the login name, the hosts and the passwords. An error can quote the mail server's words, as everywhere.
+- **What isn't shown:** the login name and the passwords. A connection's error can name the host, and quotes the mail server's words, as everywhere.
 
 ## Tried on the owner's mail servers
 
@@ -21,3 +21,12 @@ logins were accepted and nothing was sent, a Trash folder in the settings that i
 ## Tests
 
 `test/checkaccount.test.ts`; the lists in `test/config.test.ts`, `test/schemas.test.ts`, `test/accounts.test.ts` and `test/multiread.test.ts`; `test/logging.test.ts` and `test/answered.test.ts`, which call every tool.
+
+## Review
+
+**Full review** (49e6073): not approved, with one defect and six nits. All are fixed but one.
+
+- A folder in `IMAP_SENT_FOLDER` that isn't there was a problem also when no copy of a sent email is saved. It is only shown as missing then.
+- The nits: the text on several accounts didn't say that `check_account` gives a failed login as a result; a test passed when the two logins were made one after the other; the number of tools in two guides; two tools missing in `.env.example`; and this spec
+  said that hosts are never shown.
+- Left: the sizes in `docs/guide/saving-tokens.md`, which `npm run docs:sizes` measures again for each release.
