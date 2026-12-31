@@ -284,7 +284,7 @@ describe("the log file (B61)", () => {
 
 	it("holds 10 MiB", () => {
 		const path = join(newFolder(), "imap.log");
-		writeFileSync(path, Buffer.alloc(10 * 1024 * 1024 - 100, "x"), { mode: 0o600 });
+		writeFileSync(path, `${"x".repeat(10 * 1024 * 1024 - 101)}\n`, { mode: 0o600 });
 		const file = new LogFile(path);
 		file.append(LINE);
 		assert.equal(statSync(path).size, 10 * 1024 * 1024);

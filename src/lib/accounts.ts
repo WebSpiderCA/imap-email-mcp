@@ -670,16 +670,17 @@ function readAccountsFile(path: string): FileResult {
 }
 
 /**
- * Every setting's single-account name in a message, longest first so IMAP_PASSWORD never matches inside
- * IMAP_PASSWORD_CREDENTIAL; a quoted value ("...", JSON-escaped) is matched whole first, so a setting name inside the
- * operator's value is left as written.
+ * A pattern for settings' names in a message, longest first so IMAP_PASSWORD never matches inside IMAP_PASSWORD_CREDENTIAL; a
+ * quoted value ("...", JSON-escaped) is matched whole first, so a setting name inside someone's value isn't found.
+ *
+ * @param names The settings.
+ * @return The pattern, for all matches; its first group has the name, and nothing for a quoted value.
  */
-const SETTING_NAMES = new RegExp(
-	`"(?:[^"\\\\]|\\\\.)*"|\\b(${Object.keys(ACCOUNT_SETTINGS)
-		.sort((a, b) => b.length - a.length)
-		.join("|")})\\b`,
-	"g",
-);
+export const settingPattern = (names: readonly string[]): RegExp =>
+	new RegExp(`"(?:[^"\\\\]|\\\\.)*"|\\b(${[...names].sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
+
+/** Every setting's single-account name in a message. */
+const SETTING_NAMES = settingPattern(Object.keys(ACCOUNT_SETTINGS));
 
 /**
  * A problem with one account, as startup prints it: its label first, and in the numbered way each setting named by

@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditFields, auditFileName, AUDITED_TOOLS, MAX_REASON_CHARS, writeAudit } from "../src/lib/auditLog.ts";
-import { loadConfig, validateConfig } from "../src/lib/config.ts";
+import { loadConfig, TOOL_GROUPS, validateConfig } from "../src/lib/config.ts";
 import { ImapError, InputError, SendOutcomeUnknownError } from "../src/lib/errors.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
 import type { MockImapServer } from "./support/hoodiecrow.ts";
@@ -192,6 +192,7 @@ describe("the audit log (B88)", () => {
 		"is a file for each month that only its owner can read, and older ones are left as they are",
 		{ skip: false },
 		() => {
+			assert.equal(readFileSync(join(dir, "audit-2000-01.jsonl"), "utf8"), '{"time":"2000-01-01T00:00:00.000Z"}\n');
 			assert.deepEqual(readdirSync(dir), ["audit-2000-01.jsonl", auditFileName(new Date())]);
 			if (process.platform !== "win32")
 				assert.equal(statSync(join(dir, auditFileName(new Date()))).mode & 0o777, 0o600);
@@ -238,7 +239,6 @@ describe("auditFields (B88)", () => {
 			[{ result: { deleted: false, partial: true } }, "partial"],
 			[{ result: { moved: [], failed: { 3: "nothing changed" } } }, "failed"],
 			[{ result: { copied: [1], not_attempted: [2] } }, "partial"],
-			[{ result: { uid: 1, not_updated: [1] } }, "partial"],
 			[{ error: "Sending is disabled on this server" }, "refused"],
 			[{ error: new InputError("x") }, "refused"],
 			[{ error: new ImapError("x") }, "failed"],
@@ -247,11 +247,76 @@ describe("auditFields (B88)", () => {
 			assert.equal(auditFields({ ...base, ...call }, time).outcome, expected, JSON.stringify(call));
 	});
 
+	it("tells a mark that was refused whole from one that was made in part", () => {
+		for (const [args, result, expected] of [
+			[{ seen: true }, { flags: [] }, "failed"],
+			// It was read before: the one change that was asked for was refused all the same.
+			[{ seen: true }, { flags: ["\\Seen"] }, "failed"],
+			[{ seen: true, flagged: true }, { flags: ["\\Seen"] }, "failed"],
+			[{ seen: true, flagged: false }, { flags: ["\\Seen", "\\Flagged"] }, "partial"],
+			[{ seen: true, flagged: false }, { flags: ["\\Flagged"] }, "failed"],
+			[{ seen: true, flagged: false }, { flags: null }, "failed"],
+			[{ seen: true, add_keywords: ["a"] }, { flags: [], keywords_added: ["a"] }, "partial"],
+			[{ seen: true, add_keywords: ["a"] }, { flags: [] }, "failed"],
+		] as const) {
+			const call = {
+				...base,
+				tool: "mark_email",
+				args,
+				result: { uid: 1, folder: "INBOX", not_updated: [1], ...result },
+			};
+			assert.equal(auditFields(call, time).outcome, expected, JSON.stringify([args, result]));
+		}
+	});
+
+	it("has the UIDs as the tools read them: digits as text, each once, and as many as a call takes", () => {
+		/** The fields of a line that are about UIDs. */
+		const uidsOf = (args: Record<string, unknown>, result?: Record<string, unknown>): unknown[] => {
+			const fields = auditFields({ ...base, tool: "move_email", args, result }, time);
+			return [fields.uid, fields.uids, fields.not_done];
+		};
+		assert.deepEqual(uidsOf({ uid: " 42 " }), [42, undefined, undefined]);
+		assert.deepEqual(uidsOf({ uids: ["42", 43, 43] }), [undefined, [42, 43], undefined]);
+		const all = Array.from({ length: 200 }, (_, i) => i + 1);
+		assert.deepEqual(uidsOf({ uids: all }, { moved: [], not_attempted: all }), [undefined, all, all]);
+		assert.equal((uidsOf({ uids: [...all, 201] })[1] as number[]).length, 200);
+	});
+
+	it("has INBOX where the tool takes it, and only the arguments that the tool has", () => {
+		for (const folder of ["", null, undefined])
+			assert.equal(auditFields({ ...base, tool: "copy_email", args: { uid: 1, folder } }, time).folder, "INBOX");
+		const args = { uid: 1, folder: "A", target_folder: "Archive", reason: "x", permanent: true, seen: true };
+		/** The names of the fields that a call of this tool has. */
+		const has = (tool: string, result = {}): string[] =>
+			Object.keys(JSON.parse(JSON.stringify(auditFields({ ...base, tool, args, result }, time))) as object).slice(4);
+		assert.deepEqual(has("send_email"), []);
+		assert.deepEqual(has("create_draft"), []);
+		assert.deepEqual(has("send_draft"), ["uid"]);
+		assert.deepEqual(has("copy_email"), ["folder", "uid", "to_folder"]);
+		const deleted = auditFields({ ...base, tool: "delete_email", args, result: { moved_to: "Trash" } }, time);
+		assert.deepEqual(
+			[deleted.to_folder, deleted.reason, deleted.permanent, deleted.seen],
+			["Trash", "x", true, undefined],
+		);
+	});
+
+	it("names the first setting in an error, and none that is only in quotes", () => {
+		for (const [words, setting] of [
+			["from can't be given: this account has no SEND_AS, so every email is from EMAIL_FROM", "SEND_AS"],
+			['target_folder "SEND_LIMIT" isn\'t allowed: MOVE_TARGETS allows only "ALLOW_SEND"', "MOVE_TARGETS"],
+			['No folder "SEND_LIMIT"', undefined],
+			["IMAP_PASSWORD_CREDENTIAL is wrong", "IMAP_PASSWORD_CREDENTIAL"],
+		] as const)
+			for (const error of [words, new InputError(words)])
+				assert.equal(auditFields({ ...base, error }, time).setting, setting, words);
+	});
+
 	it("takes nothing of a refused call's arguments that isn't of its type, and cuts what is long", () => {
 		const args = {
 			uid: "1:*",
 			uids: ["*", 4],
-			folder: { a: 1 },
+			source_folder: { a: 1 },
+			folder: "not its argument",
 			seen: "yes",
 			reason: 5,
 			add_keywords: "x",
@@ -313,6 +378,20 @@ describe("AUDIT_LOG_DIR (B88)", () => {
 		);
 	});
 
+	it("starts a line of its own below one that was cut, by whichever process", () => {
+		const dir = newDir("cut");
+		const path = join(dir, auditFileName(new Date()));
+		writeFileSync(path, '{"time":"2', { mode: 0o600 });
+		for (const account of ["work", "home"])
+			assert.equal(writeAudit(dir, { account, tool: "move_email", args: {} }), null);
+		const lines = readFileSync(path, "utf8").split("\n");
+		assert.deepEqual([lines.length, lines[0], lines[3]], [4, '{"time":"2', ""]);
+		assert.deepEqual(
+			lines.slice(1, 3).map((line) => (JSON.parse(line) as { account: string }).account),
+			["work", "home"],
+		);
+	});
+
 	it("covers every tool that isn't read-only, but those that only save files here", () => {
 		const env = {
 			...BASE,
@@ -326,5 +405,12 @@ describe("AUDIT_LOG_DIR (B88)", () => {
 			.map((tool) => tool.name)
 			.filter((name) => !AUDITED_TOOLS.has(name));
 		assert.deepEqual(changing, ["download_attachment", "save_email"]);
+		// By the groups too, in case a tool that changes something says that it only reads.
+		const { organise, drafts, send } = TOOL_GROUPS;
+		const reading = ["list_drafts", "get_draft"];
+		assert.deepEqual(
+			[...AUDITED_TOOLS].sort(),
+			[...organise, ...drafts, ...send].filter((name) => !reading.includes(name)).sort(),
+		);
 	});
 });

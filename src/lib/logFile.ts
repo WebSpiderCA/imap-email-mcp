@@ -13,6 +13,7 @@ import {
 	fstatSync,
 	lstatSync,
 	openSync,
+	readSync,
 	renameSync,
 	statSync,
 	unlinkSync,
@@ -45,12 +46,15 @@ const STALE_MARKER_MS = 10_000;
 /** The modes of anyone but the owner. */
 const OTHERS_MODE = 0o077;
 
+/** The byte that ends each line. */
+const LINE_BREAK = 0x0a;
+
 /**
- * For appending; made when missing; never through a link in the last part of the path, and never waiting on a FIFO.
+ * For appending, and for reading the last byte; made when missing; never through a link in the last part of the path, and never waiting on a FIFO.
  * Windows has neither O_NOFOLLOW nor O_NONBLOCK: there a link is refused once it is open, before anything is written.
  */
 const APPEND_FLAGS =
-	fsConstants.O_WRONLY |
+	fsConstants.O_RDWR |
 	fsConstants.O_APPEND |
 	fsConstants.O_CREAT |
 	(fsConstants.O_NOFOLLOW ?? 0) |
@@ -118,8 +122,6 @@ export class LogFile {
 	private readonly path: string;
 	private readonly maxBytes: number;
 	private readonly setting: string;
-	/** Whether the last line was written only in part, so it has no line break (a full disk). */
-	private isLineCut: boolean;
 
 	/**
 	 * Create it; the file isn't touched.
@@ -132,7 +134,6 @@ export class LogFile {
 		this.path = resolve(path);
 		this.maxBytes = maxBytes;
 		this.setting = setting;
-		this.isLineCut = false;
 	}
 
 	/**
@@ -152,14 +153,21 @@ export class LogFile {
 	 */
 	public append(line: string): void {
 		if (this.tryAppend(line, this.maxBytes)) return;
-		this.rotate(this.dataFor(line, false).length);
+		this.rotate(Buffer.byteLength(line) + 1);
 		if (!this.tryAppend(line, this.maxBytes * MAX_OVERSIZE))
 			throw new EmailMcpError(`${this.setting} is full and can't be renamed to its name with .1`);
 	}
 
-	/** What to write for a line: its line break after it and, below one that was cut in the same file, one before it. */
-	private dataFor(line: string, isFileEmpty: boolean): Buffer {
-		return Buffer.from(`${this.isLineCut && !isFileEmpty ? "\n" : ""}${line}\n`, "utf8");
+	/**
+	 * Whether the file's last line was written only in part, as on a full disk: by this process, by one before it, or by another.
+	 *
+	 * @param fd The file, open for reading too.
+	 * @param size Its size.
+	 * @return True when it doesn't end with a line break; false for an empty file.
+	 */
+	private isLineCut(fd: number, size: number): boolean {
+		const last = Buffer.alloc(1);
+		return size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== LINE_BREAK;
 	}
 
 	/**
@@ -172,10 +180,9 @@ export class LogFile {
 	private tryAppend(line: string, limit: number): boolean {
 		return this.withFile((fd) => {
 			const { size } = fstatSync(fd);
-			const data = this.dataFor(line, size === 0);
+			const data = Buffer.from(`${this.isLineCut(fd, size) ? "\n" : ""}${line}\n`, "utf8");
 			if (this.isFull(size, data.length, limit)) return false;
-			this.isLineCut = writeSync(fd, data) !== data.length;
-			if (this.isLineCut) throw new EmailMcpError(`${this.setting} took only part of a line`);
+			if (writeSync(fd, data) !== data.length) throw new EmailMcpError(`${this.setting} took only part of a line`);
 			return true;
 		});
 	}

@@ -18,3 +18,14 @@
 `test/audit.test.ts`.
 
 On real servers (2026-12-30, Gmail and a cPanel web host, with test emails of its own): the lines of a mark, a move, a move of a list with one UID that wasn't there, a refused move, a draft and three deletions to Trash, and that no address, subject or text is in them. Sending wasn't tried there.
+
+## Review
+
+**Full review** (cca1eae): not approved, with five defects and four nits. All are fixed.
+
+- **UIDs given as text** (`"42"`), which the tools take, were left out. They are read by the tools' own `parseUid` now.
+- **Of a list only 100 UIDs** were written, where a call takes 200.
+- **A line that was cut,** as on a full disk, was joined with the next one: each call opened the file anew and didn't know of it. `LogFile` now looks at the file's last byte, so it also knows of a line that another process, or one before a restart, left cut. `IMAP_LOG_FILE` gains the same.
+- **The setting** was the first in the list of settings, and not the first in the error, and it was also found inside a folder's name.
+- **A `mark_email` that the server refused whole** was `partial`. It is `failed`, unless one of several changes shows.
+- The nits: a blank folder was no folder, where the tool takes INBOX; arguments that a tool doesn't have were written; and two tests held less than they said.
