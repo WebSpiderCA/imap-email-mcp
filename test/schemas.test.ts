@@ -59,7 +59,18 @@ const LIMIT = between(1, 100);
 const WINDOW = { max_chars: between(100, 100000), offset: OFFSET, html_offset: OFFSET };
 const UIDS = { type: "array", items: UID, minItems: 1, maxItems: 200 };
 const ATTACHMENTS = { type: "array", items: { type: "string", minLength: 1, maxLength: 255 }, maxItems: 10 };
-const LISTING = { unanswered: FLAG, include_ignored: FLAG, hide_automated: FLAG, format: FORMAT };
+const KEYWORDS = { type: "array", items: { type: "string", minLength: 1, maxLength: 225 }, minItems: 1, maxItems: 20 };
+const LISTING = {
+	keywords: KEYWORDS,
+	without_keywords: KEYWORDS,
+	unanswered: FLAG,
+	include_ignored: FLAG,
+	hide_automated: FLAG,
+	format: FORMAT,
+	include_text: FLAG,
+	trim: FLAG,
+};
+const GROUP = { type: "string", enum: ["address", "domain"] };
 const BODY_FORMAT = { type: "string", enum: ["text", "markdown"] };
 const MESSAGE = {
 	to: TEXT,
@@ -86,7 +97,7 @@ const NEW_MESSAGE = {
 
 /** Every tool's arguments without their descriptions, and those it requires, written out. */
 const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
-	list_folders: [{}],
+	list_folders: [{ counts: FLAG, keywords: FLAG }],
 	list_emails: [
 		{
 			folder: TEXT,
@@ -100,7 +111,7 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 			...LISTING,
 		},
 	],
-	get_email: [{ uid: UID, folder: TEXT, include_html: FLAG, trim: FLAG, ...WINDOW }, "uid"],
+	get_email: [{ uid: UID, folder: TEXT, message_id: TEXT, include_html: FLAG, trim: FLAG, ...WINDOW }],
 	search_emails: [
 		{
 			folder: TEXT,
@@ -115,21 +126,48 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 			flagged: FLAG,
 			has_attachment: FLAG,
 			all_folders: FLAG,
+			shared_folders: FLAG,
 			limit: LIMIT,
 			previews: FLAG,
 			...LISTING,
 		},
 	],
 	get_thread: [{ uid: UID, folder: TEXT, previews: FLAG, include_text: FLAG, trim: FLAG }, "uid"],
+	sender_stats: [{ folder: TEXT, all_folders: FLAG, since_date: TEXT, before_date: TEXT, group_by: GROUP }],
+	check_account: [{}],
 	list_drafts: [{ limit: LIMIT, previews: FLAG }],
 	get_draft: [{ uid: UID, ...WINDOW }, "uid"],
 	create_draft: [NEW_MESSAGE],
 	update_draft: [{ uid: UID, ...MESSAGE, attachments: ATTACHMENTS }, "uid"],
 	move_email: [{ uid: UID, uids: UIDS, source_folder: TEXT, target_folder: TEXT }, "target_folder"],
-	mark_email: [{ uid: UID, uids: UIDS, folder: TEXT, seen: FLAG, flagged: FLAG }],
+	mark_email: [
+		{
+			uid: UID,
+			uids: UIDS,
+			folder: TEXT,
+			seen: FLAG,
+			flagged: FLAG,
+			add_keywords: KEYWORDS,
+			remove_keywords: KEYWORDS,
+		},
+	],
 	delete_email: [{ uid: UID, uids: UIDS, folder: TEXT, permanent: FLAG }],
+	create_folder: [{ path: TEXT }, "path"],
+	copy_email: [{ uid: UID, uids: UIDS, folder: TEXT, target_folder: TEXT }, "target_folder"],
 	list_attachments: [{}],
-	download_attachment: [{ uid: UID, folder: TEXT, index: between(0, 100000) }, "uid"],
+	download_attachment: [
+		{
+			uid: UID,
+			folder: TEXT,
+			index: between(0, 100000),
+			inline: FLAG,
+			as_text: FLAG,
+			max_chars: WINDOW.max_chars,
+			offset: WINDOW.offset,
+		},
+		"uid",
+	],
+	save_email: [{ uid: UID, folder: TEXT }, "uid"],
 	send_email: [NEW_MESSAGE],
 	send_draft: [{ uid: UID }, "uid"],
 };
@@ -142,6 +180,7 @@ const TARGETS: Partial<Record<ToolName, Record<string, string>>> = {
 	get_email: { uid: MESSAGE_UID, folder: FOLDER },
 	search_emails: { folder: "Folder to search (default: INBOX; ignored with all_folders)" },
 	get_thread: { uid: MESSAGE_UID, folder: FOLDER },
+	sender_stats: { folder: "Folder to count in (default: INBOX; ignored with all_folders)" },
 	get_draft: { uid: "Draft UID (from list_drafts)" },
 	create_draft: {
 		reply_to_folder: "Folder holding the message being replied to (default: INBOX)",
@@ -155,7 +194,13 @@ const TARGETS: Partial<Record<ToolName, Record<string, string>>> = {
 	},
 	mark_email: { uid: `${MESSAGE_UID}; or give uids`, folder: FOLDER },
 	delete_email: { uid: `${MESSAGE_UID}; or give uids`, folder: FOLDER },
+	copy_email: {
+		uid: `${MESSAGE_UID}; or give uids`,
+		folder: FOLDER,
+		target_folder: "Folder to copy to (see list_folders)",
+	},
 	download_attachment: { uid: MESSAGE_UID, folder: FOLDER },
+	save_email: { uid: MESSAGE_UID, folder: FOLDER },
 	send_email: {
 		reply_to_folder: "Folder holding the message being replied to (default: INBOX)",
 		forward_folder: "Only with forward_uid: the folder holding the message to forward (default: INBOX)",
@@ -216,7 +261,7 @@ describe("the tools' input schemas (B59)", () => {
 			],
 		};
 		const got = described(toolDefinitions(loadConfig(numbered(names, dir))));
-		const reads = ["list_folders", "list_emails", "search_emails"];
+		const reads = ["list_folders", "list_emails", "search_emails", "sender_stats", "check_account"];
 		assert.deepEqual(
 			got,
 			Object.fromEntries(
@@ -268,7 +313,9 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	/** Whether the tool refuses the argument's value: an error that starts with the argument's name (or an entry's). */
 	async function refused(tool: ToolName, key: string, value: unknown): Promise<boolean> {
-		const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], [key]: value });
+		// mark_email's uid is tested by itself, but its keywords are only looked at next to one.
+		const uid = tool === "mark_email" && key.endsWith("_keywords") ? { uid: 1 } : {};
+		const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], ...uid, [key]: value });
 		return new RegExp(`^Error: ${key}(\\[\\d+\\])? (\\(.*\\) )?(must|takes|is not)`, "s").test(error);
 	}
 	const takes = async (tool: ToolName, key: string, value: unknown, shown = value): Promise<void> =>
@@ -285,7 +332,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	it("for every whole number", async () => {
 		const numbers = args((p) => p.type === "integer");
-		assert.equal(numbers.length, 23);
+		assert.equal(numbers.length, 27);
 		for (const [tool, key, { minimum, maximum }] of numbers) {
 			await takes(tool, key, minimum);
 			await refuses(tool, key, minimum - 1);
@@ -304,6 +351,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 			[
 				"list_emails.format",
 				"search_emails.format",
+				"sender_stats.group_by",
 				"create_draft.body_format",
 				"update_draft.body_format",
 				"send_email.body_format",
@@ -319,7 +367,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		// These say something only next to another argument, which each refuses to do without.
 		const WITH: Record<string, ToolArgs> = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
 		const switches = args((p) => p.type === "boolean");
-		assert.equal(switches.length, 35);
+		assert.equal(switches.length, 45);
 		for (const [tool, key] of switches) {
 			for (const value of ["true", 1]) {
 				const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], uid: 1, ...WITH[key], [key]: value });
@@ -330,7 +378,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	it("for every list's length and entries, and every text's length", async () => {
 		const lists = args((p) => p.type === "array");
-		assert.equal(lists.length, 6);
+		assert.equal(lists.length, 13);
 		for (const [tool, key, { items, minItems = 0, maxItems }] of lists) {
 			const entry = (i: number): number | string => (items.type === "integer" ? items.minimum + i : `missing-${i}.txt`);
 			const list = (n: number): (number | string)[] => Array.from({ length: n }, (_, i) => entry(i));
@@ -375,17 +423,42 @@ const LISTED = {
 	seen: FLAG,
 	flagged: FLAG,
 	has_attachments: FLAG,
+	bulk: { type: "string", enum: ["newsletter", "automated"] },
 	preview: TEXT,
+};
+/** What include_text adds to a message. */
+const TEXT_FIELDS = {
+	text: TEXT,
+	text_truncated: TRUE,
+	text_omitted: TEXT,
+	trimmed: {
+		type: "object",
+		properties: { quoted: NUMBER, header_block: NUMBER, signature: NUMBER, footer: NUMBER },
+	},
+	text_untrimmed_chars: NUMBER,
+	kept_inline_quotes: TRUE,
+	trim_skipped: TEXT,
+	html_skipped: TEXT,
+	has_html: TRUE,
+	encrypted: { type: "string", enum: ["smime", "pgp"] },
+	no_text: TEXT,
+	body_from_attached_message: TRUE,
 };
 /** A message of a read of several folders. */
 const FOUND = { ...LISTED, folder: TEXT, duplicate_message_id: TRUE };
 const ALWAYS = ["uid", "flags", "seen", "flagged"];
 const FAILED = list({ folder: TEXT, error: {} }, "folder", "error");
-const HIDDEN = { ignored_hidden: NUMBER, automated_hidden: NUMBER };
+const HIDDEN = {
+	keywords_as: { type: "string", enum: ["imap_keywords", "gmail_labels"] },
+	ignored_hidden: NUMBER,
+	automated_hidden: NUMBER,
+	text_budget_reached: TRUE,
+};
 const COMPACT = {
 	format: { type: "string", const: "compact" },
 	columns: TEXTS,
 	lines: TEXTS,
+	texts: list({ uid: NUMBER, folder: TEXT, ...TEXT_FIELDS }, "uid"),
 };
 const NEW_ONLY = {
 	new_only: TRUE,
@@ -405,7 +478,7 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 			total_matches: NUMBER,
 			scanned: NUMBER,
 			scan_limit_reached: TRUE,
-			messages: list(LISTED, ...ALWAYS),
+			messages: list({ ...LISTED, ...TEXT_FIELDS }, ...ALWAYS),
 			...HIDDEN,
 			...COMPACT,
 			...NEW_ONLY,
@@ -416,6 +489,7 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 			folder: TEXT,
 			folders_searched: TEXTS,
 			folder_limit_reached: TRUE,
+			shared_folders_skipped: NUMBER,
 			folders_failed: FAILED,
 			folders_not_scanned: TEXTS,
 			folders_by_uid: TEXTS,
@@ -424,7 +498,7 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 			scan_limit_reached: TRUE,
 			structure_unavailable: NUMBER,
 			duplicates_skipped: NUMBER,
-			messages: list(FOUND, ...ALWAYS),
+			messages: list({ ...FOUND, ...TEXT_FIELDS }, ...ALWAYS),
 			...HIDDEN,
 			...COMPACT,
 		},
@@ -445,20 +519,24 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 					...FOUND,
 					message_id: TEXT,
 					in_reply_to: TEXT,
-					text: TEXT,
-					text_truncated: TRUE,
-					text_omitted: TEXT,
-					trimmed: {
-						type: "object",
-						properties: { quoted: NUMBER, header_block: NUMBER, signature: NUMBER, footer: NUMBER },
+					authentication: {
+						anyOf: [TEXT, { type: "object", properties: { server: TEXT, spf: TEXT, dkim: TEXT, dmarc: TEXT } }],
 					},
-					text_untrimmed_chars: NUMBER,
-					kept_inline_quotes: TRUE,
-					trim_skipped: TEXT,
-					html_skipped: TEXT,
-					has_html: TRUE,
+					reply_to_domain_differs: TRUE,
+					unsubscribe_domain_differs: TRUE,
+					spam: {
+						type: "object",
+						properties: {
+							is_spam: { type: "boolean" },
+							score: { type: "number" },
+							threshold: { type: "number" },
+							scl: { type: "number" },
+						},
+					},
+					...TEXT_FIELDS,
 				},
 				...ALWAYS,
+				"authentication",
 			),
 		},
 		"folder",
@@ -552,6 +630,8 @@ describe("the structured results (B59)", () => {
 			...listings.flatMap((name): Call[] => [
 				[name, { limit: 2 }],
 				[name, { limit: 2, format: "compact" }],
+				[name, { limit: 2, include_text: true }],
+				[name, { limit: 2, format: "compact", include_text: true }],
 			]),
 			["search_emails", { all_folders: true, limit: 2 }],
 			["list_drafts", {}],

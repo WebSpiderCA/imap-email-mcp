@@ -24,8 +24,10 @@ type Handlers = typeof readHandlers &
 	typeof attachmentHandlers &
 	typeof sendHandlers;
 
-/** What a tool's handler gives. */
-type HandlerResult<Name extends ToolName> = Awaited<ReturnType<Handlers[Name]>>;
+/** What a tool's handler gives; of download_attachment's, the list of what it saved: the tests of its two others name their type. */
+type HandlerResult<Name extends ToolName> = Name extends "download_attachment"
+	? Extract<Awaited<ReturnType<Handlers[Name]>>, unknown[]>
+	: Awaited<ReturnType<Handlers[Name]>>;
 
 /** Every field name of a union's members. */
 type FieldName<T> = T extends unknown ? keyof T : never;
@@ -350,15 +352,21 @@ export const SERVER_SETTINGS = [
 	"SMTP_TLS_REJECT_UNAUTHORIZED",
 	"SMTP_REQUIRE_TLS",
 	"EMAIL_FROM",
+	"SEND_AS",
+	"REPLY_FROM_ALIAS",
+	"SEND_LIMIT",
+	"AUDIT_LOG_DIR",
 	"ALLOW_SEND",
 	"ALLOW_PERMANENT_DELETE",
 	"SMTP_SAVE_SENT",
 	"IMAP_DRAFTS_FOLDER",
 	"IMAP_SENT_FOLDER",
 	"IMAP_TRASH_FOLDER",
+	"MOVE_TARGETS",
 	"MAX_BODY_CHARS",
 	"SIGNATURE_FILE",
 	"ATTACHMENT_DIR",
+	"PDF_TEXT",
 	"MAX_ATTACHMENT_BYTES",
 	"MAX_RECEIVED_BYTES",
 	"IMAP_TOOLS",
@@ -366,6 +374,8 @@ export const SERVER_SETTINGS = [
 	"IMAP_STATE_DIR",
 	"IGNORE_SENDERS",
 	"HIDE_AUTOMATED",
+	"AUTHSERV_ID",
+	"SPAM_HEADERS",
 	"IMAP_LOG_LEVEL",
 	"IMAP_LOG_FILE",
 	"IMAP_LOG_CONTENT",

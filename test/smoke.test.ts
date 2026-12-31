@@ -1,0 +1,318 @@
+// The live smoke test (B89), run here against mock mail servers: what it does to a mailbox, what it prints, and when it refuses.
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { getAccountSettings, getServerEnv, hideContent } from "../scripts/smoke.js";
+import { SERVER_WIDE_SETTINGS } from "../src/lib/accounts.ts";
+import { hoodiecrow } from "./support/hoodiecrow.ts";
+import { envFor, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.ts";
+import { appendRaw, inspect, LAYOUTS, refuse, startSmtp } from "./support/mocks.ts";
+import type { LayoutName } from "./support/mocks.ts";
+
+const SCRIPT = fileURLToPath(new URL("../scripts/smoke.js", import.meta.url));
+
+/** The server with a fault, which the setting WRONG names. */
+const WRONG_SERVER = fileURLToPath(new URL("./support/wrongServer.ts", import.meta.url));
+
+/** The mail login of the mock account: an address, which the test needs for sending. */
+const LOGIN = "owner@mail.example";
+
+/**
+ * Starts a mock mail server with the Gmail layout, whose account has LOGIN as its login.
+ *
+ * @param options What it does otherwise than usual: `plugins` are added, `without` are left out. `layout` is Gmail's unless given.
+ * @return A promise of the server's port, and of how to close it.
+ */
+async function startMail({
+	plugins = [],
+	without = [],
+	layout = "gmail",
+}: {
+	plugins?: ReturnType<typeof refuse>[];
+	without?: string[];
+	layout?: LayoutName;
+}) {
+	const { storage, plugins: own } = LAYOUTS[layout];
+	const usual = [...new Set([...own, ...LAYOUTS.gmail.plugins, ...(layout === "plain" ? ["NAMESPACE"] : [])])];
+	const boxes = storage();
+	Object.assign(boxes[""]?.folders ?? {}, { Empty: {} });
+	// The mock makes folders only where they are said to be the account's own.
+	Object.assign(boxes["INBOX."] ?? {}, { type: "personal" });
+	const server = hoodiecrow({
+		storage: boxes,
+		plugins: [...usual.filter((name) => !without.includes(String(name))), ...plugins],
+		users: { [LOGIN]: { password: "testpass" }, testuser: { password: "testpass" } },
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	return { port: server.address().port, close: () => server.close() };
+}
+
+/**
+ * Runs the script.
+ *
+ * @param settings The settings it gets, over none of this machine's. With WRONG in them the server has that fault.
+ * @return A promise of its exit code and of what it printed.
+ */
+function runSmoke(settings: Record<string, string>): Promise<{ status: number | null; output: string }> {
+	return new Promise((resolve) => {
+		const child = spawn(process.execPath, [SCRIPT], {
+			env: { ...indexEnv(settings), IMAP_MCP_ENTRY: settings.WRONG ? WRONG_SERVER : INDEX_PATH },
+		});
+		let output = "";
+		for (const stream of [child.stdout, child.stderr]) stream.on("data", (data: Buffer) => (output += data));
+		child.on("close", (status) => resolve({ status, output }));
+	});
+}
+
+/** The lines of the checks that failed. */
+const failures = (output: string): string[] => output.split("\n").filter((line) => line.startsWith("FAIL"));
+
+/** The subjects in a folder. */
+const subjects = async (port: number, folder: string): Promise<(string | undefined)[]> =>
+	(await inspect(port, folder)).map(({ parsed }) => parsed.subject);
+
+// Two at a time: each starts two or three processes, and more of them starve the tests of other files that measure time.
+describe("the live smoke test (B89)", { concurrency: 2 }, () => {
+	it("tries every tool, and leaves the mailbox as it was", async (t) => {
+		const mail = await startMail({});
+		t.after(mail.close);
+		await appendRaw(mail.port, LAYOUTS.gmail.drafts, "Subject: the owner's draft\r\n\r\nx");
+		const before = await inspect(mail.port, "INBOX");
+		const { status, output } = await runSmoke({ ...envFor(mail.port, { IMAP_USER: LOGIN }), SMOKE_ACCOUNT: "default" });
+		assert.deepEqual(failures(output), []);
+		assert.equal(status, 0, output);
+		assert.match(output, /pass {2}every tool of the server was tried/);
+		const show = (list: typeof before): unknown => list.map(({ uid, flags, raw }) => [uid, [...flags].sort(), raw]);
+		assert.deepEqual(show(await inspect(mail.port, "INBOX")), show(before));
+		assert.deepEqual(await subjects(mail.port, LAYOUTS.gmail.drafts), ["the owner's draft"]);
+		const trash = await subjects(mail.port, LAYOUTS.gmail.trash);
+		assert.ok(trash.length >= 6 && trash.every((subject) => subject?.includes("mcpsmoke")));
+		assert.ok(!output.includes("@"), "no address is printed");
+	});
+
+	it("works where the mail server puts INBOX. before a folder's name, and takes no other folder there either", async (t) => {
+		const mail = await startMail({ layout: "plain" });
+		t.after(mail.close);
+		const settings = { ...envFor(mail.port, { IMAP_USER: LOGIN }), SMOKE_ACCOUNT: "default" };
+		const { status, output } = await runSmoke(settings);
+		assert.deepEqual(failures(output), []);
+		assert.equal(status, 0, output);
+		for (const wrong of ["a longer name", "in another folder, with dots"]) {
+			const { output: refused } = await runSmoke({ ...settings, WRONG: wrong });
+			assert.equal(failures(refused).filter((line) => line.startsWith("FAIL  create_folder  (")).length, 2, refused);
+		}
+	});
+
+	it("sends two emails, to the account's own address alone", async (t) => {
+		const mail = await startMail({});
+		t.after(mail.close);
+		// Delivers what was sent, as the provider would.
+		const smtp = await startSmtp({});
+		t.after(() => smtp.server.close());
+		let delivered = 0;
+		const delivery = setInterval(() => {
+			const next = smtp.received[delivered];
+			if (!next) return;
+			delivered++;
+			void appendRaw(mail.port, "INBOX", next.raw, []);
+		}, 50);
+		t.after(() => clearInterval(delivery));
+		const { status, output } = await runSmoke({
+			...envFor(mail.port, { IMAP_USER: LOGIN }),
+			...sendEnv(smtp),
+			SMOKE_ACCOUNT: "default",
+			SMOKE_SEND: "true",
+		});
+		assert.deepEqual(failures(output), []);
+		assert.equal(status, 0, output);
+		assert.equal(smtp.received.length, 2);
+		for (const { envelope } of smtp.received)
+			assert.deepEqual(
+				envelope.rcptTo.map(({ address }) => address),
+				[LOGIN],
+			);
+		for (const folder of ["INBOX", LAYOUTS.gmail.sent, LAYOUTS.gmail.drafts])
+			assert.ok(!(await subjects(mail.port, folder)).some((subject) => subject?.includes("mcpsmoke")), folder);
+	});
+
+	it("doesn't send unless SMOKE_SEND says so, whatever the account allows", async (t) => {
+		const mail = await startMail({});
+		t.after(mail.close);
+		const smtp = await startSmtp({});
+		t.after(() => smtp.server.close());
+		const settings = { ...envFor(mail.port, { IMAP_USER: LOGIN }), ...sendEnv(smtp), SMOKE_ACCOUNT: "default" };
+		const { status, output } = await runSmoke(settings);
+		assert.equal(status, 0, output);
+		assert.equal(smtp.received.length, 0);
+	});
+
+	it("says which tool failed, cleans up, and exits with 1", async (t) => {
+		const mail = await startMail({ plugins: [refuse("UID COPY", undefined, `no copy for ${LOGIN}`)] });
+		t.after(mail.close);
+		const { status, output } = await runSmoke({ ...envFor(mail.port, { IMAP_USER: LOGIN }), SMOKE_ACCOUNT: "default" });
+		assert.equal(status, 1);
+		assert.match(output, /^FAIL {2}copy_email/m);
+		assert.match(output, /pass {2}clean-up: a test folder is deleted[^]*pass {2}clean-up: a test folder is deleted/);
+		assert.ok(!output.includes(LOGIN));
+	});
+
+	it("leaves a test folder that still has an email in it, and says so", async (t) => {
+		// Without MOVE an email stays in its folder, flagged as deleted.
+		const mail = await startMail({ without: ["MOVE", "UIDPLUS"] });
+		t.after(mail.close);
+		const { status, output } = await runSmoke({ ...envFor(mail.port, { IMAP_USER: LOGIN }), SMOKE_ACCOUNT: "default" });
+		assert.equal(status, 1);
+		const lines = failures(output).map((line) => line.replace(/\(.*/, "").trim());
+		assert.deepEqual([...new Set(lines)].sort(), [
+			"FAIL  clean-up: Drafts",
+			"FAIL  clean-up: a test folder",
+			"FAIL  clean-up: a test folder is deleted",
+		]);
+		assert.match(output, /clean-up: Drafts {2}\(2 of the test's emails are still there, maybe marked as deleted;/);
+		assert.match(output, /a test folder is deleted.*so it was left/);
+		assert.equal((await subjects(mail.port, LAYOUTS.gmail.drafts)).length, 2);
+	});
+
+	it("sends no more than two on a mail server that doesn't say a draft's UID", async (t) => {
+		const mail = await startMail({ without: ["UIDPLUS"] });
+		t.after(mail.close);
+		const smtp = await startSmtp({});
+		t.after(() => smtp.server.close());
+		const { output } = await runSmoke({
+			...envFor(mail.port, { IMAP_USER: LOGIN }),
+			...sendEnv(smtp),
+			SMOKE_ACCOUNT: "default",
+			SMOKE_SEND: "true",
+			SMOKE_WAIT_MS: "1",
+		});
+		assert.match(output, /pass {2}send_draft/);
+		assert.match(output, /pass {2}send_email: no more than SEND_LIMIT allows/);
+		assert.match(
+			output,
+			/FAIL {2}what was sent arrived {2}\(not all 2 are in the INBOX yet\. One that arrives later stays there/,
+		);
+		assert.equal(smtp.received.length, 2);
+	});
+
+	for (const [wrong, failing] of [
+		["another folder", "create_folder"],
+		["a longer name", "create_folder"],
+		["in another folder", "create_folder"],
+		["another draft", "create_draft: with a file"],
+		["another draft to send", "send_draft"],
+		["flagged ignored", "mark_email: read and flagged"],
+		["empty INBOX", "list_emails: the INBOX"],
+		["deleted elsewhere", "delete_email: to Trash"],
+		["no folders", null],
+	] as const) {
+		it(`finds the fault "${wrong}", and touches nothing of the owner's`, async (t) => {
+			const mail = await startMail({});
+			t.after(mail.close);
+			const smtp = await startSmtp({});
+			t.after(() => smtp.server.close());
+			const { drafts, sent } = LAYOUTS.gmail;
+			await appendRaw(mail.port, drafts, "To: someone.else@example.org\r\nSubject: the owner's draft\r\n\r\nx");
+			/** All that is the owner's, but Trash and Archive; without \Recent, which the first look at a folder takes away. */
+			const owned = async (): Promise<unknown> =>
+				Promise.all(
+					["INBOX", drafts, sent, "Empty"].map(async (folder) =>
+						(await inspect(mail.port, folder)).map(({ uid, flags, raw }) => [
+							uid,
+							flags.filter((flag) => flag !== "\\Recent").sort(),
+							raw,
+						]),
+					),
+				);
+			const before = await owned();
+			const uid = (await inspect(mail.port, drafts))[0]?.uid;
+			const { status, output } = await runSmoke({
+				...envFor(mail.port, { IMAP_USER: LOGIN }),
+				...sendEnv(smtp),
+				SMOKE_ACCOUNT: "default",
+				SMOKE_SEND: String(wrong === "another draft to send"),
+				SMOKE_WAIT_MS: "1",
+				WRONG: wrong,
+				WRONG_UID: String(uid),
+			});
+			if (failing)
+				assert.ok(
+					failures(output).some((line) => line.startsWith(`FAIL  ${failing}  (`)),
+					output,
+				);
+			else assert.deepEqual(failures(output), []);
+			assert.equal(status, failing ? 1 : 0);
+			assert.deepEqual(await owned(), before);
+			assert.ok(smtp.received.every(({ envelope }) => envelope.rcptTo.every(({ address }) => address === LOGIN)));
+			if (failing === "create_folder") assert.match(output, /Look for imap-email-mcp-smoke-\d+;/);
+		});
+	}
+
+	it("does nothing without SMOKE_ACCOUNT, or when it names no account", async (t) => {
+		const mail = await startMail({ plugins: [] });
+		t.after(mail.close);
+		const settings = envFor(mail.port, { IMAP_USER: LOGIN });
+		for (const extra of [{}, { SMOKE_ACCOUNT: " " }, { SMOKE_ACCOUNT: "work" }]) {
+			const { status, output } = await runSmoke({ ...settings, ...extra });
+			assert.equal(status, 1);
+			assert.match(output, /^smoke: SMOKE_ACCOUNT (?:is not set|names no account)/);
+		}
+	});
+
+	it("takes the named account's settings, and only what the test may have", (t) => {
+		const folder = mkdtempSync(join(tmpdir(), "smoke-test-"));
+		t.after(() => rmSync(folder, { recursive: true }));
+		const file = join(folder, "accounts.json");
+		/** The account's settings that the test does without. */
+		const LEFT_OUT = {
+			MOVE_TARGETS: "Archive",
+			IGNORE_SENDERS: "smoke.example",
+			HIDE_AUTOMATED: true,
+			SIGNATURE_FILE: join(folder, "signature.txt"),
+			PDF_TEXT: true,
+		};
+		writeFileSync(
+			file,
+			JSON.stringify({
+				accounts: {
+					work: { IMAP_HOST: "work.example", IMAP_USER: "w@work.example", IMAP_PASSWORD_CREDENTIAL: "one" },
+					home: {
+						IMAP_HOST: "home.example",
+						IMAP_USER: "h@home.example",
+						IMAP_PASSWORD_CREDENTIAL: "two",
+						ALLOW_SEND: true,
+						ALLOW_PERMANENT_DELETE: true,
+						SEND_LIMIT: 500,
+						ATTACHMENT_DIR: join(folder, "mine"),
+						...LEFT_OUT,
+					},
+				},
+			}),
+		);
+		const serverWide = Object.fromEntries(SERVER_WIDE_SETTINGS.map((name) => [name, "elsewhere"]));
+		const env = { PATH: "x", ...serverWide, IMAP_ACCOUNTS_FILE: file, SMOKE_ACCOUNT: "home" };
+		const settings: Record<string, string | undefined> = getServerEnv(env, folder, false);
+		assert.equal(settings.IMAP_HOST, "home.example");
+		assert.equal(settings.IMAP_PASSWORD_CREDENTIAL, "two");
+		assert.equal(settings.PATH, "x");
+		assert.equal(settings.ALLOW_SEND, "false");
+		assert.equal(settings.ALLOW_PERMANENT_DELETE, "false");
+		assert.equal(settings.SEND_LIMIT, "2");
+		const own = { AUDIT_LOG_DIR: "audit", IMAP_STATE_DIR: "state", ATTACHMENT_DIR: "attachments" };
+		for (const [name, path] of Object.entries(own)) assert.equal(settings[name], join(folder, path));
+		for (const name of ["SMOKE_ACCOUNT", ...Object.keys(LEFT_OUT), ...SERVER_WIDE_SETTINGS])
+			if (!(name in own)) assert.ok(!(name in settings), name);
+		// Windows finds a variable in any case of its letters.
+		const lower = getServerEnv({ ...env, imap_tools: "read", Imap_Log_File: "x" }, folder, false);
+		assert.deepEqual(Object.keys(lower).sort(), Object.keys(settings).sort());
+		assert.throws(() => getAccountSettings({ ...env, SMOKE_ACCOUNT: "default" }), /names no account/);
+	});
+
+	it("takes addresses, quoted words and details out of an error", () => {
+		const shown = hideContent(new Error('No "Private" for a@b.example (the server said "x@y.example")\nsecond line'));
+		assert.equal(shown, 'No "…" for <address> (…)');
+	});
+});

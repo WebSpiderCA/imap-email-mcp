@@ -1,4 +1,4 @@
-// B22: the read tools across accounts. list_folders, list_emails and search_emails take account: "all" or a list of
+// B22: the read tools across accounts. list_folders, list_emails, search_emails, sender_stats and check_account take account: "all" or a list of
 // names; the accounts are read one after another, each over its own connection, and the result is grouped by account,
 // a failed account listed as failed (never as empty), the accounts past the total cap listed as not read. Every other
 // tool takes one account. Each account has its own mock IMAP server, accepting only its own user and password.
@@ -147,7 +147,7 @@ describe("reads across accounts (B22)", () => {
 		for (const tool of tools) {
 			const prop = tool.inputSchema.properties.account;
 			assert.ok(tool.inputSchema.required.includes("account"), tool.name);
-			if (["list_folders", "list_emails", "search_emails"].includes(tool.name)) {
+			if (["list_folders", "list_emails", "search_emails", "sender_stats", "check_account"].includes(tool.name)) {
 				assert.deepEqual(
 					prop.anyOf,
 					[
@@ -172,7 +172,7 @@ describe("reads across accounts (B22)", () => {
 				assert.deepEqual([prop.type, prop.enum], ["string", ["work", "home", "side"]], tool.name);
 				assert.match(
 					prop.description,
-					/one account, never "all" or a list \(only list_folders, list_emails, search_emails read several\)/,
+					/one account, never "all" or a list \(only list_folders, list_emails, search_emails, sender_stats, check_account read several\)/,
 					tool.name,
 				);
 			}
@@ -269,6 +269,18 @@ describe("reads across accounts (B22)", () => {
 		assert.deepEqual(side.folders, work.folders, "the same layout");
 		const listed = await call(two, "list_folders", { account: ["home"] });
 		assert.deepEqual(listed, { accounts: [await call(two, "list_folders", { account: "home" })] });
+	});
+
+	it('list_folders with counts: "all" counts each account\'s folders, over one connection for each (B75)', async () => {
+		const { out, counts } = await reached(() => call(three, "list_folders", { account: "all", counts: true }));
+		assert.deepEqual(names(out), ["work", "home", "side"]);
+		assert.deepEqual(counts, { work: 1, home: 1, side: 1 });
+		for (const { account, folders } of out.accounts) {
+			assert.equal(folders.find((f) => f.path === "INBOX")?.messages, 32, account);
+			assert.ok(folders.every((f) => !f.selectable || typeof f.unseen === "number"));
+		}
+		const bad = await call(two, "list_folders", { account: "all", counts: "yes" });
+		assert.equal(bad.error, "Error: counts must be true or false");
 	});
 
 	it("an account whose login is refused is listed with its error and in accounts_failed, the others' messages kept", async () => {
@@ -369,22 +381,22 @@ describe("reads across accounts (B22)", () => {
 			[
 				"get_email",
 				{ account: "all", uid: 1 },
-				`Error: get_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails read several (${list})`,
+				`Error: get_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (${list})`,
 			],
 			[
 				"get_thread",
 				{ account: ["work"], uid: 1 },
-				`Error: get_thread takes one account, not "all" or a list: only list_folders, list_emails, search_emails read several (${list})`,
+				`Error: get_thread takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (${list})`,
 			],
 			[
 				"send_email",
 				{ account: "all", to: "x@example.com", subject: "s", body: "b" },
-				`Error: send_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails read several (${list})`,
+				`Error: send_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (${list})`,
 			],
 			[
 				"move_email",
 				{ account: ["work", "home"], uid: 1, target_folder: "Archive" },
-				`Error: move_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails read several (${list})`,
+				`Error: move_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (${list})`,
 			],
 		];
 		for (const [tool, args, error] of cases) {
@@ -698,7 +710,7 @@ describe("reads across accounts with one account (B22)", () => {
 			});
 			assert.equal(
 				(await call(single, "get_email", { account: "all", uid: 1 })).error,
-				'Error: get_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails read several (the accounts are default)',
+				'Error: get_email takes one account, not "all" or a list: only list_folders, list_emails, search_emails, sender_stats, check_account read several (the accounts are default)',
 			);
 			assert.equal(
 				(await call(numbered, "list_emails", { account: ["default"] })).error,

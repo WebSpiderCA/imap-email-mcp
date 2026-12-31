@@ -12,6 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { getInstallerName } from "./build-installer.js";
 import { findSection } from "./changelog-section.js";
 
 /** The versions this workflow releases: no `-rc.1`, which npm would need a tag other than `latest` for. */
@@ -129,7 +130,15 @@ function runCheck() {
 	const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 	const tarball = getTarballName(manifest);
 	const sbom = tarball.replace(/\.tgz$/, ".spdx.json");
-	const outputs = { name, version, commit, publish: goesToNpm(manifest), tarball, sbom };
+	const outputs = {
+		name,
+		version,
+		commit,
+		publish: goesToNpm(manifest),
+		tarball,
+		sbom,
+		installer: getInstallerName(version),
+	};
 	const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`);
 	if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, lines.join(""));
 }

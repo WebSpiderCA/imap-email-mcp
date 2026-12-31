@@ -168,7 +168,7 @@ type SmtpSettings = {
 /**
  * Settings only the tests set on a config, to lower a limit or watch a step; never read from the environment, so the
  * server never has them. Each is read where it applies: attachmentFolder.ts, attachments.ts and tools/attachments.ts,
- * matchScan.ts, search.ts, server.ts.
+ * matchScan.ts, search.ts, senderStats.ts, server.ts.
  */
 type TestSettings = {
 	/** Lowers server.ts's ACCOUNT_RESULT_LIMIT, the most messages one call across accounts lists. */
@@ -177,6 +177,8 @@ type TestSettings = {
 	attachmentScanLimit?: number;
 	/** Lowers search.ts's DATE_FETCH_LIMIT, the most dates all_folders fetches for one folder. */
 	dateFetchLimit?: number;
+	/** Lowers senderStats.ts's SENDER_SCAN_LIMIT, the most emails one sender_stats call counts. */
+	senderScanLimit?: number;
 	/** Lowers search.ts's SORT_MESSAGE_LIMIT, the largest folder all_folders asks for UID SORT. */
 	sortMessageLimit?: number;
 	/** Lowers attachments.ts's MAX_RECEIVED_FILES, the most files received/ may hold. */
@@ -228,6 +230,12 @@ export type AccountConfig = TestSettings & {
 	smtp: SmtpSettings;
 	/** EMAIL_FROM, else SMTP_USER, else IMAP_USER. */
 	from: string | undefined;
+	/** SEND_AS (B90): the other addresses that the account may send as; null when unset. */
+	sendAs: { name: string; address: string }[] | null;
+	/** SEND_LIMIT (B87): the most emails sent in an hour; 0 for no limit. */
+	sendLimit: number;
+	/** REPLY_FROM_ALIAS (B90): a reply to an email that came to one of them is from it. */
+	replyFromAlias: boolean;
 	/** ALLOW_SEND: sending tools exist only when true. */
 	allowSend: boolean;
 	/** ALLOW_PERMANENT_DELETE: delete_email's permanent=true is allowed only when true. */
@@ -239,12 +247,16 @@ export type AccountConfig = TestSettings & {
 	saveSent: string;
 	/** IMAP_DRAFTS_FOLDER, IMAP_SENT_FOLDER, IMAP_TRASH_FOLDER; null when unset (the folder is then found by role). */
 	folders: Record<SpecialFolder, string | null>;
+	/** MOVE_TARGETS: the only folders that mail may be moved to; null when unset (every folder) or invalid. */
+	moveTargets: string[] | null;
 	/** MAX_BODY_CHARS: server-wide; 20000 by default. */
 	maxBodyChars: number;
 	/** SIGNATURE_FILE as written, trimmed; null when unset. validateConfig and readSignature require an absolute path. */
 	signatureFile: string | null;
 	/** ATTACHMENT_DIR as written, trimmed; null when unset, and then no tool reads or writes a file. */
 	attachmentDir: string | null;
+	/** PDF_TEXT: download_attachment's as_text reads PDFs too. */
+	pdfText: boolean;
 	/** MAX_ATTACHMENT_BYTES: server-wide; 25 MiB by default. */
 	maxAttachmentBytes: number;
 	/** MAX_RECEIVED_BYTES: the most received/ may hold, in bytes; 1 GiB by default. */
@@ -253,10 +265,16 @@ export type AccountConfig = TestSettings & {
 	ignoreSenders: string[] | null;
 	/** HIDE_AUTOMATED: hide_automated's default for the listings. */
 	hideAutomated: boolean;
+	/** AUTHSERV_ID, in lower case: the name in the receiving server's own Authentication-Results; undefined when unset. */
+	authservId: string | undefined;
+	/** SPAM_HEADERS: whether X-Spam headers are the receiving server's wherever they stand. */
+	spamHeaders: boolean;
 	/** IMAP_TOOLS: server-wide; the tool names and groups to expose, trimmed; null when unset (every tool allowed). */
 	tools: string[] | null;
 	/** IMAP_STATE_DIR: server-wide; where list_emails' new_only keeps its state, as written; null when unset. */
 	stateDir: string | null;
+	/** AUDIT_LOG_DIR (B88): server-wide; the folder of the audit log, as written; null when unset. */
+	auditDir: string | null;
 	/** Several accounts: the account's name. accountName (config.ts) gives `default` without it. */
 	name?: string;
 	/** Several accounts: how a message names the account (FoundAccount's `label`). */
@@ -303,6 +321,8 @@ export type ServerConfig = Pick<TestSettings, "accountResultLimit"> & {
 	tools: string[] | null;
 	/** IMAP_STATE_DIR, as AccountConfig's `stateDir`. */
 	stateDir: string | null;
+	/** AUDIT_LOG_DIR, as AccountConfig's `auditDir`. */
+	auditDir: string | null;
 	/** The three log settings. */
 	log: LogSettings;
 	/** The server's logger, as every account's `logger`. */
@@ -323,16 +343,26 @@ export type ToolView = {
 	maxAttachmentBytes: number;
 	/** Whether IMAP_STATE_DIR is set. */
 	stateDir: boolean;
+	/** Whether AUDIT_LOG_DIR is set. */
+	auditDir: boolean;
 	/** Whether any account allows sending. */
 	allowSend: boolean;
 	/** Whether any account allows permanent delete. */
 	allowPermanentDelete: boolean;
+	/** MOVE_TARGETS, when every account has the same; else null. */
+	moveTargets: string[] | null;
+	/** The accounts that have MOVE_TARGETS, each with its folders; none when `moveTargets` has them. */
+	accountMoveTargets: { account: string; folders: string[] }[];
 	/** Whether any account has IGNORE_SENDERS. */
 	anyIgnoreSenders: boolean;
 	/** Whether there is more than one account (a file or numbered variables may hold only one). */
 	severalAccounts: boolean;
+	/** Whether any account has SEND_AS. */
+	sendAs: boolean;
 	/** Whether any account has ATTACHMENT_DIR. */
 	attachmentDir: boolean;
+	/** Whether any account has PDF_TEXT. */
+	pdfText: boolean;
 	/** The accounts' MAX_RECEIVED_BYTES, or the smallest when they differ. */
 	maxReceivedBytes: number;
 	/** download_attachment's description of each account's MAX_RECEIVED_BYTES when they differ; else undefined. */
@@ -341,12 +371,17 @@ export type ToolView = {
 
 /**
  * What a tool definition is built from: the single account's config (toolView returns it as it is), or a ToolView.
- * The definitions read a few fields that only one of the two has (tools/read.ts's hidingHint: `ignoreSenders` or
+ * The definitions read a few fields that only one of the two has (moveTargets.ts's moveTargetsHint: `moveTargets` or `accountMoveTargets`; tools/read.ts's hidingHint: `ignoreSenders` or
  * `anyIgnoreSenders`, and `severalAccounts`; tools/attachments.ts's attachmentTools: `receivedLimit` and `downloadCallBytes`), so each side
  * names the other's as never set, and reading one gives undefined.
  */
 export type ToolConfig =
-	| (AccountConfig & { anyIgnoreSenders?: never; severalAccounts?: never; receivedLimit?: never })
+	| (AccountConfig & {
+			accountMoveTargets?: never;
+			anyIgnoreSenders?: never;
+			severalAccounts?: never;
+			receivedLimit?: never;
+	  })
 	| (ToolView & { ignoreSenders?: never; downloadCallBytes?: never });
 
 // Tool plumbing: the definitions the tool groups list and the handlers server.ts calls.
@@ -389,7 +424,8 @@ export type ArgsOf<Input extends z.ZodObject> = { [Name in keyof Input["shape"]]
 
 /**
  * A tool's handler (the tool groups' `*Handlers`, called by server.ts): given the chosen account's config only, it
- * resolves to the result server.ts prints as JSON (or as it is, when a string), or rejects with the error the call
+ * resolves to the result server.ts prints as JSON (or as it is, when a string; an ImageResult's data, and then its image),
+ * or rejects with the error the call
  * reports.
  */
 export type ToolHandler = (config: AccountConfig, args: ToolArgs) => Promise<unknown>;
@@ -429,3 +465,15 @@ export type BulkMoveResult = {
 	/** Each moved or partial UID's original, as SOURCE_MESSAGES (move.ts) says it. */
 	source_message: Record<number, string>;
 };
+
+/** What pdfChild.ts answers of a PDF (B83): its text, or why it has none to give (`slow` is pdfReader.ts's own). */
+export type PdfAnswer =
+	| {
+			/** How many pages the PDF has, and how many were read. */
+			pages: number;
+			pages_read: number;
+			text: string;
+			/** Whether some of the text of the pages read is missing. */
+			incomplete: boolean;
+	  }
+	| { problem: "password" | "unreadable" | "slow" };

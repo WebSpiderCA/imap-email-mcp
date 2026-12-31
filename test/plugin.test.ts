@@ -297,7 +297,10 @@ describe("the plugin's server against a mailbox (B70)", () => {
 
 	it("lists the default tools, and list_folders answers", async () => {
 		const names = (await client.listTools()).tools.map(({ name }) => name);
-		assert.deepEqual(names.sort(), [...TOOL_GROUPS.read, ...TOOL_GROUPS.organise, ...TOOL_GROUPS.drafts].sort());
+		assert.deepEqual(
+			names.sort(),
+			[...TOOL_GROUPS.read, ...TOOL_GROUPS.organise, ...TOOL_GROUPS.drafts, "download_attachment"].sort(),
+		);
 		const result = await client.callTool({ name: "list_folders", arguments: {} });
 		const { text } = (result.content as [TextContent])[0];
 		assert.ok(!result.isError, text);
@@ -323,7 +326,11 @@ describe("the plugin's skill (B70)", () => {
 			"permanent",
 			"text_truncated",
 			"text_next_offset",
+			"text_omitted",
 			"removed_images",
+			"counts_error",
+			"reply_to_domain_differs",
+			"delivery_status",
 		]);
 		const used = [...skill.matchAll(/`([a-z]+(?:_[a-z]+)+|[a-z]+(?=: (?:true|false|")))/g)].map(([, word]) => word);
 		assert.ok(used.length > 40, `${used.length} names`);

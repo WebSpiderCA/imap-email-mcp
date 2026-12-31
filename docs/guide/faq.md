@@ -8,7 +8,7 @@ For an error message, see [Troubleshooting](troubleshooting.md). For every tool 
 
 Out of the box it can't send at all, and what it deletes goes to Trash. Sending needs `ALLOW_SEND=true`, and deleting for good needs `ALLOW_PERMANENT_DELETE=true`.
 
-Once sending is on, the server doesn't ask you: it does what your MCP client passes on. So keep the client's approval prompt on for `send_email`, `send_draft`, `delete_email` and `move_email`. A safe way to work is to ask for a draft, read it in your mail client, and then have the draft sent as it is.
+Once sending is on, the server doesn't ask you: it does what your MCP client passes on. So keep the client's approval prompt on for `send_email`, `send_draft`, `delete_email`, `move_email` and `copy_email`. A safe way to work is to ask for a draft, read it in your mail client, and then have the draft sent as it is.
 
 ### Does reading an email mark it as read?
 
@@ -25,7 +25,7 @@ It can try. Anyone can send you text that is written for an assistant. The serve
 ### Why is a tool missing?
 
 - `send_email` and `send_draft` need `ALLOW_SEND=true`.
-- `list_attachments` and `download_attachment` need `ATTACHMENT_DIR`.
+- `list_attachments` and `save_email` need `ATTACHMENT_DIR`. `download_attachment` is there without it, but then it only [shows images](../reference/configuration.md#looking-at-an-image) and [reads texts](../reference/configuration.md#reading-a-text).
 - `IMAP_TOOLS`, if it is set, leaves out every tool it doesn't name.
 
 Some arguments need a setting too; the [tool reference](../reference/tools.md) marks them. Restart the server after a change. Its startup message on stderr says what is on.
@@ -85,12 +85,14 @@ The server never puts your password in a tool's result, an error or its log. If 
 
 Only the ones your settings name:
 
-- `ATTACHMENT_DIR`: it attaches files from `outbox/` and saves attachments in `received/`.
+- `ATTACHMENT_DIR`: it attaches files from `outbox/` and saves attachments and whole emails in `received/`.
 - `SIGNATURE_FILE` and `IMAP_ACCOUNTS_FILE`: it reads them.
-- `IMAP_STATE_DIR` and `IMAP_LOG_FILE`: it writes them.
+- `IMAP_STATE_DIR`, `IMAP_LOG_FILE` and `AUDIT_LOG_DIR`: it writes them.
 
 No tool takes a path. Without these settings it reads and writes none of your files.
 
 ### How do I see what it did?
 
 Set `IMAP_LOG_FILE`. The log has one line for each tool call, send and delete, without passwords, and without email content unless you turn on `IMAP_LOG_CONTENT`. See [Logging](../reference/configuration.md#logging).
+
+To see which emails it moved, marked, deleted or sent, set `AUDIT_LOG_DIR`. See [Audit log](../reference/configuration.md#audit-log).

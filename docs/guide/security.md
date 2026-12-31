@@ -5,7 +5,7 @@ What this server lets an assistant do with your mail, what each setting opens, a
 ## The short version
 
 1. Leave sending and permanent delete off until you need them. They are off unless you turn them on.
-2. Keep your client's questions on for `send_email`, `send_draft`, `delete_email` and `move_email`. Don't choose "always allow" for these.
+2. Keep your client's questions on for `send_email`, `send_draft`, `delete_email`, `move_email` and `copy_email`. Don't choose "always allow" for these.
 3. Read what the assistant wants to send before you say yes: the recipients, the text and the attachments.
 4. Use an app password, and keep it in your system's password store, as in [Getting started](getting-started.md#3-save-the-password).
 5. Give a job that runs while you are away the reading tools only. See [Jobs that run without you](#jobs-that-run-without-you).
@@ -17,7 +17,8 @@ With only the settings from [Getting started](getting-started.md), the assistant
 - read every email in every folder, without marking it as read
 - write drafts, and change them (the old version is then gone)
 - mark email as read, unread or flagged
-- move email to another folder, and to Trash
+- move or copy email to another folder, and move it to Trash
+- make a new folder, which only you can delete, in your mail program
 
 It can't send, delete for good, or touch the files on your disk.
 
@@ -34,7 +35,7 @@ The server never acts on such text by itself, and it tells the assistant to trea
 - **An assistant that follows an email's orders can use every tool that is on.** The server can't tell your wish from an email's.
 - **The server asks nobody before it sends.** The question "may I?" comes from your client. If you turned that question off, nothing is left between the assistant and your outgoing mail.
 - **What the assistant has read can leave by another way.** If it also has a browser or can run commands, it can carry text from your mail there. The server has no say over other tools.
-- **The sender's name proves nothing.** The server shows the From line as it was written, and doesn't check who really sent the email.
+- **The sender's name proves nothing.** The server shows the From line as it was written, and doesn't check who really sent the email. It does show [what your mail server found out](../reference/configuration.md#who-an-email-is-really-from), where it can tell that from the sender's own words.
 
 So the real protection is yours: turn on only what you need, and look before you approve. You can also give the assistant [a short text with rules](for-the-ai.md). That helps, but it is a request too.
 
@@ -50,22 +51,24 @@ Claude Code can be told to always ask for certain tools. Put this in the file `.
       "mcp__imap-email__send_email",
       "mcp__imap-email__send_draft",
       "mcp__imap-email__delete_email",
-      "mcp__imap-email__move_email"
+      "mcp__imap-email__move_email",
+      "mcp__imap-email__copy_email"
     ]
   }
 }
 ```
 
-`imap-email` in each line is the name you gave the server. If yours has another name, change it here too. With the [plugin](../../plugin/README.md), the four lines are:
+`imap-email` in each line is the name you gave the server. If yours has another name, change it here too. With the [plugin](../../plugin/README.md), the five lines are:
 
 ```text
 "mcp__plugin_imap-email_imap-email__send_email",
 "mcp__plugin_imap-email_imap-email__send_draft",
 "mcp__plugin_imap-email_imap-email__delete_email",
-"mcp__plugin_imap-email_imap-email__move_email"
+"mcp__plugin_imap-email_imap-email__move_email",
+"mcp__plugin_imap-email_imap-email__copy_email"
 ```
 
-**What you should see:** the four rules in the list that `/permissions` shows. From then on Claude Code asks before each of these tools, also when another rule allows it.
+**What you should see:** the five rules in the list that `/permissions` shows. From then on Claude Code asks before each of these tools, also when another rule allows it.
 
 This follows [Claude Code's page on permissions](https://code.claude.com/docs/en/permissions) (read 2026-12-23). For another client, look in its help for "tool approval".
 
@@ -106,9 +109,10 @@ Nothing in these tables is on until you set it. The [configuration reference](..
 
 | Setting                       | What it opens                                                                                                                                                                                   |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_SEND=true`             | The assistant can send email in your name to anyone, and the server doesn't ask you first                                                                                                       |
+| `ALLOW_SEND=true`             | The assistant can send email in your name to anyone, [at most 30 in an hour](../reference/configuration.md#how-many-emails-can-be-sent), and the server doesn't ask you first                   |
 | `ALLOW_PERMANENT_DELETE=true` | The assistant can delete an email for good, one at a time, with no copy in Trash                                                                                                                |
-| `ATTACHMENT_DIR`              | The assistant can save attachments from your mail on your disk, in the folder's `received/`, and attach any file that is in its `outbox/`                                                       |
+| `ATTACHMENT_DIR`              | The assistant can save attachments from your mail, and whole emails, on your disk, in the folder's `received/`, and attach any file that is in its `outbox/`                                    |
+| `PDF_TEXT=true`               | The server reads PDFs that strangers send, in [a program of its own](../reference/configuration.md#reading-a-text) that has no password and can read no file                                    |
 | `IMAP_ACCOUNTS_FILE`          | One assistant can use all the mailboxes in the file, so an email in one can try to steer it in the others. Anyone who can change the file can have your passwords sent to a server of their own |
 | `IMAP_STATE_DIR`              | The assistant can mark mail as checked, so that the next check for new mail skips it; the folder gets a file with your account and folder names, and no email text                              |
 | `SIGNATURE_FILE`              | The text of this file goes out with the emails that the assistant writes                                                                                                                        |
@@ -140,11 +144,12 @@ You need these only for a mail server on your own computer or network. If a guid
 
 ### Settings that write a log
 
-| Setting                 | What it opens                                                                             |
-| ----------------------- | ----------------------------------------------------------------------------------------- |
-| `IMAP_LOG_FILE`         | A file on your disk says which tools were used, when and for which account                |
-| `IMAP_LOG_LEVEL`        | The same lines also go to your client, which may keep them in a log of its own            |
-| `IMAP_LOG_CONTENT=true` | With `IMAP_LOG_LEVEL=debug`, the text of your emails is written to the log, in plain text |
+| Setting                 | What it opens                                                                                         |
+| ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| `AUDIT_LOG_DIR`         | Files on your disk say what was changed and sent, in which folders, and why, in the assistant's words |
+| `IMAP_LOG_FILE`         | A file on your disk says which tools were used, when and for which account                            |
+| `IMAP_LOG_LEVEL`        | The same lines also go to your client, which may keep them in a log of its own                        |
+| `IMAP_LOG_CONTENT=true` | With `IMAP_LOG_LEVEL=debug`, the text of your emails is written to the log, in plain text             |
 
 [What the log holds](#what-the-log-holds) has the details.
 
@@ -152,13 +157,18 @@ You need these only for a mail server on your own computer or network. If a guid
 
 `IGNORE_SENDERS` and `HIDE_AUTOMATED=true` leave mail out of lists and searches, and something you need can be among it. The result always says how many were left out, and you can ask for them.
 
+### Settings that say whose word counts
+
+`AUTHSERV_ID` and `SPAM_HEADERS=true` tell the server which headers about a sender your mail server wrote. Set wrongly, they let a sender's own "pass" or low spam score be shown as your mail server's. [How to find out](../reference/configuration.md#who-an-email-is-really-from) what yours writes.
+
 ### Settings that open nothing
 
 These only say where your mail is, how you appear, or how much and how long:
 
 - Your mail servers and login: `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `SMTP_PORT`, `SMTP_USER`. Check the spelling of `IMAP_HOST`: that server gets your password.
-- Your sent mail and folders: `EMAIL_FROM`, `SMTP_SAVE_SENT`, `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER`, `IMAP_TRASH_FOLDER`.
+- Your sent mail and folders: `EMAIL_FROM`, `SEND_AS` and `REPLY_FROM_ALIAS` ([the addresses that your emails may be from](../reference/configuration.md#sending-from-another-address)), `SMTP_SAVE_SENT`, `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER`, `IMAP_TRASH_FOLDER`.
 - Limits: `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `MAX_RECEIVED_BYTES`, `IMAP_CONNECTION_TIMEOUT` (or its old name `IMAP_AUTH_TIMEOUT`), `IMAP_SOCKET_TIMEOUT`.
+- `MOVE_TARGETS`, which only takes folders away: the assistant can [move or copy emails to no others](../reference/configuration.md#where-mail-may-be-moved).
 - `IMAP_TOOLS`, which only takes tools away. The tools that stay do all they can: with the drafts alone, the assistant can still read any email by forwarding it into a draft.
 
 ## Jobs that run without you
@@ -173,7 +183,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
      "mcpServers": {
        "imap-email-check": {
          "command": "npx",
-         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
+         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"],
          "env": {
            "IMAP_HOST": "imap.example.com",
            "IMAP_USER": "you@example.com",
@@ -185,13 +195,13 @@ A job that checks your mail every morning has nobody there to say no. So take aw
    }
    ```
 
-   **What you should see:** 5 tools: `list_folders`, `list_emails`, `get_email`, `search_emails` and `get_thread`. None of them changes anything in your mailbox. A call to any other tool is refused.
+   **What you should see:** 7 tools: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` and `check_account`. None of them changes anything in your mailbox. A call to any other tool is refused.
 
-2. Leave out `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`.
+2. Leave out `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR` and, unless the job must read PDFs, `PDF_TEXT`. If the job sorts mail, use `"IMAP_TOOLS": "read,move_email"` with [`MOVE_TARGETS`](../reference/configuration.md#where-mail-may-be-moved), so that it can't put an email anywhere else.
 3. Give the job no other way out: no browser, no commands, no other tools that send or publish. The server can't do this for you. It is a setting of your client.
 4. Don't use a mode of your client that allows everything. Allow this server's reading tools by name, and let the rest be refused. For Claude Code, start the job in an empty folder of your own, since a project folder [can change settings](#a-project-folder-can-turn-sending-on) and [can replace the server](#a-project-folder-can-replace-the-server), and see its page on [running without you](https://code.claude.com/docs/en/headless) (read 2026-12-23).
 5. Think about where the job's report goes. It can hold text from your mail, and text that a stranger wrote.
-6. Set `IMAP_LOG_FILE` to the full path of a file, in a folder that exists, if you want to see afterwards which tools the job used.
+6. Set `IMAP_LOG_FILE` to the full path of a file, in a folder that exists, if you want to see afterwards which tools the job used. If it may change something, set [`AUDIT_LOG_DIR`](../reference/configuration.md#audit-log) too: it says which emails.
 
 `npx` asks GitHub for the server each time it starts. For a job that nobody watches, use [an installed copy with a full path](checking-a-release.md#an-installed-copy-with-a-full-path) instead: it starts without GitHub, and no folder can replace it.
 
@@ -228,9 +238,11 @@ With `IMAP_LOG_FILE`, the file gets one line for each tool call, and one more fo
 - **It has:** the time, the tool, the account's name, how long it took, whether it worked, how many recipients were accepted or refused, how many emails were deleted, and what a mail server answered to a refused login.
 - **It doesn't have:** passwords, recipients, subjects, or the text of any email. So it tells you that an email was sent, not to whom. For that, look in Sent.
 
-With both `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, the log also holds **what the tools returned**: the text of your emails, previews, addresses, the names of attachments, and the text of errors. Only passwords are still replaced. Use it to find a fault, then turn it off and delete the file. There may be a second file whose name ends in `.1`: delete that too. Your client gets the same lines, so look for them in its log as well.
+With both `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, the log also holds **what the tools returned**, but no images: the text of your emails, previews, addresses, the names of attachments, and the text of errors. Only passwords are still replaced. Use it to find a fault, then turn it off and delete the file. There may be a second file whose name ends in `.1`: delete that too. Your client gets the same lines, so look for them in its log as well.
 
 On Linux and macOS only your user can read the file. On Windows the folder decides who can, so choose one in your own user folder.
+
+With [`AUDIT_LOG_DIR`](../reference/configuration.md#audit-log) there is a second log, only of what changes your mailbox or sends: which emails, by their numbers, from which folder to which. It has no addresses, subjects or texts either.
 
 ## Your network address in sent email
 

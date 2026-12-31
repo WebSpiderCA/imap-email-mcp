@@ -29,6 +29,7 @@ import {
 	codePointCut,
 	dateValue,
 	formatAddresses,
+	isMadeUp,
 	READ_ADDRESSES,
 	shortAddresses,
 	shortText,
@@ -39,7 +40,16 @@ import { MAX_READ_BYTES, MAX_READ_MIB, unreadEntries } from "./message.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { extractMessageIds, firstId, replyableId } from "./messageIds.ts";
 import { CHARSET, messageParts, notAttachment, PART_NUMBER } from "./messageParts.ts";
-import { addressesIn, flatRecipients, recipientsArg, sameForm } from "./recipients.ts";
+import {
+	addressesIn,
+	flatRecipients,
+	parseSender,
+	recipientsArg,
+	refuseUnwritable,
+	ownForm,
+	sameForm,
+	senderAddress,
+} from "./recipients.ts";
 import type { Recipient, Recipients } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { oneLine, optionalBool, optionalString, parseFolder, parseUid, textArg } from "./validation.ts";
@@ -59,11 +69,12 @@ type PartAttachment = MessageParts["attachments"][number];
 /** What fetchAttachment resolves to: the decoded bytes as chunks and their count, or null when nothing came. */
 type FetchedAttachment = Awaited<ReturnType<typeof fetchAttachment>>;
 
-/** The config the owner's own addresses are read from: EMAIL_FROM, SMTP_USER and IMAP_USER. */
-type OwnConfig = Pick<AccountConfig, "from"> & {
-	smtp: Pick<AccountConfig["smtp"], "user">;
-	imap: Pick<AccountConfig["imap"], "user">;
-};
+/** The config the owner's own addresses are read from: EMAIL_FROM, SEND_AS, SMTP_USER and IMAP_USER. */
+type OwnConfig = Pick<AccountConfig, "from"> &
+	Partial<Pick<AccountConfig, "sendAs">> & {
+		smtp: Pick<AccountConfig["smtp"], "user">;
+		imap: Pick<AccountConfig["imap"], "user">;
+	};
 
 /** The config every address of the owner is read from: the account's own, and the other accounts' addresses. */
 type OwnerConfig = OwnConfig & Pick<AccountConfig, "otherOwnAddresses">;
@@ -72,7 +83,13 @@ type OwnerConfig = OwnConfig & Pick<AccountConfig, "otherOwnAddresses">;
 type SignatureConfig = Parameters<typeof readSignature>[0];
 
 /** The config mailFromArgs reads: EMAIL_FROM (the From and the owner's addresses), the logins and the signature's. */
-type ComposeConfig = OwnConfig & SignatureConfig;
+type ComposeConfig = SenderConfig & SignatureConfig;
+
+/** The config chooseSender reads: the account's addresses, and whether a reply may be from an alias. */
+type SenderConfig = OwnConfig & Partial<Pick<AccountConfig, "replyFromAlias">>;
+
+/** An email's From, as nodemailer takes it: EMAIL_FROM's text, or an address of SEND_AS. */
+export type Sender = string | Recipient | undefined;
 
 /**
  * A caught error's fields as composeSignature reads them: readSignature throws ConfigErrors, but a caught value is
@@ -201,7 +218,7 @@ type ReplyToDiffers = { from: string | null; reply_to: string | undefined };
  * result reads them.
  */
 type ComposedMail = {
-	from: string | undefined;
+	from: Sender;
 	to: Recipients;
 	cc: Recipients | undefined;
 	bcc: Recipients | undefined;
@@ -251,10 +268,12 @@ export function checkMessageSize(raw: Buffer, files: OutboxFiles, forwarded: num
  *
  * @param mail The message, as MailComposer's options.
  * @param options `keepBcc`: write the Bcc header (a draft, the Sent copy) or leave it out (the message sent).
- * @return A promise of the message's bytes. Rejects with nodemailer's error when the message can't be built (a part
- *   given as a file path or a URL among them: NO_CONTENT_ACCESS).
+ * @return A promise of the message's bytes. Rejects with InputError for a recipient that would be left out
+ *   (refuseUnwritable), and with nodemailer's error when the message can't be built (a part given as a file path or a URL
+ *   among them: NO_CONTENT_ACCESS).
  */
 export async function buildRaw(mail: MailComposerOptions, { keepBcc }: BuildOptions): Promise<Buffer> {
+	refuseUnwritable(mail);
 	const node = new MailComposer({ ...mail, ...NO_CONTENT_ACCESS }).compile();
 	node.keepBcc = keepBcc;
 	return node.build();
@@ -378,12 +397,9 @@ const envelopeAddresses = (list: readonly MessageAddressObject[] | undefined): R
 		.filter((a): a is MessageAddressObject & { address: string } => Boolean(a.address))
 		.map((a) => ({ name: a.name || "", address: a.address }));
 
-/** The domain that a mail server makes up for a name without an address: Dovecot's and UW IMAP's. */
-const MADE_UP_DOMAIN = /@(?:missing_domain|\.missing-host-name\.|\.syntax-error\.)$/i;
-
-/** envelopeAddresses, without those that no email can reach (MADE_UP_DOMAIN). */
+/** envelopeAddresses, without those that no email can reach (isMadeUp). */
 const replyAddresses = (list: readonly MessageAddressObject[] | undefined): Recipient[] =>
-	envelopeAddresses(list).filter((a) => !MADE_UP_DOMAIN.test(a.address));
+	envelopeAddresses(list).filter((a) => !isMadeUp(a.address));
 
 /** Each header's name, by mailparser's. */
 const HEADER_NAMES: Record<ReplySource, string> = { replyTo: "Reply-To", from: "From", to: "To", cc: "Cc" };
@@ -398,7 +414,9 @@ const REFERENCES = /^references:(.*(?:\r?\n[ \t].*)*)/gim;
  * @param source The header.
  * @param read The recipients that the envelope has for it.
  * @return Each address that is only in an entry that can't be read (addressesIn), or that mailparser reads there and the mail
- *   server doesn't, such as the second of two with a semicolon between them; [] when none is.
+ *   server doesn't, such as the second of two with a semicolon between them; [] when none is. Where the server gives an encoded
+ *   word as an address, one that only mailparser reads counts just when it reads more addresses than the server: one that the
+ *   server lacks for another reason can go unnoticed there.
  */
 function missedIn(headers: ParsedMail, source: ReplySource, read: readonly Recipient[]): MissedRecipient[] {
 	// Made once: a header can hold thousands of entries.
@@ -587,7 +605,7 @@ function fitsEightBit(buf: Buffer): boolean {
 
 /**
  * The original's attachments a forward carries (D21): the parts messageParts counts as attachments (as
- * download_attachment saves them: not embedded images, body text parts or signatures), each fetched with BODY.PEEK and
+ * download_attachment saves them: not embedded images, body text parts or signatures; a bounce's report too, which that tool saves only by its index), each fetched with BODY.PEEK and
  * its transfer encoding decoded (fetchAttachment), at most `budget` bytes in all (the cap less the files from outbox/),
  * so no more than that is ever held. The structure's sizes are checked first, so an original that is clearly too big is
  * refused before anything is fetched. Each becomes a MailComposer attachment of bytes: the filename the sender gave
@@ -737,28 +755,92 @@ export async function forwardContext(
 }
 
 /**
- * The account's own addresses, lower-case: the address in EMAIL_FROM, SMTP_USER and IMAP_USER. A computed reply never
- * goes to them. The owner's other accounts' addresses are not among them (ownerAddresses): one in a message's To or Cc
- * may be there on purpose, so a reply_all keeps it. The logins are compared whole: one that isn't an address matches
- * no recipient.
+ * The account's own addresses as they are set: the address in EMAIL_FROM, SMTP_USER, IMAP_USER, and SEND_AS's (B90).
  *
- * @param config The account's config: EMAIL_FROM (`from`), SMTP_USER and IMAP_USER.
- * @return The addresses EMAIL_FROM holds (nodemailer's addressparser, groups flattened) and each login that isn't
- *   blank, each trimmed and lower-case.
+ * @param config The account's config: EMAIL_FROM (`from`), SEND_AS, SMTP_USER and IMAP_USER.
+ * @return The addresses EMAIL_FROM holds (nodemailer's addressparser, groups flattened), each login that isn't blank, and
+ *   SEND_AS's, each trimmed.
  */
-export function ownAddresses(config: OwnConfig): Set<string> {
-	const own: Set<string> = new Set();
-	for (const a of addressparser(String(config.from || ""), { flatten: true })) {
-		if (a.address) own.add(a.address.trim().toLowerCase());
-	}
-	for (const login of [config.smtp.user, config.imap.user]) {
-		if (login && String(login).trim()) own.add(String(login).trim().toLowerCase());
-	}
-	return own;
+function writtenAddresses(config: OwnConfig): string[] {
+	return [
+		...addressparser(String(config.from || ""), { flatten: true }).map((a) => a.address),
+		config.smtp.user,
+		config.imap.user,
+		...(config.sendAs ?? []).map((a) => a.address),
+	]
+		.map((address) => String(address ?? "").trim())
+		.filter(Boolean);
 }
 
 /**
- * Every address of the owner, lower-case (B67): the account's own (ownAddresses) and, with several accounts, the other
+ * The account's own addresses (writtenAddresses), to compare others with. A computed reply never goes to them. The owner's other
+ * accounts' addresses are not among them (ownerAddresses): one in a message's To or Cc may be there on purpose, so a reply_all
+ * keeps it. The logins are compared whole: one that isn't an address matches no recipient.
+ *
+ * @param config The account's config, as writtenAddresses reads it.
+ * @return Each address in ownForm; compare only what is in that form too.
+ */
+export const ownAddresses = (config: OwnConfig): Set<string> => new Set(writtenAddresses(config).map(ownForm));
+
+/**
+ * Find the sender that an address stands for, among those the account may send as.
+ *
+ * @param config The account's config: EMAIL_FROM and SEND_AS.
+ * @param address The address, in any form that ownForm takes for the same.
+ * @return EMAIL_FROM as it is set, or the entry of SEND_AS; undefined when it is neither.
+ */
+export function findSender(config: SenderConfig, address: string): Sender {
+	const wanted = ownForm(address);
+	const main = senderAddress(config.from);
+	if (main !== undefined && ownForm(main) === wanted) return config.from;
+	return config.sendAs?.find((a) => ownForm(a.address) === wanted);
+}
+
+/**
+ * Give the address of a sender.
+ *
+ * @param from The sender, as findSender or chooseSender gives it.
+ * @return The address, without the name; undefined when EMAIL_FROM holds none.
+ */
+export const addressOf = (from: Sender): string | undefined =>
+	typeof from === "object" ? from.address : senderAddress(from);
+
+/**
+ * Choose whom an email is from (B90): the call's `from`, when it is EMAIL_FROM or in SEND_AS. Without one, a reply to an email that
+ * came to an address of SEND_AS, and not to the account's own address too, is from that one when REPLY_FROM_ALIAS is on;
+ * every other email is from EMAIL_FROM. SEND_AS is a guard against a wrong sender, and the SMTP server has the last word.
+ *
+ * @param config The account's config: EMAIL_FROM, SEND_AS, REPLY_FROM_ALIAS and the logins.
+ * @param args The call's arguments (untrusted): from is read.
+ * @param reply The original's To and Cc, for a reply.
+ * @return The sender. Throws InputError for a from that isn't one address, or that the account may not send as; the error lists those it may.
+ */
+export function chooseSender(config: SenderConfig, args: ToolArgs, reply?: Pick<ReplyContext, "to" | "cc">): Sender {
+	const text = textArg(args, "from");
+	if (text?.trim()) {
+		if (!config.sendAs)
+			throw new InputError("from can't be given: this account has no SEND_AS, so every email is from EMAIL_FROM");
+		const { name, address } = parseSender(text);
+		const found = findSender(config, address);
+		if (found === undefined) {
+			const allowed = [senderAddress(config.from), ...config.sendAs.map((a) => a.address)].filter(Boolean);
+			throw new InputError(
+				`from must be one of this account's own addresses (EMAIL_FROM and SEND_AS): ${allowed.join(", ")}. Nothing was saved or sent.`,
+			);
+		}
+		// The address as the owner wrote it, and the name that the call gives, if any.
+		return name ? { name, address: addressOf(found) ?? address } : found;
+	}
+	if (!reply || !config.replyFromAlias || !config.sendAs) return config.from;
+	const got = [...reply.to, ...reply.cc].map((a) => ownForm(a.address));
+	const main = ownAddresses({ ...config, sendAs: null });
+	if (got.some((address) => main.has(address))) return config.from;
+	const alias = got.find((address) => findSender(config, address) !== undefined);
+	return alias === undefined ? config.from : findSender(config, alias);
+}
+
+/**
+ * Every address of the owner, in ownForm (B67): the account's own (ownAddresses) and, with several accounts, the other
  * accounts'. Only for telling the owner's mail from someone else's here: never for choosing a reply's recipients, and
  * never sent to a mail server (D55).
  *
@@ -769,26 +851,26 @@ export const ownerAddresses = (config: OwnerConfig): Set<string> =>
 	new Set([...ownAddresses(config), ...(config.otherOwnAddresses ?? [])]);
 
 /**
- * The account's own addresses that a SEARCH FROM may take (B25's unanswered): ownAddresses' entries with an @. A login
+ * The account's own addresses that a SEARCH FROM may take (B25's unanswered): writtenAddresses' entries with an @, in lower case. A login
  * that isn't an address ("jsmith") is left out: SEARCH FROM matches a substring, so it would hide every sender whose
  * From holds it. Never the owner's other accounts' addresses: no mail server is told another account's (D55).
  *
  * @param config The account's config, as ownAddresses reads it.
- * @return The entries with an @, in ownAddresses' order.
+ * @return The entries with an @, in writtenAddresses' order, each once.
  */
 export const ownSearchAddresses = (config: OwnConfig): string[] =>
-	[...ownAddresses(config)].filter((a) => a.includes("@"));
+	[...new Set(writtenAddresses(config).map((a) => a.toLowerCase()))].filter((a) => a.includes("@"));
 
 /**
  * Whether a fetched message is from one of the owner's addresses, by its envelope's From.
  *
  * @param msg The fetched message (its envelope; untrusted).
- * @param own The addresses to look for, lower-case (ownerAddresses, or only the other accounts': matchScan).
- * @return true when an address of its From, trimmed and lower-case, is in `own`; false otherwise (no envelope or
+ * @param own The addresses to look for, in ownForm (ownerAddresses, or only the other accounts': matchScan).
+ * @return true when an address of its From is in `own`; false otherwise (no envelope or
  *   From too).
  */
 export const fromOwner = (msg: Pick<FetchMessageObject, "envelope">, own: ReadonlySet<string>): boolean =>
-	(msg.envelope?.from || []).some((a) => a.address && own.has(String(a.address).trim().toLowerCase()));
+	(msg.envelope?.from || []).some((a) => a.address && own.has(ownForm(String(a.address))));
 
 /** The most characters (code points) of an entry of the original that leftOut quotes. */
 const MAX_QUOTED_ENTRY = 200;
@@ -826,15 +908,15 @@ function replyRecipients(
 	{ replyAll, to, cc }: ReplyRecipientsOptions,
 ): ReplyRecipients {
 	const taken = new Set(ownAddresses(config));
-	/** The recipients not taken yet, compared without case; each is taken from then on. */
+	/** The recipients not taken yet, compared by ownForm; each is taken from then on. */
 	const take = (list: Recipient[]): Recipient[] =>
 		list.filter((a) => {
-			const key = a.address.toLowerCase();
+			const key = ownForm(a.address);
 			if (taken.has(key)) return false;
 			taken.add(key);
 			return true;
 		});
-	for (const a of flatRecipients(to ?? [])) taken.add(a.address.toLowerCase());
+	for (const a of flatRecipients(to ?? [])) taken.add(ownForm(a.address));
 	const { missed, replyTo } = reply;
 	// Everyone who gets it, whichever field they are in.
 	const heard = [
@@ -861,13 +943,13 @@ function replyRecipients(
 			const offered = [...reply.replyTo, ...(replyAll ? [...reply.to, ...reply.cc] : [])];
 			// Without reply_all, the original's To or Cc may still have someone else to reply to (B12, B3 N4: D19).
 			const own = ownAddresses(config);
-			const hasOthers = !replyAll && [...reply.to, ...reply.cc].some((a) => !own.has(a.address.toLowerCase()));
+			const hasOthers = !replyAll && [...reply.to, ...reply.cc].some((a) => !own.has(ownForm(a.address)));
 			const advice = hasOthers
 				? "Give to, or give reply_all: true to reply to the original's other recipients."
 				: "Give to.";
 			throw new InputError(
 				offered.length
-					? `No one to reply to: every address in the original's ${fields} is your own (EMAIL_FROM, SMTP_USER or IMAP_USER). ${advice}`
+					? `No one to reply to: every address in the original's ${fields} is your own (EMAIL_FROM, ${config.sendAs ? "SEND_AS, " : ""}SMTP_USER or IMAP_USER). ${advice}`
 					: `No one to reply to: the original has no address in its ${fields}. ${advice}`,
 			);
 		}
@@ -1145,8 +1227,8 @@ export function bodyArgs<Args extends ToolArgs>(args: Args): Args {
 }
 
 /**
- * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
- * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML (white space aside) when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
+ * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line, also when a
+ * forwarded text starts right below that line; in HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML (white space aside) when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
  * through the quote below the signature, which an edit of the draft's own body keeps too. In a draft with a forwarded text, only
  * what is above that text is searched and taken: a "-- " line below it is most likely its sender's (R2.2, CS7).
  *
@@ -1274,26 +1356,32 @@ function withQuote({ text, html }: MessageBody, quoted: Quote | null): MessageBo
 	};
 }
 
+/** How a reply's subject starts in English, German (AW:), the Nordic languages (SV:) and Dutch (Antw:), as mail programs write it (B106). */
+const REPLY_PREFIX = /^(?:re|aw|sv|antw)\s*:/i;
+
+/** How a forward's subject starts in English and German (WG:). */
+const FORWARD_PREFIX = /^(?:fwd?|wg)\s*:/i;
+
 /**
- * A reply's subject: "Re: " and the subject (trimmed), unless that already starts with Re: (any case).
+ * A reply's subject: "Re: " and the subject (trimmed), unless that already starts like a reply's (REPLY_PREFIX).
  *
  * @param subject The subject given, else the original's.
- * @return The subject, trimmed, with "Re: " before it unless it has one.
+ * @return The subject, trimmed, with "Re: " before it unless it has such a prefix.
  */
 function reSubject(subject: string): string {
 	const s = (subject || "").trim();
-	return /^re:/i.test(s) ? s : `Re: ${s}`;
+	return REPLY_PREFIX.test(s) ? s : `Re: ${s}`;
 }
 
 /**
- * A forward's subject: "Fwd: " and the original's, unless that already starts with Fwd: or Fw: (any case).
+ * A forward's subject: "Fwd: " and the original's, unless that already starts like a forward's (FORWARD_PREFIX).
  *
  * @param subject The original's subject.
- * @return The subject, trimmed, with "Fwd: " before it unless it has Fwd: or Fw:.
+ * @return The subject, trimmed, with "Fwd: " before it unless it has such a prefix.
  */
 function fwdSubject(subject: string): string {
 	const s = (subject || "").trim();
-	return /^fwd?:/i.test(s) ? s : `Fwd: ${s}`;
+	return FORWARD_PREFIX.test(s) ? s : `Fwd: ${s}`;
 }
 
 /**
@@ -1388,15 +1476,15 @@ export function attachFiles(mail: ComposedMail, files: OutboxFiles): ComposedMai
  * no In-Reply-To or References (a new conversation).
  *
  * @param config The account's config: EMAIL_FROM, the owner's addresses (a reply's recipients) and the signature's.
- * @param args The call's arguments (untrusted): to, cc, bcc, subject, body, html and signature are read.
+ * @param args The call's arguments (untrusted): from, to, cc, bcc, subject, body, html and signature are read.
  * @param reply The reply's context, or undefined for a message that isn't a reply.
  * @param options `replyAll` (replyOptions').
  * @param fwd The forward's context, or undefined.
- * @return The message: its recipients (recipientsArg's, or a reply's computed ones), the subject on one line (oneLine),
+ * @return The message: its sender (chooseSender's), its recipients (recipientsArg's, or a reply's computed ones), the subject on one line (oneLine),
  *   the body with the signature and then the quote or the forwarded block, the date now, NO_CONTENT_ACCESS;
  *   `forwardedAttachments` for a forward with include_attachments, `replyToDiffers` for a computed reply whose Reply-To
  *   isn't its From. Throws InputError when to (or, for a reply, every computed address) or the subject is missing, when an
- *   argument read isn't text, and as recipientsArg, replyRecipients, signatureOption and composeSignature throw. Reads and
+ *   argument read isn't text, and as chooseSender, recipientsArg, replyRecipients, signatureOption and composeSignature throw. Reads and
  *   sends nothing.
  */
 export function mailFromArgs(
@@ -1432,7 +1520,7 @@ export function mailFromArgs(
 		? withForward(signed, fwd)
 		: withQuote(signed, reply && reply.text !== undefined ? quoteOriginal(reply) : null);
 	const mail: ComposedMail = {
-		from: config.from,
+		from: chooseSender(config, args, reply),
 		to,
 		cc,
 		bcc,

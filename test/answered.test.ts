@@ -1322,6 +1322,8 @@ describe("by itself the server names another account's address in no command, wh
 				await run("search_emails", { account: "all", unanswered: true, ...more });
 			}
 			await run("list_folders", { account: "all" });
+			await run("sender_stats", { account: "all" });
+			await run("check_account", { account: "all" });
 			for (const account of ["work", "home"]) {
 				await run("get_email", { account, uid: 1 });
 				assert.equal((await run("get_thread", { account, uid: 1 })).total, 2);
@@ -1333,10 +1335,13 @@ describe("by itself the server names another account's address in no command, wh
 				const updated = await run("update_draft", { account, uid, body: "y" });
 				await run("send_draft", { account, uid: updated.new_uid });
 				await run("download_attachment", { account, uid: 1 });
+				await run("save_email", { account, uid: 1 });
 				await run("list_attachments", { account });
 				await run("mark_email", { account, uid: 3, seen: true });
 				await run("move_email", { account, uid: 3, target_folder: "INBOX.Trash" });
 				await run("delete_email", { account, uid: 4, permanent: true });
+				await run("create_folder", { account, path: "INBOX.New" });
+				await run("copy_email", { account, uid: 1, target_folder: "INBOX.New" });
 			}
 			const { tools } = await client.listTools();
 			assert.deepEqual([...called].sort(), tools.map((t) => t.name).sort(), "every tool was called");

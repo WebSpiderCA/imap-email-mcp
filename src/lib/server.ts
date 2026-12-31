@@ -42,6 +42,8 @@ import type {
 } from "../types/index.ts";
 import { MAX_ACCOUNTS, quoted } from "./accounts.ts";
 import { ATTACHMENTS_DISABLED } from "./attachmentFolder.ts";
+import { ImageResult } from "./imageResult.ts";
+import { AUDITED_TOOLS, writeAudit } from "./auditLog.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { DISPLAY_NAME, VERSION } from "./constants.ts";
 import { ConfigError, describeError, getErrorField, getErrorKind, getErrorMessage, InputError } from "./errors.ts";
@@ -102,6 +104,8 @@ type CallFacts = {
 	error?: unknown;
 	/** The call's result, once there is one. */
 	result?: CallToolResult;
+	/** What the tool gave, before it became the result, for the audit log (B88). */
+	data?: unknown;
 };
 
 /** The lists of a listing that count towards the cap: `messages`, or a compact listing's `lines` (B24). */
@@ -161,8 +165,7 @@ function accountResultCap(config: Pick<Config, "accountResultLimit">): number {
  */
 function listedTools(config: Config): ToolSpec[] {
 	const view = toolView(config);
-	const tools = [...readTools(view), ...draftTools(view), ...organiseTools(view)];
-	if (view.attachmentDir) tools.push(...attachmentTools(view));
+	const tools = [...readTools(view), ...draftTools(view), ...organiseTools(view), ...attachmentTools(view)];
 	if (view.allowSend) tools.push(...sendTools(view));
 	// IMAP_TOOLS only narrows (B16, D26): the tools above are already those the other settings allow.
 	const selection = toolSelection(config);
@@ -288,8 +291,9 @@ function accountProp(accounts: readonly AccountConfig[], multi: boolean, cap?: n
 				' With "all" or a list the accounts are read one after another, each as it would be alone (folder, limit and ' +
 				"the other arguments apply to each; a server silent for its connection timeout fails that account), and the " +
 				"result is { accounts: [...], accounts_failed: [...] }: each entry is that account's result with account, or " +
-				"{ account, error } when its connection, login or folder failed " +
-				`(never shown as empty; its name is then in accounts_failed). At most ${cap} messages are listed in all: an ` +
+				"{ account, error } when its connection, login or folder failed (never shown as empty; its name is then in " +
+				"accounts_failed). Only check_account has a failed connection or login in problems instead. " +
+				`At most ${cap} messages are listed in all: an ` +
 				`account is read only while the messages already listed plus limit are at most ${cap}, the rest are listed as ` +
 				'{ account, not_read: "result limit" } and the result has result_limit_reached: true (a smaller limit reads ' +
 				"more accounts in one call).",
@@ -301,7 +305,11 @@ function accountProp(accounts: readonly AccountConfig[], multi: boolean, cap?: n
  * listed without it): ALLOW_SEND's, ATTACHMENT_DIR's, and those that need ATTACHMENT_DIR only for `attachments`.
  */
 const SEND_TOOLS: readonly string[] = ["send_email", "send_draft"] satisfies ToolName[];
-const ATTACHMENT_TOOLS: readonly string[] = ["list_attachments", "download_attachment"] satisfies ToolName[];
+const ATTACHMENT_TOOLS: readonly string[] = [
+	"list_attachments",
+	"download_attachment",
+	"save_email",
+] satisfies ToolName[];
 const ATTACHING_TOOLS: readonly string[] = ["create_draft", "update_draft", "send_email"] satisfies ToolName[];
 
 /**
@@ -311,7 +319,7 @@ const ATTACHING_TOOLS: readonly string[] = ["create_draft", "update_draft", "sen
  * @param name The tool's name.
  * @param account The account the call names.
  * @param args The call's arguments (untrusted): `permanent` counts only when it is true, `attachments` unless it is
- *   undefined or null.
+ *   undefined or null, and `inline` and `as_text` when they are true.
  * @param accounts The server's accounts: the refusal names those with the switch on.
  * @return The refusal's text; null when the account's switches allow the call.
  */
@@ -338,7 +346,9 @@ function accountRefusal(
 		);
 	}
 	const attaching = ATTACHING_TOOLS.includes(name) && args.attachments !== undefined && args.attachments !== null;
-	if ((ATTACHMENT_TOOLS.includes(name) || attaching) && !account.attachmentDir) {
+	// An image or a text is given without the folder (B82, B83).
+	const giving = name === "download_attachment" && (args.inline === true || args.as_text === true);
+	if (((ATTACHMENT_TOOLS.includes(name) && !giving) || attaching) && !account.attachmentDir) {
 		return `Attachments are not set up for ${who} (it has no ATTACHMENT_DIR); accounts with attachments: ${others("attachmentDir")}. Nothing was done.`;
 	}
 	return null;
@@ -571,11 +581,13 @@ function withAccount(tool: string, name: string, data: unknown): AccountResult {
  *
  * @param data What the tool gave: text as it is, anything else as JSON indented by two spaces.
  * @param structured Whether the tool has an `outputSchema`: `data` is then an object.
- * @return The MCP result: one text item, and with `structured` the same data as `structuredContent`.
+ * @param image The image that goes after the text, if there is one.
+ * @return The MCP result: one text item, the image, and with `structured` the same data as `structuredContent`.
  */
-function ok(data: unknown, structured: boolean): CallToolResult {
+function ok(data: unknown, structured: boolean, image?: ImageResult): CallToolResult {
 	const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
 	const content: CallToolResult["content"] = [{ type: "text", text }];
+	if (image) content.push({ type: "image", ...image.getImage() });
 	// Read back from the text, so the two can't differ: a field that is undefined is in neither.
 	return structured ? { content, structuredContent: JSON.parse(text) as Record<string, unknown> } : { content };
 }
@@ -615,6 +627,46 @@ function logCall(config: Config, name: string, facts: CallFacts, ms: number): vo
 		result: { content: (facts.result?.content ?? []).map((item) => (item.type === "text" ? item.text : "")).join("") },
 		cause: "error" in facts ? { content: describeError(facts.error, []) } : undefined,
 	}));
+}
+
+/**
+ * Write a call to the audit log (B88): one of a tool that changes or sends mail, also when it was refused.
+ *
+ * @param config The server's config: AUDIT_LOG_DIR.
+ * @param name The tool's name as called (untrusted).
+ * @param args The call's arguments (untrusted).
+ * @param facts What is known of the call, once it has its result.
+ * @return Why it wasn't written; null when it was, or needn't be.
+ */
+function auditCall(config: Config, name: string, args: unknown, facts: CallFacts): string | null {
+	if (!config.auditDir || !AUDITED_TOOLS.has(name)) return null;
+	const refusal = facts.outcome === "refused" ? textOf(facts.result) : undefined;
+	return writeAudit(config.auditDir, {
+		account: facts.accounts[0],
+		tool: name,
+		args: (args && typeof args === "object" ? args : {}) as ToolArgs,
+		result: facts.data,
+		error: facts.error ?? refusal,
+	});
+}
+
+/** A result's first text; "" when it has none. */
+const textOf = (result: CallToolResult | undefined): string => {
+	const [first] = result?.content ?? [];
+	return first?.type === "text" ? first.text : "";
+};
+
+/**
+ * Say in a call's result that its line of the audit log is missing. What the call did stands, so it isn't an error.
+ *
+ * @param result The call's result.
+ * @param problem Why the line wasn't written.
+ * @return A new result: `audit_error` in a tool's fields, or a sentence after an error's text.
+ */
+function withAuditError(result: CallToolResult, problem: string): CallToolResult {
+	const text = textOf(result);
+	if (result.isError) return { ...fail(""), content: [{ type: "text", text: `${text} (audit_error: ${problem})` }] };
+	return ok({ ...(JSON.parse(text) as Record<string, unknown>), audit_error: problem }, false);
 }
 
 /** Every tool's handler, by the tool's name (each group's: tools/*.ts). createServer calls the one a call names. */
@@ -667,7 +719,7 @@ export function createServer(config: Config): Server {
 			const selection = toolSelection(config);
 			if (selection && !selection.requested.has(name)) return fail(`Unknown tool: ${name}`);
 			if (hasOwnKey(SEND_DISABLED, name)) return fail(SEND_DISABLED[name]);
-			if (name === "list_attachments" || name === "download_attachment") return fail(ATTACHMENTS_DISABLED);
+			if (name === "list_attachments" || name === "save_email") return fail(ATTACHMENTS_DISABLED);
 			return fail(`Unknown tool: ${name}`);
 		}
 		const structured = tool.output !== undefined;
@@ -699,9 +751,12 @@ export function createServer(config: Config): Server {
 		const refused = several ? accountRefusal(name, chosen.account, chosen.args, accounts) : null;
 		if (refused) return fail(refused);
 		try {
-			const result = await handler(chosen.account, chosen.args);
+			const given = await handler(chosen.account, chosen.args);
+			const image = given instanceof ImageResult ? given : undefined;
+			const result = image ? image.getData() : given;
 			facts.outcome = "ok";
-			return ok(several ? withAccount(name, accountName(chosen.account), result) : result, structured);
+			facts.data = result;
+			return ok(several ? withAccount(name, accountName(chosen.account), result) : result, structured, image);
 		} catch (err) {
 			Object.assign(facts, { outcome: "error", error: err });
 			return fail(getErrorMessage(err));
@@ -714,6 +769,8 @@ export function createServer(config: Config): Server {
 		const facts: CallFacts = { accounts: [], outcome: "refused" };
 		try {
 			facts.result = await answer(name, args, facts);
+			const problem = auditCall(config, name, args, facts);
+			if (problem !== null) facts.result = withAuditError(facts.result, problem);
 			return facts.result;
 		} finally {
 			logCall(config, name, facts, performance.now() - started);

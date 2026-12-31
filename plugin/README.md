@@ -63,7 +63,8 @@ These are off, and the form doesn't ask for them. The server takes them from its
 
 - **`ALLOW_SEND`** adds `send_email` and `send_draft`. If your SMTP server isn't your IMAP server (Gmail's is `smtp.gmail.com`), also fill in its name and the name of the saved credential for SMTP, which may be the same name. **Port 587** (iCloud and some other providers use it) needs one more line here, `"SMTP_SECURE": "false"`: the connection is then upgraded with STARTTLS before the password is sent. Without it, sending fails with `wrong version number`.
 - **`ALLOW_PERMANENT_DELETE`** lets `delete_email` remove one email at a time for good. Without it, mail goes to Trash.
-- **`ATTACHMENT_DIR`** is the full path of an existing folder. Attachments are saved in its `received/` folder, and only files you put in its `outbox/` can be attached.
+- **`ATTACHMENT_DIR`** is the full path of an existing folder. Attachments and whole emails are saved in its `received/` folder, and only files you put in its `outbox/` can be attached.
+- **`PDF_TEXT`**, set to `true`, lets Claude read the text of an attached PDF.
 
 Keep Claude Code's approval prompt on for the tools that send and delete. The rules in the plugin's skill guide Claude, but only these settings and the prompt can stop a call.
 
@@ -100,7 +101,7 @@ The plugin names one exact version of the server, so a new release changes nothi
 The release has scripts that ask for the password twice, save it and check that it can be read back. Get them into a new folder, here `imap-email-scripts`:
 
 ```bash
-npm install --prefix ./imap-email-scripts --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+npm install --prefix ./imap-email-scripts --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 Then run the one for your system:

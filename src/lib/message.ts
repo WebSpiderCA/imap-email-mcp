@@ -12,8 +12,10 @@ import type { AddressObject, ParsedMail } from "mailparser";
 import { InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from "./format.ts";
+import { type DeliveryStatus, deliveryStatus, textToShow, type TextNotes } from "./mailKinds.ts";
 import type { HtmlSkipReason } from "./mailText.ts";
 import { readMail, withoutEmbeddedBytes } from "./mailText.ts";
+import { ownId } from "./messageIds.ts";
 import { attachmentList } from "./messageParts.ts";
 import { hasMisplacedQuote } from "./recipients.ts";
 import { trimFields, trimText } from "./trim.ts";
@@ -58,7 +60,8 @@ type WindowFields<K extends WindowKey> = {
 /**
  * readMessage's options: `maxChars`, the most characters of each window; `includeHtml`, the HTML too (in its own
  * window); `offset` and `htmlOffset` (default 0), where each window starts; `structure` (default true), the attachment
- * list; `keepCidLinks` (default false), the HTML's cid: links kept; `trim` (default false), the text trimmed.
+ * list; `keepCidLinks` (default false), the HTML's cid: links kept; `trim` (default false), the text trimmed;
+ * `notes` (default false), what textToShow and deliveryStatus say of the message, and an attached email's text for one without its own (B85).
  */
 type ReadOptions = {
 	maxChars: number;
@@ -68,6 +71,7 @@ type ReadOptions = {
 	structure?: boolean | undefined;
 	keepCidLinks?: boolean | undefined;
 	trim?: boolean | undefined;
+	notes?: boolean | undefined;
 };
 
 /**
@@ -98,7 +102,8 @@ type MessageHead = {
  * update_draft's own use (publicMessage strips the three before a result is returned).
  */
 type MessageBody = { text: string } & WindowFields<"text"> &
-	Partial<TrimFields> & { html?: string } & WindowFields<"html"> & {
+	Partial<TrimFields> &
+	TextNotes & { delivery_status?: DeliveryStatus[] } & { html?: string } & WindowFields<"html"> & {
 		html_skipped?: string;
 		has_html?: true;
 		attachments?: ReturnType<typeof attachmentList>;
@@ -150,6 +155,19 @@ function addWindow(out: Partial<MessageBody>, key: WindowKey, w: TextWindow, off
 	// An offset at or past the end returns nothing: say so, so it doesn't read as an empty email. (The length test is
 	// for tsc: only the Defensive window has none, and `offset >= undefined` was always false.)
 	if (offset > 0 && w.total !== undefined && offset >= w.total) out[`${key}_past_end`] = true;
+}
+
+/**
+ * A window of any text as a result's fields, those of get_email's text: an attachment's (attachmentContent.ts).
+ * @param text The whole text.
+ * @param offset Where the window starts, in characters (0-based).
+ * @param max The most characters.
+ * @return `text` and, as addWindow says, the fields on what is left out.
+ */
+export function windowed(text: string, offset: number, max: number): { text: string } & WindowFields<"text"> {
+	const out: { text: string } & WindowFields<"text"> = { text: "" };
+	addWindow(out, "text", textWindow(text, offset, max), offset);
+	return out;
 }
 
 /**
@@ -211,6 +229,23 @@ export function unreadEntries(mail: ParsedMail, key: "from" | "replyTo" | "to" |
 }
 
 /**
+ * Read every From or Reply-To header of a message: mailparser keeps the first only.
+ * @param mail The message as mailparser parsed it.
+ * @param key The header, in lower case.
+ * @return A promise of each header's addresses, in order; [] without one. Rejects with mailparser's error, which no
+ *   header it has read before gives.
+ */
+export async function everyHeader(
+	mail: Pick<ParsedMail, "headerLines">,
+	key: "from" | "reply-to",
+): Promise<AddressObject[]> {
+	const lines = mail.headerLines.filter((header) => header.key === key);
+	// Read again as To headers, of which mailparser keeps every one.
+	const source = lines.map(({ line }) => `To${line.slice(line.indexOf(":"))}\r\n`).join("");
+	return lines.length ? [(await simpleParser(Buffer.from(`${source}\r\n`, "latin1"))).to ?? []].flat() : [];
+}
+
+/**
  * Give a From or Reply-To header as shownAddresses does, but for a message that repeats it with every header's addresses:
  * mailparser keeps the first only, while a reply goes to all that the mail server gives.
  * @param mail The message as mailparser parsed it.
@@ -224,11 +259,8 @@ async function everyAddress(
 	key: "from" | "reply-to",
 	first: AddressObject | undefined,
 ): Promise<string | undefined> {
-	const lines = mail.headerLines.filter((header) => header.key === key);
-	if (lines.length < 2) return shownAddresses(first);
-	// Read again as To headers, of which mailparser keeps every one.
-	const source = lines.map(({ line }) => `To${line.slice(line.indexOf(":"))}\r\n`).join("");
-	return shownAddresses((await simpleParser(Buffer.from(`${source}\r\n`, "latin1"))).to);
+	const isRepeated = mail.headerLines.filter((header) => header.key === key).length > 1;
+	return shownAddresses(isRepeated ? await everyHeader(mail, key) : first);
 }
 
 /**
@@ -307,6 +339,7 @@ export async function readMessage(
 		structure = true,
 		keepCidLinks = false,
 		trim = false,
+		notes = false,
 	}: ReadOptions,
 ): Promise<ReadMessage | null> {
 	await openFolder(client, folder, { readOnly: true });
@@ -334,11 +367,14 @@ export async function readMessage(
 	}
 	// update_draft keeps the HTML's cid: links (keepCidLinks), so a kept embedded image stays embedded, not a data: URL.
 	const read = await readMail(msg.source, { html: includeHtml, keepCidLinks });
-	const { mail: parsed, text: whole, htmlSkipped } = read;
+	const { mail: parsed, htmlSkipped } = read;
+	const shown = notes ? await textToShow(read) : { text: read.text, notes: {} };
+	const reported = notes ? deliveryStatus(read) : [];
 	const out: MessageHead & Partial<MessageBody> = {
 		uid: msg.uid,
 		folder,
-		message_id: shortText(parsed.messageId, MAX_READ_ID),
+		// Without what else is in the header, such as a comment, so that get_email finds the email by it.
+		message_id: shortText(ownId(parsed.messageId), MAX_READ_ID),
 		from: await everyAddress(parsed, "from", parsed.from),
 		reply_to: await everyAddress(parsed, "reply-to", parsed.replyTo),
 		to: shownAddresses(parsed.to),
@@ -349,9 +385,9 @@ export async function readMessage(
 		flags: msg.flags ? [...msg.flags] : [],
 		in_reply_to: shortText(parsed.inReplyTo, MAX_READ_ID),
 	};
-	const { text, fields } = messageText({ text: whole, subject: parsed.subject }, { trim });
+	const { text, fields } = messageText({ text: shown.text, subject: parsed.subject }, { trim });
 	addWindow(out, "text", textWindow(text, offset, maxChars), offset);
-	Object.assign(out, fields);
+	Object.assign(out, fields, shown.notes, reported.length ? { delivery_status: reported } : {});
 	if (htmlSkipped) out.html_skipped = includeHtml ? htmlSkipped : htmlSkippedHint(htmlSkipped);
 	if (includeHtml && parsed.html) {
 		addWindow(out, "html", textWindow(withoutEmbeddedBytes(parsed.html), htmlOffset, maxChars), htmlOffset);

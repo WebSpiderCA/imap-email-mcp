@@ -68,12 +68,15 @@ type SaveConfig = Pick<
 type SaveEntry = { index: number; filename?: string };
 
 /**
- * saveAttachment's result for one attachment: `failed` or `refused` with the reason, or `saved_as` ("received/<name>")
+ * What became of one file for received/ (storeReceived): `failed` or `refused` with the reason, or `saved_as` ("received/<name>")
  * and `size` in bytes, with `risky` (present, and true, only for a name that runs code when opened) and `mark_failed`
  * (present only when the Mark-of-the-Web or quarantine mark could not be set).
  */
-type SaveResult = SaveEntry &
-	({ failed: string } | { refused: string } | { saved_as: string; size: number; risky?: true; mark_failed?: string });
+type Stored =
+	{ failed: string } | { refused: string } | { saved_as: string; size: number; risky?: true; mark_failed?: string };
+
+/** saveAttachment's result for one attachment: the attachment, and what became of it. */
+type SaveResult = SaveEntry & Stored;
 
 /** What outboxAttachments reads of an account's config: ATTACHMENT_DIR, MAX_ATTACHMENT_BYTES and readOutboxFile's. */
 type OutboxConfig = FolderConfig & Pick<AccountConfig, "maxAttachmentBytes"> & OutboxFileConfig;
@@ -136,7 +139,7 @@ const isFiniteNumber = (value: unknown): value is number => Number.isFinite(valu
  * @return True only when the size is a finite number (so `a.size` then reads as a number) and the least it decodes
  *   to is over `max`; false otherwise, and when the structure gave no size.
  */
-const clearlyOver = (a: SizedPart, max: number): a is SizedPart & { size: number } =>
+export const clearlyOver = (a: SizedPart, max: number): a is SizedPart & { size: number } =>
 	isFiniteNumber(a.size) &&
 	(a.encoding === "base64" ? a.size * 0.75 * 0.9 : a.encoding === "quoted-printable" ? a.size / 3 : a.size) > max;
 
@@ -225,13 +228,92 @@ function heldNow(folder: AttachmentFolder, others: ReceivedUsage): ReceivedUsage
 }
 
 /**
- * download_attachment's result for one attachment: saved_as and size, or refused / failed with the reason. `call`
- * counts the bytes this call saved (call.saved, against call.max) and what received/ holds: the folder is listed once, at
- * the call's first attachment (call.others: what this process didn't save itself), and every save of this process, other
- * calls' at the same time too, is added to that. Refused too (2.1.1, FS2): a file that would take
- * received/ past MAX_RECEIVED_BYTES or MAX_RECEIVED_FILES, or this call past its byte cap. A saved file is marked as
- * from the internet (markFromInternet; mark_failed gives the reason when that failed) and, when its
- * extension runs code (riskyName), has risky: true (FS1).
+ * Why a file has no room: in received/ (files, then bytes), or in what one call may save. received/ is listed once, at the call's
+ * first file (call.others: what this process didn't save itself), and every save of this process, other calls' at the same time too, is
+ * added to that. Refused is a file that would take received/ past MAX_RECEIVED_BYTES or MAX_RECEIVED_FILES (2.1.1, FS2), or this call past its byte cap.
+ *
+ * @param config The account's config: MAX_RECEIVED_BYTES, and maxReceivedFiles (tests only).
+ * @param folder The account's attachment folder.
+ * @param bytes The file's size: the least it can be before it is fetched, its real one after.
+ * @param call This call's running totals.
+ * @return `refused` with the reason, `failed` when received/ can't be read, or null when there is room. Throws FolderChanged when
+ *   ATTACHMENT_DIR or received/ changed.
+ */
+export function roomProblem(
+	config: SaveConfig,
+	folder: AttachmentFolder,
+	bytes: number,
+	call: SaveCall,
+): { refused: string } | { failed: string } | null {
+	let usage: ReceivedUsage;
+	try {
+		if (!call.others) {
+			const [held, own] = [folder.receivedUsage(), folder.savedUsage()];
+			call.others = { files: held.files - own.files, bytes: held.bytes - own.bytes };
+		}
+		usage = heldNow(folder, call.others);
+	} catch (err) {
+		if (err instanceof FolderChanged) throw err;
+		return { failed: String(getErrorField(err, "message")) };
+	}
+	const maxFiles = config.maxReceivedFiles ?? MAX_RECEIVED_FILES;
+	if (usage.files >= maxFiles)
+		return { refused: `received/ holds ${usage.files} files; the most is ${maxFiles}: remove some first` };
+	if (usage.bytes + bytes > config.maxReceivedBytes) {
+		return {
+			refused: `received/ holds ${usage.bytes} bytes and this is ${bytes > 0 ? `${bytes}` : "more"}; the most it holds is ${config.maxReceivedBytes} bytes (MAX_RECEIVED_BYTES): remove files from received/ first`,
+		};
+	}
+	if (call.saved + bytes > call.max) {
+		return {
+			refused: `this call saved ${call.saved} bytes already; one call saves at most ${call.max} bytes: save it in another call (with index)`,
+		};
+	}
+	return null;
+}
+
+/**
+ * Write one file into received/, when there is room for it, and mark it as from the internet (markFromInternet).
+ *
+ * @param config The account's config: as roomProblem's, and the settings only tests set.
+ * @param folder The account's attachment folder.
+ * @param name Its safe name (safeFileName's); a number is added when it is taken.
+ * @param data What to write.
+ * @param call This call's running totals, updated with the file saved.
+ * @return A promise of what became of it. `mark_failed` gives the reason when the mark failed, and a name that runs code has `risky: true`
+ *   (FS1). It rejects with FolderChanged when ATTACHMENT_DIR or received/ changed.
+ */
+export async function storeReceived(
+	config: SaveConfig,
+	folder: AttachmentFolder,
+	name: string,
+	data: FetchedAttachment,
+	call: SaveCall,
+): Promise<Stored> {
+	// Checked with the real size, just before the write: nothing else runs between the two.
+	const noRoom = roomProblem(config, folder, data.length, call);
+	if (noRoom) return noRoom;
+	let saved: string | null;
+	try {
+		saved = folder.writeReceived(name, data.chunks, config.receivedHook);
+	} catch (err) {
+		if (err instanceof FolderChanged) throw err;
+		return { failed: String(getErrorField(err, "message")) };
+	}
+	if (!saved) return { failed: `${MAX_NAME_TRIES} files with this name already exist in received/` };
+	call.saved += data.length;
+	const mark = await folder.markReceived(saved, config.markOptions);
+	return {
+		saved_as: `received/${saved}`,
+		size: data.length,
+		...(riskyName(saved) ? { risky: true } : {}),
+		...(typeof mark === "string" ? { mark_failed: mark } : {}),
+	};
+}
+
+/**
+ * download_attachment's result for one attachment: saved_as and size, or refused / failed with the reason (roomProblem,
+ * storeReceived). `call` counts the bytes this call saved (call.saved, against call.max) and what received/ holds.
  *
  * @param client The connection, with the message's folder open read-only (BODY.PEEK: nothing is marked read).
  * @param config The account's config: MAX_ATTACHMENT_BYTES, MAX_RECEIVED_BYTES, and the test-only settings.
@@ -255,36 +337,8 @@ export async function saveAttachment(
 	const filename = shortFilename(a.filename);
 	const entry: SaveEntry = { index: a.index, ...(filename !== undefined ? { filename } : {}) };
 	const limit = `the most is ${max} bytes (MAX_ATTACHMENT_BYTES)`;
-	/**
-	 * Why there is no room for one more file: in received/ (files, then bytes), or in what one call may save.
-	 *
-	 * @param bytes The file's size: the least it can be before it is fetched, its real one after.
-	 * @param usage What received/ holds.
-	 * @return The reason, for the result's `refused`; null when there is room.
-	 */
-	const quota = (bytes: number, usage: ReceivedUsage): string | null => {
-		const maxFiles = config.maxReceivedFiles ?? MAX_RECEIVED_FILES;
-		if (usage.files >= maxFiles)
-			return `received/ holds ${usage.files} files; the most is ${maxFiles}: remove some first`;
-		if (usage.bytes + bytes > config.maxReceivedBytes) {
-			return `received/ holds ${usage.bytes} bytes and this is ${bytes > 0 ? `${bytes}` : "more"}; the most it holds is ${config.maxReceivedBytes} bytes (MAX_RECEIVED_BYTES): remove files from received/ first`;
-		}
-		if (call.saved + bytes > call.max)
-			return `this call saved ${call.saved} bytes already; one call saves at most ${call.max} bytes: save it in another call (with index)`;
-		return null;
-	};
-	let refusal: string | null;
-	try {
-		if (!call.others) {
-			const [held, own] = [folder.receivedUsage(), folder.savedUsage()];
-			call.others = { files: held.files - own.files, bytes: held.bytes - own.bytes };
-		}
-		refusal = quota(leastSize(a), heldNow(folder, call.others));
-	} catch (err) {
-		if (err instanceof FolderChanged) throw err;
-		return { ...entry, failed: String(getErrorField(err, "message")) };
-	}
-	if (refusal) return { ...entry, refused: refusal };
+	const noRoom = roomProblem(config, folder, leastSize(a), call);
+	if (noRoom) return { ...entry, ...noRoom };
 	if (clearlyOver(a, max)) {
 		const size = a.encoding === "quoted-printable" ? `at least ${Math.ceil(a.size / 3)}` : `about ${decodedSize(a)}`;
 		return { ...entry, refused: `it is ${size} bytes; ${limit}` };
@@ -306,26 +360,8 @@ export async function saveAttachment(
 	}
 	if (!data) return { ...entry, failed: "the server returned no content for it" };
 	if (data.length > max) return { ...entry, refused: `it is over ${max} bytes; ${limit}` };
-	let saved: string | null;
-	try {
-		// Checked again with the real size, just before the write: nothing else runs between the two.
-		refusal = quota(data.length, heldNow(folder, call.others));
-		if (refusal) return { ...entry, refused: refusal };
-		saved = folder.writeReceived(safeFileName(a.filename, a.index, a.content_type), data.chunks, config.receivedHook);
-		if (!saved) return { ...entry, failed: `${MAX_NAME_TRIES} files with this name already exist in received/` };
-	} catch (err) {
-		if (err instanceof FolderChanged) throw err;
-		return { ...entry, failed: String(getErrorField(err, "message")) };
-	}
-	call.saved += data.length;
-	const mark = await folder.markReceived(saved, config.markOptions);
-	return {
-		...entry,
-		saved_as: `received/${saved}`,
-		size: data.length,
-		...(riskyName(saved) ? { risky: true } : {}),
-		...(typeof mark === "string" ? { mark_failed: mark } : {}),
-	};
+	const name = safeFileName(a.filename, a.index, a.content_type);
+	return { ...entry, ...(await storeReceived(config, folder, name, data, call)) };
 }
 
 // create_draft, update_draft and send_email take `attachments`: bare names of files in outbox/, the files the owner

@@ -12,10 +12,10 @@ exception: 2.3.2, 2.2.1, 2.1.2 and 2.0.2 have the fixes of 3.0.1 that apply to t
 
 | Version         | Security fixes                         |
 | --------------- | -------------------------------------- |
-| 3.0.x           | Yes, until a newer version is released |
-| 2.3.x and older | No: update                             |
+| 3.1.x           | Yes, until a newer version is released |
+| 3.0.x and older | No: update                             |
 
-3.0 needs Node.js 22.18 or later, and an MCP client's configuration that runs a clone must name the new entry point: see
+Since 3.0 the server needs Node.js 22.18 or later, and an MCP client's configuration that runs a clone must name the new entry point: see
 [the changelog](CHANGELOG.md).
 
 This project isn't on npm yet. The npm package `imap-email-mcp`, without a scope, is the original project, not this one. Report a problem in it to

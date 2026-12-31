@@ -23,11 +23,12 @@ import {
 	stateInAttachmentsProblems,
 } from "./accounts.ts";
 import { attachmentFolders, checkAttachmentDir } from "./attachmentFolder.ts";
+import { auditDirProblem, AUDIT_VAR } from "./auditLog.ts";
 import { STATE_FILE, stateDirProblem } from "./checkState.ts";
 import { ownAddresses } from "./compose.ts";
 import { logFileNames, logFileProblem } from "./logFile.ts";
 import { LOG_LEVELS, Logger } from "./logger.ts";
-import { senderAddress } from "./recipients.ts";
+import { ownForm, parseSender, quotedSender, senderAddress } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { LOCK_FOLDER } from "./stateLock.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
@@ -69,7 +70,7 @@ const MAX_ATTACHMENT_CEILING = 100 * 1024 * 1024;
 const DEFAULT_RECEIVED_BYTES = 1024 * 1024 * 1024;
 
 /**
- * A switch from the environment, off by default (ALLOW_SEND, ALLOW_PERMANENT_DELETE): true, yes, on or 1 turns it on;
+ * A switch from the environment, off by default (ALLOW_SEND, ALLOW_PERMANENT_DELETE, PDF_TEXT): true, yes, on or 1 turns it on;
  * false, no, off or 0 leaves it off (any case, trimmed); anything else is reported by validateConfig.
  *
  * @param env The environment (or one account's settings).
@@ -141,14 +142,15 @@ const MAX_PORT = 65535;
 const MAX_TIMEOUT = 2147483647;
 
 /**
- * A positive whole number from the environment; anything else is reported by validateConfig.
+ * A positive whole number from the environment, or 0 where `min` allows it; anything else is reported by validateConfig.
  *
  * @param env The environment (or one account's settings).
  * @param name The variable.
- * @param fallback The result when the variable is unset, null or blank, or not a positive whole number.
+ * @param fallback The result when the variable is unset, null or blank, or not such a number.
  * @param invalid The settings that were not valid: a line naming the variable and its value as written is added when
- *   it is not a positive whole number written in digits (trimmed): 1e3, 0x10, 1.5, 0 and -1 are not; or is over `max`.
+ *   it is not one written in digits (trimmed): 1e3, 0x10, 1.5 and -1 are not, nor is 0 unless `min` is 0; or is over `max`.
  * @param max The largest number it takes (Number.MAX_SAFE_INTEGER by default).
+ * @param min The smallest: 1 by default, or 0 for a setting that 0 turns off.
  * @return The number; else the fallback. Throws TypeError when the value can't be made text (outside its type).
  */
 function envInt(
@@ -157,13 +159,18 @@ function envInt(
 	fallback: number,
 	invalid: string[],
 	max: number = Number.MAX_SAFE_INTEGER,
+	min: 0 | 1 = 1,
 ): number {
 	const raw = env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
 	const text = String(raw).trim();
 	const n = Number(text);
-	if (!/^\d+$/.test(text) || !Number.isSafeInteger(n) || n < 1) {
-		invalid.push(`${name} must be a positive whole number (got "${raw}")`);
+	if (!/^\d+$/.test(text) || !Number.isSafeInteger(n) || n < min) {
+		invalid.push(
+			min
+				? `${name} must be a positive whole number (got "${raw}")`
+				: `${name} must be 0 or a positive whole number (got "${raw}")`,
+		);
 		return fallback;
 	}
 	if (n > max) {
@@ -244,6 +251,22 @@ function ignoreEntryProblem(entry: string): string | null {
 }
 
 /**
+ * AUTHSERV_ID (B76): the name that the account's mail server writes at the start of its Authentication-Results headers.
+ *
+ * @param env The account's settings.
+ * @param invalid The problems found so far, which gets a line for a value that can't be such a name.
+ * @return The name, in lower case; undefined when unset, blank or invalid.
+ */
+function envAuthservId(env: NodeJS.ProcessEnv, invalid: string[]): string | undefined {
+	const name = envName(env, "AUTHSERV_ID")?.toLowerCase();
+	if (name === undefined || /^[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?$/.test(name)) return name;
+	invalid.push(
+		"AUTHSERV_ID must be the name before the first semicolon of your mail server's own Authentication-Results header, such as mx.example.com",
+	);
+	return undefined;
+}
+
+/**
  * IGNORE_SENDERS (B24, D33): the From substrings the account's listings leave out, comma-separated, each trimmed; null
  * when unset or blank. A bad entry or more than MAX_IGNORE_SENDERS is reported by validateConfig, naming the entry by
  * its position, never its text; the list is then null.
@@ -269,6 +292,96 @@ function envIgnoreSenders(env: NodeJS.ProcessEnv, invalid: string[]): string[] |
 		.filter(([, problem]) => problem);
 	for (const [n, problem] of problems) invalid.push(`IGNORE_SENDERS entry ${n} ${problem}`);
 	return problems.length ? null : entries;
+}
+
+/** SEND_LIMIT's default (B87): the owner's choice (D46), more than one person writes in an hour. */
+const DEFAULT_SEND_LIMIT = 30;
+
+/** The highest SEND_LIMIT: the times of as many emails are kept. More than that is no limit, which is 0. */
+const MAX_SEND_LIMIT = 10_000;
+
+/** The most addresses SEND_AS takes (B90): the error for another address lists each. */
+export const MAX_SEND_AS = 20;
+
+/** What separates SEND_AS's entries: a comma outside a quoted name. */
+const SEND_AS_ENTRY = /(?:"(?:[^"\\]|\\.)*"|[^",])+/g;
+
+/**
+ * SEND_AS (B90): the addresses the account may send as beside EMAIL_FROM's, comma-separated, each with a name if wanted. A
+ * bad entry is reported by validateConfig by its position, never its text; the list is then null.
+ *
+ * @param env The account's settings.
+ * @param invalid The problems found so far, which gets a line for each bad entry, or for too many.
+ * @return The addresses with their names ("" for none), in order; null when unset, blank or bad.
+ */
+function envSendAs(env: NodeJS.ProcessEnv, invalid: string[]): AccountConfig["sendAs"] {
+	const raw = envText(env, "SEND_AS");
+	if (raw === undefined) return null;
+	const entries = raw.match(SEND_AS_ENTRY) ?? [];
+	if (entries.length > MAX_SEND_AS) {
+		invalid.push(`SEND_AS has ${entries.length} addresses; the most is ${MAX_SEND_AS}`);
+		return null;
+	}
+	// A comma more than there are entries is an empty one, and what the pattern leaves out is a quote without its pair.
+	if (entries.join(",") !== raw || entries.some((entry) => !entry.trim())) {
+		invalid.push(
+			"SEND_AS has an empty entry (two commas together, or one at the start or end) or a double quote without its pair",
+		);
+		return null;
+	}
+	const found: NonNullable<AccountConfig["sendAs"]> = [];
+	const known = new Set<string>();
+	for (const [i, entry] of entries.entries()) {
+		try {
+			const { name, address } = parseSender(quotedSender(entry.trim()));
+			if (known.has(ownForm(address))) invalid.push(`SEND_AS entry ${i + 1} is there twice`);
+			else found.push({ name, address });
+			known.add(ownForm(address));
+		} catch {
+			// The parser's error quotes the entry, which a startup message doesn't.
+			invalid.push(`SEND_AS entry ${i + 1} isn't one address, such as sales@example.com or Sales <sales@example.com>`);
+		}
+	}
+	return found.length === entries.length ? found : null;
+}
+
+/** The most folders MOVE_TARGETS takes (B105): the tools' descriptions name each. */
+export const MAX_MOVE_TARGETS = 50;
+
+/**
+ * MOVE_TARGETS (B105): the only folders that mail may be moved to, comma-separated, each trimmed. Set but empty, it is reported:
+ * a mistake must never mean every folder.
+ *
+ * @param env The environment (or one account's settings).
+ * @param invalid The settings that were not valid: a line is added for an empty list, for too many entries, or for each bad
+ *   entry, by its position.
+ * @return The folders, in order; null when unset, and when it isn't valid (validateConfig then stops the server).
+ */
+function envMoveTargets(env: NodeJS.ProcessEnv, invalid: string[]): string[] | null {
+	const raw = env.MOVE_TARGETS;
+	if (raw === undefined || raw === null) return null;
+	const entries = String(raw)
+		.split(",")
+		.map((s) => s.trim());
+	if (!entries.some(Boolean)) {
+		invalid.push(
+			"MOVE_TARGETS is empty: name the folders that mail may be moved to, or remove the setting to allow all",
+		);
+		return null;
+	}
+	if (entries.length > MAX_MOVE_TARGETS) {
+		invalid.push(`MOVE_TARGETS has ${entries.length} entries; the most is ${MAX_MOVE_TARGETS}`);
+		return null;
+	}
+	const before = invalid.length;
+	for (const [i, entry] of entries.entries()) {
+		if (!entry) {
+			invalid.push(`MOVE_TARGETS entry ${i + 1} is empty (two commas together, or one at the start or end)`);
+		} else if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(entry)) {
+			invalid.push(`MOVE_TARGETS entry ${i + 1} holds a control character or a line break`);
+		}
+	}
+	return invalid.length > before ? null : entries;
 }
 
 /** The account the single-account variables make (B21, D34 2). */
@@ -305,6 +418,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		maxAttachmentBytes: server.maxAttachmentBytes,
 		tools: server.tools,
 		stateDir: server.stateDir,
+		auditDir: server.auditDir,
 		log: server.log,
 	};
 	const accounts = found.accounts.map(({ name, label, prefix, env: settings }): AccountConfig => ({
@@ -356,6 +470,7 @@ const SERVER_WIDE = [
 	"IMAP_LOG_LEVEL",
 	"IMAP_LOG_FILE",
 	"IMAP_LOG_CONTENT",
+	"AUDIT_LOG_DIR",
 ];
 
 /**
@@ -383,7 +498,7 @@ export const accountName = (account: Pick<AccountConfig, "name">): string => acc
  *
  * @param config The config (loadConfig's).
  * @return The single account's config, as it is (the same object); with several accounts a new ToolView: the
- *   server-wide settings, IMAP_STATE_DIR as whether it is set, ALLOW_SEND, ALLOW_PERMANENT_DELETE, IGNORE_SENDERS
+ *   server-wide settings, IMAP_STATE_DIR as whether it is set, ALLOW_SEND, ALLOW_PERMANENT_DELETE, PDF_TEXT, IGNORE_SENDERS
  *   (non-empty) and ATTACHMENT_DIR as whether any account has them, whether there is more than one account, the MAX_RECEIVED_BYTES of the accounts with
  *   ATTACHMENT_DIR (the smallest when they differ; Infinity when none has it) and, only when they differ,
  *   `receivedLimit` naming each one's. Throws TypeError when `config` is null or undefined.
@@ -393,19 +508,31 @@ export function toolView(config: Config): ToolConfig {
 	const { accounts } = config;
 	const withDir = accounts.filter((a) => a.attachmentDir);
 	const limits = [...new Set(withDir.map((a) => a.maxReceivedBytes))];
+	const listed = accounts.flatMap((a) => (a.moveTargets ? [{ account: accountName(a), folders: a.moveTargets }] : []));
+	const hasOneList =
+		listed.length === accounts.length && new Set(listed.map(({ folders }) => JSON.stringify(folders))).size === 1;
 	return {
 		tools: config.tools,
 		maxBodyChars: config.maxBodyChars,
 		maxAttachmentBytes: config.maxAttachmentBytes,
 		// list_emails' new_only and mark_checked (B23): true, not the path.
 		stateDir: Boolean(config.stateDir),
+		// The reason that move_email, mark_email and delete_email take (B88).
+		auditDir: Boolean(config.auditDir),
 		allowSend: accounts.some((a) => a.allowSend),
 		allowPermanentDelete: accounts.some((a) => a.allowPermanentDelete),
+		// The moving tools' sentence on MOVE_TARGETS (B105): one list when it is every account's.
+		moveTargets: hasOneList ? (listed[0]?.folders ?? null) : null,
+		accountMoveTargets: hasOneList ? [] : listed,
 		// list_emails' and search_emails' ignore-list sentence (2.3 review): true when any account has IGNORE_SENDERS, not the list.
 		anyIgnoreSenders: accounts.some((a) => (a.ignoreSenders?.length ?? 0) > 0),
+		// The composing tools' from (B90).
+		sendAs: accounts.some((a) => a.sendAs),
 		// unanswered's word on the other accounts' mail (B67).
 		severalAccounts: accounts.length > 1,
 		attachmentDir: withDir.length > 0,
+		// download_attachment's as_text (B83).
+		pdfText: accounts.some((a) => a.pdfText),
 		// With one limit, limits[0] is that limit: an account's maxReceivedBytes, a number.
 		maxReceivedBytes: limits.length === 1 ? (limits[0] as number) : Math.min(...limits),
 		// download_attachment's description, when the accounts' MAX_RECEIVED_BYTES differ.
@@ -432,6 +559,7 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 	const invalid: string[] = [];
 	const imapUser = envText(env, "IMAP_USER");
 	const smtpUser = envText(env, "SMTP_USER");
+	const from = envText(env, "EMAIL_FROM");
 	// A password is used as written, but one that is blank (only white space) is unset, as a blank credential name is.
 	const imapPass = envText(env, "IMAP_PASSWORD");
 	const smtpPass = envText(env, "SMTP_PASSWORD");
@@ -484,7 +612,10 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 			// With SMTP_SECURE=false: authenticate and send only after STARTTLS has upgraded the connection.
 			requireTls: envTrueFalse(env, "SMTP_REQUIRE_TLS", true, invalid),
 		},
-		from: envText(env, "EMAIL_FROM") ?? smtpUser ?? imapUser,
+		from: from === undefined ? (smtpUser ?? imapUser) : quotedSender(from),
+		sendAs: envSendAs(env, invalid),
+		sendLimit: envInt(env, "SEND_LIMIT", DEFAULT_SEND_LIMIT, invalid, MAX_SEND_LIMIT, 0),
+		replyFromAlias: envTrueFalse(env, "REPLY_FROM_ALIAS", false, invalid),
 		allowSend: envSwitch(env, "ALLOW_SEND", invalid),
 		allowPermanentDelete: envSwitch(env, "ALLOW_PERMANENT_DELETE", invalid),
 		saveSent: (envName(env, "SMTP_SAVE_SENT") ?? "auto").toLowerCase(),
@@ -493,6 +624,8 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 			sent: envText(env, "IMAP_SENT_FOLDER") ?? null,
 			trash: envText(env, "IMAP_TRASH_FOLDER") ?? null,
 		},
+		// The only folders that mail may be moved to (B105, moveTargets.ts).
+		moveTargets: envMoveTargets(env, invalid),
 		maxBodyChars: envInt(env, "MAX_BODY_CHARS", 20000, invalid),
 		// The operator's setting, as written: it must be an absolute path (2.1.1, CR7), so the client's working directory
 		// (a cloned repository, say) can never choose the file. validateConfig and readSignature refuse a relative one.
@@ -501,6 +634,7 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 				? String(env.SIGNATURE_FILE).trim()
 				: null,
 		// The attachment folder (D3), as the operator wrote it: validateConfig requires an absolute path.
+		pdfText: envSwitch(env, "PDF_TEXT", invalid),
 		attachmentDir:
 			env.ATTACHMENT_DIR !== undefined && String(env.ATTACHMENT_DIR).trim() !== ""
 				? String(env.ATTACHMENT_DIR).trim()
@@ -511,6 +645,9 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 		// IGNORE_SENDERS and HIDE_AUTOMATED (B24): what list_emails and search_emails leave out for this account.
 		ignoreSenders: envIgnoreSenders(env, invalid),
 		hideAutomated: envTrueFalse(env, "HIDE_AUTOMATED", false, invalid),
+		// Which headers about an email's sender are the mail server's own (B76, senderChecks.ts).
+		authservId: envAuthservId(env, invalid),
+		spamHeaders: envTrueFalse(env, "SPAM_HEADERS", false, invalid),
 		// IMAP_TOOLS (B16, D26): the tool names and groups to expose, as written (trimmed, blank entries dropped); null
 		// when unset or blank, which is every tool the other settings allow. toolSelection reads it.
 		tools:
@@ -526,6 +663,8 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 			env.IMAP_STATE_DIR !== undefined && String(env.IMAP_STATE_DIR).trim() !== ""
 				? String(env.IMAP_STATE_DIR).trim()
 				: null,
+		// AUDIT_LOG_DIR (B88): an absolute path, as validateConfig requires; null when unset or blank.
+		auditDir: envName(env, "AUDIT_LOG_DIR"),
 		log: {
 			level: envLogLevel(env, invalid),
 			file: envName(env, "IMAP_LOG_FILE"),
@@ -540,17 +679,17 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
  * one there.
  */
 export const TOOL_GROUPS = {
-	read: ["list_folders", "list_emails", "get_email", "search_emails", "get_thread"],
-	organise: ["move_email", "mark_email", "delete_email"],
+	read: ["list_folders", "list_emails", "get_email", "search_emails", "get_thread", "sender_stats", "check_account"],
+	organise: ["move_email", "mark_email", "delete_email", "create_folder", "copy_email"],
 	drafts: ["list_drafts", "get_draft", "create_draft", "update_draft"],
 	send: ["send_email", "send_draft"],
-	attachments: ["list_attachments", "download_attachment"],
+	attachments: ["list_attachments", "download_attachment", "save_email"],
 } as const;
 
 /** The settings a tool may need: the config key that turns it on, and the setting as the startup error names it. */
 const SETTING_SEND: ToolSetting = { key: "allowSend", label: "ALLOW_SEND=true" };
 
-/** The attachment tools' setting: ATTACHMENT_DIR (the account's path, or true in a ToolView). */
+/** list_attachments' and save_email's setting: ATTACHMENT_DIR (the account's path, or true in a ToolView). download_attachment gives images and texts without it (B82, B83). */
 const SETTING_ATTACHMENTS: ToolSetting = { key: "attachmentDir", label: "ATTACHMENT_DIR" };
 
 /**
@@ -561,7 +700,7 @@ const TOOL_NEEDS: Partial<Record<ToolName, ToolSetting>> = {
 	send_email: SETTING_SEND,
 	send_draft: SETTING_SEND,
 	list_attachments: SETTING_ATTACHMENTS,
-	download_attachment: SETTING_ATTACHMENTS,
+	save_email: SETTING_ATTACHMENTS,
 };
 
 /**
@@ -675,7 +814,7 @@ export function validateConfig(config: Config): string[] {
 
 /**
  * One config's problems, in the order they have always been listed: `account` the per-account checks, `server` the
- * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, IMAP_STATE_DIR, IMAP_LOG_FILE). The single
+ * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, IMAP_STATE_DIR, IMAP_LOG_FILE, AUDIT_LOG_DIR). The single
  * account's config has both. validateConfig gives a ServerConfig only with `account` false, so the per-account checks
  * that read an account's settings also check `!config.accounts`, which is true for every account's config.
  *
@@ -684,7 +823,7 @@ export function validateConfig(config: Config): string[] {
  * @return The problems: the missing IMAP_HOST, IMAP_USER and password; a password set twice; a credential name starting
  *   with "-" or holding NUL; `invalid`; IMAP_TOOLS' problems; MAX_BODY_CHARS outside MIN_CHARS to MAX_CHARS_CEILING;
  *   SMTP_SAVE_SENT not auto, true or false; sending to another SMTP host without its own password, or without an address to send from; SIGNATURE_FILE's
- *   error; MAX_ATTACHMENT_BYTES over 100 MiB; IMAP_STATE_DIR's problem; IMAP_LOG_FILE's (logProblems);
+ *   error; MAX_ATTACHMENT_BYTES over 100 MiB; IMAP_STATE_DIR's problem; IMAP_LOG_FILE's (logProblems); AUDIT_LOG_DIR's;
  *   ATTACHMENT_DIR's error. Throws as validateConfig does, and TypeError when `options` is null.
  */
 function configProblems(config: Config, { account = true, server = true }: ProblemsOptions = {}): string[] {
@@ -737,6 +876,9 @@ function configProblems(config: Config, { account = true, server = true }: Probl
 					"sender is SMTP_USER or IMAP_USER, which must then be an address)",
 			);
 		}
+		if (config.replyFromAlias && !config.sendAs && !config.invalid.some((line) => line.startsWith("SEND_AS"))) {
+			problems.push("REPLY_FROM_ALIAS=true needs SEND_AS, the addresses that a reply may be from");
+		}
 		if (config.signatureFile) {
 			try {
 				readSignature(config, { showPath: true });
@@ -757,6 +899,11 @@ function configProblems(config: Config, { account = true, server = true }: Probl
 		problems.push(...(problem ? [problem] : stateInAttachmentsProblems(config.stateDir, accountsOf(config))));
 	}
 	if (server) problems.push(...logProblems(config));
+	if (server && config.auditDir) {
+		const problem = auditDirProblem(config.auditDir);
+		const inside = insideAttachmentDirProblems(AUDIT_VAR, config.auditDir, accountsOf(config));
+		problems.push(...(problem ? [problem] : inside));
+	}
 	if (account && !config.accounts && config.attachmentDir) {
 		// Only checked (ATTACHMENT_DIR, and outbox/ and received/ where they exist): nothing is created in it here, since
 		// the passwords are read after this and may still stop the server (B12, CO12). prepareAttachments creates them.

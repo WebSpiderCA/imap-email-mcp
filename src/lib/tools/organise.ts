@@ -1,20 +1,26 @@
 /**
- * IMAP Email MCP Server (Enterprise Fork): the organise group's tools (B16): move_email, mark_email, delete_email.
+ * IMAP Email MCP Server (Enterprise Fork): the organise group's tools (B16): move_email, mark_email, delete_email,
+ * create_folder, copy_email.
  *
  * @license MIT
  */
 
-import type { ImapFlow } from "imapflow";
+import type { FetchMessageObject, ImapFlow, MailboxObject } from "imapflow";
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from "../../types/index.ts";
+import { MAX_REASON_CHARS } from "../auditLog.ts";
 import { accountName } from "../config.ts";
 import { MAX_UID } from "../constants.ts";
+import { copyMany, type CopyManyResult, copyOne, type CopyOneResult } from "../copy.ts";
 import { ImapError, InputError } from "../errors.ts";
 import { openFolder } from "../folderCommands.ts";
+import { hasFlag } from "../format.ts";
 import { hasCap, requireSpecialFolder, sameFolder, withImapChange } from "../imapClient.ts";
+import { checkChange, type KeywordChange, type KeywordForm, keywordForm, notKept, parseKeywords } from "../keywords.ts";
 import type { LogFields } from "../logger.ts";
 import { loggerOf } from "../logger.ts";
+import { fetchByUid } from "../messageParts.ts";
 import {
 	assertExists,
 	mayBeLeft,
@@ -26,15 +32,35 @@ import {
 	removeOne,
 	SOURCE_MESSAGES,
 } from "../move.ts";
+import { checkMoveTarget, moveTargetsHint } from "../moveTargets.ts";
+import { createFolder, type NewFolder, parseNewFolder } from "../newFolder.ts";
 import { askedToWait, messageWithoutAdvice, refusalWords, serverSaid } from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
-import { flaggedHint, folderProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
+import {
+	flaggedHint,
+	folderProp,
+	keywordsProp,
+	partialHint,
+	quotedKey,
+	switchProp,
+	textProp,
+	uidProp,
+} from "./common.ts";
 
-/** What organiseTools reads of the config: ALLOW_PERMANENT_DELETE (with several accounts, any account's). */
-type OrganiseConfig = Pick<ToolConfig, "allowPermanentDelete">;
+/** What organiseTools reads of the config: ALLOW_PERMANENT_DELETE and MOVE_TARGETS (with several accounts, any account's). */
+type OrganiseConfig = Pick<ToolConfig, "allowPermanentDelete" | "moveTargets" | "accountMoveTargets" | "auditDir">;
 
 /** A flag mark_email adds or removes: \Seen for seen, \Flagged for flagged. */
 type MarkFlag = "\\Seen" | "\\Flagged";
+
+/** One STORE of mark_email: what it adds or removes, flags or on Gmail labels. */
+type FlagChange = { isAdded: boolean; words: string[]; useLabels: boolean };
+
+/**
+ * What mark_email's result says of keywords, only when the call gave some: with uids those asked for, made on the updated UIDs, with one
+ * uid those that were made; and what the server keeps for them.
+ */
+type KeywordsAsked = { keywords_added?: string[]; keywords_removed?: string[]; keywords_as?: KeywordForm };
 
 /**
  * move_email's result for one uid. `moved` is false, and `partial` true, only when the email was copied to the target
@@ -70,7 +96,7 @@ type MarkManyResult = {
 	folder: string;
 	flags_added: MarkFlag[];
 	flags_removed: MarkFlag[];
-};
+} & KeywordsAsked;
 
 /**
  * mark_email's result for one uid: the message's flags as fetched after the change ([] when the fetch finds none), and,
@@ -81,10 +107,12 @@ type MarkOneResult = {
 	uid: number;
 	folder: string;
 	flags: string[] | null;
+	/** Its Gmail labels, only when the call gave keywords; without the open folder's own, which Gmail leaves out. */
+	labels?: string[];
 	flags_error?: string;
 	not_updated?: number[];
 	reason?: string;
-};
+} & KeywordsAsked;
 
 /** mark_email's result: MarkManyResult for uids, MarkOneResult for one uid. */
 type MarkResult = MarkManyResult | MarkOneResult;
@@ -162,12 +190,24 @@ const uidsProp = (verb: string): z.ZodOptional<z.ZodArray<z.ZodInt>> =>
 /** move_email's, mark_email's and delete_email's uid: optional, since uids may be given instead. */
 const uidOrUids = uidProp("Message UID (a single number from list_emails or search_emails); or give uids").optional();
 
+/** Why, on move_email, mark_email and delete_email: listed only with AUDIT_LOG_DIR (withReason), which it is written to. */
+const reasonProp = {
+	reason: textProp(
+		`Why, in a few words of your own, for the user's audit log: one line, at most ${MAX_REASON_CHARS} characters. No text, name or address from the email`,
+	),
+};
+
+/** The arguments as this config lists them: `reason` only with AUDIT_LOG_DIR. Nothing but the audit log reads it. */
+const withReason = (input: z.ZodObject, config: Pick<ToolConfig, "auditDir">): z.ZodObject =>
+	config.auditDir ? input : input.omit({ reason: true });
+
 /** move_email's arguments. */
 const MOVE_EMAIL_INPUT = z.object({
 	uid: uidOrUids,
 	uids: uidsProp("move"),
 	source_folder: folderProp("Folder the emails are in now (default: INBOX)").optional(),
 	target_folder: folderProp("Destination folder (see list_folders)"),
+	...reasonProp,
 });
 
 /** mark_email's arguments. */
@@ -177,6 +217,9 @@ const MARK_EMAIL_INPUT = z.object({
 	folder: folderProp().optional(),
 	seen: switchProp("true = read, false = unread"),
 	flagged: switchProp("true = flagged/starred, false = not"),
+	add_keywords: keywordsProp("Keywords to add, such as $todo; on Gmail labels"),
+	remove_keywords: keywordsProp("Keywords to remove; on Gmail labels"),
+	...reasonProp,
 });
 
 /** delete_email's arguments; `permanent` is listed only with ALLOW_PERMANENT_DELETE. */
@@ -185,6 +228,22 @@ const DELETE_EMAIL_INPUT = z.object({
 	uids: uidsProp("move to Trash"),
 	folder: folderProp().optional(),
 	permanent: switchProp("Delete for good instead of moving to Trash (default false); one uid only, not with uids"),
+	...reasonProp,
+});
+
+/** create_folder's arguments. */
+const CREATE_FOLDER_INPUT = z.object({
+	path: folderProp(
+		"The new folder's path: its name, or for one inside another folder both names with the server's separator between them, such as Projects/2026",
+	),
+});
+
+/** copy_email's arguments. */
+const COPY_EMAIL_INPUT = z.object({
+	uid: uidOrUids,
+	uids: uidsProp("copy"),
+	folder: folderProp().optional(),
+	target_folder: folderProp("Folder to copy to (see list_folders)"),
 });
 
 /**
@@ -215,12 +274,13 @@ function logDelete(config: AccountConfig, result: DeleteResult): DeleteResult {
 }
 
 /**
- * The organise group's tool definitions, in this order: move_email, mark_email, delete_email. delete_email's
+ * The organise group's tool definitions, in this order: move_email, mark_email, delete_email, create_folder, copy_email. delete_email's
  * description and its `permanent` parameter depend on ALLOW_PERMANENT_DELETE: without it (any falsy value) there is
  * no `permanent`, and the description says permanent deletion is disabled.
  *
- * @param config The tool list's config: ALLOW_PERMANENT_DELETE (with several accounts, true when any account allows it).
- * @return A new list each call, of the three definitions.
+ * @param config The tool list's config: ALLOW_PERMANENT_DELETE (with several accounts, true when any account allows it)
+ *   and MOVE_TARGETS, which move_email's and copy_email's descriptions name.
+ * @return A new list each call, of the five definitions.
  */
 export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 	return [
@@ -228,6 +288,7 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 			name: "move_email",
 			description:
 				"Move one email (uid), or many (uids), to another folder (archive, junk, a custom folder)." +
+				moveTargetsHint(config) +
 				flaggedHint("moved", ...SOURCE_FLAGGED) +
 				partialHint(
 					"moved is false: the email was copied to the target, and is or may be still in the source folder (source_message)",
@@ -240,20 +301,23 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
 				"have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, " +
 				"or because the server asked to wait (failed or source_message has that for the UID before them): move those again later.",
-			input: MOVE_EMAIL_INPUT,
+			input: withReason(MOVE_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
 		{
 			name: "mark_email",
 			description:
-				"Mark one email (uid), or many (uids), read/unread and/or flagged/unflagged." +
+				"Mark one email (uid), or many (uids), read/unread, flagged/unflagged, or with keywords of your own." +
+				" add_keywords and remove_keywords change IMAP keywords, which have no spaces; on Gmail, which keeps none, the email's labels, " +
+				"which are its folders there too (labels in the result with uid). keywords_as says which: imap_keywords or gmail_labels. A " +
+				"keyword that the folder doesn't keep is refused, or is an error or in not_updated when that only shows afterwards." +
 				` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
 				"any, not_updated (the server refused a change for those or asked to wait, or the connection was lost during it; the other " +
 				"change may have been made; marking them again is safe), reason (the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before " +
-				"those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the " +
+				"those, or another error stopped the run there; marking them again is safe). flags_added, flags_removed, keywords_added and keywords_removed are the changes asked for, made on the " +
 				"updated UIDs. With uid the result has the email's flags as they are now (null when they couldn't be read after the change, with flags_error), and not_updated and reason as above when " +
-				"the server refused a change or asked to wait.",
-			input: MARK_EMAIL_INPUT,
+				"the server refused a change or asked to wait; keywords_added and keywords_removed are then only those that were made.",
+			input: withReason(MARK_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
 		{
@@ -274,8 +338,34 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				"(moved, not_found, partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those; " +
 				"failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in " +
 				"the Trash folder itself (by any spelling of its name) are refused: a delete with uids never deletes for good.",
-			input: config.allowPermanentDelete ? DELETE_EMAIL_INPUT : DELETE_EMAIL_INPUT.omit({ permanent: true }),
+			input: withReason(
+				config.allowPermanentDelete ? DELETE_EMAIL_INPUT : DELETE_EMAIL_INPUT.omit({ permanent: true }),
+				config,
+			),
 			annotations: { readOnlyHint: false, destructiveHint: true },
+		},
+		{
+			name: "create_folder",
+			description:
+				"Make a new folder; on Gmail that is a label. Look at list_folders first: its paths show the separator, which is / on some " +
+				"servers and . on others (Projects/2026 or Projects.2026, also shown as INBOX.Projects.2026). The result has path, the folder as the " +
+				"other tools take it, separator, and created: true, or created: false with already_existed: true when it was there (in any letter case), which is no error. " +
+				"It can't be inside Trash. There is no tool to rename or delete a folder, so ask the user before you make one that they didn't name.",
+			input: CREATE_FOLDER_INPUT,
+			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+		},
+		{
+			name: "copy_email",
+			description:
+				"Copy one email (uid), or many (uids), to another folder; the original stays where it is, unchanged." +
+				moveTargetsHint(config) +
+				" copied_as says what the copy is: separate_email, or on Gmail gmail_label: there the email is still one, now with that label too, so " +
+				"deleting it in one folder deletes it in both. Not to Trash or Spam; on Gmail nor out of them, nor to its own folders ([Gmail]/...). Copying again makes one more copy: " +
+				`never repeat a copy whose result says that it may be there. With uids (up to ${MAX_BULK}) the result lists copied, not_found (not in the folder, skipped), ` +
+				'failed with a reason per UID ("nothing was copied", "was not copied" when the server asks to wait, or that the copy may be there) and not_attempted (not reached, since the connection was ' +
+				"lost or the server asked to wait). new_uid has the copy's UID, or null when the server doesn't give it; new_uids those it gave, by the original's UID, or null.",
+			input: COPY_EMAIL_INPUT,
+			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
 		},
 	];
 }
@@ -366,42 +456,79 @@ async function expungeGmail(
 		: left(`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client)} (do not retry)`);
 }
 
-/** A change of flags that the server refused: the result's `reason` ("" when it gave none), and whether it asks to wait. */
-type FlagRefusal = { reason: string; stop: boolean };
+/**
+ * A change of flags that the server refused: the result's `reason` ("" when it gave none), whether it asks to wait, and the flags
+ * and keywords that weren't changed for it.
+ */
+type FlagRefusal = { reason: string; stop: boolean; words: string[] };
 
 /**
- * Add and remove flags on one message. Both are tried even when the first is refused (imapflow's false), so the other
- * isn't silently skipped, unless the server asks to wait.
+ * Add and remove flags and keywords on one message. All changes are tried even when one is refused (imapflow's false), so the
+ * others aren't silently skipped, unless the server asks to wait.
  *
  * @param client The connected client, with the folder open read-write.
  * @param uid The message's UID, already through parseUid.
- * @param add The flags to add; none skips it.
- * @param remove The flags to remove; none skips it.
+ * @param changes The changes, each one STORE.
  * @return A promise of null when nothing was refused, else the refusal to report: the one that asks to wait, or the first with
  *   words. Rejects with imapflow's error, as on a lost connection.
  */
-async function changeFlags(
-	client: ImapFlow,
-	uid: number,
-	add: MarkFlag[],
-	remove: MarkFlag[],
-): Promise<FlagRefusal | null> {
-	/** What came of a change that imapflow gave as refused. */
-	const refusal = (): FlagRefusal => {
+async function changeFlags(client: ImapFlow, uid: number, changes: readonly FlagChange[]): Promise<FlagRefusal | null> {
+	let reason = "";
+	const undone: string[] = [];
+	for (const [i, { isAdded, words, useLabels }] of changes.entries()) {
+		const options = { uid: true, useLabels };
+		const isDone = isAdded
+			? await client.messageFlagsAdd(String(uid), words, options)
+			: await client.messageFlagsRemove(String(uid), words, options);
+		if (isDone) continue;
+		// Read now: the next change starts afresh. That the server asks to wait is what the caller must know, whatever it said before.
 		const wait = askedToWait(client, "STORE");
-		if (wait) return { reason: wait.message, stop: true };
-		const words = serverSaid(client, "STORE");
-		return { reason: words && `the server refused${words}`, stop: false };
-	};
-	const added = !add.length || (await client.messageFlagsAdd(String(uid), add, { uid: true }));
-	// Read now: the next change starts afresh.
-	const first = added ? null : refusal();
-	if (first?.stop) return first;
-	const removed = !remove.length || (await client.messageFlagsRemove(String(uid), remove, { uid: true }));
-	if (removed) return first;
-	const second = refusal();
-	// That the server asks to wait is what the caller must know, whatever it said to the first change.
-	return first?.reason && !second.stop ? first : second;
+		if (wait) {
+			undone.push(...changes.slice(i).flatMap((change) => change.words));
+			return { reason: wait.message, stop: true, words: undone };
+		}
+		undone.push(...words);
+		const said = serverSaid(client, "STORE");
+		reason ||= said && `the server refused${said}`;
+	}
+	return undone.length ? { reason, stop: false, words: undone } : null;
+}
+
+/** What to say of keywords that the server took but didn't keep. */
+const notKeptText = (words: readonly string[]): string =>
+	`the server answered OK but didn't make the change of ${words.map((word) => `"${word}"`).join(", ")}`;
+
+/**
+ * Look whether the server kept the keywords it answered with OK for.
+ *
+ * @param client The connected client.
+ * @param box The open folder.
+ * @param uids The messages that were changed.
+ * @param change The change, as checkChange gave it.
+ * @return A promise of the UIDs without the whole change, and why: the first one's reason. All of them when they can't be looked at.
+ */
+async function unkept(
+	client: ImapFlow,
+	box: MailboxObject,
+	uids: number[],
+	change: KeywordChange,
+): Promise<{ uids: Set<number>; reason: string }> {
+	let rows: FetchMessageObject[];
+	try {
+		rows = await fetchByUid(client, uids, { flags: true, labels: true });
+	} catch (err) {
+		return {
+			uids: new Set(uids),
+			reason: `the keywords couldn't be checked after the change: ${messageWithoutAdvice(err)}`,
+		};
+	}
+	const missing = new Map(uids.map((uid) => [uid, "the email wasn't there any more after the change"]));
+	for (const msg of rows) {
+		const words = notKept(client, box, msg, change);
+		if (words.length) missing.set(msg.uid, notKeptText(words));
+		else missing.delete(msg.uid);
+	}
+	return { uids: new Set(missing.keys()), reason: [...missing.values()][0] ?? "" };
 }
 
 /**
@@ -459,7 +586,7 @@ export const organiseHandlers = {
 	 *   when it was copied but is still in the source folder). Rejects, in this order, with InputError: as
 	 *   parseUidTarget throws (both or neither of uid and uids, uids not a list or not 1 to MAX_BULK entries, a UID that
 	 *   isn't one positive integer); when source_folder isn't valid (parseFolder); when target_folder is missing, null,
-	 *   "" or not valid; when the two are the same text ("source_folder and target_folder are the same"), all before
+	 *   "" or not valid, or isn't in MOVE_TARGETS (checkMoveTarget); when the two are the same text ("source_folder and target_folder are the same"), all before
 	 *   connecting; then as withImap's connect rejects; then with InputError when sameFolder finds them the same folder
 	 *   on this server (its namespace prefix, case), before anything is opened, or as its LIST rejects. Then for uids as
 	 *   moveMany rejects (InputError when none of them is in the source folder); for one uid as mailboxOpen rejects,
@@ -470,6 +597,7 @@ export const organiseHandlers = {
 		const { uid, uids } = parseUidTarget(args);
 		const source = parseFolder(args.source_folder, "INBOX", "source_folder");
 		const target = parseFolder(args.target_folder, undefined, "target_folder");
+		checkMoveTarget(config, target, "target_folder");
 		/** The error for a move whose source and target are given alike. */
 		const same = (): InputError => new InputError("source_folder and target_folder are the same");
 		if (source === target) throw same();
@@ -507,21 +635,29 @@ export const organiseHandlers = {
 	 * not_updated and the rest not_attempted; a connection found lost before a UID leaves it and the rest not_attempted.
 	 *
 	 * @param config The account's config.
-	 * @param args The call's arguments (untrusted): uid or uids, folder, and seen and/or flagged.
+	 * @param args The call's arguments (untrusted): uid or uids, folder, and seen, flagged, add_keywords or remove_keywords.
 	 * @return A promise of MarkManyResult for uids; for one uid, MarkOneResult: the flags fetched after the change, []
-	 *   when the fetch gives no flags, and `not_updated` when a STORE was refused (both are tried either way). Rejects,
+	 *   when the fetch gives no flags and null when it fails, and `not_updated` when a STORE was refused (all are tried either way). Rejects,
 	 *   in this order: with InputError as parseUidTarget throws, when folder isn't valid, when seen, then flagged, isn't
-	 *   true or false, and when neither is given ("Give seen and/or flagged"), all before connecting; then as withImap's
-	 *   connect and mailboxOpen reject. Then for uids as partitionExisting rejects (InputError when none of them is in
+	 *   true or false, as parseKeywords throws, for a word both added and removed, and when nothing is given, all before connecting; then as withImap's
+	 *   connect and mailboxOpen reject, and as checkChange throws, and on Gmail for a label that isn't in MOVE_TARGETS, before any change. Then for uids as partitionExisting rejects (InputError when none of them is in
 	 *   the folder); for one uid with InputError when the UID isn't in the folder (assertExists), then as either STORE
-	 *   rejects. A fetch that rejects is in `flags_error`.
+	 *   rejects, and with an ImapError when the server answered OK but didn't keep a keyword (for uids that is in `not_updated`). A fetch that rejects is in `flags_error`.
 	 */
 	async mark_email(config: AccountConfig, args: ArgsOf<typeof MARK_EMAIL_INPUT>): Promise<MarkResult> {
 		const { uid, uids } = parseUidTarget(args);
 		const folder = parseFolder(args.folder, "INBOX");
 		const seen = optionalBool(args, "seen");
 		const flagged = optionalBool(args, "flagged");
-		if (seen === undefined && flagged === undefined) throw new InputError("Give seen and/or flagged");
+		const asked: KeywordChange = {
+			add: parseKeywords(args, "add_keywords"),
+			remove: parseKeywords(args, "remove_keywords"),
+		};
+		const both = asked.add.filter((word) => hasFlag(asked.remove, word));
+		if (both.length) throw new InputError(`add_keywords and remove_keywords both have "${both.join('", "')}"`);
+		const hasKeywords = asked.add.length + asked.remove.length > 0;
+		if (seen === undefined && flagged === undefined && !hasKeywords)
+			throw new InputError("Give seen, flagged, add_keywords or remove_keywords");
 		const add: MarkFlag[] = [];
 		const remove: MarkFlag[] = [];
 		if (seen === true) add.push("\\Seen");
@@ -529,11 +665,27 @@ export const organiseHandlers = {
 		if (flagged === true) add.push("\\Flagged");
 		if (flagged === false) remove.push("\\Flagged");
 		return withImapChange(config, async (client: ImapFlow): Promise<MarkResult> => {
-			await openFolder(client, folder);
+			const box = await openFolder(client, folder);
+			const change = checkChange(client, box, asked);
+			const form = keywordForm(client);
+			const useLabels = form === "gmail_labels";
+			// A label puts the email in that folder too, so it is a way to file it (B105).
+			if (useLabels) for (const label of change.add) checkMoveTarget(config, label, "add_keywords: the label");
+			const changes: FlagChange[] = [
+				{ isAdded: true, words: add, useLabels: false },
+				{ isAdded: false, words: remove, useLabels: false },
+				{ isAdded: true, words: change.add, useLabels },
+				{ isAdded: false, words: change.remove, useLabels },
+			].filter(({ words }) => words.length);
+			const keywords: KeywordsAsked = {
+				...(change.add.length ? { keywords_added: change.add } : {}),
+				...(change.remove.length ? { keywords_removed: change.remove } : {}),
+				...(hasKeywords ? { keywords_as: form } : {}),
+			};
 			if (uids) {
 				const { present, notFound } = await partitionExisting(client, uids, folder);
-				const updated: number[] = [];
-				const notUpdated: number[] = [];
+				let updated: number[] = [];
+				let notUpdated: number[] = [];
 				let notAttempted: number[] = [];
 				let reason = "";
 				// One message at a time, each a single validated UID: a refusal is known per message. Both changes are
@@ -547,7 +699,7 @@ export const organiseHandlers = {
 					}
 					let refused: FlagRefusal | null;
 					try {
-						refused = await changeFlags(client, one, add, remove);
+						refused = await changeFlags(client, one, changes);
 					} catch {
 						notUpdated.push(one);
 						notAttempted = present.slice(i + 1);
@@ -560,6 +712,12 @@ export const organiseHandlers = {
 						break;
 					}
 				}
+				if (hasKeywords && updated.length) {
+					const missing = await unkept(client, box, updated, change);
+					updated = updated.filter((one) => !missing.uids.has(one));
+					notUpdated = present.filter((one) => missing.uids.has(one) || notUpdated.includes(one));
+					reason ||= missing.reason;
+				}
 				return {
 					updated,
 					not_found: notFound,
@@ -569,27 +727,52 @@ export const organiseHandlers = {
 					folder,
 					flags_added: add,
 					flags_removed: remove,
+					...keywords,
 				};
 			}
 			await assertExists(client, uid, folder);
-			const refused = await changeFlags(client, uid, add, remove);
+			const refused = await changeFlags(client, uid, changes);
 			let flags: string[] | null = null;
+			let labels: string[] | undefined;
+			// Until the email is read again, only the changes that were refused are known not to be made.
+			let missing: string[] = refused?.words ?? [];
 			let flagsError: string | undefined;
 			try {
-				const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
+				const msg = await client.fetchOne(String(uid), { uid: true, flags: true, labels: hasKeywords }, { uid: true });
 				// fetchOne gives false for no message, so `&&` rather than `?.`: the same result for every value it can give
 				flags = msg && msg.flags ? [...msg.flags] : [];
+				if (msg && hasKeywords) {
+					missing = notKept(client, box, msg, change);
+					if (useLabels) labels = [...(msg.labels ?? [])];
+				}
 			} catch (err) {
 				// The change is made (or refused, below) by now, so the call doesn't fail for this (B114).
 				flagsError = messageWithoutAdvice(err);
 			}
+			const notMade = missing.filter((word) => !refused?.words.includes(word));
+			if (notMade.length) {
+				const others = refused
+					? `. Another change was not made either: ${refused.reason || "the server refused it"}`
+					: add.length + remove.length
+						? ". seen and flagged were changed"
+						: "";
+				throw new ImapError(`UID ${uid} in "${folder}": ${notKeptText(notMade)}${others}`);
+			}
+			// A refused word may look kept: the email was that way before.
+			const undone = new Set([...missing, ...(refused?.words ?? [])]);
+			/** Those of the words asked for that were changed. */
+			const made = (words: readonly string[]): string[] => words.filter((word) => !undone.has(word));
 			return {
 				uid,
 				folder,
 				flags,
+				...(labels ? { labels } : {}),
 				...(flagsError === undefined ? {} : { flags_error: `not read after the change: ${flagsError}` }),
 				...(refused === null ? {} : { not_updated: [uid] }),
 				...(refused?.reason ? { reason: refused.reason } : {}),
+				...(made(change.add).length ? { keywords_added: made(change.add) } : {}),
+				...(made(change.remove).length ? { keywords_removed: made(change.remove) } : {}),
+				...(hasKeywords ? { keywords_as: form } : {}),
 			};
 		});
 	},
@@ -686,5 +869,39 @@ export const organiseHandlers = {
 			};
 		});
 		return logDelete(config, await work);
+	},
+
+	/**
+	 * create_folder: make one folder, or say that it is there already.
+	 *
+	 * @param config The account's config, for its Trash folder.
+	 * @param args The call's arguments (untrusted): path.
+	 * @return A promise of the result. Rejects with InputError as parseNewFolder throws, before connecting; then as withImap's
+	 *   connect and as createFolder reject.
+	 */
+	async create_folder(config: AccountConfig, args: ArgsOf<typeof CREATE_FOLDER_INPUT>): Promise<NewFolder> {
+		const path = parseNewFolder(args.path);
+		return withImapChange(config, (client) => createFolder(client, config, path));
+	},
+
+	/**
+	 * copy_email: copy one message (uid) or up to MAX_BULK (uids) from folder (default INBOX) to target_folder.
+	 *
+	 * @param config The account's config: MOVE_TARGETS and the Trash folder's override.
+	 * @param args The call's arguments (untrusted): uid or uids, folder, target_folder.
+	 * @return A promise of the result. Rejects with InputError as parseUidTarget and parseFolder throw, and for a target that isn't in
+	 *   MOVE_TARGETS, all before connecting; then as withImap's connect and as copyOne or copyMany reject.
+	 */
+	async copy_email(
+		config: AccountConfig,
+		args: ArgsOf<typeof COPY_EMAIL_INPUT>,
+	): Promise<CopyOneResult | CopyManyResult> {
+		const { uid, uids } = parseUidTarget(args);
+		const source = parseFolder(args.folder, "INBOX");
+		const target = parseFolder(args.target_folder, undefined, "target_folder");
+		checkMoveTarget(config, target, "target_folder");
+		return withImapChange(config, (client): Promise<CopyOneResult | CopyManyResult> =>
+			uids ? copyMany(client, config, uids, source, target) : copyOne(client, config, uid, source, target),
+		);
 	},
 };

@@ -6,6 +6,8 @@ Search this page for the message you see. In a message quoted here, `<...>` stan
 - A **tool's error** starts with `Error: ` and reaches the assistant, which should tell you.
 - To record more, see [Logging](../reference/configuration.md#logging).
 
+When the server runs but something about an account doesn't work, ask the assistant to call [`check_account`](../reference/tool-behaviour.md#does-the-account-work). It says what works, and what doesn't in the words used here.
+
 Your question may be in the [FAQ](faq.md) instead. Every tool and argument is in the [tool reference](../reference/tools.md).
 
 ## The server doesn't start
@@ -35,6 +37,7 @@ Set each one named. Every account needs `IMAP_HOST`, `IMAP_USER`, and `IMAP_PASS
 
 ```text
 <setting> must be a positive whole number (got "<value>")
+SEND_LIMIT must be 0 or a positive whole number (got "<value>")
 <setting> must be at most <n> (got "<value>")
 <setting> must be true or false (got "<value>")
 <setting> must be true, or exactly false (lower case, no spaces) (got "<value>")
@@ -60,6 +63,37 @@ IGNORE_SENDERS entry <n> starts with a backslash
 ```
 
 The number is the entry's position in the list, counted from 1. See [Ignoring automated senders](../reference/configuration.md#ignoring-automated-senders).
+
+### `MOVE_TARGETS` has a bad entry
+
+```text
+MOVE_TARGETS is empty: name the folders that mail may be moved to, or remove the setting to allow all
+MOVE_TARGETS has <n> entries; the most is 50
+MOVE_TARGETS entry <n> is empty (two commas together, or one at the start or end)
+MOVE_TARGETS entry <n> holds a control character or a line break
+```
+
+The number is the entry's position in the list, counted from 1. See [Where mail may be moved](../reference/configuration.md#where-mail-may-be-moved).
+
+### `SEND_AS` has a bad entry
+
+```text
+SEND_AS has <n> addresses; the most is 20
+SEND_AS has an empty entry (two commas together, or one at the start or end) or a double quote without its pair
+SEND_AS entry <n> isn't one address, such as sales@example.com or Sales <sales@example.com>
+SEND_AS entry <n> is there twice
+REPLY_FROM_ALIAS=true needs SEND_AS, the addresses that a reply may be from
+```
+
+The number is the entry's position in the list, counted from 1. Put a name with a comma in it in double quotes. See [Sending from another address](../reference/configuration.md#sending-from-another-address).
+
+### `AUTHSERV_ID` isn't a server's name
+
+```text
+AUTHSERV_ID must be the name before the first semicolon of your mail server's own Authentication-Results header, such as mx.example.com
+```
+
+Give the name alone: letters, digits, dots, `-` and `_`, without the semicolon. See [Who an email is really from](../reference/configuration.md#who-an-email-is-really-from).
 
 ### `IMAP_TOOLS` names a tool that isn't there
 
@@ -143,6 +177,7 @@ Correct the file as the message says. [Several accounts](../reference/configurat
 ```text
 IMAP_ACCOUNTS_FILE "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside every attachment folder, since a file there can be attached and mailed out
 IMAP_LOG_FILE "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside every attachment folder, since a file there can be attached and mailed out
+AUDIT_LOG_DIR "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside every attachment folder, since a file there can be attached and mailed out
 SIGNATURE_FILE "<path>" is inside ATTACHMENT_DIR; keep the signature outside the attachment folder
 SIGNATURE_FILE "<path>" is inside another account's attachment folder; keep the signature outside every attachment folder
 <account> and <other account>: ATTACHMENT_DIR "<folder>" and "<other folder>" are the same folder or one is inside the other: give each account a folder of its own
@@ -327,6 +362,20 @@ IMAP_LOG_FILE can't be written (<code>)
 
 The first stops the server at startup. The second is printed while it runs: the tools still work, but the log is not complete.
 
+### The audit log's folder can't be used
+
+```text
+AUDIT_LOG_DIR "<path>" must be an absolute path
+AUDIT_LOG_DIR "<path>" does not exist; make it first
+AUDIT_LOG_DIR "<path>" is not a folder
+AUDIT_LOG_DIR "<path>" can't be used (<code>)
+AUDIT_LOG_DIR "<path>": the folder "<folder>" <problem>; only your user (or root) may own it …
+```
+
+Choose a folder that exists and that only you can write. The last one is for Linux and macOS: run `chmod go-w` on the folder that it names.
+
+When a line can't be written later, the call's result has `audit_error` with the reason, such as a full disk. What the call did stands. See [Audit log](../reference/configuration.md#audit-log).
+
 ## Connecting and logging in
 
 ### Login failed
@@ -425,13 +474,31 @@ Attachments are not set up for account "<account>" (it has no ATTACHMENT_DIR); a
 
 Each account has its own settings. Turn it on for this account too, if you want it there.
 
+### An image or a text isn't given
+
+```text
+inline: true needs index: the attachment's index in get_email's attachments
+as_text: true needs index: the attachment's index in get_email's attachments
+Attachment <n> of UID <uid> <why>: inline: true gives only PNG, JPEG, GIF and WebP images
+Attachment <n> of UID <uid> is <type>: as_text: true gives only plain text, CSV and Markdown
+Attachment <n> of UID <uid> is a PDF: as_text: true reads one only with PDF_TEXT=true
+```
+
+`download_attachment` shows one image at a time, of at most 5 MiB. The email must call the file an image or give no type, and its bytes must be one of these. A text is at most 5 MiB, and [a PDF needs a setting](../reference/configuration.md#reading-a-text). Any other file can be [saved](../reference/configuration.md#saving-attachments).
+
 ### A folder can't be opened
 
 ```text
 Could not open the folder "<folder>": the mail server refused (the server said "<its words>"). Check its name (list_folders has them all)
 ```
 
-Usually there is no folder of that name. Ask for the list of folders, and use a path as it stands there. A name in the list with `selectable: false` only holds other folders.
+Usually there is no folder of that name. Ask for the list of folders, and use a path as it stands there. A name in the list with `selectable: false` only holds other folders, or is a shared folder whose path also means one of your own.
+
+```text
+"<folder>" could be two folders: this account's own, which "<path>" names too, or one outside the account, which can't be opened while both are there. Nothing was done
+```
+
+A folder that is shared with you has the same path as one of your own has without your mail server's prefix. Give your own by its whole path, the second one in the message. To open the shared one, rename your own first.
 
 ### The mail server refused something
 
@@ -531,6 +598,27 @@ The connection was lost while moving UID <n> to "<folder>" (its state is unknown
 ```
 
 The message may be in either folder, or in both. The messages listed in `not_attempted` weren't touched, and can be moved again.
+
+### An email wasn't copied
+
+```text
+folder and target_folder are the same folder on this server. Nothing was copied
+"<folder>" is Trash, or inside it: delete_email moves an email there. Nothing was copied
+"<folder>" is Spam, or inside it: move_email moves an email there. Nothing was copied
+There is no folder "<folder>" (list_folders has them all, create_folder makes one). Nothing was copied
+On Gmail a copy out of Trash takes the email out of it: use move_email if that is meant. Nothing was copied
+"<folder>" is one of Gmail's own folders: a copy goes only to INBOX or a label of your own. Nothing was copied
+The server refused to copy UID <n> to "<folder>" (the server said "<its words>"); nothing was copied
+The connection was lost before UID <n> was copied. Nothing was copied
+```
+
+Nothing changed, so you can try again: with another folder, or for the last one just once more.
+
+```text
+The connection was lost while copying UID <n>. The copy may be in "<folder>": look there, and do not copy it again before that
+```
+
+The mail server may have made the copy before the connection was lost. Copying again would then make a second one.
 
 ### Permanent deletion
 
@@ -668,7 +756,19 @@ A double quote (`"`) isn't closed, or stands in the middle of a name, as in `5" 
 Draft UID <n> has "<entry>" in <to, cc or bcc>, which can't be read as a recipient; …
 ```
 
-The draft was saved like that, often because you were still typing a name in your mail program. A double quote that is out of place does it too (see above). Correct it there, or have the assistant give the draft all addresses of that field again.
+The draft was saved like that, often because you were still typing a name in your mail program. A double quote that is out of place does it too (see above), and so does a single quote before an address, as in `Ann 'ann@example.com`. Correct it there, or have the assistant give the draft all addresses of that field again.
+
+```text
+"<address>" isn't an address that an email can go to, so nothing was saved or sent. …
+```
+
+The address comes from the email that you reply to, or from a stored draft, and is malformed, such as `bob@example..com`. For a reply, give `to`, `cc` and `bcc` yourself. For a draft, have the assistant give that field again.
+
+```text
+Draft UID <n> has "<entry>" in Reply-To, which can't be read as an address; …
+```
+
+`update_draft` would lose that Reply-To. Correct it in your mail program, or make a new draft.
 
 ### There is no one to send it to
 
@@ -676,7 +776,7 @@ The draft was saved like that, often because you were still typing a name in you
 to is required (or give reply_to_uid to reply to the sender)
 to is required with forward_uid: a forward is never addressed from the original's headers
 Draft UID <n> has no recipients (To, Cc or Bcc); nothing was sent
-No one to reply to: every address in the original's <fields> is your own (EMAIL_FROM, SMTP_USER or IMAP_USER). <advice>
+No one to reply to: every address in the original's <fields> is your own (EMAIL_FROM, SEND_AS, SMTP_USER or IMAP_USER). <advice>
 No one to reply to: the original has no address in its <fields>. <advice>
 ```
 
@@ -687,6 +787,23 @@ EMAIL_FROM has no address to send from
 ```
 
 Set `EMAIL_FROM` to an address, such as `Your Name <you@example.com>`.
+
+### Too many emails in an hour
+
+```text
+This account's sending login has sent <n> emails within an hour, and SEND_LIMIT is <limit>: nothing was sent. The next one can be sent in <minutes> minutes (<time>). …
+```
+
+Wait until then, or set [`SEND_LIMIT`](../reference/configuration.md#how-many-emails-can-be-sent) to a higher number and restart the client. If you didn't ask for that many emails, look into Sent first.
+
+### The sender is refused
+
+```text
+from must be one of this account's own addresses (EMAIL_FROM and SEND_AS): <addresses>. Nothing was saved or sent.
+from must be one address, such as Sales <sales@example.com>
+```
+
+Give one of the addresses that the error lists, or add yours to [`SEND_AS`](../reference/configuration.md#sending-from-another-address). When your sending server refuses an address of `SEND_AS`, allow it there first.
 
 ### A Markdown body is refused
 

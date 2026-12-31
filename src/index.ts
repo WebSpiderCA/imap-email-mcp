@@ -139,7 +139,7 @@ function switchState(
 			[
 				account.attachmentDir,
 				"attachments",
-				["list_attachments", "download_attachment", "create_draft", "update_draft", "send_email"],
+				["list_attachments", "download_attachment", "save_email", "create_draft", "update_draft", "send_email"],
 			],
 		] satisfies AccountSwitch[]
 	).filter(([on]) => on);

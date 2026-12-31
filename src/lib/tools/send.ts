@@ -11,10 +11,12 @@ import { z } from "zod";
 import type { AccountConfig, ArgsOf, OriginalState, ToolArgs, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { attachedList, outboxAttachments } from "../attachments.ts";
 import {
+	addressOf,
 	attachFiles,
 	bodyArgs,
 	buildRaw,
 	checkMessageSize,
+	findSender,
 	forwardOptions,
 	mailFromArgs,
 	replyGiven,
@@ -40,27 +42,29 @@ import {
 	splitHeaders,
 } from "../send.ts";
 import { messageWithoutAdvice } from "../refusals.ts";
+import { sendWithinLimit } from "../sendLimit.ts";
 import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
-import { sendMessage } from "../smtpClient.ts";
 import { optionalString, parseUid } from "../validation.ts";
 import {
-	attachmentsInput,
 	attachmentsProp,
+	composeInput,
 	composeProps,
 	draftFromArgs,
 	forwardedResult,
 	forwardProps,
+	fromProp,
 	partialHint,
 	quotedKey,
 	replyProps,
 	replyResult,
 	requireDraftFlag,
+	senderResult,
 	signatureProp,
 	uidProp,
 } from "./common.ts";
 
 /** What sendTools reads of the config: ATTACHMENT_DIR and MAX_ATTACHMENT_BYTES (send_email's attachments parameter). */
-type SendToolsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes">;
+type SendToolsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes" | "sendAs">;
 
 /**
  * The message send_email builds and sends (draftFromArgs' for a reply or a forward, mailFromArgs' for a new one).
@@ -91,6 +95,7 @@ type DraftAnswered = NonNullable<Awaited<ReturnType<typeof markAnsweredById>>>;
 type SendEmailResult = {
 	sent: true;
 	message_id: string;
+	from?: string;
 	sent_copy: SentCopyResult;
 	answered?: EmailAnswered;
 } & ReturnType<typeof sentTo> &
@@ -111,6 +116,7 @@ type SendDraftResult = {
 	sent: true;
 	partial?: true;
 	message_id: string | null;
+	from?: string;
 	sent_copy: SentCopyResult;
 	draft: string;
 	answered?: DraftAnswered;
@@ -172,8 +178,9 @@ export const SEND_DISABLED = {
 		"Sending is disabled on this server (set ALLOW_SEND=true to enable it). Send the draft from your mail client instead.",
 };
 
-/** send_email's arguments (attachmentsInput completes or removes `attachments`). */
+/** send_email's arguments (composeInput completes or removes `from` and `attachments`). */
 const SEND_EMAIL_INPUT = z.object({
+	...fromProp,
 	...composeProps,
 	...signatureProp,
 	...replyProps,
@@ -205,7 +212,7 @@ export function sendTools(config: SendToolsConfig): ToolSpec[] {
 				'is flagged \\Answered (nothing else about it changes): answered: "set", or "failed: <why>", which is never an ' +
 				"error since the mail went out." +
 				SEND_RESULT_HINT,
-			input: attachmentsInput(SEND_EMAIL_INPUT, config),
+			input: composeInput(SEND_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 		},
 		{
@@ -259,7 +266,7 @@ export const sendHandlers = {
 	 * @return A promise of SendEmailResult. Rejects, nothing sent, in this order: with InputError when sending is off,
 	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST) or EMAIL_FROM has no address; as bodyArgs, forwardOptions and outboxAttachments throw; for a
 	 *   reply or a forward, as withImap and draftFromArgs reject; for a new message, as replyOptions and mailFromArgs throw; as
-	 *   buildRaw rejects and checkMessageSize throws. Then rejects as sendMessage does when the send fails: with "unknown
+	 *   buildRaw rejects and checkMessageSize throws. Then rejects as sendWithinLimit does at SEND_LIMIT and when the send fails: with "unknown
 	 *   whether it was sent" (D13) when the connection failed after the server had the message.
 	 */
 	async send_email(config: AccountConfig, given: ArgsOf<typeof SEND_EMAIL_INPUT>): Promise<SendEmailResult> {
@@ -282,7 +289,7 @@ export const sendHandlers = {
 		const forwarded = mail.forwardedAttachments?.length;
 		if (files?.length || forwarded) checkMessageSize(await buildRaw(mail, { keepBcc: false }), files, forwarded);
 
-		const info = await sendMessage(config, mail);
+		const info = await sendWithinLimit(config, mail);
 
 		// Sent. Nothing below throws: the Sent copy and a reply's \Answered (B25) are reported next to sent: true. No IMAP
 		// connection yet: the copy is decided on the settings alone, then again on the connection that would write it; the
@@ -325,6 +332,7 @@ export const sendHandlers = {
 		return {
 			sent: true,
 			message_id: info.messageId,
+			...senderResult(config, mail.from),
 			...sentTo(info),
 			// Never null here: the callback or the catch set it when no skip did. tsc doesn't follow the callback's assignment.
 			sent_copy: sentCopy as SentCopyResult,
@@ -360,7 +368,8 @@ export const sendHandlers = {
 	 *   or a draft with that UID is being sent; then as withImap, requireSpecialFolder (no Drafts folder), assertExists and
 	 *   imapflow's open and FETCH reject, and with InputError for a draft that isn't there, is flagged \Deleted, isn't
 	 *   flagged \Draft, is over MAX_SEND_BYTES (by the server's size, then by the bytes read), has no recipients, is being
-	 *   sent under another UID, was sent, or was sent with an unknown outcome. Rejects as sendMessage does when the send
+	 *   sent under another UID, was sent, or was sent with an unknown outcome, and as sendWithinLimit does at SEND_LIMIT (the
+	 *   draft stays as it is). Rejects as sendMessage does when the send
 	 *   fails, also when the connection then fails to close; never once the server accepted it.
 	 */
 	async send_draft(config: AccountConfig, args: ArgsOf<typeof SEND_DRAFT_INPUT>): Promise<SendDraftResult> {
@@ -373,7 +382,7 @@ export const sendHandlers = {
 			);
 		}
 		const uid = parseUid(args.uid);
-		const from = envelopeSender(config);
+		const mainFrom = envelopeSender(config);
 		// Claimed before the first await, so a second call for the same draft is refused before it reads anything.
 		const uidClaim = sentDrafts.claimUid(config, uid);
 		// The content claim, once it is this call's: only then may `finally` release it.
@@ -415,14 +424,17 @@ export const sendHandlers = {
 				const to = envelopeRecipients(parsed);
 				if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
 
+				// A draft from one of the account's other addresses goes out from that one (B90), so refusals come back to it.
+				const from = addressOf(findSender(config, parsed.from?.value[0]?.address ?? "")) ?? mainFrom;
+
 				// Refused when it is being sent under another UID, was sent, or was sent with an unknown outcome.
 				const claim = sentDrafts.claimContent(uidClaim, { folder, uidValidity: box.uidValidity, source: msg.source });
 				claimed = claim;
 
 				const date = new Date();
-				let info: Awaited<ReturnType<typeof sendMessage>>;
+				let info: Awaited<ReturnType<typeof sendWithinLimit>>;
 				try {
-					info = await sendMessage(config, {
+					info = await sendWithinLimit(config, {
 						raw: restamp(msg.source, date, { keepBcc: false }),
 						envelope: { from, to },
 					});
@@ -478,6 +490,7 @@ export const sendHandlers = {
 					sent: true,
 					...(partial ? { partial: true } : {}),
 					message_id: shortText(parsed.messageId, MAX_READ_ID) ?? null,
+					...senderResult(config, from),
 					...sentTo(info),
 					sent_copy: sentCopy,
 					draft,

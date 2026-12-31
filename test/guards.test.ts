@@ -97,12 +97,14 @@ describe("rules that hold whatever the call or the server says", () => {
 	it("a download, a reply, a forward and a conversation's texts open the folder read-only", async () => {
 		for (const [tool, args] of [
 			["download_attachment", { uid }],
+			["save_email", { uid }],
 			["create_draft", { reply_to_uid: uid, body: "b" }],
 			["create_draft", { forward_uid: uid, to: "a@example.com", body: "b" }],
 			["get_thread", { uid, include_text: true }],
 			["get_email", { uid }],
 			["list_emails", {}],
 			["search_emails", { subject: "file" }],
+			["sender_stats", {}],
 		] as const) {
 			commands.length = 0;
 			const res = await call(mcp, tool, args);

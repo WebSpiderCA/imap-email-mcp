@@ -86,13 +86,13 @@ In PowerShell:
 
 ```powershell
 $env:IMAP_ACCOUNTS_FILE = "C:/Users/you/imap-accounts.json"
-npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 On macOS and Linux (on a Mac, your user folder is `/Users/you`):
 
 ```bash
-IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.json npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.json npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 **What you should see:** one line that names your three accounts, and then the server waits:
@@ -114,13 +114,13 @@ The client needs only one setting now: where the file is. **Take out every other
 **Claude Code.** If the server is already there, remove it first with `claude mcp remove imap-email -s user`. If you use the [plugin](../../plugin/README.md), which is for one account, remove it with `claude plugin uninstall imap-email@imap-email-mcp`. Then, on Windows in PowerShell:
 
 ```powershell
-claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=C:/Users/you/imap-accounts.json '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=C:/Users/you/imap-accounts.json '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 On macOS and Linux:
 
 ```bash
-claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.json -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.json -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 **Claude Desktop, Cursor and others with a JSON file:**
@@ -131,7 +131,7 @@ claude mcp add imap-email -s user -e IMAP_ACCOUNTS_FILE=/home/you/imap-accounts.
   "mcpServers": {
     "imap-email": {
       "command": "npx",
-      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
+      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"],
       "env": {
         "IMAP_ACCOUNTS_FILE": "C:/Users/you/imap-accounts.json"
       }
@@ -158,7 +158,7 @@ Ask:
 
 **From now on, say which account you mean:** "draft a reply from work", "search home for the invoice". The assistant has to name an account in every call. If it leaves the name out, the server refuses the call and lists the names. It never guesses.
 
-- The tools `list_folders`, `list_emails` and `search_emails` can read all accounts in one call.
+- The tools `list_folders`, `list_emails`, `search_emails`, `sender_stats` and `check_account` can read all accounts in one call.
 - Every other tool works on one account at a time, so one call never changes two mailboxes.
 - A call for all accounts lists at most 100 emails together. With the usual 20 for each account, at least five accounts are read. The result says which weren't: ask for fewer from each, or for those by name.
 
@@ -186,20 +186,20 @@ Your client sees one tool for all accounts. If you tell it to always allow `send
 
 ## What stays apart, and what is shared
 
-| Each account has its own                                                           | All accounts share                                                                                          |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Mail servers, user name and password. A password goes only to its account's server | The assistant, and what it has read in this conversation                                                    |
-| Switches for sending, permanent delete and attachments                             | The list of tools. A tool is there when at least one account allows it, and is refused for the others       |
-| Attachments folder: `ATTACHMENT_DIR`, with its own `outbox/` and `received/`       | `IMAP_TOOLS`, which leaves tools out for all accounts                                                       |
-| Signature, sender name, and folders for Drafts, Sent and Trash                     | The folder for new-mail checks, `IMAP_STATE_DIR`. It has one file, which keeps each account's folders apart |
-| Senders to leave out: `IGNORE_SENDERS` and `HIDE_AUTOMATED`                        | The log: `IMAP_LOG_FILE`. Its lines name the account                                                        |
-| Timeouts, and the size limit of `received/`                                        | The limits `MAX_BODY_CHARS` and `MAX_ATTACHMENT_BYTES`                                                      |
+| Each account has its own                                                                                                                                                                                                                                                                                                           | All accounts share                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mail servers, user name and password. A password goes only to its account's server                                                                                                                                                                                                                                                 | The assistant, and what it has read in this conversation                                                                                                                                                 |
+| Switches for sending, permanent delete, saving attachments and the text of PDFs                                                                                                                                                                                                                                                    | The list of tools. A tool is there when at least one account allows it, and is refused for the others. Attached images and text files are given for every account, a PDF's text only with its `PDF_TEXT` |
+| Attachments folder: `ATTACHMENT_DIR`, with its own `outbox/` and `received/`                                                                                                                                                                                                                                                       | `IMAP_TOOLS`, which leaves tools out for all accounts                                                                                                                                                    |
+| Signature, sender name, the addresses to send from (`SEND_AS`), the one that a reply is from (`REPLY_FROM_ALIAS`), how many emails in an hour (`SEND_LIMIT`; accounts with the same sending login are counted together), folders for Drafts, Sent and Trash, and the folders that emails may be moved or copied to, `MOVE_TARGETS` | The folder for new-mail checks, `IMAP_STATE_DIR`. It has one file, which keeps each account's folders apart                                                                                              |
+| Senders to leave out: `IGNORE_SENDERS` and `HIDE_AUTOMATED`. Whose checks count: `AUTHSERV_ID` and `SPAM_HEADERS`                                                                                                                                                                                                                  | The logs: `IMAP_LOG_FILE` and `AUDIT_LOG_DIR`. Their lines name the account                                                                                                                              |
+| Timeouts, and the size limit of `received/`                                                                                                                                                                                                                                                                                        | The limits `MAX_BODY_CHARS` and `MAX_ATTACHMENT_BYTES`                                                                                                                                                   |
 
 The settings on the left go in the accounts file. Those on the right go in the client, beside `IMAP_ACCOUNTS_FILE`.
 
 Good to know:
 
-- **Attachments.** `ATTACHMENT_DIR` lets the assistant save attachments on your disk and attach the files you put in `outbox/`. Two accounts can't use the same folder, or one inside the other: the server doesn't start with that.
+- **Attachments.** `ATTACHMENT_DIR` lets the assistant save attachments and whole emails on your disk and attach the files you put in `outbox/`. Two accounts can't use the same folder, or one inside the other: the server doesn't start with that.
 - **Your other addresses in a reply.** A `reply_all` from `work` leaves out the addresses of `work`. If your `home` address is also on the email, it stays, and the others see it.
 - **Mail between your own accounts.** With `unanswered: true`, email that you wrote from another of your accounts isn't listed as waiting for an answer.
 

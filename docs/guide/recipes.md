@@ -17,7 +17,7 @@ The server must be set up and working first: see [Getting started](getting-start
 
 **Be there for all of them but the first.** Recipes 2 to 6 stop and ask you before they change anything, or make only a draft. Don't run them as a job that nobody watches. The first one only reads, so it can run without you.
 
-**A prompt is a request, not a lock.** The assistant can misread it, and an email can try to talk it out of it. So keep your client's questions on for `send_email`, `send_draft`, `delete_email` and `move_email`. [Security](security.md#emails-that-give-orders) says why.
+**A prompt is a request, not a lock.** The assistant can misread it, and an email can try to talk it out of it. So keep your client's questions on for `send_email`, `send_draft`, `delete_email`, `move_email` and `copy_email`. [Security](security.md#emails-that-give-orders) says why.
 
 **Where a setting goes.** When a recipe names a setting, put it where your other settings are:
 
@@ -41,7 +41,7 @@ Then restart the client.
   "mcpServers": {
     "imap-email-check": {
       "command": "npx",
-      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
+      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"],
       "env": {
         "IMAP_ACCOUNTS_FILE": "C:/Users/you/imap-accounts.json",
         "IMAP_STATE_DIR": "C:/Users/you/imap-state",
@@ -56,7 +56,7 @@ In Claude Code, use [the line from Getting started](getting-started.md#claude-co
 
 - `IMAP_ACCOUNTS_FILE` lets one assistant read all the mailboxes in the file, so an email in one can try to steer what it says about the others.
 - `IMAP_STATE_DIR` lets the assistant mark mail as checked, so that the next check skips it. Give the full path of a folder in your own user folder. The server makes the folder. It writes a file there with your account and folder names, and no email text.
-- `IMAP_TOOLS` with `read` opens nothing. It leaves only the five reading tools, so this entry can't send, delete, move or draft, even when an account in the file may send.
+- `IMAP_TOOLS` with `read` opens nothing. It leaves only the seven reading tools, so this entry can't send, delete, move or draft, even when an account in the file may send.
 
 [Security](security.md#what-each-setting-opens) has more on each.
 
@@ -203,7 +203,7 @@ My text above it: <your text>
 
 **The assistant can then save attachments from your mail on your disk, in this folder's `received`, and attach any file that is in its `outbox`.** The server makes these two folders. It uses no other place on your disk. [Security](security.md#settings-that-let-the-assistant-do-more) has two notes on this setting.
 
-**What you should see** after the restart: two more tools, `list_attachments` and `download_attachment`.
+**What you should see** after the restart: two more tools, `list_attachments` and `save_email`. `download_attachment` was there before, but only to look at images and to read texts. Now it saves files too.
 
 **The prompt:**
 

@@ -14,6 +14,8 @@ Before you install this or any other MCP server, read [Trust, but verify](../../
 
 ## 1. Check that Node.js is installed
 
+For Claude Desktop there is [an installer](#with-the-installer) that needs only step 2.
+
 The server needs [Node.js](https://nodejs.org/) 22.18 or later. Open a terminal (on Windows, PowerShell) and run:
 
 ```bash
@@ -25,7 +27,7 @@ You should see `v22.18.0` or a higher number. If the number is lower, or the com
 Now see whether the server itself starts:
 
 ```bash
-npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 The first time, this downloads the server. Then you should see:
@@ -94,13 +96,13 @@ Run one line in a terminal.
 On **Windows**, in PowerShell. Keep the quotes around `--`:
 
 ```powershell
-claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 On **macOS and Linux**:
 
 ```bash
-claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 Each `-e` is one setting. `-s user` makes the server available in all your projects.
@@ -125,6 +127,29 @@ There is also a [plugin](../../plugin/README.md) for Claude Code, which asks for
 
 ### Claude Desktop
 
+There are two ways. Use one, or Claude gets every tool twice.
+
+#### With the installer
+
+From 3.1.0 on. You need neither Node.js nor a settings file: Claude Desktop brings its own Node.js and asks for the settings in a form. The form is for one account, and has only the settings that most people need. For several, it takes an accounts file.
+
+1. On the [releases page](https://github.com/WebSpiderCA/imap-email-mcp/releases), open the newest release and download the file whose name ends in `.mcpb`.
+2. Open the file with Claude Desktop, by a double click. If that does nothing, choose **Settings**, **Extensions**, **Advanced settings**, **Install Extension…** and then the file.
+3. Fill in the form: the **IMAP server**, your **mail login** and the **password**, best an [app password](providers.md). Leave the rest as it is.
+
+**What you should see:** the extension is on, in **Settings**, **Extensions**. Ask Claude to check your mail account.
+
+- **Your password** is kept by Claude Desktop, encrypted by your system ([Claude's help](https://support.claude.com/en/articles/10949351) says how, read 2026-12-31). Or [save it yourself](#3-save-the-password) and give the form the name of the saved credential in place of the password.
+- **A password with a `$` in it** may be refused as wrong: Claude Desktop changes the signs `$$`, `$&`, `` $` `` and `$'` on the way to the server. Use an app password or a saved credential then.
+- **Sending** needs **Allow sending** and, when your provider's SMTP server has another name than its IMAP server, that server and the password for it.
+- **Several accounts:** make an [accounts file](several-accounts.md), choose it in the form, and leave all the rest untouched.
+- **Every other setting,** such as `PDF_TEXT` or `IMAP_TOOLS`, needs the settings file below. Some can also be in an accounts file. Reading PDFs also needs Node.js on your computer: Claude Desktop doesn't lend its own for that.
+- **An update** isn't automatic. Download the new version's file and open it in the same way.
+
+[Checking a release](checking-a-release.md) shows how to see that the file was built from this project's code. It isn't signed in the file format's own way, so Claude Desktop may say that it can't tell who made it.
+
+#### With the settings file
+
 1. Open **Settings** from the app's own **Claude** menu (on a Mac, in the bar at the top of the screen), not the settings of your Claude account. Choose **Developer**, then **Edit Config**. This opens the settings file, **claude_desktop_config.json**. (It is in `%APPDATA%\Claude` on Windows, `~/Library/Application Support/Claude` on macOS and `~/.config/Claude` on Linux.)
 2. If the file is empty or holds only `{}`, replace all of it with this:
 
@@ -134,7 +159,7 @@ There is also a [plugin](../../plugin/README.md) for Claude Code, which asks for
      "mcpServers": {
        "imap-email": {
          "command": "npx",
-         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
+         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"],
          "env": {
            "IMAP_HOST": "imap.example.com",
            "IMAP_USER": "you@example.com",
@@ -177,7 +202,7 @@ Cursor's own help now calls it Grok Build. Its settings folder is still named `.
        "imap-email": {
          "type": "stdio",
          "command": "npx",
-         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
+         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"],
          "env": {
            "IMAP_HOST": "imap.example.com",
            "IMAP_USER": "you@example.com",
@@ -205,12 +230,12 @@ Any client that can start a local MCP server will do. Such a server is also call
 | Name                  | `imap-email`                                                                                                                                         |
 | Type or transport     | `stdio`                                                                                                                                              |
 | Command               | `npx`                                                                                                                                                |
-| Arguments             | Three: `-y`, `--allow-remote=root` and `https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz` |
+| Arguments             | Three: `-y`, `--allow-remote=root` and `https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz` |
 | Environment variables | `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD_CREDENTIAL`                                                                                              |
 
 Many clients read a JSON file like the one under [Claude Desktop](#claude-desktop). Some use another word than `mcpServers`, so follow your client's own example.
 
-**What you should see:** 12 tools, `list_folders` and `list_emails` among them.
+**What you should see:** 17 tools, `list_folders` and `list_emails` among them.
 
 **If you don't:** on Windows, some programs can't start `npx` by that name. Then use `cmd` as the command, and put `/c` and `npx` in front of the three arguments.
 
@@ -246,7 +271,7 @@ A file can have only one `mcpServers`. If yours has one, add only the `imap-emai
     },
     "imap-email": {
       "command": "npx",
-      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
+      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"],
       "env": {
         "IMAP_HOST": "imap.example.com",
         "IMAP_USER": "you@example.com",
@@ -287,13 +312,13 @@ In PowerShell:
 $env:IMAP_HOST = "imap.example.com"
 $env:IMAP_USER = "you@example.com"
 $env:IMAP_PASSWORD_CREDENTIAL = "imap-email-mcp"
-npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 On macOS and Linux:
 
 ```bash
-IMAP_HOST=imap.example.com IMAP_USER=you@example.com IMAP_PASSWORD_CREDENTIAL=imap-email-mcp npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+IMAP_HOST=imap.example.com IMAP_USER=you@example.com IMAP_PASSWORD_CREDENTIAL=imap-email-mcp npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 If all is well, you see this line, and the server waits:
@@ -316,7 +341,7 @@ If you see another message, search [Troubleshooting](troubleshooting.md) for it.
 
 ## What to do next
 
-**Keep the client's questions on.** Clients can ask you before the assistant uses a tool. Keep that for `move_email` and `delete_email`: anyone can send you an email with text that tries to give your assistant orders. [Security](security.md) has more on this, and [Texts for the AI](for-the-ai.md) has rules you can give the assistant.
+**Keep the client's questions on.** Clients can ask you before the assistant uses a tool. Keep that for `move_email`, `copy_email` and `delete_email`: anyone can send you an email with text that tries to give your assistant orders. [Security](security.md) has more on this, and [Texts for the AI](for-the-ai.md) has rules you can give the assistant.
 
 **Sending is off.** The assistant can write a draft, which you send from your own mail program. To let it send, set `ALLOW_SEND` to `true` (in Claude Code, [add the server again](#claude-code)). It can then send email in your name to anyone, and the server doesn't ask you first, so let your client ask every time. Sending also needs the settings for your provider's sending server, which are in [Mail providers](providers.md).
 

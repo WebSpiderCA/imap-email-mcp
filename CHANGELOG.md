@@ -11,6 +11,75 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
+## [3.1.0] - 2026-12-31
+
+PR [#150](https://github.com/WebSpiderCA/imap-email-mcp/pull/150), merging [#125](https://github.com/WebSpiderCA/imap-email-mcp/pull/125) to [#148](https://github.com/WebSpiderCA/imap-email-mcp/pull/148) (B75 to B90 and B103 to B110) and [#149](https://github.com/WebSpiderCA/imap-email-mcp/pull/149) (smaller fixes); tag [`v3.1.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.1.0).
+
+New tools, more kinds of email and attachments that the assistant can read, sending from another address of yours, a limit on sending, an audit log, and an installer for Claude Desktop.
+
+**To update,** put the new address in your MCP client's configuration in place of the one for 3.0.2, and restart the client. The package, `@webspiderca/imap-email-mcp`,
+isn't on npm yet, so the address is that of the GitHub Release:
+`https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz`
+
+**Compatibility:** no tool, argument, setting or result field was renamed or removed. What an existing setup will notice:
+
+- With `ALLOW_SEND=true`, at most 30 emails in an hour are sent. `SEND_LIMIT` changes that.
+- Without `IMAP_TOOLS`, five more tools are listed: `sender_stats`, `check_account`, `create_folder`, `copy_email`, and with `ATTACHMENT_DIR` `save_email`, without it `download_attachment`. The list of tools is about 60% longer, which takes
+  [more tokens](docs/guide/saving-tokens.md#the-list-of-tools). With `IMAP_TOOLS=read` or `organise`, the new tools of that group are there too.
+- `all_folders` no longer searches folders that others share with you, unless `shared_folders: true` is given.
+- Some malformed recipients that used to be repaired are refused, and `EMAIL_FROM` is read as strictly (Changed below).
+- Results have more in them, such as `authentication` and `bulk`, and `previews: false` reads a few headers for that. A bounce's report no longer counts as an attachment, and an email that only carries
+  another one has that one's text.
+- A reply to a subject with `AW:`, `SV:` or `Antw:` gets no `Re:` in front of it, and a forward of one with `WG:` no `Fwd:`.
+
+### Added
+
+- **How many emails are in each folder.** `list_folders` with `counts: true` gives `messages` and `unseen` for each folder that can be opened, without opening it, or says why it couldn't be counted. It works for one account or all. Without it, nothing changes. (B75)
+- **Folders that aren't your own:** those that another user shares with you, and shared or public ones. `list_folders` marks them with `owner`. On a mail server that puts a prefix such as `INBOX.` before your own folders they
+  weren't listed and couldn't be opened; now every tool takes their path. `search_emails` with `all_folders` and the new `shared_folders: true` searches them too. (B109)
+- **Who an email is really from.** `get_email` and `get_thread` give your mail server's SPF, DKIM and DMARC results (`authentication`), its spam score (`spam`), and whether a reply or unsubscribing goes to another domain than
+  From's. A sender can write the same headers, so they count only where your mail server must have written them. The new settings `AUTHSERV_ID` and `SPAM_HEADERS` say which are its own when they stand elsewhere. (B76)
+- **Read an email by its Message-ID.** `get_email` takes `message_id` in place of `uid` and `folder`, and finds the email also after it was moved. When several have the ID, the one that arrived first is read. (B77)
+- **Who sends you the most mail.** The new tool `sender_stats` counts the emails of each address or domain, in a folder or in all, and between two dates. It reads only the headers. It is in the `read` group. (B78)
+- **Keywords:** marks of your own, such as `$todo`. `mark_email` adds and removes them, `list_emails` and `search_emails` find email with or without them, and `list_folders` says which there are. On Gmail, which keeps
+  none, the same arguments use its labels. (B79)
+- **New tool: `create_folder`** makes a folder, or on Gmail a label. It is in the `organise` group, so a setup with `IMAP_TOOLS=organise` has it too. No tool renames or deletes a folder. (B80)
+- **`MOVE_TARGETS`** names the only folders that emails may be moved to, for each account. Without it, every folder is allowed, as before. (B105)
+- **New tool: `copy_email`** copies one email, or up to 200, to another folder. The original stays as it is. On Gmail it adds a label. `MOVE_TARGETS` counts for it too. (B108)
+- **No `Re: AW:` any more:** a reply to a subject with `AW:`, `SV:` or `Antw:` keeps it as it is, as does a forward of one with `WG:`. `get_thread` finds conversations with `WG:` in the subject too, and `trim` cuts nothing from such a forward. (B106)
+- **The texts of a whole list in one call:** `list_emails` and `search_emails` take `include_text: true`, as `get_thread` does. The texts are trimmed unless you give `trim: false`, and together have at most `MAX_BODY_CHARS` characters. (B81)
+- **Look at an attached image.** `download_attachment` with `index` and `inline: true` gives a PNG, JPEG, GIF or WebP of at most 5 MiB to the assistant, and saves nothing. It needs no `ATTACHMENT_DIR`, so the tool is
+  now listed without it too, for what it gives without saving; `IMAP_TOOLS` can leave it out. (B82)
+- **Read an attached text.** `download_attachment` with `index` and `as_text: true` gives the text of a plain text, CSV or Markdown file, without saving it. The new setting `PDF_TEXT=true` lets it read PDFs too, their first 200 pages. A
+  program of its own reads them, without your passwords and files. This brings one new package, `unpdf`. (B83)
+- **New tool: `save_email`** saves a whole email as an `.eml` file in `received/`, as the mail server has it, with its attachments. It needs `ATTACHMENT_DIR`, and has the same rules and limits as `download_attachment`. (B107)
+- **New tool: `check_account`** says whether an account works: the login, how long it took and how it is encrypted, the folders used for drafts, sent email and Trash, and how much space is used. Where sending is on, it tries the SMTP login too, without sending anything. It is in the `read` group. (B86)
+- **Newsletters and automatic mail are marked** in lists, conversations and `get_email`, with `bulk: "newsletter"` or `"automated"`, by the headers that `hide_automated` goes by (but `Auto-Submitted: no` gives no mark). `get_email` also gives the sender's unsubscribe addresses. The server never uses them. (B84)
+- **Bounces, encrypted mail and forwarded emails are read for what they are.** `delivery_status` says which address a bounce is about and why, `encrypted` that an email can't be read here, and an email that only carries another one shows that one's text. A bounce's report no longer counts as an attachment. (B85)
+- **Sending from another address of yours.** `SEND_AS` lists them, and `send_email`, `create_draft` and `update_draft` then take `from`, one of these. Any other is refused. With `REPLY_FROM_ALIAS=true` a reply is from the address that the email came to. Without `SEND_AS`, every email is from `EMAIL_FROM`, as before. (B90)
+- **At most 30 emails in an hour** are sent for an account that may send, so that an assistant that goes wrong can't send without end. `SEND_LIMIT` sets another number, and `0` takes the limit away. This changes what an existing setup with `ALLOW_SEND=true` can do. (B87)
+- **An audit log.** With `AUDIT_LOG_DIR`, every call that changes the mailbox or sends leaves one line of JSON: when, which tool, which folders and email numbers, how many recipients, and how it ended. `move_email`, `mark_email` and `delete_email` then take a `reason` for it. It has no addresses, subjects or texts. (B88)
+- **An installer for Claude Desktop.** Each release has a file ending in `.mcpb`. Claude Desktop opens it and asks for the server, the login and the password in a form, so nobody has to install Node.js or edit a settings file. (B110)
+
+### Changed
+
+- **`all_folders` searches only your own folders.** On a mail server that lists shared folders among your own, they used to be searched as well: `shared_folders: true` does that now, and `shared_folders_skipped` says how many
+  were left out. Such a folder is also never taken for your Trash, Drafts or Sent, unless a setting names it. (B109)
+- **Newer packages:** `nodemailer` 11, `markdown-it` 15.2, and the latest `mailparser`, `imapflow` and `@modelcontextprotocol/sdk`. The server has one copy of `nodemailer` instead of two. (B103)
+- **Fewer malformed recipients are guessed at.** `to`, `cc` and `bcc` refuse some entries that they used to repair: a name with an `@` and no quotes (`Ann @ Work <ann@example.com>`), text after
+  an address, the same address twice in one entry, a comment that isn't closed, and a single quote before the address (`Ann 'ann@example.com`). The error names the entry, and nothing is saved or sent.
+  A name that only repeats the address in other letters (`Ann@Example.com <ann@example.com>`) is still taken. (B103)
+- **`EMAIL_FROM` is read as strictly.** With text after the address or a comment that isn't closed, it holds no address: a server with `ALLOW_SEND` then stops at the start and says so. Write it as
+  `Your Name <you@example.com>`. A name with an `@` in it still works there. (B103)
+- **A reply to an address that no email can go to is refused,** such as `bob@x.com@y.com` in a malformed original: give `to`, `cc` and `bcc` yourself. (B103)
+- **An attachment without a name** is called `attachment-0.bin` in a forward, instead of `attachment-0`. (B103)
+- **Markdown is read closer to its standard** in rare cases, such as a `>` that is indented by four blanks. (B103)
+
+### Fixed
+
+- **`update_draft` lost a Reply-To that it couldn't read,** such as `Desk <desk@example..com>`, without a word. It refuses such a draft now, and leaves it as it is. (B103)
+- **A stored draft with a single quote before an address,** such as `Ann 'ann@example.com`, was sent to `'ann@example.com`, another address. `send_draft` and `update_draft` refuse it now, and name it. (B103)
+
 ## [3.0.2] - 2026-12-29
 
 PR [#124](https://github.com/WebSpiderCA/imap-email-mcp/pull/124), merging [#122](https://github.com/WebSpiderCA/imap-email-mcp/pull/122) (B111, B112, B113, B114) and [#123](https://github.com/WebSpiderCA/imap-email-mcp/pull/123) (smaller fixes); tag [`v3.0.2`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.0.2).
@@ -737,7 +806,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Deleting, moving or replacing one message never purges other messages marked deleted (UID EXPUNGE where the server supports it; otherwise the original is only flagged).
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
-[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.2...HEAD
+[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.2...v3.1.0
 [3.0.2]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.1...v3.0.0

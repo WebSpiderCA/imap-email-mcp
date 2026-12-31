@@ -1,12 +1,13 @@
-# B71: a pushed tag v1.2.3 makes the GitHub Release, with the tarball this run built and tested and its SBOM.
+# B71: a pushed tag v1.2.3 makes the GitHub Release, with the tarball this run built and tested, its SBOM, and the installer for
+# Claude Desktop made from that tarball (B110).
 #
 # Nothing goes to npm while package.json has "private": true (R3.0c). The publish job is then skipped, and nobody has to
-# approve anything. Without that line (planned for 3.1), publish first gives npm the same tarball, once a person has approved
+# approve anything. Without that line (planned), publish first gives npm the same tarball, once a person has approved
 # it in the environment npm, and there is no release unless that worked. npm takes this repository's OIDC token (trusted
 # publishing), so no npm token is stored anywhere.
 #
 # Every other run is a dry run: check and build only, neither of which may write or ask for an OIDC token. A dry run starts
-# by hand, or when a push to any branch changes this file, its scripts or package.json (by hand works only once this file
+# by hand, or when a push to any branch changes this file, its scripts, the installer's files or package.json (by hand works only once this file
 # is on main).
 #
 # npm's trusted publisher will name this file: renaming it then stops publishing.
@@ -19,7 +20,9 @@ on:
     # GitHub doesn't apply paths to a pushed tag.
     paths:
       - .github/workflows/release.yml
+      - installer/**
       - package.json
+      - scripts/build-installer.js
       - scripts/changelog-section.js
       - scripts/check-sbom.js
       - scripts/release-check.js
@@ -52,6 +55,7 @@ jobs:
       publish: ${{ steps.check.outputs.publish }} # true, or false for a private package
       tarball: ${{ steps.check.outputs.tarball }}
       sbom: ${{ steps.check.outputs.sbom }}
+      installer: ${{ steps.check.outputs.installer }}
       sbom-sha256: ${{ steps.text.outputs.sbom-sha256 }}
       notes-sha256: ${{ steps.text.outputs.notes-sha256 }}
     steps:
@@ -116,6 +120,7 @@ jobs:
       contents: read
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
+      installer-sha256: ${{ steps.installer.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,11 +145,27 @@ jobs:
           npm pack
           # In the log too, for a person who has to publish this file by hand.
           echo "sha256=$(sha256sum "$TARBALL" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
-      # Uploaded before it is tried, so nothing the trial installs can change what is handed on.
+      # With the packages that npm ci installed above, at the versions of package-lock.json, which the SBOM names.
+      - name: build the installer for Claude Desktop from it
+        id: installer
+        env:
+          TARBALL: ${{ needs.check.outputs.tarball }}
+          INSTALLER: ${{ needs.check.outputs.installer }}
+        run: |
+          node scripts/build-installer.js "$TARBALL"
+          echo "sha256=$(sha256sum "$INSTALLER" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
+      # Uploaded before they are tried, so nothing the trial installs can change what is handed on.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarball
           path: ${{ needs.check.outputs.tarball }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: ${{ needs.check.outputs.installer }}
           if-no-files-found: error
           overwrite: true
           retention-days: 30
@@ -167,6 +188,13 @@ jobs:
           command="$RUNNER_TEMP/try/node_modules/.bin/$(node -p 'Object.keys(require("./package.json").bin)[0]')"
           timeout 60 "$command" < /dev/null 2>&1 | grep 'running on stdio'
           IMAP_MCP_ENTRY="$command" node --test --test-timeout=120000 --import ./test/support/nodelay.ts test/entry.test.ts
+      - name: unpack the installer, and list its server's tools as an MCP client does
+        env:
+          INSTALLER: ${{ needs.check.outputs.installer }}
+        run: |
+          unzip -q "$INSTALLER" -d "$RUNNER_TEMP/installed"
+          IMAP_MCP_ENTRY="$RUNNER_TEMP/installed/server/start.js" \
+            node --test --test-timeout=120000 --import ./test/support/nodelay.ts test/entry.test.ts
 
   # Has no checkout and installs nothing: the only file it handles is the tarball. Skipped for a private package.
   publish:
@@ -265,6 +293,10 @@ jobs:
           path: release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: installer
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: release-text
           path: release
       - name: check the files, the tag, and whether the release exists
@@ -275,6 +307,8 @@ jobs:
           COMMIT: ${{ needs.check.outputs.commit }}
           TARBALL: ${{ needs.check.outputs.tarball }}
           TARBALL_SHA256: ${{ needs.build.outputs.sha256 }}
+          INSTALLER: ${{ needs.check.outputs.installer }}
+          INSTALLER_SHA256: ${{ needs.build.outputs.installer-sha256 }}
           SBOM: ${{ needs.check.outputs.sbom }}
           SBOM_SHA256: ${{ needs.check.outputs.sbom-sha256 }}
           NOTES_SHA256: ${{ needs.check.outputs.notes-sha256 }}
@@ -284,7 +318,8 @@ jobs:
             exit 1
           fi
           cd release
-          printf '%s  %s\n' "$TARBALL_SHA256" "$TARBALL" "$SBOM_SHA256" "$SBOM" "$NOTES_SHA256" notes.md | sha256sum --check --strict -
+          printf '%s  %s\n' "$TARBALL_SHA256" "$TARBALL" "$INSTALLER_SHA256" "$INSTALLER" "$SBOM_SHA256" "$SBOM" \
+            "$NOTES_SHA256" notes.md | sha256sum --check --strict -
           tagged=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}" |
             tail -n 1 | cut -f 1)
           if [[ "$tagged" != "$COMMIT" ]]; then
@@ -295,16 +330,20 @@ jobs:
           draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
             --jq ".[] | select(.tag_name == \"v$VERSION\") | .draft" | sort | head -n 1)
           echo "draft=${draft:-none}" >> "$GITHUB_OUTPUT"
-      - name: attest where the tarball was built
+      - name: attest where the tarball and the installer were built
         if: steps.state.outputs.draft != 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: release/${{ needs.check.outputs.tarball }}
-      - name: attest the tarball's SBOM
+          subject-path: |
+            release/${{ needs.check.outputs.tarball }}
+            release/${{ needs.check.outputs.installer }}
+      - name: attest the SBOM of both
         if: steps.state.outputs.draft != 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: release/${{ needs.check.outputs.tarball }}
+          subject-path: |
+            release/${{ needs.check.outputs.tarball }}
+            release/${{ needs.check.outputs.installer }}
           sbom-path: release/${{ needs.check.outputs.sbom }}
       - name: make the GitHub Release, or finish it
         env:
@@ -313,26 +352,30 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           TARBALL: ${{ needs.check.outputs.tarball }}
           TARBALL_SHA256: ${{ needs.build.outputs.sha256 }}
+          INSTALLER: ${{ needs.check.outputs.installer }}
+          INSTALLER_SHA256: ${{ needs.build.outputs.installer-sha256 }}
           SBOM: ${{ needs.check.outputs.sbom }}
           DRAFT: ${{ steps.state.outputs.draft }}
         run: |
           cd release
           case "$DRAFT" in
             none)
-              gh release create "v$VERSION" "$TARBALL" "$SBOM" --verify-tag --title "Version $VERSION" --notes-file notes.md
+              gh release create "v$VERSION" "$TARBALL" "$INSTALLER" "$SBOM" --verify-tag --title "Version $VERSION" --notes-file notes.md
               ;;
             true)
-              gh release upload "v$VERSION" "$TARBALL" "$SBOM" --clobber
+              gh release upload "v$VERSION" "$TARBALL" "$INSTALLER" "$SBOM" --clobber
               gh release edit "v$VERSION" --verify-tag --title "Version $VERSION" --notes-file notes.md --draft=false
               ;;
             false)
-              # gh publishes a release only once both files are in it. The SBOM isn't compared: npm stamps each one.
+              # gh publishes a release only once all files are in it. The SBOM isn't compared: npm stamps each one.
               gh release view "v$VERSION" --json assets --jq '.assets[] | "\(.digest) \(.name)"' > "$RUNNER_TEMP/assets.txt"
-              if ! grep -qxF "sha256:$TARBALL_SHA256 $TARBALL" "$RUNNER_TEMP/assets.txt"; then
-                echo "The release v$VERSION exists without this tarball: look at it by hand."
-                exit 1
-              fi
-              echo "The release v$VERSION exists, with this tarball."
+              for file in "$TARBALL_SHA256 $TARBALL" "$INSTALLER_SHA256 $INSTALLER"; do
+                if ! grep -qxF "sha256:$file" "$RUNNER_TEMP/assets.txt"; then
+                  echo "The release v$VERSION exists without this run's ${file#* }: look at it by hand."
+                  exit 1
+                fi
+              done
+              echo "The release v$VERSION exists, with this tarball and this installer."
               ;;
             *)
               echo "The release's state is unknown: $DRAFT"

@@ -14,7 +14,8 @@ import { searchUids } from "./imapClient.ts";
 import { SCAN_BATCH } from "./matchScan.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
-import { LIST_FETCH } from "./search.ts";
+import { AUTOMATED_FIELDS, bulkKind, headerFields } from "./automated.ts";
+import { type BulkMark, LIST_FETCH } from "./search.ts";
 
 /** The client fetchThreadRows FETCHes with: imapflow's, of which only fetchAll is used (fetchByUid). */
 type FetchClient = Pick<ImapFlow, "fetchAll">;
@@ -39,7 +40,7 @@ type LinkOptions = { cap?: boolean | undefined };
  * Gmail). A row fetchThreadRows read has its link IDs in `links` and its linking headers dropped; the start message
  * keeps its headers and has no `links`. The envelope and headers are the sender's text: untrusted, only compared.
  */
-export type ThreadRow = FetchMessageObject & { links?: LinkIds };
+export type ThreadRow = FetchMessageObject & BulkMark & { links?: LinkIds };
 
 /** A folder that couldn't be opened or searched, and its error's message (imapflow's errors carry text). */
 export type FolderFailure = { folder: string; error: unknown };
@@ -90,14 +91,14 @@ export const MAX_THREAD_SEARCHES = 100;
 /** The most characters (code points) of a normalized subject a SUBJECT search sends. */
 const MAX_SUBJECT_SEARCH = 200;
 
-/** A reply's or forward's prefixes, any case and repeated: Re:, Fwd:, Fw:, AW:, SV:, Antw: (B17). */
-const SUBJECT_PREFIX = /^(?:(?:re|fwd?|aw|sv|antw)\s*:\s*)+/i;
+/** A reply's or forward's prefixes, any case and repeated: Re:, Fwd:, Fw:, AW:, WG:, SV:, Antw: (B17, B106). */
+const SUBJECT_PREFIX = /^(?:(?:re|fwd?|aw|wg|sv|antw)\s*:\s*)+/i;
 
 /** The fields whose message IDs link a conversation; X-Forwarded-Message-Id is a forward's (B14). */
 const THREAD_HEADERS: string[] = ["message-id", "in-reply-to", "references", "x-forwarded-message-id"];
 
 /** What get_thread fetches per message: a listing's fields and the linking headers (BODY.PEEK, nothing marked read). */
-export const THREAD_FETCH: FetchQueryObject = { ...LIST_FETCH, headers: THREAD_HEADERS };
+export const THREAD_FETCH: FetchQueryObject = { ...LIST_FETCH, headers: [...THREAD_HEADERS, ...AUTOMATED_FIELDS] };
 
 /**
  * A message ID that may reach a search: one <id> of printable ASCII without quotes, backslashes or angle brackets, at
@@ -110,6 +111,19 @@ export const THREAD_ID = /^<[\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x7e]{1,898}>$/;
  * References root and its newest MAX_LINK_IDS, as RFC 5322 §3.6.4 lets References be trimmed.
  */
 export const MAX_LINK_IDS = 50;
+
+/**
+ * The linking headers of a fetched message, without the others that THREAD_FETCH asks for: a List-Id and a List-Unsubscribe have
+ * their text in angle brackets too, and would pass for message IDs.
+ *
+ * @param msg The fetched message.
+ * @return The headers of THREAD_HEADERS as lines, each unfolded; "" for none.
+ */
+const linkingHeaders = (msg: Pick<FetchMessageObject, "headers">): string =>
+	headerFields(msg)
+		.filter(({ name }) => THREAD_HEADERS.includes(name))
+		.map(({ name, value }) => `${name}: ${value}`)
+		.join("\r\n");
 
 /**
  * The text of a header block's References field (folded lines included), or ''.
@@ -134,7 +148,7 @@ const referencesField = (text: string): string => text.match(/^references:(.*(?:
  *   undefined, or `options` is null; a fetched row never is, and this module never passes null.
  */
 function linkIds(msg: Pick<FetchMessageObject, "headers" | "envelope">, { cap = false }: LinkOptions = {}): LinkIds {
-	const text = msg.headers ? msg.headers.toString() : "";
+	const text = linkingHeaders(msg);
 	const all = extractMessageIds(text);
 	const env = msg.envelope || {};
 	const own = extractMessageIds([env.messageId, env.inReplyTo].filter(Boolean).join(" "));
@@ -162,7 +176,7 @@ const linkQuery = (ids: readonly string[]): SearchObject => ({
 
 /**
  * Fetch `uids` (THREAD_FETCH) in the open folder, SCAN_BATCH at a time, into `into` (a map of UID to message). Each
- * row's link IDs are read (linkIds, capped) into row.links and its linking headers dropped, so what is kept of a
+ * row's link IDs are read (linkIds, capped) into row.links, its kind of bulk mail into row.bulk, and its headers dropped, so what is kept of a
  * message is bounded however long its headers were (R2.2, SE3); at most one batch's headers are held at a time.
  *
  * @param client The IMAP client, with the folder open.
@@ -181,6 +195,7 @@ export async function fetchThreadRows(
 		// Typed as the rows they become (a FetchMessageObject is a ThreadRow without links).
 		for (const row of (await fetchByUid(client, uids.slice(i, i + SCAN_BATCH), THREAD_FETCH)) as ThreadRow[]) {
 			row.links = linkIds(row, { cap: true });
+			row.bulk = bulkKind(headerFields(row));
 			delete row.headers;
 			into.set(row.uid, row);
 			rows.push(row);
@@ -200,7 +215,7 @@ export async function fetchThreadRows(
  *   a fetched message never is.
  */
 function startIds(start: Pick<FetchMessageObject, "headers" | "envelope">): StartIds {
-	const refs = start.headers ? referencesField(start.headers.toString()) : "";
+	const refs = referencesField(linkingHeaders(start));
 	const own = [messageIdOf(start), String(start.envelope?.inReplyTo ?? "").trim(), extractMessageIds(refs)[0] ?? ""];
 	const links = linkIds(start);
 	const ids = [...new Set([...own, ...links.ids].filter((id) => THREAD_ID.test(id)))];
@@ -209,7 +224,7 @@ function startIds(start: Pick<FetchMessageObject, "headers" | "envelope">): Star
 
 /**
  * A subject as the header path searches for it (B17): control characters (CR, LF and the rest) made spaces,
- * whitespace collapsed, the leading Re:/Fwd:/Fw:/AW:/SV:/Antw: prefixes removed. '' for none. Compared without case
+ * whitespace collapsed, the leading Re:/Fwd:/Fw:/AW:/WG:/SV:/Antw: prefixes removed. '' for none. Compared without case
  * (subjectKey).
  *
  * @param subject The envelope's subject (the sender's text), or undefined.

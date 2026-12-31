@@ -1,6 +1,6 @@
 {
 	"name": "@webspiderca/imap-email-mcp",
-	"version": "3.0.2",
+	"version": "3.1.0",
 	"description": "IMAP Email MCP Server (Enterprise Fork): gives Claude Code and other MCP clients email through IMAP/SMTP. Read, search, compose, and manage emails from any IMAP provider.",
 	"private": true,
 	"type": "module",
@@ -25,6 +25,7 @@
 		"docs:check": "node scripts/gen-tool-reference.js --check",
 		"docs:api": "typedoc",
 		"docs:sizes": "node scripts/measure-sizes.js",
+		"smoke": "node scripts/smoke.js",
 		"prepare": "husky && npm run build",
 		"prepack": "npm run build"
 	},
@@ -59,30 +60,31 @@
 		"node": ">=22.18.0"
 	},
 	"dependencies": {
-		"@modelcontextprotocol/sdk": "^1.32.2",
-		"imapflow": "^2.15.2",
-		"mailparser": "3.15.15",
-		"markdown-it": "15.0.3",
-		"nodemailer": "^10.6.11",
+		"@modelcontextprotocol/sdk": "^1.32.3",
+		"imapflow": "^2.15.3",
+		"mailparser": "3.15.17",
+		"markdown-it": "15.2.2",
+		"nodemailer": "^11.4.1",
+		"unpdf": "3.1.0",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
-		"@eslint/js": "^9.39.5",
+		"@eslint/js": "^10.0.1",
 		"@types/node": "^22.20.8",
-		"eslint": "^9.39.5",
+		"eslint": "^10.17.0",
 		"eslint-config-prettier": "^10.2.0",
-		"eslint-plugin-jsdoc": "^63.3.3",
+		"eslint-plugin-jsdoc": "^65.11.0",
 		"eslint-plugin-prettier": "^5.5.7",
-		"globals": "^17.15.0",
+		"globals": "^17.15.1",
 		"hoodiecrow-imap": "^3.3.1",
 		"htmlparser2": "^12.0.0",
 		"husky": "^9.1.7",
-		"lint-staged": "^17.7.0",
+		"lint-staged": "^17.7.1",
 		"prettier": "^3.10.3",
-		"smtp-server": "^3.21.12",
+		"smtp-server": "^3.23.5",
 		"typedoc": "^0.28.20",
 		"typescript": "~6.0.3",
-		"typescript-eslint": "^8.76.0"
+		"typescript-eslint": "^8.79.0"
 	},
 	"lint-staged": {
 		"*.{ts,js}": [

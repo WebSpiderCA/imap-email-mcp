@@ -239,7 +239,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 			assert.match(
 				tool("mark_email").description,
-				/flags_added and flags_removed are the changes asked for, made on the updated UIDs/,
+				/flags_added, flags_removed, keywords_added and keywords_removed are the changes asked for, made on the updated UIDs/,
 			);
 		});
 
@@ -360,7 +360,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.deepEqual(await snapshot(), before, "nothing changed");
 			// null still counts as not given.
 			const { error } = await call(mcp, "mark_email", { uid: 9, seen: null, flagged: null });
-			assert.equal(error, "Error: Give seen and/or flagged");
+			assert.equal(error, "Error: Give seen, flagged, add_keywords or remove_keywords");
 		});
 
 		it("uids in the Trash folder itself are refused for the whole call: nothing is expunged", async () => {
@@ -532,7 +532,7 @@ describe("a namespace-prefixed server: Trash and a move's source by any spelling
 			const storage = {
 				INBOX: { messages: msgs("in") },
 				"INBOX.": {
-					type: "personal",
+					type: "personal" as const,
 					separator: ".",
 					folders: {
 						Trash: { messages: msgs("tr") },
@@ -1182,7 +1182,9 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 		});
 		assert.match(
 			// No setting changes mark_email's text.
-			organiseTools({ allowPermanentDelete: false }).find((t) => t.name === "mark_email")?.description ?? "",
+			organiseTools({ allowPermanentDelete: false, moveTargets: null, auditDir: null }).find(
+				(t) => t.name === "mark_email",
+			)?.description ?? "",
 			/With uid the result has the email's flags as they are now \(null when they couldn't be read after the change, with flags_error\), and not_updated and reason/,
 		);
 	});

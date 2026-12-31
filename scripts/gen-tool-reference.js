@@ -29,8 +29,12 @@ export const SWITCHES = {
 	ALLOW_SEND: "true",
 	ALLOW_PERMANENT_DELETE: "true",
 	ATTACHMENT_DIR: "/attachments",
+	PDF_TEXT: "true",
 	IMAP_STATE_DIR: "/state",
+	AUDIT_LOG_DIR: "/audit",
 	IGNORE_SENDERS: "noreply@",
+	MOVE_TARGETS: "Archive,Projects/2026",
+	SEND_AS: "Sales <sales@example.com>, help@example.com",
 };
 
 /** The settings that change only a number in a description. The reference shows their defaults. Checked as SWITCHES is. */
@@ -39,8 +43,8 @@ export const LIMITS = ["MAX_BODY_CHARS", "MAX_ATTACHMENT_BYTES", "MAX_RECEIVED_B
 /** A value none of LIMITS has by default. */
 const OTHER_LIMIT = "1000";
 
-/** The server-wide setting among SWITCHES: with numbered accounts it keeps its own name. */
-const SERVER_WIDE_SWITCHES = ["IMAP_STATE_DIR"];
+/** The server-wide settings among SWITCHES: with numbered accounts they keep their own names. */
+const SERVER_WIDE_SWITCHES = ["IMAP_STATE_DIR", "AUDIT_LOG_DIR"];
 
 /** The accounts of the example with several. */
 const ACCOUNTS = ["work", "home"];
@@ -299,7 +303,10 @@ function toolSection(tool, { off, limits }) {
 		[...off].filter(([key]) => !needs.includes(key)).map(([key, list]) => [key, list.get(name)]),
 	);
 	const settings = [...variants.keys()];
-	for (const [key, variant] of variants) requireSameRest(tool, variant, `without ${key}`);
+	const { annotations } = tool;
+	for (const [key, variant] of variants) requireSameRest(tool, { ...variant, annotations }, `without ${key}`);
+	// A tool can do less without a setting: download_attachment then saves nothing.
+	const effects = [...variants].filter(([, variant]) => !isSame(variant.annotations, annotations));
 
 	const others = settings
 		.map((key) => ({ name: key, text: variants.get(key).description }))
@@ -347,7 +354,9 @@ function toolSection(tool, { off, limits }) {
 	const shown = [...limits].filter(([, list]) => !isSame(list.get(name), tool)).map(([key]) => code(key));
 	return [
 		`### ${code(name)}`,
-		`**Effect:** ${effectOf(tool)}.` + (needs.length ? ` **Needs:** ${needs.map(setting).join(" and ")}.` : ""),
+		`**Effect:** ${effectOf(tool)}.` +
+			effects.map(([key, variant]) => ` Without ${setting(key)}: ${effectOf(variant)}.`).join("") +
+			(needs.length ? ` **Needs:** ${needs.map(setting).join(" and ")}.` : ""),
 		...(shown.length ? [`**Its numbers depend on:** ${shown.join(", ")}, shown here at the default.`] : []),
 		...paragraphs,
 		args.length

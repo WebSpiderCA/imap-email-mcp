@@ -242,3 +242,14 @@ export function shortAddresses(
 	}
 	return shown.join(", ") + (shown.length < list.length ? ` +${list.length - shown.length}` : "");
 }
+
+/** The domain that a mail server makes up for a name without an address: Dovecot's and UW IMAP's. */
+const MADE_UP_DOMAIN = /@(?:missing_domain|\.missing-host-name\.|\.syntax-error\.)$/i;
+
+/**
+ * Whether an envelope's address was made up by the mail server, for a header that has only a name.
+ *
+ * @param address The address, as the envelope has it.
+ * @return True for one that nobody wrote and no email can reach.
+ */
+export const isMadeUp = (address: string): boolean => MADE_UP_DOMAIN.test(address);

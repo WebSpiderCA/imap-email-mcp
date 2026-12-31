@@ -220,7 +220,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 		it("reads previews with BODY.PEEK, at most 4 KB per message, and does not set \\Seen", async () => {
 			fetches.length = 0;
 			await call(mcp, "list_emails", { limit: 100 });
-			const content = fetches.filter((d) => /BODY(\.PEEK)?\[/i.test(d));
+			const content = fetches.filter((d) => /BODY(\.PEEK(?!\[HEADER\.FIELDS))?\[/i.test(d));
 			assert.ok(content.length > 0, "previews were fetched");
 			for (const d of content) {
 				assert.match(d, /BODY\.PEEK\[[\d.]+\]<0\.4096>/i, `a peek of at most 4096 bytes: ${d}`);
@@ -237,7 +237,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			const res = await call(mcp, "list_emails", { previews: false });
 			assert.ok(res.messages.length > 0);
 			assert.ok(res.messages.every((msg) => typeof msg.has_attachments === "boolean" && !("preview" in msg)));
-			assert.equal(fetches.filter((d) => /BODY(\.PEEK)?\[/i.test(d)).length, 0);
+			assert.equal(fetches.filter((d) => /BODY(\.PEEK(?!\[HEADER\.FIELDS))?\[/i.test(d)).length, 0);
 			assert.match((await call(mcp, "list_emails", { previews: "no" })).error, /previews must be true or false/);
 			for (const [tool, args] of [
 				["search_emails", { all_folders: true, limit: 100 }],
@@ -252,7 +252,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 					`${tool} ${JSON.stringify(args)}: no preview`,
 				);
 				assert.equal(
-					fetches.filter((d) => /BODY(\.PEEK)?\[/i.test(d)).length,
+					fetches.filter((d) => /BODY(\.PEEK(?!\[HEADER\.FIELDS))?\[/i.test(d)).length,
 					0,
 					`${tool} ${JSON.stringify(args)}: no content fetched`,
 				);
@@ -1623,6 +1623,8 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 					flags: (JSON.parse(text) as { flags: string[] }).flags,
 					text: "body\n",
 					attachments: [],
+					// B76: only what is read from others has it.
+					...(tool === "get_email" ? { authentication: "not reported by the server" } : {}),
 				},
 				null,
 				2,

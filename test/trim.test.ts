@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { readFileSync } from "node:fs";
 import { MAX_TRIM_CHARS, trimText } from "../src/lib/trim.ts";
-import { MAX_THREAD_TEXT_BYTES } from "../src/lib/thread.ts";
+import { MAX_LISTED_TEXT_BYTES } from "../src/lib/messageTexts.ts";
 import type { ToolArgs, ToolName } from "../src/types/index.ts";
 import type { MockImapServer, MockMessage } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor, type ListedTool, type Reply } from "./support/mcp.ts";
@@ -415,7 +415,7 @@ const ARCHIVE: MockMessage[] = [
 		internaldate: day(6),
 	},
 	/* 17 */ {
-		raw: rawOf(`${"p".repeat(76)}\n`.repeat(Math.ceil(MAX_THREAD_TEXT_BYTES / 77) + 100), {
+		raw: rawOf(`${"p".repeat(76)}\n`.repeat(Math.ceil(MAX_LISTED_TEXT_BYTES / 77) + 100), {
 			id: "ph-1",
 			subject: "Re: Photos",
 			extra: reply("ph-0"),
@@ -449,7 +449,7 @@ const LONG = Array.from({ length: 22 }, (_, i) => {
  * short reply in Sent (UID 12), and the newest (Archive UID 32), whose 400 characters overflow a 300-character budget.
  */
 const GUTTERS_OLDEST = {
-	raw: rawOf(`${"g".repeat(76)}\n`.repeat(Math.ceil(MAX_THREAD_TEXT_BYTES / 77) + 100), {
+	raw: rawOf(`${"g".repeat(76)}\n`.repeat(Math.ceil(MAX_LISTED_TEXT_BYTES / 77) + 100), {
 		id: "gut-0",
 		subject: "Gutters",
 	}),

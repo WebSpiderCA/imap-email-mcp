@@ -284,7 +284,7 @@ describe("the log file (B61)", () => {
 
 	it("holds 10 MiB", () => {
 		const path = join(newFolder(), "imap.log");
-		writeFileSync(path, Buffer.alloc(10 * 1024 * 1024 - 100, "x"), { mode: 0o600 });
+		writeFileSync(path, `${"x".repeat(10 * 1024 * 1024 - 101)}\n`, { mode: 0o600 });
 		const file = new LogFile(path);
 		file.append(LINE);
 		assert.equal(statSync(path).size, 10 * 1024 * 1024);
@@ -383,6 +383,60 @@ describe("the log file (B61)", () => {
 		restore();
 		file.append("seventh");
 		assert.deepEqual([readFileSync(`${path}.1`, "utf8"), readFileSync(path, "utf8")], ["fir", "seventh\n"]);
+	});
+
+	it("a line that another process is just writing isn't taken for one that was cut", (t) => {
+		const path = join(newFolder(), "imap.log");
+		writeFileSync(path, "first ha", { mode: 0o600 });
+		const { readSync } = fs;
+		let isFirstLook = true;
+		t.after(() => {
+			fs.readSync = readSync;
+			syncBuiltinESMExports();
+		});
+		// The other one's line gets its end right after this one's first look.
+		fs.readSync = ((...args: Parameters<typeof readSync>) => {
+			const read = readSync(...args);
+			if (isFirstLook) {
+				isFirstLook = false;
+				fs.appendFileSync(path, "lf\n");
+			}
+			return read;
+		}) as typeof readSync;
+		syncBuiltinESMExports();
+		new LogFile(path).append("second");
+		assert.equal(readFileSync(path, "utf8"), "first half\nsecond\n");
+		fs.appendFileSync(path, "cut");
+		new LogFile(path).append("last");
+		assert.equal(readFileSync(path, "utf8"), "first half\nsecond\ncut\nlast\n");
+	});
+
+	it("a line isn't joined to one that grows at every look and never ends", (t) => {
+		const path = join(newFolder(), "imap.log");
+		writeFileSync(path, "x", { mode: 0o600 });
+		const { readSync } = fs;
+		t.after(() => {
+			fs.readSync = readSync;
+			syncBuiltinESMExports();
+		});
+		let looks = 0;
+		fs.readSync = ((...args: Parameters<typeof readSync>) => {
+			const read = readSync(...args);
+			looks++;
+			fs.appendFileSync(path, "x");
+			return read;
+		}) as typeof readSync;
+		syncBuiltinESMExports();
+		new LogFile(path).append("next");
+		assert.equal(looks, 5);
+		assert.equal(readFileSync(path, "utf8"), "xxxxxx\nnext\n");
+	});
+
+	it("below a line that was cut, a line that is just too much for the file is renamed like any other", () => {
+		const path = join(newFolder(), "imap.log");
+		writeFileSync(path, "12345678", { mode: 0o600 });
+		new LogFile(path, 10).append("a");
+		assert.deepEqual([readFileSync(path, "utf8"), readFileSync(`${path}.1`, "utf8")], ["a\n", "12345678"]);
 	});
 
 	it("shared by several processes loses no line when it is renamed", async (t) => {
@@ -731,12 +785,17 @@ async function runSession(server: ServerProcess): Promise<void> {
 	await callTool("search_emails", { subject: MARK });
 	await callTool("get_email", { uid: 32, include_html: true });
 	await callTool("get_thread", { uid: 32 });
+	await callTool("sender_stats", {});
+	await callTool("check_account", {});
 	await callTool("list_attachments", { uid: 32 });
 	await callTool("download_attachment", { uid: 32 });
+	await callTool("save_email", { uid: 32 });
 	await callTool("mark_email", { uid: 1, seen: true });
 	await callTool("move_email", { uid: 2, target_folder: LAYOUTS.gmail.archive });
 	await callTool("delete_email", { uid: 3, permanent: true });
 	await callTool("delete_email", { uids: [4, 5, 999] });
+	await callTool("create_folder", { path: MARK });
+	await callTool("copy_email", { uid: 32, target_folder: MARK });
 	const draft = await callTool("create_draft", { ...mail, attachments: [`${MARK}.txt`] });
 	await callTool("list_drafts", {});
 	await callTool("get_draft", { uid: draft.uid });
@@ -828,7 +887,7 @@ describe("a whole session over stdio (B61)", () => {
 			/^info startup message="IMAP Email MCP Server \(Enterprise Fork\) .* running on stdio, 2 accounts: work /,
 		);
 		const calls = eventsOf(lines, "tool_call");
-		assert.equal(calls.length, 18);
+		assert.equal(calls.length, 23);
 		assert.ok(calls.slice(0, -1).every(({ outcome, ms }) => outcome === "ok" && /^\d+$/.test(ms as string)));
 		assert.deepEqual(
 			calls.slice(0, 3).map(({ tool, account }) => [tool, account]),
@@ -873,7 +932,7 @@ describe("a whole session over stdio (B61)", () => {
 			"the same lines, the startup line plain",
 		);
 		const results = eventsOf(lines, "tool_result");
-		assert.equal(results.length, 18);
+		assert.equal(results.length, 23);
 		assert.ok(results.every(({ result }) => /^<content: \d+ chars>$/.test(result as string)));
 	});
 

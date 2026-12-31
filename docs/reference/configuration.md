@@ -8,6 +8,7 @@ Every setting of the server, with its default, and then what the bigger ones do 
 - [Provider settings](#provider-settings), with [Proton Mail Bridge](#proton-mail-bridge)
 - [Several accounts](#several-accounts)
 - [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens)
+- [Where mail may be moved](#where-mail-may-be-moved)
 - [New mail since the last check](#new-mail-since-the-last-check)
 - [Ignoring automated senders](#ignoring-automated-senders)
 - [Compact lists](#compact-lists)
@@ -22,17 +23,17 @@ Every setting of the server, with its default, and then what the bigger ones do 
 The server reads its settings from environment variables, and only when it starts. You write them in your MCP client: with `-e NAME=value` in `claude mcp add`, or under `env` in a JSON file. Restart the client after a change. [`.env.example`](../../.env.example) lists every setting with an example, to copy from. The server doesn't read that file.
 
 - **A value that a setting doesn't take stops the server.** The message names the setting. [Troubleshooting](../guide/troubleshooting.md) has every such message.
-- **An empty setting** counts as not set.
+- **An empty setting** counts as not set. Only an empty `MOVE_TARGETS` stops the server: [see why](#where-mail-may-be-moved).
 - **Numbers** are whole numbers in digits: `993`, not `0x3e1` or `1e3`. A port is at most 65535, and a timeout at most 2147483647. The most for the others is 9007199254740991 where the table gives no other limit.
 - **Paths** are absolute, on Windows with the drive (`C:/Users/you/mail`, not `/mail`). `~` isn't replaced by your home folder.
 
 Yes-or-no settings come in three kinds. Spaces around the value don't matter, except for the `false` of the TLS ones.
 
-| Kind   | On                                           | Off                                              | Settings                                                                                  |
-| ------ | -------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| Switch | `true`, `yes`, `on`, `1`, in any letter case | `false`, `no`, `off`, `0`, in any letter case    | `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`                                                    |
-| TLS    | `true`, in any letter case                   | Only exactly `false`: lower case, without spaces | `IMAP_TLS`, `SMTP_SECURE`, `IMAP_TLS_REJECT_UNAUTHORIZED`, `SMTP_TLS_REJECT_UNAUTHORIZED` |
-| Plain  | `true`, in any letter case                   | `false`, in any letter case                      | `IMAP_REQUIRE_TLS`, `SMTP_REQUIRE_TLS`, `HIDE_AUTOMATED`, `IMAP_LOG_CONTENT`              |
+| Kind   | On                                           | Off                                              | Settings                                                                                     |
+| ------ | -------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Switch | `true`, `yes`, `on`, `1`, in any letter case | `false`, `no`, `off`, `0`, in any letter case    | `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `PDF_TEXT`                                           |
+| TLS    | `true`, in any letter case                   | Only exactly `false`: lower case, without spaces | `IMAP_TLS`, `SMTP_SECURE`, `IMAP_TLS_REJECT_UNAUTHORIZED`, `SMTP_TLS_REJECT_UNAUTHORIZED`    |
+| Plain  | `true`, in any letter case                   | `false`, in any letter case                      | `IMAP_REQUIRE_TLS`, `SMTP_REQUIRE_TLS`, `HIDE_AUTOMATED`, `SPAM_HEADERS`, `IMAP_LOG_CONTENT` |
 
 ## Every setting
 
@@ -40,33 +41,38 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 
 ### Reading mail
 
-| Setting                        | Default  | What it is                                                                                                                                                                |
-| ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `IMAP_HOST`                    | required | The name of your IMAP server                                                                                                                                              |
-| `IMAP_USER`                    | required | Your user name there, usually your email address                                                                                                                          |
-| `IMAP_PASSWORD`                | none     | The password, best an app password. This or the next one is required; with both, the server doesn't start                                                                 |
-| `IMAP_PASSWORD_CREDENTIAL`     | none     | The name of a [stored password](#passwords), instead of the password itself                                                                                               |
-| `IMAP_PORT`                    | `993`    | The port                                                                                                                                                                  |
-| `IMAP_TLS`                     | `true`   | Encrypt from the start. `false`: connect in plain text and switch to encryption with STARTTLS, as port 143 needs                                                          |
-| `IMAP_REQUIRE_TLS`             | `true`   | With `IMAP_TLS=false`: log in only once STARTTLS has worked. `false` allows a login in plain text: only for a trusted local server                                        |
-| `IMAP_TLS_REJECT_UNAUTHORIZED` | `true`   | Check the server's certificate. `false` only for a server of your own with a self-signed one                                                                              |
-| `IMAP_CONNECTION_TIMEOUT`      | `15000`  | How long to wait for a connection, in milliseconds. See also [reading several accounts](#reading-several-accounts-in-one-call)                                            |
-| `IMAP_AUTH_TIMEOUT`            | none     | The old name of `IMAP_CONNECTION_TIMEOUT`, used when that one isn't set                                                                                                   |
-| `IMAP_SOCKET_TIMEOUT`          | `300000` | How long a command may wait while the server sends nothing, in milliseconds                                                                                               |
-| `IMAP_DRAFTS_FOLDER`           | found    | The Drafts folder, when the server finds the wrong one or none. It goes by the folder's special-use mark, then by common names                                            |
-| `IMAP_SENT_FOLDER`             | found    | The Sent folder, in the same way                                                                                                                                          |
-| `IMAP_TRASH_FOLDER`            | found    | The Trash folder, in the same way                                                                                                                                         |
-| `IGNORE_SENDERS`               | none     | [Senders to leave out](#ignoring-automated-senders) of lists and searches                                                                                                 |
-| `HIDE_AUTOMATED`               | `false`  | [Leave out automated mail](#ignoring-automated-senders) unless a call says otherwise                                                                                      |
-| `MAX_BODY_CHARS`               | `20000`  | Server-wide. How many characters of an email's text, and of its HTML, one call returns: 100 to 100000. Also the budget of [a conversation's texts](#a-whole-conversation) |
-| `IMAP_STATE_DIR`               | none     | Server-wide. A folder in which the server keeps [which mail it has listed](#new-mail-since-the-last-check)                                                                |
+| Setting                        | Default  | What it is                                                                                                                                                                                 |
+| ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `IMAP_HOST`                    | required | The name of your IMAP server                                                                                                                                                               |
+| `IMAP_USER`                    | required | Your user name there, usually your email address                                                                                                                                           |
+| `IMAP_PASSWORD`                | none     | The password, best an app password. This or the next one is required; with both, the server doesn't start                                                                                  |
+| `IMAP_PASSWORD_CREDENTIAL`     | none     | The name of a [stored password](#passwords), instead of the password itself                                                                                                                |
+| `IMAP_PORT`                    | `993`    | The port                                                                                                                                                                                   |
+| `IMAP_TLS`                     | `true`   | Encrypt from the start. `false`: connect in plain text and switch to encryption with STARTTLS, as port 143 needs                                                                           |
+| `IMAP_REQUIRE_TLS`             | `true`   | With `IMAP_TLS=false`: log in only once STARTTLS has worked. `false` allows a login in plain text: only for a trusted local server                                                         |
+| `IMAP_TLS_REJECT_UNAUTHORIZED` | `true`   | Check the server's certificate. `false` only for a server of your own with a self-signed one                                                                                               |
+| `IMAP_CONNECTION_TIMEOUT`      | `15000`  | How long to wait for a connection, in milliseconds. See also [reading several accounts](#reading-several-accounts-in-one-call)                                                             |
+| `IMAP_AUTH_TIMEOUT`            | none     | The old name of `IMAP_CONNECTION_TIMEOUT`, used when that one isn't set                                                                                                                    |
+| `IMAP_SOCKET_TIMEOUT`          | `300000` | How long a command may wait while the server sends nothing, in milliseconds                                                                                                                |
+| `IMAP_DRAFTS_FOLDER`           | found    | The Drafts folder, when the server finds the wrong one or none. It goes by the folder's special-use mark, then by common names                                                             |
+| `IMAP_SENT_FOLDER`             | found    | The Sent folder, in the same way                                                                                                                                                           |
+| `IMAP_TRASH_FOLDER`            | found    | The Trash folder, in the same way                                                                                                                                                          |
+| `IGNORE_SENDERS`               | none     | [Senders to leave out](#ignoring-automated-senders) of lists and searches                                                                                                                  |
+| `HIDE_AUTOMATED`               | `false`  | [Leave out automated mail](#ignoring-automated-senders) unless a call says otherwise                                                                                                       |
+| `AUTHSERV_ID`                  | none     | [The name of the server whose results count](#who-an-email-is-really-from) for SPF, DKIM and DMARC. Gmail needs none                                                                       |
+| `SPAM_HEADERS`                 | `false`  | [Show your mail server's spam score](#who-an-email-is-really-from), wherever its filter writes it. `true` only when your mail server has such a filter                                     |
+| `MAX_BODY_CHARS`               | `20000`  | Server-wide. How many characters of an email's text, and of its HTML, one call returns: 100 to 100000. Also the budget of [a conversation's texts](#the-texts-of-a-conversation-or-a-list) |
+| `IMAP_STATE_DIR`               | none     | Server-wide. A folder in which the server keeps [which mail it has listed](#new-mail-since-the-last-check)                                                                                 |
 
 ### Writing and sending
 
 | Setting                        | Default                         | What it is                                                                                                                                      |
 | ------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ALLOW_SEND`                   | `false`                         | Adds `send_email` and `send_draft`                                                                                                              |
+| `SEND_LIMIT`                   | `30`                            | [The most emails](#how-many-emails-can-be-sent) that the assistant can send in an hour. `0`: no limit                                           |
 | `EMAIL_FROM`                   | `SMTP_USER` or `IMAP_USER`      | The sender of what the assistant writes, such as `Your Name <you@example.com>`. Set it when your login isn't an address: `ALLOW_SEND` needs one |
+| `SEND_AS`                      | none                            | [Other addresses of yours](#sending-from-another-address) that an email may be from, with commas between them. Adds the `from` argument         |
+| `REPLY_FROM_ALIAS`             | `false`                         | With `SEND_AS`: a reply is from the address that the email [came to](#sending-from-another-address)                                             |
 | `SMTP_HOST`                    | `IMAP_HOST`                     | The name of your sending server                                                                                                                 |
 | `SMTP_PORT`                    | `465`                           | Its port                                                                                                                                        |
 | `SMTP_SECURE`                  | `true`                          | Encrypt from the start. `false`: switch to encryption with STARTTLS, as port 587 needs                                                          |
@@ -82,13 +88,15 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 
 `ALLOW_SEND` is in the table above. [Security](../guide/security.md#what-each-setting-opens) says what each of these opens.
 
-| Setting                  | Default      | What it is                                                                                                                  |
-| ------------------------ | ------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_PERMANENT_DELETE` | `false`      | Lets `delete_email` remove an email for good (`permanent: true`), one at a time                                             |
-| `ATTACHMENT_DIR`         | none         | An existing folder for [attachments](#attachments). Adds two tools, and the `attachments` argument of the tools that write  |
-| `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB) |
-| `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                   |
-| `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                 |
+| Setting                  | Default      | What it is                                                                                                                                                                                        |
+| ------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALLOW_PERMANENT_DELETE` | `false`      | Lets `delete_email` remove an email for good (`permanent: true`), one at a time                                                                                                                   |
+| `ATTACHMENT_DIR`         | none         | An existing folder for [attachments](#attachments). Adds `list_attachments`, the saving of attachments and of whole emails (`save_email`), and the `attachments` argument of the tools that write |
+| `PDF_TEXT`               | `false`      | Lets `download_attachment` give [the text of a PDF](#reading-a-text). It needs no `ATTACHMENT_DIR`                                                                                                |
+| `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB)                                                                       |
+| `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                                                                                         |
+| `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                                                                                       |
+| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved or copied to](#where-mail-may-be-moved), with commas between them                                                                                      |
 
 ### Accounts and the log
 
@@ -97,6 +105,7 @@ These are all server-wide.
 | Setting              | Default | What it is                                                                                              |
 | -------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
 | `IMAP_ACCOUNTS_FILE` | none    | A JSON file with [several accounts](#several-accounts)                                                  |
+| `AUDIT_LOG_DIR`      | none    | The folder for [the audit log](#audit-log): what was changed and sent                                   |
 | `IMAP_LOG_FILE`      | none    | The file to write [the log](#logging) to                                                                |
 | `IMAP_LOG_LEVEL`     | none    | How much to log: `error`, `warn`, `info` or `debug`, in any letter case. `info` for the file without it |
 | `IMAP_LOG_CONTENT`   | `false` | Let the log hold the text of emails, at `IMAP_LOG_LEVEL=debug`. Only for finding a fault                |
@@ -236,7 +245,7 @@ IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
 }
 ```
 
-- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `HIDE_AUTOMATED`. All others are text, `IGNORE_SENDERS` too, with commas in it.
+- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts, `SEND_LIMIT` and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `PDF_TEXT`, `HIDE_AUTOMATED`, `SPAM_HEADERS` and `REPLY_FROM_ALIAS`. All others are text, `IGNORE_SENDERS`, `MOVE_TARGETS` and `SEND_AS` too, with commas in them.
 - **No passwords.** `IMAP_PASSWORD` and `SMTP_PASSWORD` are refused. Name a [stored password](#passwords).
 - **It is UTF-8 text of at most 1 MiB.**
 - **Only you may be able to change it,** since it says which server each password goes to. On Linux and macOS the server doesn't start when others can write to the file or to a folder above it, or when one of them belongs to someone other than you or root. `chmod go-w` fixes the first. A shared folder where each user's files stay their own, such as `/tmp`, may be above it. When a path goes through a link, the folders on both ways are checked. Windows has no such modes: keep the file in your own user folder, and see under Properties > Security that nobody else can write to it.
@@ -246,9 +255,9 @@ IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
 
 ### Which settings belong to an account
 
-All but these eight, which are server-wide and given once, outside the accounts file: `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `IMAP_TOOLS`, `IMAP_STATE_DIR`, `IMAP_LOG_FILE`, `IMAP_LOG_LEVEL`, `IMAP_LOG_CONTENT` and `IMAP_ACCOUNTS_FILE`.
+All but these nine, which are server-wide and given once, outside the accounts file: `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `IMAP_TOOLS`, `IMAP_STATE_DIR`, `IMAP_LOG_FILE`, `IMAP_LOG_LEVEL`, `IMAP_LOG_CONTENT`, `AUDIT_LOG_DIR` and `IMAP_ACCOUNTS_FILE`.
 
-- **Nothing is taken from another account.** A setting that an account doesn't have is at its default, so sending, permanent delete, attachments and the signature are off for it.
+- **Nothing is taken from another account.** A setting that an account doesn't have is at its default, so sending, permanent delete, attachments, reading PDFs and the signature are off for it.
 - **All the rules for one account hold for each.** For example, an account's IMAP password goes to an SMTP server only when that is its own IMAP host.
 - **No two accounts share an `ATTACHMENT_DIR`,** nor is one inside the other.
 - **A `SIGNATURE_FILE` is outside every account's `ATTACHMENT_DIR`.**
@@ -259,15 +268,15 @@ The server checks the settings of every account before it reads any password. A 
 
 ### The `account` argument
 
-With several accounts every tool takes `account`, the name, and needs it. The server never guesses: a call without a name, or with an unknown one, is refused with the list of names. A result that isn't an error has `account` too. The list that `list_folders` gives is then in `folders`, and the one of `download_attachment` in `result`.
+With several accounts every tool takes `account`, the name, and needs it. The server never guesses: a call without a name, or with an unknown one, is refused with the list of names. A result that isn't an error has `account` too. The list that `list_folders` gives is then in `folders`, and the one of what `download_attachment` saved in `result`.
 
 - **A call works only on the account it names,** with that account's connection, password and folders.
-- **A tool is there when at least one account allows it.** A call for an account that doesn't allow it is refused before anything is done. The argument's description tells the assistant which accounts allow what. `IMAP_TOOLS` then leaves tools out for all.
+- **A tool is there when at least one account allows it.** A call for an account that doesn't allow it is refused before anything is done. `download_attachment` is always there, and gives an image or a text file's text for any account. Saving needs the account's own folder, and a PDF its `PDF_TEXT`. The argument's description tells the assistant which accounts allow what. `IMAP_TOOLS` then leaves tools out for all.
 - **With one account,** in any of the three ways, `account` can be left out.
 
 ### Reading several accounts in one call
 
-`list_folders`, `list_emails` and `search_emails` also take `account: "all"`, which is every account in the order you set them up, or a list of names (`["work", "home"]`), which is read in that order. Every other tool takes one account, so no call changes two mailboxes.
+`list_folders`, `list_emails`, `search_emails`, `sender_stats` and `check_account` also take `account: "all"`, which is every account in the order you set them up, or a list of names (`["work", "home"]`), which is read in that order. Every other tool takes one account, so no call changes two mailboxes.
 
 The accounts are read one after another. Every other argument counts for each account, as it would alone. The result has one entry for each:
 
@@ -284,7 +293,7 @@ The accounts are read one after another. Every other argument counts for each ac
 }
 ```
 
-- **An account that fails** has its `error` and is named in `accounts_failed`. It is never shown as an empty inbox. A folder that only some accounts have fails only for the others.
+- **An account that fails** has its `error` and is named in `accounts_failed`. Only `check_account` gives a failed connection or login as a result, with `ok: false` and `problems`. It is never shown as an empty inbox. A folder that only some accounts have fails only for the others.
 - **At most 100 emails are listed in one call.** An account is read only while the emails listed so far and `limit` come to 100 or less. With the usual `limit` of 20, that is at least five accounts. The others have `not_read`, and a smaller `limit` reaches more of them.
 - **A mail server that stops answering doesn't hold up the others for long.** In such a call, a command that gets nothing from the server for `IMAP_CONNECTION_TIMEOUT` (15 seconds) fails that account, and not only after `IMAP_SOCKET_TIMEOUT` (5 minutes), unless that is the shorter one. A server that keeps sending has 10 minutes for the whole of its account, or `IMAP_SOCKET_TIMEOUT` if you set that longer. A call for one account has no limit on its whole time, and keeps the longer limit, so a slow account can still be read by its name.
 - **A bad list is refused before anything is read:** an unknown name, a name given twice, or an empty list.
@@ -296,22 +305,39 @@ The accounts are read one after another. Every other argument counts for each ac
 
 A client gives the model the name and description of every tool, often with each request. `IMAP_TOOLS` offers only the ones you name:
 
-| Group         | Tools                                                                     |
-| ------------- | ------------------------------------------------------------------------- |
-| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread` |
-| `organise`    | `move_email`, `mark_email`, `delete_email`                                |
-| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                |
-| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                  |
-| `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`)    |
+| Group         | Tools                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`, `check_account`                      |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                                                       |
+| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                                                      |
+| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                                                        |
+| `attachments` | `list_attachments` and `save_email` (only with `ATTACHMENT_DIR`), `download_attachment` (without it, only for images and texts) |
 
 Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Letter case and spaces don't matter. [Saving tokens](../guide/saving-tokens.md#the-list-of-tools) has the size of each choice.
 
 - **It only leaves tools out.** It turns on nothing that `ALLOW_SEND` and `ATTACHMENT_DIR` don't allow. With `ALLOW_PERMANENT_DELETE=true`, `delete_email` keeps its `permanent` argument.
 - **A tool that is left out can't be called.** The answer is `Unknown tool`.
-- **These stop the server at startup:** an unknown name, a tool named by itself without its setting, and a list that leaves no tool. A group without its setting adds nothing.
+- **These stop the server at startup:** an unknown name, a tool named by itself without its setting, and a list that leaves no tool. A group whose tools all need a setting that is off adds nothing.
 - The startup message then says `tools: <n> of <m>`, and in brackets which group added none.
 
-**It isn't a permission.** The tools that stay do all they can. With `drafts` alone, any email in any folder can be read, by forwarding it into a draft or replying to it and then reading the draft, and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR`, and your client's question before a tool is used.
+**It isn't a permission.** The tools that stay do all they can. With `drafts` alone, any email in any folder can be read, by forwarding it into a draft or replying to it and then reading the draft, and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR`, `PDF_TEXT`, `MOVE_TARGETS`, and your client's question before a tool is used.
+
+## Where mail may be moved
+
+An assistant that sorts your mail alone can also put an email where you never look. `MOVE_TARGETS` names the only folders that it may move or copy emails to:
+
+```text
+MOVE_TARGETS=Archive,Projects/2026,Newsletters
+```
+
+- **Write each folder as `list_folders` shows it,** letter for letter, such as `INBOX.Archive`. Only `INBOX` counts in any letter case. Another folder is refused before the server connects, and the answer names the allowed ones, as the tool's description does.
+- **At most 50 folders,** with commas between them, so not one with a comma in its name. An empty list stops the server at startup, so that a slip never allows every folder. To allow every folder, remove the setting.
+- **On Gmail a label is a folder,** so `mark_email` can add only these labels too. It asks the mail server first whether it is Gmail, and changes nothing before the check.
+- **`delete_email` isn't covered.** It only moves emails to Trash. To take it away, leave it out of [`IMAP_TOOLS`](#fewer-tools-fewer-tokens). Drafts and sent emails aren't covered either: they are saved in their own folders.
+- **A folder made with `create_folder` isn't added** to the list.
+- Each account has its own list. An account without one allows every folder.
+
+It limits the assistant, not the mailbox: your other mail programs can still move emails anywhere.
 
 ## New mail since the last check
 
@@ -367,8 +393,9 @@ IGNORE_SENDERS=noreply@,@news.example.com,alerts@bank.example
 - **It can hide more than you meant.** `@example.com` also hides `@example.com.au`. Most mail servers look at the sender's name too, so `news` hides "Newsletter Team <team@shop.example>".
 - At most 50 entries, each of 1 to 254 characters without spaces, quotes or control characters, and not starting with a backslash. A bad entry stops the server. The message gives its position, not its text.
 - `include_ignored: true` in a call shows that mail again.
+- **To find whom to put here,** ask the assistant who sends you the most mail. [`sender_stats`](tool-behaviour.md#who-sends-the-most-mail) counts it, also the mail that is hidden already. You choose the entries: the assistant can't change this setting.
 
-**`HIDE_AUTOMATED=true`** leaves out newsletters, mailing lists and automatic mail: an email with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or with `Precedence: bulk`, `list` or `junk`. An `Auto-Submitted: no` counts too, though it is rare. In a call, `hide_automated: true` or `false` decides instead.
+**`HIDE_AUTOMATED=true`** leaves out newsletters, mailing lists and automatic mail: an email with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or with `Precedence: bulk`, `list` or `junk`. An `Auto-Submitted: no` counts too, though it is rare. The same headers, but not an `Auto-Submitted: no`, give an email its [`bulk` mark](tool-behaviour.md#newsletters-and-automatic-mail). In a call, `hide_automated: true` or `false` decides instead.
 
 **The result always says how many were left out:** `ignored_hidden` for the first, `automated_hidden` for the second. An email that both hide is in both counts. (Gmail differs in some of this: see below.)
 
@@ -385,6 +412,36 @@ IGNORE_SENDERS=noreply@,@news.example.com,alerts@bank.example
 - With `all_folders`, `folders_not_scanned` and `folders_by_uid` can be there, as [for `has_attachment`](tool-behaviour.md#emails-with-attachments).
 - With `new_only` and a stored mark it starts from the oldest of the new ones. When it stops at 2,000, `more_new: true` is there, and `mark_checked` stores the last email **checked**: each one up to there was listed, or hidden and counted. So the next call goes on after it.
 - An email that `IGNORE_SENDERS` hides isn't checked, so it isn't in `automated_hidden` too.
+
+## Who an email is really from
+
+Anyone can write any name and address into an email's From. Your mail server checks who sent it, and `get_email` and `get_thread` give what it found:
+
+- **`authentication`** has the results of `spf`, `dkim` and `dmarc`, such as `pass`, `fail` or `none`, and the `server` that wrote them. A result other than `pass` is a reason for care, not proof. A `pass` shows which domain sent the email, not that it is honest.
+- **`reply_to_domain_differs`** and **`unsubscribe_domain_differs`** are `true` when a reply, or unsubscribing, goes to another domain than From's. Newsletters often do that. A domain above or below From's, such as `news.example.com`, is no other one.
+- **`spam`** is what your mail server's spam filter said: `is_spam`, its `score` and the `threshold` from which an email is spam. `scl` is Microsoft's level. A low score proves nothing.
+
+This server checks nothing itself and asks nobody: it only reads the email's headers.
+
+**A sender can write the same headers.** So they count only where your mail server must have written them: above the first `Received` line, which it puts over everything that came with the email. On Gmail its own copy between its two `Received` lines counts. Otherwise `authentication` says why there are none:
+
+- `not reported by the server`: the email has no such header.
+- `not known: ...`: it has one, but the sender could have written it, or it can't be read; or your mail server didn't give the headers.
+
+### Tell it which results are your mail server's
+
+Many mail servers write their results a little lower. Then name the server:
+
+1. Open an email in your mail program and show its source (its headers). Take an email that somebody else sent to you.
+2. Find the first line that begins with `Authentication-Results:`. The first word, up to a space or a semicolon, is your mail server's name, if it belongs to your mail provider.
+3. Look at a few emails from other senders. The same name must be in each. If not, your mail server writes no results: leave the setting out, or a sender could write that name and be believed.
+4. Set `AUTHSERV_ID` to that name, such as `mx.example.com`. Below the first `Received` line, only the topmost header with it counts.
+
+One limit stays: when that header is the last line that your mail server writes, some mail servers let a sender add a result to it that yours didn't give. A result that yours did give can't be changed: with two that differ, neither is shown.
+
+**The spam score** is written lower by many web hosts too, cPanel's among them. When every email that you get from others has an `X-Spam-Status` line, set `SPAM_HEADERS=true`. An email that your filter didn't look at, such as a very large one, can then show a score that its sender wrote. A header that is there twice with two values is never shown.
+
+Microsoft 365 writes no server name in its results, so they can't be told from a sender's and aren't shown.
 
 ## Compact lists
 
@@ -422,7 +479,7 @@ Three things help an assistant to answer what is waiting, and only that.
 
 `unanswered: true` in `list_emails` and `search_emails` lists only emails that aren't marked as answered, aren't drafts, and aren't from you. It goes together with the other filters, and with `all_folders`, `new_only` and `account: "all"`. The mail server does the search, so `limit` and `total_matches` count only these emails.
 
-**Which addresses are yours:** the ones in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`. A user name that isn't an address, such as `jsmith`, is left out.
+**Which addresses are yours:** the ones in `EMAIL_FROM`, `SEND_AS`, `SMTP_USER` and `IMAP_USER`. A user name that isn't an address, such as `jsmith`, is left out.
 
 **What it can't know:**
 
@@ -474,11 +531,11 @@ Except on Gmail, only the email's own folder, Sent and `INBOX` are searched, so 
 
 ## Reading less
 
-Most of a reply is what it repeats: the conversation below it, a signature, "Sent from my iPhone". `get_email` cuts these from the text with `trim: true`. `get_thread` with `include_text: true` gives the text of every email of a conversation in one call, and cuts them unless you say `trim: false`. [Saving tokens](../guide/saving-tokens.md#conversations-and-long-emails) has the sizes measured.
+Most of a reply is what it repeats: the conversation below it, a signature, "Sent from my iPhone". `get_email` cuts these from the text with `trim: true`. `get_thread` with `include_text: true` gives the text of every email of a conversation in one call, and cuts them unless you say `trim: false`. `list_emails` and `search_emails` take `include_text: true` too. [Saving tokens](../guide/saving-tokens.md#conversations-and-long-emails) has the sizes measured.
 
 ### What is cut
 
-In this order. The rules know only the English forms, so `Von:` or `Le … a écrit` stays.
+In this order. The rules for what is cut know only the English forms, so `Von:` or `Le … a écrit` stays.
 
 1. **An Outlook header** (`header_block`), and all below it: a line `-----Original Message-----`, or a `From:` line with `Sent:` (or `Date:`) and `Subject:` in the next five lines. A line of underscores above it goes too.
 2. **The quote at the end** (`quoted`): the last lines that start with `>`, with the `On … wrote:` or `Name <address> wrote:` above them, also when a signature or a line of a mail program follows. When the sender wrote below quoted lines, those stay, and the result has `kept_inline_quotes: true`.
@@ -491,7 +548,7 @@ Blank lines at the end go after a cut.
 
 ### What isn't cut
 
-- **A forwarded email.** When the subject starts with `Fw:` or `Fwd:`, nothing is cut (`trim_skipped: "a forwarded message"`). Up to five tags in brackets may stand before it, such as `[EXTERNAL]`, each of at most 40 characters. When the text has a line `---------- Forwarded message ---------` or `Begin forwarded message:`, only an Outlook header **above** that line cuts anything, and then all below goes.
+- **A forwarded email.** When the subject starts with `Fw:`, `Fwd:` or German `WG:`, nothing is cut (`trim_skipped: "a forwarded message"`). Up to five tags in brackets may stand before it, such as `[EXTERNAL]`, each of at most 40 characters. When the text has a line `---------- Forwarded message ---------` or `Begin forwarded message:`, only an Outlook header **above** that line cuts anything, and then all below goes.
 - **A text of which nothing would be left** (`trim_skipped: "nothing would be left"`).
 - **A text of over 1,048,576 characters** (`trim_skipped: "too long to trim"`).
 - **The HTML,** which `include_html` gives in full.
@@ -502,15 +559,42 @@ Blank lines at the end go after a cut.
 
 A sender can make their own text look like a quote, so that it is cut. They can hide only their own text in this way, and `trim: false` shows it.
 
-### A whole conversation
+### The texts of a conversation or a list
 
-`get_thread` with `include_text: true` adds `text` to each email it lists, which is at most 50. Nothing is marked as read.
+`get_thread`, `list_emails` and `search_emails` with `include_text: true` add `text` to each email they list. Nothing is marked as read.
 
 - **All the texts together have `MAX_BODY_CHARS` characters** (20,000), and the newest emails come first. The email that goes over it is cut (`text_truncated: true`). Every older one has `text_omitted: "result limit"`, and the result has `text_budget_reached: true`.
 - **An email of over 1 MiB** has `text_omitted: "too large"`. `get_email` reads it.
 - **An email that can't be read** has `text_omitted: "failed: <why>"`, and the others still come. A lost connection fails the call.
 - **HTML that is too large or too deep to turn into text** is left out, with the reason in `html_skipped`. See [The text of an email](tool-behaviour.md#the-text-of-an-email).
+- **With `format: "compact"`** the texts stand in `texts`, beside `lines` and in the same order, each with its `uid` (and its `folder` with `all_folders`). A text is never in a line.
+- **With several accounts in one call,** they share the `MAX_BODY_CHARS`, in the order they are read. An account that fails takes nothing from it.
 - They are read ten at a time, and no more once the limit is reached. So an older email has `"result limit"` even when it is also too large.
+
+## Sending from another address
+
+Every email is from `EMAIL_FROM`. When you have more addresses on the same account, name them:
+
+```
+SEND_AS=Sales <sales@example.com>, help@example.com
+```
+
+`send_email`, `create_draft` and `update_draft` then take `from`: one of these addresses, or that of `EMAIL_FROM`, in any letter case. Any other is refused before anything is saved or sent, and the error lists those that are allowed. The name is the one in the setting, unless `from` gives another. At most 20 addresses; put a name with a comma in it in double quotes.
+
+- **The result's `from`** says which address was used. Without `SEND_AS`, neither the argument nor this field is there.
+- **A draft keeps its address** when it is changed without `from`, and `send_draft` sends it from there.
+- **`REPLY_FROM_ALIAS=true`** makes a reply come from the address of `SEND_AS` that the original's To or Cc has. Your account's own address goes first when it is there too, and a `from` that you give before both.
+- **They are your own addresses everywhere:** a reply to all leaves them out, `unanswered` doesn't list what you wrote from them, and a newer email from one of them doesn't stop a reply.
+
+**It guards against a wrong sender, and it isn't a security boundary.** Your sending server decides what it takes: some refuse an address that they don't know, and Gmail puts your account's address in place of one that you haven't confirmed there ("Send mail as" in its settings).
+
+## How many emails can be sent
+
+With `ALLOW_SEND=true`, `send_email` and `send_draft` together send at most 30 emails in any 60 minutes. The next one is refused before anything is sent, and the error says when it can go. A refused draft stays in Drafts. So an assistant that goes wrong, or does what an email tells it, can't send without end.
+
+- **Set `SEND_LIMIT`** for another number, up to 10,000, or `0` for no limit. Each account has its own setting. Accounts that send with the same login share one count: the same sending server, port and user name, which are `IMAP_HOST` and `IMAP_USER` where `SMTP_HOST` and `SMTP_USER` aren't set.
+- **An email counts once,** however many people get it, and a forward or a reply counts too. One that wasn't sent doesn't count. One of which the server can't know whether it was sent does.
+- **Each copy of the server counts for itself,** from when it was started: two clients on one computer can send 30 each, and a restart begins anew. So it guards against an accident, and isn't a quota. Your mail provider has its own limits.
 
 ## Signature
 
@@ -539,13 +623,35 @@ A sender can make their own text look like a quote, so that it is cut. They can 
   received/   attachments that are saved go here
 ```
 
-**No tool takes a path.** The server doesn't make `ATTACHMENT_DIR` itself, so a typing mistake stops it at startup. All three must be real folders, not links. When one of them is replaced while the server runs, the attachment tools stop with an error, until the real folder is back or you restart with another setting. It makes the two folders only once all settings and passwords are good.
+**No tool takes a path.** The server doesn't make `ATTACHMENT_DIR` itself, so a typing mistake stops it at startup. All three must be real folders, not links. When one of them is replaced while the server runs, what needs it stops with an error: saving needs `received/`, attaching needs `outbox/`, the list needs both, and all of them need `ATTACHMENT_DIR`. That lasts until the real folder is back or you restart with another setting. It makes the two folders only once all settings and passwords are good.
 
 `list_attachments` lists the files in both, the newest first, at most 500 for each. With more, `outbox_total` or `received_total` says how many, and `outbox_truncated` or `received_truncated` is there. Folders and links aren't listed. Files in `outbox/` that can never be attached are only counted, in `outbox_not_attachable`.
 
+### Looking at an image
+
+`download_attachment` with `index` and `inline: true` gives the assistant one attached image to look at. It saves nothing, so it needs no `ATTACHMENT_DIR`, and the email isn't marked as read.
+
+- **PNG, JPEG, GIF and WebP** are given, of at most 5 MiB (5,242,880 bytes). The email must call the file an image, or say nothing about its type (`application/octet-stream`). Which image it is, or that it is none, is then told by its bytes. An SVG is refused, since it can hold scripts and links; so is every other file.
+- **The image is passed on as it is.** The server doesn't decode, shrink or check it, and your client decides what it does with a large one.
+- **What an image shows is the sender's,** like the text of the email. It can have orders for the assistant written in it, which the tool's description tells it not to follow.
+
+### Reading a text
+
+`download_attachment` with `index` and `as_text: true` gives the text of an attached file. It saves nothing, so it needs no `ATTACHMENT_DIR`, and the email isn't marked as read.
+
+- **Plain text, CSV and Markdown** are given, of at most 5 MiB, in the charset that the file or the email names. A file sent without a useful type counts by its name: `.txt`, `.csv`, `.tsv`, `.md` or `.markdown`.
+- **A long text comes in parts,** as an email's does: at most `MAX_BODY_CHARS` characters, or `max_chars`. When `text_truncated` is there, the next part starts at `text_next_offset`.
+- **A PDF needs `PDF_TEXT=true`.** The first 200 pages are read, of a file of at most 20 MiB. `pages` says how many it has, and `pages_not_read` how many were left. A scan holds pictures and no text, and `no_text` says so. A PDF with a
+  password isn't read. The text comes as the PDF holds it, so a table's cells can stand in another order. Words beyond the page's edge are left out, since nobody sees them on the page either.
+- **No other kind of file** is given, such as Word or Excel files.
+- **The text is the sender's,** like the text of the email, and can have orders for the assistant in it.
+
+**Why a PDF needs a setting:** a PDF is a complicated format, and a harmful one can try to take over the program that reads it. So a program of its own reads it, and is stopped after 20 seconds. It is given none of your settings or passwords, it can read no file
+but its own code, and it can write nothing and start nothing. With Node 25 or later it can't use the network either. That makes an attack much harder, not impossible.
+
 ### Saving attachments
 
-`download_attachment` saves the attachment with the `index` that `get_email` gave. Without `index` it saves all, but not images shown in the text, further parts of the text, or signatures. The email isn't marked as read. For each attachment, the result has the sender's `filename` and then `saved_as` with `size`, or `refused` or `failed` with the reason.
+`download_attachment` saves the attachment with the `index` that `get_email` gave. Without `index` it saves all, but not images shown in the text, further parts of the text, signatures, or the report in a bounce. The email isn't marked as read. For each attachment, the result has the sender's `filename` and then `saved_as` with `size`, or `refused` or `failed` with the reason.
 
 - **The name is made safe,** since the sender chose it. Only the part after the last `/` or `\` counts. Control characters, invisible ones and `<>:"|?*` go, and so do dots and spaces at the start and the end. A name has at most 150 characters (200 bytes) and keeps its ending. One that Windows uses for a device, such as `CON`, gets a `_` before it. So `../../evil.txt` is saved as `received/evil.txt`. When nothing is left, the name is `attachment-<index>`, with an ending from the type the email states, but never one that runs code.
 - **Nothing is overwritten.** A name that is taken gets ` (2)`, ` (3)` and so on, up to ` (1000)`.
@@ -565,6 +671,15 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 - **An attachment isn't saved** when the mail server contradicts itself about how it is encoded: the file could be unreadable.
 
 Saved files come from whoever sent the email. The server doesn't scan them. Don't let the assistant open or run one because an email says so.
+
+### Saving a whole email
+
+`save_email` writes one email to `received/` as an `.eml` file, which mail programs open. It is the email as the mail server has it, byte for byte, with its headers and attachments. The email isn't marked as read. The result has `saved_as` and `size`, and nothing of the email's text.
+
+- **The name** is the day the email arrived (UTC) and its subject, such as `2026-09-15 Invoice 42.eml`. It is made safe as an attachment's name is, and a `/` or `\` in the subject becomes a `-`.
+- **The rules and limits are those for attachments:** nothing is overwritten, the file is marked as downloaded from the internet, the whole email has at most `MAX_ATTACHMENT_BYTES`, and `received/` holds at most what it says above.
+- **One email for each call.** There is no way to save a whole folder at once.
+- **What the sender attached is in the file too.** Your mail program shows it when you open the file, so take the same care as with the email itself.
 
 ### Attaching files
 
@@ -618,7 +733,7 @@ Each level has the ones above it too:
 
 **What is never in it:** a password, in any form that the server recognises ([Login failed](../guide/troubleshooting.md#login-failed) says which), and the arguments of a tool call. A call that failed has the kind of error, such as `error="InputError"`, not its text.
 
-**The text of emails** is left out: a result is logged as `<content: 5120 chars>`. To see it while you look for a fault, set `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`. The log then has what the tools returned, and the text of errors, which can quote an argument. Only passwords are still replaced, by `[password]`. The server warns about this when it starts. Turn it off afterwards, and delete the file.
+**The text of emails** is left out: a result is logged as `<content: 5120 chars>`. To see it while you look for a fault, set `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`. The log then has what the tools returned, but no images, and the text of errors, which can quote an argument. Only passwords are still replaced, by `[password]`. The server warns about this when it starts. Turn it off afterwards, and delete the file.
 
 **The file:**
 
@@ -629,3 +744,33 @@ Each level has the ones above it too:
 - At 10 MiB it is renamed to `<name>.1`, in place of the last one.
 - Several copies of the server can write to one file. No line says which copy it is from, so give servers with different mailboxes a file each when they have the same account names (a server with one account calls it `default`).
 - When a line can't be written, stderr says so once, and the tools go on.
+
+## Audit log
+
+With `AUDIT_LOG_DIR`, every call that changes your mailbox or sends an email leaves one line, so that you can look up later what the assistant did. Set it to the full path of a folder that exists and that only you can use. Each month (UTC) has a file of its own, such as `audit-2026-12.jsonl`, with one JSON object on each line:
+
+```json
+{"time":"2026-12-30T10:15:02.114Z","account":"work","tool":"move_email","outcome":"ok","folder":"INBOX","uid":812,"to_folder":"Archive","new_uid":97,"reason":"the user asked to file invoices"}
+{"time":"2026-12-30T10:16:40.020Z","account":"work","tool":"send_email","outcome":"refused","error":"InputError","setting":"SEND_LIMIT"}
+```
+
+It has the calls of `send_email`, `send_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder` and `copy_email`, also those that were refused.
+
+| Field                                                             | What it means                                                                                                                                                                   |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `outcome`                                                         | `ok`; `partial`: a part of it was done; `refused`: nothing was tried; `failed`: nothing was done, or it isn't known whether a part was; `unknown`: the email may have been sent |
+| `error`, `code`, `setting`                                        | The kind of error, its code, and the setting that it is about                                                                                                                   |
+| `folder`, `uid` or `uids`, `not_done`                             | The emails that the call named, and those of a list that weren't changed                                                                                                        |
+| `to_folder`, `new_uid` or `new_uids`                              | Where a moved, copied or deleted email went, and its number there. `new_uid` is also a saved draft's                                                                            |
+| `permanent`, `seen`, `flagged`, `add_keywords`, `remove_keywords` | What was asked for                                                                                                                                                              |
+| `message_id`, `recipients`                                        | A sent email's Message-ID, and how many addresses it went to. For a draft, how many it has                                                                                      |
+| `reason`                                                          | Why, in the assistant's words                                                                                                                                                   |
+
+**`reason`** is an argument that `move_email`, `mark_email` and `delete_email` have only with this setting. It changes nothing about what they do. It is written on one line, at most 200 characters. The assistant writes it, and may leave it out. It can also repeat something from an email, or be wrong, so it says what the assistant gave as its reason and proves nothing.
+
+**What the server itself never writes there:** subjects, texts, addresses, names of attachments, passwords, and the text of an error, which can quote an email. The names of folders and keywords are in it.
+
+- **On Linux and macOS** the files are made for your user only (mode 600), and the server doesn't start when others can write to the folder or one above it. On Windows the folder decides, so choose one in your own user folder. A folder in an `ATTACHMENT_DIR` is refused.
+- **When a line can't be written,** the result has `audit_error` with the reason. What the call did stands.
+- **The files are yours to keep or delete.** The server never renames or removes one. An old month's file can be moved away or compressed at any time, and the running month's too: the next line makes a new one. Several copies of the server can write to one folder.
+- **It isn't proof against someone with your rights.** Another program of yours can change the files.

@@ -106,18 +106,28 @@ export const ACCOUNT_SETTINGS = {
 	SMTP_TLS_REJECT_UNAUTHORIZED: "boolean",
 	SMTP_REQUIRE_TLS: "boolean",
 	EMAIL_FROM: "string",
+	SEND_AS: "string",
+	REPLY_FROM_ALIAS: "boolean",
+	SEND_LIMIT: "number",
 	ALLOW_SEND: "boolean",
 	ALLOW_PERMANENT_DELETE: "boolean",
 	SMTP_SAVE_SENT: "string",
 	IMAP_DRAFTS_FOLDER: "string",
 	IMAP_SENT_FOLDER: "string",
 	IMAP_TRASH_FOLDER: "string",
+	// The only folders that mail may be moved to (B105): a comma-separated string in the file too.
+	MOVE_TARGETS: "string",
 	SIGNATURE_FILE: "string",
 	ATTACHMENT_DIR: "string",
+	// as_text for PDFs (B83).
+	PDF_TEXT: "boolean",
 	MAX_RECEIVED_BYTES: "number",
 	// The listings' ignore list and hide_automated's default (B24): a comma-separated string in the file too.
 	IGNORE_SENDERS: "string",
 	HIDE_AUTOMATED: "boolean",
+	// Which headers about an email's sender are the mail server's own (B76).
+	AUTHSERV_ID: "string",
+	SPAM_HEADERS: "boolean",
 } as const;
 
 /** The settings that are the server's, not an account's: set once, as plain variables, whichever way accounts are configured. */
@@ -129,6 +139,7 @@ export const SERVER_WIDE_SETTINGS = [
 	"IMAP_LOG_LEVEL",
 	"IMAP_LOG_FILE",
 	"IMAP_LOG_CONTENT",
+	"AUDIT_LOG_DIR",
 	"IMAP_ACCOUNTS_FILE",
 ];
 
@@ -143,6 +154,9 @@ export const ACCOUNT_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** Names no account may take: `all` is what B22's read tools take for every account. */
 const RESERVED_NAMES = new Set(["all"]);
+
+/** The number settings that 0 turns off: config.ts takes 0 for them, and for no other. */
+const ZERO_SETTINGS: ReadonlySet<string> = new Set(["SEND_LIMIT"]);
 
 /** The accounts file is opened read-only and never waits on a FIFO (where the platform has O_NONBLOCK). */
 const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
@@ -176,6 +190,17 @@ const NUMBERED = /^IMAP_(\d+)_(.*)$/i;
  *   when `String()` can't convert the value (an object with no prototype, say).
  */
 const blank = (v: unknown): boolean => v === undefined || v === null || String(v).trim() === "";
+
+/**
+ * Whether a variable is set. An empty one counts as not set, but for MOVE_TARGETS: left out here, an empty list would allow every
+ * folder, where config.ts stops the server for it (B105).
+ *
+ * @param setting The setting's single-account name, or a numbered variable's rest, in any case.
+ * @param value The variable's value.
+ * @return True when it is set.
+ */
+const isSet = (setting: string | undefined, value: unknown): boolean =>
+	!blank(value) || (setting?.toUpperCase() === "MOVE_TARGETS" && value !== undefined && value !== null);
 
 /** The most characters (code points) of a name or value that `quoted` shows. */
 const MAX_QUOTED_CHARS = 40;
@@ -254,8 +279,8 @@ function serverWideHint(setting: string): string {
  */
 export function findAccounts(env: NodeJS.ProcessEnv, file: string | undefined): FindAccountsResult {
 	const fileSet = !blank(file);
-	const numbered = Object.keys(env).filter((k) => NUMBERED.test(k) && !blank(env[k]));
-	const single = Object.keys(ACCOUNT_SETTINGS).filter((k) => !blank(env[k]));
+	const numbered = Object.keys(env).filter((k) => NUMBERED.test(k) && isSet(NUMBERED.exec(k)?.[2], env[k]));
+	const single = Object.keys(ACCOUNT_SETTINGS).filter((k) => isSet(k, env[k]));
 	// More than one way set is an error, never an order of precedence (D41): a forgotten variable must not change which
 	// mailbox a tool acts on.
 	const ways = [
@@ -270,7 +295,7 @@ export function findAccounts(env: NodeJS.ProcessEnv, file: string | undefined): 
 			problems: [
 				`Accounts are configured more than one way: ${ways.join(" and ")}. Use one: IMAP_ACCOUNTS_FILE, the numbered ` +
 					"IMAP_<n>_ variables, or the single-account variables (the server-wide MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, " +
-					"IMAP_TOOLS, IMAP_STATE_DIR and IMAP_LOG_ settings go with any of them)",
+					"IMAP_TOOLS, IMAP_STATE_DIR, AUDIT_LOG_DIR and IMAP_LOG_ settings go with any of them)",
 			],
 		};
 	}
@@ -285,7 +310,7 @@ export function findAccounts(env: NodeJS.ProcessEnv, file: string | undefined): 
  * NAME, a NAME that is not an account name, and a name two numbers share.
  *
  * @param env The environment, for each variable's value.
- * @param keys The numbered variables whose value isn't blank (findAccounts lists them).
+ * @param keys The numbered variables that are set (isSet; findAccounts lists them).
  * @return `numbered`: the accounts without a problem, in their numbers' order, each with its settings by their
  *   single-account names; and the problems.
  */
@@ -312,7 +337,7 @@ function numberedAccounts(env: NodeJS.ProcessEnv, keys: readonly string[]): Numb
 			continue;
 		}
 		const value = env[key];
-		// Defensive: findAccounts lists only the keys whose value isn't blank.
+		// Defensive: findAccounts lists only the keys that are set.
 		if (value === undefined) continue;
 		if (!byNumber.has(num)) byNumber.set(num, { env: {}, keys: [] });
 		const entry = byNumber.get(num)!;
@@ -629,7 +654,8 @@ function readAccountsFile(path: string): FileResult {
 				// The typeof is for the compiler: the value's kind is the setting's, a number.
 				const limit =
 					typeof value === "number" && value > Number.MAX_SAFE_INTEGER ? ` of at most ${Number.MAX_SAFE_INTEGER}` : "";
-				problem = `${key} must be a positive whole number${limit} (got ${quoted(value)})`;
+				const zero = ZERO_SETTINGS.has(key) ? "0 or " : "";
+				problem = `${key} must be ${zero}a positive whole number${limit} (got ${quoted(value)})`;
 			}
 			if (problem) {
 				problems.push(`${label}: ${problem}`);
@@ -644,16 +670,17 @@ function readAccountsFile(path: string): FileResult {
 }
 
 /**
- * Every setting's single-account name in a message, longest first so IMAP_PASSWORD never matches inside
- * IMAP_PASSWORD_CREDENTIAL; a quoted value ("...", JSON-escaped) is matched whole first, so a setting name inside the
- * operator's value is left as written.
+ * A pattern for settings' names in a message, longest first so IMAP_PASSWORD never matches inside IMAP_PASSWORD_CREDENTIAL; a
+ * quoted value ("...", JSON-escaped) is matched whole first, so a setting name inside someone's value isn't found.
+ *
+ * @param names The settings.
+ * @return The pattern, for all matches; its first group has the name, and nothing for a quoted value.
  */
-const SETTING_NAMES = new RegExp(
-	`"(?:[^"\\\\]|\\\\.)*"|\\b(${Object.keys(ACCOUNT_SETTINGS)
-		.sort((a, b) => b.length - a.length)
-		.join("|")})\\b`,
-	"g",
-);
+export const settingPattern = (names: readonly string[]): RegExp =>
+	new RegExp(`"(?:[^"\\\\]|\\\\.)*"|\\b(${[...names].sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
+
+/** Every setting's single-account name in a message. */
+const SETTING_NAMES = settingPattern(Object.keys(ACCOUNT_SETTINGS));
 
 /**
  * A problem with one account, as startup prints it: its label first, and in the numbered way each setting named by
@@ -727,7 +754,7 @@ export function isSamePath(a: string, b: string): boolean {
 }
 
 /**
- * IMAP_ACCOUNTS_FILE (2.3 audit, AC3) or IMAP_LOG_FILE (B61) inside an account's ATTACHMENT_DIR: a file there could be
+ * IMAP_ACCOUNTS_FILE (2.3 audit, AC3), IMAP_LOG_FILE (B61) or AUDIT_LOG_DIR (B88) inside an account's ATTACHMENT_DIR: a file there could be
  * attached from outbox/ and mailed out, with every account's hosts, users, credential names and switches or with the
  * log, so startup refuses it, as it refuses a SIGNATURE_FILE there. Compared as written and by real path, as
  * crossAccountProblems compares the folders.
@@ -738,7 +765,7 @@ export function isSamePath(a: string, b: string): boolean {
  * @return A problem for each account whose ATTACHMENT_DIR holds the file; none when the file is unset or relative.
  */
 export function insideAttachmentDirProblems(
-	setting: "IMAP_ACCOUNTS_FILE" | "IMAP_LOG_FILE",
+	setting: "IMAP_ACCOUNTS_FILE" | "IMAP_LOG_FILE" | "AUDIT_LOG_DIR",
 	file: string | undefined | null,
 	accounts: readonly AttachmentAccount[],
 ): string[] {

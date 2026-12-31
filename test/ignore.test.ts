@@ -362,7 +362,8 @@ describe("hide_automated on Gmail, which can't search by header (B98)", () => {
 		commands.length = 0;
 		const res = await call(mcp, "list_emails", { limit: 50 });
 		assert.deepEqual([res.messages.length, res.total_matches, "automated_hidden" in res], [16, 16, false]);
-		assert.doesNotMatch(commands.join("\n"), /HEADER/i);
+		assert.doesNotMatch(commands.join("\n"), /SEARCH.*HEADER/i);
+		assert.equal(commands.filter((c) => /HEADER/i.test(c)).length, 1, "the listing's own, for bulk (B84)");
 	});
 
 	it("HIDE_AUTOMATED is the default here too, false overrides it, and the ignore list is still the server's search", async () => {

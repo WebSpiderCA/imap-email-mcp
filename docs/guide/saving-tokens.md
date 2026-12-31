@@ -22,15 +22,15 @@ Before the assistant can use a tool, your client gives it the tool's name and de
 
 | Tools                                        | How many | Characters | Tokens, about |
 | -------------------------------------------- | -------- | ---------- | ------------- |
-| Reading only                                 | 5        | 19,410     | 4,850         |
-| Drafts only                                  | 4        | 10,389     | 2,600         |
-| Moving, marking and deleting only            | 3        | 5,152      | 1,290         |
-| Attachments only                             | 2        | 2,884      | 720           |
-| Sending only                                 | 2        | 8,392      | 2,100         |
-| Reading, and writing new drafts              | 6        | 24,696     | 6,170         |
-| The usual tools, with none of these settings | 12       | 34,929     | 8,730         |
-| The usual tools and sending                  | 14       | 43,310     | 10,830        |
-| Everything on                                | 16       | 51,243     | 12,810        |
+| Reading only                                 | 7        | 34,875     | 8,720         |
+| Drafts only                                  | 4        | 10,779     | 2,690         |
+| Moving, marking and deleting only            | 5        | 9,040      | 2,260         |
+| Attachments only                             | 3        | 5,451      | 1,360         |
+| Sending only                                 | 2        | 8,677      | 2,170         |
+| Reading, and writing new drafts              | 8        | 40,274     | 10,070        |
+| The usual tools, with none of these settings | 17       | 56,555     | 14,140        |
+| The usual tools and sending                  | 19       | 65,221     | 16,310        |
+| Everything on                                | 21       | 75,840     | 18,960        |
 
 **To make it less,** set `IMAP_TOOLS` in your client. For example, `read` leaves only the reading tools. `read,create_draft` also lets the assistant write a new draft. The configuration reference has [the names you can use](../reference/configuration.md#fewer-tools-fewer-tokens). Restart the client after the change.
 
@@ -68,16 +68,17 @@ Most replies have the whole conversation quoted below them. In a conversation of
 
 | A conversation of 10 emails                   | Characters | Tokens, about | Second copy, characters |
 | --------------------------------------------- | ---------- | ------------- | ----------------------- |
-| The conversation, whole texts (`trim: false`) | 27,183     | 6,800         | 25,913                  |
-| The conversation, trimmed                     | 9,191      | 2,300         | 7,513                   |
-| Its newest email, whole                       | 4,494      | 1,120         | none                    |
-| Its newest email, `trim: true`                | 592        | 150           | none                    |
+| The conversation, whole texts (`trim: false`) | 27,723     | 6,930         | 26,373                  |
+| The conversation, trimmed                     | 9,731      | 2,430         | 7,973                   |
+| Its newest email, whole                       | 4,544      | 1,140         | none                    |
+| Its newest email, `trim: true`                | 642        | 160           | none                    |
 
 The whole texts would be longer still. The texts in one answer may have 20,000 characters together (`MAX_BODY_CHARS`), and here that was reached: the two oldest emails came without their text, and the third was cut. Trimmed, all ten were there in full.
 
 **To make it less:**
 
 - For a conversation, say "read the whole conversation in one go". The assistant then uses `get_thread` with `include_text: true`, which trims the texts by itself.
+- For several emails, such as all of today's, say "read them in one go". The assistant then uses `list_emails` or `search_emails` with `include_text: true`, which trims the texts too. With `previews: false` it doesn't get the start of each text twice.
 - For one email, say "trimmed". The assistant then uses `get_email` with `trim: true`. Without that, it gets the whole text.
 
 **What you lose:** the quoted text, the signature, and lines such as "Sent from my iPhone". The result says how many characters were cut. Sometimes that is something the sender wrote: a short line below "Thanks," goes with the signature. A sender can also make their own text look like a quote. So before you rely on the exact words, let the assistant read the email again without `trim`.
@@ -100,7 +101,7 @@ The numbers come from a script in the server's code:
 npm run docs:sizes
 ```
 
-They are for version 3.0.0 of the server, measured on 2026-12-24. The mailbox was a made-up one on the same computer, with 20 ordinary emails of three short lines and a conversation of ten.
+They are for version 3.1.0 of the server, measured on 2026-12-31. The mailbox was a made-up one on the same computer, with 20 ordinary emails of three short lines and a conversation of ten.
 
 - **Characters** are counted. The list of tools is counted as the server sends it, and your client may pass on less than that.
 - **Tokens are an estimate:** the characters divided by four. Each model counts in its own way, so the real number can differ a good deal.

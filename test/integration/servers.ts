@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import tls from "node:tls";
 import { accountsOf, loadConfig, validateConfig } from "../../src/lib/config.ts";
+import { getErrorField } from "../../src/lib/errors.ts";
 import type { Config } from "../../src/types/index.ts";
 import { connectConfig } from "../support/mcp.ts";
 import type { InspectedMessage } from "../support/mocks.ts";
@@ -186,8 +187,16 @@ export async function asUser<T>(user: UserName, server: DovecotName, fn: (client
 export const reset = (user: UserName, server: DovecotName = "full"): Promise<void> =>
 	asUser(user, server, async (client) => {
 		const boxes = await client.list();
-		for (const { path } of boxes.filter((box) => !STANDARD_FOLDERS.includes(box.name)))
-			await client.mailboxDelete(path);
+		// The inner ones first: Dovecot deletes no folder that has others in it.
+		const made = boxes.filter((box) => !STANDARD_FOLDERS.includes(box.name)).map((box) => box.path);
+		for (const path of made.sort((a, b) => b.length - a.length)) {
+			try {
+				await client.mailboxDelete(path);
+			} catch (err) {
+				// Dovecot takes away a parent that it made itself with its last folder.
+				if (getErrorField(err, "serverResponseCode") !== "NONEXISTENT") throw err;
+			}
+		}
 		const standard = boxes.filter((box) => STANDARD_FOLDERS.includes(box.name)).map((box) => box.path);
 		for (const path of new Set(["INBOX", ...standard])) {
 			const { exists } = await client.mailboxOpen(path);

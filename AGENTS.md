@@ -30,7 +30,7 @@ src/
 
 - **Prettier** formats: `{ "useTabs": true, "printWidth": 120, "endOfLine": "auto" }`. Double quotes, semicolons,
   trailing commas. Never hand-format against it.
-- **ESLint 9** flat config for `*.ts`: `@typescript-eslint/parser` with `parserOptions.project`,
+- **ESLint 10** flat config for `*.ts`: `@typescript-eslint/parser` with `parserOptions.projectService`,
   `tsPlugin.configs.recommended.rules`, `eslint-config-prettier`, and `"prettier/prettier": "error"`. Plus:
   - `@typescript-eslint/no-explicit-any`: `warn`
   - `@typescript-eslint/no-unused-vars`: `error`, with `argsIgnorePattern: "^_"`
@@ -207,9 +207,12 @@ with a new installation. A new rule goes in here, or in the document it belongs 
 - **Merging, tags and releases** are the owner's: never without their word for that version.
 - **A fault found in one version** is tried in every other version that is still kept up, by running it there and not only by
   reading, and fixed wherever it is, before the newest version is finished.
+- **Backports:** a feature or fix that an older version could use gets a line in [docs/backlog/BACKPORTS.md](docs/backlog/BACKPORTS.md) on the
+  day it is found or built, with the versions it was tried in. The owner decides what is backported.
 - **Tests follow the version:** each version has tests for the tools, arguments and settings that it has.
 - **Real mailboxes:** only test emails that the test itself made may be changed. Ask before each run that sends or deletes for
   good. The output of a test has pass, fail and counts, never an address, a subject or a text.
+- **Each task is tried on the owner's mail servers** too, not only on the mock servers, before its review. Its spec says what was tried there.
 - **Recipients:** a `to`, `cc` or `bcc` with a double quote out of place is refused as a whole. Don't add exceptions: each one that
   was tried lost a recipient or let a wrong one through.
 - **Comments on a pull request:** one with the state of the review, edited as it goes on.

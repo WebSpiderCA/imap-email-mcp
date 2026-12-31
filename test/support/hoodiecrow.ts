@@ -14,20 +14,25 @@ export type MockMessage = {
 	uid?: number;
 	/** Its Gmail thread ID, for the X-GM-EXT-1 plugin. */
 	"X-GM-THRID"?: string;
+	/** Its Gmail labels besides the folder it is in, for the same plugin. */
+	"X-GM-LABELS"?: string[];
 };
 
 /** A folder of the storage: `{}` is an empty one. */
 export type MockFolder = {
 	messages?: MockMessage[];
 	flags?: string[];
+	/** The flags that it keeps, and whether it keeps new keywords too; all of them by default. */
+	permanentFlags?: string[];
+	allowPermanentFlags?: boolean;
 	/** Its role (`\Drafts`), for the SPECIAL-USE plugin. */
 	"special-use"?: string;
 	/** The folders below it, by name. */
 	folders?: Record<string, MockFolder>;
 };
 
-/** The storage a server starts with: INBOX and the namespaces (`""`, `"INBOX."`), by name. */
-export type MockStorage = Record<string, MockFolder & { separator?: string }>;
+/** The storage a server starts with: INBOX and the namespaces (`""`, `"INBOX."`), by name; `type` is whose one is. */
+export type MockStorage = Record<string, MockFolder & { separator?: string; type?: "personal" | "user" | "shared" }>;
 
 /** A stored message of a running server. */
 export type StoredMessage = {

@@ -1326,7 +1326,15 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		const mcp = await connectMcp(envFor(port, { IMAP_TOOLS: "read" }));
 		try {
 			const listed = (await mcp.listTools()).tools.map((t) => t.name);
-			assert.deepEqual(listed, ["list_folders", "list_emails", "get_email", "search_emails", "get_thread"]);
+			assert.deepEqual(listed, [
+				"list_folders",
+				"list_emails",
+				"get_email",
+				"search_emails",
+				"get_thread",
+				"sender_stats",
+				"check_account",
+			]);
 			const moved = await call(mcp, "move_email", { uid: 1, target_folder: "Archive" });
 			assert.equal(moved.error, "Error: Unknown tool: move_email");
 			assert.equal(
@@ -1365,18 +1373,23 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			"get_email",
 			"search_emails",
 			"get_thread",
+			"sender_stats",
+			"check_account",
 			"move_email",
 			"mark_email",
 			"delete_email",
+			"create_folder",
+			"copy_email",
 		]);
 	});
 
 	it("a tool named one by one whose setting is off stops the server; a group whose setting is off adds none", async () => {
 		assert.deepEqual(problems({ IMAP_TOOLS: "read,send_email" }), ["IMAP_TOOLS: send_email needs ALLOW_SEND=true"]);
 		assert.deepEqual(problems({ IMAP_TOOLS: "read,send_draft" }), ["IMAP_TOOLS: send_draft needs ALLOW_SEND=true"]);
-		assert.deepEqual(problems({ IMAP_TOOLS: "read,Download_Attachment" }), [
-			"IMAP_TOOLS: download_attachment needs ATTACHMENT_DIR",
+		assert.deepEqual(problems({ IMAP_TOOLS: "read,List_Attachments" }), [
+			"IMAP_TOOLS: list_attachments needs ATTACHMENT_DIR",
 		]);
+		assert.deepEqual(problems({ IMAP_TOOLS: "save_email" }), ["IMAP_TOOLS: save_email needs ATTACHMENT_DIR"]);
 		assert.deepEqual(problems({ IMAP_TOOLS: "read,send_email", ALLOW_SEND: "true", EMAIL_FROM: "u@x.example" }), []);
 		assert.deepEqual(problems({ IMAP_TOOLS: "read,send,attachments" }), []);
 		assert.deepEqual(names({ IMAP_TOOLS: "read,send,attachments" }), [
@@ -1385,10 +1398,13 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			"get_email",
 			"search_emails",
 			"get_thread",
+			"sender_stats",
+			"check_account",
+			// For images (B82).
+			"download_attachment",
 		]);
 		assert.deepEqual(toolSelection(loadConfig({ ...base, IMAP_TOOLS: "read,send,attachments" }))?.notes, [
 			"send adds no tool without ALLOW_SEND=true",
-			"attachments adds no tool without ATTACHMENT_DIR",
 		]);
 		assert.deepEqual(names({ IMAP_TOOLS: "read,send", ALLOW_SEND: "true" }).slice(-2), ["send_email", "send_draft"]);
 		// It never widens: every tool the settings allow, and no more, even when everything is named.
@@ -1413,6 +1429,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.deepEqual(names({ IMAP_TOOLS: "attachments", ATTACHMENT_DIR: r.dir }), [
 			"list_attachments",
 			"download_attachment",
+			"save_email",
 		]);
 		assert.deepEqual(problems({ IMAP_TOOLS: "list_attachments", ATTACHMENT_DIR: r.dir }), []);
 	});
@@ -1438,8 +1455,8 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			assert.equal(toolSelection(config), null);
 			assert.equal(
 				toolDefinitions(config).length,
-				12,
-				`${JSON.stringify(value)}: every tool without send or attachments`,
+				17,
+				`${JSON.stringify(value)}: every tool without send, list_attachments and save_email`,
 			);
 		}
 	});
@@ -1448,7 +1465,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		const tools = toolDefinitions(loadConfig({ ...base, IMAP_TOOLS: "organise", ALLOW_PERMANENT_DELETE: "true" }));
 		assert.deepEqual(
 			tools.map((t) => t.name),
-			["move_email", "mark_email", "delete_email"],
+			["move_email", "mark_email", "delete_email", "create_folder", "copy_email"],
 		);
 		assert.equal(
 			(tools.find((t) => t.name === "delete_email") as ListedTool).inputSchema.properties.permanent.type,
@@ -1509,7 +1526,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.equal(code, 0, stderr);
 		assert.match(
 			stderr,
-			/running on stdio \(send and permanent delete disabled\), tools: 5 of 12 \(send adds no tool without ALLOW_SEND=true\)$/m,
+			/running on stdio \(send and permanent delete disabled\), tools: 7 of 17 \(send adds no tool without ALLOW_SEND=true\)$/m,
 		);
 		const plain = await startIndex({});
 		assert.equal(plain.code, 0, plain.stderr);
@@ -1521,7 +1538,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.equal(hidden.code, 0, hidden.stderr);
 		assert.match(
 			hidden.stderr,
-			/running on stdio \(enabled but not exposed by IMAP_TOOLS: send, permanent delete\), tools: 5 of 14$/m,
+			/running on stdio \(enabled but not exposed by IMAP_TOOLS: send, permanent delete\), tools: 7 of 19$/m,
 		);
 		const mixed = await startIndex({
 			IMAP_TOOLS: "read,send_draft",
@@ -1531,7 +1548,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.equal(mixed.code, 0, mixed.stderr);
 		assert.match(
 			mixed.stderr,
-			/running on stdio \(enabled: send; enabled but not exposed by IMAP_TOOLS: permanent delete\), tools: 6 of 14$/m,
+			/running on stdio \(enabled: send; enabled but not exposed by IMAP_TOOLS: permanent delete\), tools: 8 of 19$/m,
 		);
 		const all = await startIndex({ ALLOW_SEND: "true", ALLOW_PERMANENT_DELETE: "true" });
 		assert.match(all.stderr, /running on stdio \(enabled: send, permanent delete\)$/m);
