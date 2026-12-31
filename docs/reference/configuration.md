@@ -301,7 +301,7 @@ A client gives the model the name and description of every tool, often with each
 | Group         | Tools                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------- |
 | `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` |
-| `organise`    | `move_email`, `mark_email`, `delete_email`                                                |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`                               |
 | `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                |
 | `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                  |
 | `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`)                    |

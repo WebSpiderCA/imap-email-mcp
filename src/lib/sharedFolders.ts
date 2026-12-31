@@ -101,6 +101,19 @@ export function ownerOf(client: object, path: string): FolderOwner | undefined {
 }
 
 /**
+ * Whether a name starts like a folder outside the account's own tree, also when there is none of that name: resolveFolder then
+ * takes it as one of the account's own.
+ *
+ * @param client The connected client, or a test's own.
+ * @param name The folder's name, as a call has it.
+ * @return True when it does. False where the account's own folders have no prefix: ownerOf tells it there.
+ */
+export function isNamedShared(client: object, name: string): boolean {
+	const { ownPrefix, others } = connections.get(client) ?? { ownPrefix: "", others: [] };
+	return !!ownPrefix && !name.startsWith(ownPrefix) && others.some(({ prefix }) => prefix && name.startsWith(prefix));
+}
+
+/**
  * The path on the server of a folder that a call or a setting names. The account's own folders may be named without the
  * server's prefix (`Trash` for `INBOX.Trash`); a folder that isn't the account's own is named by its whole path, as listed.
  *

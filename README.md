@@ -124,7 +124,7 @@ Sending and permanent delete are off anyway. The two `false` lines keep them off
 | ------------- | ----------------------------------------------------------------------------------------- | ----------------------- |
 | `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` | Always                  |
 | `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                | Always                  |
-| `organise`    | `move_email`, `mark_email`, `delete_email`                                                | Always                  |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`                               | Always                  |
 | `send`        | `send_email`, `send_draft`                                                                | `ALLOW_SEND=true`       |
 | `attachments` | `list_attachments`, `download_attachment`                                                 | `ATTACHMENT_DIR` is set |
 

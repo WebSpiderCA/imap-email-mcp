@@ -142,6 +142,17 @@ for (const server of ["full", "basic"] as const) {
 			assert.deepEqual(await contents("alice", "INBOX", server).then((all) => all.length), INBOX.length);
 		});
 
+		it("create_folder makes a folder inside another that mail can be moved to, once", async () => {
+			const separator = full ? "/" : ".";
+			const short = ["Projects", "Büro 2026"].join(separator);
+			const made = await call(mcp, "create_folder", { path: short });
+			assert.deepEqual(made, { path: path(short), created: true, separator });
+			const again = await call(mcp, "create_folder", { path: path(short).toLowerCase() });
+			assert.deepEqual(again, { path: path(short), created: false, already_existed: true, separator });
+			assert.equal((await call(mcp, "move_email", { uid: one, target_folder: made.path })).moved, true);
+			assert.match((await call(mcp, "create_folder", { path: `Trash${separator}x` })).error, /is inside Trash/);
+		});
+
 		it("delete_email moves one message and a list to Trash", async () => {
 			const res = await call(mcp, "delete_email", { uid: one });
 			assert.equal(res.deleted, true, JSON.stringify(res));

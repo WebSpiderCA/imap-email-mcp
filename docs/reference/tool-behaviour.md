@@ -240,6 +240,20 @@ With one `uid`, `mark_email` gives the email's `flags` as they are after the cha
 
 **When the mail server asks to wait,** as Microsoft 365 does, a tool that changes or sends email waits for no more than 5 seconds in all on a connection to the mail server, so that your client hears what was done before it gives up. A sent email's copy in Sent is saved over a second connection. The tools that only read wait as long as they are asked to, up to half of `IMAP_SOCKET_TIMEOUT` for each command.
 
+## Making a folder
+
+`create_folder` makes one folder; on Gmail that is a label. Write its `path` as `list_folders` shows the others:
+
+| Your mail server's folders look like | A folder `2026` inside `Projects`                   |
+| ------------------------------------ | --------------------------------------------------- |
+| `Projects/Old`                       | `Projects/2026`                                     |
+| `INBOX.Projects.Old`                 | `Projects.2026`, or the whole `INBOX.Projects.2026` |
+
+- `created: true` says that it was made. When it was there already, in any letter case, the result has `already_existed: true`, and nothing was done. `path` is the folder's name for the other tools.
+- `Projects` is made too when it isn't there. Your mail programs will show the new folder: the account is subscribed to it.
+- **Refused before anything is made:** a path with `*`, `%` or a control character, with an empty part or a space at the start or end of a part, with `/` where your mail server uses `.`, inside Trash, or among the folders that others share.
+- There is no tool to rename or delete a folder. Do that in your mail program.
+
 ## Moving, deleting and sending drafts
 
 **A folder is known by any spelling that the mail server would take:** with or without the prefix that some servers add (`Trash` and `INBOX.Trash`), and in another letter case, unless the server has both. So a move into the same folder, or a "deletion" from Trash to Trash, is refused under every name.
