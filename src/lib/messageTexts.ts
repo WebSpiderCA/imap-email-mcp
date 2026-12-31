@@ -9,6 +9,7 @@ import type { FetchMessageObject, ImapFlow } from "imapflow";
 
 import { getErrorMessage } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
+import { textToShow, type TextNotes } from "./mailKinds.ts";
 import { readMail } from "./mailText.ts";
 import { htmlSkippedHint, messageText } from "./message.ts";
 import { fetchByUid } from "./messageParts.ts";
@@ -27,9 +28,9 @@ export type TextOptions = { trim: boolean; budget: TextBudget };
 
 /**
  * A text's fields: its trim fields, as messageText gives them (none when it isn't trimmed); `html_skipped`, why HTML that
- * belongs in the text isn't in it; and `has_html` for an email with HTML that has no text.
+ * belongs in the text isn't in it; `has_html` for an email with HTML that has no text; and textToShow's notes (B85).
  */
-type TextFields = ReturnType<typeof messageText>["fields"] & { html_skipped?: string; has_html?: true };
+type TextFields = ReturnType<typeof messageText>["fields"] & TextNotes & { html_skipped?: string; has_html?: true };
 
 /**
  * Why a message's text was left out: over MAX_LISTED_TEXT_BYTES, past the budget, or a read that failed and why.
@@ -124,10 +125,13 @@ async function batchTexts<E extends TextEntry>(
 					read.set(c, { text_omitted: "too large" });
 				} else {
 					try {
-						const { mail, text: whole, htmlSkipped } = await readMail(row.source);
+						const mailText = await readMail(row.source);
+						const { mail, htmlSkipped } = mailText;
+						const { text: whole, notes } = await textToShow(mailText);
 						const { text, fields } = messageText({ text: whole, subject: mail.subject }, { trim });
 						const html = {
 							...(htmlSkipped ? { html_skipped: htmlSkippedHint(htmlSkipped) } : {}),
+							...notes,
 							...(mail.html && !whole.trim() ? { has_html: true as const } : {}),
 						};
 						// A slice of a string keeps the whole string in memory, and a batch of texts made from HTML can be very long.

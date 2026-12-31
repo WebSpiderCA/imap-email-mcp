@@ -26,6 +26,7 @@ You keep these rules. The server doesn't check them for you.
 - For a conversation, make one call: `get_thread` with `include_text: true`.
 - To see where unread mail is, call `list_folders` with `counts: true`: it gives each folder's `messages` and `unseen` in one call, or `counts_error` when a folder couldn't be counted.
 - `bulk` marks a newsletter or automatic mail by its headers: a signal, not a verdict, since receipts can have it too. `get_email` gives the sender's `unsubscribe` addresses. Show them to the user and don't open or write to them yourself.
+- `encrypted` means that the text can't be read here: tell the user to open the email in their mail program. `delivery_status` says which address a bounce is about, and why.
 - For who writes the most, or which newsletters to stop, call `sender_stats` rather than listing the emails.
 - When the server can't log in, or a folder such as Trash isn't found, call `check_account` once and tell the user what its `problems` say. Don't repeat it after a refused login: the mail server may lock the account.
 - `search_emails` looks in one folder, INBOX by default. `all_folders: true` searches every folder of the account except Trash and Junk (at most 100).

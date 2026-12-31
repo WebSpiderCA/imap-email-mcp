@@ -36,7 +36,8 @@ type BodyPart = {
  * same for the same message every time. `size` is in bytes as stored (transfer-encoded), as the structure gives it.
  * `embedded` is true only for an embedded image; `charset` is present only when the part names one that is a bare
  * token (CHARSET); `body_part` (more of the body) and `signature` (a multipart/signed signature) are present, and
- * true, only for those entries, which are listed but are not attachments. Filenames and types are the sender's text:
+ * true, only for those entries, which are listed but are not attachments; so is `delivery_status` (a report on an email's
+ * delivery), which a forward carries all the same (B85). Filenames and types are the sender's text:
  * data, never a path.
  */
 type PartAttachment = {
@@ -52,6 +53,7 @@ type PartAttachment = {
 	method?: string;
 	body_part?: true;
 	signature?: true;
+	delivery_status?: true;
 };
 
 /** messageParts' result: the body text leaves (null when there is none) and every other leaf. */
@@ -87,6 +89,7 @@ type ListedAttachment = {
 	embedded?: true;
 	body_part?: true;
 	signature?: true;
+	delivery_status?: true;
 };
 
 /** What shownInHtml reads of a kept attachment (attachments.ts's keptAttachments): its Content-ID, when it has one. */
@@ -167,7 +170,7 @@ export const PART_NUMBER = /^[1-9]\d*(\.[1-9]\d*)*$/;
  *   same message every time), part, filename, content_type, size (bytes as stored, transfer-encoded), encoding,
  *   disposition, embedded (true only for an embedded image), charset (when the part names one that is a bare token),
  *   body_part: true (a further text/plain or text/html part with no filename, not marked attachment: more of the
- *   body), signature: true (a multipart/signed signature part) }. The last two are listed, with their index, but are
+ *   body), signature: true (a multipart/signed signature part), delivery_status: true (a multipart/report's own part) }. The last three are listed, with their index, but are
  *   not attachments (2.1.1, CO1). Filenames and types are the sender's text: data, never a path. Throws nothing for a
  *   structure imapflow parsed (a hand-made one whose type can't be made a string, or whose childNodes can't be
  *   iterated, throws TypeError; one nested past the stack, about 200,000 levels, throws RangeError).
@@ -213,6 +216,7 @@ export function messageParts(structure: MessageStructureObject | undefined): Mes
 		// a real attachment's index is the same as in 2.1.0.
 		const bodyPart = disposition !== "attachment" && !filename && (type === "text/plain" || type === "text/html");
 		const signature = parent === "multipart/signed" && SIGNATURE_TYPES.has(type);
+		const isReport = parent === "multipart/report" && DELIVERY_REPORT_TYPES.has(type);
 		// The charset a text attachment's bytes are in, for a forward that carries it (B14); never shown in a result.
 		const charset =
 			typeof node.parameters?.charset === "string" && CHARSET.test(node.parameters.charset)
@@ -233,6 +237,7 @@ export function messageParts(structure: MessageStructureObject | undefined): Mes
 			...(method ? { method } : {}),
 			...(bodyPart ? { body_part: true } : {}),
 			...(signature ? { signature: true } : {}),
+			...(isReport ? { delivery_status: true } : {}),
 		});
 	};
 	walk(structure, false, null);
@@ -246,23 +251,37 @@ const SIGNATURE_TYPES = new Set([
 	"application/pgp-signature",
 ]);
 
+/** The part of a delivery report that a program can read (RFC 3464, RFC 6533); mailparser puts the first in the text. */
+const DELIVERY_REPORT_TYPES = new Set(["message/delivery-status", "message/global-delivery-status"]);
+
 /**
  * An entry of messageParts' attachments that is not an attachment: an embedded image, more body text, a signature.
  *
  * @param a The entry (its embedded, body_part and signature are read).
- * @return `true` when it is one of those three, `false` when it is an attachment.
+ * @return `true` when it is one of those three, `false` when it is an attachment or a delivery report, which a forward carries too.
  */
 export const notAttachment = (a: Pick<PartAttachment, "embedded" | "body_part" | "signature">): boolean =>
 	a.embedded || a.body_part === true || a.signature === true;
 
 /**
- * Whether a message has an attachment by the rule above (embedded images, body parts and signatures don't count).
+ * Whether an entry of messageParts' attachments is what a reader calls an attachment: what `has_attachments` counts, and what
+ * download_attachment saves without an index.
+ *
+ * @param a The entry (its marks are read).
+ * @return `true` for an attachment, `false` for an embedded image, more body text, a signature or a delivery report.
+ */
+export const isAttachment = (
+	a: Parameters<typeof notAttachment>[0] & Pick<PartAttachment, "delivery_status">,
+): boolean => !notAttachment(a) && !a.delivery_status;
+
+/**
+ * Whether a message has an attachment by the rule above.
  *
  * @param parts messageParts' result (its attachments are read).
- * @return `true` when an entry is an attachment (notAttachment is false for it), `false` when none is.
+ * @return `true` when an entry is an attachment (isAttachment), `false` when none is.
  */
 export const hasAttachments = (parts: Pick<MessageParts, "attachments">): boolean =>
-	parts.attachments.some((a) => !notAttachment(a));
+	parts.attachments.some(isAttachment);
 
 /**
  * About how many bytes a stored part decodes to: base64 (76-character lines) shrinks by a quarter, less line breaks.
@@ -311,6 +330,7 @@ export function attachmentList(
 			...(a.embedded ? { embedded: true } : {}),
 			...(a.body_part ? { body_part: true } : {}),
 			...(a.signature ? { signature: true } : {}),
+			...(a.delivery_status ? { delivery_status: true } : {}),
 		};
 	});
 }

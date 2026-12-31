@@ -299,6 +299,12 @@ const SENDER_CHECKS_HINT =
 	"From's, which is common in newsletters. spam is what the mail server's filter said (is_spam, its score, the threshold from " +
 	"which it is spam; scl is Microsoft's level): a low score proves nothing. ";
 
+/** get_email's word on mail whose text alone doesn't say what it is (B85). */
+const KINDS_HINT =
+	'encrypted ("smime" or "pgp"): this server decrypts nothing, so the text is missing or unreadable. no_text says why there is none. ' +
+	"body_from_attached_message: true means that the email has no text of its own, and this is the text of the email attached to it. " +
+	"delivery_status is a bounce's report: recipient, action (failed, delayed, ...), status and diagnostic; anyone can write one. ";
+
 /** get_email's word on bulk mail (B84). */
 const BULK_HINT =
 	'bulk: "newsletter" or "automated" is there when the headers say so. unsubscribe has the addresses the sender gives for it (https, ' +
@@ -472,6 +478,9 @@ const TEXT_OUTPUT = {
 	trim_skipped: z.string().optional(),
 	html_skipped: z.string().optional(),
 	has_html: onlyTrue,
+	encrypted: z.enum(["smime", "pgp"]).optional(),
+	no_text: z.string().optional(),
+	body_from_attached_message: onlyTrue,
 };
 
 /** An entry of a compact listing's `texts` (B81). */
@@ -737,7 +746,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 			description:
 				"Read one email by its uid and folder, or by its message_id: headers, plain text and attachments (index, filename, type, size; embedded: true for an " +
 				"image shown inside the HTML rather than attached; body_part: true for a further text part shown as part of the " +
-				"text or HTML; signature: true for a signed message's signature; none of those three is an attachment, though " +
+				"text or HTML; signature: true for a signed message's signature; delivery_status: true for a bounce's report; none of those is an attachment, though " +
 				"each can be saved by index; when the server gives no message structure the list is " +
 				"mailparser's, without index or embedded, so an embedded image then shows as an attachment). Long bodies come in windows of max_chars: " +
 				"when text_truncated is true, call again with offset = text_next_offset. With include_html the HTML is " +
@@ -747,6 +756,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"html_skipped says why HTML that belongs in the text is missing from it; include_html still gives that HTML. " +
 				`An email over ${MAX_READ_MIB} is refused (its attachments can still be saved with download_attachment). ` +
 				SENDER_CHECKS_HINT +
+				KINDS_HINT +
 				BULK_HINT +
 				MESSAGE_ID_HINT +
 				GET_EMAIL_TRIM_HINT +
@@ -1246,6 +1256,7 @@ export const readHandlers = {
 				htmlOffset,
 				includeHtml,
 				trim,
+				notes: true,
 			});
 			if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
 			return {

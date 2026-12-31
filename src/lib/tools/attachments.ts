@@ -31,7 +31,7 @@ import { openFolder } from "../folderCommands.ts";
 import { shortFilename } from "../format.ts";
 import type { ImageResult } from "../imageResult.ts";
 import { withImap } from "../imapClient.ts";
-import { messageParts, notAttachment } from "../messageParts.ts";
+import { isAttachment, messageParts } from "../messageParts.ts";
 import { optionalBool, parseFolder, parseUid, parseWholeNumber, parseWindow } from "../validation.ts";
 import { folderProp, switchProp, uidProp, UNTRUSTED, windowInput, windowProps } from "./common.ts";
 
@@ -164,7 +164,7 @@ export function attachmentTools(config: AttachmentToolsConfig): ToolSpec[] {
 			name: "download_attachment",
 			description:
 				"Save an email's attachment (index, from get_email) or, without index, every attachment (not an embedded image, " +
-				"a body text part or a signature), into the server's attachment folder, received/. No path or name can be chosen: each file is " +
+				"a body text part, a signature or a bounce's report), into the server's attachment folder, received/. No path or name can be chosen: each file is " +
 				"named from the attachment's filename, made safe (no folders, no reserved or hidden names, at most " +
 				`${MAX_NAME_CHARS} characters), and an existing file is never overwritten: a name in use gets " (2)", " (3)"... ` +
 				'Returns one entry per attachment: index, filename (as the sender named it, cut in the middle over 255 characters), and saved_as ("received/<name>", ' +
@@ -250,7 +250,7 @@ export const attachmentHandlers = {
 
 	/**
 	 * download_attachment: save one attachment (index) or every attachment of a message (not an embedded image, a body
-	 * text part or a signature: notAttachment) into received/. The arguments are validated and received/ is checked
+	 * text part, a signature or a bounce's report: isAttachment) into received/. The arguments are validated and received/ is checked
 	 * before a connection is opened; the folder is opened read-only and each part is fetched with BODY.PEEK, so nothing
 	 * is marked read; the UID is one validated UID, never a range or `*`. At most MAX_SAVES attachments are tried per
 	 * call, one at a time, and their saves share one byte total (`call`). When ATTACHMENT_DIR or received/ changes
@@ -325,11 +325,13 @@ export const attachmentHandlers = {
 					if (asText) return readText(client, uid, all[index], config.pdfText, range);
 					chosen = [all[index]];
 				} else {
-					chosen = all.filter((a) => !notAttachment(a));
+					chosen = all.filter(isAttachment);
 					if (!chosen.length) {
 						throw new InputError(
 							`UID ${uid} in "${folder}" has no attachments to save` +
-								(all.length ? " (only embedded images, body text parts or a signature: give index to save one)" : ""),
+								(all.length
+									? " (only embedded images, body text parts, a signature or a bounce's report: give index to save one)"
+									: ""),
 						);
 					}
 				}

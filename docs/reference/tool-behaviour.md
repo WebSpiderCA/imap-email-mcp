@@ -43,11 +43,12 @@ It is a signal, not a verdict. The sender writes these headers. Many receipts an
 
 An attachment is every part of an email that isn't its text. These parts aren't counted in `has_attachments`. `get_email` and `get_draft` list them with a mark, and they can still be saved by their `index`:
 
-| Mark              | What it is                                                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `embedded: true`  | An image that the HTML shows                                                                                      |
-| `body_part: true` | A further text or HTML part without a file name, such as a mailing list's footer. Its text is in the email's text |
-| `signature: true` | The signature of a signed email (S/MIME or PGP)                                                                   |
+| Mark                    | What it is                                                                                                        |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `embedded: true`        | An image that the HTML shows                                                                                      |
+| `body_part: true`       | A further text or HTML part without a file name, such as a mailing list's footer. Its text is in the email's text |
+| `signature: true`       | The signature of a signed email (S/MIME or PGP)                                                                   |
+| `delivery_status: true` | The report in a bounce that a program can read. A forward carries it all the same                                 |
 
 When the mail server doesn't give an email's structure, `has_attachments` is missing. `get_email` then lists what it finds in the email itself, without `index` and without these marks.
 
@@ -156,6 +157,15 @@ HTML of over 524,288 characters (comments, style sheets and pasted pictures not 
 In a conversation, and in a list with `include_text`, `has_html: true` marks an email that has HTML but no text, for example one with only pictures.
 
 `get_email` and `get_thread` also say what your mail server found out about the sender: [Who an email is really from](configuration.md#who-an-email-is-really-from).
+
+### Bounces, encrypted mail and forwarded emails
+
+Some emails need more than their text. `get_email` says so, and `include_text` too, but for `delivery_status`: a bounce's text nearly always has the same fields. Only the rare report for addresses outside ASCII (`message/global-delivery-status`) isn't in the text, and is an attachment to save.
+
+- **`encrypted`** is `"smime"` or `"pgp"`. The server decrypts nothing: the text is missing, or is the encrypted one. Read such an email in your mail program.
+- **`no_text`** says why there is no text, such as an email inside an S/MIME signature, also when it is the attached one, that this server doesn't open.
+- **`body_from_attached_message: true`:** the email has no text of its own, only another email attached. The text is that one's, with its From, Subject, Date and addresses above it. When several are attached it is the first one's. The attachment is still listed. A reply still quotes nothing, and a forward carries the attachment.
+- **`delivery_status`** is what a bounce says of each `recipient`, for the first 20: `action` (`failed`, `delayed`, `delivered` and so on), `status`, such as `5.1.1`, and `diagnostic`, the other server's words. Anyone can send an email that looks like a bounce.
 
 ## Conversations
 

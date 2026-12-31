@@ -84,9 +84,15 @@ type ReadMailOptions = { html?: boolean; keepCidLinks?: boolean };
 /**
  * readMail's result: the message as mailparser parsed it (its `html` as mailparser gives it only with `html: true`,
  * else to be used only as present or not), the text to show, the same text with the bytes of files written into it
- * (`fullText`, for what is saved), and why the HTML isn't in that text, when it should be.
+ * (`fullText`, for what is saved), why the HTML isn't in that text, when it should be, and the parts of a delivery report that a program can read.
  */
-export type MailText = { mail: ParsedMail; text: string; fullText: string; htmlSkipped: HtmlSkipReason | undefined };
+export type MailText = {
+	mail: ParsedMail;
+	text: string;
+	fullText: string;
+	htmlSkipped: HtmlSkipReason | undefined;
+	reports: string[];
+};
 
 /**
  * Whether HTML is nested too deeply to be converted: MAX_HTML_NESTING, MAX_ELEMENTS_DEEP or MAX_HTML_WORK. The
@@ -371,7 +377,7 @@ type TextEntry = { text: string; isHtml: boolean };
  * @param headers The inner message's headers.
  * @return The lines, as mailparser writes them.
  */
-function innerHeaders(headers: Headers): string {
+export function innerHeaders(headers: Headers): string {
 	const lines = ["From", "Subject", "Date", "To", "Cc", "Bcc"].flatMap((name) => {
 		const header = [headers.get(name.toLowerCase()) ?? []].flat().at(-1) as AddressObject | Date | string | undefined;
 		if (!header) return [];
@@ -396,6 +402,17 @@ function textEntries(part: ParsedPart, isAll: boolean): TextEntry[] {
 		entries.push({ text: textContent, isHtml: contentType === "text/html" });
 	for (const child of part.children ?? []) entries.push(...textEntries(child, isAll));
 	return contentType === "multipart/alternative" && !isAll ? entries.filter((entry) => !entry.isHtml) : entries;
+}
+
+/**
+ * The parts of a message that report on an email's delivery, which mailparser has in the text and not among the attachments.
+ *
+ * @param part A part of the message, with the parts in it; undefined for none.
+ * @return The parts' texts, in the message's order.
+ */
+function reportsIn(part: ParsedPart | undefined): string[] {
+	const own = part?.contentType === "message/delivery-status" ? [part.textContent ?? ""] : [];
+	return [...own, ...(part?.children ?? []).flatMap(reportsIn)];
 }
 
 /**
@@ -452,7 +469,7 @@ async function convertEntries(
  * @param options `html` (default false): `mail.html` is wanted; beside plain text of over MAX_HTML_CHARS it is only the
  *   HTML parts, without that text and with `cid:` links. `keepCidLinks` (default false): it keeps its `cid:`
  *   links, where mailparser otherwise puts each embedded image in it.
- * @return A promise of the message, its text and `fullText` ("" for none) and `htmlSkipped`, set only when HTML that belongs in the
+ * @return A promise of the message, its text and `fullText` ("" for none) `reports`, and `htmlSkipped`, set only when HTML that belongs in the
  *   text isn't in it. `mail.text` is mailparser's own, without the text made from a multipart message's HTML. Rejects
  *   as `parse` does.
  */
@@ -465,9 +482,10 @@ export async function readMail(
 	// left out, so the HTML is measured as the sender wrote it.
 	const mail = await parse(input, { maxHtmlLengthToParse: 0, skipTextToHtml: true, keepCidLinks: true });
 	const plain = mail.text || "";
-	if (!mail.html) return { mail, text: withoutEmbeddedBytes(plain), fullText: plain, htmlSkipped: undefined };
-	const isInText = mail.textConversionError !== undefined;
 	const { tree } = input.parser;
+	const reports = reportsIn(tree);
+	if (!mail.html) return { mail, text: withoutEmbeddedBytes(plain), fullText: plain, htmlSkipped: undefined, reports };
+	const isInText = mail.textConversionError !== undefined;
 	let text = plain;
 	let htmlSkipped: HtmlSkipReason | undefined;
 	if (isInText || !plain.trim()) {
@@ -484,7 +502,7 @@ export async function readMail(
 		} else if (isInText || !tree) htmlSkipped = "could not be turned into text";
 	}
 	// mailparser makes HTML of the plain text too, which for a very long one can take all the memory there is.
-	const shown = { text: withoutEmbeddedBytes(text), fullText: text, htmlSkipped };
+	const shown = { text: withoutEmbeddedBytes(text), fullText: text, htmlSkipped, reports };
 	if (!wantsHtml || plain.length > MAX_HTML_CHARS) return { mail, ...shown };
 	const whole = await parse(source, { skipHtmlToText: true, keepCidLinks });
 	return { mail: { ...mail, html: whole.html || mail.html }, ...shown };

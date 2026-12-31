@@ -622,7 +622,7 @@ but its own code, and it can write nothing and start nothing. With Node 25 or la
 
 ### Saving attachments
 
-`download_attachment` saves the attachment with the `index` that `get_email` gave. Without `index` it saves all, but not images shown in the text, further parts of the text, or signatures. The email isn't marked as read. For each attachment, the result has the sender's `filename` and then `saved_as` with `size`, or `refused` or `failed` with the reason.
+`download_attachment` saves the attachment with the `index` that `get_email` gave. Without `index` it saves all, but not images shown in the text, further parts of the text, signatures, or the report in a bounce. The email isn't marked as read. For each attachment, the result has the sender's `filename` and then `saved_as` with `size`, or `refused` or `failed` with the reason.
 
 - **The name is made safe,** since the sender chose it. Only the part after the last `/` or `\` counts. Control characters, invisible ones and `<>:"|?*` go, and so do dots and spaces at the start and the end. A name has at most 150 characters (200 bytes) and keeps its ending. One that Windows uses for a device, such as `CON`, gets a `_` before it. So `../../evil.txt` is saved as `received/evil.txt`. When nothing is left, the name is `attachment-<index>`, with an ending from the type the email states, but never one that runs code.
 - **Nothing is overwritten.** A name that is taken gets ` (2)`, ` (3)` and so on, up to ` (1000)`.

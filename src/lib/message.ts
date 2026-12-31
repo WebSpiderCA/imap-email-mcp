@@ -12,6 +12,7 @@ import type { AddressObject, ParsedMail } from "mailparser";
 import { InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from "./format.ts";
+import { type DeliveryStatus, deliveryStatus, textToShow, type TextNotes } from "./mailKinds.ts";
 import type { HtmlSkipReason } from "./mailText.ts";
 import { readMail, withoutEmbeddedBytes } from "./mailText.ts";
 import { ownId } from "./messageIds.ts";
@@ -59,7 +60,8 @@ type WindowFields<K extends WindowKey> = {
 /**
  * readMessage's options: `maxChars`, the most characters of each window; `includeHtml`, the HTML too (in its own
  * window); `offset` and `htmlOffset` (default 0), where each window starts; `structure` (default true), the attachment
- * list; `keepCidLinks` (default false), the HTML's cid: links kept; `trim` (default false), the text trimmed.
+ * list; `keepCidLinks` (default false), the HTML's cid: links kept; `trim` (default false), the text trimmed;
+ * `notes` (default false), what textToShow and deliveryStatus say of the message, and an attached email's text for one without its own (B85).
  */
 type ReadOptions = {
 	maxChars: number;
@@ -69,6 +71,7 @@ type ReadOptions = {
 	structure?: boolean | undefined;
 	keepCidLinks?: boolean | undefined;
 	trim?: boolean | undefined;
+	notes?: boolean | undefined;
 };
 
 /**
@@ -99,7 +102,8 @@ type MessageHead = {
  * update_draft's own use (publicMessage strips the three before a result is returned).
  */
 type MessageBody = { text: string } & WindowFields<"text"> &
-	Partial<TrimFields> & { html?: string } & WindowFields<"html"> & {
+	Partial<TrimFields> &
+	TextNotes & { delivery_status?: DeliveryStatus[] } & { html?: string } & WindowFields<"html"> & {
 		html_skipped?: string;
 		has_html?: true;
 		attachments?: ReturnType<typeof attachmentList>;
@@ -335,6 +339,7 @@ export async function readMessage(
 		structure = true,
 		keepCidLinks = false,
 		trim = false,
+		notes = false,
 	}: ReadOptions,
 ): Promise<ReadMessage | null> {
 	await openFolder(client, folder, { readOnly: true });
@@ -362,7 +367,9 @@ export async function readMessage(
 	}
 	// update_draft keeps the HTML's cid: links (keepCidLinks), so a kept embedded image stays embedded, not a data: URL.
 	const read = await readMail(msg.source, { html: includeHtml, keepCidLinks });
-	const { mail: parsed, text: whole, htmlSkipped } = read;
+	const { mail: parsed, htmlSkipped } = read;
+	const shown = notes ? await textToShow(read) : { text: read.text, notes: {} };
+	const reported = notes ? deliveryStatus(read) : [];
 	const out: MessageHead & Partial<MessageBody> = {
 		uid: msg.uid,
 		folder,
@@ -378,9 +385,9 @@ export async function readMessage(
 		flags: msg.flags ? [...msg.flags] : [],
 		in_reply_to: shortText(parsed.inReplyTo, MAX_READ_ID),
 	};
-	const { text, fields } = messageText({ text: whole, subject: parsed.subject }, { trim });
+	const { text, fields } = messageText({ text: shown.text, subject: parsed.subject }, { trim });
 	addWindow(out, "text", textWindow(text, offset, maxChars), offset);
-	Object.assign(out, fields);
+	Object.assign(out, fields, shown.notes, reported.length ? { delivery_status: reported } : {});
 	if (htmlSkipped) out.html_skipped = includeHtml ? htmlSkipped : htmlSkippedHint(htmlSkipped);
 	if (includeHtml && parsed.html) {
 		addWindow(out, "html", textWindow(withoutEmbeddedBytes(parsed.html), htmlOffset, maxChars), htmlOffset);
