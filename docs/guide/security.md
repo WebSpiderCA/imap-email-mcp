@@ -194,7 +194,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
    }
    ```
 
-   **What you should see:** 6 tools: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread` and `sender_stats`. None of them changes anything in your mailbox. A call to any other tool is refused.
+   **What you should see:** 7 tools: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` and `check_account`. None of them changes anything in your mailbox. A call to any other tool is refused.
 
 2. Leave out `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR` and, unless the job must read PDFs, `PDF_TEXT`. If the job sorts mail, use `"IMAP_TOOLS": "read,move_email"` with [`MOVE_TARGETS`](../reference/configuration.md#where-mail-may-be-moved), so that it can't put an email anywhere else.
 3. Give the job no other way out: no browser, no commands, no other tools that send or publish. The server can't do this for you. It is a setting of your client.

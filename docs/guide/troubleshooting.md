@@ -6,6 +6,8 @@ Search this page for the message you see. In a message quoted here, `<...>` stan
 - A **tool's error** starts with `Error: ` and reaches the assistant, which should tell you.
 - To record more, see [Logging](../reference/configuration.md#logging).
 
+When the server runs but something about an account doesn't work, ask the assistant to call [`check_account`](../reference/tool-behaviour.md#does-the-account-work). It says what works, and what doesn't in the words used here.
+
 Your question may be in the [FAQ](faq.md) instead. Every tool and argument is in the [tool reference](../reference/tools.md).
 
 ## The server doesn't start

@@ -1333,6 +1333,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 				"search_emails",
 				"get_thread",
 				"sender_stats",
+				"check_account",
 			]);
 			const moved = await call(mcp, "move_email", { uid: 1, target_folder: "Archive" });
 			assert.equal(moved.error, "Error: Unknown tool: move_email");
@@ -1373,6 +1374,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			"search_emails",
 			"get_thread",
 			"sender_stats",
+			"check_account",
 			"move_email",
 			"mark_email",
 			"delete_email",
@@ -1397,6 +1399,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			"search_emails",
 			"get_thread",
 			"sender_stats",
+			"check_account",
 			// For images (B82).
 			"download_attachment",
 		]);
@@ -1452,7 +1455,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			assert.equal(toolSelection(config), null);
 			assert.equal(
 				toolDefinitions(config).length,
-				16,
+				17,
 				`${JSON.stringify(value)}: every tool without send, list_attachments and save_email`,
 			);
 		}
@@ -1523,7 +1526,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.equal(code, 0, stderr);
 		assert.match(
 			stderr,
-			/running on stdio \(send and permanent delete disabled\), tools: 6 of 16 \(send adds no tool without ALLOW_SEND=true\)$/m,
+			/running on stdio \(send and permanent delete disabled\), tools: 7 of 17 \(send adds no tool without ALLOW_SEND=true\)$/m,
 		);
 		const plain = await startIndex({});
 		assert.equal(plain.code, 0, plain.stderr);
@@ -1535,7 +1538,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.equal(hidden.code, 0, hidden.stderr);
 		assert.match(
 			hidden.stderr,
-			/running on stdio \(enabled but not exposed by IMAP_TOOLS: send, permanent delete\), tools: 6 of 18$/m,
+			/running on stdio \(enabled but not exposed by IMAP_TOOLS: send, permanent delete\), tools: 7 of 19$/m,
 		);
 		const mixed = await startIndex({
 			IMAP_TOOLS: "read,send_draft",
@@ -1545,7 +1548,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.equal(mixed.code, 0, mixed.stderr);
 		assert.match(
 			mixed.stderr,
-			/running on stdio \(enabled: send; enabled but not exposed by IMAP_TOOLS: permanent delete\), tools: 7 of 18$/m,
+			/running on stdio \(enabled: send; enabled but not exposed by IMAP_TOOLS: permanent delete\), tools: 8 of 19$/m,
 		);
 		const all = await startIndex({ ALLOW_SEND: "true", ALLOW_PERMANENT_DELETE: "true" });
 		assert.match(all.stderr, /running on stdio \(enabled: send, permanent delete\)$/m);

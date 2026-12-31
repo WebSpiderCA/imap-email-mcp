@@ -134,6 +134,7 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 	],
 	get_thread: [{ uid: UID, folder: TEXT, previews: FLAG, include_text: FLAG, trim: FLAG }, "uid"],
 	sender_stats: [{ folder: TEXT, all_folders: FLAG, since_date: TEXT, before_date: TEXT, group_by: GROUP }],
+	check_account: [{}],
 	list_drafts: [{ limit: LIMIT, previews: FLAG }],
 	get_draft: [{ uid: UID, ...WINDOW }, "uid"],
 	create_draft: [NEW_MESSAGE],
@@ -260,7 +261,7 @@ describe("the tools' input schemas (B59)", () => {
 			],
 		};
 		const got = described(toolDefinitions(loadConfig(numbered(names, dir))));
-		const reads = ["list_folders", "list_emails", "search_emails", "sender_stats"];
+		const reads = ["list_folders", "list_emails", "search_emails", "sender_stats", "check_account"];
 		assert.deepEqual(
 			got,
 			Object.fromEntries(

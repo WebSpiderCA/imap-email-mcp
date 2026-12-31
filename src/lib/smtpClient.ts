@@ -45,9 +45,14 @@ function smtpRequiresStartTls(config: AccountConfig): boolean {
  *
  * @param config The account's config: its SMTP host, port, TLS settings, user and password.
  * @param onCommand Called with each SMTP command before it is sent (nodemailer hides the credentials in AUTH's).
+ * @param timeout How long the server may be silent, in ms; undefined for nodemailer's own limits, which are minutes.
  * @return The transporter.
  */
-function smtpTransport(config: AccountConfig, onCommand: (command: unknown) => void): SmtpTransporter {
+function smtpTransport(
+	config: AccountConfig,
+	onCommand: (command: unknown) => void,
+	timeout?: number,
+): SmtpTransporter {
 	return nodemailer.createTransport({
 		host: config.smtp.host,
 		port: config.smtp.port,
@@ -56,6 +61,9 @@ function smtpTransport(config: AccountConfig, onCommand: (command: unknown) => v
 		...(smtpRequiresStartTls(config) ? { requireTLS: true } : {}),
 		auth: { user: config.smtp.user, pass: config.smtp.pass },
 		tls: { rejectUnauthorized: config.smtp.rejectUnauthorized },
+		...(timeout === undefined
+			? {}
+			: { connectionTimeout: timeout, greetingTimeout: timeout, socketTimeout: timeout, dnsTimeout: timeout }),
 		// nodemailer tells which command it is at only in its log. Every level comes here; nothing is kept or written.
 		transactionLog: true,
 		logger: {
@@ -88,8 +96,11 @@ function messageWithoutPassword(config: AccountConfig, err: unknown): unknown {
 	return message.replaceAll(reply, () => redactSecret(reply, config.smtp));
 }
 
+/** What a failure before AUTH and DATA kept from the server, as smtpSend's errors say it. */
+type Withheld = "neither the password nor the message was sent" | "the password was not sent";
+
 /**
- * sendMail, with a certificate refused under TLS from the start (SMTP_SECURE) reported with certificateAdvice, and a
+ * sendMail (or verify), with a certificate refused under TLS from the start (SMTP_SECURE) reported with certificateAdvice, and a
  * failed required STARTTLS reported naming the setting: ETLS (which nodemailer raises only while
  * upgrading, before AUTH and DATA), a refused certificate, which nodemailer passes on as ESOCKET with the code in
  * originalCode, or any failure while STARTTLS is the last command sent (text that isn't TLS, a reset, a timeout, a
@@ -98,10 +109,10 @@ function messageWithoutPassword(config: AccountConfig, err: unknown): unknown {
  *
  * @param config The account's config, for whether TLS is from the start, whether STARTTLS is required, and the password
  *   no message may show.
- * @param transporter The account's transport (smtpTransport).
- * @param mail The message, as sendMail takes it.
+ * @param run Calls sendMail or verify on the account's transport (smtpTransport).
  * @param isUpgrading Whether STARTTLS is the last command sent, so no AUTH or DATA has been. False when that isn't
  *   known: the error is then passed on, never read as "not sent".
+ * @param withheld What the errors say was not sent.
  * @return A promise that resolves to sendMail's result. With SMTP_SECURE, or with STARTTLS not required, when sendMail rejects with ESOCKET on CONN
  *   whose `originalCode` is one of Node's certificate codes, it rejects with an SmtpError, that error its cause: the
  *   certificate was refused, with Node's reason, and neither the password nor the message was sent. When STARTTLS is
@@ -115,14 +126,14 @@ function messageWithoutPassword(config: AccountConfig, err: unknown): unknown {
  *   the "STARTTLS failed" error, when its `message` can't be made text (a symbol, an object with no prototype).
  *   nodemailer's errors never are.
  */
-async function smtpSend(
+async function smtpSend<T>(
 	config: AccountConfig,
-	transporter: SmtpTransporter,
-	mail: SendMailOptions,
+	run: () => Promise<T>,
 	isUpgrading: () => boolean,
-): Promise<SMTPSentMessageInfo> {
+	withheld: Withheld,
+): Promise<T> {
 	try {
-		return await transporter.sendMail(mail);
+		return await run();
 	} catch (err) {
 		const code = getErrorField(err, "code");
 		const command = getErrorField(err, "command");
@@ -131,7 +142,7 @@ async function smtpSend(
 		const certificate = TLS_CERT_ERROR.test(socketCode);
 		if (certificate && !smtpRequiresStartTls(config))
 			throw new SmtpError(
-				`The SMTP server's certificate was refused (${getErrorField(err, "message")}), so neither the password nor the message was sent. ${certificateAdvice("SMTP")}`,
+				`The SMTP server's certificate was refused (${getErrorField(err, "message")}), so ${withheld}. ${certificateAdvice("SMTP")}`,
 				{ cause: err },
 			);
 		const upgradeFailed = code === "ETLS" || certificate || isUpgrading();
@@ -140,8 +151,8 @@ async function smtpSend(
 		const refused = code === "ETLS" && command === "STARTTLS" && typeof response === "string" && response !== "";
 		throw new SmtpError(
 			refused
-				? `The SMTP server did not offer STARTTLS, so neither the password nor the message was sent. ${SMTP_TLS_ADVICE}`
-				: `STARTTLS with the SMTP server failed (${`${messageWithoutPassword(config, err)}`.trim()}), so neither the password nor the message was sent. ${certificate ? certificateAdvice("SMTP") : SMTP_TLS_ADVICE}`,
+				? `The SMTP server did not offer STARTTLS, so ${withheld}. ${SMTP_TLS_ADVICE}`
+				: `STARTTLS with the SMTP server failed (${`${messageWithoutPassword(config, err)}`.trim()}), so ${withheld}. ${certificate ? certificateAdvice("SMTP") : SMTP_TLS_ADVICE}`,
 			{ cause: err },
 		);
 	}
@@ -209,6 +220,86 @@ function smtpLoginError(config: AccountConfig, err: unknown): SmtpError {
 }
 
 /**
+ * The error to report for a failure of smtpSend. A refused login is logged.
+ *
+ * @param config The account's config: its SMTP settings and name.
+ * @param err What smtpSend rejected with.
+ * @return smtpLoginError's error for EAUTH; `err` as it is when its message holds no password; else an SmtpError with
+ *   messageWithoutPassword's message, `err` its cause. Throws as smtpLoginError does.
+ */
+function smtpFailure(config: AccountConfig, err: unknown): unknown {
+	if (getErrorField(err, "code") === "EAUTH") {
+		const refused = smtpLoginError(config, err);
+		loggerOf(config).write("warn", "login_refused", () => ({
+			account: accountName(config),
+			protocol: "smtp",
+			reason: refused.message,
+		}));
+		return refused;
+	}
+	const message = messageWithoutPassword(config, err);
+	return message === getErrorField(err, "message") ? err : new SmtpError(String(message), { cause: err });
+}
+
+/** The most time, in ms, that checkSmtp takes: a server that keeps sending without an answer is never silent. */
+const MAX_SMTP_CHECK_MS = 45_000;
+
+/** How a connection is encrypted: from its start, after STARTTLS, or not at all. */
+export type Encryption = "tls_from_start" | "starttls" | "none";
+
+/**
+ * Log in to the account's SMTP server and leave again (EHLO, STARTTLS where it applies, AUTH, QUIT): nothing is sent, and no
+ * address but the login name is given.
+ *
+ * @param config The account's config: its SMTP settings and name.
+ * @param timeout How long the server may be silent, in ms.
+ * @return A promise of how the connection was encrypted, and whether the server took the login: `isLoggedIn` is false for a
+ *   server that offers no login, on which a message goes out without one. It rejects as sendMessage does before a message is
+ *   handed over, but the errors speak only of the password; and with an SmtpError after MAX_SMTP_CHECK_MS.
+ */
+export async function checkSmtp(
+	config: AccountConfig,
+	timeout: number,
+): Promise<{ encryption: Encryption; isLoggedIn: boolean }> {
+	let last: unknown;
+	let isUpgraded = false;
+	let isLoggedIn = false;
+	const transporter = smtpTransport(
+		config,
+		(command) => {
+			last = command;
+			if (command === "STARTTLS") isUpgraded = true;
+			if (/^AUTH\b/i.test(String(command))) isLoggedIn = true;
+		},
+		timeout,
+	);
+	let timer: NodeJS.Timeout | undefined;
+	const late = new Promise<never>((_resolve, reject) => {
+		timer = setTimeout(
+			() => reject(new SmtpError(`timed out: the SMTP server wasn't done after ${MAX_SMTP_CHECK_MS / 1000} s`)),
+			MAX_SMTP_CHECK_MS,
+		);
+	});
+	try {
+		await Promise.race([
+			smtpSend(
+				config,
+				() => transporter.verify(),
+				() => last === "STARTTLS",
+				"the password was not sent",
+			),
+			late,
+		]);
+		return { encryption: config.smtp.secure ? "tls_from_start" : isUpgraded ? "starttls" : "none", isLoggedIn };
+	} catch (err) {
+		throw smtpFailure(config, err);
+	} finally {
+		clearTimeout(timer);
+		transporter.close();
+	}
+}
+
+/**
  * Send `mail` over SMTP (smtpTransport, smtpSend) with file and URL access off, on the transport and on the message.
  * A failure after the message data was handed over is reported as "unknown whether it was sent" (D13), never as a
  * plain error that invites a retry. The transport is closed whatever happens; a close that throws changes nothing, so
@@ -252,7 +343,12 @@ export async function sendMessage(config: AccountConfig, mail: SendMailOptions):
 		done();
 	});
 	try {
-		const info = await smtpSend(config, transporter, { ...mail, ...NO_CONTENT_ACCESS }, () => upgrading);
+		const info = await smtpSend(
+			config,
+			() => transporter.sendMail({ ...mail, ...NO_CONTENT_ACCESS }),
+			() => upgrading,
+			"neither the password nor the message was sent",
+		);
 		loggerOf(config).write("info", "send", () => ({
 			account: accountName(config),
 			outcome: "accepted",
@@ -271,17 +367,7 @@ export async function sendMessage(config: AccountConfig, mail: SendMailOptions):
 			const reason = messageWithoutPassword(config, err) ?? String(err);
 			throw new SendOutcomeUnknownError(sendUnknown(reason), { cause: err });
 		}
-		if (getErrorField(err, "code") === "EAUTH") {
-			const refused = smtpLoginError(config, err);
-			loggerOf(config).write("warn", "login_refused", () => ({
-				account: accountName(config),
-				protocol: "smtp",
-				reason: refused.message,
-			}));
-			throw refused;
-		}
-		const message = messageWithoutPassword(config, err);
-		throw message === getErrorField(err, "message") ? err : new SmtpError(String(message), { cause: err });
+		throw smtpFailure(config, err);
 	} finally {
 		try {
 			transporter.close();

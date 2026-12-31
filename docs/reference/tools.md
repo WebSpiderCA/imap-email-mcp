@@ -19,6 +19,7 @@ Every tool of the server, with every setting on. The text under a tool, and the 
 | [`search_emails`](#search_emails)             | `read`        | Reads only                                    |                   |
 | [`get_thread`](#get_thread)                   | `read`        | Reads only                                    |                   |
 | [`sender_stats`](#sender_stats)               | `read`        | Reads only                                    |                   |
+| [`check_account`](#check_account)             | `read`        | Reads only                                    |                   |
 | [`list_drafts`](#list_drafts)                 | `drafts`      | Reads only                                    |                   |
 | [`get_draft`](#get_draft)                     | `drafts`      | Reads only                                    |                   |
 | [`create_draft`](#create_draft)               | `drafts`      | Makes changes, but deletes and sends nothing  |                   |
@@ -352,6 +353,14 @@ Who sends the most mail: senders lists the 50 addresses, or with group_by: "doma
 | `before_date` | string                    | no       |        |           | Only emails before this date (YYYY-MM-DD)                                          |
 | `group_by`    | `"address"` or `"domain"` | no       |        | "address" | "address" (default): a count for each From address; "domain": for each domain      |
 
+### `check_account`
+
+**Effect:** Reads only.
+
+Check whether the account works, when a call failed or after a change of the settings. ok: false comes with problems, each in words. Reports the IMAP login (login, ms, encryption, and those of the server's capabilities that matter here), which folders are used as drafts, sent and trash (null: none found), and quota, how much space is used, when the server tells it. Where sending is on, also the SMTP login, without sending anything, and sent_copy: what becomes of the copy of a sent email. Reads no email and changes nothing. A failed login doesn't get better by trying again: tell the user what problems says, since a mail server can lock an account after several.
+
+It takes no arguments.
+
 ## Group `drafts`
 
 ### `list_drafts`
@@ -619,13 +628,13 @@ Send a saved draft immediately over SMTP, exactly as saved, then remove it from 
 
 With [several accounts](configuration.md#several-accounts) every tool also takes `account`, and it is required. This is it for two accounts, `work` and `home`, that both have every setting on.
 
-`list_folders`, `list_emails`, `search_emails`, `sender_stats` (`"work"` or `"home"` or `"all"`, or list of `"work"` or `"home"`; 1 to 2 items, no item twice):
+`list_folders`, `list_emails`, `search_emails`, `sender_stats`, `check_account` (`"work"` or `"home"` or `"all"`, or list of `"work"` or `"home"`; 1 to 2 items, no item twice):
 
 The account (mailbox) to read: work, home; "all" for every account (in that order); or a list of names (read in the order given). Required: this server has several accounts. Sending (ALLOW_SEND): work, home. Permanent delete (ALLOW_PERMANENT_DELETE): work, home. Attachments (ATTACHMENT_DIR): work, home. A call that needs one of these for an account without it is refused, nothing done. Every successful result has account, the account's name (list_folders' list is in folders, any other list in result); a call that fails (an error result) does not. With "all" or a list the accounts are read one after another, each as it would be alone (folder, limit and the other arguments apply to each; a server silent for its connection timeout fails that account), and the result is { accounts: \[...\], accounts_failed: \[...\] }: each entry is that account's result with account, or { account, error } when its connection, login or folder failed (never shown as empty; its name is then in accounts_failed). At most 100 messages are listed in all: an account is read only while the messages already listed plus limit are at most 100, the rest are listed as { account, not_read: "result limit" } and the result has result_limit_reached: true (a smaller limit reads more accounts in one call).
 
 `get_email`, `get_thread`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`, `list_attachments`, `download_attachment`, `save_email`, `send_email`, `send_draft` (`"work"` or `"home"`):
 
-The account (mailbox) to use: work, home. Required: this server has several accounts, and a call acts on the one named only: one account, never "all" or a list (only list_folders, list_emails, search_emails, sender_stats read several). Sending (ALLOW_SEND): work, home. Permanent delete (ALLOW_PERMANENT_DELETE): work, home. Attachments (ATTACHMENT_DIR): work, home. A call that needs one of these for an account without it is refused, nothing done. Every successful result has account, the account's name (list_folders' list is in folders, any other list in result); a call that fails (an error result) does not.
+The account (mailbox) to use: work, home. Required: this server has several accounts, and a call acts on the one named only: one account, never "all" or a list (only list_folders, list_emails, search_emails, sender_stats, check_account read several). Sending (ALLOW_SEND): work, home. Permanent delete (ALLOW_PERMANENT_DELETE): work, home. Attachments (ATTACHMENT_DIR): work, home. A call that needs one of these for an account without it is refused, nothing done. Every successful result has account, the account's name (list_folders' list is in folders, any other list in result); a call that fails (an error result) does not.
 
 The text of `list_emails`, `search_emails` then also says:
 

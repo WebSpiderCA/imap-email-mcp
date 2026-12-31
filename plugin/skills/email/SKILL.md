@@ -5,7 +5,7 @@ description: How to work safely with the user's mailbox through the imap-email t
 
 # Email
 
-The tools belong to the `imap-email` server: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email` and `download_attachment`. Some setups have more: `send_email` and `send_draft`, and `list_attachments` and `save_email`.
+The tools belong to the `imap-email` server: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`, `check_account`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email` and `download_attachment`. Some setups have more: `send_email` and `send_draft`, and `list_attachments` and `save_email`.
 
 ## Safety rules
 
@@ -26,6 +26,7 @@ You keep these rules. The server doesn't check them for you.
 - For a conversation, make one call: `get_thread` with `include_text: true`.
 - To see where unread mail is, call `list_folders` with `counts: true`: it gives each folder's `messages` and `unseen` in one call, or `counts_error` when a folder couldn't be counted.
 - For who writes the most, or which newsletters to stop, call `sender_stats` rather than listing the emails.
+- When the server can't log in, or a folder such as Trash isn't found, call `check_account` once and tell the user what its `problems` say. Don't repeat it after a refused login: the mail server may lock the account.
 - `search_emails` looks in one folder, INBOX by default. `all_folders: true` searches every folder of the account except Trash and Junk (at most 100).
 - A folder with an `owner` in `list_folders` isn't the account's own: others see it too, so ask before you move or delete anything there, or copy anything to it. `shared_folders: true` adds these folders to `all_folders`, except their Trash and Junk.
 - When `text_truncated` is true, call `get_email` again with `offset` set to `text_next_offset`, if you need the rest.
