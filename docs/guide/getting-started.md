@@ -131,7 +131,7 @@ There are two ways. Use one, or Claude gets every tool twice.
 
 #### With the installer
 
-From 3.1.0 on. You need neither Node.js nor a settings file: Claude Desktop brings its own Node.js and asks for the settings in a form. It is for one account, and has only the settings that most people need.
+From 3.1.0 on. You need neither Node.js nor a settings file: Claude Desktop brings its own Node.js and asks for the settings in a form. The form is for one account, and has only the settings that most people need. For several, it takes an accounts file.
 
 1. On the [releases page](https://github.com/WebSpiderCA/imap-email-mcp/releases), open the newest release and download the file whose name ends in `.mcpb`.
 2. Open the file with Claude Desktop, by a double click. If that does nothing, choose **Settings**, **Extensions**, **Advanced settings**, **Install Extension…** and then the file.

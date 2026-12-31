@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateRawSync } from "node:zlib";
 import { collectFiles, createZip, getInstallerName } from "../scripts/build-installer.js";
@@ -102,18 +102,26 @@ describe("the installer's file (B110)", () => {
 			packages: Record<string, { dev?: boolean; version: string }>;
 		};
 		const needed = Object.keys(packages).filter((path) => path && !packages[path]?.dev);
-		const owners = new Set<string>();
+		const holds = new Map<string, string[]>();
 		for (const path of files.keys()) {
 			// The longest path in the lock file that it is below: a package can have packages of its own.
 			const owner = needed
 				.filter((name) => path.startsWith(`server/${name}/`))
 				.sort((a, b) => a.length - b.length)
 				.at(-1);
-			if (owner) owners.add(owner);
+			if (owner) holds.set(owner, [...(holds.get(owner) ?? []), path.slice(`server/${owner}/`.length)]);
 			else assert.match(path, /^(?:manifest\.json|server\/(?:start\.js|package\.json|LICENSE|dist\/[\w/]+\.js))$/);
 			assert.doesNotMatch(path, /\.(?:ts|cts|mts|map)$|\/\.bin\/|\.\.|\\/);
 		}
-		assert.deepEqual([...owners].sort(), needed.sort());
+		assert.deepEqual([...holds.keys()].sort(), needed.sort());
+		// Every file of each package that Node.js can use, data too: a package can read one that no test here gets to.
+		for (const [owner, paths] of holds) {
+			const onDisk = readdirSync(join(ROOT, owner), { recursive: true, withFileTypes: true })
+				.filter((entry) => entry.isFile())
+				.map((entry) => relative(join(ROOT, owner), join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
+				.filter((path) => !/(?:^|\/)node_modules\/|\.(?:ts|cts|mts|map)$/.test(path));
+			assert.deepEqual(paths.sort(), onDisk.sort(), owner);
+		}
 		for (const [path, { mode }] of files) assert.equal(mode, 0o100644, path);
 	});
 

@@ -16,7 +16,7 @@ gh attestation verify webspiderca-imap-email-mcp-3.0.2.tgz -R WebSpiderCA/imap-e
 ```
 
 - **The installer** is signed in the same way: give the second command the name of the `.mcpb` file. The file is a zip, so you can look into it with any program that opens those.
-- **The list of dependencies** is signed as a statement about the tarball. The second command checks it when you add `--predicate-type https://spdx.dev/Document/v2.3`. It still names the `.tgz`. The list has the versions that the release was built and tested with. An install may pick newer ones; the installer has exactly these.
+- **The list of dependencies** is signed as a statement about the tarball and, from 3.1.0 on, the installer too. The second command, with the name of either, checks it when you add `--predicate-type https://spdx.dev/Document/v2.3`. The list has the versions that the release was built and tested with. An install may pick newer ones; the installer has exactly these.
 - **The packages it needs** come from npm. In a project that has the server installed, `npm audit signatures` checks npm's signature on each of them, and where it was built for those that say so. It leaves out the server itself, which the second command checks.
 
 ## An installed copy with a full path

@@ -453,13 +453,16 @@ const conditionOf = (job: string): string => groupOf(jobText(job), /\n {4}if: >-
 const PUSHED_TAG: GithubContext = { event_name: "push", ref_type: "tag", ref: "refs/tags/v1.1.0", ref_name: "v1.1.0" };
 
 describe("release.yml (B71)", () => {
-	it("starts a dry run when its own file, one of its scripts or package.json changes", () => {
+	it("starts a dry run when its own file, one of its scripts, a file of the installer or package.json changes", () => {
 		const paths = groupOf(WORKFLOW, /\n {4}paths:\n((?: {6}- .*\n)+)/)
 			.trim()
 			.split(/\s*- /)
 			.filter(Boolean);
 		const scripts = new Set(WORKFLOW.match(/(?<=node )scripts\/[\w-]+\.js/g));
-		assert.deepEqual(paths.sort(), [".github/workflows/release.yml", "package.json", ...scripts].sort());
+		assert.deepEqual(
+			paths.sort(),
+			[".github/workflows/release.yml", "installer/**", "package.json", ...scripts].sort(),
+		);
 	});
 
 	it("gives each job only what it needs, and a dry run's jobs nothing to write with", () => {

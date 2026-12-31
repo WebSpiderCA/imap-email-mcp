@@ -29,4 +29,10 @@ Each release has `imap-email-mcp-<version>.mcpb`. Claude Desktop opens it, shows
 
 ## Tests
 
-`test/installer.test.ts`; the workflow's steps in `test/release.test.ts`.
+`test/installer.test.ts` has the file, the form and the start; `test/release.test.ts` the checksums and what is released. The workflow's own steps that build, unpack and try the installer are tried by its dry run, on each push that changes them.
+
+## Review
+
+**Full review** (556b06e): approved, with six nits. All are fixed: three sentences that weren't exact (one account, what the list of dependencies is signed for, and what Claude Desktop's Node.js refuses); the dry run also starts when only the form or the start file changes; the test of the installer's files compares every file of each package, where it was content with one; and this file says which tests cover the workflow.
+
+The dry run of the workflow built the installer on GitHub.

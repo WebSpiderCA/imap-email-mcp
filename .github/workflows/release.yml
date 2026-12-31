@@ -7,7 +7,7 @@
 # publishing), so no npm token is stored anywhere.
 #
 # Every other run is a dry run: check and build only, neither of which may write or ask for an OIDC token. A dry run starts
-# by hand, or when a push to any branch changes this file, its scripts or package.json (by hand works only once this file
+# by hand, or when a push to any branch changes this file, its scripts, the installer's files or package.json (by hand works only once this file
 # is on main).
 #
 # npm's trusted publisher will name this file: renaming it then stops publishing.
@@ -20,6 +20,7 @@ on:
     # GitHub doesn't apply paths to a pushed tag.
     paths:
       - .github/workflows/release.yml
+      - installer/**
       - package.json
       - scripts/build-installer.js
       - scripts/changelog-section.js
