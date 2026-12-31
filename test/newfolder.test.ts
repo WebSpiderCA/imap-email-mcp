@@ -183,6 +183,22 @@ describe("create_folder (B80)", () => {
 		assert.equal((await call(mcp, "create_folder", { path: "INBOX.shared" })).created, true);
 	});
 
+	it("an own folder whose name differs only in case doesn't take a shared one's place", async (t) => {
+		const { mcp, sent } = await connected(
+			t,
+			{
+				INBOX: inbox(),
+				"": { separator: "/", type: "personal", folders: { ...own(), Shared: {} } },
+				"shared/": { separator: "/", type: "shared", folders: { team: {} } },
+			},
+			["NAMESPACE"],
+		);
+		for (const path of ["shared/team", "shared/new"])
+			assert.match((await call(mcp, "create_folder", { path })).error, /outside this account's own folders/, path);
+		assert.deepEqual(sent, []);
+		assert.equal((await call(mcp, "create_folder", { path: "Shared/x" })).path, "Shared/x");
+	});
+
 	it("a refusal has the server's words, and a folder made at that moment by another program is no error", async (t) => {
 		const refused = await connected(t, slashed(), [refuse("CREATE", undefined, "Quota: too many folders")]);
 		assert.equal(

@@ -120,7 +120,9 @@ export async function createFolder(
 			usable.find((box) => box.path === wanted) ?? usable.find((box) => box.path.toLowerCase() === wanted.toLowerCase())
 		);
 	};
-	if (isNamedShared(client, named) || ownerOf(client, wanted)) {
+	// Also as it was given: "shared/x" is another user's, even when the account has a "Shared" of its own.
+	const given = await resolveFolder(client, path);
+	if ([path, named].some((one) => isNamedShared(client, one)) || [given, wanted].some((one) => ownerOf(client, one))) {
 		throw new InputError(
 			`"${path}" is outside this account's own folders, where others would see it. Nothing was made`,
 		);

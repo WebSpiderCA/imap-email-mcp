@@ -43,3 +43,6 @@ That needs the owner's yes, and leaves a folder that only a mail program can del
   too many; and "subscribed", where the server is only asked.
 
 Not changed: the lists of tools to keep the client's question on for. A new folder loses nothing.
+
+**Check 1** (d157754): one defect that the fix brought in, fixed. With an own folder `Shared` and others' folders under `shared/`, `shared/team` was made as one of the
+account's own. The path is checked as it was given too.
