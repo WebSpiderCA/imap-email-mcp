@@ -34,3 +34,5 @@ On real servers (2026-12-30, Gmail and a cPanel web host, with test emails of it
 break is now looked at again after 20 ms, and only one that hasn't grown was cut.
 
 **Check 2** (4c1bc1b): not approved, with one defect, while CI passed. A file that grew at each of five looks and never had an end was taken for whole, so a line could be joined to a cut one. It gets a line break now: an empty line at worst.
+
+**Check 3** (188c5ff): approved, nothing new, and CI passed.
