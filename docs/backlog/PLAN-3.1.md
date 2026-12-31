@@ -58,7 +58,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B107** | Save a whole email as an `.eml` file in the attachment folder | S | [B107](specs/B107-save-email.md) | Approved, #140 |
 | **B84** | Bulk-mail markers in lists and reads: `newsletter` or `automated` from the standard headers, the unsubscribe address and RFC 8058 one-click flag (reported, never acted on) | S | B84 | To do |
 | **B85** | Reading real-world mail: `format=flowed` unwrapped, several text parts joined, a bounce's delivery status, encrypted mail said plainly, a forwarded-as-attachment message as the body | M | B85 | To do |
-| **B86** | `check_account`: login, latency, capabilities, quota, the special folders found and the Sent-copy decision, with no message content | S | [B86](specs/B86-check-account.md) | Built |
+| **B86** | `check_account`: login, latency, capabilities, quota, the special folders found and the Sent-copy decision, with no message content | S | [B86](specs/B86-check-account.md) | Approved, #141 |
 | **B87** | A per-account send limit (`SEND_LIMIT`, messages per hour), so a looping assistant can't flood anyone | S | B87 | To do |
 | **B88** | An audit log of acting tools (`AUDIT_LOG_DIR`, off by default): what was done to which message, never the content, with an optional reason from the assistant | S–M | B88 | To do |
 | **B90** | Send-as aliases: a per-account `SEND_AS` allowlist, and `from` on the composing tools, which must match it; the aliases count as the account's own addresses | S | B90 | To do |

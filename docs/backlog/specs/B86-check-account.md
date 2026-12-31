@@ -30,3 +30,5 @@ logins were accepted and nothing was sent, a Trash folder in the settings that i
 - The nits: the text on several accounts didn't say that `check_account` gives a failed login as a result; a test passed when the two logins were made one after the other; the number of tools in two guides; two tools missing in `.env.example`; and this spec
   said that hosts are never shown.
 - Left: the sizes in `docs/guide/saving-tokens.md`, which `npm run docs:sizes` measures again for each release.
+
+**Check 1** (968b862): approved. One nit, the sentence on several accounts, is corrected: it holds for a failed connection too.

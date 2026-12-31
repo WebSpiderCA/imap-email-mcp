@@ -289,7 +289,7 @@ The accounts are read one after another. Every other argument counts for each ac
 }
 ```
 
-- **An account that fails** has its `error` and is named in `accounts_failed`. Only `check_account` gives a failed login as a result, with `ok: false` and `problems`. It is never shown as an empty inbox. A folder that only some accounts have fails only for the others.
+- **An account that fails** has its `error` and is named in `accounts_failed`. Only `check_account` gives a failed connection or login as a result, with `ok: false` and `problems`. It is never shown as an empty inbox. A folder that only some accounts have fails only for the others.
 - **At most 100 emails are listed in one call.** An account is read only while the emails listed so far and `limit` come to 100 or less. With the usual `limit` of 20, that is at least five accounts. The others have `not_read`, and a smaller `limit` reaches more of them.
 - **A mail server that stops answering doesn't hold up the others for long.** In such a call, a command that gets nothing from the server for `IMAP_CONNECTION_TIMEOUT` (15 seconds) fails that account, and not only after `IMAP_SOCKET_TIMEOUT` (5 minutes), unless that is the shorter one. A server that keeps sending has 10 minutes for the whole of its account, or `IMAP_SOCKET_TIMEOUT` if you set that longer. A call for one account has no limit on its whole time, and keeps the longer limit, so a slow account can still be read by its name.
 - **A bad list is refused before anything is read:** an unknown name, a name given twice, or an empty list.

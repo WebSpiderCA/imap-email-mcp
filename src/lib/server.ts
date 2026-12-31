@@ -288,8 +288,9 @@ function accountProp(accounts: readonly AccountConfig[], multi: boolean, cap?: n
 				' With "all" or a list the accounts are read one after another, each as it would be alone (folder, limit and ' +
 				"the other arguments apply to each; a server silent for its connection timeout fails that account), and the " +
 				"result is { accounts: [...], accounts_failed: [...] }: each entry is that account's result with account, or " +
-				"{ account, error } when its connection, login or folder failed; check_account has a failed login in problems instead " +
-				`(never shown as empty; its name is then in accounts_failed). At most ${cap} messages are listed in all: an ` +
+				"{ account, error } when its connection, login or folder failed (never shown as empty; its name is then in " +
+				"accounts_failed). Only check_account has a failed connection or login in problems instead. " +
+				`At most ${cap} messages are listed in all: an ` +
 				`account is read only while the messages already listed plus limit are at most ${cap}, the rest are listed as ` +
 				'{ account, not_read: "result limit" } and the result has result_limit_reached: true (a smaller limit reads ' +
 				"more accounts in one call).",
