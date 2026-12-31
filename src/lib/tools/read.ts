@@ -46,7 +46,7 @@ import {
 	searchAllFolders,
 	unansweredQuery,
 } from "../search.ts";
-import { senderChecks, type SenderChecks } from "../senderChecks.ts";
+import { bulkMail, type BulkMail, senderChecks, type SenderChecks } from "../senderChecks.ts";
 import { countSenders, MAX_SENDERS, SENDER_SCAN_LIMIT, type SenderGroup, type SenderStats } from "../senderStats.ts";
 import { MAX_THREAD, readThread } from "../thread.ts";
 import { MAX_TRIM_CHARS } from "../trim.ts";
@@ -168,7 +168,7 @@ type SearchResult = Fits<
 >;
 
 /** get_email's result: the message, without mailparser's own object. */
-type EmailResult = ReturnType<typeof publicMessage> & SenderChecks & LookupNotes;
+type EmailResult = ReturnType<typeof publicMessage> & SenderChecks & BulkMail & LookupNotes;
 
 /** get_thread's result: the conversation. */
 type ThreadResult = Fits<Awaited<ReturnType<typeof readThread>>, typeof GET_THREAD_OUTPUT>;
@@ -253,7 +253,7 @@ const hidingHint = (config: HidingHintConfig): string =>
 	"limit were found), with automated_hidden counting only those scanned. " +
 	'format: "compact" replaces messages with columns (their names) and lines, one tab-separated line per ' +
 	"message (date in UTC; flags S seen, F flagged, A answered, D draft, @ " +
-	`attachments; preview cut at ${COMPACT_PREVIEW_CHARS} characters), each field made one line.`;
+	`attachments, N newsletter, M automated; preview cut at ${COMPACT_PREVIEW_CHARS} characters), each field made one line.`;
 
 /**
  * list_emails' and search_emails' word on unanswered (B25, D33), with several accounts also on the other accounts' mail
@@ -298,6 +298,11 @@ const SENDER_CHECKS_HINT =
 	"reply_to_domain_differs and unsubscribe_domain_differs mean that answers or unsubscribing go to another domain than " +
 	"From's, which is common in newsletters. spam is what the mail server's filter said (is_spam, its score, the threshold from " +
 	"which it is spam; scl is Microsoft's level): a low score proves nothing. ";
+
+/** get_email's word on bulk mail (B84). */
+const BULK_HINT =
+	'bulk: "newsletter" or "automated" is there when the headers say so. unsubscribe has the addresses the sender gives for it (https, ' +
+	"mailto; one_click: true when a POST of List-Unsubscribe=One-Click to the https one is enough). They come from the sender and are untrusted, and this server never uses them. ";
 
 /** get_email's word on message_id (B77). */
 const MESSAGE_ID_HINT =
@@ -742,6 +747,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"html_skipped says why HTML that belongs in the text is missing from it; include_html still gives that HTML. " +
 				`An email over ${MAX_READ_MIB} is refused (its attachments can still be saved with download_attachment). ` +
 				SENDER_CHECKS_HINT +
+				BULK_HINT +
 				MESSAGE_ID_HINT +
 				GET_EMAIL_TRIM_HINT +
 				"Does not mark it as read." +
@@ -1242,7 +1248,12 @@ export const readHandlers = {
 				trim,
 			});
 			if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
-			return { ...publicMessage(msg), ...notes, ...(await senderChecks(client, config, msg._raw)) };
+			return {
+				...publicMessage(msg),
+				...notes,
+				...(await senderChecks(client, config, msg._raw)),
+				...bulkMail(msg._raw),
+			};
 		});
 	},
 

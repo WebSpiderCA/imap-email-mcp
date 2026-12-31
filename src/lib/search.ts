@@ -22,7 +22,7 @@ import { searchCompiler } from "imapflow/lib/search-compiler.js";
 import { specialUse } from "imapflow/lib/special-use.js";
 
 import type { AccountConfig, ListingFormat } from "../types/index.ts";
-import { AUTOMATED_SEARCH } from "./automated.ts";
+import { AUTOMATED_FIELDS, AUTOMATED_SEARCH, bulkKind, headerFields, type BulkKind } from "./automated.ts";
 import { compactList } from "./compact.ts";
 import { ownSearchAddresses } from "./compose.ts";
 import { MAX_UID } from "./constants.ts";
@@ -64,14 +64,17 @@ type ExecClient = {
 };
 
 /** A message as summarize reads it: imapflow's fetched row (LIST_FETCH's fields; thread.ts's rows carry more). */
-type ListedMessage = Pick<FetchMessageObject, "uid" | "envelope" | "flags" | "bodyStructure">;
+type ListedMessage = Pick<FetchMessageObject, "uid" | "envelope" | "flags" | "bodyStructure"> & BulkMark;
+
+/** What fetchListed keeps of a message's headers: what kind of bulk mail it is; undefined for other mail (B84). */
+export type BulkMark = { bulk?: BulkKind | undefined };
 
 /** summarize's options: the folder (an all-folder search) and the preview, each given only when it applies. */
 type SummaryOptions = { folder?: string | undefined; preview?: string | undefined };
 
 /**
  * One listed message as the JSON listing gives it (summarize). The envelope's text is the sender's: untrusted data.
- * `folder`, `has_attachments` and `preview` are present only when they apply.
+ * `folder`, `has_attachments`, `bulk` and `preview` are present only when they apply.
  */
 type Summary = {
 	uid: number;
@@ -84,6 +87,7 @@ type Summary = {
 	seen: boolean;
 	flagged: boolean;
 	has_attachments?: boolean;
+	bulk?: BulkKind;
 	preview?: string;
 };
 
@@ -234,10 +238,10 @@ type AllFoldersListing = {
  * The envelope's fields are the sender's text, passed on as data, each cut to a length no ordinary message has, so that
  * one message can't make a listing too long to use.
  *
- * @param msg The fetched message (its uid, envelope, flags and bodyStructure are read).
+ * @param msg The fetched message (its uid, envelope, flags, bodyStructure and bulk are read).
  * @param options `folder` and `preview`, each added only when not undefined.
  * @return The summary: uid, folder, date (isoDate's), from and to (shortAddresses'), subject, flags (a copy, `[]`
- *   without flags), seen, flagged, has_attachments and preview. Throws TypeError when `msg` is null or undefined, or
+ *   without flags), seen, flagged, has_attachments, bulk and preview. Throws TypeError when `msg` is null or undefined, or
  *   `options` is null; imapflow's rows and this module's calls never are.
  */
 export function summarize(msg: ListedMessage, { folder, preview }: SummaryOptions = {}): Summary {
@@ -253,6 +257,7 @@ export function summarize(msg: ListedMessage, { folder, preview }: SummaryOption
 		seen: hasFlag(msg.flags, "\\Seen"),
 		flagged: hasFlag(msg.flags, "\\Flagged"),
 		...(msg.bodyStructure ? { has_attachments: hasAttachments(messageParts(msg.bodyStructure)) } : {}),
+		...(msg.bulk ? { bulk: msg.bulk } : {}),
 		...(preview !== undefined ? { preview } : {}),
 	};
 }
@@ -408,14 +413,32 @@ async function hiddenCounts(
 /** The most folders an all_folders search searches. */
 export const MAX_SEARCH_FOLDERS = 100;
 
-/** What a listing fetches per message: the summary's fields, the structure for has_attachments, the date for merging. */
+/** What a listing fetches per message: the summary's fields, the structure for has_attachments, the date for merging, the headers for bulk. */
 export const LIST_FETCH: FetchQueryObject = {
 	uid: true,
 	envelope: true,
 	flags: true,
 	bodyStructure: true,
 	internalDate: true,
+	headers: AUTOMATED_FIELDS,
 };
+
+/**
+ * Fetch messages for a listing (LIST_FETCH). Their headers are dropped once read: they can be long, and a call may hold the
+ * messages of many folders.
+ *
+ * @param client The connected client, with the folder open.
+ * @param uids The UIDs to fetch.
+ * @return A promise of the messages with their `bulk`, as fetchByUid gives them: only the UIDs asked for, once each. It rejects as
+ *   fetchByUid rejects.
+ */
+async function fetchListed(
+	client: Parameters<typeof fetchByUid>[0],
+	uids: readonly number[],
+): Promise<(FetchMessageObject & BulkMark)[]> {
+	const rows = await fetchByUid(client, uids, LIST_FETCH);
+	return rows.map(({ headers, ...row }) => ({ ...row, bulk: bulkKind(headerFields({ headers })) }));
+}
 
 /** A day in milliseconds, for SINCE's margin. */
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -625,7 +648,7 @@ async function folderMatches(
 	}
 	const wanted = unchecked ? await unchecked.scanMatches(client, newest, limit) : newest.slice(0, limit);
 	// Only the UIDs asked for, once each (fetchByUid): an unsolicited FETCH is never listed (2.3 audit, ST1).
-	const msgs = await fetchByUid(client, wanted, LIST_FETCH);
+	const msgs = await fetchListed(client, wanted);
 	msgs.sort((a, b) => b.uid - a.uid);
 	return { total: uids.length, msgs, byUid, hidden };
 }
@@ -780,7 +803,7 @@ export async function listMessagesAfter(
 	// Only the UIDs asked for, once each (fetchByUid): listed, highest and the mark come from these rows alone, so an
 	// unsolicited FETCH during the command (another client flagging a newer message) never moves the mark past mail
 	// not listed (2.3 audit, ST1).
-	const msgs = await fetchByUid(client, wanted, LIST_FETCH);
+	const msgs = await fetchListed(client, wanted);
 	msgs.sort((a, b) => b.uid - a.uid);
 	let highest: number | undefined;
 	if (top !== undefined) {

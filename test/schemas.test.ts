@@ -423,6 +423,7 @@ const LISTED = {
 	seen: FLAG,
 	flagged: FLAG,
 	has_attachments: FLAG,
+	bulk: { type: "string", enum: ["newsletter", "automated"] },
 	preview: TEXT,
 };
 /** What include_text adds to a message. */

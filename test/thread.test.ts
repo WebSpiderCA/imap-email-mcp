@@ -1223,7 +1223,7 @@ describe("get_thread by headers: the commands of a lookup in three folders (B94)
 
 	/** What the lookup reads of the messages `uids`. */
 	const fetched = (uids: string): string =>
-		`UID FETCH ${uids} (UID FLAGS BODYSTRUCTURE ENVELOPE INTERNALDATE BODY.PEEK[HEADER.FIELDS (message-id in-reply-to references x-forwarded-message-id)])`;
+		`UID FETCH ${uids} (UID FLAGS BODYSTRUCTURE ENVELOPE INTERNALDATE BODY.PEEK[HEADER.FIELDS (message-id in-reply-to references x-forwarded-message-id auto-submitted list-unsubscribe list-id precedence)])`;
 	/** The last commands: the headers of the messages listed, for what they say about each sender (B76). */
 	const headersOf = (folder: string, uids: string): string[] => [
 		`EXAMINE ${folder}`,

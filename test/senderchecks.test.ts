@@ -200,6 +200,15 @@ describe("reply_to_domain_differs and unsubscribe_domain_differs (B76)", () => {
 		return [checks.reply_to_domain_differs === true, checks.unsubscribe_domain_differs === true];
 	};
 
+	it("white space in an unsubscribe address is left out before its domain is read (RFC 2369)", async () => {
+		for (const [address, expected] of [
+			["https://good.example\t@example.org/", true],
+			["https://exam ple.com/", false],
+			["mailto:u@exam ple.com", false],
+		] as const)
+			assert.deepEqual(await differs(`List-Unsubscribe: <${address}>`), [false, expected], address);
+	});
+
 	it("another domain differs; the same one, or one below or above it, doesn't", async () => {
 		for (const [address, expected] of [
 			["ann@example.com", false],

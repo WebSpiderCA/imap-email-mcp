@@ -233,6 +233,7 @@ export const listedMessage = z.object({
 	seen: z.boolean(),
 	flagged: z.boolean(),
 	has_attachments: z.boolean().optional(),
+	bulk: z.enum(["newsletter", "automated"]).optional(),
 	preview: z.string().optional(),
 });
 
@@ -243,7 +244,8 @@ export const failedFolders = z.array(z.object({ folder: z.string(), error: z.unk
 export const LISTED =
 	" Each message has seen, flagged, has_attachments (attachments that are not embedded images; left out when the " +
 	"server gives no message structure) and preview: up to " +
-	`${PREVIEW_CHARS} characters of its text (HTML reduced to text), read without marking it read.`;
+	`${PREVIEW_CHARS} characters of its text (HTML reduced to text), read without marking it read.` +
+	' bulk: "newsletter" or "automated" is there when the headers say so: a signal, not a verdict.';
 
 /**
  * The reading window's parameters (get_email, get_draft), as parseWindow takes them: max_chars from MIN_CHARS to

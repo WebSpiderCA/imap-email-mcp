@@ -26,6 +26,19 @@ Three things hold for all of them:
 
 **Previews.** A preview has up to 160 characters. For it, at most 4 KB of the first text part of the email are read (plain text if there is one, else the HTML's text). When the first 4 KB of HTML hold no text, as in newsletters that start with their styles, up to 32 KB are read. It is the sender's text, like the rest of an email.
 
+### Newsletters and automatic mail
+
+An email that its own headers call bulk mail has `bulk` in the lists, in `get_email` and in `get_thread`. Ordinary mail doesn't have it.
+
+- **`"newsletter"`** is mail to a list of people: the email has a `List-Unsubscribe` or `List-Id` header, or `Precedence: list`.
+- **`"automated"`** is other mail that a machine sent: with an `Auto-Submitted` header other than `no`, or `Precedence: bulk` or `junk`.
+- **In a compact list** it is a letter after the flags, `N` or `M`.
+
+It is a signal, not a verdict. The sender writes these headers. Many receipts and parcel notices count as newsletters, and some bulk mail has none of the headers.
+[`hide_automated`](configuration.md#ignoring-automated-senders) goes by the same headers, and hides both kinds. It also hides the rare email with `Auto-Submitted: no`, which has no mark.
+
+**Unsubscribing.** `get_email` gives the addresses that the sender names for it, in `unsubscribe`: `https`, `mailto`, or both, the first of each. `one_click: true` means that a POST of `List-Unsubscribe=One-Click` to the `https` one is enough (RFC 8058). This server never opens or writes to them. For mail that you never asked for, don't use them either: it tells the sender that someone reads your address. Other kinds of address, and one of over 2,000 characters, are left out.
+
 ### Emails with attachments
 
 An attachment is every part of an email that isn't its text. These parts aren't counted in `has_attachments`. `get_email` and `get_draft` list them with a mark, and they can still be saved by their `index`:

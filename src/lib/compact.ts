@@ -9,6 +9,7 @@
 import type { FetchMessageObject, MessageAddressObject } from "imapflow";
 
 import type { ListingFormat } from "../types/index.ts";
+import type { BulkKind } from "./automated.ts";
 import { codePointCut, hasFlag, LISTED_ADDRESSES, shortAddresses } from "./format.ts";
 
 /** A listed message as a compact line reads it: imapflow's UID, its flags, and its envelope's From list. */
@@ -23,6 +24,7 @@ type CompactSummary = {
 	date?: string | undefined;
 	subject?: string | undefined;
 	has_attachments?: boolean | undefined;
+	bulk?: BulkKind | undefined;
 };
 
 /**
@@ -56,6 +58,9 @@ const FLAG_LETTERS: readonly (readonly [flag: string, letter: string])[] = [
 	["\\Answered", "A"],
 	["\\Draft", "D"],
 ];
+
+/** The letters for bulk mail (B84), after the flags. */
+const BULK_LETTERS: Readonly<Record<BulkKind, string>> = { newsletter: "N", automated: "M" };
 
 /**
  * Make a field one line and one column: every control character (tab, CR and LF among them), the Unicode line and
@@ -116,15 +121,16 @@ function firstFrom(list: readonly MessageAddressObject[] | undefined): string {
 
 /**
  * Give S, F, A and D for the flags, then @ when the message has attachments (only when the server gave its
- * structure).
+ * structure), and N or M for bulk mail.
  *
  * @param msg The message, for its flags (none when imapflow gave none).
- * @param summary Its summary, for has_attachments.
- * @return The letters, space-separated, in FLAG_LETTERS' order and then @; "" for none. Throws nothing.
+ * @param summary Its summary, for has_attachments and bulk.
+ * @return The letters, space-separated, in FLAG_LETTERS' order, then @, then N or M; "" for none. Throws nothing.
  */
 function flagLetters(msg: CompactMessage, summary: CompactSummary): string {
 	const letters = FLAG_LETTERS.filter(([flag]) => hasFlag(msg.flags, flag)).map(([, letter]) => letter);
 	if (summary.has_attachments === true) letters.push("@");
+	if (summary.bulk) letters.push(BULK_LETTERS[summary.bulk]);
 	return letters.join(" ");
 }
 

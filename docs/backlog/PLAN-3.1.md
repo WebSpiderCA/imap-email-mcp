@@ -56,7 +56,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | [B82](specs/B82-inline-images.md) | Approved, #138 |
 | **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | [B83](specs/B83-attachment-text.md) | Approved, #139 |
 | **B107** | Save a whole email as an `.eml` file in the attachment folder | S | [B107](specs/B107-save-email.md) | Approved, #140 |
-| **B84** | Bulk-mail markers in lists and reads: `newsletter` or `automated` from the standard headers, the unsubscribe address and RFC 8058 one-click flag (reported, never acted on) | S | B84 | To do |
+| **B84** | Bulk-mail markers in lists and reads: `newsletter` or `automated` from the standard headers, the unsubscribe address and RFC 8058 one-click flag (reported, never acted on) | S | [B84](specs/B84-bulk-mail.md) | Approved, #142 |
 | **B85** | Reading real-world mail: `format=flowed` unwrapped, several text parts joined, a bounce's delivery status, encrypted mail said plainly, a forwarded-as-attachment message as the body | M | B85 | To do |
 | **B86** | `check_account`: login, latency, capabilities, quota, the special folders found and the Sent-copy decision, with no message content | S | [B86](specs/B86-check-account.md) | Approved, #141 |
 | **B87** | A per-account send limit (`SEND_LIMIT`, messages per hour), so a looping assistant can't flood anyone | S | B87 | To do |
@@ -291,7 +291,7 @@ A `save_email` tool in the attachments group: `uid`, `folder` and the account. I
 
 ### B84: bulk-mail markers
 
-`list_emails`, `search_emails`, `get_email` and `get_thread`'s messages gain `bulk: "newsletter"` or
+`list_emails`, `search_emails`, `list_drafts`, `get_email` and `get_thread`'s messages gain `bulk: "newsletter"` or
 `bulk: "automated"`. It is absent for ordinary mail.
 
 - **Newsletter:** `List-Unsubscribe` (RFC 2369), `List-Id` (RFC 2919) or `Precedence: list`.
@@ -558,3 +558,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D86 | 2026-12-30 | Claude (B83): PDFs are read with `unpdf` 3.1.0, pinned (MIT, 2.5 MB, no packages of its own, built from Mozilla's pdf.js, published with provenance), and not `pdfjs-dist` (38 MB). A process of its own reads them, without passwords or files. A text sent as `application/octet-stream`, or a CSV sent as Excel's type, counts by its name | B83 |
 | D87 | 2026-12-30 | Claude (B107): the limit on one saved email is `MAX_ATTACHMENT_BYTES`, with no setting of its own. The day in the file's name is the one on which the email arrived, in UTC, not the Date header's, which the sender writes. A saved email is refused, not cut, when it is too large. |
 | D88 | 2026-12-30 | Claude (B86): a login that fails is in `check_account`'s result, and not an error of the call, so that one broken account doesn't hide what is known of the rest. `problems` has every fault in words. The connect and the login are one time, since the mail library doesn't tell them apart. |
+| D89 | 2026-12-30 | Claude (B84): the unsubscribe addresses are in `get_email` only, since a list of 20 newsletters would carry up to 80,000 characters of them. `hide_automated` still hides an email with `Auto-Submitted: no`, which has no mark: a mail server's search can't tell it apart. |

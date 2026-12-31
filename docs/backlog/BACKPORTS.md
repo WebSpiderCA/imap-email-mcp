@@ -25,6 +25,7 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B83 | `download_attachment` with `as_text: true`: the text of a text file, and with `PDF_TEXT` of a PDF | Feature, medium: three new modules, one setting, and the new package `unpdf`. Without the PDF part it is small and needs no package | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B107 | `save_email`: a whole email as an `.eml` file in `received/` | Feature, small: one module and one tool, on the code that saves attachments. Not for 2.0.2, which has no attachment folder | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2 | None yet |
 | B86 | `check_account`: whether an account's logins, folders and space are as they should be | Feature, small: one new module, one tool, and a function in the SMTP client | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 (2.2.1 and older without `account: "all"`) | None yet |
+| B84 | Newsletters and automatic mail are marked, and `get_email` gives the unsubscribe addresses | Feature, small: the headers are read with the listing | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 (2.2.1 and older have no `hide_automated` to share the rules with) | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.

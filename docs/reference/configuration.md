@@ -391,7 +391,7 @@ IGNORE_SENDERS=noreply@,@news.example.com,alerts@bank.example
 - `include_ignored: true` in a call shows that mail again.
 - **To find whom to put here,** ask the assistant who sends you the most mail. [`sender_stats`](tool-behaviour.md#who-sends-the-most-mail) counts it, also the mail that is hidden already. You choose the entries: the assistant can't change this setting.
 
-**`HIDE_AUTOMATED=true`** leaves out newsletters, mailing lists and automatic mail: an email with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or with `Precedence: bulk`, `list` or `junk`. An `Auto-Submitted: no` counts too, though it is rare. In a call, `hide_automated: true` or `false` decides instead.
+**`HIDE_AUTOMATED=true`** leaves out newsletters, mailing lists and automatic mail: an email with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or with `Precedence: bulk`, `list` or `junk`. An `Auto-Submitted: no` counts too, though it is rare. The same headers, but not an `Auto-Submitted: no`, give an email its [`bulk` mark](tool-behaviour.md#newsletters-and-automatic-mail). In a call, `hide_automated: true` or `false` decides instead.
 
 **The result always says how many were left out:** `ignored_hidden` for the first, `automated_hidden` for the second. An email that both hide is in both counts. (Gmail differs in some of this: see below.)
 
