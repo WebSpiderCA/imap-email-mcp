@@ -232,6 +232,8 @@ export type AccountConfig = TestSettings & {
 	from: string | undefined;
 	/** SEND_AS (B90): the other addresses that the account may send as; null when unset. */
 	sendAs: { name: string; address: string }[] | null;
+	/** SEND_LIMIT (B87): the most emails sent in an hour; 0 for no limit. */
+	sendLimit: number;
 	/** REPLY_FROM_ALIAS (B90): a reply to an email that came to one of them is from it. */
 	replyFromAlias: boolean;
 	/** ALLOW_SEND: sending tools exist only when true. */

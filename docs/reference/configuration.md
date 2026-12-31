@@ -69,6 +69,7 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 | Setting                        | Default                         | What it is                                                                                                                                      |
 | ------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ALLOW_SEND`                   | `false`                         | Adds `send_email` and `send_draft`                                                                                                              |
+| `SEND_LIMIT`                   | `30`                            | [The most emails](#how-many-emails-can-be-sent) that the assistant can send in an hour. `0`: no limit                                           |
 | `EMAIL_FROM`                   | `SMTP_USER` or `IMAP_USER`      | The sender of what the assistant writes, such as `Your Name <you@example.com>`. Set it when your login isn't an address: `ALLOW_SEND` needs one |
 | `SEND_AS`                      | none                            | [Other addresses of yours](#sending-from-another-address) that an email may be from, with commas between them. Adds the `from` argument         |
 | `REPLY_FROM_ALIAS`             | `false`                         | With `SEND_AS`: a reply is from the address that the email [came to](#sending-from-another-address)                                             |
@@ -243,7 +244,7 @@ IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
 }
 ```
 
-- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `PDF_TEXT`, `HIDE_AUTOMATED`, `SPAM_HEADERS` and `REPLY_FROM_ALIAS`. All others are text, `IGNORE_SENDERS`, `MOVE_TARGETS` and `SEND_AS` too, with commas in them.
+- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts, `SEND_LIMIT` and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `PDF_TEXT`, `HIDE_AUTOMATED`, `SPAM_HEADERS` and `REPLY_FROM_ALIAS`. All others are text, `IGNORE_SENDERS`, `MOVE_TARGETS` and `SEND_AS` too, with commas in them.
 - **No passwords.** `IMAP_PASSWORD` and `SMTP_PASSWORD` are refused. Name a [stored password](#passwords).
 - **It is UTF-8 text of at most 1 MiB.**
 - **Only you may be able to change it,** since it says which server each password goes to. On Linux and macOS the server doesn't start when others can write to the file or to a folder above it, or when one of them belongs to someone other than you or root. `chmod go-w` fixes the first. A shared folder where each user's files stay their own, such as `/tmp`, may be above it. When a path goes through a link, the folders on both ways are checked. Windows has no such modes: keep the file in your own user folder, and see under Properties > Security that nobody else can write to it.
@@ -585,6 +586,14 @@ SEND_AS=Sales <sales@example.com>, help@example.com
 - **They are your own addresses everywhere:** a reply to all leaves them out, `unanswered` doesn't list what you wrote from them, and a newer email from one of them doesn't stop a reply.
 
 **It guards against a wrong sender, and it isn't a security boundary.** Your sending server decides what it takes: some refuse an address that they don't know, and Gmail puts your account's address in place of one that you haven't confirmed there ("Send mail as" in its settings).
+
+## How many emails can be sent
+
+With `ALLOW_SEND=true`, `send_email` and `send_draft` together send at most 30 emails in any 60 minutes. The next one is refused before anything is sent, and the error says when it can go. A refused draft stays in Drafts. So an assistant that goes wrong, or does what an email tells it, can't send without end.
+
+- **Set `SEND_LIMIT`** for another number, up to 10,000, or `0` for no limit. Each account has its own.
+- **An email counts once,** however many people get it, and a forward or a reply counts too. One that wasn't sent doesn't count. One of which the server can't know whether it was sent does.
+- **Each copy of the server counts for itself,** from when it was started: two clients on one computer can send 30 each, and a restart begins anew. So it guards against an accident, and isn't a quota. Your mail provider has its own limits.
 
 ## Signature
 

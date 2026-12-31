@@ -108,6 +108,7 @@ export const ACCOUNT_SETTINGS = {
 	EMAIL_FROM: "string",
 	SEND_AS: "string",
 	REPLY_FROM_ALIAS: "boolean",
+	SEND_LIMIT: "number",
 	ALLOW_SEND: "boolean",
 	ALLOW_PERMANENT_DELETE: "boolean",
 	SMTP_SAVE_SENT: "string",

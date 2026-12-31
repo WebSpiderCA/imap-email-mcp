@@ -109,7 +109,7 @@ Nothing in these tables is on until you set it. The [configuration reference](..
 
 | Setting                       | What it opens                                                                                                                                                                                   |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_SEND=true`             | The assistant can send email in your name to anyone, and the server doesn't ask you first                                                                                                       |
+| `ALLOW_SEND=true`             | The assistant can send email in your name to anyone, [at most 30 in an hour](../reference/configuration.md#how-many-emails-can-be-sent), and the server doesn't ask you first                   |
 | `ALLOW_PERMANENT_DELETE=true` | The assistant can delete an email for good, one at a time, with no copy in Trash                                                                                                                |
 | `ATTACHMENT_DIR`              | The assistant can save attachments from your mail, and whole emails, on your disk, in the folder's `received/`, and attach any file that is in its `outbox/`                                    |
 | `PDF_TEXT=true`               | The server reads PDFs that strangers send, in [a program of its own](../reference/configuration.md#reading-a-text) that has no password and can read no file                                    |

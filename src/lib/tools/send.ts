@@ -42,8 +42,8 @@ import {
 	splitHeaders,
 } from "../send.ts";
 import { messageWithoutAdvice } from "../refusals.ts";
+import { sendWithinLimit } from "../sendLimit.ts";
 import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
-import { sendMessage } from "../smtpClient.ts";
 import { optionalString, parseUid } from "../validation.ts";
 import {
 	attachmentsProp,
@@ -266,7 +266,7 @@ export const sendHandlers = {
 	 * @return A promise of SendEmailResult. Rejects, nothing sent, in this order: with InputError when sending is off,
 	 *   there is no SMTP host (SMTP_HOST, else IMAP_HOST) or EMAIL_FROM has no address; as bodyArgs, forwardOptions and outboxAttachments throw; for a
 	 *   reply or a forward, as withImap and draftFromArgs reject; for a new message, as replyOptions and mailFromArgs throw; as
-	 *   buildRaw rejects and checkMessageSize throws. Then rejects as sendMessage does when the send fails: with "unknown
+	 *   buildRaw rejects and checkMessageSize throws. Then rejects as sendWithinLimit does at SEND_LIMIT and when the send fails: with "unknown
 	 *   whether it was sent" (D13) when the connection failed after the server had the message.
 	 */
 	async send_email(config: AccountConfig, given: ArgsOf<typeof SEND_EMAIL_INPUT>): Promise<SendEmailResult> {
@@ -289,7 +289,7 @@ export const sendHandlers = {
 		const forwarded = mail.forwardedAttachments?.length;
 		if (files?.length || forwarded) checkMessageSize(await buildRaw(mail, { keepBcc: false }), files, forwarded);
 
-		const info = await sendMessage(config, mail);
+		const info = await sendWithinLimit(config, mail);
 
 		// Sent. Nothing below throws: the Sent copy and a reply's \Answered (B25) are reported next to sent: true. No IMAP
 		// connection yet: the copy is decided on the settings alone, then again on the connection that would write it; the
@@ -431,9 +431,9 @@ export const sendHandlers = {
 				claimed = claim;
 
 				const date = new Date();
-				let info: Awaited<ReturnType<typeof sendMessage>>;
+				let info: Awaited<ReturnType<typeof sendWithinLimit>>;
 				try {
-					info = await sendMessage(config, {
+					info = await sendWithinLimit(config, {
 						raw: restamp(msg.source, date, { keepBcc: false }),
 						envelope: { from, to },
 					});

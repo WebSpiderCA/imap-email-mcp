@@ -30,7 +30,7 @@ describe("the recipients of a draft and a send", () => {
 		imap = await startImap("gmail");
 		({ port } = imap.address() as AddressInfo);
 		smtp = await startSmtp();
-		mcp = await connectMcp(envFor(port, sendEnv(smtp)));
+		mcp = await connectMcp(envFor(port, { ...sendEnv(smtp), SEND_LIMIT: "0" }));
 	});
 	after(async () => {
 		await mcp.close();
