@@ -60,6 +60,7 @@ const WINDOW = { max_chars: between(100, 100000), offset: OFFSET, html_offset: O
 const UIDS = { type: "array", items: UID, minItems: 1, maxItems: 200 };
 const ATTACHMENTS = { type: "array", items: { type: "string", minLength: 1, maxLength: 255 }, maxItems: 10 };
 const LISTING = { unanswered: FLAG, include_ignored: FLAG, hide_automated: FLAG, format: FORMAT };
+const GROUP = { type: "string", enum: ["address", "domain"] };
 const BODY_FORMAT = { type: "string", enum: ["text", "markdown"] };
 const MESSAGE = {
 	to: TEXT,
@@ -122,6 +123,7 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 		},
 	],
 	get_thread: [{ uid: UID, folder: TEXT, previews: FLAG, include_text: FLAG, trim: FLAG }, "uid"],
+	sender_stats: [{ folder: TEXT, all_folders: FLAG, since_date: TEXT, before_date: TEXT, group_by: GROUP }],
 	list_drafts: [{ limit: LIMIT, previews: FLAG }],
 	get_draft: [{ uid: UID, ...WINDOW }, "uid"],
 	create_draft: [NEW_MESSAGE],
@@ -143,6 +145,7 @@ const TARGETS: Partial<Record<ToolName, Record<string, string>>> = {
 	get_email: { uid: MESSAGE_UID, folder: FOLDER },
 	search_emails: { folder: "Folder to search (default: INBOX; ignored with all_folders)" },
 	get_thread: { uid: MESSAGE_UID, folder: FOLDER },
+	sender_stats: { folder: "Folder to count in (default: INBOX; ignored with all_folders)" },
 	get_draft: { uid: "Draft UID (from list_drafts)" },
 	create_draft: {
 		reply_to_folder: "Folder holding the message being replied to (default: INBOX)",
@@ -217,7 +220,7 @@ describe("the tools' input schemas (B59)", () => {
 			],
 		};
 		const got = described(toolDefinitions(loadConfig(numbered(names, dir))));
-		const reads = ["list_folders", "list_emails", "search_emails"];
+		const reads = ["list_folders", "list_emails", "search_emails", "sender_stats"];
 		assert.deepEqual(
 			got,
 			Object.fromEntries(
@@ -305,6 +308,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 			[
 				"list_emails.format",
 				"search_emails.format",
+				"sender_stats.group_by",
 				"create_draft.body_format",
 				"update_draft.body_format",
 				"send_email.body_format",
@@ -320,7 +324,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		// These say something only next to another argument, which each refuses to do without.
 		const WITH: Record<string, ToolArgs> = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
 		const switches = args((p) => p.type === "boolean");
-		assert.equal(switches.length, 37);
+		assert.equal(switches.length, 38);
 		for (const [tool, key] of switches) {
 			for (const value of ["true", 1]) {
 				const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], uid: 1, ...WITH[key], [key]: value });

@@ -210,7 +210,7 @@ Any client that can start a local MCP server will do. Such a server is also call
 
 Many clients read a JSON file like the one under [Claude Desktop](#claude-desktop). Some use another word than `mcpServers`, so follow your client's own example.
 
-**What you should see:** 12 tools, `list_folders` and `list_emails` among them.
+**What you should see:** 13 tools, `list_folders` and `list_emails` among them.
 
 **If you don't:** on Windows, some programs can't start `npx` by that name. Then use `cmd` as the command, and put `/c` and `npx` in front of the three arguments.
 

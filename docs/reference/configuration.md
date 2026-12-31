@@ -298,13 +298,13 @@ The accounts are read one after another. Every other argument counts for each ac
 
 A client gives the model the name and description of every tool, often with each request. `IMAP_TOOLS` offers only the ones you name:
 
-| Group         | Tools                                                                     |
-| ------------- | ------------------------------------------------------------------------- |
-| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread` |
-| `organise`    | `move_email`, `mark_email`, `delete_email`                                |
-| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                |
-| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                  |
-| `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`)    |
+| Group         | Tools                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------- |
+| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` |
+| `organise`    | `move_email`, `mark_email`, `delete_email`                                                |
+| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                |
+| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                  |
+| `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`)                    |
 
 Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Letter case and spaces don't matter. [Saving tokens](../guide/saving-tokens.md#the-list-of-tools) has the size of each choice.
 
@@ -369,6 +369,7 @@ IGNORE_SENDERS=noreply@,@news.example.com,alerts@bank.example
 - **It can hide more than you meant.** `@example.com` also hides `@example.com.au`. Most mail servers look at the sender's name too, so `news` hides "Newsletter Team <team@shop.example>".
 - At most 50 entries, each of 1 to 254 characters without spaces, quotes or control characters, and not starting with a backslash. A bad entry stops the server. The message gives its position, not its text.
 - `include_ignored: true` in a call shows that mail again.
+- **To find whom to put here,** ask the assistant who sends you the most mail. [`sender_stats`](tool-behaviour.md#who-sends-the-most-mail) counts it, also the mail that is hidden already. You choose the entries: the assistant can't change this setting.
 
 **`HIDE_AUTOMATED=true`** leaves out newsletters, mailing lists and automatic mail: an email with an `Auto-Submitted`, `List-Unsubscribe` or `List-Id` header, or with `Precedence: bulk`, `list` or `junk`. An `Auto-Submitted: no` counts too, though it is rare. In a call, `hide_automated: true` or `false` decides instead.
 

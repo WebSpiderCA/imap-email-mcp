@@ -1,6 +1,6 @@
 /**
  * IMAP Email MCP Server (Enterprise Fork): the read group's tools (B16): list_folders, list_emails, get_email,
- * search_emails, get_thread.
+ * search_emails, get_thread, sender_stats.
  *
  * @license MIT
  */
@@ -44,6 +44,7 @@ import {
 	unansweredQuery,
 } from "../search.ts";
 import { senderChecks, type SenderChecks } from "../senderChecks.ts";
+import { countSenders, MAX_SENDERS, SENDER_SCAN_LIMIT, type SenderGroup, type SenderStats } from "../senderStats.ts";
 import { MAX_THREAD, MAX_THREAD_TEXT_BYTES, readThread } from "../thread.ts";
 import { MAX_TRIM_CHARS } from "../trim.ts";
 import {
@@ -176,6 +177,9 @@ type SearchEmailsArgs = ArgsOf<typeof SEARCH_EMAILS_INPUT>;
 /** The arguments list_emails and search_emails share that parseFormat and listingOptions read (untrusted). */
 type ListingArgs = Pick<ListEmailsArgs & SearchEmailsArgs, "include_ignored" | "hide_automated" | "format">;
 
+/** sender_stats' arguments (untrusted). */
+type SenderStatsArgs = ArgsOf<typeof SENDER_STATS_INPUT>;
+
 /** An AccountRead's result (types/index.ts) whose `read` resolves to a known type. */
 type CheckedRead<T> = Omit<ReturnType<AccountRead>, "read"> & { read: (config: AccountConfig) => Promise<T> };
 
@@ -187,6 +191,7 @@ type AccountReads = {
 	list_folders: (args: ListFoldersArgs) => CheckedRead<FolderEntry[]>;
 	list_emails: (args: ListEmailsArgs, server?: Pick<Config, "stateDir">) => CheckedRead<EmailsResult>;
 	search_emails: (args: SearchEmailsArgs) => CheckedRead<SearchResult>;
+	sender_stats: (args: SenderStatsArgs) => CheckedRead<SenderStats>;
 };
 
 /** list_emails' description with IMAP_STATE_DIR set (B23). */
@@ -330,6 +335,9 @@ const LISTING_PROPS = {
 		.optional(),
 };
 
+/** The values group_by takes. */
+const SENDER_GROUPS = ["address", "domain"] as const satisfies readonly SenderGroup[];
+
 /** list_folders' arguments. */
 const LIST_FOLDERS_INPUT = z.object({
 	counts: switchProp("Also count each folder's messages and unread messages (default false)"),
@@ -398,6 +406,18 @@ const GET_THREAD_INPUT = z.object({
 	folder: folderProp().optional(),
 	previews: switchProp("Include each message's preview (default true); false leaves it out and reads only the headers"),
 	...THREAD_TEXT_PROPS,
+});
+
+/** sender_stats' arguments. */
+const SENDER_STATS_INPUT = z.object({
+	folder: folderProp("Folder to count in (default: INBOX; ignored with all_folders)").optional(),
+	all_folders: switchProp("Count in every folder that search_emails searches with all_folders (default false)"),
+	since_date: textProp("Only emails on or after this date (YYYY-MM-DD)"),
+	before_date: textProp("Only emails before this date (YYYY-MM-DD)"),
+	group_by: z
+		.enum(SENDER_GROUPS)
+		.describe('"address" (default): a count for each From address; "domain": for each domain')
+		.optional(),
 });
 
 /** One message of a read of several folders: with all_folders, and get_thread's. */
@@ -555,13 +575,13 @@ const accountQuery =
 		unanswered ? unansweredQuery(query, config) : query;
 
 /**
- * The read group's tool definitions, in this order: list_folders, list_emails, get_email, search_emails, get_thread.
- * All are read-only. The bounds the descriptions and schemas state are the constants the code applies.
+ * The read group's tool definitions, in this order: list_folders, list_emails, get_email, search_emails, get_thread,
+ * sender_stats. All are read-only. The bounds the descriptions and schemas state are the constants the code applies.
  *
  * @param config The tool list's config. With `stateDir` set, list_emails has new_only and mark_checked and its
  *   description explains them; with an ignore list (hidingHint), list_emails' and search_emails' descriptions say so;
  *   `maxBodyChars` is stated as max_chars' default (get_email) and as include_text's budget (get_thread).
- * @return A new list each call, of the five definitions. Throws TypeError when `config` is null or undefined.
+ * @return A new list each call, of the six definitions. Throws TypeError when `config` is null or undefined.
  */
 export function readTools(config: ReadToolsConfig): ToolSpec[] {
 	const emailsOutput = config.stateDir ? LIST_EMAILS_OUTPUT : FOLDER_OUTPUT;
@@ -684,6 +704,22 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				UNTRUSTED,
 			input: GET_THREAD_INPUT,
 			output: GET_THREAD_OUTPUT,
+			annotations: { readOnlyHint: true },
+		},
+		{
+			name: "sender_stats",
+			description:
+				`Who sends the most mail: senders lists the ${MAX_SENDERS} addresses, or with group_by: "domain" domains, with the most ` +
+				"emails in a folder, each with messages (how many) and newest (when the newest arrived). Reads no text or subject, and is far " +
+				`cheaper than listing the emails. At most ${SENDER_SCAN_LIMIT.toLocaleString("en-US")} emails are counted, the newest first, with all_folders ` +
+				"folder by folder, INBOX first: scan_limit_reached: true then says that there are more, scanned has how many were " +
+				"counted in place of total_matches, and folders_not_scanned lists the folders not reached; narrow the dates for the rest. " +
+				"With all_folders, copies of an email in several folders count once (duplicates_skipped), folders_failed lists folders " +
+				"that couldn't be read, and folder_limit_reached: true says there were more. senders_not_listed counts further senders, and " +
+				"no_sender the emails without a From address. Mail that IGNORE_SENDERS or HIDE_AUTOMATED hides elsewhere counts too. " +
+				"From is what each sender wrote, so it isn't proof of who sent an email. Changes nothing and marks nothing read." +
+				UNTRUSTED,
+			input: SENDER_STATS_INPUT,
 			annotations: { readOnlyHint: true },
 		},
 	];
@@ -944,6 +980,32 @@ export const accountReads: AccountReads = {
 			},
 		};
 	},
+
+	/**
+	 * sender_stats: how many emails each sender sent (countSenders). Folders are opened read-only.
+	 *
+	 * @param args The call's arguments (untrusted): all_folders, folder (default INBOX; not read with all_folders), since_date,
+	 *   before_date and group_by (default "address").
+	 * @return `limit` 0, since no message is listed, and `read`: a promise of the counts, which rejects as withImap and
+	 *   countSenders reject. Throws InputError, before any connection, for the first bad argument in the order above.
+	 */
+	sender_stats(args: SenderStatsArgs): CheckedRead<SenderStats> {
+		const folder = optionalBool(args, "all_folders") === true ? undefined : parseFolder(args.folder, "INBOX");
+		const since = parseDate(args.since_date, "since_date");
+		const before = parseDate(args.before_date, "before_date");
+		const query: SearchObject =
+			since || before ? { ...(since ? { since } : {}), ...(before ? { before } : {}) } : { all: true };
+		const group = optionalString(args, "group_by") ?? "address";
+		if (group !== "address" && group !== "domain") throw new InputError('group_by must be "address" or "domain"');
+		return {
+			limit: 0,
+			/** Counts one account's senders. */
+			read: (config: AccountConfig): Promise<SenderStats> =>
+				withImap(config, (client: ImapFlow): Promise<SenderStats> =>
+					countSenders(client, config, query, { folder, group }),
+				),
+		};
+	},
 };
 
 /**
@@ -1056,5 +1118,17 @@ export const readHandlers = {
 		return withImap(config, (client: ImapFlow): Promise<ThreadResult> =>
 			readThread(client, config, folder, uid, { previews, text }),
 		);
+	},
+
+	/**
+	 * sender_stats: how many emails each sender sent (accountReads.sender_stats).
+	 *
+	 * @param config The account's config.
+	 * @param args The call's arguments (untrusted), as accountReads.sender_stats reads them.
+	 * @return A promise of the counts. It rejects with what accountReads.sender_stats throws, before connecting, and as its
+	 *   `read` rejects.
+	 */
+	async sender_stats(config: AccountConfig, args: SenderStatsArgs): Promise<SenderStats> {
+		return accountReads.sender_stats(args).read(config);
 	},
 };

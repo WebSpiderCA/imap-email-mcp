@@ -120,13 +120,13 @@ Sending and permanent delete are off anyway. The two `false` lines keep them off
 
 ## The tools
 
-| Group         | Tools                                                                     | There when              |
-| ------------- | ------------------------------------------------------------------------- | ----------------------- |
-| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread` | Always                  |
-| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                | Always                  |
-| `organise`    | `move_email`, `mark_email`, `delete_email`                                | Always                  |
-| `send`        | `send_email`, `send_draft`                                                | `ALLOW_SEND=true`       |
-| `attachments` | `list_attachments`, `download_attachment`                                 | `ATTACHMENT_DIR` is set |
+| Group         | Tools                                                                                     | There when              |
+| ------------- | ----------------------------------------------------------------------------------------- | ----------------------- |
+| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` | Always                  |
+| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                | Always                  |
+| `organise`    | `move_email`, `mark_email`, `delete_email`                                                | Always                  |
+| `send`        | `send_email`, `send_draft`                                                                | `ALLOW_SEND=true`       |
+| `attachments` | `list_attachments`, `download_attachment`                                                 | `ATTACHMENT_DIR` is set |
 
 `IMAP_TOOLS` leaves out the groups or tools you don't need, which [saves tokens](docs/guide/saving-tokens.md). The [tool reference](docs/reference/tools.md) has every argument and result, and [How the tools work](docs/reference/tool-behaviour.md) has the rules behind them.
 

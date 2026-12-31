@@ -953,6 +953,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			["search_emails", { subject: "x" }],
 			["get_email", { uid: 1 }],
 			["get_thread", { uid: 1 }],
+			["sender_stats", {}],
 			["list_drafts", {}],
 		];
 		const REFUSED = 'Error: Login failed for account "default": Login failed: authentication failure';

@@ -1,0 +1,221 @@
+/**
+ * IMAP Email MCP Server (Enterprise Fork): who sends the most mail (B78), for sender_stats: a count for each From address or
+ * domain, from the envelopes alone.
+ *
+ * @license MIT
+ */
+
+import type { FetchMessageObject, ImapFlow, SearchObject } from "imapflow";
+
+import type { AccountConfig } from "../types/index.ts";
+import { getErrorMessage } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
+import { isoDate, shortText } from "./format.ts";
+import type { FolderFailure } from "./headerThread.ts";
+import { searchUids } from "./imapClient.ts";
+import { DATE_BATCH } from "./matchScan.ts";
+import { copyShape, messageIdOf } from "./messageIds.ts";
+import { fetchByUid } from "./messageParts.ts";
+import { arrival, searchableFolders } from "./search.ts";
+
+/** What the emails are counted by. */
+export type SenderGroup = "address" | "domain";
+
+/** One sender: how many emails, and when the newest arrived. */
+type SenderCount = { sender: string; messages: number; newest: string | undefined };
+
+/**
+ * sender_stats' result: `senders`, those with the most emails first; `senders_not_listed`, how many more there are;
+ * `no_sender`, the emails without a From address (or domain); `total_matches`, or when not all were counted `scanned`
+ * with `scan_limit_reached`. The folders as search_emails names them.
+ */
+export type SenderStats = {
+	folder?: string;
+	folders_searched?: string[];
+	folder_limit_reached?: true;
+	folders_failed?: FolderFailure[];
+	folders_not_scanned?: string[];
+	group_by: SenderGroup;
+	total_matches?: number;
+	scanned?: number;
+	scan_limit_reached?: true;
+	duplicates_skipped?: number;
+	no_sender?: number;
+	senders: SenderCount[];
+	senders_not_listed?: number;
+};
+
+/** The most senders listed. */
+export const MAX_SENDERS = 50;
+
+/** The most emails counted in one call; config.senderScanLimit lowers it in tests. */
+export const SENDER_SCAN_LIMIT = 10_000;
+
+/** The most characters of a sender shown: an address has at most 320 (RFC 5321). */
+const MAX_SENDER = 320;
+
+/**
+ * Whom an email is counted for.
+ *
+ * @param msg The fetched message: the first address of its envelope's From is read, as its sender wrote it.
+ * @param group Whether to give the address or its domain.
+ * @return The address or domain in lower case; undefined without one.
+ */
+function senderOf(msg: Pick<FetchMessageObject, "envelope">, group: SenderGroup): string | undefined {
+	const address = (msg.envelope?.from?.[0]?.address ?? "").trim().toLowerCase();
+	return (group === "domain" ? address.slice(address.lastIndexOf("@") + 1) : address) || undefined;
+}
+
+/**
+ * SenderTally: the emails counted in one call, over all its folders. Make one for each account and call.
+ */
+class SenderTally {
+	private readonly group: SenderGroup;
+	/** Whether copies of an email in more than one folder count once. */
+	private readonly isOnce: boolean;
+	/** Each sender's emails, and when the newest arrived, in milliseconds. */
+	private readonly senders: Map<string, { messages: number; newest: number }>;
+	/** What tells an email from others: its Message-ID, From, Subject and Date. */
+	private readonly seen: Set<string>;
+	private duplicates: number;
+	private unnamed: number;
+
+	/**
+	 * Create it, with nothing counted.
+	 *
+	 * @param group What to count by.
+	 * @param isOnce Whether copies of an email in more than one folder count once.
+	 */
+	public constructor(group: SenderGroup, isOnce: boolean) {
+		this.group = group;
+		this.isOnce = isOnce;
+		this.senders = new Map();
+		this.seen = new Set();
+		this.duplicates = 0;
+		this.unnamed = 0;
+	}
+
+	/**
+	 * Count an email.
+	 *
+	 * @param msg The fetched message, with its envelope and internal date.
+	 */
+	public add(msg: FetchMessageObject): void {
+		const id = this.isOnce ? messageIdOf(msg) : "";
+		if (id) {
+			const key = `${id} ${copyShape(msg)}`;
+			if (this.seen.has(key)) {
+				this.duplicates++;
+				return;
+			}
+			this.seen.add(key);
+		}
+		const sender = senderOf(msg, this.group);
+		if (sender === undefined) {
+			this.unnamed++;
+			return;
+		}
+		const counted = this.senders.get(sender) ?? { messages: 0, newest: 0 };
+		counted.messages++;
+		counted.newest = Math.max(counted.newest, arrival(msg));
+		this.senders.set(sender, counted);
+	}
+
+	/**
+	 * The counts as the result gives them.
+	 *
+	 * @return The senders with the most emails first, of equal ones the one with the newest email; each count besides them
+	 *   only when it isn't 0.
+	 */
+	public getResult(): Pick<SenderStats, "duplicates_skipped" | "no_sender" | "senders" | "senders_not_listed"> {
+		const sorted = [...this.senders].sort(([, a], [, b]) => b.messages - a.messages || b.newest - a.newest);
+		return {
+			...(this.duplicates ? { duplicates_skipped: this.duplicates } : {}),
+			...(this.unnamed ? { no_sender: this.unnamed } : {}),
+			senders: sorted.slice(0, MAX_SENDERS).map(([sender, { messages, newest }]) => ({
+				sender: shortText(sender, MAX_SENDER) as string,
+				messages,
+				newest: newest ? isoDate(new Date(newest)) : undefined,
+			})),
+			...(sorted.length > MAX_SENDERS ? { senders_not_listed: sorted.length - MAX_SENDERS } : {}),
+		};
+	}
+}
+
+/**
+ * sender_stats: who sent the emails in a folder, or in those that search_emails searches with all_folders. The newest
+ * SENDER_SCAN_LIMIT are counted, folder by folder with INBOX first; only their envelopes are read, and every folder is
+ * opened read-only.
+ *
+ * @param client The connected client.
+ * @param config The account's config: its Trash override, and the tests' senderScanLimit.
+ * @param query Which emails count.
+ * @param options `folder`, or undefined for all folders, and `group`.
+ * @return A promise of the counts. It rejects as openFolder, searchUids and fetchByUid reject for the one folder; with all
+ *   folders as searchableFolders rejects, and with a folder's error when the connection is lost.
+ */
+export async function countSenders(
+	client: ImapFlow,
+	config: Pick<AccountConfig, "folders" | "senderScanLimit">,
+	query: SearchObject,
+	{ folder, group }: { folder: string | undefined; group: SenderGroup },
+): Promise<SenderStats> {
+	const tally = new SenderTally(group, folder === undefined);
+	/** How many more emails may be read. */
+	let left = config.senderScanLimit ?? SENDER_SCAN_LIMIT;
+	let scanned = 0;
+	let isCut = false;
+	/**
+	 * Counts the newest emails of a folder, as many as may still be read. A folder that fails counts for nothing.
+	 *
+	 * @param path The folder.
+	 * @return A promise that resolves once they are counted. Rejects as openFolder, searchUids and fetchByUid reject.
+	 */
+	const count = async (path: string): Promise<void> => {
+		await openFolder(client, path, { readOnly: true });
+		const uids = (await searchUids(client, query, path)).sort((a, b) => b - a);
+		const chosen = uids.slice(0, left);
+		const rows: FetchMessageObject[] = [];
+		for (let i = 0; i < chosen.length; i += DATE_BATCH) {
+			const batch = chosen.slice(i, i + DATE_BATCH);
+			left -= batch.length;
+			rows.push(...(await fetchByUid(client, batch, { envelope: true, internalDate: true })));
+		}
+		for (const msg of rows) tally.add(msg);
+		scanned += chosen.length;
+		isCut ||= chosen.length < uids.length;
+	};
+	const places: Partial<SenderStats> = {};
+	if (folder !== undefined) {
+		places.folder = folder;
+		await count(folder);
+	} else {
+		const { folders, more } = await searchableFolders(client, config, false);
+		const failed: FolderFailure[] = [];
+		const notScanned: string[] = [];
+		places.folders_searched = [];
+		for (const path of folders) {
+			if (left <= 0) {
+				notScanned.push(path);
+				continue;
+			}
+			try {
+				await count(path);
+				places.folders_searched.push(path);
+			} catch (err) {
+				if (!client.usable) throw err;
+				failed.push({ folder: path, error: getErrorMessage(err) });
+			}
+		}
+		if (more) places.folder_limit_reached = true;
+		if (failed.length) places.folders_failed = failed;
+		if (notScanned.length) places.folders_not_scanned = notScanned;
+	}
+	isCut ||= places.folders_not_scanned !== undefined;
+	return {
+		...places,
+		group_by: group,
+		...(isCut ? { scanned, scan_limit_reached: true } : { total_matches: scanned }),
+		...tally.getResult(),
+	};
+}

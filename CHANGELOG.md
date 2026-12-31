@@ -21,6 +21,7 @@ cut with.
 - **Who an email is really from.** `get_email` and `get_thread` give your mail server's SPF, DKIM and DMARC results (`authentication`), its spam score (`spam`), and whether a reply or unsubscribing goes to another domain than
   From's. A sender can write the same headers, so they count only where your mail server must have written them. The new settings `AUTHSERV_ID` and `SPAM_HEADERS` say which are its own when they stand elsewhere. (B76)
 - **Read an email by its Message-ID.** `get_email` takes `message_id` in place of `uid` and `folder`, and finds the email also after it was moved. When several have the ID, the one that arrived first is read. (B77)
+- **Who sends you the most mail.** The new tool `sender_stats` counts the emails of each address or domain, in a folder or in all, and between two dates. It reads only the headers. It is in the `read` group. (B78)
 
 ### Changed
 

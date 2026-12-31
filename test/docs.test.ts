@@ -409,6 +409,7 @@ describe("the tool reference (B74)", () => {
 			if (value) defaults.set(value, (defaults.get(value) ?? 0) + 1);
 		}
 		assert.deepEqual([...defaults.keys()].sort(), [
+			'"address"',
 			'"json"',
 			'"text"',
 			"0",
