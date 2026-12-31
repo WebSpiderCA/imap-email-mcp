@@ -46,6 +46,7 @@ import {
 	parseSender,
 	recipientsArg,
 	refuseUnwritable,
+	ownForm,
 	sameForm,
 	senderAddress,
 } from "./recipients.ts";
@@ -752,38 +753,45 @@ export async function forwardContext(
 }
 
 /**
- * The account's own addresses, lower-case: the address in EMAIL_FROM, SEND_AS's (B90), SMTP_USER and IMAP_USER. A computed reply never
- * goes to them. The owner's other accounts' addresses are not among them (ownerAddresses): one in a message's To or Cc
- * may be there on purpose, so a reply_all keeps it. The logins are compared whole: one that isn't an address matches
- * no recipient.
+ * The account's own addresses as they are set: the address in EMAIL_FROM, SMTP_USER, IMAP_USER, and SEND_AS's (B90).
  *
  * @param config The account's config: EMAIL_FROM (`from`), SEND_AS, SMTP_USER and IMAP_USER.
- * @return The addresses EMAIL_FROM holds (nodemailer's addressparser, groups flattened) and each login that isn't
- *   blank, each trimmed and lower-case.
+ * @return The addresses EMAIL_FROM holds (nodemailer's addressparser, groups flattened), each login that isn't blank, and
+ *   SEND_AS's, each trimmed.
  */
-export function ownAddresses(config: OwnConfig): Set<string> {
-	const own: Set<string> = new Set();
-	for (const a of addressparser(String(config.from || ""), { flatten: true })) {
-		if (a.address) own.add(a.address.trim().toLowerCase());
-	}
-	for (const login of [config.smtp.user, config.imap.user]) {
-		if (login && String(login).trim()) own.add(String(login).trim().toLowerCase());
-	}
-	for (const { address } of config.sendAs ?? []) own.add(address.toLowerCase());
-	return own;
+function writtenAddresses(config: OwnConfig): string[] {
+	return [
+		...addressparser(String(config.from || ""), { flatten: true }).map((a) => a.address),
+		config.smtp.user,
+		config.imap.user,
+		...(config.sendAs ?? []).map((a) => a.address),
+	]
+		.map((address) => String(address ?? "").trim())
+		.filter(Boolean);
 }
+
+/**
+ * The account's own addresses (writtenAddresses), to compare others with. A computed reply never goes to them. The owner's other
+ * accounts' addresses are not among them (ownerAddresses): one in a message's To or Cc may be there on purpose, so a reply_all
+ * keeps it. The logins are compared whole: one that isn't an address matches no recipient.
+ *
+ * @param config The account's config, as writtenAddresses reads it.
+ * @return Each address in ownForm; compare only what is in that form too.
+ */
+export const ownAddresses = (config: OwnConfig): Set<string> => new Set(writtenAddresses(config).map(ownForm));
 
 /**
  * Find the sender that an address stands for, among those the account may send as.
  *
  * @param config The account's config: EMAIL_FROM and SEND_AS.
- * @param address The address, in any letter case.
+ * @param address The address, in any form that ownForm takes for the same.
  * @return EMAIL_FROM as it is set, or the entry of SEND_AS; undefined when it is neither.
  */
 export function findSender(config: SenderConfig, address: string): Sender {
-	const wanted = address.toLowerCase();
-	if (senderAddress(config.from)?.toLowerCase() === wanted) return config.from;
-	return config.sendAs?.find((a) => a.address.toLowerCase() === wanted);
+	const wanted = ownForm(address);
+	const main = senderAddress(config.from);
+	if (main !== undefined && ownForm(main) === wanted) return config.from;
+	return config.sendAs?.find((a) => ownForm(a.address) === wanted);
 }
 
 /**
@@ -822,7 +830,7 @@ export function chooseSender(config: SenderConfig, args: ToolArgs, reply?: Pick<
 		return name ? { name, address: addressOf(found) ?? address } : found;
 	}
 	if (!reply || !config.replyFromAlias || !config.sendAs) return config.from;
-	const got = [...reply.to, ...reply.cc].map((a) => a.address.toLowerCase());
+	const got = [...reply.to, ...reply.cc].map((a) => ownForm(a.address));
 	const main = ownAddresses({ ...config, sendAs: null });
 	if (got.some((address) => main.has(address))) return config.from;
 	const alias = got.find((address) => findSender(config, address) !== undefined);
@@ -830,7 +838,7 @@ export function chooseSender(config: SenderConfig, args: ToolArgs, reply?: Pick<
 }
 
 /**
- * Every address of the owner, lower-case (B67): the account's own (ownAddresses) and, with several accounts, the other
+ * Every address of the owner, in ownForm (B67): the account's own (ownAddresses) and, with several accounts, the other
  * accounts'. Only for telling the owner's mail from someone else's here: never for choosing a reply's recipients, and
  * never sent to a mail server (D55).
  *
@@ -841,26 +849,26 @@ export const ownerAddresses = (config: OwnerConfig): Set<string> =>
 	new Set([...ownAddresses(config), ...(config.otherOwnAddresses ?? [])]);
 
 /**
- * The account's own addresses that a SEARCH FROM may take (B25's unanswered): ownAddresses' entries with an @. A login
+ * The account's own addresses that a SEARCH FROM may take (B25's unanswered): writtenAddresses' entries with an @, in lower case. A login
  * that isn't an address ("jsmith") is left out: SEARCH FROM matches a substring, so it would hide every sender whose
  * From holds it. Never the owner's other accounts' addresses: no mail server is told another account's (D55).
  *
  * @param config The account's config, as ownAddresses reads it.
- * @return The entries with an @, in ownAddresses' order.
+ * @return The entries with an @, in writtenAddresses' order, each once.
  */
 export const ownSearchAddresses = (config: OwnConfig): string[] =>
-	[...ownAddresses(config)].filter((a) => a.includes("@"));
+	[...new Set(writtenAddresses(config).map((a) => a.toLowerCase()))].filter((a) => a.includes("@"));
 
 /**
  * Whether a fetched message is from one of the owner's addresses, by its envelope's From.
  *
  * @param msg The fetched message (its envelope; untrusted).
- * @param own The addresses to look for, lower-case (ownerAddresses, or only the other accounts': matchScan).
- * @return true when an address of its From, trimmed and lower-case, is in `own`; false otherwise (no envelope or
+ * @param own The addresses to look for, in ownForm (ownerAddresses, or only the other accounts': matchScan).
+ * @return true when an address of its From is in `own`; false otherwise (no envelope or
  *   From too).
  */
 export const fromOwner = (msg: Pick<FetchMessageObject, "envelope">, own: ReadonlySet<string>): boolean =>
-	(msg.envelope?.from || []).some((a) => a.address && own.has(String(a.address).trim().toLowerCase()));
+	(msg.envelope?.from || []).some((a) => a.address && own.has(ownForm(String(a.address))));
 
 /** The most characters (code points) of an entry of the original that leftOut quotes. */
 const MAX_QUOTED_ENTRY = 200;
@@ -898,15 +906,15 @@ function replyRecipients(
 	{ replyAll, to, cc }: ReplyRecipientsOptions,
 ): ReplyRecipients {
 	const taken = new Set(ownAddresses(config));
-	/** The recipients not taken yet, compared without case; each is taken from then on. */
+	/** The recipients not taken yet, compared by ownForm; each is taken from then on. */
 	const take = (list: Recipient[]): Recipient[] =>
 		list.filter((a) => {
-			const key = a.address.toLowerCase();
+			const key = ownForm(a.address);
 			if (taken.has(key)) return false;
 			taken.add(key);
 			return true;
 		});
-	for (const a of flatRecipients(to ?? [])) taken.add(a.address.toLowerCase());
+	for (const a of flatRecipients(to ?? [])) taken.add(ownForm(a.address));
 	const { missed, replyTo } = reply;
 	// Everyone who gets it, whichever field they are in.
 	const heard = [
@@ -933,7 +941,7 @@ function replyRecipients(
 			const offered = [...reply.replyTo, ...(replyAll ? [...reply.to, ...reply.cc] : [])];
 			// Without reply_all, the original's To or Cc may still have someone else to reply to (B12, B3 N4: D19).
 			const own = ownAddresses(config);
-			const hasOthers = !replyAll && [...reply.to, ...reply.cc].some((a) => !own.has(a.address.toLowerCase()));
+			const hasOthers = !replyAll && [...reply.to, ...reply.cc].some((a) => !own.has(ownForm(a.address)));
 			const advice = hasOthers
 				? "Give to, or give reply_all: true to reply to the original's other recipients."
 				: "Give to.";

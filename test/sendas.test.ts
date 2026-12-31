@@ -4,7 +4,7 @@ import { simpleParser } from "mailparser";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
-import { chooseSender, ownerAddresses } from "../src/lib/compose.ts";
+import { chooseSender, fromOwner, ownerAddresses } from "../src/lib/compose.ts";
 import { loadConfig, MAX_SEND_AS, validateConfig } from "../src/lib/config.ts";
 import type { AccountConfig } from "../src/types/index.ts";
 import type { MockImapServer } from "./support/hoodiecrow.ts";
@@ -82,6 +82,7 @@ describe("SEND_AS (B90)", () => {
 			["help@example.com", "help@example.com", "help@example.com"],
 			["me@example.com", '"Me" <me@example.com>', "me@example.com"],
 			["Boss <me@example.com>", '"Boss" <me@example.com>', "me@example.com"],
+			["sales@example.com (Ann)", '"Ann" <Sales@example.com>', "Sales@example.com"],
 		] as const) {
 			const res = await call(mcp, "send_email", { ...message, ...(from === undefined ? {} : { from }) });
 			assert.equal(res.from, address, res.error);
@@ -102,6 +103,8 @@ describe("SEND_AS (B90)", () => {
 				"sales@example.com help@example.com",
 				"team: sales@example.com, help@example.com;",
 				"undisclosed:;",
+				"team: sales@example.com;",
+				"\u017fales@example.com",
 				"Sales",
 			]) {
 				const refused = await call(mcp, tool, { to: "a@x.com", subject: "s", body: "b", from });
@@ -130,6 +133,31 @@ describe("SEND_AS (B90)", () => {
 		const sent = await call(mcp, "send_draft", { uid: other.new_uid });
 		assert.equal(sent.from, "help@example.com", sent.error);
 		assert.deepEqual(await lastFrom(), ["help@example.com", "help@example.com"]);
+	});
+
+	it("an address whose domain has other letters is the same one in either form", async (t) => {
+		const env = envFor(port, { ...sendEnv(smtp), EMAIL_FROM: "Me <me@xn--mnchen-3ya.example>" });
+		const client = await connectMcp({
+			...env,
+			SEND_AS: "Verkauf <sales@xn--exmple-cua.com>",
+			REPLY_FROM_ALIAS: "true",
+		});
+		t.after(() => client.close());
+		const text = { to: "a@x.com", subject: "i", body: "b" };
+		for (const [from, address] of [
+			["sales@ex\u00e4mple.com", "sales@xn--exmple-cua.com"],
+			["me@m\u00fcnchen.example", "me@xn--mnchen-3ya.example"],
+		]) {
+			const made = await call(client, "create_draft", { ...text, from });
+			assert.equal(made.from, address, made.error);
+			const kept = await call(client, "update_draft", { uid: made.uid, body: "c" });
+			assert.deepEqual([kept.from, kept.from_changed], [address, undefined], kept.error);
+			const sent = await call(client, "send_draft", { uid: kept.new_uid });
+			assert.equal(sent.from, address, sent.error);
+			// The mock SMTP server gives the domain in its letters, whichever form it got.
+			assert.equal((await lastFrom())[1], from);
+			assert.match(smtp.received.at(-1)?.raw ?? "", new RegExp(`^From: \\S+ <${address}>`, "m"));
+		}
 	});
 
 	it("a stored draft from an address that isn't the account's is sent and updated as before", async () => {
@@ -175,6 +203,19 @@ describe("SEND_AS (B90)", () => {
 		assert.equal(res.to, "ann@x.com, bob@x.com", res.error);
 		const own = ownerAddresses(accountOf({ IMAP_HOST: "h", IMAP_USER: "me@example.com", IMAP_PASSWORD: "p", SEND_AS }));
 		assert.ok(own.has("sales@example.com") && own.has("help@example.com"));
+		// A long s, which full Unicode takes for an "s" in upper case, and a Kelvin sign, which it takes for a "K".
+		const kate = accountOf({
+			IMAP_HOST: "h",
+			IMAP_USER: "me@example.com",
+			IMAP_PASSWORD: "p",
+			SEND_AS: "kate@example.com",
+		});
+		assert.throws(() => chooseSender(kate, { from: "\u212aate@example.com" }), /own addresses/);
+		assert.equal(
+			fromOwner({ envelope: { from: [{ address: "\u212aate@example.com" }] } }, ownerAddresses(kate)),
+			false,
+		);
+		assert.equal(fromOwner({ envelope: { from: [{ address: "KATE@example.com" }] } }, ownerAddresses(kate)), true);
 	});
 });
 
@@ -199,6 +240,8 @@ describe("SEND_AS and REPLY_FROM_ALIAS as settings (B90)", () => {
 		for (const [value, problem] of [
 			["a@x.com, secret", "SEND_AS entry 2 isn't one address"],
 			["a@x.com secret@x.com", "SEND_AS entry 1 isn't one address"],
+			["team: a@x.com;", "SEND_AS entry 1 isn't one address"],
+			["a@xn--exmple-cua.com, A@ex\u00e4mple.com", "SEND_AS entry 2 is there twice"],
 			["a@x.com,,b@x.com", "SEND_AS has an empty entry"],
 			["a@x.com,", "SEND_AS has an empty entry"],
 			['"secret <a@x.com>', "a double quote without its pair"],
@@ -206,6 +249,7 @@ describe("SEND_AS and REPLY_FROM_ALIAS as settings (B90)", () => {
 			[many, `SEND_AS has ${MAX_SEND_AS + 1} addresses; the most is ${MAX_SEND_AS}`],
 		] as const) {
 			const text = problemsOf({ SEND_AS: value });
+			assert.equal(accountOf({ ...BASE, SEND_AS: value }).sendAs, null, value);
 			assert.ok(text.includes(problem), `${value}: ${text}`);
 			assert.doesNotMatch(text, /secret/i);
 		}

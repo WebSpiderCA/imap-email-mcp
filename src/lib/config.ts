@@ -27,7 +27,7 @@ import { STATE_FILE, stateDirProblem } from "./checkState.ts";
 import { ownAddresses } from "./compose.ts";
 import { logFileNames, logFileProblem } from "./logFile.ts";
 import { LOG_LEVELS, Logger } from "./logger.ts";
-import { parseSender, quotedSender, senderAddress } from "./recipients.ts";
+import { ownForm, parseSender, quotedSender, senderAddress } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { LOCK_FOLDER } from "./stateLock.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
@@ -317,12 +317,13 @@ function envSendAs(env: NodeJS.ProcessEnv, invalid: string[]): AccountConfig["se
 		return null;
 	}
 	const found: NonNullable<AccountConfig["sendAs"]> = [];
+	const known = new Set<string>();
 	for (const [i, entry] of entries.entries()) {
 		try {
 			const { name, address } = parseSender(quotedSender(entry.trim()));
-			if (found.some((a) => a.address.toLowerCase() === address.toLowerCase()))
-				invalid.push(`SEND_AS entry ${i + 1} is there twice`);
-			found.push({ name, address });
+			if (known.has(ownForm(address))) invalid.push(`SEND_AS entry ${i + 1} is there twice`);
+			else found.push({ name, address });
+			known.add(ownForm(address));
 		} catch {
 			// The parser's error quotes the entry, which a startup message doesn't.
 			invalid.push(`SEND_AS entry ${i + 1} isn't one address, such as sales@example.com or Sales <sales@example.com>`);

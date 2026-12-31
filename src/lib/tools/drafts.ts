@@ -50,7 +50,7 @@ import { MAX_READ_MIB, publicMessage, readMessage, unreadEntries } from "../mess
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
 import { originalMessage, removeOne } from "../move.ts";
-import { emptyGroup, findUnwritable, recipientsArg } from "../recipients.ts";
+import { emptyGroup, findUnwritable, ownForm, recipientsArg } from "../recipients.ts";
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
 import { MAX_QUOTED_NAME, refuseNameless, splitHeaders } from "../send.ts";
@@ -618,9 +618,10 @@ export const draftHandlers = {
 			}
 			// A draft another program saved may be from an address that this account may not send as: it is from EMAIL_FROM then.
 			const oldFrom = keptAddresses(p.from)?.[0];
-			const isKept = config.sendAs && oldFrom && findSender(config, oldFrom.address) !== undefined;
-			const from = givenFrom ?? (isKept ? oldFrom : config.from);
-			const isFromChanged = oldFrom?.address.toLowerCase() !== addressOf(from)?.toLowerCase();
+			const own = config.sendAs && oldFrom ? addressOf(findSender(config, oldFrom.address)) : undefined;
+			// The name as the draft has it, and the address as the owner wrote it.
+			const from = givenFrom ?? (oldFrom && own ? { name: oldFrom.name, address: own } : config.from);
+			const isFromChanged = ownForm(oldFrom?.address ?? "") !== ownForm(addressOf(from) ?? "");
 			// The new version is a new message to every mail program, and send_draft would send it.
 			const sentBefore =
 				sentDrafts.describeSend(claim, { folder, uidValidity: validity, source: old._source }) ??

@@ -312,18 +312,36 @@ function lostAddress(line: string, read: Set<string>): string | undefined {
 const ADDRESS_AS_NAME = /^\s*[^\s<>(),;:"]+(?=\s*<)/;
 
 /**
- * An address in the one form that two readings of it share: without needless quotes or blanks, in lower case, and a domain
+ * A text with the letters A to Z in lower case and no other changed: in full Unicode the Kelvin sign would become a "k", and the
+ * address of someone else the owner's.
+ *
+ * @param text An address, or a part of one.
+ * @return It in lower case.
+ */
+const lowerAscii = (text: string): string => text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+
+/**
+ * An address in the one form that two readings of it share: without needless quotes or blanks, A to Z in lower case, and a domain
  * in other letters than ASCII as mail servers have it (`xn--...`), while mailparser gives its letters.
  *
  * @param address The address, from the envelope or as mailparser gives it.
  * @return It in that form, only to compare.
  */
 export function sameForm(address: string): string {
-	const plain = unquoted(address).toLowerCase();
+	const plain = lowerAscii(unquoted(address));
 	const at = plain.lastIndexOf("@");
 	const domain = plain.slice(at + 1).replace(/\s/g, "");
 	return `${plain.slice(0, Math.max(at, 0)).trim()}@${domainToASCII(domain) || domain}`;
 }
+
+/**
+ * What the account's own addresses are compared by: sameForm, but a login that is no address stays as it is.
+ *
+ * @param address The address, or a mail login.
+ * @return It in that form, only to compare.
+ */
+export const ownForm = (address: string): string =>
+	address.includes("@") ? sameForm(address.trim()) : lowerAscii(address.trim());
 
 /**
  * The addresses in an entry of a received email that isn't one recipient, as in `Ann <ann@x.com> Bob <bob@x.com>`.
@@ -420,10 +438,12 @@ export function recipientsArg<Args extends ToolArgs>(
  * One sender in a text: a call's `from`, or an entry of SEND_AS (B90).
  *
  * @param text An address, with a name if wanted.
- * @return The sender. Throws InputError when it can't be read as recipientsArg reads one, or isn't exactly one address.
+ * @return The sender; a comment after a bare address is its name, as for a recipient. Throws InputError when it can't be read as
+ *   recipientsArg reads one, or isn't exactly one address; a group isn't, also with one member.
  */
 export function parseSender(text: string): Recipient {
-	const list = LINE_BREAKS.test(text.trim()) ? [] : parseLine("from", text);
+	const isGroup = addressparser(text).some((entry) => entry.group);
+	const list = isGroup || LINE_BREAKS.test(text.trim()) ? [] : parseLine("from", text);
 	const [sender, ...others] = list;
 	if (sender === undefined || typeof sender === "string" || others.length)
 		throw new InputError("from must be one address, such as Sales <sales@example.com>");

@@ -26,6 +26,7 @@ import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
 import { copyShape, firstId, messageIdOf } from "./messageIds.ts";
 import { fetchPreviews } from "./messageParts.ts";
 import { messageTexts, type ShownText, type TextOptions } from "./messageTexts.ts";
+import { ownForm } from "./recipients.ts";
 import { messageWithoutAdvice } from "./refusals.ts";
 import { arrival, summarize } from "./search.ts";
 import { NO_HEADERS, readSenderChecks, type SenderCheckConfig, type SenderChecks } from "./senderChecks.ts";
@@ -409,9 +410,7 @@ export async function newerInThread(
 	// Where a reply to it would go (compose.ts's rule: its Reply-To, else its From, less this account's own addresses and
 	// repeats, as replyRecipients takes them; 2.3 review), and whether that Reply-To isn't its From (as sets).
 	const taken = ownAddresses(config);
-	const to = (replyTo.length ? replyTo : fromAddresses).filter(
-		(a) => !taken.has(a.toLowerCase()) && taken.add(a.toLowerCase()),
-	);
+	const to = (replyTo.length ? replyTo : fromAddresses).filter((a) => !taken.has(ownForm(a)) && taken.add(ownForm(a)));
 	/** Addresses as a set, in lower case, to compare two lists whatever their order and case. */
 	const lower = (list: readonly string[]): Set<string> => new Set(list.map((a) => a.toLowerCase()));
 	const [fromSet, replySet] = [lower(fromAddresses), lower(replyTo)];
