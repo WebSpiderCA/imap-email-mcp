@@ -16,3 +16,7 @@ them as such already. Without them, the same fault would stay for those language
 ## Tests
 
 `test/subjects.test.ts`.
+
+## Review
+
+**omp's full review** (3c63708): approved. It had five nits, all in documents, and all are fixed.

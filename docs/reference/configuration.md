@@ -530,7 +530,7 @@ Most of a reply is what it repeats: the conversation below it, a signature, "Sen
 
 ### What is cut
 
-In this order. The rules know only the English forms, so `Von:` or `Le … a écrit` stays.
+In this order. The rules for what is cut know only the English forms, so `Von:` or `Le … a écrit` stays.
 
 1. **An Outlook header** (`header_block`), and all below it: a line `-----Original Message-----`, or a `From:` line with `Sent:` (or `Date:`) and `Subject:` in the next five lines. A line of underscores above it goes too.
 2. **The quote at the end** (`quoted`): the last lines that start with `>`, with the `On … wrote:` or `Name <address> wrote:` above them, also when a signature or a line of a mail program follows. When the sender wrote below quoted lines, those stay, and the result has `kept_inline_quotes: true`.
