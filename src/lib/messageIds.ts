@@ -61,6 +61,23 @@ export const replyableId = (id: string): boolean =>
 export const firstId = (value: unknown): string | undefined => extractMessageIds(value).find(replyableId);
 
 /**
+ * An email's own ID, as get_email gives it and finds it by: the one that get_thread gives (firstId), or where the header has
+ * none in angle brackets, or only longer ones, its first word.
+ *
+ * @param value The Message-ID header's text, or nothing.
+ * @return The ID with its angle brackets, without a comment or anything else after it; `undefined` when the text is empty.
+ */
+export function ownId(value: unknown): string | undefined {
+	const first = firstId(value);
+	if (first !== undefined) return first;
+	const word = String(value ?? "")
+		.replace(/[<>]/g, " ")
+		.trim()
+		.split(/\s+/)[0];
+	return word ? `<${word}>` : undefined;
+}
+
+/**
  * A fetched message's Message-ID, trimmed, or '' without one.
  *
  * @param msg The fetched message (its envelope is read).

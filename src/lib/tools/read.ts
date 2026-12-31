@@ -33,6 +33,7 @@ import {
 import { withImap } from "../imapClient.ts";
 import { ATTACHMENT_SCAN_LIMIT, SCAN_BATCH } from "../matchScan.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
+import { findByMessageId, type LookupNotes, parseMessageId } from "../messageLookup.ts";
 import {
 	type hidingRules,
 	listingChecks,
@@ -55,6 +56,7 @@ import {
 	parseUid,
 	parseWindow,
 	searchText,
+	textArg,
 } from "../validation.ts";
 import {
 	failedFolders,
@@ -157,7 +159,7 @@ type SearchResult = Fits<
 >;
 
 /** get_email's result: the message, without mailparser's own object. */
-type EmailResult = ReturnType<typeof publicMessage> & SenderChecks;
+type EmailResult = ReturnType<typeof publicMessage> & SenderChecks & LookupNotes;
 
 /** get_thread's result: the conversation. */
 type ThreadResult = Fits<Awaited<ReturnType<typeof readThread>>, typeof GET_THREAD_OUTPUT>;
@@ -272,6 +274,15 @@ const SENDER_CHECKS_HINT =
 	"From's, which is common in newsletters. spam is what the mail server's filter said (is_spam, its score, the threshold from " +
 	"which it is spam; scl is Microsoft's level): a low score proves nothing. ";
 
+/** get_email's word on message_id (B77). */
+const MESSAGE_ID_HINT =
+	"message_id finds the email in any folder that search_emails searches with all_folders, also after it was moved; its " +
+	"folder and uid are in the result. When several have the ID, the one that arrived first is read and also_in lists the " +
+	"others (also_in_not_listed counts more). duplicate_message_id: true means that one of them has a different From, Subject " +
+	"or Date: anyone can send an email with an ID that another has. folders_failed, folder_limit_reached and matches_not_checked: " +
+	"some folders or emails weren't checked, so an earlier one may be there. An ID with quotes, backslashes or letters outside " +
+	"ASCII, or of over 900 characters, can't be looked for: use uid and folder. ";
+
 /** get_email's word on trim (B26). */
 const GET_EMAIL_TRIM_HINT =
 	`trim: true cuts what replies repeat from the text: ${TRIM_RULES}; trim: false (the default) shows it all. ${TRIM_CAVEAT} ` +
@@ -338,8 +349,9 @@ const LIST_EMAILS_INPUT = z.object({
 
 /** get_email's arguments (windowInput adds max_chars' description). */
 const GET_EMAIL_INPUT = z.object({
-	uid: uidProp(),
+	uid: uidProp().optional(),
 	folder: folderProp().optional(),
+	message_id: textProp("The email's Message-ID, such as <abc@example.com>, instead of uid and folder"),
 	include_html: switchProp("Also return the HTML body (default false)"),
 	trim: switchProp("Cut the quoted history, header blocks, signature and mobile footer from the text (default false)"),
 	...windowProps,
@@ -583,7 +595,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 		{
 			name: "get_email",
 			description:
-				"Read one email by UID: headers, plain text and attachments (index, filename, type, size; embedded: true for an " +
+				"Read one email by its uid and folder, or by its message_id: headers, plain text and attachments (index, filename, type, size; embedded: true for an " +
 				"image shown inside the HTML rather than attached; body_part: true for a further text part shown as part of the " +
 				"text or HTML; signature: true for a signed message's signature; none of those three is an attachment, though " +
 				"each can be saved by index; when the server gives no message structure the list is " +
@@ -595,6 +607,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"html_skipped says why HTML that belongs in the text is missing from it; include_html still gives that HTML. " +
 				`An email over ${MAX_READ_MIB} is refused (its attachments can still be saved with download_attachment). ` +
 				SENDER_CHECKS_HINT +
+				MESSAGE_ID_HINT +
 				GET_EMAIL_TRIM_HINT +
 				"Does not mark it as read." +
 				UNTRUSTED,
@@ -965,23 +978,34 @@ export const readHandlers = {
 
 	/**
 	 * get_email: one message, read whole and given in windows (readMessage). The UID is one validated UID, never a range
-	 * or `*`.
+	 * or `*`; with message_id it is the one that findByMessageId finds.
 	 *
 	 * @param config The account's config: its IMAP settings and MAX_BODY_CHARS (max_chars' default).
-	 * @param args The call's arguments (untrusted): uid, folder (default INBOX), max_chars, offset, html_offset, trim
+	 * @param args The call's arguments (untrusted): uid and folder (default INBOX), or message_id; max_chars, offset, html_offset, trim
 	 *   (default false) and include_html (default false).
-	 * @return A promise of the message. It rejects, before connecting, with InputError for the first bad one of uid,
-	 *   folder, max_chars, offset, html_offset, trim and include_html, in that order; then as withImap and
+	 * @return A promise of the message. It rejects, before connecting, with InputError for message_id with uid or folder, then
+	 *   for the first bad one of message_id, uid, folder, max_chars, offset, html_offset, trim and include_html, in that order; then as withImap, findByMessageId and
 	 *   readMessage reject (a message over MAX_READ_BYTES is an InputError); and with InputError when the folder has no
 	 *   such message.
 	 */
 	async get_email(config: AccountConfig, args: ArgsOf<typeof GET_EMAIL_INPUT>): Promise<EmailResult> {
-		const uid = parseUid(args.uid);
-		const folder = parseFolder(args.folder, "INBOX");
+		const givenId = textArg(args, "message_id");
+		if (
+			givenId !== undefined &&
+			[optionalString(args, "uid"), optionalString(args, "folder")].some((v) => v !== undefined)
+		)
+			throw new InputError("Give message_id alone, or uid with folder: message_id finds the email in any folder");
+		const messageId = givenId === undefined ? undefined : parseMessageId(givenId);
+		const place =
+			messageId === undefined ? { uid: parseUid(args.uid), folder: parseFolder(args.folder, "INBOX") } : undefined;
 		const { maxChars, offset, htmlOffset } = parseWindow(config, args);
 		const trim = optionalBool(args, "trim") === true;
 		const includeHtml = optionalBool(args, "include_html") === true;
 		return withImap(config, async (client: ImapFlow): Promise<EmailResult> => {
+			// One of the two is set.
+			const { uid, folder, notes } = place
+				? { ...place, notes: {} }
+				: await findByMessageId(client, config, messageId as string);
 			const msg = await readMessage(client, folder, uid, {
 				maxChars,
 				offset,
@@ -990,7 +1014,7 @@ export const readHandlers = {
 				trim,
 			});
 			if (!msg) throw new InputError(`No message with UID ${uid} in "${folder}"`);
-			return { ...publicMessage(msg), ...(await senderChecks(client, config, msg._raw)) };
+			return { ...publicMessage(msg), ...notes, ...(await senderChecks(client, config, msg._raw)) };
 		});
 	},
 

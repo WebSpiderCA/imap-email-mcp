@@ -42,10 +42,10 @@ the tag `v3.1.0`, the GitHub Release and the email.
 |---|---|---|---|---|
 | **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | [B103](specs/B103-server-packages.md) | Merged, #125 |
 | **B104** | The development packages go to their latest versions, ESLint 10 included; TypeScript 7 waits for two tools | M | [B104](specs/B104-development-packages.md) | Merged, #126 |
-| **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | [B75](specs/B75-folder-counts.md) | Approved, [#127](https://github.com/WebSpiderCA/imap-email-mcp/pull/127) |
-| **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | [B109](specs/B109-shared-folders.md) | Approved, [#128](https://github.com/WebSpiderCA/imap-email-mcp/pull/128) |
-| **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | [B76](specs/B76-sender-checks.md) | Approved, [#129](https://github.com/WebSpiderCA/imap-email-mcp/pull/129) |
-| **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | B77 | To do |
+| **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | [B75](specs/B75-folder-counts.md) | Merged, #127 |
+| **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | [B109](specs/B109-shared-folders.md) | Merged, #128 |
+| **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | [B76](specs/B76-sender-checks.md) | Merged, #129 |
+| **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | [B77](specs/B77-message-id.md) | Built |
 | **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | B78 | To do |
 | **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | B79 | To do |
 | **B80** | Create folder, in the organise group (no rename, no delete) | S | B80 | To do |
@@ -550,3 +550,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D79 | 2026-12-29 | The owner ("Start 3.1"): `backlog-v3.1` is cut from `main` at 3.0.2, and B103 is built first. |
 | D80 | 2026-12-29 | The owner ("Keep a list of features that need to be backported"): [BACKPORTS.md](BACKPORTS.md) lists what older versions could get, and what was decided on each. |
 | D81 | 2026-12-30 | The owner ("Merge them and delete local and remote branches", then: "Please build the first 3 then stop once they are approved"): #125 and #126 are merged into `backlog-v3.1`; B75, B109 and B76 are built, and work stops when `omp` has approved them. |
+| D82 | 2026-12-30 | The owner ("Merge all three", then: "Lets build the next 7"): #127, #128 and #129 are merged into `backlog-v3.1`; B77, B78, B79, B80, B105, B108 and B106 are built, and work stops when `omp` has approved them. |

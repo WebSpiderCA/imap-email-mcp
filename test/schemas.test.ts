@@ -100,7 +100,7 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 			...LISTING,
 		},
 	],
-	get_email: [{ uid: UID, folder: TEXT, include_html: FLAG, trim: FLAG, ...WINDOW }, "uid"],
+	get_email: [{ uid: UID, folder: TEXT, message_id: TEXT, include_html: FLAG, trim: FLAG, ...WINDOW }],
 	search_emails: [
 		{
 			folder: TEXT,
