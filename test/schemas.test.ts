@@ -440,6 +440,9 @@ const TEXT_FIELDS = {
 	trim_skipped: TEXT,
 	html_skipped: TEXT,
 	has_html: TRUE,
+	encrypted: { type: "string", enum: ["smime", "pgp"] },
+	no_text: TEXT,
+	body_from_attached_message: TRUE,
 };
 /** A message of a read of several folders. */
 const FOUND = { ...LISTED, folder: TEXT, duplicate_message_id: TRUE };
