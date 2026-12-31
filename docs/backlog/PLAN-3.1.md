@@ -458,6 +458,18 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
 - B76: of a From with more than 1,000 addresses only the first 1,000 domains are compared, so a Reply-To that is only a later one's counts as differing.
 - B77: `tool-behaviour.md` says that `get_thread` gives `message_id` too; for a header without angle brackets only `get_email` does.
 - B83: blocks of memory under 1 MiB aren't counted in the 512 MiB that a PDF may use together, and the spec doesn't say so.
+- B88: `.env.example` leaves `AUDIT_LOG_DIR` out of the settings that it calls server-wide.
+
+### Sending tested on real accounts (2026-12-31)
+
+With the owner's OK, on the head of the stack: about 110 emails between a Gmail account and one at a cPanel web host, both ways, all
+moved to Trash afterwards. `npm run smoke` with `SMOKE_SEND=true` passed on both, and so did tests of texts, recipients and signatures,
+files up to the 25 MiB of an email, forwards, conversations of seven emails, drafts (also six sends of one at the same time), `SEND_AS`,
+`SEND_LIMIT` (30 by default, and 5) and the audit log. No fault was found in the server. What the mail servers do themselves:
+
+- The web host refuses every email with an `.eml` file, one that it sends as well as one that it gets.
+- Gmail puts the account's own address in place of a `SEND_AS` address that isn't confirmed there, and keeps the name.
+- The web host reports no SPF, DKIM or DMARC results, so `authentication` says "not reported by the server".
 
 ### Leftover nits from 3.0.1's and 3.0.2's reviews (D75)
 
