@@ -149,6 +149,7 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 		},
 	],
 	delete_email: [{ uid: UID, uids: UIDS, folder: TEXT, permanent: FLAG }],
+	create_folder: [{ path: TEXT }, "path"],
 	list_attachments: [{}],
 	download_attachment: [{ uid: UID, folder: TEXT, index: between(0, 100000) }, "uid"],
 	send_email: [NEW_MESSAGE],

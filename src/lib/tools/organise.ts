@@ -1,5 +1,6 @@
 /**
- * IMAP Email MCP Server (Enterprise Fork): the organise group's tools (B16): move_email, mark_email, delete_email.
+ * IMAP Email MCP Server (Enterprise Fork): the organise group's tools (B16): move_email, mark_email, delete_email,
+ * create_folder.
  *
  * @license MIT
  */
@@ -29,6 +30,7 @@ import {
 	removeOne,
 	SOURCE_MESSAGES,
 } from "../move.ts";
+import { createFolder, type NewFolder, parseNewFolder } from "../newFolder.ts";
 import { askedToWait, messageWithoutAdvice, refusalWords, serverSaid } from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import { flaggedHint, folderProp, keywordsProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
@@ -203,6 +205,13 @@ const DELETE_EMAIL_INPUT = z.object({
 	permanent: switchProp("Delete for good instead of moving to Trash (default false); one uid only, not with uids"),
 });
 
+/** create_folder's arguments. */
+const CREATE_FOLDER_INPUT = z.object({
+	path: folderProp(
+		"The new folder's path: its name, or for one inside another folder both names with the server's separator between them, such as Projects/2026",
+	),
+});
+
 /**
  * Log what a delete_email call did: counts for uids, the outcome for one uid. The folder and the UIDs are the call's
  * arguments, so they aren't in it.
@@ -231,12 +240,12 @@ function logDelete(config: AccountConfig, result: DeleteResult): DeleteResult {
 }
 
 /**
- * The organise group's tool definitions, in this order: move_email, mark_email, delete_email. delete_email's
+ * The organise group's tool definitions, in this order: move_email, mark_email, delete_email, create_folder. delete_email's
  * description and its `permanent` parameter depend on ALLOW_PERMANENT_DELETE: without it (any falsy value) there is
  * no `permanent`, and the description says permanent deletion is disabled.
  *
  * @param config The tool list's config: ALLOW_PERMANENT_DELETE (with several accounts, true when any account allows it).
- * @return A new list each call, of the three definitions.
+ * @return A new list each call, of the four definitions.
  */
 export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 	return [
@@ -295,6 +304,16 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				"the Trash folder itself (by any spelling of its name) are refused: a delete with uids never deletes for good.",
 			input: config.allowPermanentDelete ? DELETE_EMAIL_INPUT : DELETE_EMAIL_INPUT.omit({ permanent: true }),
 			annotations: { readOnlyHint: false, destructiveHint: true },
+		},
+		{
+			name: "create_folder",
+			description:
+				"Make a new folder; on Gmail that is a label. Look at list_folders first: its paths show the separator, which is / on some " +
+				"servers and . on others (Projects/2026 or Projects.2026, also shown as INBOX.Projects.2026). The result has path, the folder as the " +
+				"other tools take it, separator, and created: true, or created: false with already_existed: true when it was there (in any letter case), which is no error. " +
+				"It can't be inside Trash. There is no tool to rename or delete a folder, so ask the user before you make one that they didn't name.",
+			input: CREATE_FOLDER_INPUT,
+			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 		},
 	];
 }
@@ -795,5 +814,18 @@ export const organiseHandlers = {
 			};
 		});
 		return logDelete(config, await work);
+	},
+
+	/**
+	 * create_folder: make one folder, or say that it is there already.
+	 *
+	 * @param config The account's config, for its Trash folder.
+	 * @param args The call's arguments (untrusted): path.
+	 * @return A promise of the result. Rejects with InputError as parseNewFolder throws, before connecting; then as withImap's
+	 *   connect and as createFolder reject.
+	 */
+	async create_folder(config: AccountConfig, args: ArgsOf<typeof CREATE_FOLDER_INPUT>): Promise<NewFolder> {
+		const path = parseNewFolder(args.path);
+		return withImapChange(config, (client) => createFolder(client, config, path));
 	},
 };

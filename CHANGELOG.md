@@ -24,6 +24,7 @@ cut with.
 - **Who sends you the most mail.** The new tool `sender_stats` counts the emails of each address or domain, in a folder or in all, and between two dates. It reads only the headers. It is in the `read` group. (B78)
 - **Keywords:** marks of your own, such as `$todo`. `mark_email` adds and removes them, `list_emails` and `search_emails` find email with or without them, and `list_folders` says which there are. On Gmail, which keeps
   none, the same arguments use its labels. (B79)
+- **New tool: `create_folder`** makes a folder, or on Gmail a label. It is in the `organise` group, so a setup with `IMAP_TOOLS=organise` has it too. No tool renames or deletes a folder. (B80)
 
 ### Changed
 

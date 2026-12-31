@@ -39,3 +39,5 @@ Changing keywords and labels. That needs the owner's yes, and test emails. Wheth
 - Nits: `mark_checked`'s description, Gmail in the documents, and the wording of two errors.
 
 **Check 1** (79623a1): one defect left, fixed. A refused change was still named in `keywords_added` or `keywords_removed` when the email was that way already.
+
+**Check 2** (fd0542b): approved.
