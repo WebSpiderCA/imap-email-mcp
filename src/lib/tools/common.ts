@@ -322,7 +322,7 @@ export const signatureProp = {
 /** A reply's parameters (reply_to_uid and the four that go only with it, B25's reply_to_latest among them). */
 export const replyProps = {
 	reply_to_uid: uidProp(
-		'UID of the message being replied to. Adds In-Reply-To/References so it threads, prefixes "Re:", defaults "to" ' +
+		'UID of the message being replied to. Adds In-Reply-To/References so it threads, prefixes "Re:" (unless the subject starts with Re:, AW:, SV: or Antw:), defaults "to" ' +
 			"to the original sender (its Reply-To, else From; never your own address) and quotes the original's text below the body. " +
 			"When that Reply-To is not the original's From, the result has reply_to_differs (from, reply_to): the reply went to " +
 			"the Reply-To, which the sender chose; tell the user.",
@@ -357,7 +357,7 @@ export const forwardProps = {
 			"block with the original's From, Date, Subject, To and Cc and its plain text, unquoted (at most " +
 			`${MAX_QUOTE_CHARS.toLocaleString("en-US")} characters); with html, or when the original has HTML, also as escaped ` +
 			'HTML: the original\'s HTML is never copied. The subject defaults to "Fwd: <original subject>" (also for a blank ' +
-			"subject). The original's Message-ID, when it is exactly one ID, goes in X-Forwarded-Message-Id. to is required " +
+			"subject), without the prefix when it starts with Fwd:, Fw: or WG:. The original's Message-ID, when it is exactly one ID, goes in X-Forwarded-Message-Id. to is required " +
 			"(a forward is never addressed from the original); not with reply_to_uid, reply_to_folder, reply_all, quote_original or reply_to_latest. The " +
 			"original's attachments come along (see include_attachments). An original over " +
 			`${MAX_READ_MIB} is refused. The original is not marked read.`,

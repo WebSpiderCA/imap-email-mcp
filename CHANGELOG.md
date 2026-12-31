@@ -27,6 +27,7 @@ cut with.
 - **New tool: `create_folder`** makes a folder, or on Gmail a label. It is in the `organise` group, so a setup with `IMAP_TOOLS=organise` has it too. No tool renames or deletes a folder. (B80)
 - **`MOVE_TARGETS`** names the only folders that emails may be moved to, for each account. Without it, every folder is allowed, as before. (B105)
 - **New tool: `copy_email`** copies one email, or up to 200, to another folder. The original stays as it is. On Gmail it adds a label. `MOVE_TARGETS` counts for it too. (B108)
+- **No `Re: AW:` any more:** a reply to a subject with `AW:`, `SV:` or `Antw:` keeps it as it is, as does a forward of one with `WG:`. `get_thread` finds conversations with `WG:` in the subject too, and `trim` cuts nothing from such a forward. (B106)
 
 ### Changed
 

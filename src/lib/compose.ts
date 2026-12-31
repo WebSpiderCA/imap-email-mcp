@@ -1274,26 +1274,32 @@ function withQuote({ text, html }: MessageBody, quoted: Quote | null): MessageBo
 	};
 }
 
+/** How a reply's subject starts in English, German (AW:), the Nordic languages (SV:) and Dutch (Antw:), as mail programs write it (B106). */
+const REPLY_PREFIX = /^(?:re|aw|sv|antw)\s*:/i;
+
+/** How a forward's subject starts in English and German (WG:). */
+const FORWARD_PREFIX = /^(?:fwd?|wg)\s*:/i;
+
 /**
- * A reply's subject: "Re: " and the subject (trimmed), unless that already starts with Re: (any case).
+ * A reply's subject: "Re: " and the subject (trimmed), unless that already starts like a reply's (REPLY_PREFIX).
  *
  * @param subject The subject given, else the original's.
- * @return The subject, trimmed, with "Re: " before it unless it has one.
+ * @return The subject, trimmed, with "Re: " before it unless it has such a prefix.
  */
 function reSubject(subject: string): string {
 	const s = (subject || "").trim();
-	return /^re:/i.test(s) ? s : `Re: ${s}`;
+	return REPLY_PREFIX.test(s) ? s : `Re: ${s}`;
 }
 
 /**
- * A forward's subject: "Fwd: " and the original's, unless that already starts with Fwd: or Fw: (any case).
+ * A forward's subject: "Fwd: " and the original's, unless that already starts like a forward's (FORWARD_PREFIX).
  *
  * @param subject The original's subject.
- * @return The subject, trimmed, with "Fwd: " before it unless it has Fwd: or Fw:.
+ * @return The subject, trimmed, with "Fwd: " before it unless it has such a prefix.
  */
 function fwdSubject(subject: string): string {
 	const s = (subject || "").trim();
-	return /^fwd?:/i.test(s) ? s : `Fwd: ${s}`;
+	return FORWARD_PREFIX.test(s) ? s : `Fwd: ${s}`;
 }
 
 /**

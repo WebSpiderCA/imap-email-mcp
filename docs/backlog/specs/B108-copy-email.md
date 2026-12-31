@@ -34,3 +34,5 @@ That needs the owner's yes, and test emails. Two real Dovecots test it on GitHub
 - Nits: the `folder` argument, `failed` and `new_uids` in the description, places that said that `MOVE_TARGETS` is only for moving, and the messages in "Troubleshooting".
 
 Not changed: `saving-tokens.md` has the old number of tools. It says that its sizes are those of 3.0.0, and they are measured again for the release.
+
+**Check 1** (1442f26): approved.

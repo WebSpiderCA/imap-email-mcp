@@ -50,8 +50,8 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | [B79](specs/B79-keywords.md) | Approved, #132 |
 | **B80** | Create folder, in the organise group (no rename, no delete) | S | [B80](specs/B80-create-folder.md) | Approved, #133 |
 | **B105** | A per-account list of the only folders that `move_email` may move to (`MOVE_TARGETS`, off by default) | S | [B105](specs/B105-move-targets.md) | Approved, #134 |
-| **B108** | Copy an email to another folder of the same account, in the organise group | S | [B108](specs/B108-copy-email.md) | Built |
-| **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | B106 | To do |
+| **B108** | Copy an email to another folder of the same account, in the organise group | S | [B108](specs/B108-copy-email.md) | Approved, #135 |
+| **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | [B106](specs/B106-subject-prefixes.md) | Approved, #136 |
 | **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | B81 | To do |
 | **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | B82 | To do |
 | **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | B83 | To do |

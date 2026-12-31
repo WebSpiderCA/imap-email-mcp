@@ -19,6 +19,7 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B80 | `create_folder` makes a folder | Feature, small: a new module and one tool | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B105 | `MOVE_TARGETS`: the only folders that emails may be moved to | Feature, small: one setting | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B108 | `copy_email` copies emails to another folder | Feature, small: a new module and one tool | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B106 | No `Re:` before `AW:`, `SV:` and `Antw:`, no `Fwd:` before `WG:`; `get_thread` and `trim` know `WG:` too | Fix, very small: four patterns, in `compose.ts`, `headerThread.ts` and `trim.ts` | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.
