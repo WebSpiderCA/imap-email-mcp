@@ -112,6 +112,7 @@ Nothing in these tables is on until you set it. The [configuration reference](..
 | `ALLOW_SEND=true`             | The assistant can send email in your name to anyone, and the server doesn't ask you first                                                                                                       |
 | `ALLOW_PERMANENT_DELETE=true` | The assistant can delete an email for good, one at a time, with no copy in Trash                                                                                                                |
 | `ATTACHMENT_DIR`              | The assistant can save attachments from your mail on your disk, in the folder's `received/`, and attach any file that is in its `outbox/`                                                       |
+| `PDF_TEXT=true`               | The server reads PDFs that strangers send, in [a program of its own](../reference/configuration.md#reading-a-text) that has no password and can read no file                                    |
 | `IMAP_ACCOUNTS_FILE`          | One assistant can use all the mailboxes in the file, so an email in one can try to steer it in the others. Anyone who can change the file can have your passwords sent to a server of their own |
 | `IMAP_STATE_DIR`              | The assistant can mark mail as checked, so that the next check for new mail skips it; the folder gets a file with your account and folder names, and no email text                              |
 | `SIGNATURE_FILE`              | The text of this file goes out with the emails that the assistant writes                                                                                                                        |
@@ -195,7 +196,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 
    **What you should see:** 6 tools: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread` and `sender_stats`. None of them changes anything in your mailbox. A call to any other tool is refused.
 
-2. Leave out `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`. If the job sorts mail, use `"IMAP_TOOLS": "read,move_email"` with [`MOVE_TARGETS`](../reference/configuration.md#where-mail-may-be-moved), so that it can't put an email anywhere else.
+2. Leave out `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR` and, unless the job must read PDFs, `PDF_TEXT`. If the job sorts mail, use `"IMAP_TOOLS": "read,move_email"` with [`MOVE_TARGETS`](../reference/configuration.md#where-mail-may-be-moved), so that it can't put an email anywhere else.
 3. Give the job no other way out: no browser, no commands, no other tools that send or publish. The server can't do this for you. It is a setting of your client.
 4. Don't use a mode of your client that allows everything. Allow this server's reading tools by name, and let the rest be refused. For Claude Code, start the job in an empty folder of your own, since a project folder [can change settings](#a-project-folder-can-turn-sending-on) and [can replace the server](#a-project-folder-can-replace-the-server), and see its page on [running without you](https://code.claude.com/docs/en/headless) (read 2026-12-23).
 5. Think about where the job's report goes. It can hold text from your mail, and text that a stranger wrote.

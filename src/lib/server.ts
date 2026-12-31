@@ -311,7 +311,7 @@ const ATTACHING_TOOLS: readonly string[] = ["create_draft", "update_draft", "sen
  * @param name The tool's name.
  * @param account The account the call names.
  * @param args The call's arguments (untrusted): `permanent` counts only when it is true, `attachments` unless it is
- *   undefined or null, and `inline` when it is true.
+ *   undefined or null, and `inline` and `as_text` when they are true.
  * @param accounts The server's accounts: the refusal names those with the switch on.
  * @return The refusal's text; null when the account's switches allow the call.
  */
@@ -338,9 +338,9 @@ function accountRefusal(
 		);
 	}
 	const attaching = ATTACHING_TOOLS.includes(name) && args.attachments !== undefined && args.attachments !== null;
-	// An image is shown without the folder (B82).
-	const showing = name === "download_attachment" && args.inline === true;
-	if (((ATTACHMENT_TOOLS.includes(name) && !showing) || attaching) && !account.attachmentDir) {
+	// An image or a text is given without the folder (B82, B83).
+	const giving = name === "download_attachment" && (args.inline === true || args.as_text === true);
+	if (((ATTACHMENT_TOOLS.includes(name) && !giving) || attaching) && !account.attachmentDir) {
 		return `Attachments are not set up for ${who} (it has no ATTACHMENT_DIR); accounts with attachments: ${others("attachmentDir")}. Nothing was done.`;
 	}
 	return null;

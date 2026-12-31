@@ -313,7 +313,15 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			const tools = (await mcp.listTools()).tools as ListedTool[];
 			const download = tools.find((t) => t.name === "download_attachment");
 			assert.ok(download && tools.some((t) => t.name === "list_attachments"));
-			assert.deepEqual(Object.keys(download.inputSchema.properties).sort(), ["folder", "index", "inline", "uid"]);
+			assert.deepEqual(Object.keys(download.inputSchema.properties).sort(), [
+				"as_text",
+				"folder",
+				"index",
+				"inline",
+				"max_chars",
+				"offset",
+				"uid",
+			]);
 			assert.deepEqual((await listedTool(mcp, "list_attachments")).inputSchema.properties, {});
 			assert.match(download.description, /refused \(over the size limit, 2000 bytes\)/);
 			assert.match(download.description, /At most 100 attachments are tried per call \(saved, refused or failed\)/);
@@ -611,7 +619,7 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 			assert.equal((await call(mcp, "list_attachments", {})).error, off);
 			assert.equal(
 				(await call(mcp, "download_attachment", { uid: 1 })).error,
-				`${off} inline: true with index shows an image without it.`,
+				`${off} With index, inline: true shows an image and as_text: true gives a text file's text without it.`,
 			);
 		} finally {
 			await mcp.close();

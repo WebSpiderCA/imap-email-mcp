@@ -249,6 +249,8 @@ export type AccountConfig = TestSettings & {
 	signatureFile: string | null;
 	/** ATTACHMENT_DIR as written, trimmed; null when unset, and then no tool reads or writes a file. */
 	attachmentDir: string | null;
+	/** PDF_TEXT: download_attachment's as_text reads PDFs too. */
+	pdfText: boolean;
 	/** MAX_ATTACHMENT_BYTES: server-wide; 25 MiB by default. */
 	maxAttachmentBytes: number;
 	/** MAX_RECEIVED_BYTES: the most received/ may hold, in bytes; 1 GiB by default. */
@@ -345,6 +347,8 @@ export type ToolView = {
 	severalAccounts: boolean;
 	/** Whether any account has ATTACHMENT_DIR. */
 	attachmentDir: boolean;
+	/** Whether any account has PDF_TEXT. */
+	pdfText: boolean;
 	/** The accounts' MAX_RECEIVED_BYTES, or the smallest when they differ. */
 	maxReceivedBytes: number;
 	/** download_attachment's description of each account's MAX_RECEIVED_BYTES when they differ; else undefined. */
@@ -447,3 +451,15 @@ export type BulkMoveResult = {
 	/** Each moved or partial UID's original, as SOURCE_MESSAGES (move.ts) says it. */
 	source_message: Record<number, string>;
 };
+
+/** What pdfChild.ts answers of a PDF (B83): its text, or why it has none to give (`slow` is pdfReader.ts's own). */
+export type PdfAnswer =
+	| {
+			/** How many pages the PDF has, and how many were read. */
+			pages: number;
+			pages_read: number;
+			text: string;
+			/** Whether some of the text of the pages read is missing. */
+			incomplete: boolean;
+	  }
+	| { problem: "password" | "unreadable" | "slow" };

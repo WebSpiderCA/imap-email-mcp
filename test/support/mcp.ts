@@ -9,7 +9,6 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../src/lib/config.ts";
-import type { ImageResult } from "../../src/lib/imageResult.ts";
 import { createServer } from "../../src/lib/server.ts";
 import type { attachmentHandlers } from "../../src/lib/tools/attachments.ts";
 import type { draftHandlers } from "../../src/lib/tools/drafts.ts";
@@ -25,8 +24,10 @@ type Handlers = typeof readHandlers &
 	typeof attachmentHandlers &
 	typeof sendHandlers;
 
-/** What a tool's handler gives; not a result with an image, of which call() reads only the text. */
-type HandlerResult<Name extends ToolName> = Exclude<Awaited<ReturnType<Handlers[Name]>>, ImageResult>;
+/** What a tool's handler gives; of download_attachment's, the list of what it saved: the tests of its two others name their type. */
+type HandlerResult<Name extends ToolName> = Name extends "download_attachment"
+	? Extract<Awaited<ReturnType<Handlers[Name]>>, unknown[]>
+	: Awaited<ReturnType<Handlers[Name]>>;
 
 /** Every field name of a union's members. */
 type FieldName<T> = T extends unknown ? keyof T : never;
@@ -361,6 +362,7 @@ export const SERVER_SETTINGS = [
 	"MAX_BODY_CHARS",
 	"SIGNATURE_FILE",
 	"ATTACHMENT_DIR",
+	"PDF_TEXT",
 	"MAX_ATTACHMENT_BYTES",
 	"MAX_RECEIVED_BYTES",
 	"IMAP_TOOLS",

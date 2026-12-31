@@ -23,6 +23,7 @@ Some things are off until you turn them on:
 | Send email                                | `ALLOW_SEND=true`             |
 | Delete an email for good                  | `ALLOW_PERMANENT_DELETE=true` |
 | Save attachments, and attach your files   | `ATTACHMENT_DIR`              |
+| Read the text of an attached PDF          | `PDF_TEXT=true`               |
 | Remember which mail it has already listed | `IMAP_STATE_DIR`              |
 
 [Security](docs/guide/security.md#what-each-setting-opens) says what each setting opens.
@@ -122,13 +123,13 @@ Sending and permanent delete are off anyway. The two `false` lines keep them off
 
 ## The tools
 
-| Group         | Tools                                                                                     | There when                                                               |
-| ------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` | Always                                                                   |
-| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                | Always                                                                   |
-| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                 | Always                                                                   |
-| `send`        | `send_email`, `send_draft`                                                                | `ALLOW_SEND=true`                                                        |
-| `attachments` | `list_attachments`, `download_attachment`                                                 | `ATTACHMENT_DIR` is set; `download_attachment` always, to look at images |
+| Group         | Tools                                                                                     | There when                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` | Always                                                                                  |
+| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                | Always                                                                                  |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                 | Always                                                                                  |
+| `send`        | `send_email`, `send_draft`                                                                | `ALLOW_SEND=true`                                                                       |
+| `attachments` | `list_attachments`, `download_attachment`                                                 | `ATTACHMENT_DIR` is set; `download_attachment` always, to look at images and read texts |
 
 `IMAP_TOOLS` leaves out the groups or tools you don't need, which [saves tokens](docs/guide/saving-tokens.md). The [tool reference](docs/reference/tools.md) has every argument and result, and [How the tools work](docs/reference/tool-behaviour.md) has the rules behind them.
 

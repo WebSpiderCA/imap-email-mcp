@@ -30,7 +30,9 @@ cut with.
 - **No `Re: AW:` any more:** a reply to a subject with `AW:`, `SV:` or `Antw:` keeps it as it is, as does a forward of one with `WG:`. `get_thread` finds conversations with `WG:` in the subject too, and `trim` cuts nothing from such a forward. (B106)
 - **The texts of a whole list in one call:** `list_emails` and `search_emails` take `include_text: true`, as `get_thread` does. The texts are trimmed unless you give `trim: false`, and together have at most `MAX_BODY_CHARS` characters. (B81)
 - **Look at an attached image.** `download_attachment` with `index` and `inline: true` gives a PNG, JPEG, GIF or WebP of at most 5 MiB to the assistant, and saves nothing. It needs no `ATTACHMENT_DIR`, so the tool is
-  now listed without it too, for images only; `IMAP_TOOLS` can leave it out. (B82)
+  now listed without it too, for what it gives without saving; `IMAP_TOOLS` can leave it out. (B82)
+- **Read an attached text.** `download_attachment` with `index` and `as_text: true` gives the text of a plain text, CSV or Markdown file, without saving it. The new setting `PDF_TEXT=true` lets it read PDFs too, their first 200 pages. A
+  program of its own reads them, without your passwords and files. This brings one new package, `unpdf`. (B83)
 
 ### Changed
 

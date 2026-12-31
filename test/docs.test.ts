@@ -788,6 +788,7 @@ describe("the configuration reference and the README (README-3.0)", () => {
 			SPAM_HEADERS: config.spamHeaders,
 			ALLOW_SEND: config.allowSend,
 			ALLOW_PERMANENT_DELETE: config.allowPermanentDelete,
+			PDF_TEXT: config.pdfText,
 			MAX_BODY_CHARS: config.maxBodyChars,
 			MAX_ATTACHMENT_BYTES: config.maxAttachmentBytes,
 			MAX_RECEIVED_BYTES: config.maxReceivedBytes,

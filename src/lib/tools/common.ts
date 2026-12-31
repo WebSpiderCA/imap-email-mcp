@@ -267,17 +267,20 @@ export const windowProps = {
 };
 
 /**
- * get_email's or get_draft's arguments as this config lists them.
+ * get_email's, get_draft's or download_attachment's arguments as this config lists them.
  *
  * @param input The tool's arguments, windowProps among them.
  * @param config The tool list's config: MAX_BODY_CHARS, max_chars' default.
+ * @param what What max_chars counts.
  * @return A new object, in the same order, with max_chars' description.
  */
-export const windowInput = (input: z.ZodObject, config: Pick<ToolConfig, "maxBodyChars">): z.ZodObject =>
+export const windowInput = (
+	input: z.ZodObject,
+	config: Pick<ToolConfig, "maxBodyChars">,
+	what: string = "Characters of text, and of HTML, to return",
+): z.ZodObject =>
 	input.extend({
-		max_chars: windowProps.max_chars.describe(
-			`Characters of text, and of HTML, to return (default ${config.maxBodyChars}, max ${MAX_CHARS_CEILING})`,
-		),
+		max_chars: windowProps.max_chars.describe(`${what} (default ${config.maxBodyChars}, max ${MAX_CHARS_CEILING})`),
 	});
 
 /**

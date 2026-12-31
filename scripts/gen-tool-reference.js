@@ -29,6 +29,7 @@ export const SWITCHES = {
 	ALLOW_SEND: "true",
 	ALLOW_PERMANENT_DELETE: "true",
 	ATTACHMENT_DIR: "/attachments",
+	PDF_TEXT: "true",
 	IMAP_STATE_DIR: "/state",
 	IGNORE_SENDERS: "noreply@",
 	MOVE_TARGETS: "Archive,Projects/2026",

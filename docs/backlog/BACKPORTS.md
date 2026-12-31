@@ -22,6 +22,7 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B106 | No `Re:` before `AW:`, `SV:` and `Antw:`, no `Fwd:` before `WG:`; `get_thread` and `trim` know `WG:` too | Fix, very small: four patterns, in `compose.ts`, `headerThread.ts` and `trim.ts` | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B81 | `include_text` in `list_emails` and `search_emails`: the texts of a whole list in one call | Feature, small: `get_thread`'s code moved to its own module, two arguments | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B82 | `download_attachment` with `inline: true`: the assistant looks at an attached image, without `ATTACHMENT_DIR` too | Feature, small: two new modules and one argument | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B83 | `download_attachment` with `as_text: true`: the text of a text file, and with `PDF_TEXT` of a PDF | Feature, medium: three new modules, one setting, and the new package `unpdf`. Without the PDF part it is small and needs no package | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.

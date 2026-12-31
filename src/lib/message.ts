@@ -154,6 +154,19 @@ function addWindow(out: Partial<MessageBody>, key: WindowKey, w: TextWindow, off
 }
 
 /**
+ * A window of any text as a result's fields, those of get_email's text: an attachment's (attachmentContent.ts).
+ * @param text The whole text.
+ * @param offset Where the window starts, in characters (0-based).
+ * @param max The most characters.
+ * @return `text` and, as addWindow says, the fields on what is left out.
+ */
+export function windowed(text: string, offset: number, max: number): { text: string } & WindowFields<"text"> {
+	const out: { text: string } & WindowFields<"text"> = { text: "" };
+	addWindow(out, "text", textWindow(text, offset, max), offset);
+	return out;
+}
+
+/**
  * Give a To, Cc or Bcc header as text, as mailparser writes it. For a message with more than one such header mailparser
  * gives an array, one object per header: every header's text is given, so repeating a header hides no recipient from
  * the reader (FIX-B37). The text is for display only, never parsed as addresses again.
