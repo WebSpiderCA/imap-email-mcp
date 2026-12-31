@@ -456,6 +456,7 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
 ### Leftover nits of 3.1's reviews
 
 - B76: of a From with more than 1,000 addresses only the first 1,000 domains are compared, so a Reply-To that is only a later one's counts as differing.
+- B77: `tool-behaviour.md` says that `get_thread` gives `message_id` too; for a header without angle brackets only `get_email` does.
 
 ### Leftover nits from 3.0.1's and 3.0.2's reviews (D75)
 
