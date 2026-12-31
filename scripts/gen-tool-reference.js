@@ -31,6 +31,7 @@ export const SWITCHES = {
 	ATTACHMENT_DIR: "/attachments",
 	IMAP_STATE_DIR: "/state",
 	IGNORE_SENDERS: "noreply@",
+	MOVE_TARGETS: "Archive,Projects/2026",
 };
 
 /** The settings that change only a number in a description. The reference shows their defaults. Checked as SWITCHES is. */

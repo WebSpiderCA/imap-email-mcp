@@ -30,13 +30,14 @@ import {
 	removeOne,
 	SOURCE_MESSAGES,
 } from "../move.ts";
+import { checkMoveTarget, moveTargetsHint } from "../moveTargets.ts";
 import { createFolder, type NewFolder, parseNewFolder } from "../newFolder.ts";
 import { askedToWait, messageWithoutAdvice, refusalWords, serverSaid } from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import { flaggedHint, folderProp, keywordsProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
 
-/** What organiseTools reads of the config: ALLOW_PERMANENT_DELETE (with several accounts, any account's). */
-type OrganiseConfig = Pick<ToolConfig, "allowPermanentDelete">;
+/** What organiseTools reads of the config: ALLOW_PERMANENT_DELETE and MOVE_TARGETS (with several accounts, any account's). */
+type OrganiseConfig = Pick<ToolConfig, "allowPermanentDelete" | "moveTargets" | "accountMoveTargets">;
 
 /** A flag mark_email adds or removes: \Seen for seen, \Flagged for flagged. */
 type MarkFlag = "\\Seen" | "\\Flagged";
@@ -244,7 +245,8 @@ function logDelete(config: AccountConfig, result: DeleteResult): DeleteResult {
  * description and its `permanent` parameter depend on ALLOW_PERMANENT_DELETE: without it (any falsy value) there is
  * no `permanent`, and the description says permanent deletion is disabled.
  *
- * @param config The tool list's config: ALLOW_PERMANENT_DELETE (with several accounts, true when any account allows it).
+ * @param config The tool list's config: ALLOW_PERMANENT_DELETE (with several accounts, true when any account allows it)
+ *   and MOVE_TARGETS, which move_email's description names.
  * @return A new list each call, of the four definitions.
  */
 export function organiseTools(config: OrganiseConfig): ToolSpec[] {
@@ -253,6 +255,7 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 			name: "move_email",
 			description:
 				"Move one email (uid), or many (uids), to another folder (archive, junk, a custom folder)." +
+				moveTargetsHint(config) +
 				flaggedHint("moved", ...SOURCE_FLAGGED) +
 				partialHint(
 					"moved is false: the email was copied to the target, and is or may be still in the source folder (source_message)",
@@ -534,7 +537,7 @@ export const organiseHandlers = {
 	 *   when it was copied but is still in the source folder). Rejects, in this order, with InputError: as
 	 *   parseUidTarget throws (both or neither of uid and uids, uids not a list or not 1 to MAX_BULK entries, a UID that
 	 *   isn't one positive integer); when source_folder isn't valid (parseFolder); when target_folder is missing, null,
-	 *   "" or not valid; when the two are the same text ("source_folder and target_folder are the same"), all before
+	 *   "" or not valid, or isn't in MOVE_TARGETS (checkMoveTarget); when the two are the same text ("source_folder and target_folder are the same"), all before
 	 *   connecting; then as withImap's connect rejects; then with InputError when sameFolder finds them the same folder
 	 *   on this server (its namespace prefix, case), before anything is opened, or as its LIST rejects. Then for uids as
 	 *   moveMany rejects (InputError when none of them is in the source folder); for one uid as mailboxOpen rejects,
@@ -545,6 +548,7 @@ export const organiseHandlers = {
 		const { uid, uids } = parseUidTarget(args);
 		const source = parseFolder(args.source_folder, "INBOX", "source_folder");
 		const target = parseFolder(args.target_folder, undefined, "target_folder");
+		checkMoveTarget(config, target, "target_folder");
 		/** The error for a move whose source and target are given alike. */
 		const same = (): InputError => new InputError("source_folder and target_folder are the same");
 		if (source === target) throw same();
@@ -587,7 +591,7 @@ export const organiseHandlers = {
 	 *   when the fetch gives no flags, and `not_updated` when a STORE was refused (all are tried either way). Rejects,
 	 *   in this order: with InputError as parseUidTarget throws, when folder isn't valid, when seen, then flagged, isn't
 	 *   true or false, as parseKeywords throws, for a word both added and removed, and when nothing is given, all before connecting; then as withImap's
-	 *   connect and mailboxOpen reject, and as checkChange throws, before any change. Then for uids as partitionExisting rejects (InputError when none of them is in
+	 *   connect and mailboxOpen reject, and as checkChange throws, and on Gmail for a label that isn't in MOVE_TARGETS, before any change. Then for uids as partitionExisting rejects (InputError when none of them is in
 	 *   the folder); for one uid with InputError when the UID isn't in the folder (assertExists), then as either STORE
 	 *   rejects, and with an ImapError when the server answered OK but didn't keep a keyword (for uids that is in `not_updated`). A fetch that rejects is in `flags_error`.
 	 */
@@ -616,6 +620,8 @@ export const organiseHandlers = {
 			const change = checkChange(client, box, asked);
 			const form = keywordForm(client);
 			const useLabels = form === "gmail_labels";
+			// A label puts the email in that folder too, so it is a way to file it (B105).
+			if (useLabels) for (const label of change.add) checkMoveTarget(config, label, "add_keywords: the label");
 			const changes: FlagChange[] = [
 				{ isAdded: true, words: add, useLabels: false },
 				{ isAdded: false, words: remove, useLabels: false },

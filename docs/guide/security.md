@@ -164,6 +164,7 @@ These only say where your mail is, how you appear, or how much and how long:
 - Your mail servers and login: `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `SMTP_PORT`, `SMTP_USER`. Check the spelling of `IMAP_HOST`: that server gets your password.
 - Your sent mail and folders: `EMAIL_FROM`, `SMTP_SAVE_SENT`, `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER`, `IMAP_TRASH_FOLDER`.
 - Limits: `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `MAX_RECEIVED_BYTES`, `IMAP_CONNECTION_TIMEOUT` (or its old name `IMAP_AUTH_TIMEOUT`), `IMAP_SOCKET_TIMEOUT`.
+- `MOVE_TARGETS`, which only takes folders away: the assistant can [move emails to no others](../reference/configuration.md#where-mail-may-be-moved).
 - `IMAP_TOOLS`, which only takes tools away. The tools that stay do all they can: with the drafts alone, the assistant can still read any email by forwarding it into a draft.
 
 ## Jobs that run without you
@@ -192,7 +193,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 
    **What you should see:** 6 tools: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread` and `sender_stats`. None of them changes anything in your mailbox. A call to any other tool is refused.
 
-2. Leave out `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`.
+2. Leave out `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE` and `ATTACHMENT_DIR`. If the job sorts mail, use `"IMAP_TOOLS": "read,move_email"` with [`MOVE_TARGETS`](../reference/configuration.md#where-mail-may-be-moved), so that it can't put an email anywhere else.
 3. Give the job no other way out: no browser, no commands, no other tools that send or publish. The server can't do this for you. It is a setting of your client.
 4. Don't use a mode of your client that allows everything. Allow this server's reading tools by name, and let the rest be refused. For Claude Code, start the job in an empty folder of your own, since a project folder [can change settings](#a-project-folder-can-turn-sending-on) and [can replace the server](#a-project-folder-can-replace-the-server), and see its page on [running without you](https://code.claude.com/docs/en/headless) (read 2026-12-23).
 5. Think about where the job's report goes. It can hold text from your mail, and text that a stranger wrote.

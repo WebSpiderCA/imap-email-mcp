@@ -118,7 +118,7 @@ A keyword is a mark of your own on an email, such as `$todo`. `mark_email` sets 
 **On Gmail they are labels,** since Gmail keeps no keywords. The same arguments add, remove and find labels, and a label may have spaces and any letters, but no quotes or backslashes. `keywords_as` in the result says which it was: `gmail_labels`, or `imap_keywords`.
 
 - A label is a folder there, so an email with a new label is in that folder too. They aren't in `flags`. When you change labels with one `uid`, `labels` in the result lists all that the email has now; Gmail leaves out that of the folder it was read from. `list_folders` with `keywords: true` adds nothing, since the folders are the labels.
-- `INBOX` and the folders under `[Gmail]` are refused, and so is taking away the label of the folder that the email is in. `move_email` does that.
+- `INBOX` and the folders under `[Gmail]` are refused, and so is taking away the label of the folder that the email is in. `move_email` does that. With [`MOVE_TARGETS`](configuration.md#where-mail-may-be-moved), only its labels can be added.
 - Gmail's search takes a space, a hyphen and a slash in a label for the same. So `my-work` also finds `my work`.
 
 ## The text of an email
@@ -256,7 +256,7 @@ With one `uid`, `mark_email` gives the email's `flags` as they are after the cha
 
 ## Moving, deleting and sending drafts
 
-**A folder is known by any spelling that the mail server would take:** with or without the prefix that some servers add (`Trash` and `INBOX.Trash`), and in another letter case, unless the server has both. So a move into the same folder, or a "deletion" from Trash to Trash, is refused under every name.
+**A folder is known by any spelling that the mail server would take:** with or without the prefix that some servers add (`Trash` and `INBOX.Trash`), and in another letter case, unless the server has both. So a move into the same folder, or a "deletion" from Trash to Trash, is refused under every name. Only [`MOVE_TARGETS`](configuration.md#where-mail-may-be-moved), when it is set, takes a folder's name just as it is written there.
 
 **Removing one email** never removes another. When the mail server can't remove a single email (it lacks UIDPLUS), the server only marks the old one as deleted, and a permanent delete is refused. [Troubleshooting](../guide/troubleshooting.md) explains the messages.
 

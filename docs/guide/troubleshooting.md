@@ -61,6 +61,17 @@ IGNORE_SENDERS entry <n> starts with a backslash
 
 The number is the entry's position in the list, counted from 1. See [Ignoring automated senders](../reference/configuration.md#ignoring-automated-senders).
 
+### `MOVE_TARGETS` has a bad entry
+
+```text
+MOVE_TARGETS is empty: name the folders that mail may be moved to, or remove the setting to allow all
+MOVE_TARGETS has <n> entries; the most is 50
+MOVE_TARGETS entry <n> is empty (two commas together, or one at the start or end)
+MOVE_TARGETS entry <n> holds a control character or a line break
+```
+
+The number is the entry's position in the list, counted from 1. See [Where mail may be moved](../reference/configuration.md#where-mail-may-be-moved).
+
 ### `AUTHSERV_ID` isn't a server's name
 
 ```text

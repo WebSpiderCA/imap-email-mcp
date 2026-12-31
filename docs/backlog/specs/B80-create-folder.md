@@ -46,3 +46,5 @@ Not changed: the lists of tools to keep the client's question on for. A new fold
 
 **Check 1** (d157754): one defect that the fix brought in, fixed. With an own folder `Shared` and others' folders under `shared/`, `shared/team` was made as one of the
 account's own. The path is checked as it was given too.
+
+**Check 2** (a7b258b): approved.
