@@ -10,6 +10,7 @@ import { dirname, extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { PdfAnswer } from "../types/index.ts";
+import { ConfigError } from "./errors.ts";
 
 /** The largest PDF read: 20 MiB. */
 export const MAX_PDF_BYTES = 20 * 1024 * 1024;
@@ -35,7 +36,10 @@ const HERE = fileURLToPath(import.meta.url);
 /** The answer when the process ends without one: the PDF broke the library, or needed more memory than it may have. */
 const UNREADABLE: PdfAnswer = { problem: "unreadable" };
 
-/** The variables of this process that the reading process is given. Windows' own functions need it; no other is passed on, since they can hold passwords. */
+/**
+ * The variables of this process that the reading process is given. Windows' own functions need it; no other is passed on, since
+ * they can hold passwords. Windows adds some of its own, such as the user's name: pdfChild.ts removes them.
+ */
 const PASSED_ON = ["SystemRoot"];
 
 /**
@@ -43,7 +47,8 @@ const PASSED_ON = ["SystemRoot"];
  * program can be started. Node 25 and later refuse it the network too.
  *
  * @param module The library's file.
- * @return Node's flags, the program and its arguments.
+ * @return Node's flags, the program and its arguments. Throws ConfigError when a folder on the way to that code has a star in its
+ *   name: Node takes a star anywhere for any text, so the process could read the same places in other folders.
  */
 function childArgs(module: string): string[] {
 	const own = realpathSync(HERE);
@@ -54,6 +59,11 @@ function childArgs(module: string): string[] {
 		join(dirname(own), "..", "..", "package.json"),
 		join(dirname(library), "..", "*"),
 	];
+	if (`${own}${library}`.includes("*")) {
+		throw new ConfigError(
+			"A PDF can't be read: a folder that this server is installed in has a * in its name. Install it in another folder",
+		);
+	}
 	return [
 		"--permission",
 		...readable.map((path) => `--allow-fs-read=${path}`),
@@ -64,6 +74,30 @@ function childArgs(module: string): string[] {
 		String(MAX_PDF_PAGES),
 		String(MAX_PDF_CHARS),
 	];
+}
+
+/**
+ * The reading process's answer. What it wrote isn't trusted: a PDF may have taken the process over.
+ *
+ * @param output What it wrote.
+ * @return The answer, with the fields and types of a PdfAnswer and no others; UNREADABLE when it isn't one.
+ */
+function parseAnswer(output: string): PdfAnswer {
+	let given: Record<string, unknown> | null;
+	try {
+		given = JSON.parse(output) as Record<string, unknown> | null;
+	} catch {
+		return UNREADABLE;
+	}
+	const { problem, pages, pages_read, text, incomplete } = given ?? {};
+	if (problem === "password") return { problem };
+	const isAnswer =
+		Number.isSafeInteger(pages) &&
+		Number.isSafeInteger(pages_read) &&
+		typeof text === "string" &&
+		typeof incomplete === "boolean";
+	if (problem !== undefined || !isAnswer) return UNREADABLE;
+	return { pages: pages as number, pages_read: pages_read as number, text, incomplete };
 }
 
 /** PdfReader: reads the text of PDFs, one at a time, each in a process of its own that is stopped when it takes too long. */
@@ -138,7 +172,7 @@ export class PdfReader {
 				clearTimeout(timer);
 				if (isSlow) resolve({ problem: "slow" });
 				else if (code !== 0) resolve(UNREADABLE);
-				else resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as PdfAnswer);
+				else resolve(parseAnswer(Buffer.concat(chunks).toString("utf8")));
 			});
 			child.stdin.end(data);
 		});

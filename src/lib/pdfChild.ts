@@ -23,27 +23,86 @@ const MAX_BLOCK_BYTES = 64 * 1024 * 1024;
 /** What stands between two pages. */
 const PAGE_BREAK = "\n\n";
 
+/** The most bytes of all blocks at once. A block of less than MIN_COUNTED_BYTES isn't worth the counting. */
+const MAX_ALL_BLOCKS_BYTES = 512 * 1024 * 1024;
+
+/** The least block for which all blocks are counted. */
+const MIN_COUNTED_BYTES = 1024 * 1024;
+
+/** The kinds of blocks of bytes, by their names as globals. */
+const BLOCKS = [
+	"ArrayBuffer",
+	"SharedArrayBuffer",
+	"Uint8Array",
+	"Uint8ClampedArray",
+	"Int8Array",
+	"Uint16Array",
+	"Int16Array",
+	"Uint32Array",
+	"Int32Array",
+	"BigUint64Array",
+	"BigInt64Array",
+	"Float32Array",
+	"Float64Array",
+] as const;
+
+/** What could get memory, or unpack, past the limits, and isn't needed for a PDF's text. */
+const TAKEN_AWAY = ["Buffer", "DecompressionStream", "WebAssembly"] as const;
+
+/** A constructor of blocks: its own size for each of its elements, when it has elements. */
+type BlockConstructor = (new (...args: unknown[]) => object) & { BYTES_PER_ELEMENT?: number; prototype: object };
+
 /**
- * Refuse any larger block of bytes from here on, before the library is loaded. Node's own unpacking has no such limit, so it is taken away: the library then
- * uses its own.
+ * How many bytes a new block would take.
+ *
+ * @param args The constructor's arguments.
+ * @param perElement The bytes of one element.
+ * @return The bytes; 0 for a view on a block that is there already.
+ */
+function bytesAsked([first, second]: unknown[], perElement: number): number {
+	if (first instanceof ArrayBuffer || first instanceof SharedArrayBuffer) return 0;
+	if (typeof first !== "object" || first === null) {
+		// A block that can grow states the most it may have.
+		const { maxByteLength } = (second ?? {}) as { maxByteLength?: unknown };
+		return Math.max(Number(first) || 0, Number(maxByteLength) || 0) * perElement;
+	}
+	return (Number((first as { length?: unknown }).length) || 0) * perElement;
+}
+
+/**
+ * Refuse any larger block of bytes from here on, before the library is loaded, and any that would take all of them over their
+ * limit. Node's own unpacking has no such limit, so it is taken away: the library then uses its own.
  *
  * @return Whether a block was refused since the last time this was asked: the library goes on without what it couldn't unpack, and
  *   says nothing.
  */
 function limitMemory(): () => boolean {
 	let wasRefused = false;
-	const limited: Uint8ArrayConstructor = new Proxy(Uint8Array, {
-		/** As the constructor does, but for a block over the limit. */
-		construct(target, args: unknown[], newTarget): object {
-			if (typeof args[0] === "number" && args[0] > MAX_BLOCK_BYTES) {
-				wasRefused = true;
-				throw new RangeError("the PDF unpacks to too much");
-			}
-			return Reflect.construct(target, args, newTarget === limited ? target : newTarget) as object;
-		},
-	});
-	Object.assign(globalThis, { Uint8Array: limited });
-	Reflect.deleteProperty(globalThis, "DecompressionStream");
+	const globals = globalThis as unknown as Record<string, BlockConstructor>;
+	const { memoryUsage } = process;
+	for (const name of BLOCKS) {
+		const original = globals[name] as BlockConstructor;
+		const perElement = original.BYTES_PER_ELEMENT ?? 1;
+		const limited: BlockConstructor = new Proxy(original, {
+			/** As the constructor does, but for a block over a limit. */
+			construct(target, args: unknown[], newTarget): object {
+				const bytes = bytesAsked(args, perElement);
+				const isTooMuch =
+					bytes > MAX_BLOCK_BYTES ||
+					(bytes >= MIN_COUNTED_BYTES && memoryUsage().arrayBuffers + bytes > MAX_ALL_BLOCKS_BYTES);
+				if (isTooMuch) {
+					wasRefused = true;
+					throw new RangeError("the PDF unpacks to too much");
+				}
+				return Reflect.construct(target, args, newTarget === limited ? target : newTarget) as object;
+			},
+		});
+		Object.defineProperty(original.prototype, "constructor", { value: limited });
+		globals[name] = limited;
+	}
+	for (const name of TAKEN_AWAY) Reflect.deleteProperty(globalThis, name);
+	// Node's own modules can unpack too. The library asks for some, but not for a text.
+	Object.assign(process, { getBuiltinModule: undefined });
 	return () => {
 		const was = wasRefused;
 		wasRefused = false;
@@ -107,9 +166,15 @@ async function main([address = "", maxPages, maxChars]: string[]): Promise<void>
 	const chunks: Buffer[] = [];
 	// Bounded: pdfReader.ts sends at most MAX_PDF_BYTES.
 	for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+	const data = new Uint8Array(Buffer.concat(chunks));
+	// Windows gives a process some of the system's variables, such as the user's name, whatever it is started with.
+	for (const name of Object.keys(process.env)) Reflect.deleteProperty(process.env, name);
+	// Only the answer goes to the output: the library's notes would break it.
+	/** Writes nothing. */
+	const drop = (): void => {};
+	Object.assign(console, { log: drop, info: drop, debug: drop, warn: drop, error: drop });
 	const wasRefused = limitMemory();
 	const library = (await import(address)) as PdfLibrary;
-	const data = new Uint8Array(Buffer.concat(chunks));
 	const answer = await readPdf(library, data, Number(maxPages), Number(maxChars), wasRefused);
 	process.stdout.write(JSON.stringify(answer));
 }

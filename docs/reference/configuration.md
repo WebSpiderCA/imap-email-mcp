@@ -253,7 +253,7 @@ IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
 
 All but these eight, which are server-wide and given once, outside the accounts file: `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `IMAP_TOOLS`, `IMAP_STATE_DIR`, `IMAP_LOG_FILE`, `IMAP_LOG_LEVEL`, `IMAP_LOG_CONTENT` and `IMAP_ACCOUNTS_FILE`.
 
-- **Nothing is taken from another account.** A setting that an account doesn't have is at its default, so sending, permanent delete, attachments and the signature are off for it.
+- **Nothing is taken from another account.** A setting that an account doesn't have is at its default, so sending, permanent delete, attachments, reading PDFs and the signature are off for it.
 - **All the rules for one account hold for each.** For example, an account's IMAP password goes to an SMTP server only when that is its own IMAP host.
 - **No two accounts share an `ATTACHMENT_DIR`,** nor is one inside the other.
 - **A `SIGNATURE_FILE` is outside every account's `ATTACHMENT_DIR`.**
@@ -316,7 +316,7 @@ Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Let
 - **These stop the server at startup:** an unknown name, a tool named by itself without its setting, and a list that leaves no tool. A group whose tools all need a setting that is off adds nothing.
 - The startup message then says `tools: <n> of <m>`, and in brackets which group added none.
 
-**It isn't a permission.** The tools that stay do all they can. With `drafts` alone, any email in any folder can be read, by forwarding it into a draft or replying to it and then reading the draft, and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR`, `MOVE_TARGETS`, and your client's question before a tool is used.
+**It isn't a permission.** The tools that stay do all they can. With `drafts` alone, any email in any folder can be read, by forwarding it into a draft or replying to it and then reading the draft, and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR`, `PDF_TEXT`, `MOVE_TARGETS`, and your client's question before a tool is used.
 
 ## Where mail may be moved
 
@@ -613,7 +613,7 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 - **Plain text, CSV and Markdown** are given, of at most 5 MiB, in the charset that the file or the email names. A file sent without a useful type counts by its name: `.txt`, `.csv`, `.tsv`, `.md` or `.markdown`.
 - **A long text comes in parts,** as an email's does: at most `MAX_BODY_CHARS` characters, or `max_chars`. When `text_truncated` is there, the next part starts at `text_next_offset`.
 - **A PDF needs `PDF_TEXT=true`.** The first 200 pages are read, of a file of at most 20 MiB. `pages` says how many it has, and `pages_not_read` how many were left. A scan holds pictures and no text, and `no_text` says so. A PDF with a
-  password isn't read. The text comes as the PDF holds it, so a table's cells can stand in another order.
+  password isn't read. The text comes as the PDF holds it, so a table's cells can stand in another order. Words beyond the page's edge are left out, since nobody sees them on the page either.
 - **No other kind of file** is given, such as Word or Excel files.
 - **The text is the sender's,** like the text of the email, and can have orders for the assistant in it.
 

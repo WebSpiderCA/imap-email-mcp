@@ -160,9 +160,9 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
   first bytes, never an SVG, and doesn't decode it ([`attachmentContent.ts`](../src/lib/attachmentContent.ts)). That an image's words are no orders is advice to the assistant, as for the text.
   Tests: [`inlineimage.test.ts`](../test/inlineimage.test.ts), "is refused when it is an SVG, another file, or not the image it says it is".
 - **They send a PDF that takes over what reads it.** A PDF is read only with `PDF_TEXT`, by a process that Node's permission model keeps from every file but its own code, and from starting anything; it gets no
-  password and no setting, code can't be made from text in it, each block of memory and the time are limited, and only its text comes back
+  password and no setting, code can't be made from text in it, its memory and the time are limited, and only its text comes back
   ([`pdfReader.ts`](../src/lib/pdfReader.ts), [`pdfChild.ts`](../src/lib/pdfChild.ts)). On Node before 25 it could still use the network. Node doesn't call its permission model a wall against hostile code.
-  Tests: [`attachmenttext.test.ts`](../test/attachmenttext.test.ts), "can read no file, write none, run nothing, make no code from text, and has no password", "leaves out a page that unpacks to too much".
+  Tests: [`attachmenttext.test.ts`](../test/attachmenttext.test.ts), "can read no file, write none, run nothing, make no code from text, and has no password", "takes an answer that is none for a PDF that can't be read, and reads the next one", "leaves out a page that unpacks to too much".
 - **They send something huge, or built to be slow to read.** A message over 50 MiB isn't read whole
   ([`message.ts`](../src/lib/message.ts)); `received/` and each download have a size limit
   ([`attachments.ts`](../src/lib/attachments.ts)); a conversation is followed up to a fixed number of messages

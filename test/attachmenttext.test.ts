@@ -1,6 +1,9 @@
 // B83: download_attachment with as_text: true gives a text file's text, and with PDF_TEXT a PDF's, and writes no file.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { MAX_TEXT_FILE_BYTES } from "../src/lib/attachmentContent.ts";
@@ -243,9 +246,47 @@ describe("the process that reads a PDF (B83)", () => {
 			write: "ERR_ACCESS_DENIED",
 			run: "ERR_ACCESS_DENIED",
 			evaluate: "EvalError",
-			allocate: "RangeError",
+			allocate: Array(5).fill("RangeError"),
+			allocateOtherwise: ["RangeError", "RangeError", "RangeError", "ReferenceError", "undefined"],
+			allocateOften: "RangeError",
+			allocateSmall: "done",
+			unpack: "undefined",
 			variables: [],
 		});
+	});
+
+	it("takes an answer that is none for a PDF that can't be read, and reads the next one", async (t) => {
+		const folder = mkdtempSync(join(tmpdir(), "imap-mcp-pdf-"));
+		t.after(() => rmSync(folder, { recursive: true, force: true }));
+		mkdirSync(join(folder, "dist"));
+		const library = join(folder, "dist", "library.mjs");
+		const reader = new PdfReader(undefined, library);
+		const page = "{getTextContent:async()=>({items:[]}),cleanup(){}}";
+		for (const source of [
+			// Ends without an answer.
+			"export const getDocumentProxy = () => new Promise(() => {});",
+			"process.stdout.write('null'); process.exitCode = 0; export const getDocumentProxy = () => new Promise(() => {});",
+			'process.stdout.write(\'{"pages":1,"pages_read":1,"text":[],"incomplete":false}\'); export const getDocumentProxy = () => new Promise(() => {});',
+			`process.stdout.write('x'); export const getDocumentProxy = async () => ({ numPages: 1, getPage: async () => (${page}) });`,
+		]) {
+			writeFileSync(library, source);
+			assert.deepEqual(await reader.read(Buffer.from("%PDF-")), { problem: "unreadable" }, source);
+		}
+		writeFileSync(
+			library,
+			`export const getDocumentProxy = async () => ({ numPages: 1, getPage: async () => (${page}) });`,
+		);
+		assert.deepEqual(await reader.read(Buffer.from("%PDF-")), { pages: 1, pages_read: 1, text: "", incomplete: false });
+	});
+
+	it("isn't started from a folder with a star in its name", { skip: process.platform === "win32" }, async (t) => {
+		const folder = mkdtempSync(join(tmpdir(), "imap-mcp-pdf*"));
+		t.after(() => rmSync(folder, { recursive: true, force: true }));
+		writeFileSync(join(folder, "library.mjs"), "");
+		await assert.rejects(
+			new PdfReader(undefined, join(folder, "library.mjs")).read(Buffer.from("%PDF-")),
+			/has a \* in its name/,
+		);
 	});
 
 	it("is stopped when it takes too long, and the next PDF is read all the same", async () => {
