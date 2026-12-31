@@ -587,7 +587,7 @@ function fitsEightBit(buf: Buffer): boolean {
 
 /**
  * The original's attachments a forward carries (D21): the parts messageParts counts as attachments (as
- * download_attachment saves them: not embedded images, body text parts or signatures), each fetched with BODY.PEEK and
+ * download_attachment saves them: not embedded images, body text parts or signatures; a bounce's report too, which that tool saves only by its index), each fetched with BODY.PEEK and
  * its transfer encoding decoded (fetchAttachment), at most `budget` bytes in all (the cap less the files from outbox/),
  * so no more than that is ever held. The structure's sizes are checked first, so an original that is clearly too big is
  * refused before anything is fetched. Each becomes a MailComposer attachment of bytes: the filename the sender gave

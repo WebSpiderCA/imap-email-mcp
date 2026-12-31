@@ -43,3 +43,5 @@ On Gmail and on a cPanel web host, 2026-12-30, with the built program: all check
 - **`multipart/encrypted` without its first part** wasn't reported as encrypted. The email's own type is enough now.
 - The nits: an S/MIME part inside another part was read by the email's header and not by its own; an attached email inside a signature had no `no_text`; a report's groups were all read before 20 were kept; the reference said that every report is in the text, which the form for addresses
   outside ASCII isn't; and a report that calls itself an attachment was counted as one.
+
+**Check 1** (c8d6886): approved. Its one nit, a comment in `compose.ts` that the fix had made untrue, is corrected.
