@@ -28,7 +28,7 @@ import { copyShape, firstId, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews } from "./messageParts.ts";
 import { messageWithoutAdvice } from "./refusals.ts";
 import { arrival, summarize } from "./search.ts";
-import { readSenderChecks, type SenderCheckConfig, type SenderChecks } from "./senderChecks.ts";
+import { NO_HEADERS, readSenderChecks, type SenderCheckConfig, type SenderChecks } from "./senderChecks.ts";
 
 /** The client include_text reads with: imapflow's, of which mailboxOpen, fetchAll (fetchByUid) and usable are used. */
 type TextClient = Pick<ImapFlow, "mailboxOpen" | "fetchAll" | "usable">;
@@ -272,7 +272,8 @@ async function findThread(
  *   total, truncated, links_not_followed and text_budget_reached (each only when true), and messages, each its summary,
  *   message_id and in_reply_to (each the first ID its header holds that a reply can name, at most 900 bytes; undefined
  *   without one), duplicate_message_id (only when true), senderChecks' fields and include_text's. It rejects as findThread rejects;
- *   with imapflow's error when a folder can't be opened for the previews and headers or their FETCH fails; as threadTexts rejects;
+ *   with imapflow's error when a folder can't be opened for the previews or their FETCH fails, and
+ *   with the error of the headers' only when the connection is lost; as threadTexts rejects;
  *   and with TypeError when `options` is null or undefined.
  */
 export async function readThread(
@@ -309,17 +310,19 @@ export async function readThread(
 	const shown = new Map<string, Map<number, string>>();
 	const checks = new Map<string, Map<number, SenderChecks>>();
 	for (const f of new Set(chosen.map((c) => c.folder))) {
-		await openFolder(client, f, { readOnly: true });
 		const here = chosen.filter((c) => c.folder === f).map((c) => c.msg);
-		if (previews) shown.set(f, await fetchPreviews(client, here));
-		checks.set(
-			f,
-			await readSenderChecks(
-				client,
-				config,
-				here.map((msg) => msg.uid),
-			),
-		);
+		if (previews) {
+			await openFolder(client, f, { readOnly: true });
+			shown.set(f, await fetchPreviews(client, here));
+		}
+		try {
+			if (!previews) await openFolder(client, f, { readOnly: true });
+			const uids = here.map((msg) => msg.uid);
+			checks.set(f, await readSenderChecks(client, config, uids));
+		} catch (err) {
+			// The conversation is worth having without them.
+			if (!client.usable) throw err;
+		}
 	}
 	const texts = text ? await threadTexts(client, chosen, text) : null;
 	return {
@@ -341,8 +344,7 @@ export async function readThread(
 			message_id: firstId(c.msg.envelope?.messageId),
 			in_reply_to: firstId(c.msg.envelope?.inReplyTo),
 			...(c.duplicate ? { duplicate_message_id: true } : {}),
-			// Set above for every message listed.
-			...checks.get(c.folder)!.get(c.msg.uid)!,
+			...(checks.get(c.folder)?.get(c.msg.uid) ?? NO_HEADERS),
 			...(texts ? texts.shown.get(c) : {}),
 		})),
 	};

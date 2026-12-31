@@ -11,6 +11,7 @@ import {
 	NOT_KNOWN,
 	NOT_READABLE,
 	NOT_REPORTED,
+	readSenderChecks,
 	senderChecks,
 	type SenderChecks,
 } from "../src/lib/senderChecks.ts";
@@ -63,17 +64,42 @@ describe("authentication (B76)", () => {
 		assert.equal((await checksOf([results("other.example"), HOP], settings)).authentication, NOT_KNOWN);
 	});
 
-	it("on Gmail its own header counts, below its two Received", async () => {
-		const own = results("mx.google.com", "pass", "pass", "fail");
-		const lines = [HOP, HOP, own, HOP, results("mx.google.com")];
-		assert.deepEqual((await checksOf(lines, { gmail: true })).authentication, {
+	it("on Gmail the copy between its two Received counts, which nothing of the sender's can touch", async () => {
+		const arc = `ARC-${results("mx.google.com", "pass", "pass", "fail").replace(": ", ": i=2; ")}`;
+		const forged = [`ARC-${results("mx.google.com").replace(": ", ": i=1; ")}`, results("mx.google.com")];
+		// Gmail's own Authentication-Results is the last before the sender's lines, whose first one could go on with it.
+		const last = [HOP, results("mx.google.com", "pass", "pass", "fail"), " ; dkim=pass", ...forged];
+		assert.deepEqual((await checksOf([HOP, arc, ...last], { gmail: true })).authentication, {
 			server: "mx.google.com",
 			spf: "pass",
 			dkim: "pass",
 			dmarc: "fail",
 		});
-		assert.equal((await checksOf(lines)).authentication, NOT_KNOWN);
-		assert.equal((await checksOf([HOP, FORGED], { gmail: true })).authentication, NOT_KNOWN);
+		for (const lines of [
+			[HOP, ...last],
+			[HOP, ...forged],
+			forged,
+			[HOP, arc.replace("mx.google.com", "x.example"), ...last],
+		])
+			assert.equal((await checksOf(lines, { gmail: true })).authentication, NOT_KNOWN);
+		assert.equal((await checksOf([HOP, arc, HOP])).authentication, NOT_REPORTED, "not on Gmail");
+	});
+
+	it("below a header of the server's that can't be read, no other is believed", async () => {
+		const settings = { authservId: "mx.example.net" };
+		const broken = 'Authentication-Results: mx.example.net; spf=pass smtp.mailfrom="a\\"b@x.example; dmarc=fail';
+		const long = `Authentication-Results: mx.example.net; dmarc=fail;${" dkim=fail;".repeat(800)}`;
+		for (const line of [broken, long])
+			assert.equal((await checksOf([HOP, line, FORGED], settings)).authentication, NOT_READABLE);
+		const arc = 'ARC-Authentication-Results: i=1; mx.google.com; spf=pass smtp.mailfrom="a';
+		const lines = [HOP, arc, HOP, results("mx.google.com")];
+		assert.equal((await checksOf(lines, { gmail: true })).authentication, NOT_READABLE);
+	});
+
+	it("a result that the sender's first line adds to the server's own doesn't replace one", async () => {
+		const own = results("mx.example.net", "fail", "fail", "fail");
+		const lines = [HOP, own, " ; spf=pass; dkim=pass; dmarc=pass"];
+		assert.equal((await checksOf(lines, { authservId: "mx.example.net" })).authentication, NOT_READABLE);
 	});
 
 	it("a server that writes one header for each check has them all given", async () => {
@@ -144,6 +170,19 @@ describe("spam (B76)", () => {
 		assert.deepEqual((await checksOf([HOP, "X-MS-Exchange-Organization-SCL: -1"], settings)).spam, { scl: -1 });
 	});
 
+	it("with two that say different things there is no verdict and no score, cPanel's ten times as high neither", async () => {
+		const own = ["X-Spam-Status: No, score=-0.2 required=5", "X-Spam-Score: -2", "X-Spam-Flag: NO"];
+		for (const forged of [STATUS, "X-Spam-Flag: YES\r\nX-Spam-Status: No, score=-0.2 required=5"])
+			assert.equal(
+				(await checksOf([HOP, forged, ...own], { spamHeaders: true })).spam?.score,
+				forged === STATUS ? undefined : -0.2,
+			);
+		assert.equal(
+			(await checksOf([HOP, "X-Spam-Status: No, score=1", "X-Spam-Flag: YES"], { spamHeaders: true })).spam,
+			undefined,
+		);
+	});
+
 	it("two copies that differ aren't given, nor what isn't a verdict or a number", async () => {
 		const settings = { spamHeaders: true };
 		const twice = ["X-Spam-Status: No, score=-9 required=5", HOP, STATUS];
@@ -171,10 +210,30 @@ describe("reply_to_domain_differs and unsubscribe_domain_differs (B76)", () => {
 			["Ann <ann@example.com>, evil@example.org", true],
 			["Team: ann@example.com, evil@example.org;", true],
 			["ann", false],
+			['"x y"@example.org', true],
+			['"x@example.org"@example.com', false],
+			["ann@[192.0.2.1]", true],
 		] as const)
 			assert.deepEqual(await differs(`Reply-To: ${address}`), [expected, false], address);
 		assert.deepEqual(await differs("From: ann@news.example.com", "Reply-To: ann@example.com"), [false, false]);
 		assert.deepEqual(await differs("From: ann@münchen.example", "Reply-To: a@xn--mnchen-3ya.example"), [false, false]);
+	});
+
+	it("the sender's address can be odd too", async () => {
+		const reply = "Reply-To: evil@example.org";
+		for (const from of ['"a b"@example.com', '"x@example.org"@example.com', "ann@[192.0.2.1]"])
+			assert.deepEqual(await differs(`From: ${from}`, reply), [true, false], from);
+	});
+
+	it("many thousand addresses take no long time", async () => {
+		const many = (name: string): string =>
+			Array.from({ length: 8000 }, (_, i) => `a@${name}${i}.example`).join(",\r\n ");
+		const mail = await simpleParser(`From: ${many("x")}\r\nReply-To: ${many("y")}\r\n\r\nx`);
+		const client = { capabilities: new Map() } as unknown as ImapFlow;
+		const start = performance.now();
+		const checks = await senderChecks(client, { authservId: undefined, spamHeaders: false }, mail);
+		assert.equal(checks.reply_to_domain_differs, true);
+		assert.ok(performance.now() - start < 1000);
 	});
 
 	it("a second Reply-To header counts too, since a reply can go to both", async () => {
@@ -189,6 +248,10 @@ describe("reply_to_domain_differs and unsubscribe_domain_differs (B76)", () => {
 			["<https://example.com:8443/u>", false],
 			["https://evil.example/u", false],
 			["<javascript:alert(1)>", false],
+			['<mailto:"x y"@example.org>', true],
+			['<mailto:"x@y;z"@example.com?subject=a@b.example>', false],
+			["<mailto:off@example.com;>", false],
+			["<mailto:off@example.com,off%40example.org>", true],
 		] as const)
 			assert.deepEqual(await differs(`List-Unsubscribe: ${value}`), [false, expected], value);
 	});
@@ -269,6 +332,28 @@ describe("get_email and get_thread give them (B76)", () => {
 		const mcp = await connected(t, {}, [refuse("UID FETCH", (data) => /PEEK\[HEADER\]/.test(data))]);
 		const { messages } = await call(mcp, "get_thread", { uid: 1 });
 		assert.deepEqual(messages.map(fieldsOf), [{ authentication: NOT_GIVEN }, { authentication: NOT_GIVEN }]);
+	});
+
+	it("a folder that can't be opened again for the headers: get_thread gives the conversation without them", async (t) => {
+		// By then the lookup has searched for the last ID.
+		let isLate = false;
+		const seen = refuse("UID SEARCH", (data) => {
+			isLate ||= data.includes("<b@example.com>");
+			return false;
+		});
+		const mcp = await connected(t, {}, [seen, refuse("EXAMINE", (data) => isLate && data.includes("INBOX"))]);
+		const { messages } = await call(mcp, "get_thread", { uid: 1, previews: false });
+		assert.deepEqual(messages.map(fieldsOf), [{ authentication: NOT_GIVEN }, { authentication: NOT_REPORTED }]);
+	});
+
+	it("a server that gives all of the headers: only the first 256 KiB are read", async () => {
+		const headers = Buffer.from(
+			`${OWN}\r\n${HOP}\r\nX-Long: ${"x".repeat(1_200_000)}\r\nReply-To: x@example.org\r\n\r\n`,
+		);
+		const client = { capabilities: new Map(), fetchAll: async () => [{ uid: 1, headers }] } as unknown as ImapFlow;
+		const checks = await readSenderChecks(client, { authservId: undefined, spamHeaders: false }, [1, 2]);
+		assert.deepEqual(checks.get(1), { authentication: EXPECTED.authentication });
+		assert.deepEqual(checks.get(2), { authentication: NOT_GIVEN });
 	});
 
 	it("the settings reach both", async (t) => {

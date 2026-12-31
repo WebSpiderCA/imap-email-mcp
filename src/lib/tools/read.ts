@@ -384,7 +384,7 @@ const SEARCH_EMAILS_INPUT = z.object({
 const GET_THREAD_INPUT = z.object({
 	uid: uidProp(),
 	folder: folderProp().optional(),
-	...previewsProp,
+	previews: switchProp("Include each message's preview (default true); false leaves it out and reads only the headers"),
 	...THREAD_TEXT_PROPS,
 });
 

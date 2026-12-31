@@ -23,8 +23,11 @@ So the plan's rule, the topmost header, isn't enough: on the web host the topmos
 the server's. Nothing in the headers tells the two apart. What is built:
 
 - **Above the first `Received` line** a header is the receiving server's: it puts that line over all that came with the email. This needs no setting.
-- **On Gmail** the topmost header named `mx.google.com` counts. Gmail is known by its capability `X-GM-EXT-1`.
-- **With `AUTHSERV_ID`** the topmost header with that name counts, and no other name's.
+- **On Gmail** (known by its capability `X-GM-EXT-1`) the `ARC-Authentication-Results` between its two `Received` lines counts, when it names `mx.google.com`. It has the
+  same results as Gmail's `Authentication-Results`, which is the last line above the sender's own: a sender's first line that begins with a blank would go on with it.
+- **With `AUTHSERV_ID`** the headers with that name above the first `Received` count, or else the topmost one further down, and no other name's. When a higher one can't be
+  read, no lower one is looked for. Further down, a sender's first line can go on with it: results that differ are left out, but one that the server didn't give can be
+  added. The user's documents say so.
 - **`SPAM_HEADERS=true`** (default false; not in the plan) lets the `X-Spam-*` and `SCL` headers count wherever they are. The web host needs it.
 - **Anything else** isn't shown, and `authentication` says that it isn't known.
 
@@ -34,13 +37,14 @@ the server's. Nothing in the headers tells the two apart. What is built:
 
 - A header of over 8,192 characters, or with a quote or comment that isn't closed, isn't read.
 - Text in quotes and comments is left out first: a sender chooses the address in `smtp.mailfrom`, and could write `; dmarc=pass` into it.
-- When SPF or DMARC is there twice with two results, it is left out. DKIM has one for each signature: `pass` when any passes.
+- When SPF or DMARC is there twice with two results, it is left out. DKIM has one for each signature: `pass` when any passes, but below the first `Received` it is left out
+  too.
 - Only the results that RFC 8601 names are given, and `hardfail` and `bestguesspass`.
 - cPanel's `X-Spam-Score` is ten times the score, so the number comes from `X-Spam-Status`, and from `X-Spam-Score` only without that one.
-- A spam header that is there twice with two values isn't given.
+- A spam header that is there twice with two values isn't given, and with a second `X-Spam-Status`, or a flag that says otherwise, neither verdict nor score.
 
 `get_thread` asks for the headers of the emails that it lists (at most 50), 20 at a time and at most 256 KiB of each, without marking anything read. When the server
-refuses, the conversation comes without them.
+refuses, also to open the folder, the conversation comes without them.
 
 `get_draft` doesn't have the fields: a draft is the user's own.
 
@@ -52,3 +56,14 @@ Tried on the two real mailboxes, read-only, with only counts in the output: on G
 server`, with a spam score on 24 of them once `SPAM_HEADERS` was on. 100 emails took 0.7 seconds on Gmail. No flag changed.
 
 ## The review
+
+**Full review by omp** (334b874): six defects and three nits, all real and fixed.
+
+1. An unreadable header of the server's was passed over, and a sender's below it believed.
+2. A sender's first line that begins with a blank goes on with Gmail's `Authentication-Results`. Now its ARC copy is read.
+3. Thousands of addresses in From and Reply-To took seconds.
+4. Quoted addresses, IP addresses and `;` in `mailto:` gave wrong domains.
+5. A server that gives all of a very long header made `get_thread` fail.
+6. So did a folder that couldn't be opened a second time.
+
+The nits: `previews: false` of `get_thread` still reads headers and now says so; words in the documents; two `X-Spam-Status` headers let cPanel's ten times higher score through.

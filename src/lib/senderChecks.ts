@@ -4,7 +4,7 @@
  *
  * All of it is in the email's headers, and a sender can write the same headers. So one counts only where the receiving
  * server must have written it: above the first Received header, which that server puts over all that came with the email;
- * or where the user has said so (AUTHSERV_ID, SPAM_HEADERS); or on Gmail, which always writes its own.
+ * on Gmail above the second, since it writes two; or where the user has said so (AUTHSERV_ID, SPAM_HEADERS).
  *
  * @license MIT
  */
@@ -17,7 +17,6 @@ import type { AccountConfig } from "../types/index.ts";
 import { hasCap } from "./imapClient.ts";
 import { everyHeader, headerValues } from "./message.ts";
 import { fetchByUid } from "./messageParts.ts";
-import { isRefusal } from "./refusals.ts";
 
 /** One header line as mailparser gives it: its name in lower case, and the line as sent. */
 type HeaderLines = Pick<ParsedMail, "headerLines">;
@@ -45,10 +44,10 @@ export type SenderChecks = {
 /** What is read of the account's config. */
 export type SenderCheckConfig = Pick<AccountConfig, "authservId" | "spamHeaders">;
 
-/** Whose headers count on this account: AUTHSERV_ID, or Gmail's own name; and whether X-Spam headers do anywhere. */
-type Trust = { server: string | undefined; hasSpamHeaders: boolean };
+/** Whose headers count on this account: Gmail's, or those with AUTHSERV_ID's name; and whether X-Spam headers do anywhere. */
+type Trust = { server: string | undefined; isGmail: boolean; hasSpamHeaders: boolean };
 
-/** The name in Gmail's own Authentication-Results. */
+/** The name in Gmail's own results. */
 const GMAIL_SERVER = "mx.google.com";
 
 /** The most characters of a header that are read: an ordinary one has a few hundred. A longer one isn't read at all. */
@@ -66,6 +65,9 @@ export const NOT_KNOWN =
 
 /** `authentication` when the server didn't give the message's headers. */
 export const NOT_GIVEN = "not known: the mail server didn't give the email's headers";
+
+/** What there is to say of a message whose headers couldn't be read. */
+export const NO_HEADERS: SenderChecks = { authentication: NOT_GIVEN };
 
 /** `authentication` when the server's own header can't be read. */
 export const NOT_READABLE = "not known: the mail server's results can't be read";
@@ -121,18 +123,57 @@ function readResults(value: string): { server: string; found: [string, string][]
  *
  * @param method The check.
  * @param results Its results, in order.
- * @return For DKIM, which has one for each signature, pass when any is; for the others the result, or undefined when two
- *   differ: a server gives one, so something else has got into the header.
+ * @param isSure Whether nobody but the server can have written them.
+ * @return The result, or undefined when two differ: a server gives one, so something else has got into the header. DKIM has
+ *   one for each signature, so there it is pass when any is, but only when the results are sure.
  */
-function oneResult(method: string, results: readonly string[]): string | undefined {
-	if (method === "dkim" && results.includes("pass")) return "pass";
-	return method === "dkim" || new Set(results).size === 1 ? results[0] : undefined;
+function oneResult(method: string, results: readonly string[], isSure: boolean): string | undefined {
+	if (method === "dkim" && isSure && results.includes("pass")) return "pass";
+	return (method === "dkim" && isSure) || new Set(results).size === 1 ? results[0] : undefined;
 }
 
-/** How many header lines are above the first Received: those that only the receiving server can have written. */
-function ownLines({ headerLines }: HeaderLines): number {
-	const first = headerLines.findIndex(({ key }) => key === "received");
-	return Math.max(first, 0);
+/**
+ * The header lines above the first Received, or the second, which the receiving server wrote.
+ *
+ * @param mail The message's headers.
+ * @param received How many Received headers the server writes over an email: 1, or 2 on Gmail.
+ * @return The lines, without those of a message that has fewer Received headers (one that was never received).
+ */
+function ownLines({ headerLines }: HeaderLines, received: number): HeaderLines {
+	const places = headerLines.flatMap(({ key }, i) => (key === "received" ? [i] : []));
+	return { headerLines: headerLines.slice(0, places[received - 1] ?? 0) };
+}
+
+/** An Authentication-Results header as readResults gives it. */
+type ReadResults = ReturnType<typeof readResults>;
+
+/**
+ * The headers with the receiving server's own results.
+ *
+ * @param mail The message's headers.
+ * @param trust Whose headers count.
+ * @return The headers, null for one that can't be read, and whether nobody else can have written in them. None when
+ *   nothing shows that they are the server's.
+ */
+function ownResults(mail: HeaderLines, { server, isGmail }: Trust): { read: ReadResults[]; isSure: boolean } {
+	if (isGmail) {
+		// Gmail's Authentication-Results is the last line above the sender's own, whose first line could go on with it. The
+		// same results are in its ARC-Authentication-Results, higher up, after the number of the ARC set.
+		const [arc] = headerValues(ownLines(mail, 2), "arc-authentication-results");
+		const found = arc === undefined ? [] : [readResults(arc.replace(/^i\s*=\s*\d+\s*;/i, ""))];
+		return { read: found.filter((r) => r === null || r.server === GMAIL_SERVER), isSure: true };
+	}
+	const key = "authentication-results";
+	// With AUTHSERV_ID, nobody else's count. A server can write one header for each check.
+	const above = headerValues(ownLines(mail, 1), key).map(readResults);
+	const own = above.filter((r) => server === undefined || r === null || r.server === server);
+	if (own.length || server === undefined) return { read: own, isSure: true };
+	// Further down only the topmost of that name: a sender's own is below it. One that can't be read may be the server's, so
+	// no other is looked for below it.
+	const first = headerValues(mail, key)
+		.map(readResults)
+		.find((r) => r === null || r.server === server);
+	return { read: first === undefined ? [] : [first], isSure: false };
 }
 
 /**
@@ -142,27 +183,17 @@ function ownLines({ headerLines }: HeaderLines): number {
  * @param trust Whose headers count.
  * @return The results; NOT_REPORTED, NOT_KNOWN or NOT_READABLE when there are none to give.
  */
-function authentication(mail: HeaderLines, { server }: Trust): SenderChecks["authentication"] {
-	const key = "authentication-results";
-	const all = headerValues(mail, key);
-	if (!all.length) return NOT_REPORTED;
-	const above = headerValues({ headerLines: mail.headerLines.slice(0, ownLines(mail)) }, key);
-	/** Whether a header has the name of the server whose results count. */
-	const isNamed = (value: string): boolean => readResults(value)?.server === server;
-	// Below the first Received only the topmost of that name: a sender's own is further down.
-	const named =
-		server === undefined ? [] : [...above, ...all.slice(above.length, all.findIndex(isNamed) + 1)].filter(isNamed);
-	// With AUTHSERV_ID, nobody else's count. A server can write one header for each check.
-	const own = server === undefined ? above : named;
-	if (!own.length) return NOT_KNOWN;
-	const read = own.map(readResults);
+function authentication(mail: HeaderLines, trust: Trust): SenderChecks["authentication"] {
+	const { read, isSure } = ownResults(mail, trust);
+	if (!read.length)
+		return mail.headerLines.some(({ key }) => key === "authentication-results") ? NOT_KNOWN : NOT_REPORTED;
 	const results: CheckResults = {};
 	const name = read[0]?.server;
 	if (name) results.server = name;
 	let count = 0;
 	for (const method of METHODS) {
 		const values = read.flatMap((r) => (r?.found ?? []).filter(([m]) => m === method).map(([, result]) => result));
-		const result = oneResult(method, values);
+		const result = oneResult(method, values, isSure);
 		if (result === undefined) continue;
 		results[method] = result;
 		count++;
@@ -192,74 +223,110 @@ function numberIn(text: string | undefined): number | undefined {
  * @return The report; undefined when there is none that counts. A header that is there twice with two values isn't given.
  */
 function spamReport(mail: HeaderLines, { hasSpamHeaders }: Trust): SpamReport | undefined {
-	const lines = hasSpamHeaders ? mail.headerLines : mail.headerLines.slice(0, ownLines(mail));
+	const lines = hasSpamHeaders ? mail : ownLines(mail, 1);
 	/** A header's one value. */
 	const only = (key: string): string | undefined => {
-		const values = new Set(headerValues({ headerLines: lines }, key));
+		const values = new Set(headerValues(lines, key));
 		const [value] = values;
 		return values.size === 1 && value !== undefined && value.length <= MAX_HEADER ? value : undefined;
 	};
 	const status = only("x-spam-status");
-	const verdict = /^(yes|no)\b/i.exec(status ?? only("x-spam-flag") ?? "")?.[1]?.toLowerCase();
+	/** Whether a header says yes or no. */
+	const verdictOf = (text: string | undefined): string | undefined =>
+		/^(yes|no)\b/i.exec(text ?? "")?.[1]?.toLowerCase();
+	const [verdict, ...others] = new Set(
+		[verdictOf(status), verdictOf(only("x-spam-flag"))].filter((v) => v !== undefined),
+	);
+	// With two that differ, one isn't the filter's, and nothing tells which: then its other headers don't count either.
+	const isMixed =
+		others.length > 0 || (status === undefined && lines.headerLines.some(({ key }) => key === "x-spam-status"));
 	/** A number that X-Spam-Status names. */
 	const inStatus = (name: string): number | undefined =>
 		numberIn(new RegExp(`[\\s,]${name}=(\\S+)`, "i").exec(status ?? "")?.[1]?.replace(/,$/, ""));
 	const report: SpamReport = {};
-	if (verdict) report.is_spam = verdict === "yes";
+	if (verdict && !isMixed) report.is_spam = verdict === "yes";
 	// cPanel writes X-Spam-Score ten times as high as the score, so it counts only without an X-Spam-Status.
 	const score = status === undefined ? numberIn(only("x-spam-score")) : inStatus("score");
-	if (score !== undefined) report.score = score;
+	if (score !== undefined && !isMixed) report.score = score;
 	const threshold = inStatus("required");
-	if (threshold !== undefined) report.threshold = threshold;
+	if (threshold !== undefined && !isMixed) report.threshold = threshold;
 	const scl = numberIn(only("x-ms-exchange-organization-scl"));
 	if (scl !== undefined) report.scl = scl;
 	return Object.keys(report).length ? report : undefined;
 }
 
+/** The most characters of a domain, as DNS has it. */
+const MAX_DOMAIN = 253;
+
+/** The most addresses of a From or Reply-To header that are compared; more in a Reply-To count as leading away. */
+const MAX_COMPARED = 1000;
+
 /**
- * The domain of an email address or a web address.
+ * The domain of an email address.
  *
- * @param address The address: `ann@example.com`, `mailto:` before one, or a web address.
- * @return The domain in lower case, as DNS has it; undefined without one.
+ * @param address The address, whose part before the last @ can have others in quotes.
+ * @return The domain in lower case, as DNS has it, or an IP address in brackets; undefined without one.
  */
 function domainOf(address: string): string | undefined {
-	const [, domain = ""] = /^(?:https?:\/\/(?:[^/?#@]*@)?|(?:mailto:)?[^@\s]*@)([^\s/?#:@]+)/i.exec(address) ?? [];
-	return domainToASCII(domain).replace(/\.$/, "").toLowerCase() || undefined;
+	const at = address.lastIndexOf("@");
+	const domain = at < 0 ? "" : address.slice(at + 1).trim();
+	if (domain.length > MAX_DOMAIN) return undefined;
+	const name = domain.startsWith("[") ? domain : domainToASCII(domain).replace(/\.$/, "");
+	return name.toLowerCase() || undefined;
 }
 
-/** Whether two domains belong together: they are the same, or one is below the other (`news.example.com`). */
-const isRelated = (a: string, b: string): boolean => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+/**
+ * The domains that a List-Unsubscribe address leads to.
+ *
+ * @param address The address: `mailto:` with one or more email addresses, or a web address.
+ * @return The domains; none for anything else.
+ */
+function unsubscribeDomains(address: string): (string | undefined)[] {
+	const [, emails] = /^mailto:([^?]*)/i.exec(address) ?? [];
+	if (emails !== undefined) {
+		// Those in quotes can have a comma or semicolon in them, and %40 is an @.
+		const parts = emails.replace(/%40/g, "@").match(/(?:"[^"]*"|[^",;])+/g) ?? [];
+		return parts.map(domainOf);
+	}
+	const url = /^https?:/i.test(address) ? URL.parse(address.replace(/\s/g, "")) : null;
+	return url ? [domainOf(`@${url.hostname}`)] : [];
+}
+
+/** A domain and all that it is below: `news.example.com`, `example.com`, `com`. */
+const withParents = (domain: string): string[] => domain.split(".").map((_, i, parts) => parts.slice(i).join("."));
 
 /**
- * Whether addresses lead away from the sender's domain.
+ * Whether domains lead away from the sender's.
  *
- * @param senders The From addresses.
- * @param targets Where answers or unsubscribing go.
- * @return True when one of the targets has a domain that isn't related to a sender's; false also when either has none.
+ * @param senders The From addresses' domains; undefined for one without.
+ * @param targets The domains that answers or unsubscribing go to.
+ * @return True when one of the targets isn't a sender's domain, nor one above or below it.
  */
-function leadsAway(senders: readonly string[], targets: readonly string[]): boolean {
-	const own = senders.map(domainOf).filter((domain): domain is string => domain !== undefined);
-	return (
-		own.length > 0 && targets.map(domainOf).some((to) => to !== undefined && !own.some((from) => isRelated(from, to)))
+function leadsAway(senders: readonly (string | undefined)[], targets: readonly (string | undefined)[]): boolean {
+	if (targets.length > MAX_COMPARED) return true;
+	const own = new Set(senders.slice(0, MAX_COMPARED).filter((domain): domain is string => domain !== undefined));
+	const above = new Set([...own].flatMap(withParents));
+	return [...new Set(targets)].some(
+		(to) => to !== undefined && !above.has(to) && !withParents(to).some((domain) => own.has(domain)),
 	);
 }
 
 /** The most addresses of a List-Unsubscribe header that are looked at; an ordinary one has two. */
 const MAX_UNSUBSCRIBE = 10;
 
-/** The addresses in a List-Unsubscribe header, each of which is between < and >. */
-const unsubscribeAddresses = (mail: HeaderLines): string[] =>
+/** The domains in a message's List-Unsubscribe headers, whose addresses are each between < and >. */
+const unsubscribeTargets = (mail: HeaderLines): (string | undefined)[] =>
 	headerValues(mail, "list-unsubscribe")
-		.flatMap((value) => [...value.slice(0, MAX_HEADER).matchAll(/<\s*([^<>\s]+)\s*>/g)])
+		.flatMap((value) => [...value.slice(0, MAX_HEADER).matchAll(/<([^<>]+)>/g)])
 		.slice(0, MAX_UNSUBSCRIBE)
-		.map(([, address = ""]) => address);
+		.flatMap(([, address = ""]) => unsubscribeDomains(address.trim()));
 
-/** The email addresses in a message's From or Reply-To headers. */
-const addressesOf = async (mail: HeaderLines, key: "from" | "reply-to"): Promise<string[]> =>
+/** The domains of the email addresses in a message's From or Reply-To headers. */
+const domainsOf = async (mail: HeaderLines, key: "from" | "reply-to"): Promise<(string | undefined)[]> =>
 	(await everyHeader(mail, key))
 		.flatMap(({ value }) => value)
 		.flatMap((entry) => entry.group ?? [entry])
-		.flatMap(({ address }) => address ?? []);
+		.map(({ address }) => domainOf(address ?? ""));
 
 /**
  * What the receiving mail server found out about a message's sender, and whether answers and unsubscribing go elsewhere.
@@ -277,15 +344,16 @@ export async function senderChecks(
 	mail: HeaderLines,
 ): Promise<SenderChecks> {
 	const trust: Trust = {
-		server: config.authservId ?? (hasCap(client, "X-GM-EXT-1") ? GMAIL_SERVER : undefined),
+		server: config.authservId,
+		isGmail: hasCap(client, "X-GM-EXT-1") && (config.authservId ?? GMAIL_SERVER) === GMAIL_SERVER,
 		hasSpamHeaders: config.spamHeaders,
 	};
-	const senders = await addressesOf(mail, "from");
+	const senders = await domainsOf(mail, "from");
 	const spam = spamReport(mail, trust);
 	return {
 		authentication: authentication(mail, trust),
-		...(leadsAway(senders, await addressesOf(mail, "reply-to")) ? { reply_to_domain_differs: true } : {}),
-		...(leadsAway(senders, unsubscribeAddresses(mail)) ? { unsubscribe_domain_differs: true } : {}),
+		...(leadsAway(senders, await domainsOf(mail, "reply-to")) ? { reply_to_domain_differs: true } : {}),
+		...(leadsAway(senders, unsubscribeTargets(mail)) ? { unsubscribe_domain_differs: true } : {}),
 		...(spam ? { spam } : {}),
 	};
 }
@@ -305,27 +373,24 @@ const HEADERS_BATCH = 20;
  * @param client The connected client, with the messages' folder open.
  * @param config The account's AUTHSERV_ID and SPAM_HEADERS.
  * @param uids The messages' UIDs.
- * @return A promise of each message's fields by its UID, one for every UID: NOT_GIVEN when the
- *   server refuses. Rejects with imapflow's error when it asks to wait or the connection is lost.
+ * @return A promise of each message's fields by its UID, one for every UID. Rejects with imapflow's
+ *   error when the FETCH fails.
  */
 export async function readSenderChecks(
 	client: ImapFlow,
 	config: SenderCheckConfig,
 	uids: readonly number[],
 ): Promise<Map<number, SenderChecks>> {
-	const checks = new Map<number, SenderChecks>(uids.map((uid) => [uid, { authentication: NOT_GIVEN }]));
+	const checks = new Map<number, SenderChecks>(uids.map((uid) => [uid, NO_HEADERS]));
 	const query = { bodyParts: [{ key: "HEADER", start: 0, maxLength: MAX_HEADERS_BYTES }] };
 	for (let i = 0; i < uids.length; i += HEADERS_BATCH) {
-		const rows = await fetchByUid(client, uids.slice(i, i + HEADERS_BATCH), query).catch((err: unknown) => {
-			// The conversation can be read without them.
-			if (!isRefusal(err)) throw err;
-			return [];
-		});
+		const rows = await fetchByUid(client, uids.slice(i, i + HEADERS_BATCH), query);
 		// imapflow gives a message's own headers as `headers`, however they were asked for.
 		for (const { uid, headers } of rows) {
 			if (!headers?.length) continue;
-			// The blank line ends the headers also where they were cut.
-			const mail = await simpleParser(Buffer.concat([headers, END_OF_HEADERS]));
+			// A server can give all of them. The blank line ends the headers also where they were cut.
+			const read = Buffer.concat([headers.subarray(0, MAX_HEADERS_BYTES), END_OF_HEADERS]);
+			const mail = await simpleParser(read);
 			checks.set(uid, await senderChecks(client, config, mail));
 		}
 	}

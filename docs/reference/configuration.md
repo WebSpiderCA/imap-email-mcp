@@ -398,19 +398,21 @@ Anyone can write any name and address into an email's From. Your mail server che
 
 This server checks nothing itself and asks nobody: it only reads the email's headers.
 
-**A sender can write the same headers.** So they count only where your mail server must have written them: above the first `Received` line, which it puts over everything that came with the email. On Gmail its own results count wherever they are. Otherwise `authentication` says why there are none:
+**A sender can write the same headers.** So they count only where your mail server must have written them: above the first `Received` line, which it puts over everything that came with the email. On Gmail its own copy between its two `Received` lines counts. Otherwise `authentication` says why there are none:
 
 - `not reported by the server`: the email has no such header.
-- `not known: ...`: it has one, but the sender could have written it, or it can't be read.
+- `not known: ...`: it has one, but the sender could have written it, or it can't be read; or your mail server didn't give the headers.
 
 ### Tell it which results are your mail server's
 
 Many mail servers write their results a little lower. Then name the server:
 
 1. Open an email in your mail program and show its source (its headers). Take an email that somebody else sent to you.
-2. Find the first line that begins with `Authentication-Results:`. The name up to the first semicolon is your mail server's, if it belongs to your mail provider.
+2. Find the first line that begins with `Authentication-Results:`. The first word, up to a space or a semicolon, is your mail server's name, if it belongs to your mail provider.
 3. Look at a few emails from other senders. The same name must be in each. If not, your mail server writes no results: leave the setting out, or a sender could write that name and be believed.
-4. Set `AUTHSERV_ID` to that name, such as `mx.example.com`. Only the topmost header with it counts.
+4. Set `AUTHSERV_ID` to that name, such as `mx.example.com`. Below the first `Received` line, only the topmost header with it counts.
+
+One limit stays: when that header is the last line that your mail server writes, some mail servers let a sender add a result to it that yours didn't give. A result that yours did give can't be changed: with two that differ, neither is shown.
 
 **The spam score** is written lower by many web hosts too, cPanel's among them. When every email that you get from others has an `X-Spam-Status` line, set `SPAM_HEADERS=true`. An email that your filter didn't look at, such as a very large one, can then show a score that its sender wrote. A header that is there twice with two values is never shown.
 
