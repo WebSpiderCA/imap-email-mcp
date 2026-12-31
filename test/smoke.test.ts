@@ -181,6 +181,7 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 
 	for (const [wrong, failing] of [
 		["another folder", "create_folder"],
+		["a longer name", "create_folder"],
 		["another draft", "create_draft: with a file"],
 		["another draft to send", "send_draft"],
 		["flagged ignored", "mark_email: read and flagged"],
@@ -226,7 +227,7 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 			assert.equal(status, failing ? 1 : 0);
 			assert.deepEqual(await owned(), before);
 			assert.ok(smtp.received.every(({ envelope }) => envelope.rcptTo.every(({ address }) => address === LOGIN)));
-			if (wrong === "another folder") assert.match(output, /Look for imap-email-mcp-smoke-\d+;/);
+			if (failing === "create_folder") assert.match(output, /Look for imap-email-mcp-smoke-\d+;/);
 		});
 	}
 

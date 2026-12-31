@@ -637,7 +637,7 @@ export const organiseHandlers = {
 	 * @param config The account's config.
 	 * @param args The call's arguments (untrusted): uid or uids, folder, and seen, flagged, add_keywords or remove_keywords.
 	 * @return A promise of MarkManyResult for uids; for one uid, MarkOneResult: the flags fetched after the change, []
-	 *   when the fetch gives no flags, and `not_updated` when a STORE was refused (all are tried either way). Rejects,
+	 *   when the fetch gives no flags and null when it fails, and `not_updated` when a STORE was refused (all are tried either way). Rejects,
 	 *   in this order: with InputError as parseUidTarget throws, when folder isn't valid, when seen, then flagged, isn't
 	 *   true or false, as parseKeywords throws, for a word both added and removed, and when nothing is given, all before connecting; then as withImap's
 	 *   connect and mailboxOpen reject, and as checkChange throws, and on Gmail for a label that isn't in MOVE_TARGETS, before any change. Then for uids as partitionExisting rejects (InputError when none of them is in

@@ -213,6 +213,8 @@ class SmokeRun {
 	#folders = [];
 	/** The account's own Drafts, Sent and Trash, as found on the test's own connection; null for one that it doesn't have. */
 	#special = {};
+	/** What the mail server puts between a folder's name and that of the folder it is in. */
+	#separator = "/";
 
 	/**
 	 * Take what the run needs.
@@ -239,6 +241,7 @@ class SmokeRun {
 	 */
 	async run() {
 		await withImap(this.#config, async (imap) => {
+			this.#separator = imap.namespace?.delimiter || this.#separator;
 			for (const kind of ["drafts", "sent", "trash"])
 				this.#special[kind] = await resolveSpecialFolder(imap, this.#config, kind);
 		});
@@ -361,7 +364,8 @@ class SmokeRun {
 			await this.#check("create_folder", async () => {
 				const { path, created } = await this.#call("create_folder", { path: name });
 				// Some mail servers put a prefix such as INBOX. before it. Any other folder could be one of the owner's.
-				if (!path.endsWith(name)) throw new Error(`the answer has another folder, so it isn't used. Look for ${name}`);
+				if (path !== name && !path.endsWith(`${this.#separator}${name}`))
+					throw new Error(`the answer has another folder, so it isn't used. Look for ${name}`);
 				if (created) this.#folders.push(path);
 				return created;
 			});

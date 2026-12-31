@@ -11,7 +11,22 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
-## [Unreleased]
+## [3.1.0]
+
+New tools, more kinds of email and attachments that the assistant can read, sending from another address of yours, a limit on sending, an audit log, and an installer for Claude Desktop.
+
+**To update,** put the new address in your MCP client's configuration in place of the one for 3.0.2, and restart the client. The package, `@webspiderca/imap-email-mcp`,
+isn't on npm yet, so the address is that of the GitHub Release:
+`https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz`
+
+**Compatibility:** no tool, argument, setting or result field was renamed or removed. What an existing setup will notice:
+
+- With `ALLOW_SEND=true`, at most 30 emails in an hour are sent. `SEND_LIMIT` changes that.
+- Without `IMAP_TOOLS`, five more tools are listed: `sender_stats`, `check_account`, `create_folder`, `copy_email` and `download_attachment`. The list of tools is about 60% longer, which takes
+  [more tokens](docs/guide/saving-tokens.md#the-list-of-tools). With `IMAP_TOOLS=read` or `organise`, the new tools of that group are there too.
+- `all_folders` no longer searches folders that others share with you, unless `shared_folders: true` is given.
+- Some malformed recipients that used to be repaired are refused, and `EMAIL_FROM` is read as strictly (Changed below).
+- Results have more in them, such as `authentication` and `bulk`, and a bounce's report is no longer among the attachments.
 
 ### Added
 
@@ -787,7 +802,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Deleting, moving or replacing one message never purges other messages marked deleted (UID EXPUNGE where the server supports it; otherwise the original is only flagged).
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
-[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.2...HEAD
+[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.2...v3.1.0
 [3.0.2]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v2.3.1...v3.0.0

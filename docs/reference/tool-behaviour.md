@@ -95,7 +95,7 @@ A sender can also reuse the Message-ID of another email, such as one that you se
 
 ## One email by its Message-ID
 
-Nearly every email has a Message-ID, such as `<abc@example.com>`, that stays the same when it is moved. `get_email` and `get_thread` give it as `message_id`, and `get_email` also takes it, in place of `uid` and `folder`. It finds the email in any folder that `all_folders` searches, at most 100: not in Trash, Junk or shared folders.
+Nearly every email has a Message-ID, such as `<abc@example.com>`, that stays the same when it is moved. `get_email` and `get_thread` give it as `message_id` (`get_thread` only when it is in angle brackets, as it should be), and `get_email` also takes it, in place of `uid` and `folder`. It finds the email in any folder that `all_folders` searches, at most 100: not in Trash, Junk or shared folders.
 
 It always searches all of them. Anyone can send an email with an ID that another one has, so **the one that arrived first is read.** `also_in` lists up to 20 others, and `also_in_not_listed` counts more. `duplicate_message_id: true` says that one of them has another sender, subject or date.
 
@@ -148,7 +148,7 @@ A keyword is a mark of your own on an email, such as `$todo`. `mark_email` sets 
 
 ## The text of an email
 
-`get_email`, `get_draft`, and `get_thread`, `list_emails` and `search_emails` with `include_text` give an email's plain text. When it has only HTML, the text is made from that: each row of a table is a line, with a space between its cells.
+`get_email`, `get_draft`, and `get_thread`, `list_emails` and `search_emails` with `include_text` give an email's plain text. When it has only HTML, the text is made from that: each row of a table is a line, with a space between its cells, or a line break where a cell has paragraphs or other blocks in it.
 
 A picture or another file written into the text or the HTML as a long `data:` address has `[left out]` in the place of its bytes.
 

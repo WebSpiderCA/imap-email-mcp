@@ -31,6 +31,8 @@ const EVERYTHING = {
 	ATTACHMENT_DIR,
 	PDF_TEXT: "true",
 	IMAP_STATE_DIR: "/state",
+	SEND_AS: "sales@example.com",
+	AUDIT_LOG_DIR: "/audit",
 };
 
 /** The tool lists measured: what the page calls each, and its settings. */

@@ -23,6 +23,9 @@ const wrongDraft = (from: number): Fault => ({
 
 const FAULTS: Record<string, Fault> = {
 	"another folder": { result: (name, result) => (name === "create_folder" ? { ...result, path: "Empty" } : null) },
+	"a longer name": {
+		result: (name, result) => (name === "create_folder" ? { ...result, path: `Old${String(result.path)}` } : null),
+	},
 	"another draft": wrongDraft(1),
 	"another draft to send": wrongDraft(2),
 	"no folders": { result: (name, result) => (name === "check_account" ? { ...result, folders: {} } : null) },

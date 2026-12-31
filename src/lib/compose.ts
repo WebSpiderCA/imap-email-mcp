@@ -414,7 +414,9 @@ const REFERENCES = /^references:(.*(?:\r?\n[ \t].*)*)/gim;
  * @param source The header.
  * @param read The recipients that the envelope has for it.
  * @return Each address that is only in an entry that can't be read (addressesIn), or that mailparser reads there and the mail
- *   server doesn't, such as the second of two with a semicolon between them; [] when none is.
+ *   server doesn't, such as the second of two with a semicolon between them; [] when none is. Where the server gives an encoded
+ *   word as an address, one that only mailparser reads counts just when it reads more addresses than the server: one that the
+ *   server lacks for another reason can go unnoticed there.
  */
 function missedIn(headers: ParsedMail, source: ReplySource, read: readonly Recipient[]): MissedRecipient[] {
 	// Made once: a header can hold thousands of entries.
@@ -1225,8 +1227,8 @@ export function bodyArgs<Args extends ToolArgs>(args: Args): Args {
 }
 
 /**
- * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line; in
- * HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML (white space aside) when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
+ * A stored draft's own signature block, as withSignature wrote it: in text, what follows its last "-- " line, also when a
+ * forwarded text starts right below that line; in HTML, what follows its last "<br>-- <br>" that isn't in a quote (<blockquote>), or a "-- <br>" that starts the HTML (white space aside) when a forwarded text follows below. Null when there is none (or nothing follows it). A reply's block runs on
  * through the quote below the signature, which an edit of the draft's own body keeps too. In a draft with a forwarded text, only
  * what is above that text is searched and taken: a "-- " line below it is most likely its sender's (R2.2, CS7).
  *

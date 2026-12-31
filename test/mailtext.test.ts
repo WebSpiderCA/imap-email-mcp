@@ -9,6 +9,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { withoutFinalBreaks } from "../src/lib/format.ts";
 import { isNestedTooDeep, MAX_HTML_CHARS, MAX_HTML_NESTING, readMail } from "../src/lib/mailText.ts";
+import { calendarMethod } from "../src/lib/messageParts.ts";
 import type { MockImapServer } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor, INDEX_PATH, indexEnv } from "./support/mcp.ts";
 import { appendRaw, inspect, LAYOUTS, mime, startImap } from "./support/mocks.ts";
@@ -652,5 +653,14 @@ describe("what an email has in it besides words", () => {
 		const forwarded = await call(client, "create_draft", { forward_uid: uid, to: "bob@example.com", body: "x" });
 		assert.equal(forwarded.created, true, forwarded.error);
 		assert.match((await last(drafts)).raw, /Content-Type: text\/calendar; charset=utf-8; method=REQUEST;/);
+	});
+});
+
+describe("an invitation's method", () => {
+	it("is one word of letters, digits and dashes, and only a calendar file's", () => {
+		for (const method of ["REQUEST", "x-ask2", "2"]) assert.equal(calendarMethod("text/calendar", method), method);
+		for (const method of ["", "a b", "a;b=c", "a\r\nX: y", "é", "a".repeat(41), undefined])
+			assert.equal(calendarMethod("text/calendar", method), undefined);
+		assert.equal(calendarMethod("text/plain", "REQUEST"), undefined);
 	});
 });
