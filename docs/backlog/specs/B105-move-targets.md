@@ -25,3 +25,12 @@ reference says so.
 ## Tests
 
 `test/movetargets.test.ts`.
+
+## Review
+
+**omp's full review** (f37bc0f): one defect in the code, two in the documents and five nits, all fixed.
+
+- An empty `IMAP_1_MOVE_TARGETS` counted as not set, as an empty setting else does, so every folder was allowed. It stops the server now, and so does an empty `MOVE_TARGETS`
+  beside several accounts.
+- The configuration reference said that every empty setting counts as not set, and didn't say that drafts and sent emails aren't covered.
+- Nits: when a Gmail label is refused, the page's list of sections, and places that name the limits.

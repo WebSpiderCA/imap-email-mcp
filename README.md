@@ -27,7 +27,7 @@ Some things are off until you turn them on:
 
 [Security](docs/guide/security.md#what-each-setting-opens) says what each setting opens.
 
-And one narrows what it may do from the start: with [`MOVE_TARGETS`](docs/reference/configuration.md#where-mail-may-be-moved), it can move emails only to the folders that you name. That doesn't cover `delete_email`, which moves them to Trash.
+And one narrows what it may do from the start: with [`MOVE_TARGETS`](docs/reference/configuration.md#where-mail-may-be-moved), it can move emails only to the folders that you name. That doesn't cover `delete_email`, which moves them to Trash, nor drafts and sent emails, which have their own folders.
 
 It can't sign in with OAuth. So **Outlook.com and Microsoft 365 don't work**: [Microsoft no longer takes a password for IMAP](docs/guide/providers.md#outlookcom-and-microsoft-365).
 

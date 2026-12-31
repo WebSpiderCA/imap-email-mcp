@@ -8,6 +8,7 @@ Every setting of the server, with its default, and then what the bigger ones do 
 - [Provider settings](#provider-settings), with [Proton Mail Bridge](#proton-mail-bridge)
 - [Several accounts](#several-accounts)
 - [Fewer tools, fewer tokens](#fewer-tools-fewer-tokens)
+- [Where mail may be moved](#where-mail-may-be-moved)
 - [New mail since the last check](#new-mail-since-the-last-check)
 - [Ignoring automated senders](#ignoring-automated-senders)
 - [Compact lists](#compact-lists)
@@ -22,7 +23,7 @@ Every setting of the server, with its default, and then what the bigger ones do 
 The server reads its settings from environment variables, and only when it starts. You write them in your MCP client: with `-e NAME=value` in `claude mcp add`, or under `env` in a JSON file. Restart the client after a change. [`.env.example`](../../.env.example) lists every setting with an example, to copy from. The server doesn't read that file.
 
 - **A value that a setting doesn't take stops the server.** The message names the setting. [Troubleshooting](../guide/troubleshooting.md) has every such message.
-- **An empty setting** counts as not set.
+- **An empty setting** counts as not set. Only an empty `MOVE_TARGETS` stops the server: [see why](#where-mail-may-be-moved).
 - **Numbers** are whole numbers in digits: `993`, not `0x3e1` or `1e3`. A port is at most 65535, and a timeout at most 2147483647. The most for the others is 9007199254740991 where the table gives no other limit.
 - **Paths** are absolute, on Windows with the drive (`C:/Users/you/mail`, not `/mail`). `~` isn't replaced by your home folder.
 
@@ -325,9 +326,9 @@ MOVE_TARGETS=Archive,Projects/2026,Newsletters
 ```
 
 - **Write each folder as `list_folders` shows it,** letter for letter, such as `INBOX.Archive`. Only `INBOX` counts in any letter case. Another folder is refused before the server connects, and the answer names the allowed ones, as the tool's description does.
-- **At most 50 folders,** with commas between them, so not one with a comma in its name. An empty list stops the server at startup. To allow every folder, remove the setting.
-- **On Gmail a label is a folder,** so `mark_email` can add only these labels too.
-- **`delete_email` isn't covered.** It only moves emails to Trash. To take it away, leave it out of [`IMAP_TOOLS`](#fewer-tools-fewer-tokens).
+- **At most 50 folders,** with commas between them, so not one with a comma in its name. An empty list stops the server at startup, so that a slip never allows every folder. To allow every folder, remove the setting.
+- **On Gmail a label is a folder,** so `mark_email` can add only these labels too. It asks the mail server first whether it is Gmail, and changes nothing before the check.
+- **`delete_email` isn't covered.** It only moves emails to Trash. To take it away, leave it out of [`IMAP_TOOLS`](#fewer-tools-fewer-tokens). Drafts and sent emails aren't covered either: they are saved in their own folders.
 - **A folder made with `create_folder` isn't added** to the list.
 - Each account has its own list. An account without one allows every folder.
 

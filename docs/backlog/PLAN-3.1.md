@@ -473,7 +473,6 @@ Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch relea
 - Wording: `messageParts` doesn't name `method`; `storedSignatureBlocks` doesn't name the signature that starts with a forwarded line; the reference says
   that a table's cells have a space between them, and with a block in each cell it is a line break.
 - A stored draft whose recipient has a comment with an address in single quotes, `Ann <ann@x.com> (was 'ann@old.com')`, is refused since B103, and needs its field given again.
-- B105's tool description can only say that `MOVE_TARGETS` applies, and not name each account's folders.
 
 ## Not in 3.1 (recorded, for a later decision)
 

@@ -182,6 +182,17 @@ const NUMBERED = /^IMAP_(\d+)_(.*)$/i;
  */
 const blank = (v: unknown): boolean => v === undefined || v === null || String(v).trim() === "";
 
+/**
+ * Whether a variable is set. An empty one counts as not set, but for MOVE_TARGETS: left out here, an empty list would allow every
+ * folder, where config.ts stops the server for it (B105).
+ *
+ * @param setting The setting's single-account name, or a numbered variable's rest, in any case.
+ * @param value The variable's value.
+ * @return True when it is set.
+ */
+const isSet = (setting: string | undefined, value: unknown): boolean =>
+	!blank(value) || (setting?.toUpperCase() === "MOVE_TARGETS" && value !== undefined && value !== null);
+
 /** The most characters (code points) of a name or value that `quoted` shows. */
 const MAX_QUOTED_CHARS = 40;
 
@@ -259,8 +270,8 @@ function serverWideHint(setting: string): string {
  */
 export function findAccounts(env: NodeJS.ProcessEnv, file: string | undefined): FindAccountsResult {
 	const fileSet = !blank(file);
-	const numbered = Object.keys(env).filter((k) => NUMBERED.test(k) && !blank(env[k]));
-	const single = Object.keys(ACCOUNT_SETTINGS).filter((k) => !blank(env[k]));
+	const numbered = Object.keys(env).filter((k) => NUMBERED.test(k) && isSet(NUMBERED.exec(k)?.[2], env[k]));
+	const single = Object.keys(ACCOUNT_SETTINGS).filter((k) => isSet(k, env[k]));
 	// More than one way set is an error, never an order of precedence (D41): a forgotten variable must not change which
 	// mailbox a tool acts on.
 	const ways = [
@@ -290,7 +301,7 @@ export function findAccounts(env: NodeJS.ProcessEnv, file: string | undefined): 
  * NAME, a NAME that is not an account name, and a name two numbers share.
  *
  * @param env The environment, for each variable's value.
- * @param keys The numbered variables whose value isn't blank (findAccounts lists them).
+ * @param keys The numbered variables that are set (isSet; findAccounts lists them).
  * @return `numbered`: the accounts without a problem, in their numbers' order, each with its settings by their
  *   single-account names; and the problems.
  */
@@ -317,7 +328,7 @@ function numberedAccounts(env: NodeJS.ProcessEnv, keys: readonly string[]): Numb
 			continue;
 		}
 		const value = env[key];
-		// Defensive: findAccounts lists only the keys whose value isn't blank.
+		// Defensive: findAccounts lists only the keys that are set.
 		if (value === undefined) continue;
 		if (!byNumber.has(num)) byNumber.set(num, { env: {}, keys: [] });
 		const entry = byNumber.get(num)!;

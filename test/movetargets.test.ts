@@ -80,6 +80,22 @@ describe("MOVE_TARGETS (B105)", () => {
 			assert.deepEqual(problems(empty), [
 				"MOVE_TARGETS is empty: name the folders that mail may be moved to, or remove the setting to allow all",
 			]);
+		// Also for one of several accounts, and beside them.
+		const { IMAP_HOST = "", IMAP_USER = "", IMAP_PASSWORD = "" } = base as Record<string, string>;
+		const numbered = {
+			IMAP_1_NAME: "a",
+			IMAP_1_HOST: IMAP_HOST,
+			IMAP_1_USER: IMAP_USER,
+			IMAP_1_PASSWORD: IMAP_PASSWORD,
+		};
+		assert.deepEqual(validateConfig(loadConfig(numbered)), []);
+		for (const empty of ["", "  "]) {
+			const [problem = "", ...more] = validateConfig(loadConfig({ ...numbered, IMAP_1_MOVE_TARGETS: empty }));
+			assert.match(problem, /MOVE_TARGETS is empty: name the folders/);
+			assert.deepEqual(more, []);
+			const beside = validateConfig(loadConfig({ ...numbered, MOVE_TARGETS: empty }));
+			assert.match(beside.join(), /^Accounts are configured more than one way: .*MOVE_TARGETS/);
+		}
 		assert.deepEqual(problems("Archive,,b\u0007,"), [
 			"MOVE_TARGETS entry 2 is empty (two commas together, or one at the start or end)",
 			"MOVE_TARGETS entry 3 holds a control character or a line break",
