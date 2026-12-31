@@ -34,3 +34,5 @@ reference says so.
   beside several accounts.
 - The configuration reference said that every empty setting counts as not set, and didn't say that drafts and sent emails aren't covered.
 - Nits: when a Gmail label is refused, the page's list of sections, and places that name the limits.
+
+**Check 1** (d2deaa5): approved.

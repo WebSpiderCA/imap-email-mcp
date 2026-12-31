@@ -608,7 +608,7 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
  */
 export const TOOL_GROUPS = {
 	read: ["list_folders", "list_emails", "get_email", "search_emails", "get_thread", "sender_stats"],
-	organise: ["move_email", "mark_email", "delete_email", "create_folder"],
+	organise: ["move_email", "mark_email", "delete_email", "create_folder", "copy_email"],
 	drafts: ["list_drafts", "get_draft", "create_draft", "update_draft"],
 	send: ["send_email", "send_draft"],
 	attachments: ["list_attachments", "download_attachment"],

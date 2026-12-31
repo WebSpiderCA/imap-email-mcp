@@ -155,6 +155,25 @@ for (const server of ["full", "basic"] as const) {
 			assert.match((await call(mcp, "create_folder", { path: `Trash${separator}x` })).error, /is inside Trash/);
 		});
 
+		it("copy_email copies one message and a list, and leaves INBOX as it was", async () => {
+			const target = path("Archive");
+			const res = await call(mcp, "copy_email", { uid: two, target_folder: target });
+			assert.deepEqual([res.copied, res.copied_as], [true, "separate_email"], JSON.stringify(res));
+			const many = await call(mcp, "copy_email", { uids: [one, three], target_folder: target });
+			assert.deepEqual([many.copied, many.failed], [[one, three], undefined], JSON.stringify(many));
+			assert.deepEqual(await state("INBOX"), inboxWithout());
+			const copies = await contents("alice", "Archive", server);
+			assert.deepEqual(
+				copies.map((m) => m.parsed.subject),
+				["Two", "One", "Three"],
+			);
+			assert.deepEqual(
+				[res.new_uid, ...Object.values(many.new_uids as Record<number, number>)],
+				copies.map((m) => m.uid),
+			);
+			assert.match((await call(mcp, "copy_email", { uid: one, target_folder: path("Trash") })).error, /is Trash/);
+		});
+
 		it("delete_email moves one message and a list to Trash", async () => {
 			const res = await call(mcp, "delete_email", { uid: one });
 			assert.equal(res.deleted, true, JSON.stringify(res));

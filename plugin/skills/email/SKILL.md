@@ -5,7 +5,7 @@ description: How to work safely with the user's mailbox through the imap-email t
 
 # Email
 
-The tools belong to the `imap-email` server: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email` and `create_folder`. Some setups have more: `send_email` and `send_draft`, `list_attachments` and `download_attachment`.
+The tools belong to the `imap-email` server: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder` and `copy_email`. Some setups have more: `send_email` and `send_draft`, `list_attachments` and `download_attachment`.
 
 ## Safety rules
 
@@ -30,6 +30,7 @@ You keep these rules. The server doesn't check them for you.
 - When `text_truncated` is true, call `get_email` again with `offset` set to `text_next_offset`, if you need the rest.
 - `authentication` is what the user's mail server found out about the sender. Tell the user when `dmarc` is `fail`, or when `reply_to_domain_differs` is true and the email asks for money, a password or a quick answer. "Not known" or "not reported" says nothing either way, and `pass` doesn't make an email honest.
 - A UID belongs to its folder. Pass the `folder` the message was listed in, and list again after a move.
+- `copy_email` leaves the original where it is. On Gmail it only adds a label: there is still one email, and deleting it in one folder deletes it in all. When a result says that a copy may be there, look before you copy again.
 - Make a folder with `create_folder` only when the user asked for one or agreed to its name. No tool renames or deletes a folder.
 - `keywords` finds email with a mark of the user's own, such as `$todo`; `list_folders` with `keywords: true` says which there are. On Gmail these are labels.
 - Reading doesn't mark mail as read. Only `mark_email` does.

@@ -240,6 +240,15 @@ With one `uid`, `mark_email` gives the email's `flags` as they are after the cha
 
 **When the mail server asks to wait,** as Microsoft 365 does, a tool that changes or sends email waits for no more than 5 seconds in all on a connection to the mail server, so that your client hears what was done before it gives up. A sent email's copy in Sent is saved over a second connection. The tools that only read wait as long as they are asked to, up to half of `IMAP_SOCKET_TIMEOUT` for each command.
 
+## Copying an email
+
+`copy_email` takes one `uid`, or up to 200 `uids`, and a `target_folder`. The original stays where it is, unchanged.
+
+- **On Gmail a copy is a label.** There is still one email, now in both folders, and deleting it in one deletes it in the other. `copied_as` in the result says which it was: `separate_email` or `gmail_label`.
+- **Refused before anything is copied:** its own folder, Trash and Spam and what is inside them, a folder that doesn't exist, and one that [`MOVE_TARGETS`](configuration.md#where-mail-may-be-moved) doesn't have. On Gmail also a copy out of Trash or Spam, since Gmail then takes the email out of it, and one to its other own folders, such as All Mail and Starred.
+- **Copying again makes one more copy.** When the connection is lost during a copy, the result says that the copy may be there. Look in the folder before you copy it again.
+- With `uids`, the result lists `copied`, `not_found`, `failed` with a reason for each, and `not_attempted`, those that weren't reached. `new_uid` or `new_uids` has the UIDs of the copies, when the mail server gives them.
+
 ## Making a folder
 
 `create_folder` makes one folder; on Gmail that is a label. Write its `path` as `list_folders` shows the others:

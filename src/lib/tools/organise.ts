@@ -1,6 +1,6 @@
 /**
  * IMAP Email MCP Server (Enterprise Fork): the organise group's tools (B16): move_email, mark_email, delete_email,
- * create_folder.
+ * create_folder, copy_email.
  *
  * @license MIT
  */
@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { accountName } from "../config.ts";
 import { MAX_UID } from "../constants.ts";
+import { copyMany, type CopyManyResult, copyOne, type CopyOneResult } from "../copy.ts";
 import { ImapError, InputError } from "../errors.ts";
 import { openFolder } from "../folderCommands.ts";
 import { hasFlag } from "../format.ts";
@@ -213,6 +214,14 @@ const CREATE_FOLDER_INPUT = z.object({
 	),
 });
 
+/** copy_email's arguments. */
+const COPY_EMAIL_INPUT = z.object({
+	uid: uidOrUids,
+	uids: uidsProp("copy"),
+	folder: folderProp().optional(),
+	target_folder: folderProp("Folder to copy to (see list_folders)"),
+});
+
 /**
  * Log what a delete_email call did: counts for uids, the outcome for one uid. The folder and the UIDs are the call's
  * arguments, so they aren't in it.
@@ -241,13 +250,13 @@ function logDelete(config: AccountConfig, result: DeleteResult): DeleteResult {
 }
 
 /**
- * The organise group's tool definitions, in this order: move_email, mark_email, delete_email, create_folder. delete_email's
+ * The organise group's tool definitions, in this order: move_email, mark_email, delete_email, create_folder, copy_email. delete_email's
  * description and its `permanent` parameter depend on ALLOW_PERMANENT_DELETE: without it (any falsy value) there is
  * no `permanent`, and the description says permanent deletion is disabled.
  *
  * @param config The tool list's config: ALLOW_PERMANENT_DELETE (with several accounts, true when any account allows it)
- *   and MOVE_TARGETS, which move_email's description names.
- * @return A new list each call, of the four definitions.
+ *   and MOVE_TARGETS, which move_email's and copy_email's descriptions name.
+ * @return A new list each call, of the five definitions.
  */
 export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 	return [
@@ -317,6 +326,19 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				"It can't be inside Trash. There is no tool to rename or delete a folder, so ask the user before you make one that they didn't name.",
 			input: CREATE_FOLDER_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+		},
+		{
+			name: "copy_email",
+			description:
+				"Copy one email (uid), or many (uids), to another folder; the original stays where it is, unchanged." +
+				moveTargetsHint(config) +
+				" copied_as says what the copy is: separate_email, or on Gmail gmail_label: there the email is still one, now with that label too, so " +
+				"deleting it in one folder deletes it in both. Not to Trash or Spam; on Gmail nor out of them, nor to its own folders ([Gmail]/...). Copying again makes one more copy: " +
+				`never repeat a copy whose result says that it may be there. With uids (up to ${MAX_BULK}) the result lists copied, not_found (not in the folder, skipped), ` +
+				'failed with a reason per UID ("nothing was copied", or that the copy may be there) and not_attempted (not reached, since the connection was ' +
+				"lost or the server asked to wait). new_uid or new_uids has the copy's UID, or null when the server doesn't give it.",
+			input: COPY_EMAIL_INPUT,
+			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
 		},
 	];
 }
@@ -833,5 +855,26 @@ export const organiseHandlers = {
 	async create_folder(config: AccountConfig, args: ArgsOf<typeof CREATE_FOLDER_INPUT>): Promise<NewFolder> {
 		const path = parseNewFolder(args.path);
 		return withImapChange(config, (client) => createFolder(client, config, path));
+	},
+
+	/**
+	 * copy_email: copy one message (uid) or up to MAX_BULK (uids) from folder (default INBOX) to target_folder.
+	 *
+	 * @param config The account's config: MOVE_TARGETS and the Trash folder's override.
+	 * @param args The call's arguments (untrusted): uid or uids, folder, target_folder.
+	 * @return A promise of the result. Rejects with InputError as parseUidTarget and parseFolder throw, and for a target that isn't in
+	 *   MOVE_TARGETS, all before connecting; then as withImap's connect and as copyOne or copyMany reject.
+	 */
+	async copy_email(
+		config: AccountConfig,
+		args: ArgsOf<typeof COPY_EMAIL_INPUT>,
+	): Promise<CopyOneResult | CopyManyResult> {
+		const { uid, uids } = parseUidTarget(args);
+		const source = parseFolder(args.folder, "INBOX");
+		const target = parseFolder(args.target_folder, undefined, "target_folder");
+		checkMoveTarget(config, target, "target_folder");
+		return withImapChange(config, (client): Promise<CopyOneResult | CopyManyResult> =>
+			uids ? copyMany(client, config, uids, source, target) : copyOne(client, config, uid, source, target),
+		);
 	},
 };

@@ -17,7 +17,7 @@ With only the settings from [Getting started](getting-started.md), the assistant
 - read every email in every folder, without marking it as read
 - write drafts, and change them (the old version is then gone)
 - mark email as read, unread or flagged
-- move email to another folder, and to Trash
+- move or copy email to another folder, and move it to Trash
 - make a new folder, which only you can delete, in your mail program
 
 It can't send, delete for good, or touch the files on your disk.

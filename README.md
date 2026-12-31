@@ -12,7 +12,7 @@ This program gives an AI assistant, such as Claude, tools for your email. It wor
 
 - **Read and search** any folder, without marking anything as read. Read a whole conversation in one call.
 - **Write drafts:** new emails, replies and forwards, with your signature, from plain text or Markdown.
-- **Sort:** move emails, mark them as read or flagged, and move them to Trash.
+- **Sort:** move and copy emails, make folders, mark emails as read, flagged or with keywords of your own, and move them to Trash. On Gmail a folder is a label, so a copy adds a label, and there is still one email.
 - **Check for what is new or unanswered,** with newsletters and automatic mail left out if you like.
 - **Serve several mailboxes** from one server, each with its own password and its own permissions.
 
@@ -27,7 +27,7 @@ Some things are off until you turn them on:
 
 [Security](docs/guide/security.md#what-each-setting-opens) says what each setting opens.
 
-And one narrows what it may do from the start: with [`MOVE_TARGETS`](docs/reference/configuration.md#where-mail-may-be-moved), it can move emails only to the folders that you name. That doesn't cover `delete_email`, which moves them to Trash, nor drafts and sent emails, which have their own folders.
+And one narrows what it may do from the start: with [`MOVE_TARGETS`](docs/reference/configuration.md#where-mail-may-be-moved), it can move and copy emails only to the folders that you name. That doesn't cover `delete_email`, which moves them to Trash, nor drafts and sent emails, which have their own folders.
 
 It can't sign in with OAuth. So **Outlook.com and Microsoft 365 don't work**: [Microsoft no longer takes a password for IMAP](docs/guide/providers.md#outlookcom-and-microsoft-365).
 
@@ -126,7 +126,7 @@ Sending and permanent delete are off anyway. The two `false` lines keep them off
 | ------------- | ----------------------------------------------------------------------------------------- | ----------------------- |
 | `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` | Always                  |
 | `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                | Always                  |
-| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`                               | Always                  |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                 | Always                  |
 | `send`        | `send_email`, `send_draft`                                                                | `ALLOW_SEND=true`       |
 | `attachments` | `list_attachments`, `download_attachment`                                                 | `ATTACHMENT_DIR` is set |
 

@@ -739,6 +739,7 @@ async function runSession(server: ServerProcess): Promise<void> {
 	await callTool("delete_email", { uid: 3, permanent: true });
 	await callTool("delete_email", { uids: [4, 5, 999] });
 	await callTool("create_folder", { path: MARK });
+	await callTool("copy_email", { uid: 32, target_folder: MARK });
 	const draft = await callTool("create_draft", { ...mail, attachments: [`${MARK}.txt`] });
 	await callTool("list_drafts", {});
 	await callTool("get_draft", { uid: draft.uid });
@@ -830,7 +831,7 @@ describe("a whole session over stdio (B61)", () => {
 			/^info startup message="IMAP Email MCP Server \(Enterprise Fork\) .* running on stdio, 2 accounts: work /,
 		);
 		const calls = eventsOf(lines, "tool_call");
-		assert.equal(calls.length, 20);
+		assert.equal(calls.length, 21);
 		assert.ok(calls.slice(0, -1).every(({ outcome, ms }) => outcome === "ok" && /^\d+$/.test(ms as string)));
 		assert.deepEqual(
 			calls.slice(0, 3).map(({ tool, account }) => [tool, account]),
@@ -875,7 +876,7 @@ describe("a whole session over stdio (B61)", () => {
 			"the same lines, the startup line plain",
 		);
 		const results = eventsOf(lines, "tool_result");
-		assert.equal(results.length, 20);
+		assert.equal(results.length, 21);
 		assert.ok(results.every(({ result }) => /^<content: \d+ chars>$/.test(result as string)));
 	});
 
