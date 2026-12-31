@@ -59,7 +59,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B84** | Bulk-mail markers in lists and reads: `newsletter` or `automated` from the standard headers, the unsubscribe address and RFC 8058 one-click flag (reported, never acted on) | S | [B84](specs/B84-bulk-mail.md) | Approved, #142 |
 | **B85** | Reading real-world mail: `format=flowed` unwrapped, several text parts joined, a bounce's delivery status, encrypted mail said plainly, a forwarded-as-attachment message as the body | M | [B85](specs/B85-real-world-mail.md) | Approved, #143 |
 | **B86** | `check_account`: login, latency, capabilities, quota, the special folders found and the Sent-copy decision, with no message content | S | [B86](specs/B86-check-account.md) | Approved, #141 |
-| **B87** | A per-account send limit (`SEND_LIMIT`, messages per hour), so a looping assistant can't flood anyone | S | [B87](specs/B87-send-limit.md) | Built |
+| **B87** | A per-account send limit (`SEND_LIMIT`, messages per hour), so a looping assistant can't flood anyone | S | [B87](specs/B87-send-limit.md) | Approved, #145 |
 | **B88** | An audit log of acting tools (`AUDIT_LOG_DIR`, off by default): what was done to which message, never the content, with an optional reason from the assistant | S–M | B88 | To do |
 | **B90** | Send-as aliases: a per-account `SEND_AS` allowlist, and `from` on the composing tools, which must match it; the aliases count as the account's own addresses | S | [B90](specs/B90-send-as.md) | Approved, #144 |
 | **B110** | An installer file for Claude Desktop (`.mcpb`), attached to each release | M | B110 | To do |

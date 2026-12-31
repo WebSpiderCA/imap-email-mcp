@@ -22,3 +22,7 @@
 
 **Full review** (f08ee6a): approved, with no defect and seven nits, all fixed. The error and the documents said "account" where the count is by sending login. Four tests or comments were weaker than the code: the time in the error, which email a failed one takes off the count, 10,000 as the highest number, and `send_draft`'s comment. In an accounts file
 `SEND_LIMIT: 1.5` was told that it must be positive, though 0 is allowed. And the backport list now says that B87 is for older versions only if the owner wants it, since it changes what a setup can do.
+
+**Check 1** (15e5ae3): approved, with one nit left for the end of the version.
+
+**Leftover nits:** `configuration.md` says that accounts with the same `SMTP_HOST`, `SMTP_PORT` and `SMTP_USER` share a count. Exact would be: the same sending server and user name, which are `IMAP_HOST` and `IMAP_USER` where the `SMTP_` settings aren't given.
