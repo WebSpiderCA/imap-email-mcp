@@ -2067,7 +2067,7 @@ describe("2.1.1: what counts as an attachment (CO1)", () => {
 		);
 		assert.match(
 			(await call(mcp, "download_attachment", { uid: 3 })).error,
-			/has no attachments to save \(only embedded images, body text parts or a signature: give index to save one\)/,
+			/has no attachments to save \(only embedded images, body text parts, a signature or a bounce's report: give index to save one\)/,
 		);
 		assert.deepEqual(
 			(await call(mcp, "download_attachment", { uid: 3, index: 0 })).map((r) => r.saved_as),

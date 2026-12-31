@@ -216,7 +216,7 @@ export function messageParts(structure: MessageStructureObject | undefined): Mes
 		// a real attachment's index is the same as in 2.1.0.
 		const bodyPart = disposition !== "attachment" && !filename && (type === "text/plain" || type === "text/html");
 		const signature = parent === "multipart/signed" && SIGNATURE_TYPES.has(type);
-		const isReport = parent === "multipart/report" && disposition !== "attachment" && DELIVERY_REPORT_TYPES.has(type);
+		const isReport = parent === "multipart/report" && DELIVERY_REPORT_TYPES.has(type);
 		// The charset a text attachment's bytes are in, for a forward that carries it (B14); never shown in a result.
 		const charset =
 			typeof node.parameters?.charset === "string" && CHARSET.test(node.parameters.charset)
@@ -258,19 +258,30 @@ const DELIVERY_REPORT_TYPES = new Set(["message/delivery-status", "message/globa
  * An entry of messageParts' attachments that is not an attachment: an embedded image, more body text, a signature.
  *
  * @param a The entry (its embedded, body_part and signature are read).
- * @return `true` when it is one of those three, `false` when it is an attachment.
+ * @return `true` when it is one of those three, `false` when it is an attachment or a delivery report, which a forward carries too.
  */
 export const notAttachment = (a: Pick<PartAttachment, "embedded" | "body_part" | "signature">): boolean =>
 	a.embedded || a.body_part === true || a.signature === true;
 
 /**
- * Whether a message has an attachment by the rule above (embedded images, body parts, signatures and delivery reports don't count).
+ * Whether an entry of messageParts' attachments is what a reader calls an attachment: what `has_attachments` counts, and what
+ * download_attachment saves without an index.
+ *
+ * @param a The entry (its marks are read).
+ * @return `true` for an attachment, `false` for an embedded image, more body text, a signature or a delivery report.
+ */
+export const isAttachment = (
+	a: Parameters<typeof notAttachment>[0] & Pick<PartAttachment, "delivery_status">,
+): boolean => !notAttachment(a) && !a.delivery_status;
+
+/**
+ * Whether a message has an attachment by the rule above.
  *
  * @param parts messageParts' result (its attachments are read).
- * @return `true` when an entry is an attachment (notAttachment is false for it, and it isn't a delivery report), `false` when none is.
+ * @return `true` when an entry is an attachment (isAttachment), `false` when none is.
  */
 export const hasAttachments = (parts: Pick<MessageParts, "attachments">): boolean =>
-	parts.attachments.some((a) => !notAttachment(a) && !a.delivery_status);
+	parts.attachments.some(isAttachment);
 
 /**
  * About how many bytes a stored part decodes to: base64 (76-character lines) shrinks by a quarter, less line breaks.

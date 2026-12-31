@@ -160,10 +160,10 @@ In a conversation, and in a list with `include_text`, `has_html: true` marks an 
 
 ### Bounces, encrypted mail and forwarded emails
 
-Some emails need more than their text. `get_email` says so, and `include_text` too, but for `delivery_status`, whose fields are in the text anyway.
+Some emails need more than their text. `get_email` says so, and `include_text` too, but for `delivery_status`: a bounce's text nearly always has the same fields. Only the rare report for addresses outside ASCII (`message/global-delivery-status`) isn't in the text, and is an attachment to save.
 
 - **`encrypted`** is `"smime"` or `"pgp"`. The server decrypts nothing: the text is missing, or is the encrypted one. Read such an email in your mail program.
-- **`no_text`** says why there is no text, such as an email inside an S/MIME signature that this server doesn't open.
+- **`no_text`** says why there is no text, such as an email inside an S/MIME signature, also when it is the attached one, that this server doesn't open.
 - **`body_from_attached_message: true`:** the email has no text of its own, only another email attached. The text is that one's, with its From, Subject, Date and addresses above it. When several are attached it is the first one's. The attachment is still listed. A reply still quotes nothing, and a forward carries the attachment.
 - **`delivery_status`** is what a bounce says of each `recipient`, for the first 20: `action` (`failed`, `delayed`, `delivered` and so on), `status`, such as `5.1.1`, and `diagnostic`, the other server's words. Anyone can send an email that looks like a bounce.
 

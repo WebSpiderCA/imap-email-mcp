@@ -45,6 +45,12 @@ const PGP_START = /^\s*-----BEGIN PGP MESSAGE-----/;
 /** The types of a delivery report's machine-readable part (RFC 3464, and RFC 6533 for addresses outside ASCII). */
 const DELIVERY_STATUS = /^message\/(?:global-)?delivery-status$/i;
 
+/** What stands between two groups of a delivery report's fields. */
+const GROUP_GAP = /(?:\r?\n){2,}/g;
+
+/** Why a message that is only signed has no text. */
+const IN_SIGNATURE = "the text is inside an S/MIME signature, which this server doesn't open";
+
 /** The most recipients of a delivery report that are listed. */
 const MAX_REPORTED = 20;
 
@@ -52,18 +58,18 @@ const MAX_REPORTED = 20;
 const MAX_REPORT_CHARS = 500;
 
 /**
- * Give the message's own type.
+ * Give the type that a header names.
  *
- * @param mail The message as mailparser parsed it.
- * @return The type in lower case and its parameters; "" for a message without one.
+ * @param of The message as mailparser parsed it, or one of its attachments.
+ * @return The type in lower case and its parameters; "" for one without that header.
  */
-function typeOf(mail: ParsedMail): { type: string; params: Record<string, string> } {
-	const header = mail.headers.get("content-type") as StructuredHeader | undefined;
+function typeOf(of: Pick<ParsedMail, "headers">): { type: string; params: Record<string, string> } {
+	const header = of.headers.get("content-type") as StructuredHeader | undefined;
 	return { type: String(header?.value ?? "").toLowerCase(), params: header?.params ?? {} };
 }
 
 /**
- * Tell what an S/MIME message is, by its first bytes, or else by what its header calls it.
+ * Tell what an S/MIME message is, by its first bytes, or else by what its own header calls it.
  *
  * @param mail The message as mailparser parsed it.
  * @return "encrypted", or "signed" for one whose text is inside its signature; undefined for any other message.
@@ -74,7 +80,7 @@ function smimeKind(mail: ParsedMail): "encrypted" | "signed" | undefined {
 	const start = part.content.subarray(0, SMIME_START_BYTES);
 	if (start.includes(ENVELOPED_DATA) || start.includes(AUTH_ENVELOPED_DATA)) return "encrypted";
 	if (start.includes(SIGNED_DATA)) return "signed";
-	const named = typeOf(mail).params["smime-type"] ?? "";
+	const named = typeOf(part).params["smime-type"] ?? "";
 	return /enveloped-data$/i.test(named) ? "encrypted" : /^signed-data$/i.test(named) ? "signed" : undefined;
 }
 
@@ -88,7 +94,7 @@ function smimeKind(mail: ParsedMail): "encrypted" | "signed" | undefined {
 function encryptionOf(mail: ParsedMail, text: string): TextNotes["encrypted"] {
 	const isBlank = !text.trim();
 	const hasPgpPart = mail.attachments.some((a) => a.contentType === "application/pgp-encrypted");
-	if (hasPgpPart && (isBlank || typeOf(mail).type === "multipart/encrypted")) return "pgp";
+	if (typeOf(mail).type === "multipart/encrypted" || (hasPgpPart && isBlank)) return "pgp";
 	if (PGP_START.test(text)) return "pgp";
 	return isBlank && smimeKind(mail) === "encrypted" ? "smime" : undefined;
 }
@@ -103,11 +109,13 @@ function encryptionOf(mail: ParsedMail, text: string): TextNotes["encrypted"] {
 async function attachedText(attached: Attachment): Promise<{ text: string; notes: TextNotes }> {
 	const inner = await readMail(attached.content);
 	const encrypted = encryptionOf(inner.mail, inner.text);
+	const isInSignature = !encrypted && !inner.text.trim() && smimeKind(inner.mail) === "signed";
 	return {
 		text: `${innerHeaders(inner.mail.headers).trim()}\n\n${inner.text}`,
 		notes: {
 			body_from_attached_message: true,
 			...(encrypted ? { encrypted } : {}),
+			...(isInSignature ? { no_text: `the attached email: ${IN_SIGNATURE}` } : {}),
 			...(inner.htmlSkipped ? { no_text: `the attached email's HTML is left out: ${inner.htmlSkipped}` } : {}),
 		},
 	};
@@ -125,8 +133,7 @@ export async function textToShow({ mail, text, htmlSkipped }: MailText): Promise
 	const encrypted = encryptionOf(mail, text);
 	if (encrypted) return { text, notes: { encrypted } };
 	if (text.trim() || htmlSkipped) return { text, notes: {} };
-	if (smimeKind(mail) === "signed")
-		return { text, notes: { no_text: "the text is inside an S/MIME signature, which this server doesn't open" } };
+	if (smimeKind(mail) === "signed") return { text, notes: { no_text: IN_SIGNATURE } };
 	const attached = mail.attachments.find((a) => a.contentType === "message/rfc822");
 	if (!attached?.content.length) return { text, notes: {} };
 	try {
@@ -175,9 +182,16 @@ export function deliveryStatus({ mail, reports }: Pick<MailText, "mail" | "repor
 	if (type !== "multipart/report" || !/^(?:global-)?delivery-status$/i.test(params["report-type"] ?? "delivery-status"))
 		return [];
 	const attached = mail.attachments.filter((a) => DELIVERY_STATUS.test(a.contentType)).map((a) => a.content.toString());
-	return [...reports, ...attached]
-		.flatMap((report) => report.split(/(?:\r?\n){2,}/))
-		.map(reportedRecipient)
-		.filter((entry): entry is DeliveryStatus => entry !== undefined)
-		.slice(0, MAX_REPORTED);
+	const found: DeliveryStatus[] = [];
+	for (const report of [...reports, ...attached]) {
+		// Group by group, since a report can name hundreds of thousands of recipients.
+		for (let start = 0; start < report.length && found.length < MAX_REPORTED; start = GROUP_GAP.lastIndex) {
+			GROUP_GAP.lastIndex = start;
+			const gap = GROUP_GAP.exec(report);
+			const entry = reportedRecipient(report.slice(start, gap?.index));
+			if (entry) found.push(entry);
+			if (!gap) break;
+		}
+	}
+	return found;
 }

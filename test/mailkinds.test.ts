@@ -1,7 +1,11 @@
 // B85: mail as it really comes. What mailparser already got right is held here too, so that an update can't lose it.
 import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { deliveryStatus } from "../src/lib/mailKinds.ts";
 import type { MockMessage } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor } from "./support/mcp.ts";
 import { hoodiecrow } from "./support/mocks.ts";
@@ -74,7 +78,7 @@ const notesOf = (email: object): Record<string, unknown> =>
 	Object.fromEntries(NOTES.filter((name) => name in email).map((name) => [name, (email as Email)[name]]));
 
 /** Connects a client to a mock with these emails in INBOX, and in Drafts. */
-async function connected(t: TestContext, raws: string[]): Promise<Client> {
+async function connected(t: TestContext, raws: string[], settings: Record<string, string> = {}): Promise<Client> {
 	/** The emails, anew for each folder. */
 	const messages = (): MockMessage[] => raws.map((raw) => ({ raw }));
 	const server = hoodiecrow({
@@ -85,7 +89,7 @@ async function connected(t: TestContext, raws: string[]): Promise<Client> {
 		plugins: ["SPECIAL-USE", "UIDPLUS"],
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const mcp = await connectMcp(envFor(server.address().port));
+	const mcp = await connectMcp(envFor(server.address().port, settings));
 	t.after(async () => {
 		await mcp.close();
 		await new Promise<void>((resolve) => server.close(resolve));
@@ -157,6 +161,16 @@ describe("encrypted mail (B85)", () => {
 			parts("mixed", PGP_PART, `Content-Type: application/octet-stream\r\n\r\n${PGP}`),
 			{ encrypted: "pgp" },
 		],
+		[
+			"PGP/MIME without its first part",
+			parts("encrypted", `Content-Type: application/octet-stream\r\n\r\n${PGP}`),
+			{ encrypted: "pgp" },
+		],
+		[
+			"S/MIME by its header alone, inside another part",
+			parts("mixed", smime("00", "; smime-type=enveloped-data")),
+			{ encrypted: "smime" },
+		],
 		["PGP in the text", plain(PGP), { encrypted: "pgp" }],
 		["a text that only quotes PGP", plain(`Look:\r\n${PGP}`), {}],
 		["an encrypted file beside a text", parts("mixed", plain("See the file."), smime(ENVELOPED)), {}],
@@ -197,6 +211,11 @@ describe("an email that only carries another (B85)", () => {
 	it("says so when that one is encrypted, carries another itself, or can't be read", async (t) => {
 		const encrypted = await read(t, mail("a", parts("mixed", carried(mail("b", smime(ENVELOPED))))));
 		assert.deepEqual(notesOf(encrypted), { body_from_attached_message: true, encrypted: "smime" });
+		const signed = await read(t, mail("a", parts("mixed", carried(mail("b", smime(SIGNED))))));
+		assert.deepEqual(notesOf(signed), {
+			body_from_attached_message: true,
+			no_text: "the attached email: the text is inside an S/MIME signature, which this server doesn't open",
+		});
 		const deeper = await read(t, mail("a", parts("mixed", carried(mail("b", carried(INNER))))));
 		assert.match(deeper.text, /^From: "Ann" <ann@example\.com>\nSubject: b\nTo: ben@example\.com\s*$/);
 		const broken = mail("b", parts("related", ...Array.from({ length: 1100 }, () => plain("x"))));
@@ -223,6 +242,47 @@ describe("a delivery report (B85)", () => {
 	it("is read in the form for addresses outside ASCII too", async (t) => {
 		const email = await read(t, mail("a", bounce("message/global-delivery-status")));
 		assert.deepEqual(email.delivery_status, REPORTED);
+		// Not in the text, unlike the other form: the reference says so.
+		assert.equal(email.text.trim(), "Not delivered.");
+	});
+
+	it("is none of the attachments that are saved without an index, also when it calls itself one", async (t) => {
+		const base = mkdtempSync(join(tmpdir(), "bounce-test-"));
+		t.after(() => rmSync(base, { recursive: true, force: true }));
+		const named = bounce("message/delivery-status\r\nContent-Disposition: attachment");
+		const alone = named.replace(`--rep\r\n${carried(INNER)}\r\n`, "");
+		const mcp = await connected(t, [mail("a", named), mail("b", alone)], { ATTACHMENT_DIR: base });
+		const { messages } = await call(mcp, "list_emails", {});
+		assert.deepEqual(messages.map((m) => m.has_attachments).reverse(), [true, false]);
+		const saved = await call(mcp, "download_attachment", { uid: 1 });
+		assert.deepEqual(
+			saved.map((entry: { index?: number }) => entry.index),
+			[1],
+		);
+		const refused = await call(mcp, "download_attachment", { uid: 2 });
+		assert.match(String(refused.error), /only embedded images, body text parts, a signature or a bounce's report/);
+		const chosen = await call(mcp, "download_attachment", { uid: 2, index: 0 });
+		assert.equal(chosen.length, 1);
+	});
+
+	it("stops reading a huge report after 20 recipients", () => {
+		let read = 0;
+		/** A report that counts how much of it is taken. */
+		const report = Object.assign(
+			"Reporting-MTA: dns; mx\n\n" + "Final-Recipient: rfc822; r@example.org\n\n".repeat(1000),
+			{
+				slice: function (this: string, start?: number, end?: number): string {
+					read++;
+					return String.prototype.slice.call(this, start, end);
+				},
+			},
+		);
+		const headers = new Map([["content-type", { value: "multipart/report", params: {} }]]);
+		const given = { mail: { headers, attachments: [] }, reports: [report] } as unknown as Parameters<
+			typeof deliveryStatus
+		>[0];
+		assert.equal(deliveryStatus(given).length, 20);
+		assert.equal(read, 21);
 	});
 
 	it("lists 20 recipients and 500 characters of each field at most", async (t) => {
