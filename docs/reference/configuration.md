@@ -593,7 +593,7 @@ A sender can make their own text look like a quote, so that it is cut. They can 
   received/   attachments that are saved go here
 ```
 
-**No tool takes a path.** The server doesn't make `ATTACHMENT_DIR` itself, so a typing mistake stops it at startup. All three must be real folders, not links. When one of them is replaced while the server runs, nothing can be listed, saved or attached, and the tools say so, until the real folder is back or you restart with another setting. It makes the two folders only once all settings and passwords are good.
+**No tool takes a path.** The server doesn't make `ATTACHMENT_DIR` itself, so a typing mistake stops it at startup. All three must be real folders, not links. When one of them is replaced while the server runs, what needs it stops with an error: saving needs `received/`, attaching needs `outbox/`, the list needs both, and all of them need `ATTACHMENT_DIR`. That lasts until the real folder is back or you restart with another setting. It makes the two folders only once all settings and passwords are good.
 
 `list_attachments` lists the files in both, the newest first, at most 500 for each. With more, `outbox_total` or `received_total` says how many, and `outbox_truncated` or `received_truncated` is there. Folders and links aren't listed. Files in `outbox/` that can never be attached are only counted, in `outbox_not_attachable`.
 

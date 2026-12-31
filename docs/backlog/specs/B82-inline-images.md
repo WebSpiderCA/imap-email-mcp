@@ -33,3 +33,5 @@ On Gmail and on a cPanel web host, 2026-12-30: all checks passed on both, none f
 ## Review
 
 **omp's full review** (a1d28ed): the code is as it should be. Three sentences in the documents weren't true any more, and it had four nits, in documents and a comment. All are fixed.
+
+**Check 1** (239ee06): six of the seven were fixed. The new sentence for the last, a nit, wasn't exact either, and was written again.
