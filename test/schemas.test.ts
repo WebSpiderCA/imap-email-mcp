@@ -154,7 +154,18 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 	create_folder: [{ path: TEXT }, "path"],
 	copy_email: [{ uid: UID, uids: UIDS, folder: TEXT, target_folder: TEXT }, "target_folder"],
 	list_attachments: [{}],
-	download_attachment: [{ uid: UID, folder: TEXT, index: between(0, 100000), inline: FLAG }, "uid"],
+	download_attachment: [
+		{
+			uid: UID,
+			folder: TEXT,
+			index: between(0, 100000),
+			inline: FLAG,
+			as_text: FLAG,
+			max_chars: WINDOW.max_chars,
+			offset: WINDOW.offset,
+		},
+		"uid",
+	],
 	send_email: [NEW_MESSAGE],
 	send_draft: [{ uid: UID }, "uid"],
 };
@@ -318,7 +329,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	it("for every whole number", async () => {
 		const numbers = args((p) => p.type === "integer");
-		assert.equal(numbers.length, 24);
+		assert.equal(numbers.length, 26);
 		for (const [tool, key, { minimum, maximum }] of numbers) {
 			await takes(tool, key, minimum);
 			await refuses(tool, key, minimum - 1);
@@ -353,7 +364,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		// These say something only next to another argument, which each refuses to do without.
 		const WITH: Record<string, ToolArgs> = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
 		const switches = args((p) => p.type === "boolean");
-		assert.equal(switches.length, 44);
+		assert.equal(switches.length, 45);
 		for (const [tool, key] of switches) {
 			for (const value of ["true", 1]) {
 				const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], uid: 1, ...WITH[key], [key]: value });

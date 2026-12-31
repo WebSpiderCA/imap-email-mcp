@@ -69,7 +69,7 @@ const MAX_ATTACHMENT_CEILING = 100 * 1024 * 1024;
 const DEFAULT_RECEIVED_BYTES = 1024 * 1024 * 1024;
 
 /**
- * A switch from the environment, off by default (ALLOW_SEND, ALLOW_PERMANENT_DELETE): true, yes, on or 1 turns it on;
+ * A switch from the environment, off by default (ALLOW_SEND, ALLOW_PERMANENT_DELETE, PDF_TEXT): true, yes, on or 1 turns it on;
  * false, no, off or 0 leaves it off (any case, trimmed); anything else is reported by validateConfig.
  *
  * @param env The environment (or one account's settings).
@@ -438,7 +438,7 @@ export const accountName = (account: Pick<AccountConfig, "name">): string => acc
  *
  * @param config The config (loadConfig's).
  * @return The single account's config, as it is (the same object); with several accounts a new ToolView: the
- *   server-wide settings, IMAP_STATE_DIR as whether it is set, ALLOW_SEND, ALLOW_PERMANENT_DELETE, IGNORE_SENDERS
+ *   server-wide settings, IMAP_STATE_DIR as whether it is set, ALLOW_SEND, ALLOW_PERMANENT_DELETE, PDF_TEXT, IGNORE_SENDERS
  *   (non-empty) and ATTACHMENT_DIR as whether any account has them, whether there is more than one account, the MAX_RECEIVED_BYTES of the accounts with
  *   ATTACHMENT_DIR (the smallest when they differ; Infinity when none has it) and, only when they differ,
  *   `receivedLimit` naming each one's. Throws TypeError when `config` is null or undefined.
@@ -467,6 +467,8 @@ export function toolView(config: Config): ToolConfig {
 		// unanswered's word on the other accounts' mail (B67).
 		severalAccounts: accounts.length > 1,
 		attachmentDir: withDir.length > 0,
+		// download_attachment's as_text (B83).
+		pdfText: accounts.some((a) => a.pdfText),
 		// With one limit, limits[0] is that limit: an account's maxReceivedBytes, a number.
 		maxReceivedBytes: limits.length === 1 ? (limits[0] as number) : Math.min(...limits),
 		// download_attachment's description, when the accounts' MAX_RECEIVED_BYTES differ.
@@ -565,6 +567,7 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 				? String(env.SIGNATURE_FILE).trim()
 				: null,
 		// The attachment folder (D3), as the operator wrote it: validateConfig requires an absolute path.
+		pdfText: envSwitch(env, "PDF_TEXT", invalid),
 		attachmentDir:
 			env.ATTACHMENT_DIR !== undefined && String(env.ATTACHMENT_DIR).trim() !== ""
 				? String(env.ATTACHMENT_DIR).trim()

@@ -31,7 +31,7 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 
 | Kind   | On                                           | Off                                              | Settings                                                                                     |
 | ------ | -------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| Switch | `true`, `yes`, `on`, `1`, in any letter case | `false`, `no`, `off`, `0`, in any letter case    | `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`                                                       |
+| Switch | `true`, `yes`, `on`, `1`, in any letter case | `false`, `no`, `off`, `0`, in any letter case    | `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `PDF_TEXT`                                           |
 | TLS    | `true`, in any letter case                   | Only exactly `false`: lower case, without spaces | `IMAP_TLS`, `SMTP_SECURE`, `IMAP_TLS_REJECT_UNAUTHORIZED`, `SMTP_TLS_REJECT_UNAUTHORIZED`    |
 | Plain  | `true`, in any letter case                   | `false`, in any letter case                      | `IMAP_REQUIRE_TLS`, `SMTP_REQUIRE_TLS`, `HIDE_AUTOMATED`, `SPAM_HEADERS`, `IMAP_LOG_CONTENT` |
 
@@ -89,6 +89,7 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 | ------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ALLOW_PERMANENT_DELETE` | `false`      | Lets `delete_email` remove an email for good (`permanent: true`), one at a time                                                                                |
 | `ATTACHMENT_DIR`         | none         | An existing folder for [attachments](#attachments). Adds `list_attachments`, the saving of attachments, and the `attachments` argument of the tools that write |
+| `PDF_TEXT`               | `false`      | Lets `download_attachment` give [the text of a PDF](#reading-a-text). It needs no `ATTACHMENT_DIR`                                                             |
 | `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB)                                    |
 | `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                                                      |
 | `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                                                    |
@@ -240,7 +241,7 @@ IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
 }
 ```
 
-- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `HIDE_AUTOMATED` and `SPAM_HEADERS`. All others are text, `IGNORE_SENDERS` and `MOVE_TARGETS` too, with commas in them.
+- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `PDF_TEXT`, `HIDE_AUTOMATED` and `SPAM_HEADERS`. All others are text, `IGNORE_SENDERS` and `MOVE_TARGETS` too, with commas in them.
 - **No passwords.** `IMAP_PASSWORD` and `SMTP_PASSWORD` are refused. Name a [stored password](#passwords).
 - **It is UTF-8 text of at most 1 MiB.**
 - **Only you may be able to change it,** since it says which server each password goes to. On Linux and macOS the server doesn't start when others can write to the file or to a folder above it, or when one of them belongs to someone other than you or root. `chmod go-w` fixes the first. A shared folder where each user's files stay their own, such as `/tmp`, may be above it. When a path goes through a link, the folders on both ways are checked. Windows has no such modes: keep the file in your own user folder, and see under Properties > Security that nobody else can write to it.
@@ -266,7 +267,7 @@ The server checks the settings of every account before it reads any password. A 
 With several accounts every tool takes `account`, the name, and needs it. The server never guesses: a call without a name, or with an unknown one, is refused with the list of names. A result that isn't an error has `account` too. The list that `list_folders` gives is then in `folders`, and the one of what `download_attachment` saved in `result`.
 
 - **A call works only on the account it names,** with that account's connection, password and folders.
-- **A tool is there when at least one account allows it.** A call for an account that doesn't allow it is refused before anything is done. `download_attachment` is always there, and shows an image for any account; saving needs the account's own folder. The argument's description tells the assistant which accounts allow what. `IMAP_TOOLS` then leaves tools out for all.
+- **A tool is there when at least one account allows it.** A call for an account that doesn't allow it is refused before anything is done. `download_attachment` is always there, and gives an image or a text file's text for any account. Saving needs the account's own folder, and a PDF its `PDF_TEXT`. The argument's description tells the assistant which accounts allow what. `IMAP_TOOLS` then leaves tools out for all.
 - **With one account,** in any of the three ways, `account` can be left out.
 
 ### Reading several accounts in one call
@@ -300,13 +301,13 @@ The accounts are read one after another. Every other argument counts for each ac
 
 A client gives the model the name and description of every tool, often with each request. `IMAP_TOOLS` offers only the ones you name:
 
-| Group         | Tools                                                                                                |
-| ------------- | ---------------------------------------------------------------------------------------------------- |
-| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`            |
-| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                            |
-| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                           |
-| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                             |
-| `attachments` | `list_attachments` (only with `ATTACHMENT_DIR`), `download_attachment` (without it, only for images) |
+| Group         | Tools                                                                                                          |
+| ------------- | -------------------------------------------------------------------------------------------------------------- |
+| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`                      |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                                      |
+| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                                     |
+| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                                       |
+| `attachments` | `list_attachments` (only with `ATTACHMENT_DIR`), `download_attachment` (without it, only for images and texts) |
 
 Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Letter case and spaces don't matter. [Saving tokens](../guide/saving-tokens.md#the-list-of-tools) has the size of each choice.
 
@@ -604,6 +605,20 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 - **PNG, JPEG, GIF and WebP** are given, of at most 5 MiB (5,242,880 bytes). The email must call the file an image, or say nothing about its type (`application/octet-stream`). Which image it is, or that it is none, is then told by its bytes. An SVG is refused, since it can hold scripts and links; so is every other file.
 - **The image is passed on as it is.** The server doesn't decode, shrink or check it, and your client decides what it does with a large one.
 - **What an image shows is the sender's,** like the text of the email. It can have orders for the assistant written in it, which the tool's description tells it not to follow.
+
+### Reading a text
+
+`download_attachment` with `index` and `as_text: true` gives the text of an attached file. It saves nothing, so it needs no `ATTACHMENT_DIR`, and the email isn't marked as read.
+
+- **Plain text, CSV and Markdown** are given, of at most 5 MiB, in the charset that the file or the email names. A file sent without a useful type counts by its name: `.txt`, `.csv`, `.tsv`, `.md` or `.markdown`.
+- **A long text comes in parts,** as an email's does: at most `MAX_BODY_CHARS` characters, or `max_chars`. When `text_truncated` is there, the next part starts at `text_next_offset`.
+- **A PDF needs `PDF_TEXT=true`.** The first 200 pages are read, of a file of at most 20 MiB. `pages` says how many it has, and `pages_not_read` how many were left. A scan holds pictures and no text, and `no_text` says so. A PDF with a
+  password isn't read. The text comes as the PDF holds it, so a table's cells can stand in another order.
+- **No other kind of file** is given, such as Word or Excel files.
+- **The text is the sender's,** like the text of the email, and can have orders for the assistant in it.
+
+**Why a PDF needs a setting:** a PDF is a complicated format, and a harmful one can try to take over the program that reads it. So a program of its own reads it, and is stopped after 20 seconds. It is given none of your settings or passwords, it can read no file
+but its own code, and it can write nothing and start nothing. With Node 25 or later it can't use the network either. That makes an attack much harder, not impossible.
 
 ### Saving attachments
 

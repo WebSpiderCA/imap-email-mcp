@@ -444,14 +444,17 @@ Attachments are not set up for account "<account>" (it has no ATTACHMENT_DIR); a
 
 Each account has its own settings. Turn it on for this account too, if you want it there.
 
-### An image isn't shown
+### An image or a text isn't given
 
 ```text
 inline: true needs index: the attachment's index in get_email's attachments
+as_text: true needs index: the attachment's index in get_email's attachments
 Attachment <n> of UID <uid> <why>: inline: true gives only PNG, JPEG, GIF and WebP images
+Attachment <n> of UID <uid> is <type>: as_text: true gives only plain text, CSV and Markdown
+Attachment <n> of UID <uid> is a PDF: as_text: true reads one only with PDF_TEXT=true
 ```
 
-`download_attachment` shows one image at a time, of at most 5 MiB. The email must call the file an image or give no type, and its bytes must be one of these. Any other file can be [saved](../reference/configuration.md#saving-attachments).
+`download_attachment` shows one image at a time, of at most 5 MiB. The email must call the file an image or give no type, and its bytes must be one of these. A text is at most 5 MiB, and [a PDF needs a setting](../reference/configuration.md#reading-a-text). Any other file can be [saved](../reference/configuration.md#saving-attachments).
 
 ### A folder can't be opened
 

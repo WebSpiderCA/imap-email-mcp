@@ -25,7 +25,13 @@ const CHARS_PER_TOKEN = 4;
 const ATTACHMENT_DIR = "/attachments";
 
 /** Every setting that adds a tool, or an argument to one. */
-const EVERYTHING = { ALLOW_SEND: "true", ALLOW_PERMANENT_DELETE: "true", ATTACHMENT_DIR, IMAP_STATE_DIR: "/state" };
+const EVERYTHING = {
+	ALLOW_SEND: "true",
+	ALLOW_PERMANENT_DELETE: "true",
+	ATTACHMENT_DIR,
+	PDF_TEXT: "true",
+	IMAP_STATE_DIR: "/state",
+};
 
 /** The tool lists measured: what the page calls each, and its settings. */
 const TOOL_LISTS = [

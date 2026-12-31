@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { loadConfig } from "../src/lib/config.ts";
 import { VERSION } from "../src/lib/constants.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
-import { INDEX_PATH, indexEnv } from "./support/mcp.ts";
+import { call, envFor, INDEX_PATH, indexEnv } from "./support/mcp.ts";
+import { hoodiecrow, mime } from "./support/mocks.ts";
+import { pagesOf, pdfOf } from "./support/pdf.ts";
 
 describe("the entry point over stdio (B28)", () => {
 	it("starts, says it is running, and lists the tools the sources define for the same settings", async () => {
@@ -47,5 +49,30 @@ describe("the entry point over stdio (B28)", () => {
 			stderr.split(/\r?\n/).some((l) => l.startsWith(line)),
 			stderr,
 		);
+	});
+
+	it("reads a PDF in a process of its own (B83)", async (t) => {
+		const pdf = pdfOf(pagesOf([["Read by the program as it is started"]]));
+		const raw = mime("mixed", [
+			"Content-Type: text/plain\r\n\r\nhello",
+			`Content-Type: application/pdf; name="a.pdf"\r\nContent-Transfer-Encoding: base64\r\n\r\n${pdf.toString("base64").replace(/.{76}/g, "$&\r\n")}`,
+		]);
+		const imap = hoodiecrow({
+			storage: { INBOX: { messages: [{ raw: `From: ann@example.com\r\nSubject: s\r\n${raw}` }] } },
+		});
+		await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
+		t.after(() => new Promise<void>((resolve) => imap.close(resolve)));
+		const env = indexEnv({ ...envFor(imap.address().port), PDF_TEXT: "true" });
+		const transport = new StdioClientTransport({
+			command: process.execPath,
+			args: [INDEX_PATH],
+			env,
+			stderr: "ignore",
+		});
+		const client = new Client({ name: "test", version: "1.0.0" });
+		t.after(() => client.close());
+		await client.connect(transport);
+		const reply = await call(client, "download_attachment", { uid: 1, index: 0, as_text: true });
+		assert.equal((reply as unknown as { text: string }).text, "Read by the program as it is started", reply.error);
 	});
 });

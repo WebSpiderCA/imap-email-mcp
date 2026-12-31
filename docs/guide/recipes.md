@@ -203,7 +203,7 @@ My text above it: <your text>
 
 **The assistant can then save attachments from your mail on your disk, in this folder's `received`, and attach any file that is in its `outbox`.** The server makes these two folders. It uses no other place on your disk. [Security](security.md#settings-that-let-the-assistant-do-more) has two notes on this setting.
 
-**What you should see** after the restart: one more tool, `list_attachments`. `download_attachment` was there before, but only to look at images. Now it saves files too.
+**What you should see** after the restart: one more tool, `list_attachments`. `download_attachment` was there before, but only to look at images and to read texts. Now it saves files too.
 
 **The prompt:**
 

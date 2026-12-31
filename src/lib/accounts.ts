@@ -116,6 +116,8 @@ export const ACCOUNT_SETTINGS = {
 	MOVE_TARGETS: "string",
 	SIGNATURE_FILE: "string",
 	ATTACHMENT_DIR: "string",
+	// as_text for PDFs (B83).
+	PDF_TEXT: "boolean",
 	MAX_RECEIVED_BYTES: "number",
 	// The listings' ignore list and hide_automated's default (B24): a comma-separated string in the file too.
 	IGNORE_SENDERS: "string",
