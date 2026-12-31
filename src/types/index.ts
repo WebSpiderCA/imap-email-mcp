@@ -241,6 +241,8 @@ export type AccountConfig = TestSettings & {
 	saveSent: string;
 	/** IMAP_DRAFTS_FOLDER, IMAP_SENT_FOLDER, IMAP_TRASH_FOLDER; null when unset (the folder is then found by role). */
 	folders: Record<SpecialFolder, string | null>;
+	/** MOVE_TARGETS: the only folders that mail may be moved to; null when unset (every folder) or invalid. */
+	moveTargets: string[] | null;
 	/** MAX_BODY_CHARS: server-wide; 20000 by default. */
 	maxBodyChars: number;
 	/** SIGNATURE_FILE as written, trimmed; null when unset. validateConfig and readSignature require an absolute path. */
@@ -333,6 +335,10 @@ export type ToolView = {
 	allowSend: boolean;
 	/** Whether any account allows permanent delete. */
 	allowPermanentDelete: boolean;
+	/** MOVE_TARGETS, when every account has the same; else null. */
+	moveTargets: string[] | null;
+	/** The accounts that have MOVE_TARGETS, each with its folders; none when `moveTargets` has them. */
+	accountMoveTargets: { account: string; folders: string[] }[];
 	/** Whether any account has IGNORE_SENDERS. */
 	anyIgnoreSenders: boolean;
 	/** Whether there is more than one account (a file or numbered variables may hold only one). */
@@ -347,12 +353,17 @@ export type ToolView = {
 
 /**
  * What a tool definition is built from: the single account's config (toolView returns it as it is), or a ToolView.
- * The definitions read a few fields that only one of the two has (tools/read.ts's hidingHint: `ignoreSenders` or
+ * The definitions read a few fields that only one of the two has (moveTargets.ts's moveTargetsHint: `moveTargets` or `accountMoveTargets`; tools/read.ts's hidingHint: `ignoreSenders` or
  * `anyIgnoreSenders`, and `severalAccounts`; tools/attachments.ts's attachmentTools: `receivedLimit` and `downloadCallBytes`), so each side
  * names the other's as never set, and reading one gives undefined.
  */
 export type ToolConfig =
-	| (AccountConfig & { anyIgnoreSenders?: never; severalAccounts?: never; receivedLimit?: never })
+	| (AccountConfig & {
+			accountMoveTargets?: never;
+			anyIgnoreSenders?: never;
+			severalAccounts?: never;
+			receivedLimit?: never;
+	  })
 	| (ToolView & { ignoreSenders?: never; downloadCallBytes?: never });
 
 // Tool plumbing: the definitions the tool groups list and the handlers server.ts calls.

@@ -112,6 +112,8 @@ export const ACCOUNT_SETTINGS = {
 	IMAP_DRAFTS_FOLDER: "string",
 	IMAP_SENT_FOLDER: "string",
 	IMAP_TRASH_FOLDER: "string",
+	// The only folders that mail may be moved to (B105): a comma-separated string in the file too.
+	MOVE_TARGETS: "string",
 	SIGNATURE_FILE: "string",
 	ATTACHMENT_DIR: "string",
 	MAX_RECEIVED_BYTES: "number",

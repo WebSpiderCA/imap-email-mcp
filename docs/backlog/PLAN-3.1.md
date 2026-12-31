@@ -48,8 +48,8 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | [B77](specs/B77-message-id.md) | Approved, #130 |
 | **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | [B78](specs/B78-sender-stats.md) | Approved, #131 |
 | **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | [B79](specs/B79-keywords.md) | Approved, #132 |
-| **B80** | Create folder, in the organise group (no rename, no delete) | S | [B80](specs/B80-create-folder.md) | Built |
-| **B105** | A per-account list of the only folders that `move_email` may move to (`MOVE_TARGETS`, off by default) | S | B105 | To do |
+| **B80** | Create folder, in the organise group (no rename, no delete) | S | [B80](specs/B80-create-folder.md) | Approved, #133 |
+| **B105** | A per-account list of the only folders that `move_email` may move to (`MOVE_TARGETS`, off by default) | S | [B105](specs/B105-move-targets.md) | Built |
 | **B108** | Copy an email to another folder of the same account, in the organise group | S | B108 | To do |
 | **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | B106 | To do |
 | **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | B81 | To do |

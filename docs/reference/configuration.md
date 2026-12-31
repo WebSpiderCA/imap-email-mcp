@@ -91,6 +91,7 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 | `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB) |
 | `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                   |
 | `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                 |
+| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved to](#where-mail-may-be-moved), with commas between them                          |
 
 ### Accounts and the log
 
@@ -238,7 +239,7 @@ IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
 }
 ```
 
-- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `HIDE_AUTOMATED` and `SPAM_HEADERS`. All others are text, `IGNORE_SENDERS` too, with commas in it.
+- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `HIDE_AUTOMATED` and `SPAM_HEADERS`. All others are text, `IGNORE_SENDERS` and `MOVE_TARGETS` too, with commas in them.
 - **No passwords.** `IMAP_PASSWORD` and `SMTP_PASSWORD` are refused. Name a [stored password](#passwords).
 - **It is UTF-8 text of at most 1 MiB.**
 - **Only you may be able to change it,** since it says which server each password goes to. On Linux and macOS the server doesn't start when others can write to the file or to a folder above it, or when one of them belongs to someone other than you or root. `chmod go-w` fixes the first. A shared folder where each user's files stay their own, such as `/tmp`, may be above it. When a path goes through a link, the folders on both ways are checked. Windows has no such modes: keep the file in your own user folder, and see under Properties > Security that nobody else can write to it.
@@ -313,7 +314,24 @@ Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Let
 - **These stop the server at startup:** an unknown name, a tool named by itself without its setting, and a list that leaves no tool. A group without its setting adds nothing.
 - The startup message then says `tools: <n> of <m>`, and in brackets which group added none.
 
-**It isn't a permission.** The tools that stay do all they can. With `drafts` alone, any email in any folder can be read, by forwarding it into a draft or replying to it and then reading the draft, and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR`, and your client's question before a tool is used.
+**It isn't a permission.** The tools that stay do all they can. With `drafts` alone, any email in any folder can be read, by forwarding it into a draft or replying to it and then reading the draft, and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR`, `MOVE_TARGETS`, and your client's question before a tool is used.
+
+## Where mail may be moved
+
+An assistant that sorts your mail alone can also put an email where you never look. `MOVE_TARGETS` names the only folders that it may move emails to:
+
+```text
+MOVE_TARGETS=Archive,Projects/2026,Newsletters
+```
+
+- **Write each folder as `list_folders` shows it,** letter for letter, such as `INBOX.Archive`. Only `INBOX` counts in any letter case. Another folder is refused before the server connects, and the answer names the allowed ones, as the tool's description does.
+- **At most 50 folders,** with commas between them, so not one with a comma in its name. An empty list stops the server at startup. To allow every folder, remove the setting.
+- **On Gmail a label is a folder,** so `mark_email` can add only these labels too.
+- **`delete_email` isn't covered.** It only moves emails to Trash. To take it away, leave it out of [`IMAP_TOOLS`](#fewer-tools-fewer-tokens).
+- **A folder made with `create_folder` isn't added** to the list.
+- Each account has its own list. An account without one allows every folder.
+
+It limits the assistant, not the mailbox: your other mail programs can still move emails anywhere.
 
 ## New mail since the last check
 

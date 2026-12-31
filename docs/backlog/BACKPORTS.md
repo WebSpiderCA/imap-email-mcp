@@ -17,6 +17,7 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B78 | `sender_stats` counts who sends the most mail | Feature, small: a new module and one tool | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B79 | Keywords: `mark_email` adds and removes them, the listings find them | Feature, medium: a new module and seven arguments | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B80 | `create_folder` makes a folder | Feature, small: a new module and one tool | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B105 | `MOVE_TARGETS`: the only folders that emails may be moved to | Feature, small: one setting | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.
