@@ -37,3 +37,5 @@ Changing keywords and labels. That needs the owner's yes, and test emails. Wheth
 - With one `uid`, `keywords_added` and `keywords_removed` also named changes that were refused. They have only those that were made now.
 - A keyword that wasn't kept was no error when another change of the call was refused.
 - Nits: `mark_checked`'s description, Gmail in the documents, and the wording of two errors.
+
+**Check 1** (79623a1): one defect left, fixed. A refused change was still named in `keywords_added` or `keywords_removed` when the email was that way already.

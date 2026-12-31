@@ -154,7 +154,7 @@ describe("keywords (B79)", () => {
 		assert.deepEqual([one.flags, one.not_updated, one.keywords_added], [["\\Seen"], [1], undefined]);
 		assert.match(one.reason ?? "", /no keywords today/);
 		const other = await call(mcp, "mark_email", { uid: 1, add_keywords: ["$y"], remove_keywords: ["$x"] });
-		assert.deepEqual([other.keywords_added, other.not_updated], [["$y"], [1]]);
+		assert.deepEqual([other.keywords_added, other.keywords_removed, other.not_updated], [["$y"], undefined, [1]]);
 	});
 
 	it("a keyword that isn't kept is an error also when another change is refused", async (t) => {

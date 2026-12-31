@@ -684,8 +684,10 @@ export const organiseHandlers = {
 						: "";
 				throw new ImapError(`UID ${uid} in "${folder}": ${notKeptText(notMade)}${others}`);
 			}
+			// A refused word may look kept: the email was that way before.
+			const undone = new Set([...missing, ...(refused?.words ?? [])]);
 			/** Those of the words asked for that were changed. */
-			const made = (words: readonly string[]): string[] => words.filter((word) => !missing.includes(word));
+			const made = (words: readonly string[]): string[] => words.filter((word) => !undone.has(word));
 			return {
 				uid,
 				folder,
