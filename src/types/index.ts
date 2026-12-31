@@ -406,7 +406,8 @@ export type ArgsOf<Input extends z.ZodObject> = { [Name in keyof Input["shape"]]
 
 /**
  * A tool's handler (the tool groups' `*Handlers`, called by server.ts): given the chosen account's config only, it
- * resolves to the result server.ts prints as JSON (or as it is, when a string), or rejects with the error the call
+ * resolves to the result server.ts prints as JSON (or as it is, when a string; an ImageResult's data, and then its image),
+ * or rejects with the error the call
  * reports.
  */
 export type ToolHandler = (config: AccountConfig, args: ToolArgs) => Promise<unknown>;

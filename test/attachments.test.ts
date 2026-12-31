@@ -313,7 +313,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			const tools = (await mcp.listTools()).tools as ListedTool[];
 			const download = tools.find((t) => t.name === "download_attachment");
 			assert.ok(download && tools.some((t) => t.name === "list_attachments"));
-			assert.deepEqual(Object.keys(download.inputSchema.properties).sort(), ["folder", "index", "uid"]);
+			assert.deepEqual(Object.keys(download.inputSchema.properties).sort(), ["folder", "index", "inline", "uid"]);
 			assert.deepEqual((await listedTool(mcp, "list_attachments")).inputSchema.properties, {});
 			assert.match(download.description, /refused \(over the size limit, 2000 bytes\)/);
 			assert.match(download.description, /At most 100 attachments are tried per call \(saved, refused or failed\)/);
@@ -601,18 +601,18 @@ describe("attachment folder: startup and changes after it (B9)", () => {
 		);
 	});
 
-	it("without ATTACHMENT_DIR the tools are absent and refused", async () => {
+	it("without ATTACHMENT_DIR nothing is listed or saved, and download_attachment is there for images only", async () => {
 		const imap = await startImap("gmail");
 		const mcp = await connectMcp(envFor(imap.address().port));
 		try {
 			const names = (await mcp.listTools()).tools.map((t) => t.name);
-			assert.ok(!names.includes("list_attachments") && !names.includes("download_attachment"));
-			for (const name of ["list_attachments", "download_attachment"] as const) {
-				assert.equal(
-					(await call(mcp, name, { uid: 1 })).error,
-					"Error: Attachments are disabled on this server (set ATTACHMENT_DIR to the folder for them).",
-				);
-			}
+			assert.ok(!names.includes("list_attachments") && names.includes("download_attachment"));
+			const off = "Error: Attachments are disabled on this server (set ATTACHMENT_DIR to the folder for them).";
+			assert.equal((await call(mcp, "list_attachments", {})).error, off);
+			assert.equal(
+				(await call(mcp, "download_attachment", { uid: 1 })).error,
+				`${off} inline: true with index shows an image without it.`,
+			);
 		} finally {
 			await mcp.close();
 			await new Promise<void>((resolve) => imap.close(resolve));

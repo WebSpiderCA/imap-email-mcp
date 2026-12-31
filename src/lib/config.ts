@@ -617,7 +617,7 @@ export const TOOL_GROUPS = {
 /** The settings a tool may need: the config key that turns it on, and the setting as the startup error names it. */
 const SETTING_SEND: ToolSetting = { key: "allowSend", label: "ALLOW_SEND=true" };
 
-/** The attachment tools' setting: ATTACHMENT_DIR (the account's path, or true in a ToolView). */
+/** list_attachments' setting: ATTACHMENT_DIR (the account's path, or true in a ToolView). download_attachment shows images without it (B82). */
 const SETTING_ATTACHMENTS: ToolSetting = { key: "attachmentDir", label: "ATTACHMENT_DIR" };
 
 /**
@@ -628,7 +628,6 @@ const TOOL_NEEDS: Partial<Record<ToolName, ToolSetting>> = {
 	send_email: SETTING_SEND,
 	send_draft: SETTING_SEND,
 	list_attachments: SETTING_ATTACHMENTS,
-	download_attachment: SETTING_ATTACHMENTS,
 };
 
 /**

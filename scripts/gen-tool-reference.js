@@ -300,7 +300,10 @@ function toolSection(tool, { off, limits }) {
 		[...off].filter(([key]) => !needs.includes(key)).map(([key, list]) => [key, list.get(name)]),
 	);
 	const settings = [...variants.keys()];
-	for (const [key, variant] of variants) requireSameRest(tool, variant, `without ${key}`);
+	const { annotations } = tool;
+	for (const [key, variant] of variants) requireSameRest(tool, { ...variant, annotations }, `without ${key}`);
+	// A tool can do less without a setting: download_attachment then saves nothing.
+	const effects = [...variants].filter(([, variant]) => !isSame(variant.annotations, annotations));
 
 	const others = settings
 		.map((key) => ({ name: key, text: variants.get(key).description }))
@@ -348,7 +351,9 @@ function toolSection(tool, { off, limits }) {
 	const shown = [...limits].filter(([, list]) => !isSame(list.get(name), tool)).map(([key]) => code(key));
 	return [
 		`### ${code(name)}`,
-		`**Effect:** ${effectOf(tool)}.` + (needs.length ? ` **Needs:** ${needs.map(setting).join(" and ")}.` : ""),
+		`**Effect:** ${effectOf(tool)}.` +
+			effects.map(([key, variant]) => ` Without ${setting(key)}: ${effectOf(variant)}.`).join("") +
+			(needs.length ? ` **Needs:** ${needs.map(setting).join(" and ")}.` : ""),
 		...(shown.length ? [`**Its numbers depend on:** ${shown.join(", ")}, shown here at the default.`] : []),
 		...paragraphs,
 		args.length

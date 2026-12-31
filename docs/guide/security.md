@@ -236,7 +236,7 @@ With `IMAP_LOG_FILE`, the file gets one line for each tool call, and one more fo
 - **It has:** the time, the tool, the account's name, how long it took, whether it worked, how many recipients were accepted or refused, how many emails were deleted, and what a mail server answered to a refused login.
 - **It doesn't have:** passwords, recipients, subjects, or the text of any email. So it tells you that an email was sent, not to whom. For that, look in Sent.
 
-With both `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, the log also holds **what the tools returned**: the text of your emails, previews, addresses, the names of attachments, and the text of errors. Only passwords are still replaced. Use it to find a fault, then turn it off and delete the file. There may be a second file whose name ends in `.1`: delete that too. Your client gets the same lines, so look for them in its log as well.
+With both `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, the log also holds **what the tools returned**, but no images: the text of your emails, previews, addresses, the names of attachments, and the text of errors. Only passwords are still replaced. Use it to find a fault, then turn it off and delete the file. There may be a second file whose name ends in `.1`: delete that too. Your client gets the same lines, so look for them in its log as well.
 
 On Linux and macOS only your user can read the file. On Windows the folder decides who can, so choose one in your own user folder.
 

@@ -136,7 +136,7 @@ const isFiniteNumber = (value: unknown): value is number => Number.isFinite(valu
  * @return True only when the size is a finite number (so `a.size` then reads as a number) and the least it decodes
  *   to is over `max`; false otherwise, and when the structure gave no size.
  */
-const clearlyOver = (a: SizedPart, max: number): a is SizedPart & { size: number } =>
+export const clearlyOver = (a: SizedPart, max: number): a is SizedPart & { size: number } =>
 	isFiniteNumber(a.size) &&
 	(a.encoding === "base64" ? a.size * 0.75 * 0.9 : a.encoding === "quoted-printable" ? a.size / 3 : a.size) > max;
 

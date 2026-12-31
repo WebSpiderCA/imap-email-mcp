@@ -297,7 +297,10 @@ describe("the plugin's server against a mailbox (B70)", () => {
 
 	it("lists the default tools, and list_folders answers", async () => {
 		const names = (await client.listTools()).tools.map(({ name }) => name);
-		assert.deepEqual(names.sort(), [...TOOL_GROUPS.read, ...TOOL_GROUPS.organise, ...TOOL_GROUPS.drafts].sort());
+		assert.deepEqual(
+			names.sort(),
+			[...TOOL_GROUPS.read, ...TOOL_GROUPS.organise, ...TOOL_GROUPS.drafts, "download_attachment"].sort(),
+		);
 		const result = await client.callTool({ name: "list_folders", arguments: {} });
 		const { text } = (result.content as [TextContent])[0];
 		assert.ok(!result.isError, text);

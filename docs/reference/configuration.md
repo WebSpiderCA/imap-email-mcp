@@ -85,14 +85,14 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 
 `ALLOW_SEND` is in the table above. [Security](../guide/security.md#what-each-setting-opens) says what each of these opens.
 
-| Setting                  | Default      | What it is                                                                                                                  |
-| ------------------------ | ------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_PERMANENT_DELETE` | `false`      | Lets `delete_email` remove an email for good (`permanent: true`), one at a time                                             |
-| `ATTACHMENT_DIR`         | none         | An existing folder for [attachments](#attachments). Adds two tools, and the `attachments` argument of the tools that write  |
-| `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB) |
-| `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                   |
-| `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                 |
-| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved or copied to](#where-mail-may-be-moved), with commas between them                |
+| Setting                  | Default      | What it is                                                                                                                                                     |
+| ------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALLOW_PERMANENT_DELETE` | `false`      | Lets `delete_email` remove an email for good (`permanent: true`), one at a time                                                                                |
+| `ATTACHMENT_DIR`         | none         | An existing folder for [attachments](#attachments). Adds `list_attachments`, the saving of attachments, and the `attachments` argument of the tools that write |
+| `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB)                                    |
+| `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                                                      |
+| `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                                                    |
+| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved or copied to](#where-mail-may-be-moved), with commas between them                                                   |
 
 ### Accounts and the log
 
@@ -263,10 +263,10 @@ The server checks the settings of every account before it reads any password. A 
 
 ### The `account` argument
 
-With several accounts every tool takes `account`, the name, and needs it. The server never guesses: a call without a name, or with an unknown one, is refused with the list of names. A result that isn't an error has `account` too. The list that `list_folders` gives is then in `folders`, and the one of `download_attachment` in `result`.
+With several accounts every tool takes `account`, the name, and needs it. The server never guesses: a call without a name, or with an unknown one, is refused with the list of names. A result that isn't an error has `account` too. The list that `list_folders` gives is then in `folders`, and the one of what `download_attachment` saved in `result`.
 
 - **A call works only on the account it names,** with that account's connection, password and folders.
-- **A tool is there when at least one account allows it.** A call for an account that doesn't allow it is refused before anything is done. The argument's description tells the assistant which accounts allow what. `IMAP_TOOLS` then leaves tools out for all.
+- **A tool is there when at least one account allows it.** A call for an account that doesn't allow it is refused before anything is done. `download_attachment` is always there, and shows an image for any account; saving needs the account's own folder. The argument's description tells the assistant which accounts allow what. `IMAP_TOOLS` then leaves tools out for all.
 - **With one account,** in any of the three ways, `account` can be left out.
 
 ### Reading several accounts in one call
@@ -300,19 +300,19 @@ The accounts are read one after another. Every other argument counts for each ac
 
 A client gives the model the name and description of every tool, often with each request. `IMAP_TOOLS` offers only the ones you name:
 
-| Group         | Tools                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------- |
-| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` |
-| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                 |
-| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                |
-| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                  |
-| `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`)                    |
+| Group         | Tools                                                                                                |
+| ------------- | ---------------------------------------------------------------------------------------------------- |
+| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`            |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                            |
+| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                           |
+| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                             |
+| `attachments` | `list_attachments` (only with `ATTACHMENT_DIR`), `download_attachment` (without it, only for images) |
 
 Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Letter case and spaces don't matter. [Saving tokens](../guide/saving-tokens.md#the-list-of-tools) has the size of each choice.
 
 - **It only leaves tools out.** It turns on nothing that `ALLOW_SEND` and `ATTACHMENT_DIR` don't allow. With `ALLOW_PERMANENT_DELETE=true`, `delete_email` keeps its `permanent` argument.
 - **A tool that is left out can't be called.** The answer is `Unknown tool`.
-- **These stop the server at startup:** an unknown name, a tool named by itself without its setting, and a list that leaves no tool. A group without its setting adds nothing.
+- **These stop the server at startup:** an unknown name, a tool named by itself without its setting, and a list that leaves no tool. A group whose tools all need a setting that is off adds nothing.
 - The startup message then says `tools: <n> of <m>`, and in brackets which group added none.
 
 **It isn't a permission.** The tools that stay do all they can. With `drafts` alone, any email in any folder can be read, by forwarding it into a draft or replying to it and then reading the draft, and `update_draft` removes the old draft without `organise`. What limits the server are `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `ATTACHMENT_DIR`, `MOVE_TARGETS`, and your client's question before a tool is used.
@@ -593,9 +593,17 @@ A sender can make their own text look like a quote, so that it is cut. They can 
   received/   attachments that are saved go here
 ```
 
-**No tool takes a path.** The server doesn't make `ATTACHMENT_DIR` itself, so a typing mistake stops it at startup. All three must be real folders, not links. When one of them is replaced while the server runs, the attachment tools stop with an error, until the real folder is back or you restart with another setting. It makes the two folders only once all settings and passwords are good.
+**No tool takes a path.** The server doesn't make `ATTACHMENT_DIR` itself, so a typing mistake stops it at startup. All three must be real folders, not links. When one of them is replaced while the server runs, what needs it stops with an error: saving needs `received/`, attaching needs `outbox/`, the list needs both, and all of them need `ATTACHMENT_DIR`. That lasts until the real folder is back or you restart with another setting. It makes the two folders only once all settings and passwords are good.
 
 `list_attachments` lists the files in both, the newest first, at most 500 for each. With more, `outbox_total` or `received_total` says how many, and `outbox_truncated` or `received_truncated` is there. Folders and links aren't listed. Files in `outbox/` that can never be attached are only counted, in `outbox_not_attachable`.
+
+### Looking at an image
+
+`download_attachment` with `index` and `inline: true` gives the assistant one attached image to look at. It saves nothing, so it needs no `ATTACHMENT_DIR`, and the email isn't marked as read.
+
+- **PNG, JPEG, GIF and WebP** are given, of at most 5 MiB (5,242,880 bytes). The email must call the file an image, or say nothing about its type (`application/octet-stream`). Which image it is, or that it is none, is then told by its bytes. An SVG is refused, since it can hold scripts and links; so is every other file.
+- **The image is passed on as it is.** The server doesn't decode, shrink or check it, and your client decides what it does with a large one.
+- **What an image shows is the sender's,** like the text of the email. It can have orders for the assistant written in it, which the tool's description tells it not to follow.
 
 ### Saving attachments
 
@@ -672,7 +680,7 @@ Each level has the ones above it too:
 
 **What is never in it:** a password, in any form that the server recognises ([Login failed](../guide/troubleshooting.md#login-failed) says which), and the arguments of a tool call. A call that failed has the kind of error, such as `error="InputError"`, not its text.
 
-**The text of emails** is left out: a result is logged as `<content: 5120 chars>`. To see it while you look for a fault, set `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`. The log then has what the tools returned, and the text of errors, which can quote an argument. Only passwords are still replaced, by `[password]`. The server warns about this when it starts. Turn it off afterwards, and delete the file.
+**The text of emails** is left out: a result is logged as `<content: 5120 chars>`. To see it while you look for a fault, set `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`. The log then has what the tools returned, but no images, and the text of errors, which can quote an argument. Only passwords are still replaced, by `[password]`. The server warns about this when it starts. Turn it off afterwards, and delete the file.
 
 **The file:**
 

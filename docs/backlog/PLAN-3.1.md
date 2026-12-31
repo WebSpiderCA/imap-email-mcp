@@ -53,7 +53,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B108** | Copy an email to another folder of the same account, in the organise group | S | [B108](specs/B108-copy-email.md) | Merged, #135 |
 | **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | [B106](specs/B106-subject-prefixes.md) | Merged, #136 |
 | **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | [B81](specs/B81-list-text.md) | Approved, #137 |
-| **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | B82 | To do |
+| **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | [B82](specs/B82-inline-images.md) | Approved, #138 |
 | **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | B83 | To do |
 | **B107** | Save a whole email as an `.eml` file in the attachment folder | S | B107 | To do |
 | **B84** | Bulk-mail markers in lists and reads: `newsletter` or `automated` from the standard headers, the unsubscribe address and RFC 8058 one-click flag (reported, never acted on) | S | B84 | To do |
@@ -553,3 +553,4 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D82 | 2026-12-30 | The owner ("Merge all three", then: "Lets build the next 7"): #127, #128 and #129 are merged into `backlog-v3.1`; B77, B78, B79, B80, B105, B108 and B106 are built, and work stops when `omp` has approved them. |
 | D83 | 2026-12-30 | The owner ("Merge all seven", then: "Start B81"): #130 to #136 are merged into `backlog-v3.1`, and B81 is built. |
 | D84 | 2026-12-30 | The owner ("Run until the end of the backlog but use the mail servers for testing each task. Also test the ones you have already completed."): every item that is left is built, one after the other, and each item, the merged ones too, is tried on the owner's two mail servers. Only test emails that the test made are changed; a run that sends or deletes for good is still asked for first, and so is each merge. What was tried goes into the item's spec, as passes, failures and counts. |
+| D85 | 2026-12-30 | Claude (B82): `download_attachment` is listed without `ATTACHMENT_DIR` too, but only for images, as the plan asks; a setup with none of these settings gets one tool more. `inline` needs `index`. SVG and what isn't an image by its bytes are refused | B82 |
