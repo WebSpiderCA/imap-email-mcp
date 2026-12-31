@@ -239,7 +239,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 			assert.match(
 				tool("mark_email").description,
-				/flags_added and flags_removed are the changes asked for, made on the updated UIDs/,
+				/flags_added, flags_removed, keywords_added and keywords_removed are the changes asked for, made on the updated UIDs/,
 			);
 		});
 
@@ -360,7 +360,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.deepEqual(await snapshot(), before, "nothing changed");
 			// null still counts as not given.
 			const { error } = await call(mcp, "mark_email", { uid: 9, seen: null, flagged: null });
-			assert.equal(error, "Error: Give seen and/or flagged");
+			assert.equal(error, "Error: Give seen, flagged, add_keywords or remove_keywords");
 		});
 
 		it("uids in the Trash folder itself are refused for the whole call: nothing is expunged", async () => {

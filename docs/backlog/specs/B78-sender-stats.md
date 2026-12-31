@@ -34,3 +34,5 @@ A read-only tool, `sender_stats`, in the `read` group: the 50 senders with the m
 - Nit: the description said that no subject is read. The envelope has it; the result doesn't.
 
 Not changed: `saving-tokens.md` has the old number of tools. It says that its sizes are those of 3.0.0, and they are measured again for the release.
+
+**Check 1** (5bfa404): approved.

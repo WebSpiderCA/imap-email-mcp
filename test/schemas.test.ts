@@ -59,7 +59,15 @@ const LIMIT = between(1, 100);
 const WINDOW = { max_chars: between(100, 100000), offset: OFFSET, html_offset: OFFSET };
 const UIDS = { type: "array", items: UID, minItems: 1, maxItems: 200 };
 const ATTACHMENTS = { type: "array", items: { type: "string", minLength: 1, maxLength: 255 }, maxItems: 10 };
-const LISTING = { unanswered: FLAG, include_ignored: FLAG, hide_automated: FLAG, format: FORMAT };
+const KEYWORDS = { type: "array", items: { type: "string", minLength: 1, maxLength: 225 }, minItems: 1, maxItems: 20 };
+const LISTING = {
+	keywords: KEYWORDS,
+	without_keywords: KEYWORDS,
+	unanswered: FLAG,
+	include_ignored: FLAG,
+	hide_automated: FLAG,
+	format: FORMAT,
+};
 const GROUP = { type: "string", enum: ["address", "domain"] };
 const BODY_FORMAT = { type: "string", enum: ["text", "markdown"] };
 const MESSAGE = {
@@ -87,7 +95,7 @@ const NEW_MESSAGE = {
 
 /** Every tool's arguments without their descriptions, and those it requires, written out. */
 const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
-	list_folders: [{ counts: FLAG }],
+	list_folders: [{ counts: FLAG, keywords: FLAG }],
 	list_emails: [
 		{
 			folder: TEXT,
@@ -129,7 +137,17 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 	create_draft: [NEW_MESSAGE],
 	update_draft: [{ uid: UID, ...MESSAGE, attachments: ATTACHMENTS }, "uid"],
 	move_email: [{ uid: UID, uids: UIDS, source_folder: TEXT, target_folder: TEXT }, "target_folder"],
-	mark_email: [{ uid: UID, uids: UIDS, folder: TEXT, seen: FLAG, flagged: FLAG }],
+	mark_email: [
+		{
+			uid: UID,
+			uids: UIDS,
+			folder: TEXT,
+			seen: FLAG,
+			flagged: FLAG,
+			add_keywords: KEYWORDS,
+			remove_keywords: KEYWORDS,
+		},
+	],
 	delete_email: [{ uid: UID, uids: UIDS, folder: TEXT, permanent: FLAG }],
 	list_attachments: [{}],
 	download_attachment: [{ uid: UID, folder: TEXT, index: between(0, 100000) }, "uid"],
@@ -272,7 +290,9 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	/** Whether the tool refuses the argument's value: an error that starts with the argument's name (or an entry's). */
 	async function refused(tool: ToolName, key: string, value: unknown): Promise<boolean> {
-		const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], [key]: value });
+		// mark_email's uid is tested by itself, but its keywords are only looked at next to one.
+		const uid = tool === "mark_email" && key.endsWith("_keywords") ? { uid: 1 } : {};
+		const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], ...uid, [key]: value });
 		return new RegExp(`^Error: ${key}(\\[\\d+\\])? (\\(.*\\) )?(must|takes|is not)`, "s").test(error);
 	}
 	const takes = async (tool: ToolName, key: string, value: unknown, shown = value): Promise<void> =>
@@ -324,7 +344,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		// These say something only next to another argument, which each refuses to do without.
 		const WITH: Record<string, ToolArgs> = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
 		const switches = args((p) => p.type === "boolean");
-		assert.equal(switches.length, 38);
+		assert.equal(switches.length, 39);
 		for (const [tool, key] of switches) {
 			for (const value of ["true", 1]) {
 				const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], uid: 1, ...WITH[key], [key]: value });
@@ -335,7 +355,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	it("for every list's length and entries, and every text's length", async () => {
 		const lists = args((p) => p.type === "array");
-		assert.equal(lists.length, 6);
+		assert.equal(lists.length, 12);
 		for (const [tool, key, { items, minItems = 0, maxItems }] of lists) {
 			const entry = (i: number): number | string => (items.type === "integer" ? items.minimum + i : `missing-${i}.txt`);
 			const list = (n: number): (number | string)[] => Array.from({ length: n }, (_, i) => entry(i));
@@ -386,7 +406,11 @@ const LISTED = {
 const FOUND = { ...LISTED, folder: TEXT, duplicate_message_id: TRUE };
 const ALWAYS = ["uid", "flags", "seen", "flagged"];
 const FAILED = list({ folder: TEXT, error: {} }, "folder", "error");
-const HIDDEN = { ignored_hidden: NUMBER, automated_hidden: NUMBER };
+const HIDDEN = {
+	keywords_as: { type: "string", enum: ["imap_keywords", "gmail_labels"] },
+	ignored_hidden: NUMBER,
+	automated_hidden: NUMBER,
+};
 const COMPACT = {
 	format: { type: "string", const: "compact" },
 	columns: TEXTS,

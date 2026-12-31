@@ -15,6 +15,7 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B76 | `get_email` and `get_thread` say who an email is really from: the mail server's SPF, DKIM and DMARC results, its spam score, and whether replies go to another domain | Feature, medium: a new module and two optional settings; `get_thread` asks for each email's headers | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 (2.0.2 has fewer tools) | None yet |
 | B77 | `get_email` finds an email by its Message-ID, also after it was moved | Feature, small: a new module and one argument | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B78 | `sender_stats` counts who sends the most mail | Feature, small: a new module and one tool | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B79 | Keywords: `mark_email` adds and removes them, the listings find them | Feature, medium: a new module and seven arguments | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.

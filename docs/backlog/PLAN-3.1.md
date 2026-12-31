@@ -46,8 +46,8 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | [B109](specs/B109-shared-folders.md) | Merged, #128 |
 | **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | [B76](specs/B76-sender-checks.md) | Merged, #129 |
 | **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | [B77](specs/B77-message-id.md) | Approved, #130 |
-| **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | [B78](specs/B78-sender-stats.md) | Built |
-| **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | B79 | To do |
+| **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | [B78](specs/B78-sender-stats.md) | Approved, #131 |
+| **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | [B79](specs/B79-keywords.md) | Built |
 | **B80** | Create folder, in the organise group (no rename, no delete) | S | B80 | To do |
 | **B105** | A per-account list of the only folders that `move_email` may move to (`MOVE_TARGETS`, off by default) | S | B105 | To do |
 | **B108** | Copy an email to another folder of the same account, in the organise group | S | B108 | To do |

@@ -14,12 +14,17 @@ export type MockMessage = {
 	uid?: number;
 	/** Its Gmail thread ID, for the X-GM-EXT-1 plugin. */
 	"X-GM-THRID"?: string;
+	/** Its Gmail labels besides the folder it is in, for the same plugin. */
+	"X-GM-LABELS"?: string[];
 };
 
 /** A folder of the storage: `{}` is an empty one. */
 export type MockFolder = {
 	messages?: MockMessage[];
 	flags?: string[];
+	/** The flags that it keeps, and whether it keeps new keywords too; all of them by default. */
+	permanentFlags?: string[];
+	allowPermanentFlags?: boolean;
 	/** Its role (`\Drafts`), for the SPECIAL-USE plugin. */
 	"special-use"?: string;
 	/** The folders below it, by name. */

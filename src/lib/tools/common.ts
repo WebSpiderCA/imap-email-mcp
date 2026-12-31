@@ -26,6 +26,7 @@ import { MAX_ENCODED_FILE_BYTES, MAX_SEND_BYTES, MAX_SEND_MIB, MAX_UID } from ".
 import { InputError } from "../errors.ts";
 import { MAX_OUTBOX_NAME } from "../fileNames.ts";
 import { codePointCut, hasFlag, shownFiles, type ShownFiles } from "../format.ts";
+import { MAX_KEYWORD_CHARS, MAX_KEYWORDS } from "../keywords.ts";
 import { MAX_READ_MIB } from "../message.ts";
 import { PREVIEW_CHARS } from "../messageParts.ts";
 import { newerInThread } from "../thread.ts";
@@ -191,6 +192,15 @@ export const switchProp = (description: string): z.ZodOptional<z.ZodBoolean> =>
  */
 export const textProp = (description: string): z.ZodOptional<z.ZodString> =>
 	z.string().describe(description).optional();
+
+/**
+ * An optional list of keywords (parseKeywords).
+ *
+ * @param description The parameter's description.
+ * @return A new schema each call.
+ */
+export const keywordsProp = (description: string): z.ZodOptional<z.ZodArray<z.ZodString>> =>
+	z.array(z.string().min(1).max(MAX_KEYWORD_CHARS)).min(1).max(MAX_KEYWORDS).describe(description).optional();
 
 /** The listings' limit parameter: 1 to MAX_LIMIT, DEFAULT_LIMIT when left out (parseLimit cuts a larger one). */
 export const limitProp = z

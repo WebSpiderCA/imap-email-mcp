@@ -22,7 +22,7 @@ import { findFolders, markChecked, readState, serverId } from "../checkState.ts"
 import { COMPACT_PREVIEW_CHARS } from "../compact.ts";
 import { accountName } from "../config.ts";
 import { ImapError, InputError } from "../errors.ts";
-import { type FolderEntry, listFolders } from "../folderList.ts";
+import { type FolderEntry, listFolders, MAX_KEYWORD_FOLDERS } from "../folderList.ts";
 import {
 	MAX_LINK_IDS,
 	MAX_SUBJECT_SCAN,
@@ -31,6 +31,7 @@ import {
 	MAX_THREAD_SEARCHES,
 } from "../headerThread.ts";
 import { withImap } from "../imapClient.ts";
+import { type KeywordFilter, type KeywordForm, keywordForm, parseKeywords, withKeywords } from "../keywords.ts";
 import { ATTACHMENT_SCAN_LIMIT, SCAN_BATCH } from "../matchScan.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
 import { findByMessageId, type LookupNotes, parseMessageId } from "../messageLookup.ts";
@@ -62,6 +63,7 @@ import {
 import {
 	failedFolders,
 	folderProp,
+	keywordsProp,
 	limitProp,
 	LISTED,
 	listedMessage,
@@ -108,11 +110,12 @@ type AfterListing = Awaited<ReturnType<typeof listMessagesAfter>>;
 /** Why no stored UID could be compared with: no entry for this folder on this server, or a changed UIDVALIDITY. */
 type NewestReason = "first_check" | "uidvalidity_changed";
 
-/** listNew's options: list_emails' previews, mark_checked, unanswered, what is hidden, and the format. */
+/** listNew's options: list_emails' previews, mark_checked, unanswered, keywords, what is hidden, and the format. */
 type NewOptions = {
 	previews: boolean;
 	mark: boolean;
 	unanswered: boolean;
+	words: KeywordFilter;
 	hiding: HidingOptions;
 	format: ListingFormat;
 };
@@ -125,12 +128,15 @@ type ReportedFolder = { uidValidity?: unknown; path?: unknown };
 
 /**
  * What listNew learns once the folder is open: why the listing is the newest instead of the new (null: it is the new),
- * and the UIDVALIDITY and folder key a mark is stored under.
+ * the UIDVALIDITY and folder key a mark is stored under, and what the server keeps for keywords.
  */
-type FolderCheck = { reason: NewestReason | null; uidvalidity: string; key: string };
+type FolderCheck = { form: KeywordForm; reason: NewestReason | null; uidvalidity: string; key: string };
+
+/** What the server took the keywords of a search for, only when there were some. */
+type KeywordsAs = { keywords_as?: KeywordForm };
 
 /** One folder's listing with its name (list_emails without new_only, search_emails without all_folders). */
-type FolderMessages = { folder: string } & Awaited<ReturnType<typeof listMessages>>;
+type FolderMessages = { folder: string } & KeywordsAs & Awaited<ReturnType<typeof listMessages>>;
 
 /**
  * list_emails' result with new_only: the listing, and exactly one of `first_check` (true), `uidvalidity_changed` (true)
@@ -146,7 +152,8 @@ type NewMessages = {
 	more_new?: true;
 	marked_checked_uid?: number;
 	state_warning?: string;
-} & AfterListing["counts"] &
+} & KeywordsAs &
+	AfterListing["counts"] &
 	AfterListing["hidden"] &
 	AfterListing["shown"];
 
@@ -155,7 +162,8 @@ type EmailsResult = Fits<NewMessages | (FolderMessages & { new_only?: never }), 
 
 /** search_emails' result: one folder's, or with all_folders every folder's (`folders_searched`, no `folder`). */
 type SearchResult = Fits<
-	(FolderMessages & { folders_searched?: never }) | (Awaited<ReturnType<typeof searchAllFolders>> & { folder?: never }),
+	| (FolderMessages & { folders_searched?: never })
+	| (Awaited<ReturnType<typeof searchAllFolders>> & KeywordsAs & { folder?: never }),
 	typeof SEARCH_EMAILS_OUTPUT
 >;
 
@@ -201,7 +209,7 @@ const NEW_ONLY_HINT =
 	"them are listed (still newest first) with more_new: true: mark them checked and call again for the next page. With " +
 	"no stored entry (or one for another mailbox under this account name) the result is the newest limit, with " +
 	"first_check: true; when the folder's UIDVALIDITY changed (its UIDs were renumbered), the newest limit with " +
-	"uidvalidity_changed: true. mark_checked: true (only with new_only; not with unseen_only, the dates or unanswered, " +
+	"uidvalidity_changed: true. mark_checked: true (only with new_only; not with unseen_only, the dates, unanswered, keywords or without_keywords, " +
 	"which would pass over the new mail they leave out) then stores the highest UID listed (with scan_limit_reached, the " +
 	"last one checked), or on a first check or a UIDVALIDITY change the folder's highest UID as the baseline, and gives it " +
 	"as marked_checked_uid: only mail the ignore list or hide_automated hid (counted) is passed over. Without mark_checked the next call lists the same " +
@@ -257,6 +265,11 @@ const unansweredHint = (config: UnansweredHintConfig): string =>
 			"are found, and the result gives scanned instead of total_matches (scan_limit_reached: true when the check " +
 			"stopped before limit were found)."
 		: "");
+
+/** list_emails' and search_emails' word on keywords (B79). */
+const KEYWORDS_HINT =
+	" keywords and without_keywords look for the marks that mark_email's add_keywords sets, also in each message's flags; on Gmail " +
+	"for its labels, which are its folders. keywords_as says which: imap_keywords or gmail_labels.";
 
 /** What trim cuts and never cuts (B26, D33), for get_email's description; get_thread's refers to it. */
 const TRIM_RULES =
@@ -320,8 +333,10 @@ const THREAD_TEXT_PROPS = {
 /** The values format takes. */
 const LISTING_FORMATS = ["json", "compact"] as const satisfies readonly ListingFormat[];
 
-/** list_emails' and search_emails' unanswered, include_ignored, hide_automated and format (B24, B25). */
+/** list_emails' and search_emails' keywords, without_keywords, unanswered, include_ignored, hide_automated and format (B24, B25). */
 const LISTING_PROPS = {
+	keywords: keywordsProp("Only mail with any of these keywords (mark_email's add_keywords); on Gmail labels"),
+	without_keywords: keywordsProp("Only mail with none of these keywords; on Gmail labels"),
 	unanswered: switchProp(
 		"Only mail nobody has answered: no \\Answered flag, not a draft, not from your own addresses (default false)",
 	),
@@ -341,6 +356,7 @@ const SENDER_GROUPS = ["address", "domain"] as const satisfies readonly SenderGr
 /** list_folders' arguments. */
 const LIST_FOLDERS_INPUT = z.object({
 	counts: switchProp("Also count each folder's messages and unread messages (default false)"),
+	keywords: switchProp("Also list the keywords that each folder's emails can have (default false)"),
 });
 
 /** list_emails' arguments; new_only and mark_checked are listed only with IMAP_STATE_DIR. */
@@ -423,8 +439,9 @@ const SENDER_STATS_INPUT = z.object({
 /** One message of a read of several folders: with all_folders, and get_thread's. */
 const FOUND_MESSAGE = listedMessage.extend({ folder: z.string().optional(), duplicate_message_id: onlyTrue });
 
-/** What list_emails and search_emails both return: how many messages were hidden, and the compact format's fields. */
+/** What list_emails and search_emails both return: what the keywords were taken for, how many messages were hidden, and the compact format's fields. */
 const LISTING_OUTPUT = {
+	keywords_as: z.enum(["imap_keywords", "gmail_labels"]).optional(),
 	ignored_hidden: z.int().optional(),
 	automated_hidden: z.int().optional(),
 	format: z.literal("compact").optional(),
@@ -561,6 +578,26 @@ function listingOptions(args: ListingArgs): ListingOptions {
 }
 
 /**
+ * The keywords that list_emails and search_emails look for.
+ *
+ * @param args The call's arguments (untrusted); `keywords` and `without_keywords` are read.
+ * @return The words. Throws InputError as parseKeywords throws.
+ */
+const keywordFilter = (
+	args: Pick<ListEmailsArgs & SearchEmailsArgs, "keywords" | "without_keywords">,
+): KeywordFilter => ({
+	any: parseKeywords(args, "keywords"),
+	none: parseKeywords(args, "without_keywords"),
+});
+
+/** Whether a call looks for any keywords. */
+const isGiven = (words: KeywordFilter): boolean => words.any.length + words.none.length > 0;
+
+/** What a listing says of its keywords: what the server took them for. Nothing without any. */
+const keywordsAs = (client: ImapFlow, words: KeywordFilter): KeywordsAs =>
+	isGiven(words) ? { keywords_as: keywordForm(client) } : {};
+
+/**
  * The query one account searches (B25): with unanswered, its own addresses are that account's (unansweredQuery), so a
  * call across accounts leaves out each account's own mail. The other accounts' is left out by matchScan.
  *
@@ -594,7 +631,9 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"public); every tool that takes a folder takes its path." +
 				" counts: true gives each selectable folder messages (all in it) and unseen (the unread ones), without opening " +
 				"or changing it: the cheapest way to see where new mail is. A folder that couldn't be counted has counts_error " +
-				"with the reason instead, which doesn't mean that it is empty.",
+				"with the reason instead, which doesn't mean that it is empty." +
+				" keywords: true gives each selectable folder keywords, the marks that mark_email's add_keywords sets, as the mail server lists " +
+				`them (keywords_error: why not); it opens each folder read-only, at most ${MAX_KEYWORD_FOLDERS}. On Gmail there are none: labels are the folders.`,
 			input: LIST_FOLDERS_INPUT,
 			annotations: { readOnlyHint: true },
 		},
@@ -605,6 +644,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				" Newest first by arrival (server UID order), not by the Date header." +
 				LISTED +
 				(config.stateDir ? NEW_ONLY_HINT : "") +
+				KEYWORDS_HINT +
 				unansweredHint(config) +
 				hidingHint(config) +
 				UNTRUSTED,
@@ -666,6 +706,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"checked as far as the cap goes, and is listed in folders_by_uid: older mail in it may be missing, and older " +
 				"mail moved into it may stand in for newer. Without has_attachment, a folder whose dates are too many to fetch " +
 				"is listed there too." +
+				KEYWORDS_HINT +
 				unansweredHint(config) +
 				hidingHint(config) +
 				UNTRUSTED,
@@ -748,7 +789,7 @@ const newOnlyDisabled = (key: string): string =>
  * @param folder The folder to list (a parsed folder name).
  * @param query This account's search, before the hiding rules.
  * @param limit The most messages listed.
- * @param options `previews`, `mark` (mark_checked), `unanswered` (for listingChecks), `hiding` and `format`.
+ * @param options `previews`, `mark` (mark_checked), `unanswered` (for listingChecks), `words` (keywords and without_keywords), `hiding` and `format`.
  * @return A promise of the listing, its keys in NewMessages' order. It rejects, before connecting, as readState throws
  *   (state.json can't be read; a corrupt one is not an error but `state_warning`); as withImap and listMessagesAfter
  *   reject; with ImapError when the server gives no UIDVALIDITY (undefined, null or false) for the folder; and, with
@@ -759,7 +800,7 @@ async function listNew(
 	folder: string,
 	query: SearchObject,
 	limit: number,
-	{ previews, mark, unanswered, hiding, format }: NewOptions,
+	{ previews, mark, unanswered, words, hiding, format }: NewOptions,
 ): Promise<NewMessages> {
 	// Set: list_emails refuses new_only without IMAP_STATE_DIR, which is server-wide, so every account's config has it.
 	const dir = config.stateDir as string;
@@ -768,9 +809,9 @@ async function listNew(
 	const state = readState(dir);
 	const folders = findFolders(state.accounts, account, server);
 	// Set by `after` below, which listMessagesAfter calls before it resolves.
-	const opened: FolderCheck = { reason: null, uidvalidity: "", key: "" };
+	const opened: FolderCheck = { form: "imap_keywords", reason: null, uidvalidity: "", key: "" };
 	const listing = await withImap(config, (client: ImapFlow): Promise<AfterListing> =>
-		listMessagesAfter(client, folder, query, limit, {
+		listMessagesAfter(client, folder, withKeywords(client, query, words), limit, {
 			previews,
 			...listingChecks(client, config, { ...hiding, unanswered }),
 			format,
@@ -789,6 +830,7 @@ async function listNew(
 						`The server gave no UIDVALIDITY for "${folder}", so new_only can't tell which of its messages are new`,
 					);
 				}
+				opened.form = keywordForm(client);
 				opened.uidvalidity = String(box.uidValidity);
 				// The folder as the server was asked for it (INBOX in any case is INBOX), so one folder has one entry.
 				opened.key = typeof box.path === "string" && box.path ? box.path : folder;
@@ -818,6 +860,7 @@ async function listNew(
 		...(listing.moreNew ? { more_new: true } : {}),
 		...(marked !== undefined ? { marked_checked_uid: marked } : {}),
 		...(state.warning ? { state_warning: state.warning } : {}),
+		...(isGiven(words) ? { keywords_as: opened.form } : {}),
 		...listing.counts,
 		...listing.hidden,
 		...listing.shown,
@@ -834,17 +877,18 @@ export const accountReads: AccountReads = {
 	/**
 	 * list_folders: every folder the server lists, with counts: true also how many messages and unread ones each has.
 	 *
-	 * @param args The call's arguments (untrusted): counts (default false).
+	 * @param args The call's arguments (untrusted): counts and keywords (default false).
 	 * @return `limit` 0, and `read`: a promise of the folders (listFolders), which rejects as withImap and listFolders reject.
-	 *   Throws InputError, before any connection, when counts isn't true or false.
+	 *   Throws InputError, before any connection, when either isn't true or false.
 	 */
 	list_folders(args: ListFoldersArgs): CheckedRead<FolderEntry[]> {
 		const counts = optionalBool(args, "counts") === true;
+		const keywords = optionalBool(args, "keywords") === true;
 		return {
 			limit: 0,
 			/** Lists one account's folders. */
 			read: (config: AccountConfig): Promise<FolderEntry[]> =>
-				withImap(config, (client: ImapFlow): Promise<FolderEntry[]> => listFolders(client, counts)),
+				withImap(config, (client: ImapFlow): Promise<FolderEntry[]> => listFolders(client, counts, keywords)),
 		};
 	},
 
@@ -853,15 +897,15 @@ export const accountReads: AccountReads = {
 	 * (listNew). The folder is opened read-only, so nothing is marked read.
 	 *
 	 * @param args The call's arguments (untrusted): folder (default INBOX), limit, unseen_only, since_date, before_date,
-	 *   previews (default true), include_ignored, hide_automated, format, unanswered, new_only and mark_checked.
+	 *   previews (default true), include_ignored, hide_automated, format, unanswered, keywords, without_keywords, new_only and mark_checked.
 	 * @param server The server's config (or the one account's); only its IMAP_STATE_DIR, which is server-wide, is read.
 	 *   None counts as unset.
 	 * @return `limit` (the parsed limit), and `read`: a promise of the listing, which rejects as withImap and
 	 *   listMessages (or listNew) reject. Throws InputError, before any connection, in this order: new_only, then
 	 *   mark_checked, given (any value but null) without IMAP_STATE_DIR; either not true or false; mark_checked: true
 	 *   without new_only: true; a bad folder, limit, unseen_only, since_date, before_date, previews, include_ignored,
-	 *   hide_automated, format or unanswered; and mark_checked: true with a filter (the message names unseen_only, since_date,
-	 *   before_date and unanswered, those given, in that order). A since_date after before_date is not refused.
+	 *   hide_automated, format, unanswered, keywords or without_keywords; and mark_checked: true with a filter (the message names unseen_only, since_date,
+	 *   before_date, unanswered, keywords and without_keywords, those given, in that order). A since_date after before_date is not refused.
 	 */
 	list_emails(args: ListEmailsArgs, server?: Pick<Config, "stateDir">): CheckedRead<EmailsResult> {
 		// new_only and mark_checked exist only with IMAP_STATE_DIR (B23); passed without it, they are refused.
@@ -884,6 +928,7 @@ export const accountReads: AccountReads = {
 		const previews = optionalBool(args, "previews") !== false;
 		const { format, ...hiding } = listingOptions(args);
 		const unanswered = optionalBool(args, "unanswered") === true;
+		const words = keywordFilter(args);
 		// A mark moves to the highest UID listed, so new mail a filter left out below it would be passed over for good
 		// and counted nowhere (2.3 audit, ST4): marking is refused with a filter. The hiding rules count what they hide.
 		const filters = [
@@ -891,6 +936,8 @@ export const accountReads: AccountReads = {
 			since && "since_date",
 			before && "before_date",
 			unanswered && "unanswered",
+			words.any.length && "keywords",
+			words.none.length && "without_keywords",
 		].filter(Boolean);
 		if (mark && filters.length) {
 			throw new InputError(
@@ -904,7 +951,7 @@ export const accountReads: AccountReads = {
 				limit,
 				/** Lists what is new in one account's folder since its last mark. */
 				read: (config: AccountConfig): Promise<NewMessages> =>
-					listNew(config, folder, forAccount(config), limit, { previews, mark, unanswered, hiding, format }),
+					listNew(config, folder, forAccount(config), limit, { previews, mark, unanswered, words, hiding, format }),
 			};
 		}
 		return {
@@ -913,7 +960,8 @@ export const accountReads: AccountReads = {
 			read: (config: AccountConfig): Promise<FolderMessages> =>
 				withImap(config, async (client: ImapFlow): Promise<FolderMessages> => ({
 					folder,
-					...(await listMessages(client, folder, forAccount(config), limit, {
+					...keywordsAs(client, words),
+					...(await listMessages(client, folder, withKeywords(client, forAccount(config), words), limit, {
 						previews,
 						...listingChecks(client, config, { ...hiding, unanswered }),
 						format,
@@ -928,7 +976,7 @@ export const accountReads: AccountReads = {
 	 *
 	 * @param args The call's arguments (untrusted): all_folders, shared_folders (only with all_folders), folder (default INBOX; not read with all_folders),
 	 *   limit, subject, from, to, body, text, since_date, before_date, unseen_only, flagged, has_attachment, previews
-	 *   (default true), include_ignored, hide_automated, format and unanswered.
+	 *   (default true), include_ignored, hide_automated, format, unanswered, keywords and without_keywords.
 	 * @return `limit` (the parsed limit), and `read`: a promise of the listing, which rejects as withImap and
 	 *   listMessages or searchAllFolders reject, and as listingChecks throws, once connected. Throws InputError, before
 	 *   any connection, for the first bad argument in the order above. A since_date after before_date is not refused.
@@ -962,20 +1010,23 @@ export const accountReads: AccountReads = {
 		const previews = optionalBool(args, "previews") !== false;
 		const { format, ...hiding } = listingOptions(args);
 		const unanswered = optionalBool(args, "unanswered") === true;
+		const words = keywordFilter(args);
 		const forAccount = accountQuery(query, unanswered);
 		return {
 			limit,
 			/** Searches one account's folder, or with all_folders the folders searchAllFolders searches. */
 			read: (config: AccountConfig): Promise<SearchResult> => {
-				const q = forAccount(config);
 				return withImap(config, async (client: ImapFlow): Promise<SearchResult> => {
+					const q = withKeywords(client, forAccount(config), words);
+					const as = keywordsAs(client, words);
 					// Each account's own scan budget, as a call for it alone would have, and its own ignore list and
 					// HIDE_AUTOMATED (B24).
 					const checks = listingChecks(client, config, { ...hiding, want: hasAttachment, unanswered });
 					const options = { previews, ...checks, format };
 					// folder is undefined exactly with all_folders.
-					if (folder === undefined) return searchAllFolders(client, config, q, limit, { ...options, shared });
-					return { folder, ...(await listMessages(client, folder, q, limit, options)) };
+					if (folder === undefined)
+						return { ...as, ...(await searchAllFolders(client, config, q, limit, { ...options, shared })) };
+					return { folder, ...as, ...(await listMessages(client, folder, q, limit, options)) };
 				});
 			},
 		};
