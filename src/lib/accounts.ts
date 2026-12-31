@@ -139,6 +139,7 @@ export const SERVER_WIDE_SETTINGS = [
 	"IMAP_LOG_LEVEL",
 	"IMAP_LOG_FILE",
 	"IMAP_LOG_CONTENT",
+	"AUDIT_LOG_DIR",
 	"IMAP_ACCOUNTS_FILE",
 ];
 
@@ -294,7 +295,7 @@ export function findAccounts(env: NodeJS.ProcessEnv, file: string | undefined): 
 			problems: [
 				`Accounts are configured more than one way: ${ways.join(" and ")}. Use one: IMAP_ACCOUNTS_FILE, the numbered ` +
 					"IMAP_<n>_ variables, or the single-account variables (the server-wide MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, " +
-					"IMAP_TOOLS, IMAP_STATE_DIR and IMAP_LOG_ settings go with any of them)",
+					"IMAP_TOOLS, IMAP_STATE_DIR, AUDIT_LOG_DIR and IMAP_LOG_ settings go with any of them)",
 			],
 		};
 	}
@@ -752,7 +753,7 @@ export function isSamePath(a: string, b: string): boolean {
 }
 
 /**
- * IMAP_ACCOUNTS_FILE (2.3 audit, AC3) or IMAP_LOG_FILE (B61) inside an account's ATTACHMENT_DIR: a file there could be
+ * IMAP_ACCOUNTS_FILE (2.3 audit, AC3), IMAP_LOG_FILE (B61) or AUDIT_LOG_DIR (B88) inside an account's ATTACHMENT_DIR: a file there could be
  * attached from outbox/ and mailed out, with every account's hosts, users, credential names and switches or with the
  * log, so startup refuses it, as it refuses a SIGNATURE_FILE there. Compared as written and by real path, as
  * crossAccountProblems compares the folders.
@@ -763,7 +764,7 @@ export function isSamePath(a: string, b: string): boolean {
  * @return A problem for each account whose ATTACHMENT_DIR holds the file; none when the file is unset or relative.
  */
 export function insideAttachmentDirProblems(
-	setting: "IMAP_ACCOUNTS_FILE" | "IMAP_LOG_FILE",
+	setting: "IMAP_ACCOUNTS_FILE" | "IMAP_LOG_FILE" | "AUDIT_LOG_DIR",
 	file: string | undefined | null,
 	accounts: readonly AttachmentAccount[],
 ): string[] {

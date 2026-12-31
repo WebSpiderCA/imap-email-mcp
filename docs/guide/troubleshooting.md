@@ -177,6 +177,7 @@ Correct the file as the message says. [Several accounts](../reference/configurat
 ```text
 IMAP_ACCOUNTS_FILE "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside every attachment folder, since a file there can be attached and mailed out
 IMAP_LOG_FILE "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside every attachment folder, since a file there can be attached and mailed out
+AUDIT_LOG_DIR "<path>" is inside ATTACHMENT_DIR "<folder>": keep it outside every attachment folder, since a file there can be attached and mailed out
 SIGNATURE_FILE "<path>" is inside ATTACHMENT_DIR; keep the signature outside the attachment folder
 SIGNATURE_FILE "<path>" is inside another account's attachment folder; keep the signature outside every attachment folder
 <account> and <other account>: ATTACHMENT_DIR "<folder>" and "<other folder>" are the same folder or one is inside the other: give each account a folder of its own
@@ -360,6 +361,20 @@ IMAP_LOG_FILE can't be written (<code>)
 ```
 
 The first stops the server at startup. The second is printed while it runs: the tools still work, but the log is not complete.
+
+### The audit log's folder can't be used
+
+```text
+AUDIT_LOG_DIR "<path>" must be an absolute path
+AUDIT_LOG_DIR "<path>" does not exist; make it first
+AUDIT_LOG_DIR "<path>" is not a folder
+AUDIT_LOG_DIR "<path>" can't be used (<code>)
+AUDIT_LOG_DIR "<path>": the folder "<folder>" <problem>; only your user (or root) may own it …
+```
+
+Choose a folder that exists and that only you can write. The last one is for Linux and macOS: run `chmod go-w` on the folder that it names.
+
+When a line can't be written later, the call's result has `audit_error` with the reason, such as a full disk. What the call did stands. See [Audit log](../reference/configuration.md#audit-log).
 
 ## Connecting and logging in
 

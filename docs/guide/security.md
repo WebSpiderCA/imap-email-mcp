@@ -144,11 +144,12 @@ You need these only for a mail server on your own computer or network. If a guid
 
 ### Settings that write a log
 
-| Setting                 | What it opens                                                                             |
-| ----------------------- | ----------------------------------------------------------------------------------------- |
-| `IMAP_LOG_FILE`         | A file on your disk says which tools were used, when and for which account                |
-| `IMAP_LOG_LEVEL`        | The same lines also go to your client, which may keep them in a log of its own            |
-| `IMAP_LOG_CONTENT=true` | With `IMAP_LOG_LEVEL=debug`, the text of your emails is written to the log, in plain text |
+| Setting                 | What it opens                                                                                         |
+| ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| `AUDIT_LOG_DIR`         | Files on your disk say what was changed and sent, in which folders, and why, in the assistant's words |
+| `IMAP_LOG_FILE`         | A file on your disk says which tools were used, when and for which account                            |
+| `IMAP_LOG_LEVEL`        | The same lines also go to your client, which may keep them in a log of its own                        |
+| `IMAP_LOG_CONTENT=true` | With `IMAP_LOG_LEVEL=debug`, the text of your emails is written to the log, in plain text             |
 
 [What the log holds](#what-the-log-holds) has the details.
 
@@ -200,7 +201,7 @@ A job that checks your mail every morning has nobody there to say no. So take aw
 3. Give the job no other way out: no browser, no commands, no other tools that send or publish. The server can't do this for you. It is a setting of your client.
 4. Don't use a mode of your client that allows everything. Allow this server's reading tools by name, and let the rest be refused. For Claude Code, start the job in an empty folder of your own, since a project folder [can change settings](#a-project-folder-can-turn-sending-on) and [can replace the server](#a-project-folder-can-replace-the-server), and see its page on [running without you](https://code.claude.com/docs/en/headless) (read 2026-12-23).
 5. Think about where the job's report goes. It can hold text from your mail, and text that a stranger wrote.
-6. Set `IMAP_LOG_FILE` to the full path of a file, in a folder that exists, if you want to see afterwards which tools the job used.
+6. Set `IMAP_LOG_FILE` to the full path of a file, in a folder that exists, if you want to see afterwards which tools the job used. If it may change something, set [`AUDIT_LOG_DIR`](../reference/configuration.md#audit-log) too: it says which emails.
 
 `npx` asks GitHub for the server each time it starts. For a job that nobody watches, use [an installed copy with a full path](checking-a-release.md#an-installed-copy-with-a-full-path) instead: it starts without GitHub, and no folder can replace it.
 
@@ -240,6 +241,8 @@ With `IMAP_LOG_FILE`, the file gets one line for each tool call, and one more fo
 With both `IMAP_LOG_CONTENT=true` and `IMAP_LOG_LEVEL=debug`, the log also holds **what the tools returned**, but no images: the text of your emails, previews, addresses, the names of attachments, and the text of errors. Only passwords are still replaced. Use it to find a fault, then turn it off and delete the file. There may be a second file whose name ends in `.1`: delete that too. Your client gets the same lines, so look for them in its log as well.
 
 On Linux and macOS only your user can read the file. On Windows the folder decides who can, so choose one in your own user folder.
+
+With [`AUDIT_LOG_DIR`](../reference/configuration.md#audit-log) there is a second log, only of what changes your mailbox or sends: which emails, by their numbers, from which folder to which. It has no addresses, subjects or texts either.
 
 ## Your network address in sent email
 

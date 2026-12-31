@@ -105,6 +105,7 @@ These are all server-wide.
 | Setting              | Default | What it is                                                                                              |
 | -------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
 | `IMAP_ACCOUNTS_FILE` | none    | A JSON file with [several accounts](#several-accounts)                                                  |
+| `AUDIT_LOG_DIR`      | none    | The folder for [the audit log](#audit-log): what was changed and sent                                   |
 | `IMAP_LOG_FILE`      | none    | The file to write [the log](#logging) to                                                                |
 | `IMAP_LOG_LEVEL`     | none    | How much to log: `error`, `warn`, `info` or `debug`, in any letter case. `info` for the file without it |
 | `IMAP_LOG_CONTENT`   | `false` | Let the log hold the text of emails, at `IMAP_LOG_LEVEL=debug`. Only for finding a fault                |
@@ -254,7 +255,7 @@ IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
 
 ### Which settings belong to an account
 
-All but these eight, which are server-wide and given once, outside the accounts file: `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `IMAP_TOOLS`, `IMAP_STATE_DIR`, `IMAP_LOG_FILE`, `IMAP_LOG_LEVEL`, `IMAP_LOG_CONTENT` and `IMAP_ACCOUNTS_FILE`.
+All but these nine, which are server-wide and given once, outside the accounts file: `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `IMAP_TOOLS`, `IMAP_STATE_DIR`, `IMAP_LOG_FILE`, `IMAP_LOG_LEVEL`, `IMAP_LOG_CONTENT`, `AUDIT_LOG_DIR` and `IMAP_ACCOUNTS_FILE`.
 
 - **Nothing is taken from another account.** A setting that an account doesn't have is at its default, so sending, permanent delete, attachments, reading PDFs and the signature are off for it.
 - **All the rules for one account hold for each.** For example, an account's IMAP password goes to an SMTP server only when that is its own IMAP host.
@@ -743,3 +744,33 @@ Each level has the ones above it too:
 - At 10 MiB it is renamed to `<name>.1`, in place of the last one.
 - Several copies of the server can write to one file. No line says which copy it is from, so give servers with different mailboxes a file each when they have the same account names (a server with one account calls it `default`).
 - When a line can't be written, stderr says so once, and the tools go on.
+
+## Audit log
+
+With `AUDIT_LOG_DIR`, every call that changes your mailbox or sends an email leaves one line, so that you can look up later what the assistant did. Set it to the full path of a folder that exists and that only you can use. Each month (UTC) has a file of its own, such as `audit-2026-12.jsonl`, with one JSON object on each line:
+
+```json
+{"time":"2026-12-30T10:15:02.114Z","account":"work","tool":"move_email","outcome":"ok","folder":"INBOX","uid":812,"to_folder":"Archive","new_uid":97,"reason":"the user asked to file invoices"}
+{"time":"2026-12-30T10:16:40.020Z","account":"work","tool":"send_email","outcome":"refused","error":"InputError","setting":"SEND_LIMIT"}
+```
+
+It has the calls of `send_email`, `send_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder` and `copy_email`, also those that were refused.
+
+| Field                                                             | What it means                                                                                                                                                                |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `outcome`                                                         | `ok`; `partial`: a part of it was done; `refused`: nothing was tried; `failed`: nothing was done, or it isn't known how far it came; `unknown`: the email may have been sent |
+| `error`, `code`, `setting`                                        | The kind of error, its code, and the setting that it is about                                                                                                                |
+| `folder`, `uid` or `uids`, `not_done`                             | The emails that the call named, and those of a list that weren't changed                                                                                                     |
+| `to_folder`, `new_uid` or `new_uids`                              | Where a moved, copied or deleted email went, and its number there. `new_uid` is also a saved draft's                                                                         |
+| `permanent`, `seen`, `flagged`, `add_keywords`, `remove_keywords` | What was asked for                                                                                                                                                           |
+| `message_id`, `recipients`                                        | A sent email's Message-ID, and how many addresses it went to. For a draft, how many it has                                                                                   |
+| `reason`                                                          | Why, in the assistant's words                                                                                                                                                |
+
+**`reason`** is an argument that `move_email`, `mark_email` and `delete_email` have only with this setting. It changes nothing about what they do. It is written on one line, at most 200 characters. The assistant writes it, and may leave it out. It can also repeat something from an email, or be wrong, so it says what the assistant gave as its reason and proves nothing.
+
+**What the server itself never writes there:** subjects, texts, addresses, names of attachments, passwords, and the text of an error, which can quote an email. The names of folders and keywords are in it.
+
+- **On Linux and macOS** the files are made for your user only (mode 600), and the server doesn't start when others can write to the folder or one above it. On Windows the folder decides, so choose one in your own user folder. A folder in an `ATTACHMENT_DIR` is refused.
+- **When a line can't be written,** the result has `audit_error` with the reason. What the call did stands.
+- **The files are yours to keep or delete.** The server never renames or removes one. An old month's file can be moved away or compressed at any time, and the running month's too: the next line makes a new one. Several copies of the server can write to one folder.
+- **It isn't proof against someone with your rights.** Another program of yours can change the files.

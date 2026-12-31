@@ -111,24 +111,27 @@ export function logFileProblem(path: string): string | null {
 }
 
 /**
- * LogFile: appends lines to IMAP_LOG_FILE. The file is opened for each line, so one that another process has renamed is
+ * LogFile: appends lines to IMAP_LOG_FILE, or to the audit log (auditLog.ts). The file is opened for each line, so one that another process has renamed is
  * never written on, and each opening checks it again.
  */
 export class LogFile {
 	private readonly path: string;
 	private readonly maxBytes: number;
+	private readonly setting: string;
 	/** Whether the last line was written only in part, so it has no line break (a full disk). */
 	private isLineCut: boolean;
 
 	/**
 	 * Create it; the file isn't touched.
 	 *
-	 * @param path IMAP_LOG_FILE: an absolute path.
-	 * @param maxBytes The size at which it is renamed; a test gives a smaller one.
+	 * @param path IMAP_LOG_FILE, or a file in AUDIT_LOG_DIR: an absolute path.
+	 * @param maxBytes The size at which it is renamed: infinity for never; a test gives a smaller one.
+	 * @param setting The setting that errors name.
 	 */
-	public constructor(path: string, maxBytes: number = MAX_LOG_BYTES) {
+	public constructor(path: string, maxBytes: number = MAX_LOG_BYTES, setting: string = LOG_VAR) {
 		this.path = resolve(path);
 		this.maxBytes = maxBytes;
+		this.setting = setting;
 		this.isLineCut = false;
 	}
 
@@ -151,7 +154,7 @@ export class LogFile {
 		if (this.tryAppend(line, this.maxBytes)) return;
 		this.rotate(this.dataFor(line, false).length);
 		if (!this.tryAppend(line, this.maxBytes * MAX_OVERSIZE))
-			throw new EmailMcpError(`${LOG_VAR} is full and can't be renamed to its name with .1`);
+			throw new EmailMcpError(`${this.setting} is full and can't be renamed to its name with .1`);
 	}
 
 	/** What to write for a line: its line break after it and, below one that was cut in the same file, one before it. */
@@ -172,7 +175,7 @@ export class LogFile {
 			const data = this.dataFor(line, size === 0);
 			if (this.isFull(size, data.length, limit)) return false;
 			this.isLineCut = writeSync(fd, data) !== data.length;
-			if (this.isLineCut) throw new EmailMcpError(`${LOG_VAR} took only part of a line`);
+			if (this.isLineCut) throw new EmailMcpError(`${this.setting} took only part of a line`);
 			return true;
 		});
 	}
@@ -197,15 +200,17 @@ export class LogFile {
 		} catch (err) {
 			if (err instanceof EmailMcpError) throw err;
 			if (NOT_A_FILE_CODES.has(getErrorField(err, "code")))
-				throw new EmailMcpError(`${LOG_VAR} ${NOT_A_FILE}`, { cause: err });
-			throw new EmailMcpError(`${LOG_VAR} can't be written (${getErrorField(err, "code") || "error"})`, { cause: err });
+				throw new EmailMcpError(`${this.setting} ${NOT_A_FILE}`, { cause: err });
+			throw new EmailMcpError(`${this.setting} can't be written (${getErrorField(err, "code") || "error"})`, {
+				cause: err,
+			});
 		}
 	}
 
 	/** Throw EmailMcpError when the file, if there is one, can't be the log (fileProblem). */
 	private requireUsable(st: Stats | undefined): void {
 		const problem = st && fileProblem(st);
-		if (problem) throw new EmailMcpError(`${LOG_VAR} ${problem}`);
+		if (problem) throw new EmailMcpError(`${this.setting} ${problem}`);
 	}
 
 	/**

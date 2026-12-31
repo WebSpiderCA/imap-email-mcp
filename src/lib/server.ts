@@ -43,6 +43,7 @@ import type {
 import { MAX_ACCOUNTS, quoted } from "./accounts.ts";
 import { ATTACHMENTS_DISABLED } from "./attachmentFolder.ts";
 import { ImageResult } from "./imageResult.ts";
+import { AUDITED_TOOLS, writeAudit } from "./auditLog.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { DISPLAY_NAME, VERSION } from "./constants.ts";
 import { ConfigError, describeError, getErrorField, getErrorKind, getErrorMessage, InputError } from "./errors.ts";
@@ -103,6 +104,8 @@ type CallFacts = {
 	error?: unknown;
 	/** The call's result, once there is one. */
 	result?: CallToolResult;
+	/** What the tool gave, before it became the result, for the audit log (B88). */
+	data?: unknown;
 };
 
 /** The lists of a listing that count towards the cap: `messages`, or a compact listing's `lines` (B24). */
@@ -626,6 +629,46 @@ function logCall(config: Config, name: string, facts: CallFacts, ms: number): vo
 	}));
 }
 
+/**
+ * Write a call to the audit log (B88): one of a tool that changes or sends mail, also when it was refused.
+ *
+ * @param config The server's config: AUDIT_LOG_DIR.
+ * @param name The tool's name as called (untrusted).
+ * @param args The call's arguments (untrusted).
+ * @param facts What is known of the call, once it has its result.
+ * @return Why it wasn't written; null when it was, or needn't be.
+ */
+function auditCall(config: Config, name: string, args: unknown, facts: CallFacts): string | null {
+	if (!config.auditDir || !AUDITED_TOOLS.has(name)) return null;
+	const refusal = facts.outcome === "refused" ? textOf(facts.result) : undefined;
+	return writeAudit(config.auditDir, {
+		account: facts.accounts[0],
+		tool: name,
+		args: (args && typeof args === "object" ? args : {}) as ToolArgs,
+		result: facts.data,
+		error: facts.error ?? refusal,
+	});
+}
+
+/** A result's first text; "" when it has none. */
+const textOf = (result: CallToolResult | undefined): string => {
+	const [first] = result?.content ?? [];
+	return first?.type === "text" ? first.text : "";
+};
+
+/**
+ * Say in a call's result that its line of the audit log is missing. What the call did stands, so it isn't an error.
+ *
+ * @param result The call's result.
+ * @param problem Why the line wasn't written.
+ * @return A new result: `audit_error` in a tool's fields, or a sentence after an error's text.
+ */
+function withAuditError(result: CallToolResult, problem: string): CallToolResult {
+	const text = textOf(result);
+	if (result.isError) return { ...fail(""), content: [{ type: "text", text: `${text} (audit_error: ${problem})` }] };
+	return ok({ ...(JSON.parse(text) as Record<string, unknown>), audit_error: problem }, false);
+}
+
 /** Every tool's handler, by the tool's name (each group's: tools/*.ts). createServer calls the one a call names. */
 export const handlers: Record<ToolName, ToolHandler> = {
 	...readHandlers,
@@ -712,6 +755,7 @@ export function createServer(config: Config): Server {
 			const image = given instanceof ImageResult ? given : undefined;
 			const result = image ? image.getData() : given;
 			facts.outcome = "ok";
+			facts.data = result;
 			return ok(several ? withAccount(name, accountName(chosen.account), result) : result, structured, image);
 		} catch (err) {
 			Object.assign(facts, { outcome: "error", error: err });
@@ -725,6 +769,8 @@ export function createServer(config: Config): Server {
 		const facts: CallFacts = { accounts: [], outcome: "refused" };
 		try {
 			facts.result = await answer(name, args, facts);
+			const problem = auditCall(config, name, args, facts);
+			if (problem !== null) facts.result = withAuditError(facts.result, problem);
 			return facts.result;
 		} finally {
 			logCall(config, name, facts, performance.now() - started);

@@ -273,6 +273,8 @@ export type AccountConfig = TestSettings & {
 	tools: string[] | null;
 	/** IMAP_STATE_DIR: server-wide; where list_emails' new_only keeps its state, as written; null when unset. */
 	stateDir: string | null;
+	/** AUDIT_LOG_DIR (B88): server-wide; the folder of the audit log, as written; null when unset. */
+	auditDir: string | null;
 	/** Several accounts: the account's name. accountName (config.ts) gives `default` without it. */
 	name?: string;
 	/** Several accounts: how a message names the account (FoundAccount's `label`). */
@@ -319,6 +321,8 @@ export type ServerConfig = Pick<TestSettings, "accountResultLimit"> & {
 	tools: string[] | null;
 	/** IMAP_STATE_DIR, as AccountConfig's `stateDir`. */
 	stateDir: string | null;
+	/** AUDIT_LOG_DIR, as AccountConfig's `auditDir`. */
+	auditDir: string | null;
 	/** The three log settings. */
 	log: LogSettings;
 	/** The server's logger, as every account's `logger`. */
@@ -339,6 +343,8 @@ export type ToolView = {
 	maxAttachmentBytes: number;
 	/** Whether IMAP_STATE_DIR is set. */
 	stateDir: boolean;
+	/** Whether AUDIT_LOG_DIR is set. */
+	auditDir: boolean;
 	/** Whether any account allows sending. */
 	allowSend: boolean;
 	/** Whether any account allows permanent delete. */

@@ -87,10 +87,12 @@ Only the ones your settings name:
 
 - `ATTACHMENT_DIR`: it attaches files from `outbox/` and saves attachments and whole emails in `received/`.
 - `SIGNATURE_FILE` and `IMAP_ACCOUNTS_FILE`: it reads them.
-- `IMAP_STATE_DIR` and `IMAP_LOG_FILE`: it writes them.
+- `IMAP_STATE_DIR`, `IMAP_LOG_FILE` and `AUDIT_LOG_DIR`: it writes them.
 
 No tool takes a path. Without these settings it reads and writes none of your files.
 
 ### How do I see what it did?
 
 Set `IMAP_LOG_FILE`. The log has one line for each tool call, send and delete, without passwords, and without email content unless you turn on `IMAP_LOG_CONTENT`. See [Logging](../reference/configuration.md#logging).
+
+To see which emails it moved, marked, deleted or sent, set `AUDIT_LOG_DIR`. See [Audit log](../reference/configuration.md#audit-log).
