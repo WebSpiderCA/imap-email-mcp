@@ -171,7 +171,8 @@ export class LogFile {
 	 * that was cut stays as it is.
 	 *
 	 * @param fd The file, open for reading too.
-	 * @return True when it doesn't end with a line break, and doesn't grow; false for an empty file.
+	 * @return True when it doesn't end with a line break and doesn't grow, or has none at any of MAX_LOOKS looks; false for one that
+	 *   ends with a line break at one of them, and for an empty file.
 	 */
 	private isLineCut(fd: number): boolean {
 		const last = Buffer.alloc(1);
@@ -181,8 +182,8 @@ export class LogFile {
 			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOOK_AGAIN_MS);
 			if (fstatSync(fd).size === size) return true;
 		}
-		// It grows all the time, so others write whole lines.
-		return false;
+		// It grew each time and never had an end: an empty line, if it was no cut after all, is better than two lines in one.
+		return true;
 	}
 
 	/**

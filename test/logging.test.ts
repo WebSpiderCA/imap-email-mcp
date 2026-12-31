@@ -411,6 +411,27 @@ describe("the log file (B61)", () => {
 		assert.equal(readFileSync(path, "utf8"), "first half\nsecond\ncut\nlast\n");
 	});
 
+	it("a line isn't joined to one that grows at every look and never ends", (t) => {
+		const path = join(newFolder(), "imap.log");
+		writeFileSync(path, "x", { mode: 0o600 });
+		const { readSync } = fs;
+		t.after(() => {
+			fs.readSync = readSync;
+			syncBuiltinESMExports();
+		});
+		let looks = 0;
+		fs.readSync = ((...args: Parameters<typeof readSync>) => {
+			const read = readSync(...args);
+			looks++;
+			fs.appendFileSync(path, "x");
+			return read;
+		}) as typeof readSync;
+		syncBuiltinESMExports();
+		new LogFile(path).append("next");
+		assert.equal(looks, 5);
+		assert.equal(readFileSync(path, "utf8"), "xxxxxx\nnext\n");
+	});
+
 	it("below a line that was cut, a line that is just too much for the file is renamed like any other", () => {
 		const path = join(newFolder(), "imap.log");
 		writeFileSync(path, "12345678", { mode: 0o600 });
