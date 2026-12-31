@@ -74,6 +74,37 @@ describe("get_email by message_id (B77)", () => {
 		assert.equal((await call(mcp, "get_email", { message_id: ID })).folder, "INBOX");
 	});
 
+	it("emails with a similar ID, or a part of it, neither hide the right one nor count as copies", async (t) => {
+		/** Sixty emails whose ID contains the one asked for, or has another letter case. */
+		const similar = (): MockMessage[] =>
+			Array.from({ length: 60 }, (_, i) => mail(i % 2 ? "<A.1@example.com>" : "<xa.1@example.com>", 1));
+		const mcp = await connected(t, { INBOX: [...similar(), mail(ID, 2), ...similar()] });
+		const email = await call(mcp, "get_email", { message_id: ID });
+		assert.deepEqual([email.uid, email.also_in, email.also_in_not_listed], [61, undefined, undefined]);
+	});
+
+	it("more emails with a similar ID than are checked: the result and the error say so", async (t) => {
+		/** One more than is checked in a folder. */
+		const similar = (): MockMessage[] => Array.from({ length: 1001 }, () => mail("<xa.1@example.com>", 1));
+		const mcp = await connected(t, { INBOX: [mail(ID, 2), ...similar()], Work: similar() });
+		const email = await call(mcp, "get_email", { message_id: ID });
+		assert.deepEqual([email.uid, email.matches_not_checked, email.also_in], [1, 3, undefined]);
+		const { error } = await call(mcp, "get_email", { message_id: "<.1@example.com>" });
+		assert.match(error, /\(INBOX, Work\)\. 3 emails with a similar ID weren't checked\./);
+	});
+
+	it("finds an email by the ID that get_email and get_thread give for it, whatever else its header has", async (t) => {
+		const headers = ["<c@example.com> (a comment)", "no-brackets@example.com", "<two@example.com> <three@example.com>"];
+		const mcp = await connected(t, { INBOX: headers.map((id) => mail(id, 1)) });
+		for (const uid of [1, 2, 3]) {
+			const { message_id = "" } = await call(mcp, "get_email", { uid });
+			assert.match(message_id, /^<[^<> ]+>$/);
+			assert.equal((await call(mcp, "get_email", { message_id })).uid, uid, message_id);
+			const listed = (await call(mcp, "get_thread", { uid })).messages[0]?.message_id;
+			if (listed !== undefined) assert.equal(listed, message_id);
+		}
+	});
+
 	it("very many with the ID: the list ends, and says how many more there are", async (t) => {
 		const mcp = await connected(t, { INBOX: Array.from({ length: 60 }, () => mail(ID, 2)) });
 		const email = await call(mcp, "get_email", { message_id: ID });
@@ -100,6 +131,15 @@ describe("get_email by message_id (B77)", () => {
 		assert.deepEqual([email.folder, email.folders_failed?.map((f) => f.folder)], ["INBOX", ["Closed"]]);
 		const { error } = await call(mcp, "get_email", { message_id: "<none@example.com>" });
 		assert.match(error, /1 folders searched \(INBOX\)\. Not searched, because it failed: Closed\./);
+	});
+
+	it("many folders that fail: the error says how many it doesn't name", async (t) => {
+		const closed = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`Closed${i + 10}`, []]));
+		const mcp = await connected(t, { INBOX: [], ...closed }, [refuse("EXAMINE", (data) => data.includes("Closed"))]);
+		assert.match(
+			(await call(mcp, "get_email", { message_id: ID })).error,
+			/it failed: Closed10, .*, Closed29 and 5 more\./,
+		);
 	});
 
 	it("is refused with uid or folder, and when it isn't one ID, before any connection", async () => {

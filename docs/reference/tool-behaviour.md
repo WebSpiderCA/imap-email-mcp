@@ -81,9 +81,17 @@ A sender can also reuse the Message-ID of another email, such as one that you se
 
 ## One email by its Message-ID
 
-Every email has a Message-ID, such as `<abc@example.com>`, that stays the same when it is moved. `get_email` takes it as `message_id`, in place of `uid` and `folder`, and finds the email in any folder that `all_folders` searches: not in Trash, Junk or shared folders.
+Nearly every email has a Message-ID, such as `<abc@example.com>`, that stays the same when it is moved. `get_email` and `get_thread` give it as `message_id`, and `get_email` also takes it, in place of `uid` and `folder`. It finds the email in any folder that `all_folders` searches, at most 100: not in Trash, Junk or shared folders.
 
-It always searches all of them. Anyone can send an email with an ID that another one has, so **the one that arrived first is read.** `also_in` lists up to 20 others, and `duplicate_message_id: true` says that one of them has another sender, subject or date. When a folder couldn't be searched, `folders_failed` names it.
+It always searches all of them. Anyone can send an email with an ID that another one has, so **the one that arrived first is read.** `also_in` lists up to 20 others, and `also_in_not_listed` counts more. `duplicate_message_id: true` says that one of them has another sender, subject or date.
+
+**An earlier one may be missing** when the result has one of these. The error for an ID that isn't found says it too.
+
+- `folders_failed`: these folders couldn't be searched.
+- `folder_limit_reached: true`: there are more than 100 folders.
+- `matches_not_checked`: a folder has over 1,000 emails with this ID or one that contains it. The first 1,000 that were put there are checked.
+
+An ID with quotes, backslashes or letters outside ASCII, or with over 900 characters, can't be looked for. Use `uid` and `folder` for such an email.
 
 ## The text of an email
 

@@ -14,6 +14,7 @@ import { openFolder } from "./folderCommands.ts";
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from "./format.ts";
 import type { HtmlSkipReason } from "./mailText.ts";
 import { readMail, withoutEmbeddedBytes } from "./mailText.ts";
+import { extractMessageIds } from "./messageIds.ts";
 import { attachmentList } from "./messageParts.ts";
 import { hasMisplacedQuote } from "./recipients.ts";
 import { trimFields, trimText } from "./trim.ts";
@@ -352,7 +353,8 @@ export async function readMessage(
 	const out: MessageHead & Partial<MessageBody> = {
 		uid: msg.uid,
 		folder,
-		message_id: shortText(parsed.messageId, MAX_READ_ID),
+		// Without what else is in the header, such as a comment, so that get_email finds the email by it.
+		message_id: shortText(extractMessageIds(parsed.messageId)[0] ?? parsed.messageId, MAX_READ_ID),
 		from: await everyAddress(parsed, "from", parsed.from),
 		reply_to: await everyAddress(parsed, "reply-to", parsed.replyTo),
 		to: shownAddresses(parsed.to),

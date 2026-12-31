@@ -15,10 +15,22 @@ angle brackets may be left out.
   `also_in_not_listed` counts more, and `duplicate_message_id: true` says that one of them has another From, Subject or Date.
 - **Folders that weren't searched** are named (`folders_failed`, `folder_limit_reached`), also in the error when nothing is found. That error names up to 20 of the folders
   searched, and says that Trash, Junk and shared folders aren't.
-- **Bounds:** 100 folders, and in each the 50 lowest UIDs with the ID.
+- **Bounds:** 100 folders, and in each the 1,000 lowest UIDs that the server finds; `matches_not_checked` counts more.
+- **The ID is the first one in the header,** as `get_thread` gives it, so a comment after it doesn't matter. `get_email`'s own `message_id` had such a comment in it, and is
+  now the ID alone. The search is without the angle brackets, since a header can lack them.
+- **Measured on Gmail,** read-only: 2 seconds for nine folders, one of them with 62,000 emails.
 
 ## Tests
 
 `test/messageid.test.ts`.
 
 ## The review
+
+**Full review by omp** (e16ee81): four defects and a nit, all real and fixed.
+
+1. Only the first 50 emails that the server found were checked. Fifty with a similar ID could hide the right one, and were counted as copies.
+2. A header with a comment, or without angle brackets, wasn't found by the ID that `get_email` and `get_thread` give for it.
+3. No description said which IDs can't be looked for.
+4. The error named 20 of the folders that failed without saying that there were more.
+
+The nit: the user's document left out the limits.

@@ -279,8 +279,9 @@ const MESSAGE_ID_HINT =
 	"message_id finds the email in any folder that search_emails searches with all_folders, also after it was moved; its " +
 	"folder and uid are in the result. When several have the ID, the one that arrived first is read and also_in lists the " +
 	"others (also_in_not_listed counts more). duplicate_message_id: true means that one of them has a different From, Subject " +
-	"or Date: anyone can send an email with an ID that another has. folders_failed and folder_limit_reached: some folders " +
-	"weren't searched, so an earlier one may be there. ";
+	"or Date: anyone can send an email with an ID that another has. folders_failed, folder_limit_reached and matches_not_checked: " +
+	"some folders or emails weren't checked, so an earlier one may be there. An ID with quotes, backslashes or letters outside " +
+	"ASCII, or of over 900 characters, can't be looked for: use uid and folder. ";
 
 /** get_email's word on trim (B26). */
 const GET_EMAIL_TRIM_HINT =
