@@ -453,6 +453,10 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
 - **Audit:** an Opus audit of `main...` the stack head (4 lenses), then its fixes in their own PR with an omp review.
 - **Close:** then the close as above.
 
+### Leftover nits of 3.1's reviews
+
+- B76: of a From with more than 1,000 addresses only the first 1,000 domains are compared, so a Reply-To that is only a later one's counts as differing.
+
 ### Leftover nits from 3.0.1's and 3.0.2's reviews (D75)
 
 Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch releases found, for the sweep. The four that `pi` left in 3.0.2 are in

@@ -300,11 +300,13 @@ const withParents = (domain: string): string[] => domain.split(".").map((_, i, p
  *
  * @param senders The From addresses' domains; undefined for one without.
  * @param targets The domains that answers or unsubscribing go to.
- * @return True when one of the targets isn't a sender's domain, nor one above or below it.
+ * @return True when one of the targets isn't a sender's domain, nor one above or below it. False when no sender has a
+ *   domain: then there is none to differ from.
  */
 function leadsAway(senders: readonly (string | undefined)[], targets: readonly (string | undefined)[]): boolean {
-	if (targets.length > MAX_COMPARED) return true;
 	const own = new Set(senders.slice(0, MAX_COMPARED).filter((domain): domain is string => domain !== undefined));
+	if (!own.size) return false;
+	if (targets.length > MAX_COMPARED) return true;
 	const above = new Set([...own].flatMap(withParents));
 	return [...new Set(targets)].some(
 		(to) => to !== undefined && !above.has(to) && !withParents(to).some((domain) => own.has(domain)),

@@ -225,6 +225,15 @@ describe("reply_to_domain_differs and unsubscribe_domain_differs (B76)", () => {
 			assert.deepEqual(await differs(`From: ${from}`, reply), [true, false], from);
 	});
 
+	it("without a domain in From there is none to differ from", async () => {
+		for (const from of ["ann", "undisclosed-recipients:;", "<>", ""])
+			assert.deepEqual(
+				await differs(`From: ${from}`, "Reply-To: evil@example.org", "List-Unsubscribe: <mailto:off@example.org>"),
+				[false, false],
+				from,
+			);
+	});
+
 	it("many thousand addresses take no long time", async () => {
 		const many = (name: string): string =>
 			Array.from({ length: 8000 }, (_, i) => `a@${name}${i}.example`).join(",\r\n ");
