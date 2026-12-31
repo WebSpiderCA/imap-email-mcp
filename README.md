@@ -13,7 +13,7 @@ This program gives an AI assistant, such as Claude, tools for your email. It wor
 - **Read and search** any folder, without marking anything as read. Read a whole conversation in one call.
 - **Write drafts:** new emails, replies and forwards, with your signature, from plain text or Markdown.
 - **Sort:** move and copy emails, make folders, mark emails as read, flagged or with keywords of your own, and move them to Trash. On Gmail a folder is a label, so a copy adds a label, and there is still one email.
-- **Check for what is new or unanswered,** with newsletters and automatic mail left out if you like.
+- **Check for what is new or unanswered,** with newsletters and automatic mail marked, or left out if you like. The mark is a signal, not a verdict.
 - **Serve several mailboxes** from one server, each with its own password and its own permissions.
 
 Some things are off until you turn them on:

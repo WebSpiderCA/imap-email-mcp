@@ -35,6 +35,7 @@ cut with.
   program of its own reads them, without your passwords and files. This brings one new package, `unpdf`. (B83)
 - **New tool: `save_email`** saves a whole email as an `.eml` file in `received/`, as the mail server has it, with its attachments. It needs `ATTACHMENT_DIR`, and has the same rules and limits as `download_attachment`. (B107)
 - **New tool: `check_account`** says whether an account works: the login, how long it took and how it is encrypted, the folders used for drafts, sent email and Trash, and how much space is used. Where sending is on, it tries the SMTP login too, without sending anything. It is in the `read` group. (B86)
+- **Newsletters and automatic mail are marked** in lists, conversations and `get_email`, with `bulk: "newsletter"` or `"automated"`, by the headers that `hide_automated` goes by. `get_email` also gives the sender's unsubscribe addresses. The server never uses them. (B84)
 
 ### Changed
 

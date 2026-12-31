@@ -14,6 +14,7 @@ import { type ParsedMail, simpleParser } from "mailparser";
 import { domainToASCII } from "node:url";
 
 import type { AccountConfig } from "../types/index.ts";
+import { AUTOMATED_FIELDS, bulkKind, type BulkKind } from "./automated.ts";
 import { hasCap } from "./imapClient.ts";
 import { everyHeader, headerValues } from "./message.ts";
 import { fetchByUid } from "./messageParts.ts";
@@ -316,12 +317,66 @@ function leadsAway(senders: readonly (string | undefined)[], targets: readonly (
 /** The most addresses of a List-Unsubscribe header that are looked at; an ordinary one has two. */
 const MAX_UNSUBSCRIBE = 10;
 
-/** The domains in a message's List-Unsubscribe headers, whose addresses are each between < and >. */
-const unsubscribeTargets = (mail: HeaderLines): (string | undefined)[] =>
+/** The addresses in a message's List-Unsubscribe headers, each between < and >, as the sender wrote them; at most MAX_UNSUBSCRIBE. */
+const unsubscribeAddresses = (mail: HeaderLines): string[] =>
 	headerValues(mail, "list-unsubscribe")
 		.flatMap((value) => [...value.slice(0, MAX_HEADER).matchAll(/<([^<>]+)>/g)])
 		.slice(0, MAX_UNSUBSCRIBE)
-		.flatMap(([, address = ""]) => unsubscribeDomains(address.trim()));
+		.map(([, address = ""]) => address.trim());
+
+/** The domains that a message's List-Unsubscribe headers lead to. */
+const unsubscribeTargets = (mail: HeaderLines): (string | undefined)[] =>
+	unsubscribeAddresses(mail).flatMap(unsubscribeDomains);
+
+/** What get_email says of bulk mail (B84); no field of it for ordinary mail. */
+export type BulkMail = {
+	bulk?: BulkKind;
+	/** Where the sender says one can unsubscribe: untrusted, and never used by this server. */
+	unsubscribe?: { https?: string; mailto?: string; one_click?: true };
+};
+
+/** The most characters of an unsubscribe address that is given; a longer one is left out, since a part of it is of no use. */
+const MAX_UNSUBSCRIBE_CHARS = 2000;
+
+/**
+ * What a message read whole says of being bulk mail, and where one can unsubscribe. Nothing is fetched or sent.
+ *
+ * @param mail The message as mailparser parsed it.
+ * @return `bulk` as bulkKind gives it, and `unsubscribe`: the first https and the first mailto address of List-Unsubscribe, and
+ *   `one_click` when RFC 8058's header says that a POST to the first is enough. Each only when there is one.
+ */
+export function bulkMail(mail: HeaderLines): BulkMail {
+	const bulk = bulkKind(AUTOMATED_FIELDS.flatMap((name) => headerValues(mail, name).map((value) => ({ name, value }))));
+	const addresses = unsubscribeAddresses(mail).map((address) => address.replace(/\s/g, ""));
+	/**
+	 * Find the first address of a kind that can be given.
+	 *
+	 * @param scheme What it starts with.
+	 * @return The address; undefined when there is none that is short enough and in plain characters.
+	 */
+	const first = (scheme: string): string | undefined =>
+		addresses.find(
+			(address) =>
+				address.toLowerCase().startsWith(scheme) &&
+				address.length <= MAX_UNSUBSCRIBE_CHARS &&
+				/^[\x21-\x7e]+$/.test(address),
+		);
+	const https = first("https://");
+	const mailto = first("mailto:");
+	const isOneClick = headerValues(mail, "list-unsubscribe-post").some((v) => /^List-Unsubscribe=One-Click$/i.test(v));
+	return {
+		...(bulk ? { bulk } : {}),
+		...(https || mailto
+			? {
+					unsubscribe: {
+						...(https ? { https } : {}),
+						...(mailto ? { mailto } : {}),
+						...(https && isOneClick ? { one_click: true } : {}),
+					},
+				}
+			: {}),
+	};
+}
 
 /** The domains of the email addresses in a message's From or Reply-To headers. */
 const domainsOf = async (mail: HeaderLines, key: "from" | "reply-to"): Promise<(string | undefined)[]> =>

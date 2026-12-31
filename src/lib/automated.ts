@@ -1,6 +1,7 @@
 /**
- * IMAP Email MCP Server (Enterprise Fork): what counts as automated mail (hide_automated), in one place: as the
- * criteria a mail server searches by, and as a check of fetched headers for Gmail, which can't search by them.
+ * IMAP Email MCP Server (Enterprise Fork): what counts as automated mail, in one place: for hide_automated as the
+ * criteria a mail server searches by, and as a check of fetched headers for Gmail, which can't search by them; and for the
+ * mark that a message carries in a result (B84).
  *
  * @license MIT
  */
@@ -22,8 +23,29 @@ export const AUTOMATED_SEARCH: SearchObject[] = [
 	...BULK_PRECEDENCE.map((value) => ({ header: { precedence: value } })),
 ];
 
-/** The header fields isAutomated reads, as imapflow's `headers` takes them (BODY.PEEK: nothing is marked read). */
+/** The header fields isAutomated and bulkKind read, as imapflow's `headers` takes them (BODY.PEEK: nothing is marked read). */
 export const AUTOMATED_FIELDS: string[] = [...MARKING_HEADERS, "precedence"];
+
+/** What a listing says of mail that isn't written to its reader alone (B84). */
+export type BulkKind = "newsletter" | "automated";
+
+/** One header of a message: its name in lower case, and its value with folded lines as one. */
+type HeaderField = { name: string; value: string };
+
+/**
+ * Split a fetched header block into its headers.
+ *
+ * @param msg The message, fetched with some of its headers.
+ * @return Each header, in the message's order; [] when the server gave none. The values are the sender's text.
+ */
+export function headerFields(msg: Pick<FetchMessageObject, "headers">): HeaderField[] {
+	// A long header goes on in lines that start with a space or a tab (RFC 5322 2.2.3).
+	const lines = (msg.headers?.toString() ?? "").replace(/\r?\n(?=[ \t])/g, "").split(/\r?\n/);
+	return lines.flatMap((line) => {
+		const colon = line.indexOf(":");
+		return colon < 0 ? [] : [{ name: line.slice(0, colon).trim().toLowerCase(), value: line.slice(colon + 1).trim() }];
+	});
+}
 
 /**
  * Whether a fetched message is automated mail, by the rules of AUTOMATED_SEARCH. The headers are the sender's text:
@@ -33,15 +55,30 @@ export const AUTOMATED_FIELDS: string[] = [...MARKING_HEADERS, "precedence"];
  * @return True when it has one of the headers that mark it; false otherwise, and for a message the server gave no
  *   headers of, since mail that can't be judged is shown, never hidden.
  */
-export function isAutomated(msg: Pick<FetchMessageObject, "headers">): boolean {
-	// A long header goes on in lines that start with a space or a tab (RFC 5322 2.2.3).
-	const lines = (msg.headers?.toString("latin1") ?? "").replace(/\r?\n(?=[ \t])/g, "").split(/\r?\n/);
-	return lines.some((line) => {
-		const colon = line.indexOf(":");
-		if (colon < 0) return false;
-		const name = line.slice(0, colon).trim().toLowerCase();
-		if (name !== "precedence") return MARKING_HEADERS.some((marking) => marking === name);
-		const value = line.slice(colon + 1).toLowerCase();
-		return BULK_PRECEDENCE.some((bulk) => value.includes(bulk));
-	});
+export const isAutomated = (msg: Pick<FetchMessageObject, "headers">): boolean =>
+	headerFields(msg).some(({ name, value }) =>
+		name === "precedence"
+			? BULK_PRECEDENCE.some((bulk) => value.toLowerCase().includes(bulk))
+			: MARKING_HEADERS.some((marking) => marking === name),
+	);
+
+/**
+ * What kind of bulk mail a message is, by the headers that isAutomated reads. It differs from isAutomated in one case: an
+ * Auto-Submitted: no, which says that a person wrote the message, marks nothing. A server's search can't tell it apart.
+ *
+ * @param fields The message's headers: those of AUTOMATED_FIELDS count.
+ * @return "newsletter" for mail to a list of people, "automated" for other mail that a machine sent; undefined for the rest.
+ */
+export function bulkKind(fields: readonly HeaderField[]): BulkKind | undefined {
+	/**
+	 * Look for a header by its value.
+	 *
+	 * @param name The header, in lower case.
+	 * @param test What its value must match.
+	 * @return True when the message has such a header.
+	 */
+	const has = (name: string, test: RegExp): boolean => fields.some((f) => f.name === name && test.test(f.value));
+	if (has("list-unsubscribe", /^/) || has("list-id", /^/) || has("precedence", /list/i)) return "newsletter";
+	// RFC 3834 5: "no", and after it parameters or a comment.
+	return has("auto-submitted", /^(?!no\s*(?:[;(]|$))/i) || has("precedence", /bulk|junk/i) ? "automated" : undefined;
 }

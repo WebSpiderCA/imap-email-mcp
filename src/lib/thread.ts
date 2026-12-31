@@ -8,6 +8,7 @@
 import type { FetchMessageObject, ImapFlow, MessageAddressObject } from "imapflow";
 
 import type { AccountConfig } from "../types/index.ts";
+import { bulkKind, headerFields } from "./automated.ts";
 import { fromOwner, ownAddresses, ownerAddresses } from "./compose.ts";
 import { getErrorMessage, InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
@@ -169,12 +170,13 @@ async function findThread(
 ): Promise<FoundThread> {
 	await openFolder(client, folder, { readOnly: true });
 	const gmail = hasCap(client, "X-GM-EXT-1");
-	const start = await client.fetchOne(
+	const start: ThreadRow | false = await client.fetchOne(
 		String(uid),
 		{ ...THREAD_FETCH, ...(gmail ? { threadId: true } : {}) },
 		{ uid: true },
 	);
 	if (!start) throw new InputError(`No message with UID ${uid} in "${folder}"`);
+	start.bulk = bulkKind(headerFields(start));
 	const failed: FolderFailure[] = [];
 	const searched = new Set<string>();
 	let found: Map<string, Map<number, ThreadRow>> | null = null;
