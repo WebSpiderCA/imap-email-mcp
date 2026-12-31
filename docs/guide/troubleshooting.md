@@ -444,6 +444,15 @@ Attachments are not set up for account "<account>" (it has no ATTACHMENT_DIR); a
 
 Each account has its own settings. Turn it on for this account too, if you want it there.
 
+### An image isn't shown
+
+```text
+inline: true needs index: the attachment's index in get_email's attachments
+Attachment <n> of UID <uid> <why>: inline: true gives only PNG, JPEG, GIF and WebP images
+```
+
+`download_attachment` shows one image at a time, of at most 5 MiB. What a file is, is told by its bytes, whatever its name says. Any other file can be [saved](../reference/configuration.md#saving-attachments).
+
 ### A folder can't be opened
 
 ```text

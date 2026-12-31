@@ -29,6 +29,8 @@ cut with.
 - **New tool: `copy_email`** copies one email, or up to 200, to another folder. The original stays as it is. On Gmail it adds a label. `MOVE_TARGETS` counts for it too. (B108)
 - **No `Re: AW:` any more:** a reply to a subject with `AW:`, `SV:` or `Antw:` keeps it as it is, as does a forward of one with `WG:`. `get_thread` finds conversations with `WG:` in the subject too, and `trim` cuts nothing from such a forward. (B106)
 - **The texts of a whole list in one call:** `list_emails` and `search_emails` take `include_text: true`, as `get_thread` does. The texts are trimmed unless you give `trim: false`, and together have at most `MAX_BODY_CHARS` characters. (B81)
+- **Look at an attached image.** `download_attachment` with `index` and `inline: true` gives a PNG, JPEG, GIF or WebP of at most 5 MiB to the assistant, and saves nothing. It needs no `ATTACHMENT_DIR`, so the tool is
+  now listed without it too, for images only; `IMAP_TOOLS` can leave it out. (B82)
 
 ### Changed
 

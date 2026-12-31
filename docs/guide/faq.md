@@ -25,7 +25,7 @@ It can try. Anyone can send you text that is written for an assistant. The serve
 ### Why is a tool missing?
 
 - `send_email` and `send_draft` need `ALLOW_SEND=true`.
-- `list_attachments` and `download_attachment` need `ATTACHMENT_DIR`.
+- `list_attachments` needs `ATTACHMENT_DIR`. `download_attachment` is there without it, but then it only [shows images](../reference/configuration.md#looking-at-an-image).
 - `IMAP_TOOLS`, if it is set, leaves out every tool it doesn't name.
 
 Some arguments need a setting too; the [tool reference](../reference/tools.md) marks them. Restart the server after a change. Its startup message on stderr says what is on.

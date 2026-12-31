@@ -236,7 +236,7 @@ describe("the tool reference (B74)", () => {
 				.filter((token, i) => token.type === "inline" && section[i - 1]?.type === "paragraph_open")
 				.map(plain)
 				.filter(
-					(text) => !/^(?:Effect|Its numbers depend on|Without [A-Z_]+=true): |^The result's fields:$/.test(text),
+					(text) => !/^(?:Effect|Its numbers depend on|Without [A-Z_]+(?:=true)?): |^The result's fields:$/.test(text),
 				);
 			const text = paragraphs.map((paragraph) => paragraph.replace(WITH, "")).join(" ");
 			const args = Object.entries(inputSchema.properties);
@@ -279,6 +279,9 @@ describe("the tool reference (B74)", () => {
 		const row = (start: string): string => (rows.find((line) => line.startsWith(start)) as string).replace(/ +/g, " ");
 		assert.match(row("| [`send_draft`]"), /Deletes, replaces or sends: may not be undone \| `ALLOW_SEND=true` \|$/);
 		assert.match(row("| [`list_attachments`]"), /Reads only \| `ATTACHMENT_DIR` \|$/);
+		// What saves only with a setting reads only without it.
+		const saving = tokens.slice(start("download_attachment")).find(({ type }, i) => i > 0 && type === "inline");
+		assert.match(saving ? plain(saving) : "", /^Effect: Makes changes.* Without ATTACHMENT_DIR: Reads only\./);
 		assert.match(row("| `new_only`"), /\| _Only with `IMAP_STATE_DIR`\._ Only the messages/);
 		assert.match(row("| `permanent`"), /\| _Only with `ALLOW_PERMANENT_DELETE=true`\._ Delete for good/);
 		assert.match(row("| `uids`"), /\| list of integers \| no \| 1 to 200 items, each 1 to 4294967295 \|/);

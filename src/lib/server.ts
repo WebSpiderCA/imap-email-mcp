@@ -42,6 +42,7 @@ import type {
 } from "../types/index.ts";
 import { MAX_ACCOUNTS, quoted } from "./accounts.ts";
 import { ATTACHMENTS_DISABLED } from "./attachmentFolder.ts";
+import { ImageResult } from "./imageResult.ts";
 import { accountName, accountsOf, toolSelection, toolView } from "./config.ts";
 import { DISPLAY_NAME, VERSION } from "./constants.ts";
 import { ConfigError, describeError, getErrorField, getErrorKind, getErrorMessage, InputError } from "./errors.ts";
@@ -161,8 +162,7 @@ function accountResultCap(config: Pick<Config, "accountResultLimit">): number {
  */
 function listedTools(config: Config): ToolSpec[] {
 	const view = toolView(config);
-	const tools = [...readTools(view), ...draftTools(view), ...organiseTools(view)];
-	if (view.attachmentDir) tools.push(...attachmentTools(view));
+	const tools = [...readTools(view), ...draftTools(view), ...organiseTools(view), ...attachmentTools(view)];
 	if (view.allowSend) tools.push(...sendTools(view));
 	// IMAP_TOOLS only narrows (B16, D26): the tools above are already those the other settings allow.
 	const selection = toolSelection(config);
@@ -311,7 +311,7 @@ const ATTACHING_TOOLS: readonly string[] = ["create_draft", "update_draft", "sen
  * @param name The tool's name.
  * @param account The account the call names.
  * @param args The call's arguments (untrusted): `permanent` counts only when it is true, `attachments` unless it is
- *   undefined or null.
+ *   undefined or null, and `inline` when it is true.
  * @param accounts The server's accounts: the refusal names those with the switch on.
  * @return The refusal's text; null when the account's switches allow the call.
  */
@@ -338,7 +338,9 @@ function accountRefusal(
 		);
 	}
 	const attaching = ATTACHING_TOOLS.includes(name) && args.attachments !== undefined && args.attachments !== null;
-	if ((ATTACHMENT_TOOLS.includes(name) || attaching) && !account.attachmentDir) {
+	// An image is shown without the folder (B82).
+	const showing = name === "download_attachment" && args.inline === true;
+	if (((ATTACHMENT_TOOLS.includes(name) && !showing) || attaching) && !account.attachmentDir) {
 		return `Attachments are not set up for ${who} (it has no ATTACHMENT_DIR); accounts with attachments: ${others("attachmentDir")}. Nothing was done.`;
 	}
 	return null;
@@ -571,11 +573,13 @@ function withAccount(tool: string, name: string, data: unknown): AccountResult {
  *
  * @param data What the tool gave: text as it is, anything else as JSON indented by two spaces.
  * @param structured Whether the tool has an `outputSchema`: `data` is then an object.
- * @return The MCP result: one text item, and with `structured` the same data as `structuredContent`.
+ * @param image The image that goes after the text, if there is one.
+ * @return The MCP result: one text item, the image, and with `structured` the same data as `structuredContent`.
  */
-function ok(data: unknown, structured: boolean): CallToolResult {
+function ok(data: unknown, structured: boolean, image?: ImageResult): CallToolResult {
 	const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
 	const content: CallToolResult["content"] = [{ type: "text", text }];
+	if (image) content.push({ type: "image", ...image.getImage() });
 	// Read back from the text, so the two can't differ: a field that is undefined is in neither.
 	return structured ? { content, structuredContent: JSON.parse(text) as Record<string, unknown> } : { content };
 }
@@ -667,7 +671,7 @@ export function createServer(config: Config): Server {
 			const selection = toolSelection(config);
 			if (selection && !selection.requested.has(name)) return fail(`Unknown tool: ${name}`);
 			if (hasOwnKey(SEND_DISABLED, name)) return fail(SEND_DISABLED[name]);
-			if (name === "list_attachments" || name === "download_attachment") return fail(ATTACHMENTS_DISABLED);
+			if (name === "list_attachments") return fail(ATTACHMENTS_DISABLED);
 			return fail(`Unknown tool: ${name}`);
 		}
 		const structured = tool.output !== undefined;
@@ -699,9 +703,11 @@ export function createServer(config: Config): Server {
 		const refused = several ? accountRefusal(name, chosen.account, chosen.args, accounts) : null;
 		if (refused) return fail(refused);
 		try {
-			const result = await handler(chosen.account, chosen.args);
+			const given = await handler(chosen.account, chosen.args);
+			const image = given instanceof ImageResult ? given : undefined;
+			const result = image ? image.getData() : given;
 			facts.outcome = "ok";
-			return ok(several ? withAccount(name, accountName(chosen.account), result) : result, structured);
+			return ok(several ? withAccount(name, accountName(chosen.account), result) : result, structured, image);
 		} catch (err) {
 			Object.assign(facts, { outcome: "error", error: err });
 			return fail(getErrorMessage(err));
