@@ -1334,6 +1334,7 @@ describe("by itself the server names another account's address in no command, wh
 				const updated = await run("update_draft", { account, uid, body: "y" });
 				await run("send_draft", { account, uid: updated.new_uid });
 				await run("download_attachment", { account, uid: 1 });
+				await run("save_email", { account, uid: 1 });
 				await run("list_attachments", { account });
 				await run("mark_email", { account, uid: 3, seen: true });
 				await run("move_email", { account, uid: 3, target_folder: "INBOX.Trash" });

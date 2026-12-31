@@ -129,7 +129,7 @@ Sending and permanent delete are off anyway. The two `false` lines keep them off
 | `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                | Always                                                                                  |
 | `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                 | Always                                                                                  |
 | `send`        | `send_email`, `send_draft`                                                                | `ALLOW_SEND=true`                                                                       |
-| `attachments` | `list_attachments`, `download_attachment`                                                 | `ATTACHMENT_DIR` is set; `download_attachment` always, to look at images and read texts |
+| `attachments` | `list_attachments`, `download_attachment`, `save_email`                                   | `ATTACHMENT_DIR` is set; `download_attachment` always, to look at images and read texts |
 
 `IMAP_TOOLS` leaves out the groups or tools you don't need, which [saves tokens](docs/guide/saving-tokens.md). The [tool reference](docs/reference/tools.md) has every argument and result, and [How the tools work](docs/reference/tool-behaviour.md) has the rules behind them.
 

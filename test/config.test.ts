@@ -1387,6 +1387,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.deepEqual(problems({ IMAP_TOOLS: "read,List_Attachments" }), [
 			"IMAP_TOOLS: list_attachments needs ATTACHMENT_DIR",
 		]);
+		assert.deepEqual(problems({ IMAP_TOOLS: "save_email" }), ["IMAP_TOOLS: save_email needs ATTACHMENT_DIR"]);
 		assert.deepEqual(problems({ IMAP_TOOLS: "read,send_email", ALLOW_SEND: "true", EMAIL_FROM: "u@x.example" }), []);
 		assert.deepEqual(problems({ IMAP_TOOLS: "read,send,attachments" }), []);
 		assert.deepEqual(names({ IMAP_TOOLS: "read,send,attachments" }), [
@@ -1425,6 +1426,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 		assert.deepEqual(names({ IMAP_TOOLS: "attachments", ATTACHMENT_DIR: r.dir }), [
 			"list_attachments",
 			"download_attachment",
+			"save_email",
 		]);
 		assert.deepEqual(problems({ IMAP_TOOLS: "list_attachments", ATTACHMENT_DIR: r.dir }), []);
 	});
@@ -1451,7 +1453,7 @@ describe("IMAP_TOOLS: which tools are exposed (B16, D26)", () => {
 			assert.equal(
 				toolDefinitions(config).length,
 				16,
-				`${JSON.stringify(value)}: every tool without send and list_attachments`,
+				`${JSON.stringify(value)}: every tool without send, list_attachments and save_email`,
 			);
 		}
 	});

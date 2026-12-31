@@ -988,7 +988,7 @@ for (const way of ["numbered", "file"]) {
 					.map((t) => t.name)
 					.sort(),
 			);
-			for (const name of ["send_email", "send_draft", "list_attachments", "download_attachment"] as const)
+			for (const name of ["send_email", "send_draft", "list_attachments", "download_attachment", "save_email"] as const)
 				assert.ok(names.includes(name), `${name}: allowed by work, so listed`);
 			for (const tool of tools) {
 				const prop = tool.inputSchema.properties.account;

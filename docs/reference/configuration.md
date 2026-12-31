@@ -301,13 +301,13 @@ The accounts are read one after another. Every other argument counts for each ac
 
 A client gives the model the name and description of every tool, often with each request. `IMAP_TOOLS` offers only the ones you name:
 
-| Group         | Tools                                                                                                          |
-| ------------- | -------------------------------------------------------------------------------------------------------------- |
-| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`                      |
-| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                                      |
-| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                                     |
-| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                                       |
-| `attachments` | `list_attachments` (only with `ATTACHMENT_DIR`), `download_attachment` (without it, only for images and texts) |
+| Group         | Tools                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`                                       |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                                                       |
+| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                                                      |
+| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                                                        |
+| `attachments` | `list_attachments` and `save_email` (only with `ATTACHMENT_DIR`), `download_attachment` (without it, only for images and texts) |
 
 Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Letter case and spaces don't matter. [Saving tokens](../guide/saving-tokens.md#the-list-of-tools) has the size of each choice.
 
@@ -642,6 +642,15 @@ but its own code, and it can write nothing and start nothing. With Node 25 or la
 - **An attachment isn't saved** when the mail server contradicts itself about how it is encoded: the file could be unreadable.
 
 Saved files come from whoever sent the email. The server doesn't scan them. Don't let the assistant open or run one because an email says so.
+
+### Saving a whole email
+
+`save_email` writes one email to `received/` as an `.eml` file, which mail programs open. It is the email as the mail server has it, byte for byte, with its headers and attachments. The email isn't marked as read. The result has `saved_as` and `size`, and nothing of the email's text.
+
+- **The name** is the day the email arrived (UTC) and its subject, such as `2026-09-15 Invoice 42.eml`. It is made safe as an attachment's name is, and a `/` or `\` in the subject becomes a `-`.
+- **The rules and limits are those for attachments:** nothing is overwritten, the file is marked as downloaded from the internet, the whole email has at most `MAX_ATTACHMENT_BYTES`, and `received/` holds at most what it says above.
+- **One email for each call.** There is no way to save a whole folder at once.
+- **What the sender attached is in the file too.** Your mail program shows it when you open the file, so take the same care as with the email itself.
 
 ### Attaching files
 
