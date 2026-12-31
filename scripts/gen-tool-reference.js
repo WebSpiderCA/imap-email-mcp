@@ -31,6 +31,7 @@ export const SWITCHES = {
 	ATTACHMENT_DIR: "/attachments",
 	PDF_TEXT: "true",
 	IMAP_STATE_DIR: "/state",
+	AUDIT_LOG_DIR: "/audit",
 	IGNORE_SENDERS: "noreply@",
 	MOVE_TARGETS: "Archive,Projects/2026",
 	SEND_AS: "Sales <sales@example.com>, help@example.com",
@@ -42,8 +43,8 @@ export const LIMITS = ["MAX_BODY_CHARS", "MAX_ATTACHMENT_BYTES", "MAX_RECEIVED_B
 /** A value none of LIMITS has by default. */
 const OTHER_LIMIT = "1000";
 
-/** The server-wide setting among SWITCHES: with numbered accounts it keeps its own name. */
-const SERVER_WIDE_SWITCHES = ["IMAP_STATE_DIR"];
+/** The server-wide settings among SWITCHES: with numbered accounts they keep their own names. */
+const SERVER_WIDE_SWITCHES = ["IMAP_STATE_DIR", "AUDIT_LOG_DIR"];
 
 /** The accounts of the example with several. */
 const ACCOUNTS = ["work", "home"];

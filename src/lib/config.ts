@@ -23,6 +23,7 @@ import {
 	stateInAttachmentsProblems,
 } from "./accounts.ts";
 import { attachmentFolders, checkAttachmentDir } from "./attachmentFolder.ts";
+import { auditDirProblem, AUDIT_VAR } from "./auditLog.ts";
 import { STATE_FILE, stateDirProblem } from "./checkState.ts";
 import { ownAddresses } from "./compose.ts";
 import { logFileNames, logFileProblem } from "./logFile.ts";
@@ -417,6 +418,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		maxAttachmentBytes: server.maxAttachmentBytes,
 		tools: server.tools,
 		stateDir: server.stateDir,
+		auditDir: server.auditDir,
 		log: server.log,
 	};
 	const accounts = found.accounts.map(({ name, label, prefix, env: settings }): AccountConfig => ({
@@ -468,6 +470,7 @@ const SERVER_WIDE = [
 	"IMAP_LOG_LEVEL",
 	"IMAP_LOG_FILE",
 	"IMAP_LOG_CONTENT",
+	"AUDIT_LOG_DIR",
 ];
 
 /**
@@ -514,6 +517,8 @@ export function toolView(config: Config): ToolConfig {
 		maxAttachmentBytes: config.maxAttachmentBytes,
 		// list_emails' new_only and mark_checked (B23): true, not the path.
 		stateDir: Boolean(config.stateDir),
+		// The reason that move_email, mark_email and delete_email take (B88).
+		auditDir: Boolean(config.auditDir),
 		allowSend: accounts.some((a) => a.allowSend),
 		allowPermanentDelete: accounts.some((a) => a.allowPermanentDelete),
 		// The moving tools' sentence on MOVE_TARGETS (B105): one list when it is every account's.
@@ -658,6 +663,8 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 			env.IMAP_STATE_DIR !== undefined && String(env.IMAP_STATE_DIR).trim() !== ""
 				? String(env.IMAP_STATE_DIR).trim()
 				: null,
+		// AUDIT_LOG_DIR (B88): an absolute path, as validateConfig requires; null when unset or blank.
+		auditDir: envName(env, "AUDIT_LOG_DIR"),
 		log: {
 			level: envLogLevel(env, invalid),
 			file: envName(env, "IMAP_LOG_FILE"),
@@ -807,7 +814,7 @@ export function validateConfig(config: Config): string[] {
 
 /**
  * One config's problems, in the order they have always been listed: `account` the per-account checks, `server` the
- * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, IMAP_STATE_DIR, IMAP_LOG_FILE). The single
+ * server-wide ones (IMAP_TOOLS, MAX_BODY_CHARS, MAX_ATTACHMENT_BYTES, IMAP_STATE_DIR, IMAP_LOG_FILE, AUDIT_LOG_DIR). The single
  * account's config has both. validateConfig gives a ServerConfig only with `account` false, so the per-account checks
  * that read an account's settings also check `!config.accounts`, which is true for every account's config.
  *
@@ -816,7 +823,7 @@ export function validateConfig(config: Config): string[] {
  * @return The problems: the missing IMAP_HOST, IMAP_USER and password; a password set twice; a credential name starting
  *   with "-" or holding NUL; `invalid`; IMAP_TOOLS' problems; MAX_BODY_CHARS outside MIN_CHARS to MAX_CHARS_CEILING;
  *   SMTP_SAVE_SENT not auto, true or false; sending to another SMTP host without its own password, or without an address to send from; SIGNATURE_FILE's
- *   error; MAX_ATTACHMENT_BYTES over 100 MiB; IMAP_STATE_DIR's problem; IMAP_LOG_FILE's (logProblems);
+ *   error; MAX_ATTACHMENT_BYTES over 100 MiB; IMAP_STATE_DIR's problem; IMAP_LOG_FILE's (logProblems); AUDIT_LOG_DIR's;
  *   ATTACHMENT_DIR's error. Throws as validateConfig does, and TypeError when `options` is null.
  */
 function configProblems(config: Config, { account = true, server = true }: ProblemsOptions = {}): string[] {
@@ -892,6 +899,11 @@ function configProblems(config: Config, { account = true, server = true }: Probl
 		problems.push(...(problem ? [problem] : stateInAttachmentsProblems(config.stateDir, accountsOf(config))));
 	}
 	if (server) problems.push(...logProblems(config));
+	if (server && config.auditDir) {
+		const problem = auditDirProblem(config.auditDir);
+		const inside = insideAttachmentDirProblems(AUDIT_VAR, config.auditDir, accountsOf(config));
+		problems.push(...(problem ? [problem] : inside));
+	}
 	if (account && !config.accounts && config.attachmentDir) {
 		// Only checked (ATTACHMENT_DIR, and outbox/ and received/ where they exist): nothing is created in it here, since
 		// the passwords are read after this and may still stop the server (B12, CO12). prepareAttachments creates them.

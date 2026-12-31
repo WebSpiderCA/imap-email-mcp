@@ -9,6 +9,7 @@ import type { FetchMessageObject, ImapFlow, MailboxObject } from "imapflow";
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from "../../types/index.ts";
+import { MAX_REASON_CHARS } from "../auditLog.ts";
 import { accountName } from "../config.ts";
 import { MAX_UID } from "../constants.ts";
 import { copyMany, type CopyManyResult, copyOne, type CopyOneResult } from "../copy.ts";
@@ -35,10 +36,19 @@ import { checkMoveTarget, moveTargetsHint } from "../moveTargets.ts";
 import { createFolder, type NewFolder, parseNewFolder } from "../newFolder.ts";
 import { askedToWait, messageWithoutAdvice, refusalWords, serverSaid } from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
-import { flaggedHint, folderProp, keywordsProp, partialHint, quotedKey, switchProp, uidProp } from "./common.ts";
+import {
+	flaggedHint,
+	folderProp,
+	keywordsProp,
+	partialHint,
+	quotedKey,
+	switchProp,
+	textProp,
+	uidProp,
+} from "./common.ts";
 
 /** What organiseTools reads of the config: ALLOW_PERMANENT_DELETE and MOVE_TARGETS (with several accounts, any account's). */
-type OrganiseConfig = Pick<ToolConfig, "allowPermanentDelete" | "moveTargets" | "accountMoveTargets">;
+type OrganiseConfig = Pick<ToolConfig, "allowPermanentDelete" | "moveTargets" | "accountMoveTargets" | "auditDir">;
 
 /** A flag mark_email adds or removes: \Seen for seen, \Flagged for flagged. */
 type MarkFlag = "\\Seen" | "\\Flagged";
@@ -180,12 +190,24 @@ const uidsProp = (verb: string): z.ZodOptional<z.ZodArray<z.ZodInt>> =>
 /** move_email's, mark_email's and delete_email's uid: optional, since uids may be given instead. */
 const uidOrUids = uidProp("Message UID (a single number from list_emails or search_emails); or give uids").optional();
 
+/** Why, on move_email, mark_email and delete_email: listed only with AUDIT_LOG_DIR (withReason), which it is written to. */
+const reasonProp = {
+	reason: textProp(
+		`Why, in a few words of your own, for the user's audit log: one line, at most ${MAX_REASON_CHARS} characters. No text, name or address from the email`,
+	),
+};
+
+/** The arguments as this config lists them: `reason` only with AUDIT_LOG_DIR. Nothing but the audit log reads it. */
+const withReason = (input: z.ZodObject, config: Pick<ToolConfig, "auditDir">): z.ZodObject =>
+	config.auditDir ? input : input.omit({ reason: true });
+
 /** move_email's arguments. */
 const MOVE_EMAIL_INPUT = z.object({
 	uid: uidOrUids,
 	uids: uidsProp("move"),
 	source_folder: folderProp("Folder the emails are in now (default: INBOX)").optional(),
 	target_folder: folderProp("Destination folder (see list_folders)"),
+	...reasonProp,
 });
 
 /** mark_email's arguments. */
@@ -197,6 +219,7 @@ const MARK_EMAIL_INPUT = z.object({
 	flagged: switchProp("true = flagged/starred, false = not"),
 	add_keywords: keywordsProp("Keywords to add, such as $todo; on Gmail labels"),
 	remove_keywords: keywordsProp("Keywords to remove; on Gmail labels"),
+	...reasonProp,
 });
 
 /** delete_email's arguments; `permanent` is listed only with ALLOW_PERMANENT_DELETE. */
@@ -205,6 +228,7 @@ const DELETE_EMAIL_INPUT = z.object({
 	uids: uidsProp("move to Trash"),
 	folder: folderProp().optional(),
 	permanent: switchProp("Delete for good instead of moving to Trash (default false); one uid only, not with uids"),
+	...reasonProp,
 });
 
 /** create_folder's arguments. */
@@ -277,7 +301,7 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
 				"have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, " +
 				"or because the server asked to wait (failed or source_message has that for the UID before them): move those again later.",
-			input: MOVE_EMAIL_INPUT,
+			input: withReason(MOVE_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
 		{
@@ -293,7 +317,7 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				"those, or another error stopped the run there; marking them again is safe). flags_added, flags_removed, keywords_added and keywords_removed are the changes asked for, made on the " +
 				"updated UIDs. With uid the result has the email's flags as they are now (null when they couldn't be read after the change, with flags_error), and not_updated and reason as above when " +
 				"the server refused a change or asked to wait; keywords_added and keywords_removed are then only those that were made.",
-			input: MARK_EMAIL_INPUT,
+			input: withReason(MARK_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
 		{
@@ -314,7 +338,10 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				"(moved, not_found, partial and partial_uids: copied to Trash but are, or may be, still in the folder, do not retry those; " +
 				"failed, not_attempted, new_uids, source_message) with deleted_to, the Trash folder, in place of to. uids in " +
 				"the Trash folder itself (by any spelling of its name) are refused: a delete with uids never deletes for good.",
-			input: config.allowPermanentDelete ? DELETE_EMAIL_INPUT : DELETE_EMAIL_INPUT.omit({ permanent: true }),
+			input: withReason(
+				config.allowPermanentDelete ? DELETE_EMAIL_INPUT : DELETE_EMAIL_INPUT.omit({ permanent: true }),
+				config,
+			),
 			annotations: { readOnlyHint: false, destructiveHint: true },
 		},
 		{

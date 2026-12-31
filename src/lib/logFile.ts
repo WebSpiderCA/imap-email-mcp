@@ -13,6 +13,7 @@ import {
 	fstatSync,
 	lstatSync,
 	openSync,
+	readSync,
 	renameSync,
 	statSync,
 	unlinkSync,
@@ -45,12 +46,21 @@ const STALE_MARKER_MS = 10_000;
 /** The modes of anyone but the owner. */
 const OTHERS_MODE = 0o077;
 
+/** The byte that ends each line. */
+const LINE_BREAK = 0x0a;
+
+/** How long a file whose last line has no end is left before it is looked at again, in ms: far longer than one write takes. */
+const LOOK_AGAIN_MS = 20;
+
+/** How often a file that grows meanwhile is looked at. */
+const MAX_LOOKS = 5;
+
 /**
- * For appending; made when missing; never through a link in the last part of the path, and never waiting on a FIFO.
+ * For appending, and for reading the last byte; made when missing; never through a link in the last part of the path, and never waiting on a FIFO.
  * Windows has neither O_NOFOLLOW nor O_NONBLOCK: there a link is refused once it is open, before anything is written.
  */
 const APPEND_FLAGS =
-	fsConstants.O_WRONLY |
+	fsConstants.O_RDWR |
 	fsConstants.O_APPEND |
 	fsConstants.O_CREAT |
 	(fsConstants.O_NOFOLLOW ?? 0) |
@@ -111,25 +121,25 @@ export function logFileProblem(path: string): string | null {
 }
 
 /**
- * LogFile: appends lines to IMAP_LOG_FILE. The file is opened for each line, so one that another process has renamed is
+ * LogFile: appends lines to IMAP_LOG_FILE, or to the audit log (auditLog.ts). The file is opened for each line, so one that another process has renamed is
  * never written on, and each opening checks it again.
  */
 export class LogFile {
 	private readonly path: string;
 	private readonly maxBytes: number;
-	/** Whether the last line was written only in part, so it has no line break (a full disk). */
-	private isLineCut: boolean;
+	private readonly setting: string;
 
 	/**
 	 * Create it; the file isn't touched.
 	 *
-	 * @param path IMAP_LOG_FILE: an absolute path.
-	 * @param maxBytes The size at which it is renamed; a test gives a smaller one.
+	 * @param path IMAP_LOG_FILE, or a file in AUDIT_LOG_DIR: an absolute path.
+	 * @param maxBytes The size at which it is renamed: infinity for never; a test gives a smaller one.
+	 * @param setting The setting that errors name.
 	 */
-	public constructor(path: string, maxBytes: number = MAX_LOG_BYTES) {
+	public constructor(path: string, maxBytes: number = MAX_LOG_BYTES, setting: string = LOG_VAR) {
 		this.path = resolve(path);
 		this.maxBytes = maxBytes;
-		this.isLineCut = false;
+		this.setting = setting;
 	}
 
 	/**
@@ -149,14 +159,31 @@ export class LogFile {
 	 */
 	public append(line: string): void {
 		if (this.tryAppend(line, this.maxBytes)) return;
-		this.rotate(this.dataFor(line, false).length);
+		// With its own line break, and the one that a cut line before it needs.
+		this.rotate(Buffer.byteLength(line) + 2);
 		if (!this.tryAppend(line, this.maxBytes * MAX_OVERSIZE))
-			throw new EmailMcpError(`${LOG_VAR} is full and can't be renamed to its name with .1`);
+			throw new EmailMcpError(`${this.setting} is full and can't be renamed to its name with .1`);
 	}
 
-	/** What to write for a line: its line break after it and, below one that was cut in the same file, one before it. */
-	private dataFor(line: string, isFileEmpty: boolean): Buffer {
-		return Buffer.from(`${this.isLineCut && !isFileEmpty ? "\n" : ""}${line}\n`, "utf8");
+	/**
+	 * Whether the file's last line was written only in part, as on a full disk: by this process, by one before it, or by another.
+	 * On Linux a line that another process is writing at this moment can be seen in part too, so the file is looked at again: a line
+	 * that was cut stays as it is.
+	 *
+	 * @param fd The file, open for reading too.
+	 * @return True when it doesn't end with a line break and doesn't grow, or has none at any of MAX_LOOKS looks; false for one that
+	 *   ends with a line break at one of them, and for an empty file.
+	 */
+	private isLineCut(fd: number): boolean {
+		const last = Buffer.alloc(1);
+		for (let look = 0; look < MAX_LOOKS; look++) {
+			const { size } = fstatSync(fd);
+			if (size === 0 || readSync(fd, last, 0, 1, size - 1) !== 1 || last[0] === LINE_BREAK) return false;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOOK_AGAIN_MS);
+			if (fstatSync(fd).size === size) return true;
+		}
+		// It grew each time and never had an end: an empty line, if it was no cut after all, is better than two lines in one.
+		return true;
 	}
 
 	/**
@@ -168,11 +195,11 @@ export class LogFile {
 	 */
 	private tryAppend(line: string, limit: number): boolean {
 		return this.withFile((fd) => {
+			const isCut = this.isLineCut(fd);
 			const { size } = fstatSync(fd);
-			const data = this.dataFor(line, size === 0);
+			const data = Buffer.from(`${isCut ? "\n" : ""}${line}\n`, "utf8");
 			if (this.isFull(size, data.length, limit)) return false;
-			this.isLineCut = writeSync(fd, data) !== data.length;
-			if (this.isLineCut) throw new EmailMcpError(`${LOG_VAR} took only part of a line`);
+			if (writeSync(fd, data) !== data.length) throw new EmailMcpError(`${this.setting} took only part of a line`);
 			return true;
 		});
 	}
@@ -197,15 +224,17 @@ export class LogFile {
 		} catch (err) {
 			if (err instanceof EmailMcpError) throw err;
 			if (NOT_A_FILE_CODES.has(getErrorField(err, "code")))
-				throw new EmailMcpError(`${LOG_VAR} ${NOT_A_FILE}`, { cause: err });
-			throw new EmailMcpError(`${LOG_VAR} can't be written (${getErrorField(err, "code") || "error"})`, { cause: err });
+				throw new EmailMcpError(`${this.setting} ${NOT_A_FILE}`, { cause: err });
+			throw new EmailMcpError(`${this.setting} can't be written (${getErrorField(err, "code") || "error"})`, {
+				cause: err,
+			});
 		}
 	}
 
 	/** Throw EmailMcpError when the file, if there is one, can't be the log (fileProblem). */
 	private requireUsable(st: Stats | undefined): void {
 		const problem = st && fileProblem(st);
-		if (problem) throw new EmailMcpError(`${LOG_VAR} ${problem}`);
+		if (problem) throw new EmailMcpError(`${this.setting} ${problem}`);
 	}
 
 	/**
