@@ -34,6 +34,7 @@ import { withImap } from "../imapClient.ts";
 import { type KeywordFilter, type KeywordForm, keywordForm, parseKeywords, withKeywords } from "../keywords.ts";
 import { ATTACHMENT_SCAN_LIMIT, SCAN_BATCH } from "../matchScan.ts";
 import { MAX_READ_MIB, publicMessage, readMessage } from "../message.ts";
+import { MAX_LISTED_TEXT_BYTES, type TextOptions } from "../messageTexts.ts";
 import { findByMessageId, type LookupNotes, parseMessageId } from "../messageLookup.ts";
 import {
 	type hidingRules,
@@ -46,7 +47,7 @@ import {
 } from "../search.ts";
 import { senderChecks, type SenderChecks } from "../senderChecks.ts";
 import { countSenders, MAX_SENDERS, SENDER_SCAN_LIMIT, type SenderGroup, type SenderStats } from "../senderStats.ts";
-import { MAX_THREAD, MAX_THREAD_TEXT_BYTES, readThread } from "../thread.ts";
+import { MAX_THREAD, readThread } from "../thread.ts";
 import { MAX_TRIM_CHARS } from "../trim.ts";
 import {
 	MAX_SEARCH_TEXT,
@@ -95,14 +96,11 @@ type ReadToolsConfig = Pick<ToolConfig, "stateDir"> & HidingHintConfig & Unanswe
 /** What a listing hides for one call (hidingRules' options): include_ignored and hide_automated, both always given. */
 type HidingOptions = Required<NonNullable<Parameters<typeof hidingRules>[1]>>;
 
-/** The arguments list_emails and search_emails share (listingOptions): what is hidden, and the format. */
-type ListingOptions = HidingOptions & { format: ListingFormat };
+/** The arguments list_emails and search_emails share (listingOptions): what is hidden, the format, and include_text's options. */
+type ListingOptions = HidingOptions & { format: ListingFormat; text: TextOptions | undefined };
 
 /** What unansweredQuery reads of an account's config: its own addresses. */
 type OwnAddressConfig = Parameters<typeof unansweredQuery>[1];
-
-/** include_text's options as readThread takes them: whether to trim and the characters all texts share, or undefined. */
-type ThreadText = Parameters<typeof readThread>[4]["text"];
 
 /** listMessagesAfter's result: what a new_only listing found. */
 type AfterListing = Awaited<ReturnType<typeof listMessagesAfter>>;
@@ -110,7 +108,7 @@ type AfterListing = Awaited<ReturnType<typeof listMessagesAfter>>;
 /** Why no stored UID could be compared with: no entry for this folder on this server, or a changed UIDVALIDITY. */
 type NewestReason = "first_check" | "uidvalidity_changed";
 
-/** listNew's options: list_emails' previews, mark_checked, unanswered, keywords, what is hidden, and the format. */
+/** listNew's options: list_emails' previews, mark_checked, unanswered, keywords, what is hidden, the format, and include_text's. */
 type NewOptions = {
 	previews: boolean;
 	mark: boolean;
@@ -118,6 +116,7 @@ type NewOptions = {
 	words: KeywordFilter;
 	hiding: HidingOptions;
 	format: ListingFormat;
+	text: TextOptions | undefined;
 };
 
 /**
@@ -183,7 +182,10 @@ type ListEmailsArgs = ArgsOf<typeof LIST_EMAILS_INPUT>;
 type SearchEmailsArgs = ArgsOf<typeof SEARCH_EMAILS_INPUT>;
 
 /** The arguments list_emails and search_emails share that parseFormat and listingOptions read (untrusted). */
-type ListingArgs = Pick<ListEmailsArgs & SearchEmailsArgs, "include_ignored" | "hide_automated" | "format">;
+type ListingArgs = Pick<
+	ListEmailsArgs & SearchEmailsArgs,
+	"include_ignored" | "hide_automated" | "format" | "include_text" | "trim"
+>;
 
 /** sender_stats' arguments (untrusted). */
 type SenderStatsArgs = ArgsOf<typeof SENDER_STATS_INPUT>;
@@ -192,13 +194,13 @@ type SenderStatsArgs = ArgsOf<typeof SENDER_STATS_INPUT>;
 type CheckedRead<T> = Omit<ReturnType<AccountRead>, "read"> & { read: (config: AccountConfig) => Promise<T> };
 
 /**
- * accountReads' type: each an AccountRead whose result is known. Only list_emails reads the server's config, and of it
- * only IMAP_STATE_DIR.
+ * accountReads' type: each an AccountRead whose result is known. Of the server's config only MAX_BODY_CHARS is read, and by
+ * list_emails IMAP_STATE_DIR.
  */
 type AccountReads = {
 	list_folders: (args: ListFoldersArgs) => CheckedRead<FolderEntry[]>;
-	list_emails: (args: ListEmailsArgs, server?: Pick<Config, "stateDir">) => CheckedRead<EmailsResult>;
-	search_emails: (args: SearchEmailsArgs) => CheckedRead<SearchResult>;
+	list_emails: (args: ListEmailsArgs, server: Pick<Config, "stateDir" | "maxBodyChars">) => CheckedRead<EmailsResult>;
+	search_emails: (args: SearchEmailsArgs, server: Pick<Config, "maxBodyChars">) => CheckedRead<SearchResult>;
 	sender_stats: (args: SenderStatsArgs) => CheckedRead<SenderStats>;
 };
 
@@ -306,11 +308,11 @@ const GET_EMAIL_TRIM_HINT =
 	`trim: true cuts what replies repeat from the text: ${TRIM_RULES}; trim: false (the default) shows it all. ${TRIM_CAVEAT} ` +
 	"With trim, offset and the text_* window fields count in the trimmed text. ";
 
-/** MAX_THREAD_TEXT_BYTES as get_thread's description writes it. */
-const MAX_THREAD_TEXT_MIB = `${MAX_THREAD_TEXT_BYTES / (1024 * 1024)} MiB`;
+/** MAX_LISTED_TEXT_BYTES as the descriptions write it. */
+const MAX_LISTED_TEXT_MIB = `${MAX_LISTED_TEXT_BYTES / (1024 * 1024)} MiB`;
 
 /**
- * get_thread's word on include_text (B26).
+ * get_thread's, list_emails' and search_emails' word on include_text (B26, B81).
  *
  * @param config The tool list's config: MAX_BODY_CHARS, the budget the texts share.
  * @return The sentences, with a leading space.
@@ -319,13 +321,18 @@ const includeTextHint = (config: BodyCharsConfig): string =>
 	" include_text: true adds each listed message's text, read and trimmed as get_email's trim: true does (trim: false " +
 	`for the whole texts). ${TRIM_CAVEAT} The texts share one budget of MAX_BODY_CHARS (${config.maxBodyChars} ` +
 	"characters), filled newest first: the message that overflows it is cut to fit (text_truncated: true), each older " +
-	`one gets text_omitted: "result limit", and the result text_budget_reached: true. A message over ${MAX_THREAD_TEXT_MIB} ` +
+	`one gets text_omitted: "result limit", and the result text_budget_reached: true. A message over ${MAX_LISTED_TEXT_MIB} ` +
 	'gets text_omitted: "too large", and one that can\'t be read text_omitted: "failed: <why>" (a lost connection fails ' +
 	"the call): read those with get_email. html_skipped says why HTML that belongs in a text is missing from it, and has_html " +
 	"marks an email without text that has HTML: get_email with include_html gives it.";
 
-/** get_thread's include_text and trim (B26). */
-const THREAD_TEXT_PROPS = {
+/** list_emails' and search_emails' word on where the texts are with format: "compact", and on several accounts (B81). */
+const LISTED_TEXTS_HINT =
+	' With format: "compact" the texts are in texts (uid, folder with all_folders, and the same fields), in the order of lines. ' +
+	"The accounts of one call share the budget, in the order they are read. previews: false saves the previews, which the texts repeat.";
+
+/** include_text and trim (B26, B81). */
+const TEXT_PROPS = {
 	include_text: switchProp("Also return each message's text (default false); the texts are trimmed unless trim: false"),
 	trim: switchProp("With include_text: trim each text (default true); false gives the whole texts"),
 };
@@ -333,7 +340,7 @@ const THREAD_TEXT_PROPS = {
 /** The values format takes. */
 const LISTING_FORMATS = ["json", "compact"] as const satisfies readonly ListingFormat[];
 
-/** list_emails' and search_emails' keywords, without_keywords, unanswered, include_ignored, hide_automated and format (B24, B25). */
+/** list_emails' and search_emails' keywords, without_keywords, unanswered, include_ignored, hide_automated, format, include_text and trim (B24, B25, B81). */
 const LISTING_PROPS = {
 	keywords: keywordsProp("Only mail with any of these keywords (mark_email's add_keywords); on Gmail labels"),
 	without_keywords: keywordsProp("Only mail with none of these keywords; on Gmail labels"),
@@ -348,6 +355,7 @@ const LISTING_PROPS = {
 		.enum(LISTING_FORMATS)
 		.describe('"json" (default): an object per message; "compact": one tab-separated line per message, fewer tokens')
 		.optional(),
+	...TEXT_PROPS,
 };
 
 /** The values group_by takes. */
@@ -421,7 +429,7 @@ const GET_THREAD_INPUT = z.object({
 	uid: uidProp(),
 	folder: folderProp().optional(),
 	previews: switchProp("Include each message's preview (default true); false leaves it out and reads only the headers"),
-	...THREAD_TEXT_PROPS,
+	...TEXT_PROPS,
 });
 
 /** sender_stats' arguments. */
@@ -436,17 +444,42 @@ const SENDER_STATS_INPUT = z.object({
 		.optional(),
 });
 
+/** What include_text adds to a message (messageTexts). */
+const TEXT_OUTPUT = {
+	text: z.string().optional(),
+	text_truncated: onlyTrue,
+	text_omitted: z.string().optional(),
+	trimmed: z
+		.object({
+			quoted: z.int().optional(),
+			header_block: z.int().optional(),
+			signature: z.int().optional(),
+			footer: z.int().optional(),
+		})
+		.optional(),
+	text_untrimmed_chars: z.int().optional(),
+	kept_inline_quotes: onlyTrue,
+	trim_skipped: z.string().optional(),
+	html_skipped: z.string().optional(),
+	has_html: onlyTrue,
+};
+
+/** An entry of a compact listing's `texts` (B81). */
+const LISTED_TEXT = z.object({ uid: z.int(), folder: z.string().optional(), ...TEXT_OUTPUT });
+
 /** One message of a read of several folders: with all_folders, and get_thread's. */
 const FOUND_MESSAGE = listedMessage.extend({ folder: z.string().optional(), duplicate_message_id: onlyTrue });
 
-/** What list_emails and search_emails both return: what the keywords were taken for, how many messages were hidden, and the compact format's fields. */
+/** What list_emails and search_emails both return: what the keywords were taken for, how many messages were hidden, whether the texts reached their limit, and the compact format's fields. */
 const LISTING_OUTPUT = {
 	keywords_as: z.enum(["imap_keywords", "gmail_labels"]).optional(),
 	ignored_hidden: z.int().optional(),
 	automated_hidden: z.int().optional(),
+	text_budget_reached: onlyTrue,
 	format: z.literal("compact").optional(),
 	columns: z.array(z.string()).optional(),
 	lines: z.array(z.string()).optional(),
+	texts: z.array(LISTED_TEXT).optional(),
 };
 
 /** What a scan that didn't check every match gives instead of total_matches. */
@@ -457,7 +490,7 @@ const FOLDER_OUTPUT = z.object({
 	folder: z.string(),
 	total_matches: z.int().optional(),
 	...SCAN_OUTPUT,
-	messages: z.array(listedMessage).optional(),
+	messages: z.array(listedMessage.extend(TEXT_OUTPUT)).optional(),
 	...LISTING_OUTPUT,
 });
 
@@ -485,7 +518,7 @@ const SEARCH_EMAILS_OUTPUT = z.object({
 	...SCAN_OUTPUT,
 	structure_unavailable: z.int().optional(),
 	duplicates_skipped: z.int().optional(),
-	messages: z.array(FOUND_MESSAGE).optional(),
+	messages: z.array(FOUND_MESSAGE.extend(TEXT_OUTPUT)).optional(),
 	...LISTING_OUTPUT,
 });
 
@@ -528,22 +561,7 @@ const GET_THREAD_OUTPUT = z.object({
 			message_id: z.string().optional(),
 			in_reply_to: z.string().optional(),
 			...SENDER_CHECKS_OUTPUT,
-			text: z.string().optional(),
-			text_truncated: onlyTrue,
-			text_omitted: z.string().optional(),
-			trimmed: z
-				.object({
-					quoted: z.int().optional(),
-					header_block: z.int().optional(),
-					signature: z.int().optional(),
-					footer: z.int().optional(),
-				})
-				.optional(),
-			text_untrimmed_chars: z.int().optional(),
-			kept_inline_quotes: onlyTrue,
-			trim_skipped: z.string().optional(),
-			html_skipped: z.string().optional(),
-			has_html: onlyTrue,
+			...TEXT_OUTPUT,
 		}),
 	),
 });
@@ -562,18 +580,68 @@ function parseFormat(args: ListingArgs): ListingFormat {
 }
 
 /**
- * The B24 arguments list_emails and search_emails share, checked once before any connection.
+ * include_text's options (B26, B81): the texts are trimmed unless trim: false.
  *
- * @param args The call's arguments (untrusted); `include_ignored`, `hide_automated` and `format` are read.
- * @return `includeIgnored` (false unless true was given), `hideAutomated` (undefined when not given: the account's
- *   HIDE_AUTOMATED decides) and `format`. Throws InputError, in that order, for a switch that isn't true or false or a
- *   format parseFormat refuses.
+ * @param args The call's arguments (untrusted); `include_text` and `trim` are read.
+ * @param tool The tool, for the refusal.
+ * @param maxBodyChars MAX_BODY_CHARS, the budget the call's texts share.
+ * @return The options, with a budget of their own; undefined without include_text. Throws InputError for either that isn't
+ *   true or false, and for trim without include_text: true, since it would say nothing.
  */
-function listingOptions(args: ListingArgs): ListingOptions {
+function textOptions(
+	args: Pick<ListingArgs, "include_text" | "trim">,
+	tool: "list_emails" | "search_emails" | "get_thread",
+	maxBodyChars: number,
+): TextOptions | undefined {
+	const includeText = optionalBool(args, "include_text") === true;
+	const trim = optionalBool(args, "trim");
+	if (trim !== undefined && !includeText) {
+		throw new InputError(
+			`trim needs include_text: true (${tool} returns no text without it; get_email takes trim for one message)`,
+		);
+	}
+	return includeText ? { trim: trim !== false, budget: { left: maxBodyChars } } : undefined;
+}
+
+/**
+ * One account's read, with the call's text budget as it was before when the read fails: its texts are then not in the
+ * result, so they take nothing from the accounts after it.
+ *
+ * @param text include_text's options, or undefined without it.
+ * @param read Reads the account.
+ * @return A promise of what `read` gives. It rejects as `read` rejects.
+ */
+async function withinBudget<T>(text: TextOptions | undefined, read: () => Promise<T>): Promise<T> {
+	const left = text?.budget.left;
+	try {
+		return await read();
+	} catch (err) {
+		if (text && left !== undefined) text.budget.left = left;
+		throw err;
+	}
+}
+
+/**
+ * The B24 and B81 arguments list_emails and search_emails share, checked once before any connection.
+ *
+ * @param args The call's arguments (untrusted); `include_ignored`, `hide_automated`, `format`, `include_text` and `trim`
+ *   are read.
+ * @param tool The tool, as textOptions takes it.
+ * @param server The server's config: its MAX_BODY_CHARS, which is server-wide.
+ * @return `includeIgnored` (false unless true was given), `hideAutomated` (undefined when not given: the account's
+ *   HIDE_AUTOMATED decides), `format` and `text` (textOptions). Throws InputError, in that order, for a switch that isn't
+ *   true or false, a format parseFormat refuses, and as textOptions throws.
+ */
+function listingOptions(
+	args: ListingArgs,
+	tool: "list_emails" | "search_emails",
+	server: BodyCharsConfig,
+): ListingOptions {
 	return {
 		includeIgnored: optionalBool(args, "include_ignored") === true,
 		hideAutomated: optionalBool(args, "hide_automated"),
 		format: parseFormat(args),
+		text: textOptions(args, tool, server.maxBodyChars),
 	};
 }
 
@@ -643,6 +711,8 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"List the most recently received emails in a folder. Filters combine." +
 				" Newest first by arrival (server UID order), not by the Date header." +
 				LISTED +
+				includeTextHint(config) +
+				LISTED_TEXTS_HINT +
 				(config.stateDir ? NEW_ONLY_HINT : "") +
 				KEYWORDS_HINT +
 				unansweredHint(config) +
@@ -706,6 +776,8 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 				"checked as far as the cap goes, and is listed in folders_by_uid: older mail in it may be missing, and older " +
 				"mail moved into it may stand in for newer. Without has_attachment, a folder whose dates are too many to fetch " +
 				"is listed there too." +
+				includeTextHint(config) +
+				LISTED_TEXTS_HINT +
 				KEYWORDS_HINT +
 				unansweredHint(config) +
 				hidingHint(config) +
@@ -789,7 +861,7 @@ const newOnlyDisabled = (key: string): string =>
  * @param folder The folder to list (a parsed folder name).
  * @param query This account's search, before the hiding rules.
  * @param limit The most messages listed.
- * @param options `previews`, `mark` (mark_checked), `unanswered` (for listingChecks), `words` (keywords and without_keywords), `hiding` and `format`.
+ * @param options `previews`, `mark` (mark_checked), `unanswered` (for listingChecks), `words` (keywords and without_keywords), `hiding`, `format` and `text`.
  * @return A promise of the listing, its keys in NewMessages' order. It rejects, before connecting, as readState throws
  *   (state.json can't be read; a corrupt one is not an error but `state_warning`); as withImap and listMessagesAfter
  *   reject; with ImapError when the server gives no UIDVALIDITY (undefined, null or false) for the folder; and, with
@@ -800,7 +872,7 @@ async function listNew(
 	folder: string,
 	query: SearchObject,
 	limit: number,
-	{ previews, mark, unanswered, words, hiding, format }: NewOptions,
+	{ previews, mark, unanswered, words, hiding, format, text }: NewOptions,
 ): Promise<NewMessages> {
 	// Set: list_emails refuses new_only without IMAP_STATE_DIR, which is server-wide, so every account's config has it.
 	const dir = config.stateDir as string;
@@ -815,6 +887,7 @@ async function listNew(
 			previews,
 			...listingChecks(client, config, { ...hiding, unanswered }),
 			format,
+			text,
 			baseline: mark,
 			/**
 			 * Tell where the new messages start, once the folder is open. Notes in `opened` its UIDVALIDITY, its name as the
@@ -897,20 +970,20 @@ export const accountReads: AccountReads = {
 	 * (listNew). The folder is opened read-only, so nothing is marked read.
 	 *
 	 * @param args The call's arguments (untrusted): folder (default INBOX), limit, unseen_only, since_date, before_date,
-	 *   previews (default true), include_ignored, hide_automated, format, unanswered, keywords, without_keywords, new_only and mark_checked.
-	 * @param server The server's config (or the one account's); only its IMAP_STATE_DIR, which is server-wide, is read.
-	 *   None counts as unset.
+	 *   previews (default true), include_ignored, hide_automated, format, include_text, trim, unanswered, keywords, without_keywords, new_only and mark_checked.
+	 * @param server The server's config (or the one account's); only its IMAP_STATE_DIR and MAX_BODY_CHARS, which are
+	 *   server-wide, are read.
 	 * @return `limit` (the parsed limit), and `read`: a promise of the listing, which rejects as withImap and
 	 *   listMessages (or listNew) reject. Throws InputError, before any connection, in this order: new_only, then
 	 *   mark_checked, given (any value but null) without IMAP_STATE_DIR; either not true or false; mark_checked: true
 	 *   without new_only: true; a bad folder, limit, unseen_only, since_date, before_date, previews, include_ignored,
-	 *   hide_automated, format, unanswered, keywords or without_keywords; and mark_checked: true with a filter (the message names unseen_only, since_date,
+	 *   hide_automated, format, include_text, trim, unanswered, keywords or without_keywords; and mark_checked: true with a filter (the message names unseen_only, since_date,
 	 *   before_date, unanswered, keywords and without_keywords, those given, in that order). A since_date after before_date is not refused.
 	 */
-	list_emails(args: ListEmailsArgs, server?: Pick<Config, "stateDir">): CheckedRead<EmailsResult> {
+	list_emails(args: ListEmailsArgs, server: Pick<Config, "stateDir" | "maxBodyChars">): CheckedRead<EmailsResult> {
 		// new_only and mark_checked exist only with IMAP_STATE_DIR (B23); passed without it, they are refused.
 		for (const key of ["new_only", "mark_checked"] as const) {
-			if (!server?.stateDir && optionalString(args, key) !== undefined) throw new InputError(newOnlyDisabled(key));
+			if (!server.stateDir && optionalString(args, key) !== undefined) throw new InputError(newOnlyDisabled(key));
 		}
 		const newOnly = optionalBool(args, "new_only") === true;
 		const mark = optionalBool(args, "mark_checked") === true;
@@ -926,7 +999,7 @@ export const accountReads: AccountReads = {
 		if (before) query.before = before;
 		if (!Object.keys(query).length) query.all = true;
 		const previews = optionalBool(args, "previews") !== false;
-		const { format, ...hiding } = listingOptions(args);
+		const { format, text, ...hiding } = listingOptions(args, "list_emails", server);
 		const unanswered = optionalBool(args, "unanswered") === true;
 		const words = keywordFilter(args);
 		// A mark moves to the highest UID listed, so new mail a filter left out below it would be passed over for good
@@ -951,22 +1024,35 @@ export const accountReads: AccountReads = {
 				limit,
 				/** Lists what is new in one account's folder since its last mark. */
 				read: (config: AccountConfig): Promise<NewMessages> =>
-					listNew(config, folder, forAccount(config), limit, { previews, mark, unanswered, words, hiding, format }),
+					withinBudget(text, () =>
+						listNew(config, folder, forAccount(config), limit, {
+							previews,
+							mark,
+							unanswered,
+							words,
+							hiding,
+							format,
+							text,
+						}),
+					),
 			};
 		}
 		return {
 			limit,
 			/** Lists one account's newest matches in the folder. */
 			read: (config: AccountConfig): Promise<FolderMessages> =>
-				withImap(config, async (client: ImapFlow): Promise<FolderMessages> => ({
-					folder,
-					...keywordsAs(client, words),
-					...(await listMessages(client, folder, withKeywords(client, forAccount(config), words), limit, {
-						previews,
-						...listingChecks(client, config, { ...hiding, unanswered }),
-						format,
+				withinBudget(text, () =>
+					withImap(config, async (client: ImapFlow): Promise<FolderMessages> => ({
+						folder,
+						...keywordsAs(client, words),
+						...(await listMessages(client, folder, withKeywords(client, forAccount(config), words), limit, {
+							previews,
+							...listingChecks(client, config, { ...hiding, unanswered }),
+							format,
+							text,
+						})),
 					})),
-				})),
+				),
 		};
 	},
 
@@ -976,12 +1062,13 @@ export const accountReads: AccountReads = {
 	 *
 	 * @param args The call's arguments (untrusted): all_folders, shared_folders (only with all_folders), folder (default INBOX; not read with all_folders),
 	 *   limit, subject, from, to, body, text, since_date, before_date, unseen_only, flagged, has_attachment, previews
-	 *   (default true), include_ignored, hide_automated, format, unanswered, keywords and without_keywords.
+	 *   (default true), include_ignored, hide_automated, format, include_text, trim, unanswered, keywords and without_keywords.
+	 * @param server The server's config (or the one account's): its MAX_BODY_CHARS, which is server-wide.
 	 * @return `limit` (the parsed limit), and `read`: a promise of the listing, which rejects as withImap and
 	 *   listMessages or searchAllFolders reject, and as listingChecks throws, once connected. Throws InputError, before
 	 *   any connection, for the first bad argument in the order above. A since_date after before_date is not refused.
 	 */
-	search_emails(args: SearchEmailsArgs): CheckedRead<SearchResult> {
+	search_emails(args: SearchEmailsArgs, server: Pick<Config, "maxBodyChars">): CheckedRead<SearchResult> {
 		const allFolders = optionalBool(args, "all_folders") === true;
 		const shared = optionalBool(args, "shared_folders") === true;
 		if (shared && !allFolders) {
@@ -1008,7 +1095,7 @@ export const accountReads: AccountReads = {
 		if (!Object.keys(query).length) query.all = true;
 		const hasAttachment = optionalBool(args, "has_attachment");
 		const previews = optionalBool(args, "previews") !== false;
-		const { format, ...hiding } = listingOptions(args);
+		const { format, text, ...hiding } = listingOptions(args, "search_emails", server);
 		const unanswered = optionalBool(args, "unanswered") === true;
 		const words = keywordFilter(args);
 		const forAccount = accountQuery(query, unanswered);
@@ -1016,18 +1103,20 @@ export const accountReads: AccountReads = {
 			limit,
 			/** Searches one account's folder, or with all_folders the folders searchAllFolders searches. */
 			read: (config: AccountConfig): Promise<SearchResult> => {
-				return withImap(config, async (client: ImapFlow): Promise<SearchResult> => {
-					const q = withKeywords(client, forAccount(config), words);
-					const as = keywordsAs(client, words);
-					// Each account's own scan budget, as a call for it alone would have, and its own ignore list and
-					// HIDE_AUTOMATED (B24).
-					const checks = listingChecks(client, config, { ...hiding, want: hasAttachment, unanswered });
-					const options = { previews, ...checks, format };
-					// folder is undefined exactly with all_folders.
-					if (folder === undefined)
-						return { ...as, ...(await searchAllFolders(client, config, q, limit, { ...options, shared })) };
-					return { folder, ...as, ...(await listMessages(client, folder, q, limit, options)) };
-				});
+				return withinBudget(text, () =>
+					withImap(config, async (client: ImapFlow): Promise<SearchResult> => {
+						const q = withKeywords(client, forAccount(config), words);
+						const as = keywordsAs(client, words);
+						// Each account's own scan budget, as a call for it alone would have, and its own ignore list and
+						// HIDE_AUTOMATED (B24).
+						const checks = listingChecks(client, config, { ...hiding, want: hasAttachment, unanswered });
+						const options = { previews, ...checks, format, text };
+						// folder is undefined exactly with all_folders.
+						if (folder === undefined)
+							return { ...as, ...(await searchAllFolders(client, config, q, limit, { ...options, shared })) };
+						return { folder, ...as, ...(await listMessages(client, folder, q, limit, options)) };
+					}),
+				);
 			},
 		};
 	},
@@ -1140,7 +1229,7 @@ export const readHandlers = {
 	 *   connecting, and as that `read` rejects.
 	 */
 	async search_emails(config: AccountConfig, args: SearchEmailsArgs): Promise<SearchResult> {
-		return accountReads.search_emails(args).read(config);
+		return accountReads.search_emails(args, config).read(config);
 	},
 
 	/**
@@ -1157,15 +1246,7 @@ export const readHandlers = {
 		const uid = parseUid(args.uid);
 		const folder = parseFolder(args.folder, "INBOX");
 		const previews = optionalBool(args, "previews") !== false;
-		// include_text (B26): trimmed unless trim: false; trim alone would say nothing, so it is refused.
-		const includeText = optionalBool(args, "include_text") === true;
-		const trim = optionalBool(args, "trim");
-		if (trim !== undefined && !includeText) {
-			throw new InputError(
-				"trim needs include_text: true (get_thread returns no text without it; get_email takes trim for one message)",
-			);
-		}
-		const text: ThreadText = includeText ? { trim: trim !== false, budget: config.maxBodyChars } : undefined;
+		const text = textOptions(args, "get_thread", config.maxBodyChars);
 		return withImap(config, (client: ImapFlow): Promise<ThreadResult> =>
 			readThread(client, config, folder, uid, { previews, text }),
 		);

@@ -45,14 +45,14 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | [B75](specs/B75-folder-counts.md) | Merged, #127 |
 | **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | [B109](specs/B109-shared-folders.md) | Merged, #128 |
 | **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | [B76](specs/B76-sender-checks.md) | Merged, #129 |
-| **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | [B77](specs/B77-message-id.md) | Approved, #130 |
-| **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | [B78](specs/B78-sender-stats.md) | Approved, #131 |
-| **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | [B79](specs/B79-keywords.md) | Approved, #132 |
-| **B80** | Create folder, in the organise group (no rename, no delete) | S | [B80](specs/B80-create-folder.md) | Approved, #133 |
-| **B105** | A per-account list of the only folders that `move_email` may move to (`MOVE_TARGETS`, off by default) | S | [B105](specs/B105-move-targets.md) | Approved, #134 |
-| **B108** | Copy an email to another folder of the same account, in the organise group | S | [B108](specs/B108-copy-email.md) | Approved, #135 |
-| **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | [B106](specs/B106-subject-prefixes.md) | Approved, #136 |
-| **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | B81 | To do |
+| **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | [B77](specs/B77-message-id.md) | Merged, #130 |
+| **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | [B78](specs/B78-sender-stats.md) | Merged, #131 |
+| **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | [B79](specs/B79-keywords.md) | Merged, #132 |
+| **B80** | Create folder, in the organise group (no rename, no delete) | S | [B80](specs/B80-create-folder.md) | Merged, #133 |
+| **B105** | A per-account list of the only folders that `move_email` may move to (`MOVE_TARGETS`, off by default) | S | [B105](specs/B105-move-targets.md) | Merged, #134 |
+| **B108** | Copy an email to another folder of the same account, in the organise group | S | [B108](specs/B108-copy-email.md) | Merged, #135 |
+| **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | [B106](specs/B106-subject-prefixes.md) | Merged, #136 |
+| **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | [B81](specs/B81-list-text.md) | Built |
 | **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | B82 | To do |
 | **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | B83 | To do |
 | **B107** | Save a whole email as an `.eml` file in the attachment folder | S | B107 | To do |
@@ -551,3 +551,5 @@ D1–D44 are in `PLAN-2.2.md`, `PLAN-2.3.md` and 3.0's plan; they still apply wh
 | D80 | 2026-12-29 | The owner ("Keep a list of features that need to be backported"): [BACKPORTS.md](BACKPORTS.md) lists what older versions could get, and what was decided on each. |
 | D81 | 2026-12-30 | The owner ("Merge them and delete local and remote branches", then: "Please build the first 3 then stop once they are approved"): #125 and #126 are merged into `backlog-v3.1`; B75, B109 and B76 are built, and work stops when `omp` has approved them. |
 | D82 | 2026-12-30 | The owner ("Merge all three", then: "Lets build the next 7"): #127, #128 and #129 are merged into `backlog-v3.1`; B77, B78, B79, B80, B105, B108 and B106 are built, and work stops when `omp` has approved them. |
+| D83 | 2026-12-30 | The owner ("Merge all seven", then: "Start B81"): #130 to #136 are merged into `backlog-v3.1`, and B81 is built. |
+| D84 | 2026-12-30 | The owner ("Run until the end of the backlog but use the mail servers for testing each task. Also test the ones you have already completed."): every item that is left is built, one after the other, and each item, the merged ones too, is tried on the owner's two mail servers. Only test emails that the test made are changed; a run that sends or deletes for good is still asked for first, and so is each merge. What was tried goes into the item's spec, as passes, failures and counts. |

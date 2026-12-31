@@ -41,28 +41,28 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 
 ### Reading mail
 
-| Setting                        | Default  | What it is                                                                                                                                                                |
-| ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `IMAP_HOST`                    | required | The name of your IMAP server                                                                                                                                              |
-| `IMAP_USER`                    | required | Your user name there, usually your email address                                                                                                                          |
-| `IMAP_PASSWORD`                | none     | The password, best an app password. This or the next one is required; with both, the server doesn't start                                                                 |
-| `IMAP_PASSWORD_CREDENTIAL`     | none     | The name of a [stored password](#passwords), instead of the password itself                                                                                               |
-| `IMAP_PORT`                    | `993`    | The port                                                                                                                                                                  |
-| `IMAP_TLS`                     | `true`   | Encrypt from the start. `false`: connect in plain text and switch to encryption with STARTTLS, as port 143 needs                                                          |
-| `IMAP_REQUIRE_TLS`             | `true`   | With `IMAP_TLS=false`: log in only once STARTTLS has worked. `false` allows a login in plain text: only for a trusted local server                                        |
-| `IMAP_TLS_REJECT_UNAUTHORIZED` | `true`   | Check the server's certificate. `false` only for a server of your own with a self-signed one                                                                              |
-| `IMAP_CONNECTION_TIMEOUT`      | `15000`  | How long to wait for a connection, in milliseconds. See also [reading several accounts](#reading-several-accounts-in-one-call)                                            |
-| `IMAP_AUTH_TIMEOUT`            | none     | The old name of `IMAP_CONNECTION_TIMEOUT`, used when that one isn't set                                                                                                   |
-| `IMAP_SOCKET_TIMEOUT`          | `300000` | How long a command may wait while the server sends nothing, in milliseconds                                                                                               |
-| `IMAP_DRAFTS_FOLDER`           | found    | The Drafts folder, when the server finds the wrong one or none. It goes by the folder's special-use mark, then by common names                                            |
-| `IMAP_SENT_FOLDER`             | found    | The Sent folder, in the same way                                                                                                                                          |
-| `IMAP_TRASH_FOLDER`            | found    | The Trash folder, in the same way                                                                                                                                         |
-| `IGNORE_SENDERS`               | none     | [Senders to leave out](#ignoring-automated-senders) of lists and searches                                                                                                 |
-| `HIDE_AUTOMATED`               | `false`  | [Leave out automated mail](#ignoring-automated-senders) unless a call says otherwise                                                                                      |
-| `AUTHSERV_ID`                  | none     | [The name of the server whose results count](#who-an-email-is-really-from) for SPF, DKIM and DMARC. Gmail needs none                                                      |
-| `SPAM_HEADERS`                 | `false`  | [Show your mail server's spam score](#who-an-email-is-really-from), wherever its filter writes it. `true` only when your mail server has such a filter                    |
-| `MAX_BODY_CHARS`               | `20000`  | Server-wide. How many characters of an email's text, and of its HTML, one call returns: 100 to 100000. Also the budget of [a conversation's texts](#a-whole-conversation) |
-| `IMAP_STATE_DIR`               | none     | Server-wide. A folder in which the server keeps [which mail it has listed](#new-mail-since-the-last-check)                                                                |
+| Setting                        | Default  | What it is                                                                                                                                                                                 |
+| ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `IMAP_HOST`                    | required | The name of your IMAP server                                                                                                                                                               |
+| `IMAP_USER`                    | required | Your user name there, usually your email address                                                                                                                                           |
+| `IMAP_PASSWORD`                | none     | The password, best an app password. This or the next one is required; with both, the server doesn't start                                                                                  |
+| `IMAP_PASSWORD_CREDENTIAL`     | none     | The name of a [stored password](#passwords), instead of the password itself                                                                                                                |
+| `IMAP_PORT`                    | `993`    | The port                                                                                                                                                                                   |
+| `IMAP_TLS`                     | `true`   | Encrypt from the start. `false`: connect in plain text and switch to encryption with STARTTLS, as port 143 needs                                                                           |
+| `IMAP_REQUIRE_TLS`             | `true`   | With `IMAP_TLS=false`: log in only once STARTTLS has worked. `false` allows a login in plain text: only for a trusted local server                                                         |
+| `IMAP_TLS_REJECT_UNAUTHORIZED` | `true`   | Check the server's certificate. `false` only for a server of your own with a self-signed one                                                                                               |
+| `IMAP_CONNECTION_TIMEOUT`      | `15000`  | How long to wait for a connection, in milliseconds. See also [reading several accounts](#reading-several-accounts-in-one-call)                                                             |
+| `IMAP_AUTH_TIMEOUT`            | none     | The old name of `IMAP_CONNECTION_TIMEOUT`, used when that one isn't set                                                                                                                    |
+| `IMAP_SOCKET_TIMEOUT`          | `300000` | How long a command may wait while the server sends nothing, in milliseconds                                                                                                                |
+| `IMAP_DRAFTS_FOLDER`           | found    | The Drafts folder, when the server finds the wrong one or none. It goes by the folder's special-use mark, then by common names                                                             |
+| `IMAP_SENT_FOLDER`             | found    | The Sent folder, in the same way                                                                                                                                                           |
+| `IMAP_TRASH_FOLDER`            | found    | The Trash folder, in the same way                                                                                                                                                          |
+| `IGNORE_SENDERS`               | none     | [Senders to leave out](#ignoring-automated-senders) of lists and searches                                                                                                                  |
+| `HIDE_AUTOMATED`               | `false`  | [Leave out automated mail](#ignoring-automated-senders) unless a call says otherwise                                                                                                       |
+| `AUTHSERV_ID`                  | none     | [The name of the server whose results count](#who-an-email-is-really-from) for SPF, DKIM and DMARC. Gmail needs none                                                                       |
+| `SPAM_HEADERS`                 | `false`  | [Show your mail server's spam score](#who-an-email-is-really-from), wherever its filter writes it. `true` only when your mail server has such a filter                                     |
+| `MAX_BODY_CHARS`               | `20000`  | Server-wide. How many characters of an email's text, and of its HTML, one call returns: 100 to 100000. Also the budget of [a conversation's texts](#the-texts-of-a-conversation-or-a-list) |
+| `IMAP_STATE_DIR`               | none     | Server-wide. A folder in which the server keeps [which mail it has listed](#new-mail-since-the-last-check)                                                                                 |
 
 ### Writing and sending
 
@@ -526,7 +526,7 @@ Except on Gmail, only the email's own folder, Sent and `INBOX` are searched, so 
 
 ## Reading less
 
-Most of a reply is what it repeats: the conversation below it, a signature, "Sent from my iPhone". `get_email` cuts these from the text with `trim: true`. `get_thread` with `include_text: true` gives the text of every email of a conversation in one call, and cuts them unless you say `trim: false`. [Saving tokens](../guide/saving-tokens.md#conversations-and-long-emails) has the sizes measured.
+Most of a reply is what it repeats: the conversation below it, a signature, "Sent from my iPhone". `get_email` cuts these from the text with `trim: true`. `get_thread` with `include_text: true` gives the text of every email of a conversation in one call, and cuts them unless you say `trim: false`. `list_emails` and `search_emails` take `include_text: true` too. [Saving tokens](../guide/saving-tokens.md#conversations-and-long-emails) has the sizes measured.
 
 ### What is cut
 
@@ -554,14 +554,16 @@ Blank lines at the end go after a cut.
 
 A sender can make their own text look like a quote, so that it is cut. They can hide only their own text in this way, and `trim: false` shows it.
 
-### A whole conversation
+### The texts of a conversation or a list
 
-`get_thread` with `include_text: true` adds `text` to each email it lists, which is at most 50. Nothing is marked as read.
+`get_thread`, `list_emails` and `search_emails` with `include_text: true` add `text` to each email they list. Nothing is marked as read.
 
 - **All the texts together have `MAX_BODY_CHARS` characters** (20,000), and the newest emails come first. The email that goes over it is cut (`text_truncated: true`). Every older one has `text_omitted: "result limit"`, and the result has `text_budget_reached: true`.
 - **An email of over 1 MiB** has `text_omitted: "too large"`. `get_email` reads it.
 - **An email that can't be read** has `text_omitted: "failed: <why>"`, and the others still come. A lost connection fails the call.
 - **HTML that is too large or too deep to turn into text** is left out, with the reason in `html_skipped`. See [The text of an email](tool-behaviour.md#the-text-of-an-email).
+- **With `format: "compact"`** the texts stand in `texts`, beside `lines` and in the same order, each with its `uid` (and its `folder` with `all_folders`). A text is never in a line.
+- **With several accounts in one call,** they share the `MAX_BODY_CHARS`, in the order they are read. An account that fails takes nothing from it.
 - They are read ten at a time, and no more once the limit is reached. So an older email has `"result limit"` even when it is also too large.
 
 ## Signature

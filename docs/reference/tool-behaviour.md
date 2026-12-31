@@ -123,7 +123,7 @@ A keyword is a mark of your own on an email, such as `$todo`. `mark_email` sets 
 
 ## The text of an email
 
-`get_email`, `get_draft` and `get_thread` with `include_text` give an email's plain text. When it has only HTML, the text is made from that: each row of a table is a line, with a space between its cells.
+`get_email`, `get_draft`, and `get_thread`, `list_emails` and `search_emails` with `include_text` give an email's plain text. When it has only HTML, the text is made from that: each row of a table is a line, with a space between its cells.
 
 A picture or another file written into the text or the HTML as a long `data:` address has `[left out]` in the place of its bytes.
 
@@ -135,7 +135,7 @@ In a conversation, `has_html: true` marks an email that has HTML but no text, fo
 
 ## Conversations
 
-`get_thread` gives the conversation that an email is in, the oldest first. It lists at most 50 emails: with more, the 50 newest, `truncated: true`, and their number in `total`. [Reading less](configuration.md#a-whole-conversation) says how to get their texts too.
+`get_thread` gives the conversation that an email is in, the oldest first. It lists at most 50 emails: with more, the 50 newest, `truncated: true`, and their number in `total`. [Reading less](configuration.md#the-texts-of-a-conversation-or-a-list) says how to get their texts too.
 
 **On Gmail** (`method: "gmail_thread_id"`) it asks for Gmail's own conversation, in All Mail. The UIDs and folders in the result are those of All Mail. If you start from an email in Spam or Trash, which All Mail leaves out, that email is listed from its own folder.
 

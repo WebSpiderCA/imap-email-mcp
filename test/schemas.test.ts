@@ -67,6 +67,8 @@ const LISTING = {
 	include_ignored: FLAG,
 	hide_automated: FLAG,
 	format: FORMAT,
+	include_text: FLAG,
+	trim: FLAG,
 };
 const GROUP = { type: "string", enum: ["address", "domain"] };
 const BODY_FORMAT = { type: "string", enum: ["text", "markdown"] };
@@ -351,7 +353,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		// These say something only next to another argument, which each refuses to do without.
 		const WITH: Record<string, ToolArgs> = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
 		const switches = args((p) => p.type === "boolean");
-		assert.equal(switches.length, 39);
+		assert.equal(switches.length, 43);
 		for (const [tool, key] of switches) {
 			for (const value of ["true", 1]) {
 				const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], uid: 1, ...WITH[key], [key]: value });
@@ -409,6 +411,21 @@ const LISTED = {
 	has_attachments: FLAG,
 	preview: TEXT,
 };
+/** What include_text adds to a message. */
+const TEXT_FIELDS = {
+	text: TEXT,
+	text_truncated: TRUE,
+	text_omitted: TEXT,
+	trimmed: {
+		type: "object",
+		properties: { quoted: NUMBER, header_block: NUMBER, signature: NUMBER, footer: NUMBER },
+	},
+	text_untrimmed_chars: NUMBER,
+	kept_inline_quotes: TRUE,
+	trim_skipped: TEXT,
+	html_skipped: TEXT,
+	has_html: TRUE,
+};
 /** A message of a read of several folders. */
 const FOUND = { ...LISTED, folder: TEXT, duplicate_message_id: TRUE };
 const ALWAYS = ["uid", "flags", "seen", "flagged"];
@@ -417,11 +434,13 @@ const HIDDEN = {
 	keywords_as: { type: "string", enum: ["imap_keywords", "gmail_labels"] },
 	ignored_hidden: NUMBER,
 	automated_hidden: NUMBER,
+	text_budget_reached: TRUE,
 };
 const COMPACT = {
 	format: { type: "string", const: "compact" },
 	columns: TEXTS,
 	lines: TEXTS,
+	texts: list({ uid: NUMBER, folder: TEXT, ...TEXT_FIELDS }, "uid"),
 };
 const NEW_ONLY = {
 	new_only: TRUE,
@@ -441,7 +460,7 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 			total_matches: NUMBER,
 			scanned: NUMBER,
 			scan_limit_reached: TRUE,
-			messages: list(LISTED, ...ALWAYS),
+			messages: list({ ...LISTED, ...TEXT_FIELDS }, ...ALWAYS),
 			...HIDDEN,
 			...COMPACT,
 			...NEW_ONLY,
@@ -461,7 +480,7 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 			scan_limit_reached: TRUE,
 			structure_unavailable: NUMBER,
 			duplicates_skipped: NUMBER,
-			messages: list(FOUND, ...ALWAYS),
+			messages: list({ ...FOUND, ...TEXT_FIELDS }, ...ALWAYS),
 			...HIDDEN,
 			...COMPACT,
 		},
@@ -496,18 +515,7 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 							scl: { type: "number" },
 						},
 					},
-					text: TEXT,
-					text_truncated: TRUE,
-					text_omitted: TEXT,
-					trimmed: {
-						type: "object",
-						properties: { quoted: NUMBER, header_block: NUMBER, signature: NUMBER, footer: NUMBER },
-					},
-					text_untrimmed_chars: NUMBER,
-					kept_inline_quotes: TRUE,
-					trim_skipped: TEXT,
-					html_skipped: TEXT,
-					has_html: TRUE,
+					...TEXT_FIELDS,
 				},
 				...ALWAYS,
 				"authentication",
@@ -604,6 +612,8 @@ describe("the structured results (B59)", () => {
 			...listings.flatMap((name): Call[] => [
 				[name, { limit: 2 }],
 				[name, { limit: 2, format: "compact" }],
+				[name, { limit: 2, include_text: true }],
+				[name, { limit: 2, format: "compact", include_text: true }],
 			]),
 			["search_emails", { all_folders: true, limit: 2 }],
 			["list_drafts", {}],
