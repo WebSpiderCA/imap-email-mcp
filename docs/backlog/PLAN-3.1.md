@@ -61,7 +61,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B86** | `check_account`: login, latency, capabilities, quota, the special folders found and the Sent-copy decision, with no message content | S | [B86](specs/B86-check-account.md) | Approved, #141 |
 | **B87** | A per-account send limit (`SEND_LIMIT`, messages per hour), so a looping assistant can't flood anyone | S | B87 | To do |
 | **B88** | An audit log of acting tools (`AUDIT_LOG_DIR`, off by default): what was done to which message, never the content, with an optional reason from the assistant | S–M | B88 | To do |
-| **B90** | Send-as aliases: a per-account `SEND_AS` allowlist, and `from` on the composing tools, which must match it; the aliases count as the account's own addresses | S | [B90](specs/B90-send-as.md) | Built |
+| **B90** | Send-as aliases: a per-account `SEND_AS` allowlist, and `from` on the composing tools, which must match it; the aliases count as the account's own addresses | S | [B90](specs/B90-send-as.md) | Approved, #144 |
 | **B110** | An installer file for Claude Desktop (`.mcpb`), attached to each release | M | B110 | To do |
 | **B89** | A live smoke test (`npm run smoke`, never in CI) driving every tool against a real account inside its own scratch folder | M | B89 | To do |
 

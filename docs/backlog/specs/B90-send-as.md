@@ -37,3 +37,5 @@ that it came to, and any other address was refused. Only drafts were made; they 
 - **An address with a domain in other letters** (`xn--...`) was the account's in the setting, and nobody's in a stored draft, which gives the letters. `update_draft` put `EMAIL_FROM` in its place, and `send_draft` gave the server another sender than the header has.
 - **A look-alike,** such as one with a Kelvin sign for the K, was taken for the account's own address. The email still went out from the right one, but someone else's address could be left out of a reply as the owner's. Both are settled by `ownForm`.
 - The nits: a group with one member was taken for one address; a double entry left the list set beside its problem; and the guide's table didn't have `REPLY_FROM_ALIAS`. A comment after a bare address stays its name, as for a recipient.
+
+**Check 1** (f2f84cc): approved. Its one nit, the wording of the cell in the guide's table, is corrected.
