@@ -5,7 +5,7 @@ What this server lets an assistant do with your mail, what each setting opens, a
 ## The short version
 
 1. Leave sending and permanent delete off until you need them. They are off unless you turn them on.
-2. Keep your client's questions on for `send_email`, `send_draft`, `delete_email` and `move_email`. Don't choose "always allow" for these.
+2. Keep your client's questions on for `send_email`, `send_draft`, `delete_email`, `move_email` and `copy_email`. Don't choose "always allow" for these.
 3. Read what the assistant wants to send before you say yes: the recipients, the text and the attachments.
 4. Use an app password, and keep it in your system's password store, as in [Getting started](getting-started.md#3-save-the-password).
 5. Give a job that runs while you are away the reading tools only. See [Jobs that run without you](#jobs-that-run-without-you).
@@ -51,22 +51,24 @@ Claude Code can be told to always ask for certain tools. Put this in the file `.
       "mcp__imap-email__send_email",
       "mcp__imap-email__send_draft",
       "mcp__imap-email__delete_email",
-      "mcp__imap-email__move_email"
+      "mcp__imap-email__move_email",
+      "mcp__imap-email__copy_email"
     ]
   }
 }
 ```
 
-`imap-email` in each line is the name you gave the server. If yours has another name, change it here too. With the [plugin](../../plugin/README.md), the four lines are:
+`imap-email` in each line is the name you gave the server. If yours has another name, change it here too. With the [plugin](../../plugin/README.md), the five lines are:
 
 ```text
 "mcp__plugin_imap-email_imap-email__send_email",
 "mcp__plugin_imap-email_imap-email__send_draft",
 "mcp__plugin_imap-email_imap-email__delete_email",
-"mcp__plugin_imap-email_imap-email__move_email"
+"mcp__plugin_imap-email_imap-email__move_email",
+"mcp__plugin_imap-email_imap-email__copy_email"
 ```
 
-**What you should see:** the four rules in the list that `/permissions` shows. From then on Claude Code asks before each of these tools, also when another rule allows it.
+**What you should see:** the five rules in the list that `/permissions` shows. From then on Claude Code asks before each of these tools, also when another rule allows it.
 
 This follows [Claude Code's page on permissions](https://code.claude.com/docs/en/permissions) (read 2026-12-23). For another client, look in its help for "tool approval".
 
@@ -164,7 +166,7 @@ These only say where your mail is, how you appear, or how much and how long:
 - Your mail servers and login: `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `SMTP_PORT`, `SMTP_USER`. Check the spelling of `IMAP_HOST`: that server gets your password.
 - Your sent mail and folders: `EMAIL_FROM`, `SMTP_SAVE_SENT`, `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER`, `IMAP_TRASH_FOLDER`.
 - Limits: `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `MAX_RECEIVED_BYTES`, `IMAP_CONNECTION_TIMEOUT` (or its old name `IMAP_AUTH_TIMEOUT`), `IMAP_SOCKET_TIMEOUT`.
-- `MOVE_TARGETS`, which only takes folders away: the assistant can [move emails to no others](../reference/configuration.md#where-mail-may-be-moved).
+- `MOVE_TARGETS`, which only takes folders away: the assistant can [move or copy emails to no others](../reference/configuration.md#where-mail-may-be-moved).
 - `IMAP_TOOLS`, which only takes tools away. The tools that stay do all they can: with the drafts alone, the assistant can still read any email by forwarding it into a draft.
 
 ## Jobs that run without you

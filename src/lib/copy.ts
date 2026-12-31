@@ -139,6 +139,8 @@ async function checkCopy(
  * @return A promise of how it ended. It never rejects: a refusal or a lost connection is a `reason`.
  */
 async function tryCopy(client: ImapFlow, uid: number, target: string): Promise<CopyOutcome> {
+	if (!client.usable)
+		return { reason: `The connection was lost before UID ${uid} was copied. Nothing was copied`, isLast: true };
 	let failure = "";
 	try {
 		const res = await client.messageCopy(String(uid), target, { uid: true });
@@ -146,6 +148,9 @@ async function tryCopy(client: ImapFlow, uid: number, target: string): Promise<C
 	} catch (err) {
 		failure = `: ${getErrorMessage(err)}`;
 	}
+	// Before the look at the connection: it may have been lost while imapflow waited, after the server's answer.
+	const wait = askedToWait(client, "COPY", `UID ${uid} was not copied`);
+	if (wait) return { reason: wait.message, isLast: true };
 	if (!client.usable || failure) {
 		const why = client.usable
 			? `Copying UID ${uid} failed${failure}`
@@ -155,8 +160,6 @@ async function tryCopy(client: ImapFlow, uid: number, target: string): Promise<C
 			isLast: true,
 		};
 	}
-	const wait = askedToWait(client, "COPY", `UID ${uid} was not copied`);
-	if (wait) return { reason: wait.message, isLast: true };
 	return {
 		reason: `The server refused to copy UID ${uid} to "${target}"${serverSaid(client, "COPY")}; nothing was copied`,
 		isLast: false,
@@ -176,7 +179,7 @@ const copyForm = (client: ImapFlow): CopyForm => (hasCap(client, "X-GM-EXT-1") ?
  * @param target The folder to copy it to.
  * @return A promise of the result. Rejects as checkCopy, openFolder and assertExists reject, before anything is copied, and with an
  *   ImapError when the server refuses the copy or asks to wait (nothing was copied) or the connection is lost (the copy may be
- *   there).
+ *   there, unless it was lost before).
  */
 export async function copyOne(
 	client: ImapFlow,
@@ -219,6 +222,11 @@ export async function copyMany(
 	const newUids: Record<number, number> = {};
 	let notAttempted: number[] = [];
 	for (const [i, uid] of present.entries()) {
+		// Never sent, so it isn't one that may be there.
+		if (!client.usable) {
+			notAttempted = present.slice(i);
+			break;
+		}
 		const outcome = await tryCopy(client, uid, target);
 		if ("newUid" in outcome) {
 			copied.push(uid);

@@ -98,7 +98,8 @@ type ErrorField =
 	| "originalCode"
 	| "response"
 	| "responseCode"
-	| "serverResponseCode";
+	| "serverResponseCode"
+	| "rejectedFrom";
 
 /**
  * Read a field of a caught value, which may be anything, as `err?.code` reads it.

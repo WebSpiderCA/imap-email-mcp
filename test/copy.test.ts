@@ -2,6 +2,8 @@
 import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { ImapFlow } from "imapflow";
+import { copyMany, copyOne } from "../src/lib/copy.ts";
 import type { CommandHandler, MockFolder, MockPlugin } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor } from "./support/mcp.ts";
 import { hoodiecrow, inspect, MUTATING_COMMANDS, recordCommands, refuse } from "./support/mocks.ts";
@@ -167,5 +169,66 @@ describe("copy_email (B108)", () => {
 		assert.equal((await call(mcp, "copy_email", { uid: 2, target_folder: "Archive" })).error, `Error: ${LOST}`);
 		const many = await call(mcp, "copy_email", { uids: [1, 2, 3], target_folder: "Archive" });
 		assert.deepEqual([many.copied, many.failed, many.not_attempted], [[1], { 2: LOST }, [3]]);
+	});
+
+	it("a copy that isn't sent, since the connection is known to be lost, says that nothing was copied", async () => {
+		/** A stand-in for a client whose connection is lost after `copies` copies. */
+		const losing = (copies: number): ImapFlow => {
+			const client = {
+				usable: true,
+				capabilities: new Map(),
+				list: async () => [
+					{ path: "INBOX", flags: new Set() },
+					{ path: "Archive", flags: new Set() },
+				],
+				mailboxOpen: async () => ({}),
+				search: async () => {
+					client.usable = copies > 0;
+					return [1, 2, 3];
+				},
+				messageCopy: async () => {
+					assert.ok(client.usable, "nothing is sent on a lost connection");
+					client.usable = --copies > 0;
+					return {};
+				},
+			};
+			return client as unknown as ImapFlow;
+		};
+		const config = { folders: { drafts: null, sent: null, trash: null } };
+		await assert.rejects(copyOne(losing(0), config, 2, "INBOX", "Archive"), {
+			message: "The connection was lost before UID 2 was copied. Nothing was copied",
+		});
+		for (const [copies, copied, rest] of [
+			[0, [], [1, 2, 3]],
+			[1, [1], [2, 3]],
+		] as const) {
+			const res = await copyMany(losing(copies), config, [1, 2, 3], "INBOX", "Archive");
+			assert.deepEqual([res.copied, res.failed, res.not_attempted], [copied, undefined, rest]);
+		}
+	});
+
+	it("a server that asks to wait copied nothing, also when it then closes the connection", async (t) => {
+		for (const closes of [false, true]) {
+			/** Asks to wait before UID 2. */
+			const waits: MockPlugin = (server) => {
+				const copy = server.getCommandHandler("UID COPY") as CommandHandler;
+				server.setCommandHandler("UID COPY", (connection, parsed, data, callback) => {
+					if (!/ UID COPY 2 /.test(data)) return copy(connection, parsed, data, callback);
+					const pause = closes ? 60000 : 1;
+					connection.socket.write(
+						`${parsed.tag} BAD Request is throttled. Suggested Backoff Time: ${pause} milliseconds\r\n`,
+					);
+					if (closes) connection.socket.destroySoon();
+					return callback();
+				});
+			};
+			const { mcp } = await connected(t, [waits]);
+			const reason = /^The mail server asks to wait .*, so UID 2 was not copied: try again in a few minutes$/;
+			const many = await call(mcp, "copy_email", { uids: [1, 2, 3], target_folder: "Archive" });
+			assert.deepEqual([many.copied, many.not_attempted], [[1], [3]]);
+			assert.match(many.failed?.[2] ?? "", reason);
+			const one = await call(mcp, "copy_email", { uid: 2, target_folder: "Archive" });
+			assert.match((one.error ?? "").replace("Error: ", ""), reason);
+		}
 	});
 });

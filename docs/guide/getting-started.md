@@ -316,7 +316,7 @@ If you see another message, search [Troubleshooting](troubleshooting.md) for it.
 
 ## What to do next
 
-**Keep the client's questions on.** Clients can ask you before the assistant uses a tool. Keep that for `move_email` and `delete_email`: anyone can send you an email with text that tries to give your assistant orders. [Security](security.md) has more on this, and [Texts for the AI](for-the-ai.md) has rules you can give the assistant.
+**Keep the client's questions on.** Clients can ask you before the assistant uses a tool. Keep that for `move_email`, `copy_email` and `delete_email`: anyone can send you an email with text that tries to give your assistant orders. [Security](security.md) has more on this, and [Texts for the AI](for-the-ai.md) has rules you can give the assistant.
 
 **Sending is off.** The assistant can write a draft, which you send from your own mail program. To let it send, set `ALLOW_SEND` to `true` (in Claude Code, [add the server again](#claude-code)). It can then send email in your name to anyone, and the server doesn't ask you first, so let your client ask every time. Sending also needs the settings for your provider's sending server, which are in [Mail providers](providers.md).
 

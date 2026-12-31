@@ -335,8 +335,8 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				" copied_as says what the copy is: separate_email, or on Gmail gmail_label: there the email is still one, now with that label too, so " +
 				"deleting it in one folder deletes it in both. Not to Trash or Spam; on Gmail nor out of them, nor to its own folders ([Gmail]/...). Copying again makes one more copy: " +
 				`never repeat a copy whose result says that it may be there. With uids (up to ${MAX_BULK}) the result lists copied, not_found (not in the folder, skipped), ` +
-				'failed with a reason per UID ("nothing was copied", or that the copy may be there) and not_attempted (not reached, since the connection was ' +
-				"lost or the server asked to wait). new_uid or new_uids has the copy's UID, or null when the server doesn't give it.",
+				'failed with a reason per UID ("nothing was copied", "was not copied" when the server asks to wait, or that the copy may be there) and not_attempted (not reached, since the connection was ' +
+				"lost or the server asked to wait). new_uid has the copy's UID, or null when the server doesn't give it; new_uids those it gave, by the original's UID, or null.",
 			input: COPY_EMAIL_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
 		},

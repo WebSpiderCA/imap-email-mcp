@@ -46,7 +46,7 @@ An assistant that reads your email also reads text written by strangers, and tha
 
 **What no setting prevents:**
 
-- **An assistant that is fooled by an email can use every tool that is on.** The server can't tell your wish from an email's. So keep your client's question on for `send_email`, `send_draft`, `delete_email` and `move_email`, and read before you say yes.
+- **An assistant that is fooled by an email can use every tool that is on.** The server can't tell your wish from an email's. So keep your client's question on for `send_email`, `send_draft`, `delete_email`, `move_email` and `copy_email`, and read before you say yes.
 - **What the assistant reads leaves your computer.** It goes to the AI model that your client uses. An assistant that also has a browser or can run commands can carry it elsewhere.
 - **The sender's name proves nothing.** The server shows it as written, and doesn't check who really sent an email. It only shows [what your mail server found out](docs/reference/configuration.md#who-an-email-is-really-from).
 

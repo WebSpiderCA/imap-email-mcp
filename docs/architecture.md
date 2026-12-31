@@ -341,9 +341,9 @@ Trusted: you, the settings you give the server, the MCP client, Node.js and the 
 ### What is not covered
 
 - **An assistant that follows an email's instructions can use every tool that is turned on.** With the default settings it can
-  read any folder, write and change drafts, mark mail, and move it, to Trash too. With `ALLOW_SEND` it can send. The server
+  read any folder, write and change drafts, mark mail, copy it, and move it, to Trash too. With `ALLOW_SEND` it can send. The server
   can't tell your wish from an email's. What helps is the approval prompt of your MCP client: keep it on for `send_email`,
-  `send_draft`, `delete_email` and `move_email`.
+  `send_draft`, `delete_email`, `move_email` and `copy_email`.
 - **What the assistant has read can leave by another way.** The server has no say over the assistant's other tools, such as a
   browser or a shell.
 - **`outbox/` is only as closed as your client keeps it.** An assistant that can write files can put one there and attach it.

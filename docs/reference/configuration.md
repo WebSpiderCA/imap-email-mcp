@@ -92,7 +92,7 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 | `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB) |
 | `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                   |
 | `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                 |
-| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved to](#where-mail-may-be-moved), with commas between them                          |
+| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved or copied to](#where-mail-may-be-moved), with commas between them                |
 
 ### Accounts and the log
 

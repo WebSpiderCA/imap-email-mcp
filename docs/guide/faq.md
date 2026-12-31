@@ -8,7 +8,7 @@ For an error message, see [Troubleshooting](troubleshooting.md). For every tool 
 
 Out of the box it can't send at all, and what it deletes goes to Trash. Sending needs `ALLOW_SEND=true`, and deleting for good needs `ALLOW_PERMANENT_DELETE=true`.
 
-Once sending is on, the server doesn't ask you: it does what your MCP client passes on. So keep the client's approval prompt on for `send_email`, `send_draft`, `delete_email` and `move_email`. A safe way to work is to ask for a draft, read it in your mail client, and then have the draft sent as it is.
+Once sending is on, the server doesn't ask you: it does what your MCP client passes on. So keep the client's approval prompt on for `send_email`, `send_draft`, `delete_email`, `move_email` and `copy_email`. A safe way to work is to ask for a draft, read it in your mail client, and then have the draft sent as it is.
 
 ### Does reading an email mark it as read?
 
