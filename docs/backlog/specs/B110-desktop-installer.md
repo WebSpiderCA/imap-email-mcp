@@ -36,3 +36,5 @@ Each release has `imap-email-mcp-<version>.mcpb`. Claude Desktop opens it, shows
 **Full review** (556b06e): approved, with six nits. All are fixed: three sentences that weren't exact (one account, what the list of dependencies is signed for, and what Claude Desktop's Node.js refuses); the dry run also starts when only the form or the start file changes; the test of the installer's files compares every file of each package, where it was content with one; and this file says which tests cover the workflow.
 
 The dry run of the workflow built the installer on GitHub.
+
+**Check 1** (5d4cd65): approved, nothing new. The live test was run again with the installer that GitHub built, and passed on both mail servers.
