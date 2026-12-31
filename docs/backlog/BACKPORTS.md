@@ -30,6 +30,7 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B90 | `SEND_AS`: `from` on the composing tools, one of the addresses that the owner lists | Feature, small: two settings and one argument | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B87 | `SEND_LIMIT`: at most 30 emails in an hour, unless another number is set | Safety, small: one module and one setting. It changes what an existing setup can do, so only if the owner wants it there | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B88 | `AUDIT_LOG_DIR`: one line for each call that changes or sends mail | Feature, small: one new module on the log's file code, one setting, and `reason` on three tools. 2.3.2 and older have no log file to build on | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B110 | The installer for Claude Desktop (`.mcpb`) with each release | Feature, medium: a form, a start file, a build script and the release workflow; nothing in the server itself. A form for an older line has fewer fields | 3.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 (2.x releases aren't made by the workflow) | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.

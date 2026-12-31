@@ -116,7 +116,7 @@ Sending and permanent delete are off anyway. The two `false` lines keep them off
 
 **Other clients:**
 
-- [Claude Desktop](docs/guide/getting-started.md#claude-desktop): a few lines in its settings file.
+- [Claude Desktop](docs/guide/getting-started.md#claude-desktop): an installer that asks for the settings in a form (from 3.1.0 on), or a few lines in its settings file.
 - [Cursor](docs/guide/getting-started.md#cursor), now called Grok Build: the same, in another file.
 - [Any other MCP client](docs/guide/getting-started.md#another-client) that can start a local ("stdio") server.
 - [From a copy of the code](docs/guide/getting-started.md#run-it-from-a-copy-of-the-code), to read or change what you run.

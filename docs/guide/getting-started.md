@@ -14,6 +14,8 @@ Before you install this or any other MCP server, read [Trust, but verify](../../
 
 ## 1. Check that Node.js is installed
 
+For Claude Desktop there is [an installer](#with-the-installer) that needs only step 2.
+
 The server needs [Node.js](https://nodejs.org/) 22.18 or later. Open a terminal (on Windows, PowerShell) and run:
 
 ```bash
@@ -124,6 +126,29 @@ claude mcp remove imap-email -s user
 There is also a [plugin](../../plugin/README.md) for Claude Code, which asks for the settings in a form. Use it or the line above, not both, or Claude gets every tool twice.
 
 ### Claude Desktop
+
+There are two ways. Use one, or Claude gets every tool twice.
+
+#### With the installer
+
+From 3.1.0 on. You need neither Node.js nor a settings file: Claude Desktop brings its own Node.js and asks for the settings in a form. It is for one account, and has only the settings that most people need.
+
+1. On the [releases page](https://github.com/WebSpiderCA/imap-email-mcp/releases), open the newest release and download the file whose name ends in `.mcpb`.
+2. Open the file with Claude Desktop, by a double click. If that does nothing, choose **Settings**, **Extensions**, **Advanced settings**, **Install Extension…** and then the file.
+3. Fill in the form: the **IMAP server**, your **mail login** and the **password**, best an [app password](providers.md). Leave the rest as it is.
+
+**What you should see:** the extension is on, in **Settings**, **Extensions**. Ask Claude to check your mail account.
+
+- **Your password** is kept by Claude Desktop, encrypted by your system ([Claude's help](https://support.claude.com/en/articles/10949351) says how, read 2026-12-31). Or [save it yourself](#3-save-the-password) and give the form the name of the saved credential in place of the password.
+- **A password with a `$` in it** may be refused as wrong: Claude Desktop changes the signs `$$`, `$&`, `` $` `` and `$'` on the way to the server. Use an app password or a saved credential then.
+- **Sending** needs **Allow sending** and, when your provider's SMTP server has another name than its IMAP server, that server and the password for it.
+- **Several accounts:** make an [accounts file](several-accounts.md), choose it in the form, and leave all the rest untouched.
+- **Every other setting,** such as `PDF_TEXT` or `IMAP_TOOLS`, needs the settings file below. Some can also be in an accounts file. Reading PDFs also needs Node.js on your computer: Claude Desktop doesn't lend its own for that.
+- **An update** isn't automatic. Download the new version's file and open it in the same way.
+
+[Checking a release](checking-a-release.md) shows how to see that the file was built from this project's code. It isn't signed in the file format's own way, so Claude Desktop may say that it can't tell who made it.
+
+#### With the settings file
 
 1. Open **Settings** from the app's own **Claude** menu (on a Mac, in the bar at the top of the screen), not the settings of your Claude account. Choose **Developer**, then **Edit Config**. This opens the settings file, **claude_desktop_config.json**. (It is in `%APPDATA%\Claude` on Windows, `~/Library/Application Support/Claude` on macOS and `~/.config/Claude` on Linux.)
 2. If the file is empty or holds only `{}`, replace all of it with this:
