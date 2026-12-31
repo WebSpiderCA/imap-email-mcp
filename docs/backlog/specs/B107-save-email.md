@@ -33,4 +33,6 @@ On Gmail and on a cPanel web host, 2026-12-30, with the built program: all check
 
 - A full-width slash in a subject cut off the name before it. The subject is normalized before its slashes are replaced.
 - Without a date, a subject such as `.` gave a file named `eml`. It is `no subject.eml` now.
-- The nits: `list_attachments`' description, five documents and the architecture's map didn't name `save_email`, and a test passed without the limit on the bytes fetched.
+- The nits: `list_attachments`' description, six documents and the architecture's map didn't name `save_email`, and a test passed without the limit on the bytes fetched.
+
+**Check 1** (417f090): approved. Its one nit, a wrong count in this section, is corrected.

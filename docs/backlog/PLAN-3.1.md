@@ -55,7 +55,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | [B81](specs/B81-list-text.md) | Approved, #137 |
 | **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | [B82](specs/B82-inline-images.md) | Approved, #138 |
 | **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | [B83](specs/B83-attachment-text.md) | Approved, #139 |
-| **B107** | Save a whole email as an `.eml` file in the attachment folder | S | [B107](specs/B107-save-email.md) | Built |
+| **B107** | Save a whole email as an `.eml` file in the attachment folder | S | [B107](specs/B107-save-email.md) | Approved, #140 |
 | **B84** | Bulk-mail markers in lists and reads: `newsletter` or `automated` from the standard headers, the unsubscribe address and RFC 8058 one-click flag (reported, never acted on) | S | B84 | To do |
 | **B85** | Reading real-world mail: `format=flowed` unwrapped, several text parts joined, a bounce's delivery status, encrypted mail said plainly, a forwarded-as-attachment message as the body | M | B85 | To do |
 | **B86** | `check_account`: login, latency, capabilities, quota, the special folders found and the Sent-copy decision, with no message content | S | B86 | To do |
