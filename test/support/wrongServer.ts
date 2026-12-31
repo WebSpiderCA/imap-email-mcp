@@ -21,10 +21,9 @@ const wrongDraft = (from: number): Fault => ({
 		name === "create_draft" && nth >= from ? { ...result, uid: Number(WRONG_UID) } : null,
 });
 
-/** Gives create_folder's answer a path that only ends with the one asked for. */
+/** Gives create_folder's answer another path, which only ends with the folder's own. */
 const longerName = (before: string): Fault => ({
-	result: (name, result, { path }) =>
-		name === "create_folder" ? { ...result, path: `${before}${String(path)}` } : null,
+	result: (name, result) => (name === "create_folder" ? { ...result, path: `${before}${String(result.path)}` } : null),
 });
 
 const FAULTS: Record<string, Fault> = {
