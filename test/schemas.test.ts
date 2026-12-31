@@ -86,7 +86,7 @@ const NEW_MESSAGE = {
 
 /** Every tool's arguments without their descriptions, and those it requires, written out. */
 const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
-	list_folders: [{}],
+	list_folders: [{ counts: FLAG }],
 	list_emails: [
 		{
 			folder: TEXT,
@@ -319,7 +319,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 		// These say something only next to another argument, which each refuses to do without.
 		const WITH: Record<string, ToolArgs> = { reply_all: { reply_to_uid: 1 }, include_attachments: { forward_uid: 1 } };
 		const switches = args((p) => p.type === "boolean");
-		assert.equal(switches.length, 35);
+		assert.equal(switches.length, 36);
 		for (const [tool, key] of switches) {
 			for (const value of ["true", 1]) {
 				const { error = "" } = await call(mcp, tool, { ...NEEDED[tool], uid: 1, ...WITH[key], [key]: value });
