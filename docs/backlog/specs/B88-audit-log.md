@@ -29,3 +29,6 @@ On real servers (2026-12-30, Gmail and a cPanel web host, with test emails of it
 - **The setting** was the first in the list of settings, and not the first in the error, and it was also found inside a folder's name.
 - **A `mark_email` that the server refused whole** was `partial`. It is `failed`, unless one of several changes shows.
 - The nits: a blank folder was no folder, where the tool takes INBOX; arguments that a tool doesn't have were written; and two tests held less than they said.
+
+**Check 1** (9bdbcc0): approved, with one nit, which is fixed: below a cut line, one byte too many went into a file before it was renamed. But CI failed on Linux. A process that looks at the last byte can see another one's line half written there, and it put an empty line in between. No line was lost. A file that doesn't end with a line
+break is now looked at again after 20 ms, and only one that hasn't grown was cut.

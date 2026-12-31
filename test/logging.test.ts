@@ -385,6 +385,39 @@ describe("the log file (B61)", () => {
 		assert.deepEqual([readFileSync(`${path}.1`, "utf8"), readFileSync(path, "utf8")], ["fir", "seventh\n"]);
 	});
 
+	it("a line that another process is just writing isn't taken for one that was cut", (t) => {
+		const path = join(newFolder(), "imap.log");
+		writeFileSync(path, "first ha", { mode: 0o600 });
+		const { readSync } = fs;
+		let isFirstLook = true;
+		t.after(() => {
+			fs.readSync = readSync;
+			syncBuiltinESMExports();
+		});
+		// The other one's line gets its end right after this one's first look.
+		fs.readSync = ((...args: Parameters<typeof readSync>) => {
+			const read = readSync(...args);
+			if (isFirstLook) {
+				isFirstLook = false;
+				fs.appendFileSync(path, "lf\n");
+			}
+			return read;
+		}) as typeof readSync;
+		syncBuiltinESMExports();
+		new LogFile(path).append("second");
+		assert.equal(readFileSync(path, "utf8"), "first half\nsecond\n");
+		fs.appendFileSync(path, "cut");
+		new LogFile(path).append("last");
+		assert.equal(readFileSync(path, "utf8"), "first half\nsecond\ncut\nlast\n");
+	});
+
+	it("below a line that was cut, a line that is just too much for the file is renamed like any other", () => {
+		const path = join(newFolder(), "imap.log");
+		writeFileSync(path, "12345678", { mode: 0o600 });
+		new LogFile(path, 10).append("a");
+		assert.deepEqual([readFileSync(path, "utf8"), readFileSync(`${path}.1`, "utf8")], ["a\n", "12345678"]);
+	});
+
 	it("shared by several processes loses no line when it is renamed", async (t) => {
 		const path = join(newFolder(), "imap.log");
 		const [names, count] = [["a", "b", "c", "d"], 200];

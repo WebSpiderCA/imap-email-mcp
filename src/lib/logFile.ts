@@ -49,6 +49,12 @@ const OTHERS_MODE = 0o077;
 /** The byte that ends each line. */
 const LINE_BREAK = 0x0a;
 
+/** How long a file whose last line has no end is left before it is looked at again, in ms: far longer than one write takes. */
+const LOOK_AGAIN_MS = 20;
+
+/** How often a file that grows meanwhile is looked at. */
+const MAX_LOOKS = 5;
+
 /**
  * For appending, and for reading the last byte; made when missing; never through a link in the last part of the path, and never waiting on a FIFO.
  * Windows has neither O_NOFOLLOW nor O_NONBLOCK: there a link is refused once it is open, before anything is written.
@@ -153,21 +159,30 @@ export class LogFile {
 	 */
 	public append(line: string): void {
 		if (this.tryAppend(line, this.maxBytes)) return;
-		this.rotate(Buffer.byteLength(line) + 1);
+		// With its own line break, and the one that a cut line before it needs.
+		this.rotate(Buffer.byteLength(line) + 2);
 		if (!this.tryAppend(line, this.maxBytes * MAX_OVERSIZE))
 			throw new EmailMcpError(`${this.setting} is full and can't be renamed to its name with .1`);
 	}
 
 	/**
 	 * Whether the file's last line was written only in part, as on a full disk: by this process, by one before it, or by another.
+	 * On Linux a line that another process is writing at this moment can be seen in part too, so the file is looked at again: a line
+	 * that was cut stays as it is.
 	 *
 	 * @param fd The file, open for reading too.
-	 * @param size Its size.
-	 * @return True when it doesn't end with a line break; false for an empty file.
+	 * @return True when it doesn't end with a line break, and doesn't grow; false for an empty file.
 	 */
-	private isLineCut(fd: number, size: number): boolean {
+	private isLineCut(fd: number): boolean {
 		const last = Buffer.alloc(1);
-		return size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== LINE_BREAK;
+		for (let look = 0; look < MAX_LOOKS; look++) {
+			const { size } = fstatSync(fd);
+			if (size === 0 || readSync(fd, last, 0, 1, size - 1) !== 1 || last[0] === LINE_BREAK) return false;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOOK_AGAIN_MS);
+			if (fstatSync(fd).size === size) return true;
+		}
+		// It grows all the time, so others write whole lines.
+		return false;
 	}
 
 	/**
@@ -179,8 +194,9 @@ export class LogFile {
 	 */
 	private tryAppend(line: string, limit: number): boolean {
 		return this.withFile((fd) => {
+			const isCut = this.isLineCut(fd);
 			const { size } = fstatSync(fd);
-			const data = Buffer.from(`${this.isLineCut(fd, size) ? "\n" : ""}${line}\n`, "utf8");
+			const data = Buffer.from(`${isCut ? "\n" : ""}${line}\n`, "utf8");
 			if (this.isFull(size, data.length, limit)) return false;
 			if (writeSync(fd, data) !== data.length) throw new EmailMcpError(`${this.setting} took only part of a line`);
 			return true;
