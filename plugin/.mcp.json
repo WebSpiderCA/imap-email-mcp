@@ -7,7 +7,7 @@
 				"${CLAUDE_PLUGIN_ROOT}",
 				"-y",
 				"--allow-remote=root",
-				"https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"
+				"https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"
 			],
 			"env": {
 				"IMAP_HOST": "${user_config.imap_host}",

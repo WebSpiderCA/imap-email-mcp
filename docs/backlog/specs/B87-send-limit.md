@@ -25,4 +25,4 @@
 
 **Check 1** (15e5ae3): approved, with one nit left for the end of the version.
 
-**Leftover nits:** `configuration.md` says that accounts with the same `SMTP_HOST`, `SMTP_PORT` and `SMTP_USER` share a count. Exact would be: the same sending server and user name, which are `IMAP_HOST` and `IMAP_USER` where the `SMTP_` settings aren't given.
+**Leftover nits (fixed in the sweep):** `configuration.md` says that accounts with the same `SMTP_HOST`, `SMTP_PORT` and `SMTP_USER` share a count. Exact would be: the same sending server and user name, which are `IMAP_HOST` and `IMAP_USER` where the `SMTP_` settings aren't given.

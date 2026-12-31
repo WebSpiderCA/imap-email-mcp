@@ -111,7 +111,8 @@ describe("the installer's file (B110)", () => {
 				.at(-1);
 			if (owner) holds.set(owner, [...(holds.get(owner) ?? []), path.slice(`server/${owner}/`.length)]);
 			else assert.match(path, /^(?:manifest\.json|server\/(?:start\.js|package\.json|LICENSE|dist\/[\w/]+\.js))$/);
-			assert.doesNotMatch(path, /\.(?:ts|cts|mts|map)$|\/\.bin\/|\.\.|\\/);
+			assert.doesNotMatch(path, /\.(?:ts|cts|mts|map)$/);
+			assert.doesNotMatch(path, /\/\.bin\/|\.\.|\\/);
 		}
 		assert.deepEqual([...holds.keys()].sort(), needed.sort());
 		// Every file of each package that Node.js can use, data too: a package can read one that no test here gets to.

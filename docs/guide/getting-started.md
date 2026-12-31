@@ -27,7 +27,7 @@ You should see `v22.18.0` or a higher number. If the number is lower, or the com
 Now see whether the server itself starts:
 
 ```bash
-npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 The first time, this downloads the server. Then you should see:
@@ -96,13 +96,13 @@ Run one line in a terminal.
 On **Windows**, in PowerShell. Keep the quotes around `--`:
 
 ```powershell
-claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false '--' npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 On **macOS and Linux**:
 
 ```bash
-claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+claude mcp add imap-email -s user -e IMAP_HOST=imap.example.com -e IMAP_USER=you@example.com -e IMAP_PASSWORD_CREDENTIAL=imap-email-mcp -e ALLOW_SEND=false -e ALLOW_PERMANENT_DELETE=false -- npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 Each `-e` is one setting. `-s user` makes the server available in all your projects.
@@ -159,7 +159,7 @@ From 3.1.0 on. You need neither Node.js nor a settings file: Claude Desktop brin
      "mcpServers": {
        "imap-email": {
          "command": "npx",
-         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
+         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"],
          "env": {
            "IMAP_HOST": "imap.example.com",
            "IMAP_USER": "you@example.com",
@@ -202,7 +202,7 @@ Cursor's own help now calls it Grok Build. Its settings folder is still named `.
        "imap-email": {
          "type": "stdio",
          "command": "npx",
-         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
+         "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"],
          "env": {
            "IMAP_HOST": "imap.example.com",
            "IMAP_USER": "you@example.com",
@@ -230,7 +230,7 @@ Any client that can start a local MCP server will do. Such a server is also call
 | Name                  | `imap-email`                                                                                                                                         |
 | Type or transport     | `stdio`                                                                                                                                              |
 | Command               | `npx`                                                                                                                                                |
-| Arguments             | Three: `-y`, `--allow-remote=root` and `https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz` |
+| Arguments             | Three: `-y`, `--allow-remote=root` and `https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz` |
 | Environment variables | `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD_CREDENTIAL`                                                                                              |
 
 Many clients read a JSON file like the one under [Claude Desktop](#claude-desktop). Some use another word than `mcpServers`, so follow your client's own example.
@@ -271,7 +271,7 @@ A file can have only one `mcpServers`. If yours has one, add only the `imap-emai
     },
     "imap-email": {
       "command": "npx",
-      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz"],
+      "args": ["-y", "--allow-remote=root", "https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz"],
       "env": {
         "IMAP_HOST": "imap.example.com",
         "IMAP_USER": "you@example.com",
@@ -312,13 +312,13 @@ In PowerShell:
 $env:IMAP_HOST = "imap.example.com"
 $env:IMAP_USER = "you@example.com"
 $env:IMAP_PASSWORD_CREDENTIAL = "imap-email-mcp"
-npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 On macOS and Linux:
 
 ```bash
-IMAP_HOST=imap.example.com IMAP_USER=you@example.com IMAP_PASSWORD_CREDENTIAL=imap-email-mcp npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.0.2/webspiderca-imap-email-mcp-3.0.2.tgz
+IMAP_HOST=imap.example.com IMAP_USER=you@example.com IMAP_PASSWORD_CREDENTIAL=imap-email-mcp npx -y --allow-remote=root https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.0/webspiderca-imap-email-mcp-3.1.0.tgz
 ```
 
 If all is well, you see this line, and the server waits:

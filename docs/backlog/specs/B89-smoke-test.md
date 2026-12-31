@@ -38,4 +38,4 @@ On Gmail and a cPanel web host, 2026-12-31, without sending and with `SMOKE_KEEP
 
 **Check 1** (5794868): approved, with one nit. But CI failed once on Windows: these tests all ran at the same time there, which starved a test of the state lock that measures time. They run two at a time now.
 
-**Leftover nits:** a folder's name in an answer may have anything before the name that was asked for, where only a prefix with its separator is right; and the deletion doesn't look at the name again.
+**Leftover nits (fixed in the sweep):** a folder's name in an answer may have anything before the name that was asked for, where only a prefix with its separator is right; and the deletion doesn't look at the name again. Now the script works out the whole path on its own connection, and takes no other. The deletion only ever gets a path that was taken so.

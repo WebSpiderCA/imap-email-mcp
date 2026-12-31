@@ -453,12 +453,12 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
 - **Audit:** an Opus audit of `main...` the stack head (4 lenses), then its fixes in their own PR with an omp review.
 - **Close:** then the close as above.
 
-### Leftover nits of 3.1's reviews
+### The sweep (2026-12-31)
 
-- B76: of a From with more than 1,000 addresses only the first 1,000 domains are compared, so a Reply-To that is only a later one's counts as differing.
-- B77: `tool-behaviour.md` says that `get_thread` gives `message_id` too; for a header without angle brackets only `get_email` does.
-- B83: blocks of memory under 1 MiB aren't counted in the 512 MiB that a PDF may use together, and the spec doesn't say so.
-- B88: `.env.example` leaves `AUDIT_LOG_DIR` out of the settings that it calls server-wide.
+Started by the owner ("Start the clean-up"). Fixed: every nit of 3.1's reviews (B76, B77, B83, B87, B88 and B89), CodeQL's alert 13 on `test/installer.test.ts`
+(a false alarm, now two plain checks), and of the older ones the wording and an invitation's `method` with a digit in it. `docs/guide/saving-tokens.md` has new sizes: the
+usual list of tools is 62% longer than 3.0.0's. The CHANGELOG has no date for 3.1.0 yet: that, and its pull requests, come with the release. The README has no
+"What's new" line.
 
 ### Sending tested on real accounts (2026-12-31)
 
@@ -471,21 +471,18 @@ files up to the 25 MiB of an email, forwards, conversations of seven emails, dra
 - Gmail puts the account's own address in place of a `SEND_AS` address that isn't confirmed there, and keeps the name.
 - The web host reports no SPF, DKIM or DMARC results, so `authentication` says "not reported by the server".
 
-### Leftover nits from 3.0.1's and 3.0.2's reviews (D75)
+### Known limits, left as they are
 
-Rare cases and wording that the last reviews of 3.0.1 and of the 2.x patch releases found, for the sweep. The four that `pi` left in 3.0.2 are in
-[its plan](PLAN-3.0.2.md#leftover-nits) and belong to the sweep too.
+From the reviews of 3.0.1 and 3.0.2. All are rare, and none loses or misdirects an email without a word but the one with two `From` lines. The recipients' rules get no exceptions
+(AGENTS.md), and a wrong guess at a picture's end would take words away.
 
-- `Ann <ann@x.com (oops <bob>`, with a comment that isn't closed inside the first brackets, is taken as `ann@x.com`; `Ann <foo <bob@x.com>` as `bob@x.com`. The
-  descriptions of `secondAddress` and `parseLine` say otherwise.
 - A picture written into a text or HTML that isn't base64 (an SVG as `data:image/svg+xml,%3Csvg...`) still uses up what is shown. HTML with over 512 KB of
   such a picture between its tags isn't turned into text.
 - Of a picture folded into lines, a last line of fewer than 60 characters stays after `[left out]`: it could be the text after the picture.
 - A preview reads only the first 4 KB of a text, so words after a long picture in it are still missing there.
-- An invitation's `method` with a digit in it is dropped. No standard one has a digit.
-- Wording: `messageParts` doesn't name `method`; `storedSignatureBlocks` doesn't name the signature that starts with a forwarded line; the reference says
-  that a table's cells have a space between them, and with a block in each cell it is a line break.
+- `Ann <foo <bob@x.com>` is taken as `bob@x.com`.
 - A stored draft whose recipient has a comment with an address in single quotes, `Ann <ann@x.com> (was 'ann@old.com')`, is refused since B103, and needs its field given again.
+- Two of `pi`'s in [3.0.2's plan](PLAN-3.0.2.md#leftover-nits): `Dr. ann@example.com <ann@example.org>` without quotes, and an email with two `From` lines.
 
 ## Not in 3.1 (recorded, for a later decision)
 

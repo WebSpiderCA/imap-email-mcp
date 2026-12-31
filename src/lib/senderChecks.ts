@@ -259,7 +259,10 @@ function spamReport(mail: HeaderLines, { hasSpamHeaders }: Trust): SpamReport | 
 /** The most characters of a domain, as DNS has it. */
 const MAX_DOMAIN = 253;
 
-/** The most addresses of a From or Reply-To header that are compared; more in a Reply-To count as leading away. */
+/**
+ * The most addresses of a From or Reply-To header that are compared. With more in a Reply-To, and with one that only a later
+ * address of From is like, the answers count as leading away.
+ */
 const MAX_COMPARED = 1000;
 
 /**

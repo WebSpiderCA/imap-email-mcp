@@ -252,8 +252,8 @@ export function hasMisplacedQuote(value: string): boolean {
  *   address, and refuseNameless refuses it.)
  * @return It, with its brackets, also when it is no address but a remark; undefined when each recipient has one at most, or
  *   the same one twice. What is in quoted strings and closed comments doesn't count, nor do brackets with nothing in them.
- *   After a comment that isn't closed any brackets are too many. Brackets that aren't closed end at the next comma or
- *   semicolon, or with the line; a route's (`<@a.com,...`) at the next `<` or with the line.
+ *   After a comment that isn't closed any brackets are too many. A `<` before the first `>` starts the brackets again, so
+ *   `Ann <foo <bob@x.com>` has only one pair. Brackets that aren't closed end at the next comma or semicolon, or with the line; a route's (`<@a.com,...`) at the next `<` or with the line.
  */
 function secondAddress(line: string): string | undefined {
 	let first: string | undefined; // what this recipient's first brackets hold
@@ -364,7 +364,8 @@ export function addressesIn(entry: string): string[] {
  *   anyone in it, and for an address in the line, outside the
  *   quoted strings, that isn't one of them: two addresses without a comma between them are read as one, or as none
  *   (lostAddress, secondAddress). A second `<...>` in one recipient is refused too,
- *   also when it is no address but a remark; not when it is empty or the same one again.
+ *   also when it is no address but a remark; not when it is empty or the same one again, nor in
+ *   `Ann <foo <bob@x.com>`, which has one pair.
  *   Also for a line with a double quote out of place (hasMisplacedQuote), and for an address with a single quote in front of it
  *   and other words beside it (halfQuoted).
  */

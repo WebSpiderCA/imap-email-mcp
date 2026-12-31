@@ -35,7 +35,7 @@ type BodyPart = {
  * An entry of messageParts' attachments: every leaf that is not the body text, in walk order. `index` is 0-based, the
  * same for the same message every time. `size` is in bytes as stored (transfer-encoded), as the structure gives it.
  * `embedded` is true only for an embedded image; `charset` is present only when the part names one that is a bare
- * token (CHARSET); `body_part` (more of the body) and `signature` (a multipart/signed signature) are present, and
+ * token (CHARSET), and `method` only for a calendar file that names one (calendarMethod); `body_part` (more of the body) and `signature` (a multipart/signed signature) are present, and
  * true, only for those entries, which are listed but are not attachments; so is `delivery_status` (a report on an email's
  * delivery), which a forward carries all the same (B85). Filenames and types are the sender's text:
  * data, never a path.
@@ -169,7 +169,7 @@ export const PART_NUMBER = /^[1-9]\d*(\.[1-9]\d*)*$/;
  *   attachments lists every other leaf in walk order, embedded images included: { index (0-based, the same for the
  *   same message every time), part, filename, content_type, size (bytes as stored, transfer-encoded), encoding,
  *   disposition, embedded (true only for an embedded image), charset (when the part names one that is a bare token),
- *   body_part: true (a further text/plain or text/html part with no filename, not marked attachment: more of the
+ *   method (a calendar file's, as calendarMethod gives it), body_part: true (a further text/plain or text/html part with no filename, not marked attachment: more of the
  *   body), signature: true (a multipart/signed signature part), delivery_status: true (a multipart/report's own part) }. The last three are listed, with their index, but are
  *   not attachments (2.1.1, CO1). Filenames and types are the sender's text: data, never a path. Throws nothing for a
  *   structure imapflow parsed (a hand-made one whose type can't be made a string, or whose childNodes can't be
@@ -537,10 +537,10 @@ export const CHARSET = /^[a-z0-9][a-z0-9!#$%&'+^_`{}~.-]{0,39}$/i;
  *
  * @param type The part's type, in lower case.
  * @param method Its `method` parameter, or undefined (untrusted).
- * @return The method, such as REQUEST; undefined for another type, and for what isn't one word of letters and dashes.
+ * @return The method, such as REQUEST; undefined for another type, and for what isn't one word of letters, digits and dashes.
  */
 export const calendarMethod = (type: string, method: unknown): string | undefined =>
-	type === "text/calendar" && typeof method === "string" && /^[a-z-]{1,40}$/i.test(method) ? method : undefined;
+	type === "text/calendar" && typeof method === "string" && /^[a-z\d-]{1,40}$/i.test(method) ? method : undefined;
 
 /** The named references an attribute value decodes (decodeEntities's pattern), in lower case. */
 type AttributeEntity = "amp" | "quot" | "apos" | "lt" | "gt";

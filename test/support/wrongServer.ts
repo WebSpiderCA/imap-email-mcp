@@ -21,8 +21,16 @@ const wrongDraft = (from: number): Fault => ({
 		name === "create_draft" && nth >= from ? { ...result, uid: Number(WRONG_UID) } : null,
 });
 
+/** Gives create_folder's answer another path, which only ends with the folder's own. */
+const longerName = (before: string): Fault => ({
+	result: (name, result) => (name === "create_folder" ? { ...result, path: `${before}${String(result.path)}` } : null),
+});
+
 const FAULTS: Record<string, Fault> = {
 	"another folder": { result: (name, result) => (name === "create_folder" ? { ...result, path: "Empty" } : null) },
+	"a longer name": longerName("Old"),
+	"in another folder": longerName("Old/"),
+	"in another folder, with dots": longerName("INBOX.Old."),
 	"another draft": wrongDraft(1),
 	"another draft to send": wrongDraft(2),
 	"no folders": { result: (name, result) => (name === "check_account" ? { ...result, folders: {} } : null) },
