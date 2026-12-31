@@ -26,8 +26,8 @@ export type MockFolder = {
 	folders?: Record<string, MockFolder>;
 };
 
-/** The storage a server starts with: INBOX and the namespaces (`""`, `"INBOX."`), by name. */
-export type MockStorage = Record<string, MockFolder & { separator?: string }>;
+/** The storage a server starts with: INBOX and the namespaces (`""`, `"INBOX."`), by name; `type` is whose one is. */
+export type MockStorage = Record<string, MockFolder & { separator?: string; type?: "personal" | "user" | "shared" }>;
 
 /** A stored message of a running server. */
 export type StoredMessage = {

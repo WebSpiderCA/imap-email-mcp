@@ -532,7 +532,7 @@ describe("a namespace-prefixed server: Trash and a move's source by any spelling
 			const storage = {
 				INBOX: { messages: msgs("in") },
 				"INBOX.": {
-					type: "personal",
+					type: "personal" as const,
 					separator: ".",
 					folders: {
 						Trash: { messages: msgs("tr") },

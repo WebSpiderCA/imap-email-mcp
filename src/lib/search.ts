@@ -10,6 +10,7 @@ import type {
 	FetchQueryObject,
 	ImapFlow,
 	ImapResponse,
+	ListResponse,
 	MailboxObject,
 	SearchObject,
 } from "imapflow";
@@ -18,6 +19,7 @@ import type { SearchAttribute } from "imapflow/lib/search-compiler.js";
 // (B12, CO5)
 import { EXPANDED_RANGE_LIMIT, isValidSequenceValue } from "imapflow/lib/tools.js";
 import { searchCompiler } from "imapflow/lib/search-compiler.js";
+import { specialUse } from "imapflow/lib/special-use.js";
 
 import type { AccountConfig, ListingFormat } from "../types/index.ts";
 import { AUTOMATED_SEARCH } from "./automated.ts";
@@ -39,6 +41,7 @@ import { hasCap, listedFolder, searchUids } from "./imapClient.ts";
 import { DATE_BATCH, type MatchCounts, matchScan, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";
+import { listShared, ownerOf } from "./sharedFolders.ts";
 
 /** The client fetchByUid and fetchPreviews FETCH with: imapflow's, of which only fetchAll is used. */
 type FetchClient = Pick<ImapFlow, "fetchAll">;
@@ -141,6 +144,12 @@ type ListOptions = {
 	format?: ListingFormat | undefined;
 };
 
+/** searchAllFolders' options: listMessages', and whether folders outside the account's own tree are searched too (default false). */
+type AllFoldersOptions = ListOptions & { shared?: boolean | undefined };
+
+/** The folders an all-folder search covers, whether there were more, and how many shared ones it leaves out. */
+type SearchedFolders = { folders: string[]; more: boolean; sharedSkipped: number };
+
 /** One folder's listing (listMessages): total_matches or the scan's counts, the hidden counts, the messages. */
 type FolderListing = MatchCounts & HiddenCounts & Presented;
 
@@ -188,6 +197,7 @@ type Candidate = {
 type AllFoldersListing = {
 	folders_searched: string[];
 	folder_limit_reached?: true;
+	shared_folders_skipped?: number;
 	folders_failed?: FolderFailure[];
 	folders_not_scanned?: string[];
 	folders_by_uid?: string[];
@@ -754,39 +764,51 @@ export const arrival = (msg: Pick<FetchMessageObject, "internalDate" | "envelope
 
 /**
  * The folders an all-folder search covers: every selectable folder except Trash and Junk (by special use, which
- * imapflow also infers from common names, or IMAP_TRASH_FOLDER), INBOX first, at most MAX_SEARCH_FOLDERS.
+ * imapflow also infers from common names, or IMAP_TRASH_FOLDER), INBOX first, at most MAX_SEARCH_FOLDERS. Folders outside
+ * the account's own tree (sharedFolders.ts) come last, and only when they are asked for: there can be very many.
  *
  * @param client The connected client.
  * @param config The account's config (its Trash override is read).
- * @return A promise of the folders' paths and `more` (true when more than MAX_SEARCH_FOLDERS were left out). It
- *   rejects as imapflow's list rejects.
+ * @param shared Whether to search the folders outside the account's own tree too.
+ * @return A promise of the folders' paths, `more` (true when more than MAX_SEARCH_FOLDERS were left out) and
+ *   `sharedSkipped`, how many shared folders were left out, of those that the server lists with the account's own. It
+ *   rejects as imapflow's list, listedFolder and listShared reject.
  */
 async function searchableFolders(
 	client: ImapFlow,
 	config: Pick<AccountConfig, "folders">,
-): Promise<{ folders: string[]; more: boolean }> {
+	shared: boolean,
+): Promise<SearchedFolders> {
 	const listed = await client.list();
+	// A shared folder whose path also means one of the account's own can't be opened (listShared).
+	const others = shared
+		? (await listShared(client, listed)).filter(({ isClear }) => isClear).map(({ box }) => box)
+		: listed.filter((b) => ownerOf(client, b.path) !== undefined);
 	const { trash } = config.folders;
 	// The setting may name Trash without the server's prefix, or in another case, as a delete also takes it.
 	const trashPath = trash
-		? listedFolder(
-				client,
-				listed.map((b) => b.path),
-				trash,
-			)
+		? await listedFolder(client, [...new Set([...listed, ...others].map((b) => b.path))], trash)
 		: undefined;
-	const boxes = listed.filter(
-		(b) =>
-			!hasFlag(b.flags, "\\Noselect") &&
-			!hasFlag(b.flags, "\\NonExistent") &&
-			b.specialUse !== "\\Trash" &&
-			b.specialUse !== "\\Junk" &&
-			b.path !== trashPath,
-	);
+	/** Whether a folder can be opened and isn't Trash or Junk, by the use given. */
+	const isSearched = (b: ListResponse, use: string | null | undefined): boolean =>
+		!hasFlag(b.flags, "\\Noselect") &&
+		!hasFlag(b.flags, "\\NonExistent") &&
+		use !== "\\Trash" &&
+		use !== "\\Junk" &&
+		b.path !== trashPath;
+	const boxes = listed.filter((b) => ownerOf(client, b.path) === undefined && isSearched(b, b.specialUse));
+	// Only the account's own have a special use in the list, so for the others each one's flags and name are asked.
+	const chosen = others.filter((b) => isSearched(b, specialUse(true, b).flag));
 	/** Whether a folder is INBOX, a name that counts in any case. */
 	const isInbox = (b: { path: string }): boolean => String(b.path).toUpperCase() === "INBOX";
-	const ordered = [...boxes.filter(isInbox), ...boxes.filter((b) => !isInbox(b))].map((b) => b.path);
-	return { folders: ordered.slice(0, MAX_SEARCH_FOLDERS), more: ordered.length > MAX_SEARCH_FOLDERS };
+	const ordered = [...boxes.filter(isInbox), ...boxes.filter((b) => !isInbox(b)), ...(shared ? chosen : [])].map(
+		(b) => b.path,
+	);
+	return {
+		folders: ordered.slice(0, MAX_SEARCH_FOLDERS),
+		more: ordered.length > MAX_SEARCH_FOLDERS,
+		sharedSkipped: shared ? 0 : chosen.length,
+	};
 }
 
 /**
@@ -811,7 +833,8 @@ async function searchableFolders(
  * @param config The account's config (its Trash override, and the tests' dateFetchLimit and sortMessageLimit).
  * @param query The search, as imapflow takes it.
  * @param limit The most messages listed, over all folders.
- * @param options `previews` (default true), `scan` (matchScan's), `rules` (default none) and `format`.
+ * @param options `previews` (default true), `scan` (matchScan's), `rules` (default none), `format`, and `shared` (default
+ *   false): whether folders outside the account's own tree are searched too.
  * @return A promise of the listing. It rejects as searchableFolders rejects; with a folder's error when the
  *   connection is no longer usable after it; as mailboxOpen and fetchPreviews reject for the previews; and with
  *   TypeError when `options` is null.
@@ -821,9 +844,9 @@ export async function searchAllFolders(
 	config: Pick<AccountConfig, "folders" | "dateFetchLimit" | "sortMessageLimit">,
 	query: SearchObject,
 	limit: number,
-	{ previews = true, scan, rules = [], format }: ListOptions = {},
+	{ previews = true, scan, rules = [], format, shared = false }: AllFoldersOptions = {},
 ): Promise<AllFoldersListing> {
-	const { folders, more } = await searchableFolders(client, config);
+	const { folders, more, sharedSkipped } = await searchableFolders(client, config, shared);
 	const candidates: Candidate[] = [];
 	const searched: string[] = [];
 	const failed: FolderFailure[] = [];
@@ -905,6 +928,7 @@ export async function searchAllFolders(
 	return {
 		folders_searched: searched,
 		...(more ? { folder_limit_reached: true } : {}),
+		...(sharedSkipped ? { shared_folders_skipped: sharedSkipped } : {}),
 		...(failed.length ? { folders_failed: failed } : {}),
 		...(notScanned.length ? { folders_not_scanned: notScanned } : {}),
 		...(byUid.length ? { folders_by_uid: byUid } : {}),
