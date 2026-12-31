@@ -37,6 +37,7 @@ Set each one named. Every account needs `IMAP_HOST`, `IMAP_USER`, and `IMAP_PASS
 
 ```text
 <setting> must be a positive whole number (got "<value>")
+SEND_LIMIT must be 0 or a positive whole number (got "<value>")
 <setting> must be at most <n> (got "<value>")
 <setting> must be true or false (got "<value>")
 <setting> must be true, or exactly false (lower case, no spaces) (got "<value>")
@@ -771,6 +772,14 @@ EMAIL_FROM has no address to send from
 ```
 
 Set `EMAIL_FROM` to an address, such as `Your Name <you@example.com>`.
+
+### Too many emails in an hour
+
+```text
+This account's sending login has sent <n> emails within an hour, and SEND_LIMIT is <limit>: nothing was sent. The next one can be sent in <minutes> minutes (<time>). …
+```
+
+Wait until then, or set [`SEND_LIMIT`](../reference/configuration.md#how-many-emails-can-be-sent) to a higher number and restart the client. If you didn't ask for that many emails, look into Sent first.
 
 ### The sender is refused
 

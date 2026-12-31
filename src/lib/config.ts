@@ -141,14 +141,15 @@ const MAX_PORT = 65535;
 const MAX_TIMEOUT = 2147483647;
 
 /**
- * A positive whole number from the environment; anything else is reported by validateConfig.
+ * A positive whole number from the environment, or 0 where `min` allows it; anything else is reported by validateConfig.
  *
  * @param env The environment (or one account's settings).
  * @param name The variable.
- * @param fallback The result when the variable is unset, null or blank, or not a positive whole number.
+ * @param fallback The result when the variable is unset, null or blank, or not such a number.
  * @param invalid The settings that were not valid: a line naming the variable and its value as written is added when
- *   it is not a positive whole number written in digits (trimmed): 1e3, 0x10, 1.5, 0 and -1 are not; or is over `max`.
+ *   it is not one written in digits (trimmed): 1e3, 0x10, 1.5 and -1 are not, nor is 0 unless `min` is 0; or is over `max`.
  * @param max The largest number it takes (Number.MAX_SAFE_INTEGER by default).
+ * @param min The smallest: 1 by default, or 0 for a setting that 0 turns off.
  * @return The number; else the fallback. Throws TypeError when the value can't be made text (outside its type).
  */
 function envInt(
@@ -157,13 +158,18 @@ function envInt(
 	fallback: number,
 	invalid: string[],
 	max: number = Number.MAX_SAFE_INTEGER,
+	min: 0 | 1 = 1,
 ): number {
 	const raw = env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
 	const text = String(raw).trim();
 	const n = Number(text);
-	if (!/^\d+$/.test(text) || !Number.isSafeInteger(n) || n < 1) {
-		invalid.push(`${name} must be a positive whole number (got "${raw}")`);
+	if (!/^\d+$/.test(text) || !Number.isSafeInteger(n) || n < min) {
+		invalid.push(
+			min
+				? `${name} must be a positive whole number (got "${raw}")`
+				: `${name} must be 0 or a positive whole number (got "${raw}")`,
+		);
 		return fallback;
 	}
 	if (n > max) {
@@ -286,6 +292,12 @@ function envIgnoreSenders(env: NodeJS.ProcessEnv, invalid: string[]): string[] |
 	for (const [n, problem] of problems) invalid.push(`IGNORE_SENDERS entry ${n} ${problem}`);
 	return problems.length ? null : entries;
 }
+
+/** SEND_LIMIT's default (B87): the owner's choice (D46), more than one person writes in an hour. */
+const DEFAULT_SEND_LIMIT = 30;
+
+/** The highest SEND_LIMIT: the times of as many emails are kept. More than that is no limit, which is 0. */
+const MAX_SEND_LIMIT = 10_000;
 
 /** The most addresses SEND_AS takes (B90): the error for another address lists each. */
 export const MAX_SEND_AS = 20;
@@ -597,6 +609,7 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 		},
 		from: from === undefined ? (smtpUser ?? imapUser) : quotedSender(from),
 		sendAs: envSendAs(env, invalid),
+		sendLimit: envInt(env, "SEND_LIMIT", DEFAULT_SEND_LIMIT, invalid, MAX_SEND_LIMIT, 0),
 		replyFromAlias: envTrueFalse(env, "REPLY_FROM_ALIAS", false, invalid),
 		allowSend: envSwitch(env, "ALLOW_SEND", invalid),
 		allowPermanentDelete: envSwitch(env, "ALLOW_PERMANENT_DELETE", invalid),

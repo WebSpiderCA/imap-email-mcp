@@ -38,6 +38,7 @@ cut with.
 - **Newsletters and automatic mail are marked** in lists, conversations and `get_email`, with `bulk: "newsletter"` or `"automated"`, by the headers that `hide_automated` goes by (but `Auto-Submitted: no` gives no mark). `get_email` also gives the sender's unsubscribe addresses. The server never uses them. (B84)
 - **Bounces, encrypted mail and forwarded emails are read for what they are.** `delivery_status` says which address a bounce is about and why, `encrypted` that an email can't be read here, and an email that only carries another one shows that one's text. A bounce's report no longer counts as an attachment. (B85)
 - **Sending from another address of yours.** `SEND_AS` lists them, and `send_email`, `create_draft` and `update_draft` then take `from`, one of these. Any other is refused. With `REPLY_FROM_ALIAS=true` a reply is from the address that the email came to. Without `SEND_AS`, every email is from `EMAIL_FROM`, as before. (B90)
+- **At most 30 emails in an hour** are sent for an account that may send, so that an assistant that goes wrong can't send without end. `SEND_LIMIT` sets another number, and `0` takes the limit away. This changes what an existing setup with `ALLOW_SEND=true` can do. (B87)
 
 ### Changed
 

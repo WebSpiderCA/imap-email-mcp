@@ -416,7 +416,11 @@ describe("several accounts: the accounts file (B21)", () => {
 				`account "work" (IMAP_ACCOUNTS_FILE): SMTP_PORT must be a positive whole number (got ${JSON.stringify(String(value))})`,
 			]);
 		}
-		assert.deepEqual(fileProblems({ accounts: { work: { ...fileAccount, IMAP_PORT: 993 } } }), []);
+		assert.deepEqual(fileProblems({ accounts: { work: { ...fileAccount, SEND_LIMIT: 1.5 } } }), [
+			'account "work" (IMAP_ACCOUNTS_FILE): SEND_LIMIT must be 0 or a positive whole number (got "1.5")',
+		]);
+		for (const extra of [{ IMAP_PORT: 993 }, { SEND_LIMIT: 0 }])
+			assert.deepEqual(fileProblems({ accounts: { work: { ...fileAccount, ...extra } } }), []);
 	});
 
 	it("a relative, missing, unreadable, oversized, non-UTF-8 or invalid file, or the wrong shape, is refused", () => {

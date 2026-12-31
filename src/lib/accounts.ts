@@ -108,6 +108,7 @@ export const ACCOUNT_SETTINGS = {
 	EMAIL_FROM: "string",
 	SEND_AS: "string",
 	REPLY_FROM_ALIAS: "boolean",
+	SEND_LIMIT: "number",
 	ALLOW_SEND: "boolean",
 	ALLOW_PERMANENT_DELETE: "boolean",
 	SMTP_SAVE_SENT: "string",
@@ -152,6 +153,9 @@ export const ACCOUNT_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** Names no account may take: `all` is what B22's read tools take for every account. */
 const RESERVED_NAMES = new Set(["all"]);
+
+/** The number settings that 0 turns off: config.ts takes 0 for them, and for no other. */
+const ZERO_SETTINGS: ReadonlySet<string> = new Set(["SEND_LIMIT"]);
 
 /** The accounts file is opened read-only and never waits on a FIFO (where the platform has O_NONBLOCK). */
 const READ_FILE = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
@@ -649,7 +653,8 @@ function readAccountsFile(path: string): FileResult {
 				// The typeof is for the compiler: the value's kind is the setting's, a number.
 				const limit =
 					typeof value === "number" && value > Number.MAX_SAFE_INTEGER ? ` of at most ${Number.MAX_SAFE_INTEGER}` : "";
-				problem = `${key} must be a positive whole number${limit} (got ${quoted(value)})`;
+				const zero = ZERO_SETTINGS.has(key) ? "0 or " : "";
+				problem = `${key} must be ${zero}a positive whole number${limit} (got ${quoted(value)})`;
 			}
 			if (problem) {
 				problems.push(`${label}: ${problem}`);
