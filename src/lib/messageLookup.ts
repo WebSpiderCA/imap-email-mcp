@@ -4,14 +4,14 @@
  * @license MIT
  */
 
-import type { FetchMessageObject, ImapFlow } from "imapflow";
+import type { ImapFlow } from "imapflow";
 
 import type { AccountConfig } from "../types/index.ts";
 import { getErrorMessage, InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { type FolderFailure, THREAD_ID } from "./headerThread.ts";
 import { searchUids } from "./imapClient.ts";
-import { copyShape, firstId, messageIdOf } from "./messageIds.ts";
+import { copyShape, messageIdOf, ownId } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
 import { arrival, searchableFolders } from "./search.ts";
 
@@ -65,9 +65,6 @@ export function parseMessageId(value: string): string {
 	return id;
 }
 
-/** An email's Message-ID as get_email and get_thread give it: the first in the header, or all of it where the brackets are missing. */
-const idOf = (msg: FetchMessageObject): string => firstId(messageIdOf(msg)) ?? `<${messageIdOf(msg)}>`;
-
 /**
  * The emails in one folder whose Message-ID is this one.
  *
@@ -85,7 +82,7 @@ async function copiesIn(client: ImapFlow, folder: string, id: string): Promise<{
 	const rows = await fetchByUid(client, uids.slice(0, MAX_CHECKED), { envelope: true, internalDate: true });
 	return {
 		copies: rows
-			.filter((msg) => idOf(msg) === id)
+			.filter((msg) => ownId(messageIdOf(msg)) === id)
 			.map((msg) => ({ folder, uid: msg.uid, arrived: arrival(msg), shape: copyShape(msg) })),
 		unchecked: Math.max(0, uids.length - MAX_CHECKED),
 	};

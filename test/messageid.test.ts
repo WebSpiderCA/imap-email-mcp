@@ -94,9 +94,15 @@ describe("get_email by message_id (B77)", () => {
 	});
 
 	it("finds an email by the ID that get_email and get_thread give for it, whatever else its header has", async (t) => {
-		const headers = ["<c@example.com> (a comment)", "no-brackets@example.com", "<two@example.com> <three@example.com>"];
+		const headers = [
+			"<c@example.com> (a comment)",
+			"no-brackets@example.com",
+			"<two@example.com> <three@example.com>",
+			"no-brackets-either@example.com (a comment)",
+			`<${"a".repeat(950)}@example.com> <after-a-long-one@example.com>`,
+		];
 		const mcp = await connected(t, { INBOX: headers.map((id) => mail(id, 1)) });
-		for (const uid of [1, 2, 3]) {
+		for (const uid of headers.map((_, i) => i + 1)) {
 			const { message_id = "" } = await call(mcp, "get_email", { uid });
 			assert.match(message_id, /^<[^<> ]+>$/);
 			assert.equal((await call(mcp, "get_email", { message_id })).uid, uid, message_id);
