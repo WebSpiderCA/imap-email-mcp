@@ -27,7 +27,7 @@ import { STATE_FILE, stateDirProblem } from "./checkState.ts";
 import { ownAddresses } from "./compose.ts";
 import { logFileNames, logFileProblem } from "./logFile.ts";
 import { LOG_LEVELS, Logger } from "./logger.ts";
-import { quotedSender, senderAddress } from "./recipients.ts";
+import { parseSender, quotedSender, senderAddress } from "./recipients.ts";
 import { readSignature } from "./signatureFile.ts";
 import { LOCK_FOLDER } from "./stateLock.ts";
 import { MAX_CHARS_CEILING, MIN_CHARS } from "./validation.ts";
@@ -287,6 +287,50 @@ function envIgnoreSenders(env: NodeJS.ProcessEnv, invalid: string[]): string[] |
 	return problems.length ? null : entries;
 }
 
+/** The most addresses SEND_AS takes (B90): the error for another address lists each. */
+export const MAX_SEND_AS = 20;
+
+/** What separates SEND_AS's entries: a comma outside a quoted name. */
+const SEND_AS_ENTRY = /(?:"(?:[^"\\]|\\.)*"|[^",])+/g;
+
+/**
+ * SEND_AS (B90): the addresses the account may send as beside EMAIL_FROM's, comma-separated, each with a name if wanted. A
+ * bad entry is reported by validateConfig by its position, never its text; the list is then null.
+ *
+ * @param env The account's settings.
+ * @param invalid The problems found so far, which gets a line for each bad entry, or for too many.
+ * @return The addresses with their names ("" for none), in order; null when unset, blank or bad.
+ */
+function envSendAs(env: NodeJS.ProcessEnv, invalid: string[]): AccountConfig["sendAs"] {
+	const raw = envText(env, "SEND_AS");
+	if (raw === undefined) return null;
+	const entries = raw.match(SEND_AS_ENTRY) ?? [];
+	if (entries.length > MAX_SEND_AS) {
+		invalid.push(`SEND_AS has ${entries.length} addresses; the most is ${MAX_SEND_AS}`);
+		return null;
+	}
+	// A comma more than there are entries is an empty one, and what the pattern leaves out is a quote without its pair.
+	if (entries.join(",") !== raw || entries.some((entry) => !entry.trim())) {
+		invalid.push(
+			"SEND_AS has an empty entry (two commas together, or one at the start or end) or a double quote without its pair",
+		);
+		return null;
+	}
+	const found: NonNullable<AccountConfig["sendAs"]> = [];
+	for (const [i, entry] of entries.entries()) {
+		try {
+			const { name, address } = parseSender(quotedSender(entry.trim()));
+			if (found.some((a) => a.address.toLowerCase() === address.toLowerCase()))
+				invalid.push(`SEND_AS entry ${i + 1} is there twice`);
+			found.push({ name, address });
+		} catch {
+			// The parser's error quotes the entry, which a startup message doesn't.
+			invalid.push(`SEND_AS entry ${i + 1} isn't one address, such as sales@example.com or Sales <sales@example.com>`);
+		}
+	}
+	return found.length === entries.length ? found : null;
+}
+
 /** The most folders MOVE_TARGETS takes (B105): the tools' descriptions name each. */
 export const MAX_MOVE_TARGETS = 50;
 
@@ -464,6 +508,8 @@ export function toolView(config: Config): ToolConfig {
 		accountMoveTargets: hasOneList ? [] : listed,
 		// list_emails' and search_emails' ignore-list sentence (2.3 review): true when any account has IGNORE_SENDERS, not the list.
 		anyIgnoreSenders: accounts.some((a) => (a.ignoreSenders?.length ?? 0) > 0),
+		// The composing tools' from (B90).
+		sendAs: accounts.some((a) => a.sendAs),
 		// unanswered's word on the other accounts' mail (B67).
 		severalAccounts: accounts.length > 1,
 		attachmentDir: withDir.length > 0,
@@ -549,6 +595,8 @@ function loadOne(env: NodeJS.ProcessEnv): AccountConfig {
 			requireTls: envTrueFalse(env, "SMTP_REQUIRE_TLS", true, invalid),
 		},
 		from: from === undefined ? (smtpUser ?? imapUser) : quotedSender(from),
+		sendAs: envSendAs(env, invalid),
+		replyFromAlias: envTrueFalse(env, "REPLY_FROM_ALIAS", false, invalid),
 		allowSend: envSwitch(env, "ALLOW_SEND", invalid),
 		allowPermanentDelete: envSwitch(env, "ALLOW_PERMANENT_DELETE", invalid),
 		saveSent: (envName(env, "SMTP_SAVE_SENT") ?? "auto").toLowerCase(),
@@ -806,6 +854,9 @@ function configProblems(config: Config, { account = true, server = true }: Probl
 				"EMAIL_FROM must hold an address while ALLOW_SEND is on, such as Your Name <you@example.com> (when it isn't set, the " +
 					"sender is SMTP_USER or IMAP_USER, which must then be an address)",
 			);
+		}
+		if (config.replyFromAlias && !config.sendAs && !config.invalid.some((line) => line.startsWith("SEND_AS"))) {
+			problems.push("REPLY_FROM_ALIAS=true needs SEND_AS, the addresses that a reply may be from");
 		}
 		if (config.signatureFile) {
 			try {

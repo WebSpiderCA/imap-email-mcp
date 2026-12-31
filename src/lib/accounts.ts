@@ -106,6 +106,8 @@ export const ACCOUNT_SETTINGS = {
 	SMTP_TLS_REJECT_UNAUTHORIZED: "boolean",
 	SMTP_REQUIRE_TLS: "boolean",
 	EMAIL_FROM: "string",
+	SEND_AS: "string",
+	REPLY_FROM_ALIAS: "boolean",
 	ALLOW_SEND: "boolean",
 	ALLOW_PERMANENT_DELETE: "boolean",
 	SMTP_SAVE_SENT: "string",

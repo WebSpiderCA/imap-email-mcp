@@ -201,7 +201,8 @@ describe("the tool reference (B74)", () => {
 	it("knows every setting that changes the tool list", () => {
 		// What a setting of each type is tried with. IMAP_TOOLS only leaves tools out; IMAP_ACCOUNTS_FILE names a file to read.
 		const SAMPLES: Record<string, string[]> = {
-			string: ["/sample"],
+			// SEND_AS takes only addresses.
+			string: ["/sample", "sample@example.com"],
 			number: ["1000"],
 			boolean: ["true", "false"],
 			password: ["sample"],
@@ -418,10 +419,12 @@ describe("the tool reference (B74)", () => {
 			"0",
 			"20",
 			"20000",
+			"EMAIL_FROM's, or for a reply, where REPLY_FROM_ALIAS is on, the one that the original came to",
 			"INBOX",
 			"every attachment that is not embedded",
 			"false",
 			"the account's HIDE_AUTOMATED, else false",
+			"the draft's own, when it is one of these, else EMAIL_FROM's",
 			"true",
 		]);
 	});
@@ -785,6 +788,7 @@ describe("the configuration reference and the README (README-3.0)", () => {
 			SMTP_TLS_REJECT_UNAUTHORIZED: smtp.rejectUnauthorized,
 			SMTP_SAVE_SENT: config.saveSent,
 			HIDE_AUTOMATED: config.hideAutomated,
+			REPLY_FROM_ALIAS: config.replyFromAlias,
 			SPAM_HEADERS: config.spamHeaders,
 			ALLOW_SEND: config.allowSend,
 			ALLOW_PERMANENT_DELETE: config.allowPermanentDelete,

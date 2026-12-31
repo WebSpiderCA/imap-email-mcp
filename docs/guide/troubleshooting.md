@@ -74,6 +74,18 @@ MOVE_TARGETS entry <n> holds a control character or a line break
 
 The number is the entry's position in the list, counted from 1. See [Where mail may be moved](../reference/configuration.md#where-mail-may-be-moved).
 
+### `SEND_AS` has a bad entry
+
+```text
+SEND_AS has <n> addresses; the most is 20
+SEND_AS has an empty entry (two commas together, or one at the start or end) or a double quote without its pair
+SEND_AS entry <n> isn't one address, such as sales@example.com or Sales <sales@example.com>
+SEND_AS entry <n> is there twice
+REPLY_FROM_ALIAS=true needs SEND_AS, the addresses that a reply may be from
+```
+
+The number is the entry's position in the list, counted from 1. Put a name with a comma in it in double quotes. See [Sending from another address](../reference/configuration.md#sending-from-another-address).
+
 ### `AUTHSERV_ID` isn't a server's name
 
 ```text
@@ -748,7 +760,7 @@ Draft UID <n> has "<entry>" in Reply-To, which can't be read as an address; …
 to is required (or give reply_to_uid to reply to the sender)
 to is required with forward_uid: a forward is never addressed from the original's headers
 Draft UID <n> has no recipients (To, Cc or Bcc); nothing was sent
-No one to reply to: every address in the original's <fields> is your own (EMAIL_FROM, SMTP_USER or IMAP_USER). <advice>
+No one to reply to: every address in the original's <fields> is your own (EMAIL_FROM, SEND_AS, SMTP_USER or IMAP_USER). <advice>
 No one to reply to: the original has no address in its <fields>. <advice>
 ```
 
@@ -759,6 +771,15 @@ EMAIL_FROM has no address to send from
 ```
 
 Set `EMAIL_FROM` to an address, such as `Your Name <you@example.com>`.
+
+### The sender is refused
+
+```text
+from must be one of this account's own addresses (EMAIL_FROM and SEND_AS): <addresses>. Nothing was saved or sent.
+from must be one address, such as Sales <sales@example.com>
+```
+
+Give one of the addresses that the error lists, or add yours to [`SEND_AS`](../reference/configuration.md#sending-from-another-address). When your sending server refuses an address of `SEND_AS`, allow it there first.
 
 ### A Markdown body is refused
 

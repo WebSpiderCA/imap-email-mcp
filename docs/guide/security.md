@@ -165,7 +165,7 @@ You need these only for a mail server on your own computer or network. If a guid
 These only say where your mail is, how you appear, or how much and how long:
 
 - Your mail servers and login: `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `SMTP_PORT`, `SMTP_USER`. Check the spelling of `IMAP_HOST`: that server gets your password.
-- Your sent mail and folders: `EMAIL_FROM`, `SMTP_SAVE_SENT`, `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER`, `IMAP_TRASH_FOLDER`.
+- Your sent mail and folders: `EMAIL_FROM`, `SEND_AS` and `REPLY_FROM_ALIAS` ([the addresses that your emails may be from](../reference/configuration.md#sending-from-another-address)), `SMTP_SAVE_SENT`, `IMAP_DRAFTS_FOLDER`, `IMAP_SENT_FOLDER`, `IMAP_TRASH_FOLDER`.
 - Limits: `MAX_BODY_CHARS`, `MAX_ATTACHMENT_BYTES`, `MAX_RECEIVED_BYTES`, `IMAP_CONNECTION_TIMEOUT` (or its old name `IMAP_AUTH_TIMEOUT`), `IMAP_SOCKET_TIMEOUT`.
 - `MOVE_TARGETS`, which only takes folders away: the assistant can [move or copy emails to no others](../reference/configuration.md#where-mail-may-be-moved).
 - `IMAP_TOOLS`, which only takes tools away. The tools that stay do all they can: with the drafts alone, the assistant can still read any email by forwarding it into a draft.

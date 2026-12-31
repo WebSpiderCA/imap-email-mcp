@@ -70,6 +70,8 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 | ------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ALLOW_SEND`                   | `false`                         | Adds `send_email` and `send_draft`                                                                                                              |
 | `EMAIL_FROM`                   | `SMTP_USER` or `IMAP_USER`      | The sender of what the assistant writes, such as `Your Name <you@example.com>`. Set it when your login isn't an address: `ALLOW_SEND` needs one |
+| `SEND_AS`                      | none                            | [Other addresses of yours](#sending-from-another-address) that an email may be from, with commas between them. Adds the `from` argument         |
+| `REPLY_FROM_ALIAS`             | `false`                         | With `SEND_AS`: a reply is from the address that the email [came to](#sending-from-another-address)                                             |
 | `SMTP_HOST`                    | `IMAP_HOST`                     | The name of your sending server                                                                                                                 |
 | `SMTP_PORT`                    | `465`                           | Its port                                                                                                                                        |
 | `SMTP_SECURE`                  | `true`                          | Encrypt from the start. `false`: switch to encryption with STARTTLS, as port 587 needs                                                          |
@@ -241,7 +243,7 @@ IMAP_2_PASSWORD_CREDENTIAL=imap-email-mcp-home
 }
 ```
 
-- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `PDF_TEXT`, `HIDE_AUTOMATED` and `SPAM_HEADERS`. All others are text, `IGNORE_SENDERS` and `MOVE_TARGETS` too, with commas in them.
+- **Numbers, `true` and `false` have no quotes here.** Numbers are the ports, the timeouts and `MAX_RECEIVED_BYTES`. `true` or `false` are for the TLS settings, `ALLOW_SEND`, `ALLOW_PERMANENT_DELETE`, `PDF_TEXT`, `HIDE_AUTOMATED`, `SPAM_HEADERS` and `REPLY_FROM_ALIAS`. All others are text, `IGNORE_SENDERS`, `MOVE_TARGETS` and `SEND_AS` too, with commas in them.
 - **No passwords.** `IMAP_PASSWORD` and `SMTP_PASSWORD` are refused. Name a [stored password](#passwords).
 - **It is UTF-8 text of at most 1 MiB.**
 - **Only you may be able to change it,** since it says which server each password goes to. On Linux and macOS the server doesn't start when others can write to the file or to a folder above it, or when one of them belongs to someone other than you or root. `chmod go-w` fixes the first. A shared folder where each user's files stay their own, such as `/tmp`, may be above it. When a path goes through a link, the folders on both ways are checked. Windows has no such modes: keep the file in your own user folder, and see under Properties > Security that nobody else can write to it.
@@ -475,7 +477,7 @@ Three things help an assistant to answer what is waiting, and only that.
 
 `unanswered: true` in `list_emails` and `search_emails` lists only emails that aren't marked as answered, aren't drafts, and aren't from you. It goes together with the other filters, and with `all_folders`, `new_only` and `account: "all"`. The mail server does the search, so `limit` and `total_matches` count only these emails.
 
-**Which addresses are yours:** the ones in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`. A user name that isn't an address, such as `jsmith`, is left out.
+**Which addresses are yours:** the ones in `EMAIL_FROM`, `SEND_AS`, `SMTP_USER` and `IMAP_USER`. A user name that isn't an address, such as `jsmith`, is left out.
 
 **What it can't know:**
 
@@ -566,6 +568,23 @@ A sender can make their own text look like a quote, so that it is cut. They can 
 - **With `format: "compact"`** the texts stand in `texts`, beside `lines` and in the same order, each with its `uid` (and its `folder` with `all_folders`). A text is never in a line.
 - **With several accounts in one call,** they share the `MAX_BODY_CHARS`, in the order they are read. An account that fails takes nothing from it.
 - They are read ten at a time, and no more once the limit is reached. So an older email has `"result limit"` even when it is also too large.
+
+## Sending from another address
+
+Every email is from `EMAIL_FROM`. When you have more addresses on the same account, name them:
+
+```
+SEND_AS=Sales <sales@example.com>, help@example.com
+```
+
+`send_email`, `create_draft` and `update_draft` then take `from`: one of these addresses, or that of `EMAIL_FROM`, in any letter case. Any other is refused before anything is saved or sent, and the error lists those that are allowed. The name is the one in the setting, unless `from` gives another. At most 20 addresses; put a name with a comma in it in double quotes.
+
+- **The result's `from`** says which address was used. Without `SEND_AS`, neither the argument nor this field is there.
+- **A draft keeps its address** when it is changed without `from`, and `send_draft` sends it from there.
+- **`REPLY_FROM_ALIAS=true`** makes a reply come from the address of `SEND_AS` that the original's To or Cc has. Your account's own address goes first when it is there too, and a `from` that you give before both.
+- **They are your own addresses everywhere:** a reply to all leaves them out, `unanswered` doesn't list what you wrote from them, and a newer email from one of them doesn't stop a reply.
+
+**It guards against a wrong sender, and it isn't a security boundary.** Your sending server decides what it takes: some refuse an address that they don't know, and Gmail puts your account's address in place of one that you haven't confirmed there ("Send mail as" in its settings).
 
 ## Signature
 

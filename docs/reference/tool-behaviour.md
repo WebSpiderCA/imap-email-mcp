@@ -194,7 +194,7 @@ With `reply_to_uid`, `create_draft` and `send_email` write a reply to that email
 
 - To is the original's Reply-To, or its From when it has none. When that Reply-To isn't the From, the result has `reply_to_differs`: the sender chose where your reply goes, so check it.
 - `reply_all: true` adds the original's To to To, and its Cc to Cc.
-- The account's own addresses are left out (those in `EMAIL_FROM`, `SMTP_USER` and `IMAP_USER`), and each address is there once. The addresses of your other accounts stay.
+- The account's own addresses are left out (those in `EMAIL_FROM`, `SEND_AS`, `SMTP_USER` and `IMAP_USER`), and each address is there once. The addresses of your other accounts stay.
 - A `to` or `cc` that you give takes the place of that line. An empty one counts as not given.
 - When only Cc is left, its first address moves to To.
 - The addresses come from the original's address lines, never from its text or from a sender's name.
@@ -312,7 +312,7 @@ With one `uid`, `mark_email` gives the email's `flags` as they are after the cha
 
 **Recipients are read whole, or refused.** In `to`, `cc` and `bcc`, separate addresses with commas or give each its own line. When one can't be read, nothing is saved or sent, and the error names it: a name without an address (`Bob`), or two addresses with only a space between them. Put a name that holds an address in double quotes: `"ann@example.com" <ann@example.org>`. A double quote that is out of place, as in `5" pipes <bob@example.com>`, is refused too, since it can hide the next recipient: write `"5\" pipes" <bob@example.com>`. `create_draft` and `update_draft` answer with the draft's `to`, `cc` and `bcc` as they were saved, which is who `send_draft` sends it to. A draft from your mail program can hold a recipient that can't be read too, such as a name that you were still typing: `send_draft` refuses it, and `update_draft` too until that field is given again.
 
-**`update_draft`** changes only an email that is marked as a draft. What you leave out stays: recipients, Reply-To and attachments too. A draft whose Reply-To can't be read is refused, not saved without it. Not so the sender: a draft that you began in your mail program from another address gets `EMAIL_FROM`, and `from_changed` says so (its `from` is `null` when the draft had no sender). Its importance and a request for a read receipt go too. The new version is saved before the old one is removed.
+**`update_draft`** changes only an email that is marked as a draft. What you leave out stays: recipients, Reply-To and attachments too. A draft whose Reply-To can't be read is refused, not saved without it. Not so the sender: a draft that you began in your mail program from another address gets `EMAIL_FROM`, unless that address is in [`SEND_AS`](configuration.md#sending-from-another-address), and `from_changed` says so (its `from` is `null` when the draft had no sender). Its importance and a request for a read receipt go too. The new version is saved before the old one is removed.
 
 **`send_draft`** sends only an email that is marked as a draft, exactly as it was saved, and then removes it from Drafts. Only the date changes, and Bcc isn't shown to the others. The notes that a mail program writes into a draft for itself are left out: `Fcc`, `X-Mozilla-…`, `X-Identity-Key`, `X-Account-Key` and `X-Unsent`.
 

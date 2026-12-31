@@ -29,6 +29,9 @@ export type Recipients = (Recipient | EmptyGroup)[];
 /** The arguments that hold recipients. */
 export type RecipientField = "to" | "cc" | "bcc";
 
+/** The arguments that hold addresses: `from` (B90) is read as strictly as a recipient. */
+type AddressField = RecipientField | "from";
+
 /** What ends a line in the caller's text. An address each on its own line is a list, as with commas. */
 const LINE_BREAKS = /[\r\n\v\f\u0085\u2028\u2029]+/;
 
@@ -72,7 +75,7 @@ const MAX_QUOTED_ENTRY = 200;
  * @param entry The entry, as the caller wrote it.
  * @return The InputError, for the caller to throw.
  */
-const unreadable = (field: RecipientField, entry: string): InputError =>
+const unreadable = (field: AddressField, entry: string): InputError =>
 	new InputError(
 		`${field}: ${JSON.stringify(shortText(entry, MAX_QUOTED_ENTRY))} can't be read as a recipient, so nothing was saved ` +
 			"or sent. Separate addresses with commas, or give each its own line; put a name that holds an address in double quotes.",
@@ -85,7 +88,7 @@ const unreadable = (field: RecipientField, entry: string): InputError =>
  * @param entry The line, without the blanks around it.
  * @return The InputError, for the caller to throw.
  */
-const misplacedQuote = (field: RecipientField, entry: string): InputError =>
+const misplacedQuote = (field: AddressField, entry: string): InputError =>
 	new InputError(
 		`${field}: ${JSON.stringify(shortText(entry, MAX_QUOTED_ENTRY))} has a double quote out of place, so nothing was saved or ` +
 			`sent. Put the whole name in double quotes, with a backslash before a quote in it: "5\\" pipes" <bob@example.com>`,
@@ -347,7 +350,7 @@ export function addressesIn(entry: string): string[] {
  *   Also for a line with a double quote out of place (hasMisplacedQuote), and for an address with a single quote in front of it
  *   and other words beside it (halfQuoted).
  */
-function parseLine(field: RecipientField, line: string): Recipients {
+function parseLine(field: AddressField, line: string): Recipients {
 	// The parser gives an entry for a line of blanks that aren't ASCII, such as a no-break space.
 	if (!line.trim()) return [];
 	if (hasMisplacedQuote(line)) throw misplacedQuote(field, line.trim());
@@ -411,6 +414,20 @@ export function recipientsArg<Args extends ToolArgs>(
 		.flatMap((line) => parseLine(field, line));
 	if (!list.length && text.trim()) throw unreadable(field, text.trim());
 	return list;
+}
+
+/**
+ * One sender in a text: a call's `from`, or an entry of SEND_AS (B90).
+ *
+ * @param text An address, with a name if wanted.
+ * @return The sender. Throws InputError when it can't be read as recipientsArg reads one, or isn't exactly one address.
+ */
+export function parseSender(text: string): Recipient {
+	const list = LINE_BREAKS.test(text.trim()) ? [] : parseLine("from", text);
+	const [sender, ...others] = list;
+	if (sender === undefined || typeof sender === "string" || others.length)
+		throw new InputError("from must be one address, such as Sales <sales@example.com>");
+	return sender;
 }
 
 /** One sender whose name isn't in `<...>`, with a comment after the address at most. */

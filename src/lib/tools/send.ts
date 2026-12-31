@@ -11,10 +11,12 @@ import { z } from "zod";
 import type { AccountConfig, ArgsOf, OriginalState, ToolArgs, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { attachedList, outboxAttachments } from "../attachments.ts";
 import {
+	addressOf,
 	attachFiles,
 	bodyArgs,
 	buildRaw,
 	checkMessageSize,
+	findSender,
 	forwardOptions,
 	mailFromArgs,
 	replyGiven,
@@ -44,23 +46,25 @@ import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
 import { sendMessage } from "../smtpClient.ts";
 import { optionalString, parseUid } from "../validation.ts";
 import {
-	attachmentsInput,
 	attachmentsProp,
+	composeInput,
 	composeProps,
 	draftFromArgs,
 	forwardedResult,
 	forwardProps,
+	fromProp,
 	partialHint,
 	quotedKey,
 	replyProps,
 	replyResult,
 	requireDraftFlag,
+	senderResult,
 	signatureProp,
 	uidProp,
 } from "./common.ts";
 
 /** What sendTools reads of the config: ATTACHMENT_DIR and MAX_ATTACHMENT_BYTES (send_email's attachments parameter). */
-type SendToolsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes">;
+type SendToolsConfig = Pick<ToolConfig, "attachmentDir" | "maxAttachmentBytes" | "sendAs">;
 
 /**
  * The message send_email builds and sends (draftFromArgs' for a reply or a forward, mailFromArgs' for a new one).
@@ -91,6 +95,7 @@ type DraftAnswered = NonNullable<Awaited<ReturnType<typeof markAnsweredById>>>;
 type SendEmailResult = {
 	sent: true;
 	message_id: string;
+	from?: string;
 	sent_copy: SentCopyResult;
 	answered?: EmailAnswered;
 } & ReturnType<typeof sentTo> &
@@ -111,6 +116,7 @@ type SendDraftResult = {
 	sent: true;
 	partial?: true;
 	message_id: string | null;
+	from?: string;
 	sent_copy: SentCopyResult;
 	draft: string;
 	answered?: DraftAnswered;
@@ -172,8 +178,9 @@ export const SEND_DISABLED = {
 		"Sending is disabled on this server (set ALLOW_SEND=true to enable it). Send the draft from your mail client instead.",
 };
 
-/** send_email's arguments (attachmentsInput completes or removes `attachments`). */
+/** send_email's arguments (composeInput completes or removes `from` and `attachments`). */
 const SEND_EMAIL_INPUT = z.object({
+	...fromProp,
 	...composeProps,
 	...signatureProp,
 	...replyProps,
@@ -205,7 +212,7 @@ export function sendTools(config: SendToolsConfig): ToolSpec[] {
 				'is flagged \\Answered (nothing else about it changes): answered: "set", or "failed: <why>", which is never an ' +
 				"error since the mail went out." +
 				SEND_RESULT_HINT,
-			input: attachmentsInput(SEND_EMAIL_INPUT, config),
+			input: composeInput(SEND_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 		},
 		{
@@ -325,6 +332,7 @@ export const sendHandlers = {
 		return {
 			sent: true,
 			message_id: info.messageId,
+			...senderResult(config, mail.from),
 			...sentTo(info),
 			// Never null here: the callback or the catch set it when no skip did. tsc doesn't follow the callback's assignment.
 			sent_copy: sentCopy as SentCopyResult,
@@ -373,7 +381,7 @@ export const sendHandlers = {
 			);
 		}
 		const uid = parseUid(args.uid);
-		const from = envelopeSender(config);
+		const mainFrom = envelopeSender(config);
 		// Claimed before the first await, so a second call for the same draft is refused before it reads anything.
 		const uidClaim = sentDrafts.claimUid(config, uid);
 		// The content claim, once it is this call's: only then may `finally` release it.
@@ -414,6 +422,9 @@ export const sendHandlers = {
 				refuseNameless(parsed, uid, ["to", "cc", "bcc"], "nothing was sent");
 				const to = envelopeRecipients(parsed);
 				if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
+
+				// A draft from one of the account's other addresses goes out from that one (B90), so refusals come back to it.
+				const from = addressOf(findSender(config, parsed.from?.value[0]?.address ?? "")) ?? mainFrom;
 
 				// Refused when it is being sent under another UID, was sent, or was sent with an unknown outcome.
 				const claim = sentDrafts.claimContent(uidClaim, { folder, uidValidity: box.uidValidity, source: msg.source });
@@ -478,6 +489,7 @@ export const sendHandlers = {
 					sent: true,
 					...(partial ? { partial: true } : {}),
 					message_id: shortText(parsed.messageId, MAX_READ_ID) ?? null,
+					...senderResult(config, from),
 					...sentTo(info),
 					sent_copy: sentCopy,
 					draft,
