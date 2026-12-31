@@ -22,6 +22,8 @@ cut with.
   From's. A sender can write the same headers, so they count only where your mail server must have written them. The new settings `AUTHSERV_ID` and `SPAM_HEADERS` say which are its own when they stand elsewhere. (B76)
 - **Read an email by its Message-ID.** `get_email` takes `message_id` in place of `uid` and `folder`, and finds the email also after it was moved. When several have the ID, the one that arrived first is read. (B77)
 - **Who sends you the most mail.** The new tool `sender_stats` counts the emails of each address or domain, in a folder or in all, and between two dates. It reads only the headers. It is in the `read` group. (B78)
+- **Keywords:** marks of your own, such as `$todo`. `mark_email` adds and removes them, `list_emails` and `search_emails` find email with or without them, and `list_folders` says which there are. On Gmail, which keeps
+  none, the same arguments use its labels. (B79)
 
 ### Changed
 

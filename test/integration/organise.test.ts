@@ -120,6 +120,28 @@ for (const server of ["full", "basic"] as const) {
 			]);
 		});
 
+		it("mark_email adds and removes keywords, the listings find them in any letter case, and list_folders lists them", async () => {
+			const res = await call(mcp, "mark_email", { uid: one, add_keywords: ["$todo", "Project-X"] });
+			assert.deepEqual([res.error, res.keywords_as], [undefined, "imap_keywords"]);
+			assert.deepEqual(res.flags!.filter((flag) => flag !== "\\Recent").sort(), ["$todo", "Project-X"]);
+			const many = await call(mcp, "mark_email", {
+				uids: [one, two],
+				add_keywords: ["$later"],
+				remove_keywords: ["$TODO"],
+			});
+			assert.deepEqual([many.updated, many.not_updated], [[one, two], undefined], JSON.stringify(many));
+			/** The UIDs that a search with these filters lists. */
+			const found = async (args: { keywords?: string[]; without_keywords?: string[] }): Promise<number[]> =>
+				(await call(mcp, "search_emails", args)).messages.map(({ uid }) => uid).sort((a, b) => a - b);
+			assert.deepEqual(await found({ keywords: ["$LATER"] }), [one, two]);
+			assert.deepEqual(await found({ keywords: ["project-x", "$todo"] }), [one]);
+			assert.deepEqual(await found({ without_keywords: ["$later"] }), [pending, three]);
+			const listed = await call(mcp, "list_folders", { keywords: true });
+			const { keywords = [] } = listed.find((folder) => folder.path === "INBOX") ?? {};
+			for (const word of ["$later", "Project-X"]) assert.ok(keywords.includes(word), keywords.join());
+			assert.deepEqual(await contents("alice", "INBOX", server).then((all) => all.length), INBOX.length);
+		});
+
 		it("delete_email moves one message and a list to Trash", async () => {
 			const res = await call(mcp, "delete_email", { uid: one });
 			assert.equal(res.deleted, true, JSON.stringify(res));

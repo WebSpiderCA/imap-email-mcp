@@ -360,7 +360,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.deepEqual(await snapshot(), before, "nothing changed");
 			// null still counts as not given.
 			const { error } = await call(mcp, "mark_email", { uid: 9, seen: null, flagged: null });
-			assert.equal(error, "Error: Give seen and/or flagged");
+			assert.equal(error, "Error: Give seen, flagged, add_keywords or remove_keywords");
 		});
 
 		it("uids in the Trash folder itself are refused for the whole call: nothing is expunged", async () => {

@@ -10,9 +10,11 @@ import type { ImapFlow, ListResponse } from "imapflow";
 import { parseStatusList } from "imapflow/lib/commands/status-fields.js";
 
 import { ImapError } from "./errors.ts";
+import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap } from "./imapClient.ts";
-import { askedToWait, serverSaid, wasRefused } from "./refusals.ts";
+import { keywordForm } from "./keywords.ts";
+import { askedToWait, messageWithoutAdvice, serverSaid, wasRefused } from "./refusals.ts";
 import { type FolderOwner, listShared, ownerOf } from "./sharedFolders.ts";
 
 /** What STATUS is asked for. It opens no folder, so it changes nothing on the server. */
@@ -26,6 +28,12 @@ type FolderCounts =
 	| { messages: number; unseen: number; counts_error?: never }
 	| { counts_error: string; messages?: never; unseen?: never };
 
+/** The keywords that a folder's emails can have, as the server lists them, or why they aren't known. */
+type FolderKeywords = { keywords?: string[]; keywords_error?: string };
+
+/** The most folders whose keywords are read in one call: each has to be opened for it. */
+export const MAX_KEYWORD_FOLDERS = 100;
+
 /**
  * One folder: its path, its special use where known, whether it can be opened, whose it is when it isn't the account's own,
  * and its counts when they were asked for.
@@ -35,7 +43,8 @@ export type FolderEntry = {
 	special_use: string | undefined;
 	selectable: boolean;
 	owner?: FolderOwner;
-} & (FolderCounts | { [Name in keyof FolderCounts]?: never });
+} & (FolderCounts | { [Name in keyof FolderCounts]?: never }) &
+	FolderKeywords;
 
 /** An untagged answer as imapflow's parser has it. */
 type Untagged = { attributes?: unknown[] };
@@ -103,6 +112,32 @@ async function statusOfAll(client: ImapFlow, boxes: readonly ListResponse[]): Pr
 }
 
 /**
+ * Add to each folder that can be opened the keywords that the server lists for it (FLAGS), as it opens read-only. A folder's
+ * PERMANENTFLAGS would say which can be kept, but it has none when it is open read-only.
+ *
+ * @param client The connected client.
+ * @param entries The folders; `keywords` or `keywords_error` is set on them.
+ * @return A promise that resolves when all are read, or the server asked to wait. Rejects when the connection is lost.
+ */
+async function addKeywords(client: ImapFlow, entries: FolderEntry[]): Promise<void> {
+	let waiting: string | undefined;
+	for (const [i, entry] of entries.filter(({ selectable }) => selectable).entries()) {
+		if (waiting !== undefined || i >= MAX_KEYWORD_FOLDERS) {
+			entry.keywords_error = waiting ?? `not read: only the first ${MAX_KEYWORD_FOLDERS} folders are`;
+			continue;
+		}
+		try {
+			const { flags } = await openFolder(client, entry.path, { readOnly: true });
+			entry.keywords = [...(flags ?? [])].filter((flag) => !flag.startsWith("\\"));
+		} catch (err) {
+			if (!client.usable) throw err;
+			waiting = askedToWait(client, "EXAMINE")?.message;
+			entry.keywords_error = waiting ?? messageWithoutAdvice(err);
+		}
+	}
+}
+
+/**
  * List the account's folders, then those outside its own tree that it can see (listShared).
  *
  * With `counts` each selectable folder's come from STATUS: in one command for all where the server can do that (LIST-STATUS,
@@ -110,13 +145,14 @@ async function statusOfAll(client: ImapFlow, boxes: readonly ListResponse[]): Pr
  *
  * @param client The connected client.
  * @param counts Whether to count each folder's messages and unread ones.
+ * @param keywords Whether to give each folder's keywords too (addKeywords).
  * @return A promise of the folders, in imapflow's order. `special_use` is undefined when imapflow knows none, and
  *   `selectable` is false only for a folder flagged \Noselect, in any letter case, and for one outside the account's own tree
  *   whose path also means one of the account's own; such a folder has no counts. When the server
  *   asks to wait, the folders not counted yet all say so, and it isn't asked again. Rejects as imapflow's list and listShared reject, and
  *   when the connection is lost while counting.
  */
-export async function listFolders(client: ImapFlow, counts: boolean): Promise<FolderEntry[]> {
+export async function listFolders(client: ImapFlow, counts: boolean, keywords = false): Promise<FolderEntry[]> {
 	const listed = await client.list();
 	const own = listed.filter((box) => ownerOf(client, box.path) === undefined);
 	const shared = await listShared(client, listed);
@@ -161,5 +197,7 @@ export async function listFolders(client: ImapFlow, counts: boolean): Promise<Fo
 	};
 	for (const box of own) await add(box, true);
 	for (const { box, owner, isClear } of shared) await add(box, isClear, owner);
+	// Gmail keeps no keywords: its labels are the folders.
+	if (keywords && keywordForm(client) === "imap_keywords") await addKeywords(client, entries);
 	return entries;
 }

@@ -30,6 +30,7 @@ You keep these rules. The server doesn't check them for you.
 - When `text_truncated` is true, call `get_email` again with `offset` set to `text_next_offset`, if you need the rest.
 - `authentication` is what the user's mail server found out about the sender. Tell the user when `dmarc` is `fail`, or when `reply_to_domain_differs` is true and the email asks for money, a password or a quick answer. "Not known" or "not reported" says nothing either way, and `pass` doesn't make an email honest.
 - A UID belongs to its folder. Pass the `folder` the message was listed in, and list again after a move.
+- `keywords` finds email with a mark of the user's own, such as `$todo`; `list_folders` with `keywords: true` says which there are. On Gmail these are labels.
 - Reading doesn't mark mail as read. Only `mark_email` does.
 
 ## Write

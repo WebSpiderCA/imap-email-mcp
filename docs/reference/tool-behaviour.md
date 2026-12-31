@@ -105,6 +105,22 @@ An ID with quotes, backslashes or letters outside ASCII, or with over 900 charac
 
 Only the headers are read. Nothing is marked as read, and nothing changes. On Gmail, 10,000 emails take about 17 seconds.
 
+## Keywords
+
+A keyword is a mark of your own on an email, such as `$todo`. `mark_email` sets it with `add_keywords` and takes it away with `remove_keywords`, each a list of up to 20. Other mail programs see it too: Thunderbird shows some as tags.
+
+- **Finding them:** `list_emails` and `search_emails` take `keywords`, for email with any of them, and `without_keywords`, for email with none of them. The `flags` of each email have its keywords.
+- **Which there are:** `list_folders` with `keywords: true` lists each folder's, as your mail server gives them. It opens up to 100 folders for that, and `keywords_error` says why one has none listed.
+- **What one looks like:** no spaces, only plain English letters, digits and signs, and none of `( ) { % * ]`. Letter case doesn't count. `\Seen` and the like aren't keywords: use `seen` and `flagged`.
+- **When your mail server doesn't keep them:** some take only a few, or none. Such a keyword is refused before anything is changed. If the mail server says yes and doesn't keep it, that is an error too, or with `uids` the email is in `not_updated`.
+- **`$Junk` and `$NotJunk`** mean something to many mail programs and spam filters.
+
+**On Gmail they are labels,** since Gmail keeps no keywords. The same arguments add, remove and find labels, and a label may have spaces. `keywords_as` in the result says which it was: `gmail_labels`, or `imap_keywords`.
+
+- A label is a folder there, so an email with a new label is in that folder too. With one `uid`, `labels` lists the email's labels, without that of the folder it was read from.
+- `INBOX` and the folders under `[Gmail]` are refused, and so is taking away the label of the folder that the email is in. `move_email` does that.
+- Gmail's search takes a space, a hyphen and a slash in a label for the same. So `my-work` also finds `my work`.
+
 ## The text of an email
 
 `get_email`, `get_draft` and `get_thread` with `include_text` give an email's plain text. When it has only HTML, the text is made from that: each row of a table is a line, with a space between its cells.
@@ -208,15 +224,15 @@ An email can hold its text twice, as plain text and as HTML, and most mail progr
 
 Each email is changed on its own, so the result has the outcome of each UID:
 
-| Field                           | Tools        | What it lists                                                                                                                                                                                                                                          |
-| ------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `updated`                       | mark         | Changed. `flags_added` and `flags_removed` say what was asked for                                                                                                                                                                                      |
-| `moved`                         | move, delete | Moved. `new_uids` has their new UIDs, or `null` when the mail server doesn't give them. `source_message` says what became of each original                                                                                                             |
-| `not_found`                     | all          | Not in the folder. When none is there, the call is an error                                                                                                                                                                                            |
-| `not_updated`                   | mark         | The mail server refused a change or asked to wait, or the connection was lost during it. The other change may have been made. Marking again is safe. `reason` has the mail server's words for the first refusal that came with any                     |
-| `partial: true`, `partial_uids` | move, delete | Copied, but still in the old folder too, or perhaps so. **Don't try these again,** or there will be one more copy                                                                                                                                      |
-| `failed`                        | move, delete | A reason for each. `nothing changed` means that the mail server refused it, and `asks to wait` that you can try again in a few minutes. `its state is unknown` means that the connection was lost during it: look in both folders before you try again |
-| `not_attempted`                 | all          | Not reached, since the connection was lost or the mail server asked to wait                                                                                                                                                                            |
+| Field                           | Tools        | What it lists                                                                                                                                                                                                                                                                |
+| ------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `updated`                       | mark         | Changed. `flags_added` and `flags_removed` say what was asked for                                                                                                                                                                                                            |
+| `moved`                         | move, delete | Moved. `new_uids` has their new UIDs, or `null` when the mail server doesn't give them. `source_message` says what became of each original                                                                                                                                   |
+| `not_found`                     | all          | Not in the folder. When none is there, the call is an error                                                                                                                                                                                                                  |
+| `not_updated`                   | mark         | The mail server refused a change or asked to wait, or the connection was lost during it, or it didn't keep a [keyword](#keywords). The other change may have been made. Marking again is safe. `reason` has the mail server's words for the first refusal that came with any |
+| `partial: true`, `partial_uids` | move, delete | Copied, but still in the old folder too, or perhaps so. **Don't try these again,** or there will be one more copy                                                                                                                                                            |
+| `failed`                        | move, delete | A reason for each. `nothing changed` means that the mail server refused it, and `asks to wait` that you can try again in a few minutes. `its state is unknown` means that the connection was lost during it: look in both folders before you try again                       |
+| `not_attempted`                 | all          | Not reached, since the connection was lost or the mail server asked to wait                                                                                                                                                                                                  |
 
 `delete_email` with `uids` only ever moves to Trash, and names that folder in `deleted_to`. `permanent: true` isn't allowed with `uids`, not even with `ALLOW_PERMANENT_DELETE`. Neither are `uids` that are already in Trash.
 
