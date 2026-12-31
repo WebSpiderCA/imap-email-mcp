@@ -4,7 +4,7 @@
 
 This program gives an AI assistant, such as Claude, tools for your email. It works with Claude Code, Claude Desktop, Cursor and other clients that speak the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/). It runs on your own computer and uses your mailbox over IMAP, and SMTP for sending, with almost any provider that lets a program log in with a password.
 
-**This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp). It isn't on npm yet: that is planned for 3.1, and a package named `@webspiderca/imap-email-mcp` on npm before then isn't from here. The npm package without the scope, `imap-email-mcp`, is the original, so `npx -y imap-email-mcp` does **not** run this fork.
+**This is a fork** of [jdickey1/imap-email-mcp](https://github.com/jdickey1/imap-email-mcp). It isn't on npm yet: a package named `@webspiderca/imap-email-mcp` there isn't from here. The npm package without the scope, `imap-email-mcp`, is the original, so `npx -y imap-email-mcp` does **not** run this fork.
 
 **Coming from 2.3 or older?** Four things can stop an existing setup from starting. The [changelog](CHANGELOG.md) says what to change, under "Breaking".
 
@@ -147,7 +147,7 @@ Not the name. Each line links to something you can check:
 
 - **Strict TypeScript.** The compiler's strict checks are on, and more ([`tsconfig.json`](tsconfig.json)).
 - **Tested on every push and pull request,** on Linux and Windows and with several versions of Node.js. The run fails when the tests cover less of the code than a set floor ([`ci.yml`](.github/workflows/ci.yml)).
-- **Tested against real mail servers** too, not only stand-ins: Dovecot for IMAP and Mailpit for SMTP ([`test/integration/`](test/integration)). A test of 3.0 with Gmail itself is planned for 3.1.
+- **Tested against real mail servers** too, not only stand-ins: Dovecot for IMAP and Mailpit for SMTP ([`test/integration/`](test/integration)). Each tool was also tried on a Gmail account and on one at a web host, with [a script that anyone can run](CONTRIBUTING.md#the-live-smoke-test).
 - **Scanned by CodeQL,** GitHub's search for security flaws, on every pull request and every week ([`codeql.yml`](.github/workflows/codeql.yml)).
 - **Releases you can trace.** GitHub Actions builds each release from its tag. It signs a statement of where the package was built, and one with the list of its dependencies, an SBOM ([`release.yml`](.github/workflows/release.yml), [how to check them](docs/guide/checking-a-release.md)).
 - **A threat model that names its tests.** For each attack it says what stops it and which test shows that, and then what isn't covered ([threat model](docs/architecture.md#threat-model)). A test fails when a test it names is gone ([`docs.test.ts`](test/docs.test.ts)).

@@ -429,6 +429,8 @@ something.
 
 ### First publish on npm
 
+**Not in 3.1.0:** it waits for the owner's steps below. 3.1.0 is a GitHub Release only, as 3.0.0 was.
+
 Moved here from 3.0's close (3.0's D64). 3.0.0 is a GitHub Release only, and `"private": true` in `package.json` keeps the package off npm. The release workflow
 has all the rest ready.
 

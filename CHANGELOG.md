@@ -11,7 +11,9 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
-## [3.1.0]
+## [3.1.0] - 2026-12-31
+
+PR [#150](https://github.com/WebSpiderCA/imap-email-mcp/pull/150), merging [#125](https://github.com/WebSpiderCA/imap-email-mcp/pull/125) to [#148](https://github.com/WebSpiderCA/imap-email-mcp/pull/148) (B75 to B90 and B103 to B110) and [#149](https://github.com/WebSpiderCA/imap-email-mcp/pull/149) (smaller fixes); tag [`v3.1.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.1.0).
 
 New tools, more kinds of email and attachments that the assistant can read, sending from another address of yours, a limit on sending, an audit log, and an installer for Claude Desktop.
 

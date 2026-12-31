@@ -221,7 +221,7 @@ Before the tag, install the `.mcpb` file by hand in Claude Desktop on Windows, a
 `installer`. No test does that. Also run the [live smoke test](#the-live-smoke-test).
 
 Nothing goes to npm yet: `"private": true` in `package.json` says so, to the workflow and to npm itself, which refuses to publish such a
-package. Once that line is taken out (planned for 3.1), the workflow first publishes the tarball to npm, after a maintainer has
+package. Once that line is taken out (planned), the workflow first publishes the tarball to npm, after a maintainer has
 approved it in the GitHub environment `npm`, and makes the GitHub Release only if that worked.
 
 The README, the guide and the plugin start the server from the release's address, which has the version in it. So a new version

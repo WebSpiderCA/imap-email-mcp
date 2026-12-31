@@ -2,7 +2,7 @@
 # Claude Desktop made from that tarball (B110).
 #
 # Nothing goes to npm while package.json has "private": true (R3.0c). The publish job is then skipped, and nobody has to
-# approve anything. Without that line (planned for 3.1), publish first gives npm the same tarball, once a person has approved
+# approve anything. Without that line (planned), publish first gives npm the same tarball, once a person has approved
 # it in the environment npm, and there is no release unless that worked. npm takes this repository's OIDC token (trusted
 # publishing), so no npm token is stored anywhere.
 #
