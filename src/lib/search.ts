@@ -774,7 +774,7 @@ export const arrival = (msg: Pick<FetchMessageObject, "internalDate" | "envelope
  *   `sharedSkipped`, how many shared folders were left out, of those that the server lists with the account's own. It
  *   rejects as imapflow's list, listedFolder and listShared reject.
  */
-async function searchableFolders(
+export async function searchableFolders(
 	client: ImapFlow,
 	config: Pick<AccountConfig, "folders">,
 	shared: boolean,

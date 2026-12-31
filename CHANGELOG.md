@@ -20,6 +20,7 @@ cut with.
   weren't listed and couldn't be opened; now every tool takes their path. `search_emails` with `all_folders` and the new `shared_folders: true` searches them too. (B109)
 - **Who an email is really from.** `get_email` and `get_thread` give your mail server's SPF, DKIM and DMARC results (`authentication`), its spam score (`spam`), and whether a reply or unsubscribing goes to another domain than
   From's. A sender can write the same headers, so they count only where your mail server must have written them. The new settings `AUTHSERV_ID` and `SPAM_HEADERS` say which are its own when they stand elsewhere. (B76)
+- **Read an email by its Message-ID.** `get_email` takes `message_id` in place of `uid` and `folder`, and finds the email also after it was moved. When several have the ID, the one that arrived first is read. (B77)
 
 ### Changed
 
