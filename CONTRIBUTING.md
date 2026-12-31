@@ -182,6 +182,32 @@ A new dependency needs a reason in the pull request.
 
 For an item of a plan, its file in [`docs/backlog/specs/`](docs/backlog/specs) keeps the findings and what became of them.
 
+## The live smoke test
+
+The tests use mock mail servers, and CI a real Dovecot. `npm run smoke` tries every tool against a real mailbox, as a client would.
+Run it before each release, on Gmail and on another provider. It never runs in CI.
+
+Give it the account's settings in the environment, as the server takes them, and name the account: `default` when only one is
+configured. In PowerShell, with a [saved credential](docs/guide/getting-started.md#3-save-the-password):
+
+```powershell
+npm run build
+$env:IMAP_HOST = "imap.example.com"
+$env:IMAP_USER = "you@example.com"
+$env:IMAP_PASSWORD_CREDENTIAL = "imap-email-mcp"
+$env:SMOKE_ACCOUNT = "default"
+npm run smoke
+```
+
+- **What it changes:** it makes two folders called `imap-email-mcp-smoke-` and the time, writes five emails of its own into them, and makes
+  one draft. At the end those go to Trash, and the two folders are deleted if they are empty. Your own emails are only read.
+- **How it keeps to its own:** before it gives a tool a folder, a draft or an email, it looks with a connection of its own whether that is
+  the test's. What it can't see beforehand is a tool that takes another folder or email than it was told. So run `npm test` first.
+- **`SMOKE_SEND=true`** also sends two emails, to the account's own address only, and moves them to Trash once they arrived.
+- **`SMOKE_KEEP_FOLDERS=true`** leaves the two empty folders.
+- **The output** has a line for each check, without addresses or anything from an email, so it can go into a pull request. The exit
+  code is 1 when a check failed. What couldn't be cleaned up is in a line of its own.
+
 ## How a release is made
 
 A maintainer pushes a tag such as `v1.2.3`. That runs [the release workflow](.github/workflows/release.yml), which:
@@ -192,7 +218,7 @@ A maintainer pushes a tag such as `v1.2.3`. That runs [the release workflow](.gi
 4. attests both files, and makes the GitHub Release with them and with the changelog's section as its text.
 
 Before the tag, install the `.mcpb` file by hand in Claude Desktop on Windows, and on macOS if you can: the dry run keeps it as the artifact
-`installer`. No test does that.
+`installer`. No test does that. Also run the [live smoke test](#the-live-smoke-test).
 
 Nothing goes to npm yet: `"private": true` in `package.json` says so, to the workflow and to npm itself, which refuses to publish such a
 package. Once that line is taken out (planned for 3.1), the workflow first publishes the tarball to npm, after a maintainer has
