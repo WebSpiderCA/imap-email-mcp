@@ -63,7 +63,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B88** | An audit log of acting tools (`AUDIT_LOG_DIR`, off by default): what was done to which message, never the content, with an optional reason from the assistant | S–M | [B88](specs/B88-audit-log.md) | Approved, #146 |
 | **B90** | Send-as aliases: a per-account `SEND_AS` allowlist, and `from` on the composing tools, which must match it; the aliases count as the account's own addresses | S | [B90](specs/B90-send-as.md) | Approved, #144 |
 | **B110** | An installer file for Claude Desktop (`.mcpb`), attached to each release | M | [B110](specs/B110-desktop-installer.md) | Approved, #147 |
-| **B89** | A live smoke test (`npm run smoke`, never in CI) driving every tool against a real account inside its own scratch folder | M | [B89](specs/B89-smoke-test.md) | Built |
+| **B89** | A live smoke test (`npm run smoke`, never in CI) driving every tool against a real account inside its own scratch folder | M | [B89](specs/B89-smoke-test.md) | Approved, #148 |
 
 ## Order
 
