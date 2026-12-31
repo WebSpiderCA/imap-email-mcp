@@ -557,6 +557,27 @@ The connection was lost while moving UID <n> to "<folder>" (its state is unknown
 
 The message may be in either folder, or in both. The messages listed in `not_attempted` weren't touched, and can be moved again.
 
+### An email wasn't copied
+
+```text
+folder and target_folder are the same folder on this server. Nothing was copied
+"<folder>" is Trash, or inside it: delete_email moves an email there. Nothing was copied
+"<folder>" is Spam, or inside it: move_email moves an email there. Nothing was copied
+There is no folder "<folder>" (list_folders has them all, create_folder makes one). Nothing was copied
+On Gmail a copy out of Trash takes the email out of it: use move_email if that is meant. Nothing was copied
+"<folder>" is one of Gmail's own folders: a copy goes only to INBOX or a label of your own. Nothing was copied
+The server refused to copy UID <n> to "<folder>" (the server said "<its words>"); nothing was copied
+The connection was lost before UID <n> was copied. Nothing was copied
+```
+
+Nothing changed, so you can try again: with another folder, or for the last one just once more.
+
+```text
+The connection was lost while copying UID <n>. The copy may be in "<folder>": look there, and do not copy it again before that
+```
+
+The mail server may have made the copy before the connection was lost. Copying again would then make a second one.
+
 ### Permanent deletion
 
 ```text

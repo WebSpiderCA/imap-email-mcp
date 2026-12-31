@@ -1339,6 +1339,7 @@ describe("by itself the server names another account's address in no command, wh
 				await run("move_email", { account, uid: 3, target_folder: "INBOX.Trash" });
 				await run("delete_email", { account, uid: 4, permanent: true });
 				await run("create_folder", { account, path: "INBOX.New" });
+				await run("copy_email", { account, uid: 1, target_folder: "INBOX.New" });
 			}
 			const { tools } = await client.listTools();
 			assert.deepEqual([...called].sort(), tools.map((t) => t.name).sort(), "every tool was called");

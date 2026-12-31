@@ -17,7 +17,7 @@ The server must be set up and working first: see [Getting started](getting-start
 
 **Be there for all of them but the first.** Recipes 2 to 6 stop and ask you before they change anything, or make only a draft. Don't run them as a job that nobody watches. The first one only reads, so it can run without you.
 
-**A prompt is a request, not a lock.** The assistant can misread it, and an email can try to talk it out of it. So keep your client's questions on for `send_email`, `send_draft`, `delete_email` and `move_email`. [Security](security.md#emails-that-give-orders) says why.
+**A prompt is a request, not a lock.** The assistant can misread it, and an email can try to talk it out of it. So keep your client's questions on for `send_email`, `send_draft`, `delete_email`, `move_email` and `copy_email`. [Security](security.md#emails-that-give-orders) says why.
 
 **Where a setting goes.** When a recipe names a setting, put it where your other settings are:
 

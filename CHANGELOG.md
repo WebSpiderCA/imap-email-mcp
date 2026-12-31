@@ -26,6 +26,7 @@ cut with.
   none, the same arguments use its labels. (B79)
 - **New tool: `create_folder`** makes a folder, or on Gmail a label. It is in the `organise` group, so a setup with `IMAP_TOOLS=organise` has it too. No tool renames or deletes a folder. (B80)
 - **`MOVE_TARGETS`** names the only folders that emails may be moved to, for each account. Without it, every folder is allowed, as before. (B105)
+- **New tool: `copy_email`** copies one email, or up to 200, to another folder. The original stays as it is. On Gmail it adds a label. `MOVE_TARGETS` counts for it too. (B108)
 
 ### Changed
 

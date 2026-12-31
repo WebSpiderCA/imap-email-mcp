@@ -150,6 +150,7 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 	],
 	delete_email: [{ uid: UID, uids: UIDS, folder: TEXT, permanent: FLAG }],
 	create_folder: [{ path: TEXT }, "path"],
+	copy_email: [{ uid: UID, uids: UIDS, folder: TEXT, target_folder: TEXT }, "target_folder"],
 	list_attachments: [{}],
 	download_attachment: [{ uid: UID, folder: TEXT, index: between(0, 100000) }, "uid"],
 	send_email: [NEW_MESSAGE],
@@ -178,6 +179,11 @@ const TARGETS: Partial<Record<ToolName, Record<string, string>>> = {
 	},
 	mark_email: { uid: `${MESSAGE_UID}; or give uids`, folder: FOLDER },
 	delete_email: { uid: `${MESSAGE_UID}; or give uids`, folder: FOLDER },
+	copy_email: {
+		uid: `${MESSAGE_UID}; or give uids`,
+		folder: FOLDER,
+		target_folder: "Folder to copy to (see list_folders)",
+	},
 	download_attachment: { uid: MESSAGE_UID, folder: FOLDER },
 	send_email: {
 		reply_to_folder: "Folder holding the message being replied to (default: INBOX)",
@@ -310,7 +316,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	it("for every whole number", async () => {
 		const numbers = args((p) => p.type === "integer");
-		assert.equal(numbers.length, 23);
+		assert.equal(numbers.length, 24);
 		for (const [tool, key, { minimum, maximum }] of numbers) {
 			await takes(tool, key, minimum);
 			await refuses(tool, key, minimum - 1);
@@ -356,7 +362,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	it("for every list's length and entries, and every text's length", async () => {
 		const lists = args((p) => p.type === "array");
-		assert.equal(lists.length, 12);
+		assert.equal(lists.length, 13);
 		for (const [tool, key, { items, minItems = 0, maxItems }] of lists) {
 			const entry = (i: number): number | string => (items.type === "integer" ? items.minimum + i : `missing-${i}.txt`);
 			const list = (n: number): (number | string)[] => Array.from({ length: n }, (_, i) => entry(i));

@@ -92,7 +92,7 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 | `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB) |
 | `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                   |
 | `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                 |
-| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved to](#where-mail-may-be-moved), with commas between them                          |
+| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved or copied to](#where-mail-may-be-moved), with commas between them                |
 
 ### Accounts and the log
 
@@ -303,7 +303,7 @@ A client gives the model the name and description of every tool, often with each
 | Group         | Tools                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------- |
 | `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats` |
-| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`                               |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                 |
 | `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                |
 | `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                  |
 | `attachments` | `list_attachments`, `download_attachment` (only with `ATTACHMENT_DIR`)                    |
@@ -319,7 +319,7 @@ Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Let
 
 ## Where mail may be moved
 
-An assistant that sorts your mail alone can also put an email where you never look. `MOVE_TARGETS` names the only folders that it may move emails to:
+An assistant that sorts your mail alone can also put an email where you never look. `MOVE_TARGETS` names the only folders that it may move or copy emails to:
 
 ```text
 MOVE_TARGETS=Archive,Projects/2026,Newsletters

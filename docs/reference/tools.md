@@ -27,6 +27,7 @@ Every tool of the server, with every setting on. The text under a tool, and the 
 | [`mark_email`](#mark_email)                   | `organise`    | Makes changes, but deletes and sends nothing  |                   |
 | [`delete_email`](#delete_email)               | `organise`    | Deletes, replaces or sends: may not be undone |                   |
 | [`create_folder`](#create_folder)             | `organise`    | Makes changes, but deletes and sends nothing  |                   |
+| [`copy_email`](#copy_email)                   | `organise`    | Makes changes, but deletes and sends nothing  |                   |
 | [`list_attachments`](#list_attachments)       | `attachments` | Reads only                                    | `ATTACHMENT_DIR`  |
 | [`download_attachment`](#download_attachment) | `attachments` | Makes changes, but deletes and sends nothing  | `ATTACHMENT_DIR`  |
 | [`send_email`](#send_email)                   | `send`        | Deletes, replaces or sends: may not be undone | `ALLOW_SEND=true` |
@@ -439,6 +440,23 @@ Make a new folder; on Gmail that is a label. Look at list_folders first: its pat
 | -------- | ------ | -------- | ------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `path`   | string | yes      |        |         | The new folder's path: its name, or for one inside another folder both names with the server's separator between them, such as Projects/2026 |
 
+### `copy_email`
+
+**Effect:** Makes changes, but deletes and sends nothing.
+
+Copy one email (uid), or many (uids), to another folder; the original stays where it is, unchanged.
+
+**Only with `MOVE_TARGETS`:** The user's MOVE_TARGETS allows only these folders as the target, written just so: "Archive", "Projects/2026".
+
+copied_as says what the copy is: separate_email, or on Gmail gmail_label: there the email is still one, now with that label too, so deleting it in one folder deletes it in both. Not to Trash or Spam; on Gmail nor out of them, nor to its own folders (\[Gmail\]/...). Copying again makes one more copy: never repeat a copy whose result says that it may be there. With uids (up to 200) the result lists copied, not_found (not in the folder, skipped), failed with a reason per UID ("nothing was copied", "was not copied" when the server asks to wait, or that the copy may be there) and not_attempted (not reached, since the connection was lost or the server asked to wait). new_uid has the copy's UID, or null when the server doesn't give it; new_uids those it gave, by the original's UID, or null.
+
+| Argument        | Type             | Required | Bounds                               | Default | Meaning                                                                            |
+| --------------- | ---------------- | -------- | ------------------------------------ | ------- | ---------------------------------------------------------------------------------- |
+| `uid`           | integer          | no       | 1 to 4294967295                      |         | Message UID (a single number from list_emails or search_emails); or give uids      |
+| `uids`          | list of integers | no       | 1 to 200 items, each 1 to 4294967295 |         | UIDs to copy, each a single number (up to 200; duplicates count once); or give uid |
+| `folder`        | string           | no       |                                      | INBOX   | Folder path as shown by list_folders (default: INBOX)                              |
+| `target_folder` | string           | yes      |                                      |         | Folder to copy to (see list_folders)                                               |
+
 ## Group `attachments`
 
 ### `list_attachments`
@@ -511,7 +529,7 @@ With [several accounts](configuration.md#several-accounts) every tool also takes
 
 The account (mailbox) to read: work, home; "all" for every account (in that order); or a list of names (read in the order given). Required: this server has several accounts. Sending (ALLOW_SEND): work, home. Permanent delete (ALLOW_PERMANENT_DELETE): work, home. Attachments (ATTACHMENT_DIR): work, home. A call that needs one of these for an account without it is refused, nothing done. Every successful result has account, the account's name (list_folders' list is in folders, any other list in result); a call that fails (an error result) does not. With "all" or a list the accounts are read one after another, each as it would be alone (folder, limit and the other arguments apply to each; a server silent for its connection timeout fails that account), and the result is { accounts: \[...\], accounts_failed: \[...\] }: each entry is that account's result with account, or { account, error } when its connection, login or folder failed (never shown as empty; its name is then in accounts_failed). At most 100 messages are listed in all: an account is read only while the messages already listed plus limit are at most 100, the rest are listed as { account, not_read: "result limit" } and the result has result_limit_reached: true (a smaller limit reads more accounts in one call).
 
-`get_email`, `get_thread`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder`, `list_attachments`, `download_attachment`, `send_email`, `send_draft` (`"work"` or `"home"`):
+`get_email`, `get_thread`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`, `list_attachments`, `download_attachment`, `send_email`, `send_draft` (`"work"` or `"home"`):
 
 The account (mailbox) to use: work, home. Required: this server has several accounts, and a call acts on the one named only: one account, never "all" or a list (only list_folders, list_emails, search_emails, sender_stats read several). Sending (ALLOW_SEND): work, home. Permanent delete (ALLOW_PERMANENT_DELETE): work, home. Attachments (ATTACHMENT_DIR): work, home. A call that needs one of these for an account without it is refused, nothing done. Every successful result has account, the account's name (list_folders' list is in folders, any other list in result); a call that fails (an error result) does not.
 

@@ -149,6 +149,8 @@ export function nameRefusals(client: ImapFlow, secret: Secret): void {
 		said.delete(name);
 		const result = exec(command, ...rest);
 		result.catch((err: unknown) => {
+			// The connection was lost while imapflow waited as the server asked: the answer was a refusal all the same. Its words are gone.
+			if (getErrorField(err, "rejectedFrom") === "throttleAbort") said.set(name, { words: "", isWait: true });
 			if (!hasNoAnswer(err)) return;
 			const quoted = quotedWords(err, secret);
 			said.set(name, { words: quoted, isWait: isThrottled(err) });
