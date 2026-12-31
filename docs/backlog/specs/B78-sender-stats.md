@@ -22,6 +22,12 @@ A read-only tool, `sender_stats`, in the `read` group: the 50 senders with the m
 
 `test/senderstats.test.ts`, and the lists of tools and arguments in the other tests.
 
+## Tried on the owner's mail servers
+
+Read-only, on Gmail and on a cPanel web host, 2026-12-30.
+
+- The counts by address and by domain are those that a count of the headers gives: 50 senders and 4, none differ. 10,000 emails on Gmail take 10 to 13 s.
+
 ## Review
 
 **omp's full review** (fafcc62): four defects and a nit, all fixed.

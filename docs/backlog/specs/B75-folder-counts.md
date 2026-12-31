@@ -42,3 +42,9 @@ The mock server with 100 folders, on this computer:
 3. An answer without one of the numbers was thrown away and the folder asked for again.
 
 The nit: some documents left out the folders that can't be opened or counted.
+
+## Tried on the owner's mail servers
+
+Read-only, on Gmail and on a cPanel web host, 2026-12-30.
+
+- Every folder is listed, and its counts are those that the server gives when asked for each: 11 of 11 in 1.4 s, and 8 of 8 in 0.2 s.

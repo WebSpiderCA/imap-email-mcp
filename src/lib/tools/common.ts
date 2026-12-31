@@ -210,11 +210,9 @@ export const limitProp = z
 	.describe(`Maximum results (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT})`)
 	.optional();
 
-/** The listings' previews switch: false reads no message content. */
+/** The listings' previews switch. */
 export const previewsProp = {
-	previews: switchProp(
-		"Include each message's preview (default true); false leaves it out and reads no message content",
-	),
+	previews: switchProp("Include each message's preview (default true); false leaves it out and reads nothing for it"),
 };
 
 // The results of the tools with an outputSchema (list_emails, search_emails, get_thread, list_drafts): the pieces they

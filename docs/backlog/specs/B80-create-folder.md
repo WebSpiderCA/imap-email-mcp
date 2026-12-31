@@ -22,9 +22,11 @@
   wouldn't see it otherwise.
 - The plan refuses what is under `IMAP_TRASH_FOLDER`. The Trash that is found without that setting counts too, also when the setting names another folder.
 
-## Not tried on a real mailbox
+## Tried on the owner's mail servers
 
-That needs the owner's yes, and leaves a folder that only a mail program can delete. Two real Dovecots test it on GitHub.
+On Gmail and on a cPanel web host, 2026-12-30, with test emails in test folders. No other email changed.
+
+- A folder is made, a second call says `already_existed`, one inside it is made with the `separator` given, and the server lists all three. A name with `*` is refused.
 
 ## Tests
 

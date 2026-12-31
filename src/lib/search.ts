@@ -41,10 +41,14 @@ import { hasCap, listedFolder, searchUids } from "./imapClient.ts";
 import { DATE_BATCH, type MatchCounts, matchScan, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";
+import { messageTexts, type ShownText, type TextOptions } from "./messageTexts.ts";
 import { listShared, ownerOf } from "./sharedFolders.ts";
 
 /** The client fetchByUid and fetchPreviews FETCH with: imapflow's, of which only fetchAll is used. */
 type FetchClient = Pick<ImapFlow, "fetchAll">;
+
+/** The client a folder's messages are presented with: FetchClient, and what messageTexts uses. */
+type PresentClient = Parameters<typeof messageTexts>[0];
 
 /**
  * imapflow's exec, which runs one command; imapflow marks it internal, so its published types leave it out. It takes
@@ -83,18 +87,29 @@ type Summary = {
 	preview?: string;
 };
 
-/** A message of the JSON listing's `messages`: its summary, and duplicate_message_id (true) only when it is set. */
-type ListedSummary = Summary & { duplicate_message_id?: true };
+/** The fields a listed message gains from include_text (B81): none without it. */
+type TextFields = ShownText | Record<never, never>;
+
+/**
+ * A message of the JSON listing's `messages`: its summary, duplicate_message_id (true) only when it is set, and
+ * include_text's fields.
+ */
+type ListedSummary = Summary & { duplicate_message_id?: true } & TextFields;
+
+/** An entry of a compact listing's `texts`: the message's UID, its folder (an all-folder search), and its text's fields. */
+type ListedText = { uid: number; folder?: string } & TextFields;
 
 /**
  * One row of a listing for present: the fetched message, its folder (an all-folder search), its preview (undefined
- * without previews), and whether another listed copy has its Message-ID but differs (searchAllFolders).
+ * without previews), whether another listed copy has its Message-ID but differs (searchAllFolders), and include_text's
+ * fields (undefined without it).
  */
 type ListingRow = {
 	msg: FetchMessageObject;
 	folder?: string | undefined;
 	preview: string | undefined;
 	duplicate?: boolean | undefined;
+	text?: ShownText | undefined;
 };
 
 /** present's options: the result's format (default json), the preview column, and the folder column. */
@@ -104,8 +119,13 @@ type PresentOptions = {
 	folders?: boolean | undefined;
 };
 
-/** A listing's messages as the result gives them: compactList's lines, or `messages`, one summary each. */
-type Presented = ReturnType<typeof compactList> | { messages: ListedSummary[] };
+/**
+ * A listing's messages as the result gives them: `messages`, one summary each, or compactList's lines with, for
+ * include_text, `texts` beside them. text_budget_reached only when it was.
+ */
+type Presented = { text_budget_reached?: true } & (
+	(ReturnType<typeof compactList> & { texts?: ListedText[] }) | { messages: ListedSummary[] }
+);
 
 /** A hiding rule's count key in the result (B24): how many IGNORE_SENDERS or hide_automated hid. */
 type HiddenCount = "ignored_hidden" | "automated_hidden";
@@ -136,12 +156,13 @@ type MatchOptions = {
 /** folderMatches' result: the number of matches, the messages fetched (newest UID first), byUid, the hidden counts. */
 type FolderMatches = { total: number; msgs: FetchMessageObject[]; byUid: boolean; hidden: HiddenCounts };
 
-/** listMessages' and searchAllFolders' options: previews (default true), the call's scan, rules and format. */
+/** listMessages' and searchAllFolders' options: previews (default true), the call's scan, rules, format and include_text's options. */
 type ListOptions = {
 	previews?: boolean | undefined;
 	scan?: MatchScan | undefined;
 	rules?: readonly HidingRule[] | undefined;
 	format?: ListingFormat | undefined;
+	text?: TextOptions | undefined;
 };
 
 /** searchAllFolders' options: listMessages', and whether folders outside the account's own tree are searched too (default false). */
@@ -155,8 +176,8 @@ type FolderListing = MatchCounts & HiddenCounts & Presented;
 
 /**
  * listMessagesAfter's options: previews (default true); `after`, given the folder as opened, returns the stored UID
- * to compare with or null; `baseline` (default false) also gives the folder's highest UID; the call's scan, rules and
- * format.
+ * to compare with or null; `baseline` (default false) also gives the folder's highest UID; the call's scan, rules,
+ * format and include_text's options.
  */
 type AfterOptions = {
 	previews?: boolean | undefined;
@@ -165,6 +186,7 @@ type AfterOptions = {
 	baseline?: boolean | undefined;
 	rules?: readonly HidingRule[] | undefined;
 	format?: ListingFormat | undefined;
+	text?: TextOptions | undefined;
 };
 
 /** listMessagesAfter's result, for tools/read.ts's listNew (see listMessagesAfter). */
@@ -238,19 +260,32 @@ export function summarize(msg: ListedMessage, { folder, preview }: SummaryOption
 /**
  * A listing's messages as the result gives them (B24): `rows` newest first, each `{ msg, folder, preview, duplicate }`
  * (preview undefined without previews), as `messages` (each summarized, with duplicate_message_id where set) or, with
- * format "compact", as compactList's `format`, `columns` and `lines`. `folders`: an all-folder search.
+ * format "compact", as compactList's `format`, `columns` and `lines`. `folders`: an all-folder search. The texts of
+ * include_text (B81) are in each message, or with "compact" in `texts`, in the lines' order: never in a line.
  *
  * @param rows The listed messages, newest first.
  * @param options `format` (default "json"), `previews` (default true) and `folders` (default false).
- * @return `{ messages }`, or compactList's result for format "compact" (any other format gives `messages`).
+ * @return `{ messages }`, or compactList's result (and `texts`, when there are any) for format "compact"; any other
+ *   format gives `messages`.
  */
 function present(
 	rows: readonly ListingRow[],
 	{ format = "json", previews = true, folders = false }: PresentOptions = {},
 ): Presented {
 	const listed = rows.map((r) => ({ ...r, summary: summarize(r.msg, { folder: r.folder, preview: r.preview }) }));
-	if (format === "compact") return compactList(listed, { previews, folders });
-	return { messages: listed.map((r) => ({ ...r.summary, ...(r.duplicate ? { duplicate_message_id: true } : {}) })) };
+	if (format === "compact") {
+		const texts = listed
+			.filter((r) => r.text)
+			.map((r) => ({ uid: r.msg.uid, ...(folders ? { folder: r.folder } : {}), ...r.text }) as ListedText);
+		return { ...compactList(listed, { previews, folders }), ...(texts.length ? { texts } : {}) };
+	}
+	return {
+		messages: listed.map((r) => ({
+			...r.summary,
+			...(r.duplicate ? { duplicate_message_id: true } : {}),
+			...r.text,
+		})),
+	};
 }
 
 /**
@@ -616,43 +651,56 @@ const matchCounts = (scan: MatchScan | undefined, total: number): MatchCounts =>
  * @param folder The folder to list.
  * @param query The search, as imapflow takes it.
  * @param limit The most messages listed.
- * @param options `previews` (default true), `scan` (matchScan's), `rules` (default none) and `format`.
- * @return A promise of the listing. It rejects as folderMatches and fetchPreviews reject, and with TypeError when
- *   `options` is null.
+ * @param options `previews` (default true), `scan` (matchScan's), `rules` (default none), `format` and `text`
+ *   (include_text's options; undefined without).
+ * @return A promise of the listing. It rejects as folderMatches, fetchPreviews and messageTexts reject, and with
+ *   TypeError when `options` is null.
  */
 export async function listMessages(
 	client: ImapFlow,
 	folder: string,
 	query: SearchObject,
 	limit: number,
-	{ previews = true, scan, rules = [], format }: ListOptions = {},
+	{ previews = true, scan, rules = [], format, text }: ListOptions = {},
 ): Promise<FolderListing> {
 	const { total, msgs, hidden } = await folderMatches(client, folder, query, limit, scan, { rules });
 	return {
 		...matchCounts(scan, total),
 		...hidden,
-		...(await presentFolder(client, msgs, { previews, format })),
+		...(await presentFolder(client, folder, msgs, { previews, format, text })),
 	};
 }
 
 /**
- * One folder's messages (open), newest first as given, presented with their previews unless previews is false.
+ * One folder's messages (open), newest first as given, presented with their previews unless previews is false, and
+ * with include_text their texts.
  *
  * @param client The connected client, with the messages' folder open.
+ * @param folder That folder: messageTexts opens it again, read-only.
  * @param msgs The fetched messages, newest first.
- * @param options `previews` and `format`, as present takes them.
- * @return A promise of present's result. It rejects as fetchPreviews rejects.
+ * @param options `previews` and `format`, as present takes them, and `text`, include_text's options.
+ * @return A promise of present's result. It rejects as fetchPreviews and messageTexts reject.
  */
 async function presentFolder(
-	client: FetchClient,
+	client: PresentClient,
+	folder: string,
 	msgs: readonly FetchMessageObject[],
-	{ previews, format }: { previews: boolean; format: ListingFormat | undefined },
+	{ previews, format, text }: Pick<ListOptions, "format" | "text"> & { previews: boolean },
 ): Promise<Presented> {
 	const shown = previews && msgs.length ? await fetchPreviews(client, msgs) : null;
-	return present(
-		msgs.map((msg) => ({ msg, preview: shown ? (shown.get(msg.uid) ?? "") : undefined })),
-		{ format, previews },
-	);
+	const entries = msgs.map((msg) => ({ folder, msg }));
+	const texts = text ? await messageTexts(client, entries, text) : null;
+	return {
+		...(texts?.reached ? { text_budget_reached: true } : {}),
+		...present(
+			entries.map((entry) => ({
+				msg: entry.msg,
+				preview: shown ? (shown.get(entry.msg.uid) ?? "") : undefined,
+				text: texts?.shown.get(entry),
+			})),
+			{ format, previews },
+		),
+	};
 }
 
 /**
@@ -674,21 +722,21 @@ async function presentFolder(
  * @param allMatches The search before the hiding rules.
  * @param limit The most messages listed.
  * @param options `previews` (default true), `after` (required), `baseline` (default false), `scan` (matchScan's),
- *   `rules` (default none) and `format`.
+ *   `rules` (default none), `format` and `text` (include_text's options; undefined without).
  * @return A promise of `{ box, stored, counts, moreNew, passedTo, highest, hidden, listed, shown }`: imapflow's folder, the
  *   stored UID or null, the number of (new) matches or what the scan checked, whether more are new than were listed or
  *   hidden, with a stored UID the scan's passedTo (up to there every new message was listed, or hidden and counted), the baseline (undefined
  *   without `baseline` or with a stored UID), the hidden counts (0 each when the stored UID is MAX_UID or above, with
  *   no SEARCH sent), the UIDs listed and the presented messages. It rejects with TypeError when `options` is missing
- *   or `after` isn't a function, with what `after` throws, and as mailboxOpen, searchUids, fetchByUid and
- *   fetchPreviews reject.
+ *   or `after` isn't a function, with what `after` throws, and as mailboxOpen, searchUids, fetchByUid,
+ *   fetchPreviews and messageTexts reject.
  */
 export async function listMessagesAfter(
-	client: Pick<ImapFlow, "mailboxOpen" | "search" | "fetchAll">,
+	client: PresentClient & Pick<ImapFlow, "search">,
 	folder: string,
 	allMatches: SearchObject,
 	limit: number,
-	{ previews = true, after, baseline = false, scan, rules = [], format }: AfterOptions,
+	{ previews = true, after, baseline = false, scan, rules = [], format, text }: AfterOptions,
 ): Promise<AfterListing> {
 	const box = await openFolder(client, folder, { readOnly: true });
 	// As the folder was opened: a message that arrives later has a UID at or above it.
@@ -749,7 +797,7 @@ export async function listMessagesAfter(
 		highest,
 		hidden,
 		listed: msgs.map((m) => m.uid),
-		shown: await presentFolder(client, msgs, { previews, format }),
+		shown: await presentFolder(client, folder, msgs, { previews, format, text }),
 	};
 }
 
@@ -822,7 +870,7 @@ export async function searchableFolders(
  * arrived first among those read (B20); a copy that differs in From, Subject or Date is listed too, and each listed
  * copy of that ID carries duplicate_message_id.
  * A folder that can't be opened or searched is listed in folders_failed, never shown as "no matches"; a lost
- * connection still fails the call. Previews are fetched only for the messages returned. total_matches adds up each
+ * connection still fails the call. Previews and texts are fetched only for the messages returned. total_matches adds up each
  * folder's matches, so a message in several folders counts once in each; duplicates_skipped counts the copies left out
  * of the messages listed. With has_attachment, or with unanswered from the first folder with more matches than
  * checkEveryMatch takes on, the scan budget is spent folder by folder in that order (on a server without SORT each
@@ -836,10 +884,11 @@ export async function searchableFolders(
  * @param config The account's config (its Trash override, and the tests' dateFetchLimit and sortMessageLimit).
  * @param query The search, as imapflow takes it.
  * @param limit The most messages listed, over all folders.
- * @param options `previews` (default true), `scan` (matchScan's), `rules` (default none), `format`, and `shared` (default
- *   false): whether folders outside the account's own tree are searched too.
+ * @param options `previews` (default true), `scan` (matchScan's), `rules` (default none), `format`, `text` (include_text's
+ *   options; undefined without), and `shared` (default false): whether folders outside the account's own tree are searched too.
  * @return A promise of the listing. It rejects as searchableFolders rejects; with a folder's error when the
- *   connection is no longer usable after it; as mailboxOpen and fetchPreviews reject for the previews; and with
+ *   connection is no longer usable after it; as mailboxOpen and fetchPreviews reject for the previews; as messageTexts
+ *   rejects; and with
  *   TypeError when `options` is null.
  */
 export async function searchAllFolders(
@@ -847,7 +896,7 @@ export async function searchAllFolders(
 	config: Pick<AccountConfig, "folders" | "dateFetchLimit" | "sortMessageLimit">,
 	query: SearchObject,
 	limit: number,
-	{ previews = true, scan, rules = [], format, shared = false }: AllFoldersOptions = {},
+	{ previews = true, scan, rules = [], format, text, shared = false }: AllFoldersOptions = {},
 ): Promise<AllFoldersListing> {
 	const { folders, more, sharedSkipped } = await searchableFolders(client, config, shared);
 	const candidates: Candidate[] = [];
@@ -928,6 +977,7 @@ export async function searchAllFolders(
 			shown.set(folder, await fetchPreviews(client, msgs));
 		}
 	}
+	const texts = text ? await messageTexts(client, chosen, text) : null;
 	return {
 		folders_searched: searched,
 		...(more ? { folder_limit_reached: true } : {}),
@@ -938,12 +988,14 @@ export async function searchAllFolders(
 		...matchCounts(scan, total),
 		...hidden,
 		...(duplicates ? { duplicates_skipped: duplicates } : {}),
+		...(texts?.reached ? { text_budget_reached: true } : {}),
 		...present(
 			chosen.map((c) => ({
 				msg: c.msg,
 				folder: c.folder,
 				preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? "") : undefined,
 				duplicate: c.duplicate,
+				text: texts?.shown.get(c),
 			})),
 			{ format, previews, folders: true },
 		),

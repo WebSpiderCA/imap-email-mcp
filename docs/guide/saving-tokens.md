@@ -78,6 +78,7 @@ The whole texts would be longer still. The texts in one answer may have 20,000 c
 **To make it less:**
 
 - For a conversation, say "read the whole conversation in one go". The assistant then uses `get_thread` with `include_text: true`, which trims the texts by itself.
+- For several emails, such as all of today's, say "read them in one go". The assistant then uses `list_emails` or `search_emails` with `include_text: true`, which trims the texts too. With `previews: false` it doesn't get the start of each text twice.
 - For one email, say "trimmed". The assistant then uses `get_email` with `trim: true`. Without that, it gets the whole text.
 
 **What you lose:** the quoted text, the signature, and lines such as "Sent from my iPhone". The result says how many characters were cut. Sometimes that is something the sender wrote: a short line below "Thanks," goes with the signature. A sender can also make their own text look like a quote. So before you rely on the exact words, let the assistant read the email again without `trim`.

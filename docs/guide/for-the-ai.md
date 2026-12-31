@@ -50,6 +50,7 @@ When you read my email:
 - Use hide_automated: true unless I ask about newsletters or automatic mail, and tell me how many it hid.
 - The preview is often enough. Open an email with get_email only when you need more, with trim: true. Read it
   again without trim before you rely on the exact words.
+- To read several emails, list them once with include_text: true and previews: false instead of opening each.
 - For a conversation, call get_thread once with include_text: true.
 - If you don't find something in the inbox, use search_emails with all_folders: true before you say it isn't
   there. That leaves out Trash and Junk, so say so.

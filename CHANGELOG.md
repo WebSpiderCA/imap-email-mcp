@@ -28,6 +28,7 @@ cut with.
 - **`MOVE_TARGETS`** names the only folders that emails may be moved to, for each account. Without it, every folder is allowed, as before. (B105)
 - **New tool: `copy_email`** copies one email, or up to 200, to another folder. The original stays as it is. On Gmail it adds a label. `MOVE_TARGETS` counts for it too. (B108)
 - **No `Re: AW:` any more:** a reply to a subject with `AW:`, `SV:` or `Antw:` keeps it as it is, as does a forward of one with `WG:`. `get_thread` finds conversations with `WG:` in the subject too, and `trim` cuts nothing from such a forward. (B106)
+- **The texts of a whole list in one call:** `list_emails` and `search_emails` take `include_text: true`, as `get_thread` does. The texts are trimmed unless you give `trim: false`, and together have at most `MAX_BODY_CHARS` characters. (B81)
 
 ### Changed
 

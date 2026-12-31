@@ -39,3 +39,9 @@ The nit: the user's document left out the limits.
 an ID in `get_email` that didn't find the email.
 
 **Check 2** (2f7634a): approved. One nit is left for the end of the version, in the plan.
+
+## Tried on the owner's mail servers
+
+Read-only, on Gmail and on a cPanel web host, 2026-12-30.
+
+- 8 of 8 and 6 of 6 emails are found by their ID, on Gmail in at most 3.6 s, and also a test email after it was moved. An ID that isn't there is an error.

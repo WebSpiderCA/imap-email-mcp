@@ -323,6 +323,7 @@ describe("the plugin's skill (B70)", () => {
 			"permanent",
 			"text_truncated",
 			"text_next_offset",
+			"text_omitted",
 			"removed_images",
 			"counts_error",
 			"reply_to_domain_differs",

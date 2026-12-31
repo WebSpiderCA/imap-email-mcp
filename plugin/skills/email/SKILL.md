@@ -22,6 +22,7 @@ You keep these rules. The server doesn't check them for you.
 
 - `list_emails` and `search_emails` return 20 messages unless you give `limit` (1 to 100). Start with 10. `unseen_only`, `since_date` and `before_date` (YYYY-MM-DD), and `hide_automated: true` narrow the list; `format: "compact"` makes it shorter.
 - The preview is often enough. Open only the emails you need: `get_email` with `trim: true` leaves out quoted history and signatures. Trimming can also hide something the sender wrote, so read without it before you rely on the exact text.
+- To read several emails, make one call: `list_emails` or `search_emails` with `include_text: true` and `previews: false`. One with `text_omitted` came without its text: open it with `get_email`.
 - For a conversation, make one call: `get_thread` with `include_text: true`.
 - To see where unread mail is, call `list_folders` with `counts: true`: it gives each folder's `messages` and `unseen` in one call, or `counts_error` when a folder couldn't be counted.
 - For who writes the most, or which newsletters to stop, call `sender_stats` rather than listing the emails.

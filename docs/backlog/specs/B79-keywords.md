@@ -20,9 +20,12 @@
   read-only (on Gmail, and by the IMAP standard), and opening it to be changed can take away `\Recent`. At most 100 folders are opened. On Gmail none is.
 - **`mark_checked`** is refused with either filter, as with the others: it would pass over new mail that was left out.
 
-## Not tried on a real mailbox
+## Tried on the owner's mail servers
 
-Changing keywords and labels. That needs the owner's yes, and test emails. Whether Gmail makes a label that doesn't exist yet isn't known: if it doesn't, the call says so.
+On Gmail and on a cPanel web host, 2026-12-30, with test emails in test folders. No other email changed.
+
+- A keyword (on Gmail a label) is added, found with `keywords`, left out with `without_keywords`, and removed from several emails.
+- **Gmail makes a label that doesn't exist yet,** and the email is found by it. The web host's Dovecot keeps a new keyword too.
 
 ## Tests
 

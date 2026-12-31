@@ -212,6 +212,7 @@ with a new installation. A new rule goes in here, or in the document it belongs 
 - **Tests follow the version:** each version has tests for the tools, arguments and settings that it has.
 - **Real mailboxes:** only test emails that the test itself made may be changed. Ask before each run that sends or deletes for
   good. The output of a test has pass, fail and counts, never an address, a subject or a text.
+- **Each task is tried on the owner's mail servers** too, not only on the mock servers, before its review. Its spec says what was tried there.
 - **Recipients:** a `to`, `cc` or `bcc` with a double quote out of place is refused as a whole. Don't add exceptions: each one that
   was tried lost a recipient or let a wrong one through.
 - **Comments on a pull request:** one with the state of the review, edited as it goes on.
