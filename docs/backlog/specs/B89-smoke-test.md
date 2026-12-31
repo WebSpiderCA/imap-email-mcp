@@ -35,3 +35,7 @@ On Gmail and a cPanel web host, 2026-12-31, without sending and with `SMOKE_KEEP
 - **Settings in small letters** reached the server on Windows.
 - **On a mail server without UIDPLUS** the sending checks failed, and the email that tests the limit was sent.
 - The nit: the test of the settings had only one of those that are left out. It has all of them now.
+
+**Check 1** (5794868): approved, with one nit. But CI failed once on Windows: these tests all ran at the same time there, which starved a test of the state lock that measures time. They run two at a time now.
+
+**Leftover nits:** a folder's name in an answer may have anything before the name that was asked for, where only a prefix with its separator is right; and the deletion doesn't look at the name again.

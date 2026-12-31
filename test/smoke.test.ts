@@ -69,7 +69,8 @@ const failures = (output: string): string[] => output.split("\n").filter((line) 
 const subjects = async (port: number, folder: string): Promise<(string | undefined)[]> =>
 	(await inspect(port, folder)).map(({ parsed }) => parsed.subject);
 
-describe("the live smoke test (B89)", { concurrency: true }, () => {
+// Two at a time: each starts two or three processes, and more of them starve the tests of other files that measure time.
+describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 	it("tries every tool, and leaves the mailbox as it was", async (t) => {
 		const mail = await startMail({});
 		t.after(mail.close);
