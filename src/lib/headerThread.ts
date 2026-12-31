@@ -90,8 +90,8 @@ export const MAX_THREAD_SEARCHES = 100;
 /** The most characters (code points) of a normalized subject a SUBJECT search sends. */
 const MAX_SUBJECT_SEARCH = 200;
 
-/** A reply's or forward's prefixes, any case and repeated: Re:, Fwd:, Fw:, AW:, SV:, Antw: (B17). */
-const SUBJECT_PREFIX = /^(?:(?:re|fwd?|aw|sv|antw)\s*:\s*)+/i;
+/** A reply's or forward's prefixes, any case and repeated: Re:, Fwd:, Fw:, AW:, WG:, SV:, Antw: (B17, B106). */
+const SUBJECT_PREFIX = /^(?:(?:re|fwd?|aw|wg|sv|antw)\s*:\s*)+/i;
 
 /** The fields whose message IDs link a conversation; X-Forwarded-Message-Id is a forward's (B14). */
 const THREAD_HEADERS: string[] = ["message-id", "in-reply-to", "references", "x-forwarded-message-id"];
@@ -209,7 +209,7 @@ function startIds(start: Pick<FetchMessageObject, "headers" | "envelope">): Star
 
 /**
  * A subject as the header path searches for it (B17): control characters (CR, LF and the rest) made spaces,
- * whitespace collapsed, the leading Re:/Fwd:/Fw:/AW:/SV:/Antw: prefixes removed. '' for none. Compared without case
+ * whitespace collapsed, the leading Re:/Fwd:/Fw:/AW:/WG:/SV:/Antw: prefixes removed. '' for none. Compared without case
  * (subjectKey).
  *
  * @param subject The envelope's subject (the sender's text), or undefined.

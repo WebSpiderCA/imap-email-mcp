@@ -543,7 +543,7 @@ Blank lines at the end go after a cut.
 
 ### What isn't cut
 
-- **A forwarded email.** When the subject starts with `Fw:` or `Fwd:`, nothing is cut (`trim_skipped: "a forwarded message"`). Up to five tags in brackets may stand before it, such as `[EXTERNAL]`, each of at most 40 characters. When the text has a line `---------- Forwarded message ---------` or `Begin forwarded message:`, only an Outlook header **above** that line cuts anything, and then all below goes.
+- **A forwarded email.** When the subject starts with `Fw:`, `Fwd:` or German `WG:`, nothing is cut (`trim_skipped: "a forwarded message"`). Up to five tags in brackets may stand before it, such as `[EXTERNAL]`, each of at most 40 characters. When the text has a line `---------- Forwarded message ---------` or `Begin forwarded message:`, only an Outlook header **above** that line cuts anything, and then all below goes.
 - **A text of which nothing would be left** (`trim_skipped: "nothing would be left"`).
 - **A text of over 1,048,576 characters** (`trim_skipped: "too long to trim"`).
 - **The HTML,** which `include_html` gives in full.

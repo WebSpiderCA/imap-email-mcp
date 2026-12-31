@@ -139,7 +139,7 @@ In a conversation, `has_html: true` marks an email that has HTML but no text, fo
 
 **On Gmail** (`method: "gmail_thread_id"`) it asks for Gmail's own conversation, in All Mail. The UIDs and folders in the result are those of All Mail. If you start from an email in Spam or Trash, which All Mail leaves out, that email is listed from its own folder.
 
-**Elsewhere** (`method: "headers"`), and on Gmail when All Mail is missing or gives nothing, it searches the email's own folder, Sent and `INBOX`. It looks for the same subject, without `Re:`, `Fwd:`, `Fw:`, `AW:`, `SV:` and `Antw:`, and for the IDs in Message-ID, In-Reply-To, References and X-Forwarded-Message-Id. It follows every ID it finds. So a long Outlook conversation, where each reply names only the one before, is found whole. **Only emails that are linked by an ID are listed,** never another conversation with the same subject.
+**Elsewhere** (`method: "headers"`), and on Gmail when All Mail is missing or gives nothing, it searches the email's own folder, Sent and `INBOX`. It looks for the same subject, without `Re:`, `Fwd:`, `Fw:`, `AW:`, `WG:`, `SV:` and `Antw:`, and for the IDs in Message-ID, In-Reply-To, References and X-Forwarded-Message-Id. It follows every ID it finds. So a long Outlook conversation, where each reply names only the one before, is found whole. **Only emails that are linked by an ID are listed,** never another conversation with the same subject.
 
 `folders_searched` names the folders, and `folders_failed` those where a search failed.
 
@@ -166,6 +166,8 @@ With `reply_to_uid`, `create_draft` and `send_email` write a reply to that email
 - The addresses come from the original's address lines, never from its text or from a sender's name.
 - When the original's recipients are written wrong, as in `To: Ann <ann@example.com> Bob <bob@example.com>` without a comma, a reply that would leave one of them out is refused. The error names the address: give `to` or `cc` with everyone who should get the reply. An address that stands where a name should, as in `ann@example.com <ann@example.org>`, counts as a name. A name without an address (`Bob`) is left out, since no email can reach it.
 
+**The subject** gets `Re:` before it, unless it starts like a reply already: with `Re:`, German `AW:`, Nordic `SV:` or Dutch `Antw:`, in any letter case. A reply to a forward, `WG: Budget`, is `Re: WG: Budget`.
+
 **The quote.** The original's plain text stands below yours, with `On <date>, <sender> wrote:` above it and `> ` before each line. It has at most 50,000 characters, and `[quoted text truncated]` marks a cut. `[the original is HTML that could not be turned into text]` stands there for [HTML that isn't made into text](#the-text-of-an-email). With `html`, the same text is added there too, as text. The original's own HTML is never copied, so its images and scripts stay out of your mail. `quote_original: false` leaves the quote out.
 
 **The conversation.** In-Reply-To names the original. References keeps the first ID of the conversation and the newest 19. An ID of over 900 bytes is left out, so that no line gets too long for a mail server.
@@ -175,6 +177,8 @@ A reply to an email that isn't the newest of its conversation [is refused](confi
 ## Forwards
 
 With `forward_uid`, and `forward_folder` when it isn't in `INBOX`, `create_draft` and `send_email` forward that email. You must give `to`: it is never taken from the original. A forward doesn't go together with the arguments of a reply.
+
+**The subject** is the original's with `Fwd:` before it, unless it starts like a forward already: with `Fwd:`, `Fw:` or German `WG:`, in any letter case. A forward of a reply, `AW: Budget`, is `Fwd: AW: Budget`. A `subject` that you give is taken as it is.
 
 **The text** is yours, then your signature, then a line `---------- Forwarded message ----------` with the original's From, Date, Subject, To, Cc and plain text. That text isn't quoted, and has at most 50,000 characters; `[forwarded text truncated]` marks a cut, and the line for HTML that isn't made into text is the same as in a quote. The subject is `Fwd: <original subject>`, unless you give one. If you give `html`, or the original has HTML, there is an HTML part too, with the same block as text. The original's HTML, images and scripts are never copied, and a line break or a hidden character in its headers becomes a space.
 

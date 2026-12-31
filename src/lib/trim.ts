@@ -67,11 +67,11 @@ export const MAX_TRIM_CHARS = 1024 * 1024;
 const FORWARD_MARKER = /^[ \t]*(?:-{2,}[ \t]*Forwarded message[ \t]*-{2,}|Begin forwarded message:)[ \t]*$/i;
 
 /**
- * A subject that says the message is a forward (Fwd:, Fw:), as Outlook's forwards say it: they have no marker. Up to 5
+ * A subject that says the message is a forward (Fwd:, Fw:, German WG:), as Outlook's forwards say it: they have no marker. Up to 5
  * bracketed tags of at most 40 characters each may come first, as a mail gateway or a list adds them ("[EXTERNAL] FW:",
  * "[ext] Fwd:"; 2.3 audit, RS3). A tag can't hold "]", so each ends at one place, and the work is bounded by the caps.
  */
-const FORWARD_SUBJECT = /^[ \t]*(?:\[[^\]\r\n]{0,40}\][ \t]*){0,5}fwd?[ \t]*:/i;
+const FORWARD_SUBJECT = /^[ \t]*(?:\[[^\]\r\n]{0,40}\][ \t]*){0,5}(?:fwd?|wg)[ \t]*:/i;
 
 /** Rule 1: Outlook's and other clients' header blocks above the message replied to. */
 const ORIGINAL_MESSAGE = /^[ \t]*-{2,}[ \t]*Original Message[ \t]*-{2,}[ \t]*$/i;
@@ -274,7 +274,7 @@ function trailingQuote(rows: readonly Row[]): QuoteSpan | null {
  *    then a sign-off with only a short block below it (signOffStart) cuts to the end (signature);
  * 4. a footer as the last line that isn't blank is cut, repeatedly (footer).
  * Text from a forward marker on is never cut, except by rule 1 above it (a reply quoting a forward), and a message whose
- * `subject` says it is a forward (Fwd:, Fw:) is not trimmed (trim_skipped), nor is a text over MAX_TRIM_CHARS ("too long
+ * `subject` says it is a forward (Fwd:, Fw:, WG:) is not trimmed (trim_skipped), nor is a text over MAX_TRIM_CHARS ("too long
  * to trim"). Trailing blank lines go after a cut, uncounted. When nothing but blanks would be left, the text comes back
  * whole with trim_skipped: "nothing would be left". The text is the sender's, untrusted: the rules only cut from it,
  * every loop is bounded by its rows, and no pattern is quadratic (RS1).
