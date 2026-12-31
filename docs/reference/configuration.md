@@ -591,7 +591,7 @@ SEND_AS=Sales <sales@example.com>, help@example.com
 
 With `ALLOW_SEND=true`, `send_email` and `send_draft` together send at most 30 emails in any 60 minutes. The next one is refused before anything is sent, and the error says when it can go. A refused draft stays in Drafts. So an assistant that goes wrong, or does what an email tells it, can't send without end.
 
-- **Set `SEND_LIMIT`** for another number, up to 10,000, or `0` for no limit. Each account has its own.
+- **Set `SEND_LIMIT`** for another number, up to 10,000, or `0` for no limit. Each account has its own setting. Accounts that send with the same login (the same `SMTP_HOST`, `SMTP_PORT` and `SMTP_USER`) share one count.
 - **An email counts once,** however many people get it, and a forward or a reply counts too. One that wasn't sent doesn't count. One of which the server can't know whether it was sent does.
 - **Each copy of the server counts for itself,** from when it was started: two clients on one computer can send 30 each, and a restart begins anew. So it guards against an accident, and isn't a quota. Your mail provider has its own limits.
 

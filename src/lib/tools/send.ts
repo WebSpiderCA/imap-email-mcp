@@ -368,7 +368,8 @@ export const sendHandlers = {
 	 *   or a draft with that UID is being sent; then as withImap, requireSpecialFolder (no Drafts folder), assertExists and
 	 *   imapflow's open and FETCH reject, and with InputError for a draft that isn't there, is flagged \Deleted, isn't
 	 *   flagged \Draft, is over MAX_SEND_BYTES (by the server's size, then by the bytes read), has no recipients, is being
-	 *   sent under another UID, was sent, or was sent with an unknown outcome. Rejects as sendMessage does when the send
+	 *   sent under another UID, was sent, or was sent with an unknown outcome, and as sendWithinLimit does at SEND_LIMIT (the
+	 *   draft stays as it is). Rejects as sendMessage does when the send
 	 *   fails, also when the connection then fails to close; never once the server accepted it.
 	 */
 	async send_draft(config: AccountConfig, args: ArgsOf<typeof SEND_DRAFT_INPUT>): Promise<SendDraftResult> {

@@ -776,7 +776,7 @@ Set `EMAIL_FROM` to an address, such as `Your Name <you@example.com>`.
 ### Too many emails in an hour
 
 ```text
-This account has sent <n> emails within an hour, and SEND_LIMIT is <limit>: nothing was sent. The next one can be sent in <minutes> minutes (<time>). …
+This account's sending login has sent <n> emails within an hour, and SEND_LIMIT is <limit>: nothing was sent. The next one can be sent in <minutes> minutes (<time>). …
 ```
 
 Wait until then, or set [`SEND_LIMIT`](../reference/configuration.md#how-many-emails-can-be-sent) to a higher number and restart the client. If you didn't ask for that many emails, look into Sent first.

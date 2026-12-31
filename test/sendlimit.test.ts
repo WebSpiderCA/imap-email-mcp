@@ -16,7 +16,8 @@ const BASE = { IMAP_HOST: "h", IMAP_USER: "me@example.com", IMAP_PASSWORD: "p" }
 const configOf = (env: Record<string, string> = {}): AccountConfig => loadConfig({ ...BASE, ...env }) as AccountConfig;
 
 describe("SendLimit (B87)", () => {
-	it("allows as many as the limit in any hour, and says when the next can go", () => {
+	it("allows as many as the limit in any hour, and says when the next can go", (t) => {
+		t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-31T10:00:00Z") });
 		let now = 1000;
 		const limit = new SendLimit(() => now);
 		const config = configOf({ SEND_LIMIT: "2" });
@@ -25,7 +26,7 @@ describe("SendLimit (B87)", () => {
 		limit.claim(config);
 		assert.throws(
 			() => limit.claim(config),
-			/has sent 2 emails .* SEND_LIMIT is 2: nothing was sent\. .* in 30 minutes \(20/,
+			/has sent 2 emails .* SEND_LIMIT is 2: nothing was sent\. .* in 30 minutes \(2026-12-31T10:30:00\.000Z\)/,
 		);
 		now += HOUR / 2 - 1;
 		assert.throws(() => limit.claim(config), /in 1 minute \(/);
@@ -36,13 +37,17 @@ describe("SendLimit (B87)", () => {
 	});
 
 	it("takes one that wasn't sent off the count, once", () => {
-		const limit = new SendLimit(() => 5);
+		let now = 0;
+		const limit = new SendLimit(() => now);
 		const config = configOf({ SEND_LIMIT: "2" });
 		const release = limit.claim(config);
+		now = HOUR / 6;
 		limit.claim(config);
 		release();
+		release();
 		limit.claim(config);
-		assert.throws(() => limit.claim(config), /SEND_LIMIT/);
+		// The one that was taken off is the first, so the oldest that counts is 0 minutes old and not 10.
+		assert.throws(() => limit.claim(config), /has sent 2 emails .* in 60 minutes/);
 	});
 
 	it("counts by the sending login: another account's emails don't count, the same mailbox under another name does", () => {
@@ -67,7 +72,7 @@ describe("SendLimit (B87)", () => {
 			["10001", 'SEND_LIMIT must be at most 10000 (got "10001")'],
 		] as const)
 			assert.deepEqual(validateConfig(configOf({ SEND_LIMIT: value })), [problem]);
-		assert.deepEqual(validateConfig(configOf({ SEND_LIMIT: " 5 " })), []);
+		for (const value of [" 5 ", "0", "10000"]) assert.deepEqual(validateConfig(configOf({ SEND_LIMIT: value })), []);
 	});
 });
 
@@ -97,14 +102,17 @@ describe("send_email and send_draft at SEND_LIMIT (B87)", () => {
 		const { uid } = await call(mcp, "create_draft", mail);
 		assert.equal((await call(mcp, "send_draft", { uid })).sent, true);
 		const { uid: next } = await call(mcp, "create_draft", mail);
-		assert.match((await call(mcp, "send_email", mail)).error ?? "", /^Error: This account has sent 2 emails/);
+		assert.match(
+			(await call(mcp, "send_email", mail)).error ?? "",
+			/^Error: This account's sending login has sent 2 emails/,
+		);
 		const refused = await call(mcp, "send_draft", { uid: next });
 		assert.match(refused.error ?? "", /nothing was sent\. The next one can be sent in 60 minutes/);
 		assert.equal(smtp.received.length, 2);
 		const left = (await inspect(port, "[Gmail]/Drafts")).find((m) => m.uid === next);
 		assert.deepEqual(left?.flags.includes("\\Deleted"), false);
 		// It can be sent later: the refusal didn't mark it as sent, or as unknown.
-		assert.match((await call(mcp, "send_draft", { uid: next })).error ?? "", /This account has sent 2 emails/);
+		assert.match((await call(mcp, "send_draft", { uid: next })).error ?? "", /has sent 2 emails/);
 	});
 
 	it("calls at the same time share the limit", async () => {

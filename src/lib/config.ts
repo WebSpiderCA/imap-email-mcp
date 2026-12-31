@@ -141,13 +141,13 @@ const MAX_PORT = 65535;
 const MAX_TIMEOUT = 2147483647;
 
 /**
- * A positive whole number from the environment; anything else is reported by validateConfig.
+ * A positive whole number from the environment, or 0 where `min` allows it; anything else is reported by validateConfig.
  *
  * @param env The environment (or one account's settings).
  * @param name The variable.
- * @param fallback The result when the variable is unset, null or blank, or not a positive whole number.
+ * @param fallback The result when the variable is unset, null or blank, or not such a number.
  * @param invalid The settings that were not valid: a line naming the variable and its value as written is added when
- *   it is not a positive whole number written in digits (trimmed): 1e3, 0x10, 1.5, 0 and -1 are not; or is over `max`.
+ *   it is not one written in digits (trimmed): 1e3, 0x10, 1.5 and -1 are not, nor is 0 unless `min` is 0; or is over `max`.
  * @param max The largest number it takes (Number.MAX_SAFE_INTEGER by default).
  * @param min The smallest: 1 by default, or 0 for a setting that 0 turns off.
  * @return The number; else the fallback. Throws TypeError when the value can't be made text (outside its type).

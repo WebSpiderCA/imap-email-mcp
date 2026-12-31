@@ -55,7 +55,7 @@ export class SendLimit {
 			const wait = oldest + WINDOW_MS - now;
 			const minutes = Math.ceil(wait / MINUTE_MS);
 			throw new InputError(
-				`This account has sent ${times.length === 1 ? "1 email" : `${times.length} emails`} within an hour, and SEND_LIMIT is ${sendLimit}: nothing was sent. The next one ` +
+				`This account's sending login has sent ${times.length === 1 ? "1 email" : `${times.length} emails`} within an hour, and SEND_LIMIT is ${sendLimit}: nothing was sent. The next one ` +
 					`can be sent in ${minutes} ${minutes === 1 ? "minute" : "minutes"} (${new Date(Date.now() + wait).toISOString()}). Tell the user; ` +
 					"only they can change the limit.",
 			);
