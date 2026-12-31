@@ -22,11 +22,13 @@ isn't on npm yet, so the address is that of the GitHub Release:
 **Compatibility:** no tool, argument, setting or result field was renamed or removed. What an existing setup will notice:
 
 - With `ALLOW_SEND=true`, at most 30 emails in an hour are sent. `SEND_LIMIT` changes that.
-- Without `IMAP_TOOLS`, five more tools are listed: `sender_stats`, `check_account`, `create_folder`, `copy_email` and `download_attachment`. The list of tools is about 60% longer, which takes
+- Without `IMAP_TOOLS`, five more tools are listed: `sender_stats`, `check_account`, `create_folder`, `copy_email`, and with `ATTACHMENT_DIR` `save_email`, without it `download_attachment`. The list of tools is about 60% longer, which takes
   [more tokens](docs/guide/saving-tokens.md#the-list-of-tools). With `IMAP_TOOLS=read` or `organise`, the new tools of that group are there too.
 - `all_folders` no longer searches folders that others share with you, unless `shared_folders: true` is given.
 - Some malformed recipients that used to be repaired are refused, and `EMAIL_FROM` is read as strictly (Changed below).
-- Results have more in them, such as `authentication` and `bulk`, and a bounce's report is no longer among the attachments.
+- Results have more in them, such as `authentication` and `bulk`, and `previews: false` reads a few headers for that. A bounce's report no longer counts as an attachment, and an email that only carries
+  another one has that one's text.
+- A reply to a subject with `AW:`, `SV:` or `Antw:` gets no `Re:` in front of it, and a forward of one with `WG:` no `Fwd:`.
 
 ### Added
 

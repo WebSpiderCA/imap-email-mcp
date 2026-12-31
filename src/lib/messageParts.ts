@@ -169,7 +169,7 @@ export const PART_NUMBER = /^[1-9]\d*(\.[1-9]\d*)*$/;
  *   attachments lists every other leaf in walk order, embedded images included: { index (0-based, the same for the
  *   same message every time), part, filename, content_type, size (bytes as stored, transfer-encoded), encoding,
  *   disposition, embedded (true only for an embedded image), charset (when the part names one that is a bare token),
- *   body_part: true (a further text/plain or text/html part with no filename, not marked attachment: more of the
+ *   method (a calendar file's, as calendarMethod gives it), body_part: true (a further text/plain or text/html part with no filename, not marked attachment: more of the
  *   body), signature: true (a multipart/signed signature part), delivery_status: true (a multipart/report's own part) }. The last three are listed, with their index, but are
  *   not attachments (2.1.1, CO1). Filenames and types are the sender's text: data, never a path. Throws nothing for a
  *   structure imapflow parsed (a hand-made one whose type can't be made a string, or whose childNodes can't be

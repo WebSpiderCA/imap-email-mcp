@@ -11,6 +11,7 @@ import { SERVER_WIDE_SETTINGS } from "../src/lib/accounts.ts";
 import { hoodiecrow } from "./support/hoodiecrow.ts";
 import { envFor, INDEX_PATH, indexEnv, sendEnv } from "./support/mcp.ts";
 import { appendRaw, inspect, LAYOUTS, refuse, startSmtp } from "./support/mocks.ts";
+import type { LayoutName } from "./support/mocks.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/smoke.js", import.meta.url));
 
@@ -23,19 +24,24 @@ const LOGIN = "owner@mail.example";
 /**
  * Starts a mock mail server with the Gmail layout, whose account has LOGIN as its login.
  *
- * @param options What it does otherwise than usual: `plugins` are added, `without` are left out.
+ * @param options What it does otherwise than usual: `plugins` are added, `without` are left out. `layout` is Gmail's unless given.
  * @return A promise of the server's port, and of how to close it.
  */
 async function startMail({
 	plugins = [],
 	without = [],
+	layout = "gmail",
 }: {
 	plugins?: ReturnType<typeof refuse>[];
 	without?: string[];
+	layout?: LayoutName;
 }) {
-	const { storage, plugins: usual } = LAYOUTS.gmail;
+	const { storage, plugins: own } = LAYOUTS[layout];
+	const usual = [...new Set([...own, ...LAYOUTS.gmail.plugins, ...(layout === "plain" ? ["NAMESPACE"] : [])])];
 	const boxes = storage();
 	Object.assign(boxes[""]?.folders ?? {}, { Empty: {} });
+	// The mock makes folders only where they are said to be the account's own.
+	Object.assign(boxes["INBOX."] ?? {}, { type: "personal" });
 	const server = hoodiecrow({
 		storage: boxes,
 		plugins: [...usual.filter((name) => !without.includes(String(name))), ...plugins],
@@ -86,6 +92,19 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 		const trash = await subjects(mail.port, LAYOUTS.gmail.trash);
 		assert.ok(trash.length >= 6 && trash.every((subject) => subject?.includes("mcpsmoke")));
 		assert.ok(!output.includes("@"), "no address is printed");
+	});
+
+	it("works where the mail server puts INBOX. before a folder's name, and takes no other folder there either", async (t) => {
+		const mail = await startMail({ layout: "plain" });
+		t.after(mail.close);
+		const settings = { ...envFor(mail.port, { IMAP_USER: LOGIN }), SMOKE_ACCOUNT: "default" };
+		const { status, output } = await runSmoke(settings);
+		assert.deepEqual(failures(output), []);
+		assert.equal(status, 0, output);
+		for (const wrong of ["a longer name", "in another folder, with dots"]) {
+			const { output: refused } = await runSmoke({ ...settings, WRONG: wrong });
+			assert.equal(failures(refused).filter((line) => line.startsWith("FAIL  create_folder  (")).length, 2, refused);
+		}
 	});
 
 	it("sends two emails, to the account's own address alone", async (t) => {
@@ -182,6 +201,7 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 	for (const [wrong, failing] of [
 		["another folder", "create_folder"],
 		["a longer name", "create_folder"],
+		["in another folder", "create_folder"],
 		["another draft", "create_draft: with a file"],
 		["another draft to send", "send_draft"],
 		["flagged ignored", "mark_email: read and flagged"],

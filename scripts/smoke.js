@@ -30,6 +30,7 @@ import { AUDITED_TOOLS } from "../src/lib/auditLog.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { resolvePasswords } from "../src/lib/credentials.ts";
 import { resolveSpecialFolder, searchUids, withImap } from "../src/lib/imapClient.ts";
+import { resolveFolder } from "../src/lib/sharedFolders.ts";
 import { MAX_BULK } from "../src/lib/validation.ts";
 
 /** The server that is tried. */
@@ -213,8 +214,6 @@ class SmokeRun {
 	#folders = [];
 	/** The account's own Drafts, Sent and Trash, as found on the test's own connection; null for one that it doesn't have. */
 	#special = {};
-	/** What the mail server puts between a folder's name and that of the folder it is in. */
-	#separator = "/";
 
 	/**
 	 * Take what the run needs.
@@ -241,7 +240,6 @@ class SmokeRun {
 	 */
 	async run() {
 		await withImap(this.#config, async (imap) => {
-			this.#separator = imap.namespace?.delimiter || this.#separator;
 			for (const kind of ["drafts", "sent", "trash"])
 				this.#special[kind] = await resolveSpecialFolder(imap, this.#config, kind);
 		});
@@ -362,10 +360,10 @@ class SmokeRun {
 		const time = new Date().toISOString().slice(0, 19).replace(/\D/g, "");
 		for (const name of [`${FOLDER_PREFIX}${time}`, `${FOLDER_PREFIX}${time}-2`]) {
 			await this.#check("create_folder", async () => {
-				const { path, created } = await this.#call("create_folder", { path: name });
 				// Some mail servers put a prefix such as INBOX. before it. Any other folder could be one of the owner's.
-				if (path !== name && !path.endsWith(`${this.#separator}${name}`))
-					throw new Error(`the answer has another folder, so it isn't used. Look for ${name}`);
+				const wanted = await withImap(this.#config, (imap) => resolveFolder(imap, name));
+				const { path, created } = await this.#call("create_folder", { path: name });
+				if (path !== wanted) throw new Error(`the answer has another folder, so it isn't used. Look for ${name}`);
 				if (created) this.#folders.push(path);
 				return created;
 			});
@@ -580,7 +578,7 @@ class SmokeRun {
 	/**
 	 * Delete one of the test's two folders. No tool of the server can.
 	 *
-	 * @param folder The folder, as create_folder named it.
+	 * @param folder The folder: one that #tryFolders took, so its path is exactly the one that was asked for.
 	 * @return A promise of true. It rejects when there is still an email in it: then it is left.
 	 */
 	#deleteFolder(folder) {
