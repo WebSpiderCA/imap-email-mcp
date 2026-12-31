@@ -201,6 +201,8 @@ npm run smoke
 
 - **What it changes:** it makes two folders called `imap-email-mcp-smoke-` and the time, writes five emails of its own into them, and makes
   one draft. At the end those go to Trash, and the two folders are deleted if they are empty. Your own emails are only read.
+- **How it keeps to its own:** before it gives a tool a folder, a draft or an email, it looks with a connection of its own whether that is
+  the test's. What it can't see beforehand is a tool that takes another folder or email than it was told. So run `npm test` first.
 - **`SMOKE_SEND=true`** also sends two emails, to the account's own address only, and moves them to Trash once they arrived.
 - **`SMOKE_KEEP_FOLDERS=true`** leaves the two empty folders.
 - **The output** has a line for each check, without addresses or anything from an email, so it can go into a pull request. The exit

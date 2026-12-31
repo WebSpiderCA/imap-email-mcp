@@ -7,9 +7,11 @@
  * - `SMOKE_SEND=true`: also sends two emails, to the account's own address only.
  * - `SMOKE_KEEP_FOLDERS=true`: leaves the two empty test folders instead of deleting them at the end.
  * - `IMAP_MCP_ENTRY`: another copy of the server than dist/index.js.
+ * - `SMOKE_WAIT_MS`: the pause between two looks for a sent email, for this script's own tests.
  *
  * It changes only what it made itself: two folders with emails that it wrote, and its own drafts and sent emails. Those go to Trash
- * at the end. It prints no address, no folder's name but its own two, and nothing of an email.
+ * at the end. What the server answers is what is being tried, so no answer alone decides what is changed: that a folder, a draft or
+ * an email is the test's own is seen on a connection of the test's own first. It prints no address, no folder's name but its own two, and nothing of an email.
  *
  * @license MIT
  */
@@ -27,7 +29,7 @@ import { ACCOUNT_SETTINGS, findAccounts, SERVER_WIDE_SETTINGS } from "../src/lib
 import { AUDITED_TOOLS } from "../src/lib/auditLog.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { resolvePasswords } from "../src/lib/credentials.ts";
-import { withImap } from "../src/lib/imapClient.ts";
+import { resolveSpecialFolder, searchUids, withImap } from "../src/lib/imapClient.ts";
 import { MAX_BULK } from "../src/lib/validation.ts";
 
 /** The server that is tried. */
@@ -47,7 +49,13 @@ const SENDS = 2;
 
 /** How often the mail server is asked again for an email that isn't there yet, and the pause before each, in milliseconds. */
 const TRIES = 20;
-const PAUSE_MS = 3000;
+const PAUSE_MS = Number(process.env.SMOKE_WAIT_MS) || 3000;
+
+/** How the output calls the account's folders that the clean-up looks in, whatever their names are. */
+const PLACE_NAMES = [
+	["drafts", "Drafts"],
+	["sent", "Sent"],
+];
 
 /** The most characters of an error that are printed. */
 const MAX_ERROR = 160;
@@ -111,8 +119,11 @@ export function getAccountSettings(env) {
  */
 export function getServerEnv(env, folder, isSending) {
 	const settings = getAccountSettings(env);
+	// In any case of its letters: on Windows a variable is found by all of them.
 	const isSetting = (key) =>
-		Object.hasOwn(ACCOUNT_SETTINGS, key) || SERVER_WIDE_SETTINGS.includes(key) || /^(?:IMAP_\d+_|SMOKE_)/i.test(key);
+		Object.hasOwn(ACCOUNT_SETTINGS, key.toUpperCase()) ||
+		SERVER_WIDE_SETTINGS.includes(key.toUpperCase()) ||
+		/^(?:IMAP_\d+_|SMOKE_)/i.test(key);
 	return {
 		...Object.fromEntries(Object.entries(env).filter(([key]) => !isSetting(key))),
 		...settings,
@@ -198,7 +209,10 @@ class SmokeRun {
 	#tried = new Set();
 	#audited = 0;
 	#failed = 0;
+	#sent = 0;
 	#folders = [];
+	/** The account's own Drafts, Sent and Trash, as found on the test's own connection; null for one that it doesn't have. */
+	#special = {};
 
 	/**
 	 * Take what the run needs.
@@ -220,9 +234,14 @@ class SmokeRun {
 	/**
 	 * Try every tool, and clean up.
 	 *
-	 * @return A promise of the number of checks that failed.
+	 * @return A promise of the number of checks that failed. It rejects, with nothing changed, when the account's folders can't be
+	 *   read.
 	 */
 	async run() {
+		await withImap(this.#config, async (imap) => {
+			for (const kind of ["drafts", "sent", "trash"])
+				this.#special[kind] = await resolveSpecialFolder(imap, this.#config, kind);
+		});
 		try {
 			await this.#tryFolders();
 			// Without its folders there is nothing that the other checks could safely work on.
@@ -277,25 +296,50 @@ class SmokeRun {
 	}
 
 	/**
-	 * Find this run's emails in a folder, on a connection of the test's own that changes nothing. One that is flagged \Deleted doesn't
-	 * count: a mail server without MOVE leaves it so in the folder that it was moved from.
+	 * Read this run's emails in a folder, on a connection of the test's own that changes nothing.
 	 *
 	 * @param folder The folder.
-	 * @return A promise of the UIDs of the emails with this run's mark in the subject.
+	 * @return A promise of the UID and the flags of each email with this run's mark in the subject, the lowest UID first. It rejects
+	 *   when the mail server refuses to search.
 	 */
-	#find(folder) {
+	#read(folder) {
 		return withImap(this.#config, async (imap) => {
 			await imap.mailboxOpen(folder, { readOnly: true });
-			const uids = (await imap.search({ subject: this.#mark, deleted: false }, { uid: true })) || [];
+			const uids = await searchUids(imap, { subject: this.#mark }, folder);
 			if (!uids.length) return [];
 			// The mail server's search may find more than the word itself, so each subject is looked at.
-			const rows = await imap.fetchAll(uids.join(","), { envelope: true }, { uid: true });
-			return rows.filter(({ envelope }) => envelope?.subject?.includes(this.#mark)).map(({ uid }) => uid);
+			const rows = await imap.fetchAll(uids.join(","), { envelope: true, flags: true }, { uid: true });
+			return rows.filter(({ envelope }) => envelope?.subject?.includes(this.#mark)).sort((a, b) => a.uid - b.uid);
 		});
 	}
 
 	/**
-	 * Wait until a folder has a number of this run's emails.
+	 * Find this run's emails in a folder. One that is flagged \Deleted doesn't count: a mail server without MOVE leaves it so in the
+	 * folder that it was moved from.
+	 *
+	 * @param folder The folder.
+	 * @return A promise of their UIDs, the lowest first.
+	 */
+	async #find(folder) {
+		return (await this.#read(folder)).filter(({ flags }) => !flags.has("\\Deleted")).map(({ uid }) => uid);
+	}
+
+	/**
+	 * Get the UID of the draft that a tool says it saved, once it is seen to be this run's.
+	 *
+	 * @param uid The UID in the tool's answer; null from a mail server without UIDPLUS, which doesn't say which one it gave.
+	 * @return A promise of the UID. It rejects when no draft of this run has it, so that no tool is given another draft.
+	 */
+	async #getOwnDraft(uid) {
+		const own = this.#special.drafts ? await this.#find(this.#special.drafts) : [];
+		const found = uid ?? own.at(-1);
+		if (!own.includes(found))
+			throw new Error("the answer has the UID of a draft that isn't the test's, so it isn't used");
+		return found;
+	}
+
+	/**
+	 * Wait until a folder has a number of this run's emails, or more.
 	 *
 	 * @param folder The folder.
 	 * @param count How many it should have.
@@ -303,7 +347,7 @@ class SmokeRun {
 	 */
 	async #waitFor(folder, count) {
 		for (let i = 0; i < TRIES; i++) {
-			if ((await this.#find(folder)).length === count) return true;
+			if ((await this.#find(folder)).length >= count) return true;
 			await sleep(PAUSE_MS);
 		}
 		return false;
@@ -316,6 +360,8 @@ class SmokeRun {
 		for (const name of [`${FOLDER_PREFIX}${time}`, `${FOLDER_PREFIX}${time}-2`]) {
 			await this.#check("create_folder", async () => {
 				const { path, created } = await this.#call("create_folder", { path: name });
+				// Some mail servers put a prefix such as INBOX. before it. Any other folder could be one of the owner's.
+				if (!path.endsWith(name)) throw new Error(`the answer has another folder, so it isn't used. Look for ${name}`);
 				if (created) this.#folders.push(path);
 				return created;
 			});
@@ -342,8 +388,8 @@ class SmokeRun {
 			return marked.length === 1 && marked[0].uid === uidOf("newsletter");
 		});
 		await this.#check("list_emails: the INBOX", async () => {
-			const { messages } = await this.#call("list_emails", { limit: 5 });
-			return messages.length <= 5;
+			const { messages } = await withImap(this.#config, (imap) => imap.status("INBOX", { messages: true }));
+			return (await this.#call("list_emails", { limit: 5 })).messages.length === Math.min(messages, 5);
 		});
 		await this.#check("list_emails: only what is new since the last check", async () => {
 			const first = await this.#call("list_emails", { folder, new_only: true, mark_checked: true });
@@ -416,14 +462,13 @@ class SmokeRun {
 	/** Try the tools that mark, copy, move and delete, on the test's own emails. */
 	async #tryChanges() {
 		const [folder, other] = this.#folders;
-		const uids = (await this.#call("list_emails", { folder }).catch(() => ({ messages: [] }))).messages.map(
-			(m) => m.uid,
-		);
+		const uids = await this.#find(folder);
 		const [one, two, three, ...rest] = uids;
 		await this.#check("mark_email: read and flagged", async () => {
 			await this.#call("mark_email", { folder, uids: [one, two], seen: true, flagged: true, reason: "smoke test" });
-			const { messages } = await this.#call("list_emails", { folder, unseen_only: true });
-			return messages.length === uids.length - 2;
+			const isMarked = ({ flags }) => flags.has("\\Seen") && flags.has("\\Flagged");
+			const isUntouched = ({ flags }) => !flags.has("\\Seen") && !flags.has("\\Flagged");
+			return (await this.#read(folder)).every((row) => ([one, two].includes(row.uid) ? isMarked : isUntouched)(row));
 		});
 		await this.#check("copy_email", async () => {
 			const { copied } = await this.#call("copy_email", { folder, uids: [one], target_folder: other });
@@ -439,7 +484,7 @@ class SmokeRun {
 		});
 		await this.#check("delete_email: to Trash", async () => {
 			await this.#call("delete_email", { uid: three, folder });
-			return !(await this.#find(folder)).includes(three);
+			return !(await this.#find(folder)).includes(three) && (await this.#find(this.#special.trash)).length === 1;
 		});
 	}
 
@@ -450,18 +495,20 @@ class SmokeRun {
 		await this.#check("create_draft: with a file", async () => {
 			const args = { to: BOB, subject: `${this.#mark} draft`, body: "First.", attachments: ["note.txt"] };
 			const draft = await this.#call("create_draft", args);
-			// A mail server without UIDPLUS doesn't say which UID it gave.
-			uid = draft.uid ?? (await this.#find(draft.folder)).at(-1);
+			uid = await this.#getOwnDraft(draft.uid);
 			return draft.created && draft.attachments.length === 1;
 		});
-		await this.#check("list_drafts", async () =>
-			(await this.#call("list_drafts")).messages.some((draft) => draft.uid === uid),
-		);
+		await this.#check("list_drafts", async () => {
+			const listed = (await this.#call("list_drafts")).messages.find((draft) => draft.uid === uid);
+			return listed?.subject === `${this.#mark} draft`;
+		});
 		await this.#check("update_draft", async () => {
 			const before = uid;
-			const { new_uid: next, folder } = await this.#call("update_draft", { uid, body: "Second." });
-			uid = next ?? (await this.#find(folder)).at(-1);
-			return next !== before;
+			// Without a draft of its own this has no UID, which the tool refuses.
+			uid = undefined;
+			const { new_uid: next } = await this.#call("update_draft", { uid: before, body: "Second." });
+			uid = await this.#getOwnDraft(next);
+			return uid !== before;
 		});
 		await this.#check("get_draft", async () => (await this.#call("get_draft", { uid })).text.trim() === "Second.");
 	}
@@ -471,36 +518,51 @@ class SmokeRun {
 		const to = getOwnAddress(this.#config);
 		await this.#check("send_email", async () => {
 			const args = { to, subject: `${this.#mark} sent`, body: "Sent by the smoke test." };
-			return (await this.#call("send_email", args)).sent;
+			const { sent } = await this.#call("send_email", args);
+			if (sent) this.#sent++;
+			return sent;
 		});
 		await this.#check("send_draft", async () => {
-			const { uid } = await this.#call("create_draft", { to, subject: `${this.#mark} sent draft`, body: "The same." });
-			return (await this.#call("send_draft", { uid })).sent;
+			const draft = await this.#call("create_draft", { to, subject: `${this.#mark} sent draft`, body: "The same." });
+			const { sent } = await this.#call("send_draft", { uid: await this.#getOwnDraft(draft.uid) });
+			if (sent) this.#sent++;
+			return sent;
 		});
 		await this.#check("send_email: no more than SEND_LIMIT allows", async () => {
+			// Below the limit this one would be sent.
+			if (this.#sent < SENDS) throw new Error("not tried, since fewer emails were sent than the limit allows");
 			const args = { to, subject: `${this.#mark} too many`, body: "This must not be sent." };
 			const refusal = await this.#call("send_email", args).then(
-				() => "",
+				() => {
+					this.#sent++;
+					return "";
+				},
 				(err) => err.message,
 			);
 			return refusal.includes("SEND_LIMIT");
 		});
-		await this.#check("both emails arrived", () => this.#waitFor("INBOX", SENDS));
+		await this.#check("what was sent arrived", async () => {
+			if (await this.#waitFor("INBOX", this.#sent)) return true;
+			throw new Error(`not all ${this.#sent} are in the INBOX yet. One that arrives later stays there`);
+		});
 	}
 
 	/** Move everything that this run made to Trash, and delete its two folders if they are empty then. */
 	async #cleanUp() {
-		const { folders = {} } = await this.#call("check_account").catch(() => ({}));
-		const places = new Set([...this.#folders, folders.drafts, ...(this.#isSending ? [folders.sent, "INBOX"] : [])]);
+		const { drafts, sent } = this.#special;
+		const places = new Set([...this.#folders, drafts, ...(this.#isSending ? [sent, "INBOX"] : [])]);
 		for (const folder of places) {
 			if (!folder) continue;
 			await this.#check(
-				`clean-up: ${this.#folders.includes(folder) ? "a test folder" : "drafts and sent emails"}`,
+				`clean-up: ${this.#folders.includes(folder) ? "a test folder" : (PLACE_NAMES.find(([kind]) => this.#special[kind] === folder)?.[1] ?? "INBOX")}`,
 				async () => {
 					const uids = await this.#find(folder);
 					for (let i = 0; i < uids.length; i += MAX_BULK)
 						await this.#call("delete_email", { folder, uids: uids.slice(i, i + MAX_BULK) });
-					return (await this.#find(folder)).length === 0;
+					// Also what a mail server without MOVE left there, flagged as deleted.
+					const { length } = await this.#read(folder);
+					if (length) throw new Error(`${length} of the test's emails are still there, maybe marked as deleted`);
+					return true;
 				},
 			);
 		}
