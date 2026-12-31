@@ -1224,6 +1224,11 @@ describe("get_thread by headers: the commands of a lookup in three folders (B94)
 	/** What the lookup reads of the messages `uids`. */
 	const fetched = (uids: string): string =>
 		`UID FETCH ${uids} (UID FLAGS BODYSTRUCTURE ENVELOPE INTERNALDATE BODY.PEEK[HEADER.FIELDS (message-id in-reply-to references x-forwarded-message-id)])`;
+	/** The last commands: the headers of the messages listed, for what they say about each sender (B76). */
+	const headersOf = (folder: string, uids: string): string[] => [
+		`EXAMINE ${folder}`,
+		`UID FETCH ${uids} (UID BODY.PEEK[HEADER]<0.262144>)`,
+	];
 	/** The search for messages linked to one ID, or to either of two. */
 	const linkedTo = (...ids: string[]): string => {
 		const each = ids.map((name) => {
@@ -1287,6 +1292,7 @@ describe("get_thread by headers: the commands of a lookup in three folders (B94)
 			...[`EXAMINE ${archive}`, linkedTo("r-3")],
 			...[`EXAMINE ${sent}`, linkedTo("r-3")],
 			...["EXAMINE INBOX", linkedTo("r-3")],
+			...[...headersOf(archive, "1"), ...headersOf(sent, "1"), ...headersOf("INBOX", "1:2")],
 		]);
 	});
 
@@ -1313,6 +1319,7 @@ describe("get_thread by headers: the commands of a lookup in three folders (B94)
 			...["EXAMINE INBOX", linkedTo("r-2"), fetched("2")],
 			...[`EXAMINE ${sent}`, linkedTo("r-3")],
 			...["EXAMINE INBOX", linkedTo("r-3")],
+			...[...headersOf(archive, "1"), ...headersOf(sent, "1"), ...headersOf("INBOX", "1:2")],
 		]);
 	});
 
@@ -1331,6 +1338,7 @@ describe("get_thread by headers: the commands of a lookup in three folders (B94)
 			...["EXAMINE INBOX", "UID SEARCH SUBJECT trip"],
 			...[`EXAMINE ${archive}`, linkedTo("r-0")],
 			...["EXAMINE INBOX", linkedTo("r-0")],
+			...headersOf(archive, "1"),
 		]);
 	});
 

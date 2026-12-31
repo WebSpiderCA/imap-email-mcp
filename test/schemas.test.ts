@@ -447,6 +447,20 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 					...FOUND,
 					message_id: TEXT,
 					in_reply_to: TEXT,
+					authentication: {
+						anyOf: [TEXT, { type: "object", properties: { server: TEXT, spf: TEXT, dkim: TEXT, dmarc: TEXT } }],
+					},
+					reply_to_domain_differs: TRUE,
+					unsubscribe_domain_differs: TRUE,
+					spam: {
+						type: "object",
+						properties: {
+							is_spam: { type: "boolean" },
+							score: { type: "number" },
+							threshold: { type: "number" },
+							scl: { type: "number" },
+						},
+					},
 					text: TEXT,
 					text_truncated: TRUE,
 					text_omitted: TEXT,
@@ -461,6 +475,7 @@ const RESULTS: Record<"list_emails" | "search_emails" | "get_thread" | "list_dra
 					has_html: TRUE,
 				},
 				...ALWAYS,
+				"authentication",
 			),
 		},
 		"folder",

@@ -43,8 +43,8 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B103** | The packages that the server runs with go to their latest versions, `nodemailer` 11 included | M | [B103](specs/B103-server-packages.md) | Merged, #125 |
 | **B104** | The development packages go to their latest versions, ESLint 10 included; TypeScript 7 waits for two tools | M | [B104](specs/B104-development-packages.md) | Merged, #126 |
 | **B75** | Folder counts: `list_folders` with `counts: true` (STATUS, no SELECT), across accounts with `"all"` | S | [B75](specs/B75-folder-counts.md) | Approved, [#127](https://github.com/WebSpiderCA/imap-email-mcp/pull/127) |
-| **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | [B109](specs/B109-shared-folders.md) | Built |
-| **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | B76 | To do |
+| **B109** | Folders outside the account's own folder tree, such as shared ones: listed, and opened as any other | M | [B109](specs/B109-shared-folders.md) | Approved, [#128](https://github.com/WebSpiderCA/imap-email-mcp/pull/128) |
+| **B76** | Sender authentication on read: `get_email` (and `get_thread`) report the receiving server's SPF, DKIM and DMARC results from `Authentication-Results`, its own spam score when it writes one, and a Reply-To or List-Unsubscribe domain that differs from From | S–M | [B76](specs/B76-sender-checks.md) | Approved, [#129](https://github.com/WebSpiderCA/imap-email-mcp/pull/129) |
 | **B77** | `get_email` by `message_id` instead of folder and UID, searching INBOX, then the other folders by B20's rules | S | B77 | To do |
 | **B78** | Sender statistics: the top sender addresses or domains in a folder over a date range, counts only | S | B78 | To do |
 | **B79** | Keywords: set and clear a custom IMAP keyword, search by keyword, and a folder's keywords from PERMANENTFLAGS | S–M | B79 | To do |
@@ -139,6 +139,9 @@ Tried on the mock server on 2026-12-28: all versions have it.
 ### B76: sender authentication on read
 
 `get_email` and `get_thread`'s messages gain `authentication`.
+
+Built with a stricter rule than this section's: the topmost header counts only above the first `Received` line, or with `AUTHSERV_ID`. On a mail server that writes none,
+such as the owner's web host, the topmost one is the sender's. See the spec.
 
 - **Source:** the SPF, DKIM and DMARC results (`pass`, `fail`, `softfail`, `none`, ...) from the topmost
   `Authentication-Results` header added by the receiving server. The account's `AUTHSERV_ID` names that server when
@@ -449,6 +452,10 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
   `## 3.1.0` entry, and README's "What's new" line.
 - **Audit:** an Opus audit of `main...` the stack head (4 lenses), then its fixes in their own PR with an omp review.
 - **Close:** then the close as above.
+
+### Leftover nits of 3.1's reviews
+
+- B76: of a From with more than 1,000 addresses only the first 1,000 domains are compared, so a Reply-To that is only a later one's counts as differing.
 
 ### Leftover nits from 3.0.1's and 3.0.2's reviews (D75)
 

@@ -1623,6 +1623,8 @@ describe("a repeated To, Cc or Bcc header hides no recipient (FIX-B37)", () => {
 					flags: (JSON.parse(text) as { flags: string[] }).flags,
 					text: "body\n",
 					attachments: [],
+					// B76: only what is read from others has it.
+					...(tool === "get_email" ? { authentication: "not reported by the server" } : {}),
 				},
 				null,
 				2,

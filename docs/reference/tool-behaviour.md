@@ -89,6 +89,8 @@ HTML of over 524,288 characters (comments, style sheets and pasted pictures not 
 
 In a conversation, `has_html: true` marks an email that has HTML but no text, for example one with only pictures.
 
+`get_email` and `get_thread` also say what your mail server found out about the sender: [Who an email is really from](configuration.md#who-an-email-is-really-from).
+
 ## Conversations
 
 `get_thread` gives the conversation that an email is in, the oldest first. It lists at most 50 emails: with more, the 50 newest, `truncated: true`, and their number in `total`. [Reading less](configuration.md#a-whole-conversation) says how to get their texts too.

@@ -28,6 +28,7 @@ import { copyShape, firstId, messageIdOf } from "./messageIds.ts";
 import { fetchByUid, fetchPreviews } from "./messageParts.ts";
 import { messageWithoutAdvice } from "./refusals.ts";
 import { arrival, summarize } from "./search.ts";
+import { NO_HEADERS, readSenderChecks, type SenderCheckConfig, type SenderChecks } from "./senderChecks.ts";
 
 /** The client include_text reads with: imapflow's, of which mailboxOpen, fetchAll (fetchByUid) and usable are used. */
 type TextClient = Pick<ImapFlow, "mailboxOpen" | "fetchAll" | "usable">;
@@ -89,13 +90,15 @@ type ThreadTexts = { shown: Map<ThreadMessage, ShownText>; reached: boolean };
 
 /**
  * One message of get_thread's `messages`: its summary (with its folder), its first Message-ID and In-Reply-To,
- * duplicate_message_id (true) only when set, and include_text's fields (none without include_text).
+ * duplicate_message_id (true) only when set, what its headers say about its sender (senderChecks), and include_text's
+ * fields (none without include_text).
  */
 type ThreadListedMessage = ReturnType<typeof summarize> & {
 	message_id: string | undefined;
 	in_reply_to: string | undefined;
 	duplicate_message_id?: true;
-} & (ShownText | Record<never, never>);
+} & SenderChecks &
+	(ShownText | Record<never, never>);
 
 /** readThread's result (see readThread): each key with `?` present only when it applies. */
 type ThreadListing = {
@@ -268,13 +271,14 @@ async function findThread(
  * @return A promise of the listing: folder, uid, method, folders_searched, folders_failed (when a folder failed),
  *   total, truncated, links_not_followed and text_budget_reached (each only when true), and messages, each its summary,
  *   message_id and in_reply_to (each the first ID its header holds that a reply can name, at most 900 bytes; undefined
- *   without one), duplicate_message_id (only when true) and include_text's fields. It rejects as findThread rejects;
- *   with imapflow's error when a folder can't be opened for the previews or their FETCH fails; as threadTexts rejects;
+ *   without one), duplicate_message_id (only when true), senderChecks' fields and include_text's. It rejects as findThread rejects;
+ *   with imapflow's error when a folder can't be opened for the previews or their FETCH fails, and
+ *   with the error of the headers' only when the connection is lost; as threadTexts rejects;
  *   and with TypeError when `options` is null or undefined.
  */
 export async function readThread(
 	client: ImapFlow,
-	config: Pick<AccountConfig, "folders">,
+	config: Pick<AccountConfig, "folders"> & SenderCheckConfig,
 	folder: string,
 	uid: number,
 	{ previews, text }: ThreadOptions,
@@ -304,16 +308,20 @@ export async function readThread(
 	const total = candidates.length;
 	const chosen = candidates.slice(-MAX_THREAD);
 	const shown = new Map<string, Map<number, string>>();
-	if (previews) {
-		for (const f of new Set(chosen.map((c) => c.folder))) {
+	const checks = new Map<string, Map<number, SenderChecks>>();
+	for (const f of new Set(chosen.map((c) => c.folder))) {
+		const here = chosen.filter((c) => c.folder === f).map((c) => c.msg);
+		if (previews) {
 			await openFolder(client, f, { readOnly: true });
-			shown.set(
-				f,
-				await fetchPreviews(
-					client,
-					chosen.filter((c) => c.folder === f).map((c) => c.msg),
-				),
-			);
+			shown.set(f, await fetchPreviews(client, here));
+		}
+		try {
+			if (!previews) await openFolder(client, f, { readOnly: true });
+			const uids = here.map((msg) => msg.uid);
+			checks.set(f, await readSenderChecks(client, config, uids));
+		} catch (err) {
+			// The conversation is worth having without them.
+			if (!client.usable) throw err;
 		}
 	}
 	const texts = text ? await threadTexts(client, chosen, text) : null;
@@ -336,6 +344,7 @@ export async function readThread(
 			message_id: firstId(c.msg.envelope?.messageId),
 			in_reply_to: firstId(c.msg.envelope?.inReplyTo),
 			...(c.duplicate ? { duplicate_message_id: true } : {}),
+			...(checks.get(c.folder)?.get(c.msg.uid) ?? NO_HEADERS),
 			...(texts ? texts.shown.get(c) : {}),
 		})),
 	};

@@ -18,6 +18,8 @@ cut with.
 - **How many emails are in each folder.** `list_folders` with `counts: true` gives `messages` and `unseen` for each folder that can be opened, without opening it, or says why it couldn't be counted. It works for one account or all. Without it, nothing changes. (B75)
 - **Folders that aren't your own:** those that another user shares with you, and shared or public ones. `list_folders` marks them with `owner`. On a mail server that puts a prefix such as `INBOX.` before your own folders they
   weren't listed and couldn't be opened; now every tool takes their path. `search_emails` with `all_folders` and the new `shared_folders: true` searches them too. (B109)
+- **Who an email is really from.** `get_email` and `get_thread` give your mail server's SPF, DKIM and DMARC results (`authentication`), its spam score (`spam`), and whether a reply or unsubscribing goes to another domain than
+  From's. A sender can write the same headers, so they count only where your mail server must have written them. The new settings `AUTHSERV_ID` and `SPAM_HEADERS` say which are its own when they stand elsewhere. (B76)
 
 ### Changed
 

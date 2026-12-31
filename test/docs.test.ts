@@ -781,6 +781,7 @@ describe("the configuration reference and the README (README-3.0)", () => {
 			SMTP_TLS_REJECT_UNAUTHORIZED: smtp.rejectUnauthorized,
 			SMTP_SAVE_SENT: config.saveSent,
 			HIDE_AUTOMATED: config.hideAutomated,
+			SPAM_HEADERS: config.spamHeaders,
 			ALLOW_SEND: config.allowSend,
 			ALLOW_PERMANENT_DELETE: config.allowPermanentDelete,
 			MAX_BODY_CHARS: config.maxBodyChars,

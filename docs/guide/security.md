@@ -34,7 +34,7 @@ The server never acts on such text by itself, and it tells the assistant to trea
 - **An assistant that follows an email's orders can use every tool that is on.** The server can't tell your wish from an email's.
 - **The server asks nobody before it sends.** The question "may I?" comes from your client. If you turned that question off, nothing is left between the assistant and your outgoing mail.
 - **What the assistant has read can leave by another way.** If it also has a browser or can run commands, it can carry text from your mail there. The server has no say over other tools.
-- **The sender's name proves nothing.** The server shows the From line as it was written, and doesn't check who really sent the email.
+- **The sender's name proves nothing.** The server shows the From line as it was written, and doesn't check who really sent the email. It does show [what your mail server found out](../reference/configuration.md#who-an-email-is-really-from), where it can tell that from the sender's own words.
 
 So the real protection is yours: turn on only what you need, and look before you approve. You can also give the assistant [a short text with rules](for-the-ai.md). That helps, but it is a request too.
 
@@ -151,6 +151,10 @@ You need these only for a mail server on your own computer or network. If a guid
 ### Settings that hide mail from you
 
 `IGNORE_SENDERS` and `HIDE_AUTOMATED=true` leave mail out of lists and searches, and something you need can be among it. The result always says how many were left out, and you can ask for them.
+
+### Settings that say whose word counts
+
+`AUTHSERV_ID` and `SPAM_HEADERS=true` tell the server which headers about a sender your mail server wrote. Set wrongly, they let a sender's own "pass" or low spam score be shown as your mail server's. [How to find out](../reference/configuration.md#who-an-email-is-really-from) what yours writes.
 
 ### Settings that open nothing
 

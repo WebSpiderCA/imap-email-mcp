@@ -253,6 +253,10 @@ export type AccountConfig = TestSettings & {
 	ignoreSenders: string[] | null;
 	/** HIDE_AUTOMATED: hide_automated's default for the listings. */
 	hideAutomated: boolean;
+	/** AUTHSERV_ID, in lower case: the name in the receiving server's own Authentication-Results; undefined when unset. */
+	authservId: string | undefined;
+	/** SPAM_HEADERS: whether X-Spam headers are the receiving server's wherever they stand. */
+	spamHeaders: boolean;
 	/** IMAP_TOOLS: server-wide; the tool names and groups to expose, trimmed; null when unset (every tool allowed). */
 	tools: string[] | null;
 	/** IMAP_STATE_DIR: server-wide; where list_emails' new_only keeps its state, as written; null when unset. */
