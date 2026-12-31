@@ -614,13 +614,13 @@ export const TOOL_GROUPS = {
 	organise: ["move_email", "mark_email", "delete_email", "create_folder", "copy_email"],
 	drafts: ["list_drafts", "get_draft", "create_draft", "update_draft"],
 	send: ["send_email", "send_draft"],
-	attachments: ["list_attachments", "download_attachment"],
+	attachments: ["list_attachments", "download_attachment", "save_email"],
 } as const;
 
 /** The settings a tool may need: the config key that turns it on, and the setting as the startup error names it. */
 const SETTING_SEND: ToolSetting = { key: "allowSend", label: "ALLOW_SEND=true" };
 
-/** list_attachments' setting: ATTACHMENT_DIR (the account's path, or true in a ToolView). download_attachment shows images without it (B82). */
+/** list_attachments' and save_email's setting: ATTACHMENT_DIR (the account's path, or true in a ToolView). download_attachment gives images and texts without it (B82, B83). */
 const SETTING_ATTACHMENTS: ToolSetting = { key: "attachmentDir", label: "ATTACHMENT_DIR" };
 
 /**
@@ -631,6 +631,7 @@ const TOOL_NEEDS: Partial<Record<ToolName, ToolSetting>> = {
 	send_email: SETTING_SEND,
 	send_draft: SETTING_SEND,
 	list_attachments: SETTING_ATTACHMENTS,
+	save_email: SETTING_ATTACHMENTS,
 };
 
 /**

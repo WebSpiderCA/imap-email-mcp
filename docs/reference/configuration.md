@@ -85,15 +85,15 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 
 `ALLOW_SEND` is in the table above. [Security](../guide/security.md#what-each-setting-opens) says what each of these opens.
 
-| Setting                  | Default      | What it is                                                                                                                                                     |
-| ------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_PERMANENT_DELETE` | `false`      | Lets `delete_email` remove an email for good (`permanent: true`), one at a time                                                                                |
-| `ATTACHMENT_DIR`         | none         | An existing folder for [attachments](#attachments). Adds `list_attachments`, the saving of attachments, and the `attachments` argument of the tools that write |
-| `PDF_TEXT`               | `false`      | Lets `download_attachment` give [the text of a PDF](#reading-a-text). It needs no `ATTACHMENT_DIR`                                                             |
-| `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB)                                    |
-| `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                                                      |
-| `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                                                    |
-| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved or copied to](#where-mail-may-be-moved), with commas between them                                                   |
+| Setting                  | Default      | What it is                                                                                                                                                                                        |
+| ------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALLOW_PERMANENT_DELETE` | `false`      | Lets `delete_email` remove an email for good (`permanent: true`), one at a time                                                                                                                   |
+| `ATTACHMENT_DIR`         | none         | An existing folder for [attachments](#attachments). Adds `list_attachments`, the saving of attachments and of whole emails (`save_email`), and the `attachments` argument of the tools that write |
+| `PDF_TEXT`               | `false`      | Lets `download_attachment` give [the text of a PDF](#reading-a-text). It needs no `ATTACHMENT_DIR`                                                                                                |
+| `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB)                                                                       |
+| `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                                                                                         |
+| `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                                                                                       |
+| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved or copied to](#where-mail-may-be-moved), with commas between them                                                                                      |
 
 ### Accounts and the log
 
@@ -301,13 +301,13 @@ The accounts are read one after another. Every other argument counts for each ac
 
 A client gives the model the name and description of every tool, often with each request. `IMAP_TOOLS` offers only the ones you name:
 
-| Group         | Tools                                                                                                          |
-| ------------- | -------------------------------------------------------------------------------------------------------------- |
-| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`                      |
-| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                                      |
-| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                                     |
-| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                                       |
-| `attachments` | `list_attachments` (only with `ATTACHMENT_DIR`), `download_attachment` (without it, only for images and texts) |
+| Group         | Tools                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `read`        | `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`                                       |
+| `organise`    | `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email`                                                       |
+| `drafts`      | `list_drafts`, `get_draft`, `create_draft`, `update_draft`                                                                      |
+| `send`        | `send_email`, `send_draft` (only with `ALLOW_SEND=true`)                                                                        |
+| `attachments` | `list_attachments` and `save_email` (only with `ATTACHMENT_DIR`), `download_attachment` (without it, only for images and texts) |
 
 Give groups and tools together, with commas: `IMAP_TOOLS=read,create_draft`. Letter case and spaces don't matter. [Saving tokens](../guide/saving-tokens.md#the-list-of-tools) has the size of each choice.
 
@@ -642,6 +642,15 @@ but its own code, and it can write nothing and start nothing. With Node 25 or la
 - **An attachment isn't saved** when the mail server contradicts itself about how it is encoded: the file could be unreadable.
 
 Saved files come from whoever sent the email. The server doesn't scan them. Don't let the assistant open or run one because an email says so.
+
+### Saving a whole email
+
+`save_email` writes one email to `received/` as an `.eml` file, which mail programs open. It is the email as the mail server has it, byte for byte, with its headers and attachments. The email isn't marked as read. The result has `saved_as` and `size`, and nothing of the email's text.
+
+- **The name** is the day the email arrived (UTC) and its subject, such as `2026-09-15 Invoice 42.eml`. It is made safe as an attachment's name is, and a `/` or `\` in the subject becomes a `-`.
+- **The rules and limits are those for attachments:** nothing is overwritten, the file is marked as downloaded from the internet, the whole email has at most `MAX_ATTACHMENT_BYTES`, and `received/` holds at most what it says above.
+- **One email for each call.** There is no way to save a whole folder at once.
+- **What the sender attached is in the file too.** Your mail program shows it when you open the file, so take the same care as with the email itself.
 
 ### Attaching files
 

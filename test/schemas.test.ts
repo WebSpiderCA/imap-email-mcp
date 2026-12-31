@@ -166,6 +166,7 @@ const SCHEMAS: Record<ToolName, FieldsAndRequired> = {
 		},
 		"uid",
 	],
+	save_email: [{ uid: UID, folder: TEXT }, "uid"],
 	send_email: [NEW_MESSAGE],
 	send_draft: [{ uid: UID }, "uid"],
 };
@@ -198,6 +199,7 @@ const TARGETS: Partial<Record<ToolName, Record<string, string>>> = {
 		target_folder: "Folder to copy to (see list_folders)",
 	},
 	download_attachment: { uid: MESSAGE_UID, folder: FOLDER },
+	save_email: { uid: MESSAGE_UID, folder: FOLDER },
 	send_email: {
 		reply_to_folder: "Folder holding the message being replied to (default: INBOX)",
 		forward_folder: "Only with forward_uid: the folder holding the message to forward (default: INBOX)",
@@ -329,7 +331,7 @@ describe("the input schemas' bounds are the validators' (B59)", () => {
 
 	it("for every whole number", async () => {
 		const numbers = args((p) => p.type === "integer");
-		assert.equal(numbers.length, 26);
+		assert.equal(numbers.length, 27);
 		for (const [tool, key, { minimum, maximum }] of numbers) {
 			await takes(tool, key, minimum);
 			await refuses(tool, key, minimum - 1);

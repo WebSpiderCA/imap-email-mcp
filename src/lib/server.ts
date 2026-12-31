@@ -301,7 +301,11 @@ function accountProp(accounts: readonly AccountConfig[], multi: boolean, cap?: n
  * listed without it): ALLOW_SEND's, ATTACHMENT_DIR's, and those that need ATTACHMENT_DIR only for `attachments`.
  */
 const SEND_TOOLS: readonly string[] = ["send_email", "send_draft"] satisfies ToolName[];
-const ATTACHMENT_TOOLS: readonly string[] = ["list_attachments", "download_attachment"] satisfies ToolName[];
+const ATTACHMENT_TOOLS: readonly string[] = [
+	"list_attachments",
+	"download_attachment",
+	"save_email",
+] satisfies ToolName[];
 const ATTACHING_TOOLS: readonly string[] = ["create_draft", "update_draft", "send_email"] satisfies ToolName[];
 
 /**
@@ -671,7 +675,7 @@ export function createServer(config: Config): Server {
 			const selection = toolSelection(config);
 			if (selection && !selection.requested.has(name)) return fail(`Unknown tool: ${name}`);
 			if (hasOwnKey(SEND_DISABLED, name)) return fail(SEND_DISABLED[name]);
-			if (name === "list_attachments") return fail(ATTACHMENTS_DISABLED);
+			if (name === "list_attachments" || name === "save_email") return fail(ATTACHMENTS_DISABLED);
 			return fail(`Unknown tool: ${name}`);
 		}
 		const structured = tool.output !== undefined;

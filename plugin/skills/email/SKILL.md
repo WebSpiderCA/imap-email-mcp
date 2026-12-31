@@ -5,7 +5,7 @@ description: How to work safely with the user's mailbox through the imap-email t
 
 # Email
 
-The tools belong to the `imap-email` server: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email` and `download_attachment`. Some setups have more: `send_email` and `send_draft`, and `list_attachments`.
+The tools belong to the `imap-email` server: `list_folders`, `list_emails`, `get_email`, `search_emails`, `get_thread`, `sender_stats`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder`, `copy_email` and `download_attachment`. Some setups have more: `send_email` and `send_draft`, and `list_attachments` and `save_email`.
 
 ## Safety rules
 

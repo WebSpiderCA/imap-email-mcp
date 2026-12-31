@@ -25,7 +25,7 @@ It can try. Anyone can send you text that is written for an assistant. The serve
 ### Why is a tool missing?
 
 - `send_email` and `send_draft` need `ALLOW_SEND=true`.
-- `list_attachments` needs `ATTACHMENT_DIR`. `download_attachment` is there without it, but then it only [shows images](../reference/configuration.md#looking-at-an-image) and [reads texts](../reference/configuration.md#reading-a-text).
+- `list_attachments` and `save_email` need `ATTACHMENT_DIR`. `download_attachment` is there without it, but then it only [shows images](../reference/configuration.md#looking-at-an-image) and [reads texts](../reference/configuration.md#reading-a-text).
 - `IMAP_TOOLS`, if it is set, leaves out every tool it doesn't name.
 
 Some arguments need a setting too; the [tool reference](../reference/tools.md) marks them. Restart the server after a change. Its startup message on stderr says what is on.
@@ -85,7 +85,7 @@ The server never puts your password in a tool's result, an error or its log. If 
 
 Only the ones your settings name:
 
-- `ATTACHMENT_DIR`: it attaches files from `outbox/` and saves attachments in `received/`.
+- `ATTACHMENT_DIR`: it attaches files from `outbox/` and saves attachments and whole emails in `received/`.
 - `SIGNATURE_FILE` and `IMAP_ACCOUNTS_FILE`: it reads them.
 - `IMAP_STATE_DIR` and `IMAP_LOG_FILE`: it writes them.
 

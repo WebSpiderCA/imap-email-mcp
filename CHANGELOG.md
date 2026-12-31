@@ -33,6 +33,7 @@ cut with.
   now listed without it too, for what it gives without saving; `IMAP_TOOLS` can leave it out. (B82)
 - **Read an attached text.** `download_attachment` with `index` and `as_text: true` gives the text of a plain text, CSV or Markdown file, without saving it. The new setting `PDF_TEXT=true` lets it read PDFs too, their first 200 pages. A
   program of its own reads them, without your passwords and files. This brings one new package, `unpdf`. (B83)
+- **New tool: `save_email`** saves a whole email as an `.eml` file in `received/`, as the mail server has it, with its attachments. It needs `ATTACHMENT_DIR`, and has the same rules and limits as `download_attachment`. (B107)
 
 ### Changed
 
