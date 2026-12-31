@@ -269,7 +269,7 @@ With several accounts every tool takes `account`, the name, and needs it. The se
 
 ### Reading several accounts in one call
 
-`list_folders`, `list_emails` and `search_emails` also take `account: "all"`, which is every account in the order you set them up, or a list of names (`["work", "home"]`), which is read in that order. Every other tool takes one account, so no call changes two mailboxes.
+`list_folders`, `list_emails`, `search_emails` and `sender_stats` also take `account: "all"`, which is every account in the order you set them up, or a list of names (`["work", "home"]`), which is read in that order. Every other tool takes one account, so no call changes two mailboxes.
 
 The accounts are read one after another. Every other argument counts for each account, as it would alone. The result has one entry for each:
 

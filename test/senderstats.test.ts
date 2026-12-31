@@ -143,6 +143,31 @@ describe("sender_stats (B78)", () => {
 		assert.deepEqual([(await read(8)).total_matches, (await read(6, "INBOX")).total_matches], [8, 6]);
 	});
 
+	it("takes the first address in From, also in a group, and a name alone is no sender", async (t) => {
+		const mcp = await connected(t, {
+			INBOX: [mail("Team: ann@example.com, bob@example.com;", 1), mail("Bob", 2), mail("Nobody:;", 3)],
+		});
+		for (const [group_by, sender] of [
+			["address", "ann@example.com 1"],
+			["domain", "example.com 1"],
+		] as const) {
+			const stats = await call(mcp, "sender_stats", { group_by });
+			assert.deepEqual([countsOf(stats), stats.no_sender, stats.total_matches], [[sender], 2, 3]);
+		}
+	});
+
+	it("a folder that fails doesn't use up what may be counted in the others", async (t) => {
+		const three = [mail("w@example.com", 1), mail("w@example.com", 1), mail("w@example.com", 1)];
+		const folders = { INBOX: [mail("a@example.com", 1)], Work: three, Zoo: [mail("z@example.com", 1)] };
+		const port = await started(t, folders, [refuse("UID FETCH", (data) => data.includes(" 1:3 "))]);
+		const config = { ...(accountsOf(loadConfig(envFor(port)))[0] as AccountConfig), senderScanLimit: 4 };
+		const stats = await withImap(config, (client) =>
+			countSenders(client, config, { all: true }, { folder: undefined, group: "address" }),
+		);
+		assert.deepEqual([stats.folders_searched, stats.total_matches], [["INBOX", "Zoo"], 2]);
+		assert.deepEqual([stats.scan_limit_reached, stats.folders_not_scanned], [undefined, undefined]);
+	});
+
 	it("a folder that fails halfway counts for nothing", async (t) => {
 		const plugins = [refuse("UID FETCH", (data) => data.includes("ENVELOPE") && data.includes(" 1:3 "))];
 		const three = [mail("w@example.com", 1), mail("w@example.com", 1), mail("w@example.com", 1)];

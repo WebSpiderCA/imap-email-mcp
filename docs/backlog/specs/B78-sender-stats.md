@@ -21,3 +21,16 @@ A read-only tool, `sender_stats`, in the `read` group: the 50 senders with the m
 ## Tests
 
 `test/senderstats.test.ts`, and the lists of tools and arguments in the other tests.
+
+## Review
+
+**omp's full review** (fafcc62): four defects and a nit, all fixed.
+
+- A From with a group (`Team: ann@example.com;`) counted as without a sender. The first address is taken, in a group too.
+- A From with only a name counted for the domain that some mail servers make up for it (`missing_domain`). It is in `no_sender` now. Replies knew these domains already;
+  both use the same rule (`isMadeUp` in `format.ts`).
+- A folder that failed used up what may be counted in the others.
+- Two pages left `sender_stats` out of the tools that read several accounts.
+- Nit: the description said that no subject is read. The envelope has it; the result doesn't.
+
+Not changed: `saving-tokens.md` has the old number of tools. It says that its sizes are those of 3.0.0, and they are measured again for the release.

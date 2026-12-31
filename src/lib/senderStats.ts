@@ -10,7 +10,7 @@ import type { FetchMessageObject, ImapFlow, SearchObject } from "imapflow";
 import type { AccountConfig } from "../types/index.ts";
 import { getErrorMessage } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
-import { isoDate, shortText } from "./format.ts";
+import { isMadeUp, isoDate, shortText } from "./format.ts";
 import type { FolderFailure } from "./headerThread.ts";
 import { searchUids } from "./imapClient.ts";
 import { DATE_BATCH } from "./matchScan.ts";
@@ -57,12 +57,14 @@ const MAX_SENDER = 320;
 /**
  * Whom an email is counted for.
  *
- * @param msg The fetched message: the first address of its envelope's From is read, as its sender wrote it.
+ * @param msg The fetched message: the first address of its envelope's From is read, as its sender wrote it. A group's name
+ *   (`Team: ann@example.com;`) comes before it as an entry without an address, and a name alone can have a made-up one.
  * @param group Whether to give the address or its domain.
  * @return The address or domain in lower case; undefined without one.
  */
 function senderOf(msg: Pick<FetchMessageObject, "envelope">, group: SenderGroup): string | undefined {
-	const address = (msg.envelope?.from?.[0]?.address ?? "").trim().toLowerCase();
+	const written = (msg.envelope?.from ?? []).map((from) => (from.address ?? "").trim().toLowerCase());
+	const address = written.find((from) => from && !isMadeUp(from)) ?? "";
 	return (group === "domain" ? address.slice(address.lastIndexOf("@") + 1) : address) || undefined;
 }
 
@@ -178,10 +180,10 @@ export async function countSenders(
 		const rows: FetchMessageObject[] = [];
 		for (let i = 0; i < chosen.length; i += DATE_BATCH) {
 			const batch = chosen.slice(i, i + DATE_BATCH);
-			left -= batch.length;
 			rows.push(...(await fetchByUid(client, batch, { envelope: true, internalDate: true })));
 		}
 		for (const msg of rows) tally.add(msg);
+		left -= chosen.length;
 		scanned += chosen.length;
 		isCut ||= chosen.length < uids.length;
 	};

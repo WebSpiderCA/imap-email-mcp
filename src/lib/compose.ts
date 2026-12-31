@@ -29,6 +29,7 @@ import {
 	codePointCut,
 	dateValue,
 	formatAddresses,
+	isMadeUp,
 	READ_ADDRESSES,
 	shortAddresses,
 	shortText,
@@ -380,12 +381,9 @@ const envelopeAddresses = (list: readonly MessageAddressObject[] | undefined): R
 		.filter((a): a is MessageAddressObject & { address: string } => Boolean(a.address))
 		.map((a) => ({ name: a.name || "", address: a.address }));
 
-/** The domain that a mail server makes up for a name without an address: Dovecot's and UW IMAP's. */
-const MADE_UP_DOMAIN = /@(?:missing_domain|\.missing-host-name\.|\.syntax-error\.)$/i;
-
-/** envelopeAddresses, without those that no email can reach (MADE_UP_DOMAIN). */
+/** envelopeAddresses, without those that no email can reach (isMadeUp). */
 const replyAddresses = (list: readonly MessageAddressObject[] | undefined): Recipient[] =>
-	envelopeAddresses(list).filter((a) => !MADE_UP_DOMAIN.test(a.address));
+	envelopeAddresses(list).filter((a) => !isMadeUp(a.address));
 
 /** Each header's name, by mailparser's. */
 const HEADER_NAMES: Record<ReplySource, string> = { replyTo: "Reply-To", from: "From", to: "To", cc: "Cc" };
