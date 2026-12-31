@@ -54,7 +54,7 @@ the tag `v3.1.0`, the GitHub Release and the email.
 | **B106** | German subject prefixes: `AW:` counts as `Re:` in a reply, and `WG:` as `Fwd:` in a forward | S | [B106](specs/B106-subject-prefixes.md) | Merged, #136 |
 | **B81** | Message text in `list_emails` and `search_emails` (`include_text`, B26's trimming and shared budget) | M | [B81](specs/B81-list-text.md) | Approved, #137 |
 | **B82** | Image attachments returned as MCP image content, size-capped, raster types only | S–M | [B82](specs/B82-inline-images.md) | Approved, #138 |
-| **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | [B83](specs/B83-attachment-text.md) | Built |
+| **B83** | Text from attachments: plain text, CSV and PDF returned inline, capped; PDF behind a setting | M | [B83](specs/B83-attachment-text.md) | Approved, #139 |
 | **B107** | Save a whole email as an `.eml` file in the attachment folder | S | B107 | To do |
 | **B84** | Bulk-mail markers in lists and reads: `newsletter` or `automated` from the standard headers, the unsubscribe address and RFC 8058 one-click flag (reported, never acted on) | S | B84 | To do |
 | **B85** | Reading real-world mail: `format=flowed` unwrapped, several text parts joined, a bounce's delivery status, encrypted mail said plainly, a forwarded-as-attachment message as the body | M | B85 | To do |
@@ -457,6 +457,7 @@ Look up B71's facts about npm again before starting: they are of 2026-12-23.
 
 - B76: of a From with more than 1,000 addresses only the first 1,000 domains are compared, so a Reply-To that is only a later one's counts as differing.
 - B77: `tool-behaviour.md` says that `get_thread` gives `message_id` too; for a header without angle brackets only `get_email` does.
+- B83: blocks of memory under 1 MiB aren't counted in the 512 MiB that a PDF may use together, and the spec doesn't say so.
 
 ### Leftover nits from 3.0.1's and 3.0.2's reviews (D75)
 

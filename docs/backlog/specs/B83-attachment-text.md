@@ -51,3 +51,5 @@ and `test/credentials.test.ts`. `test/entry.test.ts` reads a PDF through the pro
 - **The limit on memory counted only one kind of block.** It now counts all of them, and their sum.
 - **A star in the name of the folder** that the server is installed in let the process read more than its own code. It isn't started from there any more.
 - **Nits:** `PDF_TEXT` was missing in four lists in the documents, and Windows gives the process some of its own variables.
+
+**Check 1** (1fc22e7): approved, with one nit, for the end of the version.
