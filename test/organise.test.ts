@@ -239,7 +239,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 			assert.match(
 				tool("mark_email").description,
-				/flags_added and flags_removed are the changes asked for, made on the updated UIDs/,
+				/flags_added, flags_removed, keywords_added and keywords_removed are the changes asked for, made on the updated UIDs/,
 			);
 		});
 

@@ -27,3 +27,13 @@ Changing keywords and labels. That needs the owner's yes, and test emails. Wheth
 ## Tests
 
 `test/keywords.test.ts`, the lists of arguments in `test/schemas.test.ts`, and on two real Dovecots `test/integration/organise.test.ts`.
+
+## Review
+
+**omp's full review** (8be7f89): four defects and four nits, all fixed.
+
+- With `keywords`, the counts of hidden mail (`ignored_hidden`, `automated_hidden`) were those without that filter: a search has only one `or`, which the hiding rule took.
+- `list_folders` went on asking when the server asked to wait before a shared folder was opened.
+- With one `uid`, `keywords_added` and `keywords_removed` also named changes that were refused. They have only those that were made now.
+- A keyword that wasn't kept was no error when another change of the call was refused.
+- Nits: `mark_checked`'s description, Gmail in the documents, and the wording of two errors.

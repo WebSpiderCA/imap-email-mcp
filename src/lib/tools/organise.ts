@@ -42,7 +42,10 @@ type MarkFlag = "\\Seen" | "\\Flagged";
 /** One STORE of mark_email: what it adds or removes, flags or on Gmail labels. */
 type FlagChange = { isAdded: boolean; words: string[]; useLabels: boolean };
 
-/** What mark_email's result says of keywords, only when the call gave some: what was asked for, and what the server keeps for them. */
+/**
+ * What mark_email's result says of keywords, only when the call gave some: with uids those asked for, made on the updated UIDs, with one
+ * uid those that were made; and what the server keeps for them.
+ */
 type KeywordsAsked = { keywords_added?: string[]; keywords_removed?: string[]; keywords_as?: KeywordForm };
 
 /**
@@ -266,9 +269,9 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
 				"any, not_updated (the server refused a change for those or asked to wait, or the connection was lost during it; the other " +
 				"change may have been made; marking them again is safe), reason (the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before " +
-				"those, or another error stopped the run there; marking them again is safe). flags_added and flags_removed are the changes asked for, made on the " +
+				"those, or another error stopped the run there; marking them again is safe). flags_added, flags_removed, keywords_added and keywords_removed are the changes asked for, made on the " +
 				"updated UIDs. With uid the result has the email's flags as they are now (null when they couldn't be read after the change, with flags_error), and not_updated and reason as above when " +
-				"the server refused a change or asked to wait.",
+				"the server refused a change or asked to wait; keywords_added and keywords_removed are then only those that were made.",
 			input: MARK_EMAIL_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
@@ -382,8 +385,11 @@ async function expungeGmail(
 		: left(`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client)} (do not retry)`);
 }
 
-/** A change of flags that the server refused: the result's `reason` ("" when it gave none), and whether it asks to wait. */
-type FlagRefusal = { reason: string; stop: boolean };
+/**
+ * A change of flags that the server refused: the result's `reason` ("" when it gave none), whether it asks to wait, and the flags
+ * and keywords that weren't changed for it.
+ */
+type FlagRefusal = { reason: string; stop: boolean; words: string[] };
 
 /**
  * Add and remove flags and keywords on one message. All changes are tried even when one is refused (imapflow's false), so the
@@ -396,8 +402,9 @@ type FlagRefusal = { reason: string; stop: boolean };
  *   words. Rejects with imapflow's error, as on a lost connection.
  */
 async function changeFlags(client: ImapFlow, uid: number, changes: readonly FlagChange[]): Promise<FlagRefusal | null> {
-	let refused: FlagRefusal | null = null;
-	for (const { isAdded, words, useLabels } of changes) {
+	let reason = "";
+	const undone: string[] = [];
+	for (const [i, { isAdded, words, useLabels }] of changes.entries()) {
 		const options = { uid: true, useLabels };
 		const isDone = isAdded
 			? await client.messageFlagsAdd(String(uid), words, options)
@@ -405,11 +412,15 @@ async function changeFlags(client: ImapFlow, uid: number, changes: readonly Flag
 		if (isDone) continue;
 		// Read now: the next change starts afresh. That the server asks to wait is what the caller must know, whatever it said before.
 		const wait = askedToWait(client, "STORE");
-		if (wait) return { reason: wait.message, stop: true };
+		if (wait) {
+			undone.push(...changes.slice(i).flatMap((change) => change.words));
+			return { reason: wait.message, stop: true, words: undone };
+		}
+		undone.push(...words);
 		const said = serverSaid(client, "STORE");
-		if (!refused?.reason) refused = { reason: said && `the server refused${said}`, stop: false };
+		reason ||= said && `the server refused${said}`;
 	}
-	return refused;
+	return undone.length ? { reason, stop: false, words: undone } : null;
 }
 
 /** What to say of keywords that the server took but didn't keep. */
@@ -649,7 +660,8 @@ export const organiseHandlers = {
 			const refused = await changeFlags(client, uid, changes);
 			let flags: string[] | null = null;
 			let labels: string[] | undefined;
-			let missing: string[] = [];
+			// Until the email is read again, only the changes that were refused are known not to be made.
+			let missing: string[] = refused?.words ?? [];
 			let flagsError: string | undefined;
 			try {
 				const msg = await client.fetchOne(String(uid), { uid: true, flags: true, labels: hasKeywords }, { uid: true });
@@ -663,10 +675,17 @@ export const organiseHandlers = {
 				// The change is made (or refused, below) by now, so the call doesn't fail for this (B114).
 				flagsError = messageWithoutAdvice(err);
 			}
-			if (missing.length && refused === null) {
-				const others = add.length + remove.length ? ". seen and flagged were changed" : "";
-				throw new ImapError(`UID ${uid} in "${folder}": ${notKeptText(missing)}${others}`);
+			const notMade = missing.filter((word) => !refused?.words.includes(word));
+			if (notMade.length) {
+				const others = refused
+					? `. Another change was not made either: ${refused.reason || "the server refused it"}`
+					: add.length + remove.length
+						? ". seen and flagged were changed"
+						: "";
+				throw new ImapError(`UID ${uid} in "${folder}": ${notKeptText(notMade)}${others}`);
 			}
+			/** Those of the words asked for that were changed. */
+			const made = (words: readonly string[]): string[] => words.filter((word) => !missing.includes(word));
 			return {
 				uid,
 				folder,
@@ -675,7 +694,9 @@ export const organiseHandlers = {
 				...(flagsError === undefined ? {} : { flags_error: `not read after the change: ${flagsError}` }),
 				...(refused === null ? {} : { not_updated: [uid] }),
 				...(refused?.reason ? { reason: refused.reason } : {}),
-				...keywords,
+				...(made(change.add).length ? { keywords_added: made(change.add) } : {}),
+				...(made(change.remove).length ? { keywords_removed: made(change.remove) } : {}),
+				...(hasKeywords ? { keywords_as: form } : {}),
 			};
 		});
 	},

@@ -9,12 +9,12 @@ import type { ImapFlow, ListResponse } from "imapflow";
 // imapflow's own reading of a STATUS answer (package export ./lib/*.js): a number that can't be one is left out.
 import { parseStatusList } from "imapflow/lib/commands/status-fields.js";
 
-import { ImapError } from "./errors.ts";
+import { getErrorMessage, ImapError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap } from "./imapClient.ts";
 import { keywordForm } from "./keywords.ts";
-import { askedToWait, messageWithoutAdvice, serverSaid, wasRefused } from "./refusals.ts";
+import { askedToWait, isThrottled, messageWithoutAdvice, serverSaid, wasRefused } from "./refusals.ts";
 import { type FolderOwner, listShared, ownerOf } from "./sharedFolders.ts";
 
 /** What STATUS is asked for. It opens no folder, so it changes nothing on the server. */
@@ -123,7 +123,8 @@ async function addKeywords(client: ImapFlow, entries: FolderEntry[]): Promise<vo
 	let waiting: string | undefined;
 	for (const [i, entry] of entries.filter(({ selectable }) => selectable).entries()) {
 		if (waiting !== undefined || i >= MAX_KEYWORD_FOLDERS) {
-			entry.keywords_error = waiting ?? `not read: only the first ${MAX_KEYWORD_FOLDERS} folders are`;
+			entry.keywords_error =
+				waiting ?? `not read: only the first ${MAX_KEYWORD_FOLDERS} folders are opened for their keywords`;
 			continue;
 		}
 		try {
@@ -131,7 +132,8 @@ async function addKeywords(client: ImapFlow, entries: FolderEntry[]): Promise<vo
 			entry.keywords = [...(flags ?? [])].filter((flag) => !flag.startsWith("\\"));
 		} catch (err) {
 			if (!client.usable) throw err;
-			waiting = askedToWait(client, "EXAMINE")?.message;
+			// Also when it was the LIST that imapflow sends before it opens a folder it doesn't know.
+			waiting = isThrottled(err) ? String(getErrorMessage(err)) : undefined;
 			entry.keywords_error = waiting ?? messageWithoutAdvice(err);
 		}
 	}

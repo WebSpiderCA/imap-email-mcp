@@ -209,7 +209,7 @@ const NEW_ONLY_HINT =
 	"them are listed (still newest first) with more_new: true: mark them checked and call again for the next page. With " +
 	"no stored entry (or one for another mailbox under this account name) the result is the newest limit, with " +
 	"first_check: true; when the folder's UIDVALIDITY changed (its UIDs were renumbered), the newest limit with " +
-	"uidvalidity_changed: true. mark_checked: true (only with new_only; not with unseen_only, the dates or unanswered, " +
+	"uidvalidity_changed: true. mark_checked: true (only with new_only; not with unseen_only, the dates, unanswered, keywords or without_keywords, " +
 	"which would pass over the new mail they leave out) then stores the highest UID listed (with scan_limit_reached, the " +
 	"last one checked), or on a first check or a UIDVALIDITY change the folder's highest UID as the baseline, and gives it " +
 	"as marked_checked_uid: only mail the ignore list or hide_automated hid (counted) is passed over. Without mark_checked the next call lists the same " +

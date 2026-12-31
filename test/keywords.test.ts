@@ -42,6 +42,17 @@ const MARKED = [
 	mail("later", { flags: ["$later"] }),
 ];
 
+/** Answers OK when $x is added, and does nothing. */
+const forgets: MockPlugin = (server) => {
+	const store = server.getCommandHandler("UID STORE") as CommandHandler;
+	server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
+		if (!data.includes("$x")) return store(connection, parsed, data, callback);
+		const attributes = [{ type: "TEXT", value: "STORE completed" }];
+		connection.send({ tag: parsed.tag, command: "OK", attributes }, "UID STORE", parsed, data);
+		return callback();
+	});
+};
+
 describe("keywords (B79)", () => {
 	it("are added and removed next to the flags, for one email and for many, and nothing else changes", async (t) => {
 		const mcp = await connected(t, { messages: MARKED });
@@ -123,16 +134,6 @@ describe("keywords (B79)", () => {
 	});
 
 	it("a keyword that the server takes but doesn't keep is an error, or in not_updated", async (t) => {
-		/** Answers OK when $x is added, and does nothing. */
-		const forgets: MockPlugin = (server) => {
-			const store = server.getCommandHandler("UID STORE") as CommandHandler;
-			server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
-				if (!data.includes("$x")) return store(connection, parsed, data, callback);
-				const attributes = [{ type: "TEXT", value: "STORE completed" }];
-				connection.send({ tag: parsed.tag, command: "OK", attributes }, "UID STORE", parsed, data);
-				return callback();
-			});
-		};
 		const mcp = await connected(t, { messages: [mail("a"), mail("b", { flags: ["$x"] })] }, [forgets]);
 		assert.equal(
 			(await call(mcp, "mark_email", { uid: 1, seen: true, add_keywords: ["$x"] })).error,
@@ -150,8 +151,64 @@ describe("keywords (B79)", () => {
 			refuse("UID STORE", (data) => data.includes("$x"), "no keywords today"),
 		]);
 		const one = await call(mcp, "mark_email", { uid: 1, seen: true, add_keywords: ["$x"] });
-		assert.deepEqual([one.flags, one.not_updated], [["\\Seen"], [1]]);
+		assert.deepEqual([one.flags, one.not_updated, one.keywords_added], [["\\Seen"], [1], undefined]);
 		assert.match(one.reason ?? "", /no keywords today/);
+		const other = await call(mcp, "mark_email", { uid: 1, add_keywords: ["$y"], remove_keywords: ["$x"] });
+		assert.deepEqual([other.keywords_added, other.not_updated], [["$y"], [1]]);
+	});
+
+	it("a keyword that isn't kept is an error also when another change is refused", async (t) => {
+		const mcp = await connected(t, { messages: [mail("a")] }, [
+			forgets,
+			refuse("UID STORE", (data) => data.includes("\\Seen"), "no seen today"),
+		]);
+		assert.equal(
+			(await call(mcp, "mark_email", { uid: 1, seen: true, add_keywords: ["$x"] })).error,
+			'Error: UID 1 in "INBOX": the server answered OK but didn\'t make the change of "$x". Another change was not made either: ' +
+				'the server refused (the server said "no seen today")',
+		);
+	});
+
+	it("the counts of hidden mail are of the emails with the keyword", async (t) => {
+		const spam = (subject: string, flags: string[]): MockMessage => ({
+			raw: `From: spam@example.com\r\nList-Id: <l.example.com>\r\nSubject: ${subject}\r\n\r\nx`,
+			flags,
+		});
+		const messages = [...MARKED, spam("s1", []), spam("s2", ["$todo"]), spam("s3", ["$later"])];
+		const mcp = await connected(t, { messages }, [], {}, { IGNORE_SENDERS: "spam@example.com" });
+		for (const [args, hidden] of [
+			[{ keywords: ["$todo"] }, 1],
+			[{ keywords: ["$todo", "$later"] }, 2],
+			[{ keywords: ["$todo", "$later"], without_keywords: ["$todo"] }, 1],
+			[{ without_keywords: ["$todo"] }, 2],
+			[{}, 3],
+		] as const) {
+			for (const [tool, more] of [
+				["list_emails", { hide_automated: true }],
+				["search_emails", { hide_automated: true, all_folders: true }],
+			] as const) {
+				const listing = await call(mcp, tool, { ...args, ...more });
+				assert.deepEqual([listing.ignored_hidden, listing.automated_hidden], [hidden, hidden], JSON.stringify(args));
+			}
+		}
+	});
+
+	it("list_folders asks for no more folders once the server asks to wait, also in the LIST before it opens one", async (t) => {
+		const examined: string[] = [];
+		const waits: MockPlugin = (server) => {
+			const examine = server.getCommandHandler("EXAMINE") as CommandHandler;
+			server.setCommandHandler("EXAMINE", (connection, parsed, data, callback) => {
+				examined.push(data);
+				if (!data.includes("Work")) return examine(connection, parsed, data, callback);
+				connection.socket.write(`${parsed.tag} BAD Request is throttled. Suggested Backoff Time: 1 milliseconds\r\n`);
+				return callback();
+			});
+		};
+		const mcp = await connected(t, { messages: [] }, [waits], { Work: {}, Zoo: {} });
+		const folders = await call(mcp, "list_folders", { keywords: true });
+		const errors = Object.fromEntries(folders.map((folder) => [folder.path, folder.keywords_error]));
+		for (const path of ["Work", "Zoo"]) assert.match(errors[path] ?? "", /asks to wait .*try again in a few minutes/);
+		assert.ok(!examined.some((data) => data.includes("Zoo")));
 	});
 
 	it("bad words are refused before any connection, and spaces once it is known that this isn't Gmail", async (t) => {
@@ -259,7 +316,10 @@ describe("keywords on Gmail are its labels (B79)", () => {
 		const mcp = await connected(t, labelled(), [GMAIL, recordCommands(["UID STORE"], sent)], folders);
 		for (const word of ["INBOX", "inbox", "[Gmail]/Trash", "[Google Mail]/Spam"])
 			for (const key of ["add_keywords", "remove_keywords"])
-				assert.match((await call(mcp, "mark_email", { uid: 1, [key]: [word] })).error, /one of Gmail's own folders/);
+				assert.match(
+					(await call(mcp, "mark_email", { uid: 1, [key]: [word] })).error,
+					/one of Gmail's own folders\. move_email (moves|takes) .*Nothing was changed$/,
+				);
 		const own = { uid: 1, folder: "Work", remove_keywords: ["work"] };
 		assert.match((await call(mcp, "mark_email", own)).error, /"Work" is the folder that the email is in/);
 		assert.deepEqual(sent, []);

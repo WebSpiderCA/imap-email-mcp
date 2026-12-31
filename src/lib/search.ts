@@ -362,8 +362,11 @@ async function hiddenCounts(
 	keep: (uid: number) => boolean = () => true,
 ): Promise<HiddenCounts> {
 	const counts: HiddenCounts = {};
+	const { or, ...rest } = query;
+	// A search has one `or`, which the rule takes. The query's own (keywords) stays in it as "not none of these".
+	const all: SearchObject = or ? { ...rest, not: { or: [...(rest.not ? [rest.not] : []), { not: { or } }] } } : rest;
 	for (const rule of rules)
-		counts[rule.count] = (await searchUids(client, { ...query, or: rule.any }, folder)).filter(keep).length;
+		counts[rule.count] = (await searchUids(client, { ...all, or: rule.any }, folder)).filter(keep).length;
 	return counts;
 }
 

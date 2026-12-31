@@ -132,9 +132,16 @@ export function checkChange(client: ImapFlow, box: MailboxObject, change: Keywor
 	const words = [...change.add, ...change.remove];
 	requireKeywords(client, words);
 	if (keywordForm(client) === "gmail_labels") {
-		const own = words.filter((word) => GMAIL_FOLDER.test(word));
-		if (own.length)
-			throw new InputError(`${quoted(own)}: this is one of Gmail's own folders. move_email moves an email there`);
+		for (const [list, what] of [
+			[change.add, "moves an email there"],
+			[change.remove, "takes an email out of it"],
+		] as const) {
+			const own = list.filter((word) => GMAIL_FOLDER.test(word));
+			if (own.length)
+				throw new InputError(
+					`${quoted(own)}: this is one of Gmail's own folders. move_email ${what}. Nothing was changed`,
+				);
+		}
 		if (change.remove.some((word) => isSame(word, box.path)))
 			throw new InputError(
 				`"${box.path}" is the folder that the email is in: use move_email to take it out. Nothing was changed`,

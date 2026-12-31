@@ -109,15 +109,15 @@ Only the headers are read. Nothing is marked as read, and nothing changes. On Gm
 
 A keyword is a mark of your own on an email, such as `$todo`. `mark_email` sets it with `add_keywords` and takes it away with `remove_keywords`, each a list of up to 20. Other mail programs see it too: Thunderbird shows some as tags.
 
-- **Finding them:** `list_emails` and `search_emails` take `keywords`, for email with any of them, and `without_keywords`, for email with none of them. The `flags` of each email have its keywords.
+- **Finding them:** `list_emails` and `search_emails` take `keywords`, for email with any of them, and `without_keywords`, for email with none of them. The `flags` of each email have its keywords, but for compact lists, which don't show them.
 - **Which there are:** `list_folders` with `keywords: true` lists each folder's, as your mail server gives them. It opens up to 100 folders for that, and `keywords_error` says why one has none listed.
-- **What one looks like:** no spaces, only plain English letters, digits and signs, and none of `( ) { % * ]`. Letter case doesn't count. `\Seen` and the like aren't keywords: use `seen` and `flagged`.
-- **When your mail server doesn't keep them:** some take only a few, or none. Such a keyword is refused before anything is changed. If the mail server says yes and doesn't keep it, that is an error too, or with `uids` the email is in `not_updated`.
+- **What one looks like** (not on Gmail)**:** no spaces, only plain English letters, digits and signs, and none of `( ) { % * ]`. Letter case doesn't count. `\Seen` and the like aren't keywords: use `seen` and `flagged`.
+- **When your mail server doesn't keep them:** some take only a few, or none. Such a keyword is refused before anything is changed. If the mail server says yes and doesn't keep it, that is an error too, or with `uids` the email is in `not_updated`. With one `uid`, `keywords_added` and `keywords_removed` have the changes that were made; with `uids`, those asked for, made on the emails in `updated`.
 - **`$Junk` and `$NotJunk`** mean something to many mail programs and spam filters.
 
-**On Gmail they are labels,** since Gmail keeps no keywords. The same arguments add, remove and find labels, and a label may have spaces. `keywords_as` in the result says which it was: `gmail_labels`, or `imap_keywords`.
+**On Gmail they are labels,** since Gmail keeps no keywords. The same arguments add, remove and find labels, and a label may have spaces and any letters, but no quotes or backslashes. `keywords_as` in the result says which it was: `gmail_labels`, or `imap_keywords`.
 
-- A label is a folder there, so an email with a new label is in that folder too. With one `uid`, `labels` lists the email's labels, without that of the folder it was read from.
+- A label is a folder there, so an email with a new label is in that folder too. They aren't in `flags`. When you change labels with one `uid`, `labels` in the result lists all that the email has now; Gmail leaves out that of the folder it was read from. `list_folders` with `keywords: true` adds nothing, since the folders are the labels.
 - `INBOX` and the folders under `[Gmail]` are refused, and so is taking away the label of the folder that the email is in. `move_email` does that.
 - Gmail's search takes a space, a hyphen and a slash in a label for the same. So `my-work` also finds `my work`.
 
