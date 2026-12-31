@@ -328,7 +328,8 @@ describe("the release scripts in a repository (B71)", () => {
 	it("release-check hands on the name, version, commit and files of a tag on main", () => {
 		const { status, outputs, stdout } = runScript(cwd, "release-check.js", [], release);
 		assert.equal(status, 0, stdout);
-		const files = "tarball=owner-some-pkg-1.1.0.tgz\nsbom=owner-some-pkg-1.1.0.spdx.json\n";
+		const files =
+			"tarball=owner-some-pkg-1.1.0.tgz\nsbom=owner-some-pkg-1.1.0.spdx.json\ninstaller=imap-email-mcp-1.1.0.mcpb\n";
 		assert.equal(outputs, `name=@owner/some-pkg\nversion=1.1.0\ncommit=${merged}\npublish=true\n${files}`);
 		assert.match(stdout, /a release on npm and GitHub\./);
 	});
@@ -452,13 +453,16 @@ const conditionOf = (job: string): string => groupOf(jobText(job), /\n {4}if: >-
 const PUSHED_TAG: GithubContext = { event_name: "push", ref_type: "tag", ref: "refs/tags/v1.1.0", ref_name: "v1.1.0" };
 
 describe("release.yml (B71)", () => {
-	it("starts a dry run when its own file, one of its scripts or package.json changes", () => {
+	it("starts a dry run when its own file, one of its scripts, a file of the installer or package.json changes", () => {
 		const paths = groupOf(WORKFLOW, /\n {4}paths:\n((?: {6}- .*\n)+)/)
 			.trim()
 			.split(/\s*- /)
 			.filter(Boolean);
 		const scripts = new Set(WORKFLOW.match(/(?<=node )scripts\/[\w-]+\.js/g));
-		assert.deepEqual(paths.sort(), [".github/workflows/release.yml", "package.json", ...scripts].sort());
+		assert.deepEqual(
+			paths.sort(),
+			[".github/workflows/release.yml", "installer/**", "package.json", ...scripts].sort(),
+		);
 	});
 
 	it("gives each job only what it needs, and a dry run's jobs nothing to write with", () => {
@@ -546,6 +550,7 @@ describe("release.yml (B71)", () => {
 
 const TARBALL = "owner-some-pkg-1.1.0.tgz";
 const SBOM = "owner-some-pkg-1.1.0.spdx.json";
+const INSTALLER = "imap-email-mcp-1.1.0.mcpb";
 const hash = (algorithm: string, text: string, encoding: "hex" | "base64"): string =>
 	createHash(algorithm).update(text).digest(encoding);
 
@@ -565,7 +570,7 @@ function bashEnv(bash: string): Record<string, string | undefined> {
 function runStep(
 	script: string,
 	env: Record<string, string> = {},
-	files: string[] = [TARBALL, SBOM, "notes.md"],
+	files: string[] = [TARBALL, INSTALLER, SBOM, "notes.md"],
 ): StepResult {
 	const cwd = makeFolder();
 	mkdirSync(join(cwd, "release"));
@@ -610,6 +615,8 @@ function runStep(
 			SBOM,
 			SHA256: hash("sha256", `the ${TARBALL}`, "hex"),
 			TARBALL_SHA256: hash("sha256", `the ${TARBALL}`, "hex"),
+			INSTALLER,
+			INSTALLER_SHA256: hash("sha256", `the ${INSTALLER}`, "hex"),
 			SBOM_SHA256: hash("sha256", `the ${SBOM}`, "hex"),
 			NOTES_SHA256: hash("sha256", "the notes.md", "hex"),
 			...env,
@@ -809,6 +816,7 @@ describe("release.yml's steps, with stand-ins for its programs (B71)", { skip: !
 		const wrong = [
 			...OTHER_RUNS,
 			{ SBOM_SHA256: "0" },
+			{ INSTALLER_SHA256: hash("sha256", "another", "hex") },
 			{ NOTES_SHA256: "0".repeat(64) },
 			{ TAGGED: "def" },
 			{ TAGGED: "" },
@@ -824,18 +832,21 @@ describe("release.yml's steps, with stand-ins for its programs (B71)", { skip: !
 		const text = "--verify-tag --title Version 1.1.0 --notes-file notes.md";
 		const none = runStep(make, { DRAFT: "none" });
 		assert.equal(none.status, 0, none.output);
-		assert.deepEqual(none.calls, [`gh release create v1.1.0 ${TARBALL} ${SBOM} ${text}`]);
+		assert.deepEqual(none.calls, [`gh release create v1.1.0 ${TARBALL} ${INSTALLER} ${SBOM} ${text}`]);
 		const draft = runStep(make, { DRAFT: "true" });
 		assert.equal(draft.status, 0, draft.output);
 		assert.deepEqual(draft.calls, [
-			`gh release upload v1.1.0 ${TARBALL} ${SBOM} --clobber`,
+			`gh release upload v1.1.0 ${TARBALL} ${INSTALLER} ${SBOM} --clobber`,
 			`gh release edit v1.1.0 ${text} --draft=false`,
 		]);
-		const asset = `sha256:${hash("sha256", `the ${TARBALL}`, "hex")} ${TARBALL}`;
-		const done = runStep(make, { DRAFT: "false", ASSETS: `sha256:0 ${SBOM}\n${asset}` });
+		const [tarball, installer] = [TARBALL, INSTALLER].map((f) => `sha256:${hash("sha256", `the ${f}`, "hex")} ${f}`);
+		const done = runStep(make, { DRAFT: "false", ASSETS: `sha256:0 ${SBOM}\n${installer}\n${tarball}` });
 		assert.equal(done.status, 0, done.output);
-		const other = runStep(make, { DRAFT: "false", ASSETS: `sha256:0 ${TARBALL}` });
+		const other = runStep(make, { DRAFT: "false", ASSETS: `sha256:0 ${TARBALL}\n${installer}` });
 		assert.equal(other.status, 1);
+		const without = runStep(make, { DRAFT: "false", ASSETS: `${tarball}` });
+		assert.equal(without.status, 1);
+		assert.match(without.output, /without this run's imap-email-mcp-1\.1\.0\.mcpb/);
 		assert.equal(runStep(make, { DRAFT: "" }).status, 1);
 		for (const { calls } of [done, other]) assert.ok(calls.length === 1 && calls[0]?.startsWith("gh release view"));
 	});

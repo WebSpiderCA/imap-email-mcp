@@ -1,0 +1,140 @@
+{
+	"$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/schemas/mcpb-manifest-v0.3.schema.json",
+	"manifest_version": "0.3",
+	"name": "imap-email-mcp",
+	"display_name": "IMAP Email MCP Server (Enterprise Fork)",
+	"description": "Read, search, draft and organise the email of any IMAP provider. Sending and permanent delete are off until you turn them on.",
+	"long_description": "Gives Claude tools for your own mailbox: list, search and read emails, write drafts, and move, mark or delete emails. It talks only to the mail servers that you name.\n\nAn email can try to give Claude instructions. Read [how to stay safe](https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/security.md) before you turn on sending or permanent delete.",
+	"author": {
+		"name": "WebSpiderCA",
+		"url": "https://github.com/WebSpiderCA"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/WebSpiderCA/imap-email-mcp.git"
+	},
+	"homepage": "https://github.com/WebSpiderCA/imap-email-mcp",
+	"documentation": "https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/getting-started.md#claude-desktop",
+	"support": "https://github.com/WebSpiderCA/imap-email-mcp/blob/main/docs/guide/troubleshooting.md",
+	"license": "MIT",
+	"keywords": ["email", "imap", "mail", "inbox"],
+	"server": {
+		"type": "node",
+		"entry_point": "server/start.js",
+		"mcp_config": {
+			"command": "node",
+			"args": ["${__dirname}/server/start.js"],
+			"env": {
+				"IMAP_HOST": "${user_config.imap_host}",
+				"IMAP_USER": "${user_config.imap_user}",
+				"IMAP_PASSWORD": "${user_config.imap_password}",
+				"EMAIL_FROM": "${user_config.email_from}",
+				"ALLOW_SEND": "${user_config.allow_send}",
+				"SMTP_HOST": "${user_config.smtp_host}",
+				"SMTP_PASSWORD": "${user_config.smtp_password}",
+				"SMTP_PORT": "${user_config.smtp_port}",
+				"SMTP_SECURE": "${user_config.smtp_secure}",
+				"ALLOW_PERMANENT_DELETE": "${user_config.allow_permanent_delete}",
+				"ATTACHMENT_DIR": "${user_config.attachment_dir}",
+				"IMAP_PASSWORD_CREDENTIAL": "${user_config.imap_credential}",
+				"SMTP_PASSWORD_CREDENTIAL": "${user_config.smtp_credential}",
+				"IMAP_ACCOUNTS_FILE": "${user_config.accounts_file}"
+			}
+		}
+	},
+	"tools_generated": true,
+	"compatibility": {
+		"platforms": ["win32", "darwin", "linux"],
+		"runtimes": {
+			"node": ">=22.18.0"
+		}
+	},
+	"user_config": {
+		"imap_host": {
+			"type": "string",
+			"title": "IMAP server",
+			"description": "Your provider's server for reading mail, for example imap.gmail.com. Needed, unless you name an accounts file below.",
+			"default": ""
+		},
+		"imap_user": {
+			"type": "string",
+			"title": "Mail login",
+			"description": "The name you log in to the mail server with, usually your whole email address. Needed, unless you name an accounts file below.",
+			"default": ""
+		},
+		"imap_password": {
+			"type": "string",
+			"title": "Password",
+			"description": "Best an app password, which many providers want instead of your usual one. Claude Desktop keeps it, encrypted by your system. Leave it empty if you name a saved credential below.",
+			"sensitive": true,
+			"default": ""
+		},
+		"email_from": {
+			"type": "string",
+			"title": "From address",
+			"description": "For drafts and sent mail, for example Your Name <you@example.com>. Leave empty to use your mail login.",
+			"default": ""
+		},
+		"allow_send": {
+			"type": "boolean",
+			"title": "Allow sending",
+			"description": "Lets Claude send emails in your name. While it is off, Claude can only write drafts, and you send them yourself.",
+			"default": false
+		},
+		"smtp_host": {
+			"type": "string",
+			"title": "SMTP server",
+			"description": "Only for sending: your provider's server for it, for example smtp.gmail.com. Leave empty when it is the same as the IMAP server.",
+			"default": ""
+		},
+		"smtp_password": {
+			"type": "string",
+			"title": "Password for the SMTP server",
+			"description": "Only for sending, and only when the SMTP server has another name than the IMAP server. Then it is needed, also when it is the same password.",
+			"sensitive": true,
+			"default": ""
+		},
+		"smtp_port": {
+			"type": "string",
+			"title": "SMTP port",
+			"description": "Only for sending. Leave empty for 465. For 587 (iCloud and some other providers) also turn off the next setting.",
+			"default": ""
+		},
+		"smtp_secure": {
+			"type": "boolean",
+			"title": "SMTP is encrypted from the start",
+			"description": "Turn it off for port 587, where the encryption begins after the first words. Nothing is ever sent without encryption.",
+			"default": true
+		},
+		"allow_permanent_delete": {
+			"type": "boolean",
+			"title": "Allow permanent delete",
+			"description": "Lets Claude delete an email for good. While it is off, a deleted email goes to Trash, where you can get it back.",
+			"default": false
+		},
+		"attachment_dir": {
+			"type": "directory",
+			"title": "Folder for attachments",
+			"description": "Claude saves attachments in its folder received, and can attach only files that you put in its folder outbox. Use a folder made for this and nothing else. Leave empty to keep attachments off.",
+			"default": ""
+		},
+		"imap_credential": {
+			"type": "string",
+			"title": "Name of a saved credential",
+			"description": "In place of the password above: the name of an entry in your system's own password store. A name, never the password itself.",
+			"default": ""
+		},
+		"smtp_credential": {
+			"type": "string",
+			"title": "Name of a saved credential for the SMTP server",
+			"description": "In place of the password for the SMTP server. A name, never a password.",
+			"default": ""
+		},
+		"accounts_file": {
+			"type": "file",
+			"title": "Accounts file",
+			"description": "Only for several accounts: a JSON file that has the settings of them all. Leave everything else in this form as it is then.",
+			"default": ""
+		}
+	}
+}
