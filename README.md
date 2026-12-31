@@ -18,13 +18,13 @@ This program gives an AI assistant, such as Claude, tools for your email. It wor
 
 Some things are off until you turn them on:
 
-| To let the assistant                      | Set                           |
-| ----------------------------------------- | ----------------------------- |
-| Send email                                | `ALLOW_SEND=true`             |
-| Delete an email for good                  | `ALLOW_PERMANENT_DELETE=true` |
-| Save attachments, and attach your files   | `ATTACHMENT_DIR`              |
-| Read the text of an attached PDF          | `PDF_TEXT=true`               |
-| Remember which mail it has already listed | `IMAP_STATE_DIR`              |
+| To let the assistant                               | Set                           |
+| -------------------------------------------------- | ----------------------------- |
+| Send email                                         | `ALLOW_SEND=true`             |
+| Delete an email for good                           | `ALLOW_PERMANENT_DELETE=true` |
+| Save attachments and emails, and attach your files | `ATTACHMENT_DIR`              |
+| Read the text of an attached PDF                   | `PDF_TEXT=true`               |
+| Remember which mail it has already listed          | `IMAP_STATE_DIR`              |
 
 [Security](docs/guide/security.md#what-each-setting-opens) says what each setting opens.
 

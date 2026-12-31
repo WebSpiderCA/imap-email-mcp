@@ -199,7 +199,7 @@ The settings on the left go in the accounts file. Those on the right go in the c
 
 Good to know:
 
-- **Attachments.** `ATTACHMENT_DIR` lets the assistant save attachments on your disk and attach the files you put in `outbox/`. Two accounts can't use the same folder, or one inside the other: the server doesn't start with that.
+- **Attachments.** `ATTACHMENT_DIR` lets the assistant save attachments and whole emails on your disk and attach the files you put in `outbox/`. Two accounts can't use the same folder, or one inside the other: the server doesn't start with that.
 - **Your other addresses in a reply.** A `reply_all` from `work` leaves out the addresses of `work`. If your `home` address is also on the email, it stays, and the others see it.
 - **Mail between your own accounts.** With `unanswered: true`, email that you wrote from another of your accounts isn't listed as waiting for an answer.
 

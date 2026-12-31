@@ -152,7 +152,7 @@ export function attachmentTools(config: AttachmentToolsConfig): ToolSpec[] {
 			name: "list_attachments",
 			description:
 				"List the files in the server's attachment folder: outbox (files the user put there to be attached) and " +
-				`received (attachments saved by download_attachment). Each has name, size and modified; newest first, at most ` +
+				`received (what download_attachment and save_email saved). Each has name, size and modified; newest first, at most ` +
 				`${MAX_LISTED_FILES} per folder (outbox_total / received_total and *_truncated: true when there are more). ` +
 				"Only plain files directly in each folder are listed; in outbox, a file that can never be attached (a hidden file, " +
 				"a Windows device name, ...) is left out and outbox_not_attachable counts those. File names in received come " +

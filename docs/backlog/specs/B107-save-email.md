@@ -26,3 +26,11 @@ On Gmail and on a cPanel web host, 2026-12-30, with the built program: all check
 
 `test/saveemail.test.ts`; the lists in `test/config.test.ts`, `test/schemas.test.ts`, `test/accounts.test.ts` and `test/plugin.test.ts`; and the tests that call every tool: `test/guards.test.ts` (nothing is marked as read),
 `test/logging.test.ts` (no content in the log) and `test/answered.test.ts`.
+
+## Review
+
+**Full review** (9255e24): not approved, with two defects and four nits. All are fixed.
+
+- A full-width slash in a subject cut off the name before it. The subject is normalized before its slashes are replaced.
+- Without a date, a subject such as `.` gave a file named `eml`. It is `no subject.eml` now.
+- The nits: `list_attachments`' description, five documents and the architecture's map didn't name `save_email`, and a test passed without the limit on the bytes fetched.

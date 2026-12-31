@@ -85,15 +85,15 @@ Yes-or-no settings come in three kinds. Spaces around the value don't matter, ex
 
 `ALLOW_SEND` is in the table above. [Security](../guide/security.md#what-each-setting-opens) says what each of these opens.
 
-| Setting                  | Default      | What it is                                                                                                                                                     |
-| ------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_PERMANENT_DELETE` | `false`      | Lets `delete_email` remove an email for good (`permanent: true`), one at a time                                                                                |
-| `ATTACHMENT_DIR`         | none         | An existing folder for [attachments](#attachments). Adds `list_attachments`, the saving of attachments, and the `attachments` argument of the tools that write |
-| `PDF_TEXT`               | `false`      | Lets `download_attachment` give [the text of a PDF](#reading-a-text). It needs no `ATTACHMENT_DIR`                                                             |
-| `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB)                                    |
-| `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                                                      |
-| `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                                                    |
-| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved or copied to](#where-mail-may-be-moved), with commas between them                                                   |
+| Setting                  | Default      | What it is                                                                                                                                                                                        |
+| ------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALLOW_PERMANENT_DELETE` | `false`      | Lets `delete_email` remove an email for good (`permanent: true`), one at a time                                                                                                                   |
+| `ATTACHMENT_DIR`         | none         | An existing folder for [attachments](#attachments). Adds `list_attachments`, the saving of attachments and of whole emails (`save_email`), and the `attachments` argument of the tools that write |
+| `PDF_TEXT`               | `false`      | Lets `download_attachment` give [the text of a PDF](#reading-a-text). It needs no `ATTACHMENT_DIR`                                                                                                |
+| `MAX_ATTACHMENT_BYTES`   | `26214400`   | Server-wide. The largest attachment to save, and the largest file to attach, in bytes (25 MiB). At most 104857600 (100 MiB)                                                                       |
+| `MAX_RECEIVED_BYTES`     | `1073741824` | The most that the folder for saved attachments may hold, in bytes (1 GiB)                                                                                                                         |
+| `IMAP_TOOLS`             | every tool   | Server-wide. [The tools to offer](#fewer-tools-fewer-tokens), by name or by group. It only leaves tools out                                                                                       |
+| `MOVE_TARGETS`           | every folder | [The only folders that emails may be moved or copied to](#where-mail-may-be-moved), with commas between them                                                                                      |
 
 ### Accounts and the log
 

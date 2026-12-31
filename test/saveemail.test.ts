@@ -36,6 +36,7 @@ describe("an email's file name (B107)", () => {
 			["Invoice 42", "2026-09-15 Invoice 42.eml"],
 			["a/b\\c: d?", "2026-09-15 a-b-c d.eml"],
 			["../../etc/passwd", "2026-09-15 ..-..-etc-passwd.eml"],
+			["a\uff0fb\uff3cc", "2026-09-15 a-b-c.eml"], // full-width slashes
 			["run.exe", "2026-09-15 run.exe.eml"],
 			["line\r\nbreak\0", "2026-09-15 linebreak.eml"],
 			["", "2026-09-15 no subject.eml"],
@@ -45,6 +46,8 @@ describe("an email's file name (B107)", () => {
 			assert.equal(emailFileName(day, subject), name, JSON.stringify(subject));
 		assert.equal(emailFileName(undefined, "CON"), "_CON.eml", "a device's name, without a date before it");
 		assert.equal(emailFileName(new Date(NaN), "x"), "x.eml");
+		for (const subject of [".", "..", ":", "\u202e", "\0"])
+			assert.equal(emailFileName(undefined, subject), "no subject.eml", JSON.stringify(subject));
 	});
 
 	it("keeps its ending however long the subject is", () => {
@@ -145,6 +148,7 @@ describe("save_email (B107)", () => {
 				const row = await original.apply(this, args);
 				return row && (size === undefined ? (({ size: _size, ...rest }) => rest)(row) : { ...row, size });
 			} as typeof original);
+			commands.length = 0;
 			try {
 				assert.equal(
 					(await call(mcp, "save_email", { uid: 3 })).error,
@@ -153,6 +157,8 @@ describe("save_email (B107)", () => {
 			} finally {
 				patch.mock.restore();
 			}
+			const asked = commands.filter((c) => c.includes("BODY.PEEK[]"));
+			assert.deepEqual([asked.length, asked.every((c) => c.includes("BODY.PEEK[]<0.3001>"))], [1, true], asked.join());
 		}
 		assert.deepEqual(readdirSync(received), []);
 	});

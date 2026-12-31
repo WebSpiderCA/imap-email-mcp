@@ -85,7 +85,7 @@ The server never puts your password in a tool's result, an error or its log. If 
 
 Only the ones your settings name:
 
-- `ATTACHMENT_DIR`: it attaches files from `outbox/` and saves attachments in `received/`.
+- `ATTACHMENT_DIR`: it attaches files from `outbox/` and saves attachments and whole emails in `received/`.
 - `SIGNATURE_FILE` and `IMAP_ACCOUNTS_FILE`: it reads them.
 - `IMAP_STATE_DIR` and `IMAP_LOG_FILE`: it writes them.
 

@@ -39,9 +39,13 @@ const SUBJECT_CHARS = 200;
 export function emailFileName(received: Date | undefined, subject: string | undefined): string {
 	const isDate = received !== undefined && !Number.isNaN(received.getTime());
 	const day = isDate ? `${received.toISOString().slice(0, "2026-01-01".length)} ` : "";
-	// A slash in a subject is no path: safeFileName would keep only what is after it.
-	const about = [...(subject ?? "")].slice(0, SUBJECT_CHARS).join("").replace(/[\\/]/g, "-").trim();
-	return safeFileName(`${day}${about || NO_SUBJECT}${EMAIL_ENDING}`);
+	// A slash in a subject is no path: safeFileName would keep only what is after it, and after a full-width one, which its
+	// normalization makes a plain one.
+	const start = [...(subject ?? "")].slice(0, SUBJECT_CHARS).join("").normalize("NFKC");
+	const about = start.replace(/[\\/]/g, "-").trim();
+	const name = safeFileName(`${day}${about || NO_SUBJECT}${EMAIL_ENDING}`);
+	// Without a day before it, a subject of which nothing is left (dots, colons) takes the ending's dot with it.
+	return name.endsWith(EMAIL_ENDING) ? name : `${NO_SUBJECT}${EMAIL_ENDING}`;
 }
 
 /**
