@@ -496,7 +496,13 @@ const WHAT_IS_LEFT = ["source_message", "old_draft", "draft"];
 function namesWhatIsLeft(clean: Outcome, outcome: Outcome): boolean {
 	const { result } = outcome;
 	if (!result || (claimOfOne(outcome) === "not done" && !result.partial)) return true;
-	return WHAT_IS_LEFT.every((field) => clean.result?.[field] === undefined || result[field] !== undefined);
+	// For a list, source_message has each email that was moved, or may have been, by its UID.
+	const uids = [result.moved, result.partial_uids].flatMap((list) => (Array.isArray(list) ? list : []));
+	return WHAT_IS_LEFT.every((field) => {
+		const [expected, words] = [clean.result?.[field], result[field]];
+		if (typeof expected !== "object") return expected === undefined || typeof words === "string";
+		return uids.every((uid) => typeof (words as Record<string, unknown> | undefined)?.[uid] === "string");
+	});
 }
 
 /** Whether a draft is changed and its old one is still there, and the result says so: then the call has only added something. */
@@ -531,7 +537,10 @@ const SAYS_SO = /"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|
 const saysSo = (clean: Outcome, { text }: Outcome): boolean =>
 	(text.match(SAYS_SO)?.length ?? 0) > (clean.text.match(SAYS_SO)?.length ?? 0);
 
-/** Whether a list counts an email that is gone and that it doesn't give. One that was read before that is given and counted. */
+/**
+ * Whether a list counts an email that is gone and that it doesn't give, though it is one that it would give. One that was read
+ * before that is given and counted. One that a `limit` leaves out can't be missed by the tool, so no call here has a limit.
+ */
 function countsTheGone(clean: Outcome, { result, state }: Outcome): boolean {
 	const subjectsOf = (one: Outcome["result"]): unknown[] =>
 		((one?.messages ?? []) as Record<string, unknown>[]).map(({ subject }) => subject);

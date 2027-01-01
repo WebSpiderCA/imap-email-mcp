@@ -48,5 +48,7 @@ was added; and a fault in one layout hid behind the same one in another. They sh
 always the one that the command is about, since both happen; `send_draft` without an original tries the draft that goes.
 
 **First check of those fixes** (95dca7b): not approved: two of the eleven were fixed in part. Now a partial answer without a word on the original fails, as does "deleted" for an email
-that is only flagged; a list's count is compared with what is there, not with the page; and a warning counts only if the clean answer hasn't it. Left on purpose: an error is taken as
+that is only flagged; a list may not count an email that it should give and can't; and a warning counts only if the clean answer hasn't it. Left on purpose: an error is taken as
 "not done" whatever else its words say, and a listed email that was read before it disappeared is accepted.
+
+**Second check of them** (4375b1a): not approved: in the result of a list, the words on one email could be missing. Each email that was moved, or may have been, must have its own now.
