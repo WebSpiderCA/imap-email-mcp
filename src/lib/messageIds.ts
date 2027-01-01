@@ -66,7 +66,7 @@ export const firstId = (value: unknown): string | undefined => extractMessageIds
  * @param text The header's text.
  * @return The text with a space for each comment. Parentheses in angle brackets stay; with one that is never closed, so does all.
  */
-function withoutComments(text: string): string {
+export function withoutComments(text: string): string {
 	let out = "";
 	let depth = 0;
 	for (let i = 0; i < text.length; i++) {

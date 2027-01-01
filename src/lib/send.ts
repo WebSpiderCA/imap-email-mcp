@@ -12,7 +12,7 @@ import type { AccountConfig } from "../types/index.ts";
 import type { replyContext } from "./compose.ts";
 import { ImapError, InputError } from "./errors.ts";
 import { openFolder, saveMessage } from "./folderCommands.ts";
-import { dateValue, shortText } from "./format.ts";
+import { dateValue, hasFlag, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
 import { headerValues, unreadEntries, writtenId } from "./message.ts";
@@ -26,11 +26,11 @@ import { parseUid } from "./validation.ts";
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
 export const MAX_QUOTED_NAME = 200;
 
-/** The client markAnswered flags with: imapflow's, of which mailboxOpen, search (searchUids) and messageFlagsAdd are used. */
-type AnsweredClient = Pick<ImapFlow, "mailboxOpen" | "search" | "messageFlagsAdd" | "usable">;
+/** What markAnswered uses of imapflow's client: fetchAll is for fetchByUid, and search for searchUids. */
+type AnsweredClient = Pick<ImapFlow, "mailboxOpen" | "search" | "fetchAll" | "messageFlagsAdd" | "usable">;
 
-/** The client markAnsweredById flags with: markAnswered's, and fetchAll (fetchByUid) to read the matches' envelopes. */
-type AnsweredByIdClient = Pick<ImapFlow, "mailboxOpen" | "search" | "fetchAll" | "messageFlagsAdd" | "usable">;
+/** The client markAnsweredById flags with: markAnswered's. */
+type AnsweredByIdClient = AnsweredClient;
 
 /** The client appendSent files the copy with: imapflow's, of which list (requireSpecialFolder) and append are used. */
 type AppendClient = Pick<ImapFlow, "list" | "append">;
@@ -81,7 +81,7 @@ function flagRefused(client: Pick<ImapFlow, "usable">): AnsweredStatus {
 }
 
 /**
- * Set \Answered on one email of the open folder, and look that it is there afterwards: a server says OK for one that is gone too.
+ * Set \Answered on one email of the open folder, and read its flags afterwards: a server says OK for one that is gone too.
  *
  * @param client The connected client, with the folder open read-write.
  * @param uid The email's UID, already through parseUid.
@@ -98,10 +98,14 @@ async function setAnswered(client: AnsweredClient, uid: number, folder: string):
 	}
 	if (!isSet) return flagRefused(client);
 	try {
-		const isThere = (await searchUids(client, { uid: String(uid) }, folder)).includes(uid);
-		return isThere ? "set" : `may be set: UID ${uid} is no longer in "${folder}"`;
+		const [email] = await fetchByUid(client, [uid], { flags: true });
+		if (!email) return `may be set: UID ${uid} is no longer in "${folder}"`;
+		if (!email.flags) return "may be set: the mail server didn't say which flags the email has now";
+		return hasFlag(email.flags, "\\Answered")
+			? "set"
+			: "failed: the mail server took the change, but the email isn't marked";
 	} catch (err) {
-		return `may be set: it couldn't be checked that the email was still there: ${messageWithoutAdvice(lostError(client, err))}`;
+		return `may be set: it couldn't be checked that the email is marked: ${messageWithoutAdvice(lostError(client, err))}`;
 	}
 }
 

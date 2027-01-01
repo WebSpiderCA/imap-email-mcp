@@ -967,6 +967,20 @@ describe("2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)", () => {
 			assert.equal((await newest(subject)).uid, uid);
 		}
 	});
+
+	it("update_draft refuses a draft with two Reply-To headers, of which it would lose one", async () => {
+		for (const second of ["Alice Example", "bob@example.com"]) {
+			const subject = `two reply-tos ${second}`;
+			const headers = `Reply-To: alice@example.com\r\nReply-To: ${second}\r\nSubject: ${subject}`;
+			await appendRaw(port, L.drafts, `From: me@example.com\r\nTo: one@example.com\r\n${headers}\r\n\r\nbody\r\n`);
+			const { uid } = await newest(subject);
+			assert.match(
+				(await call(mcp, "update_draft", { uid, body: "new" })).error ?? "",
+				/has 2 Reply-To headers, .*unchanged/,
+			);
+			assert.equal((await newest(subject)).uid, uid);
+		}
+	});
 });
 
 /** fs.fstatSync or fs.lstatSync, as a test's stand-in for both is called. */

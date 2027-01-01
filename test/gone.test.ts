@@ -257,6 +257,7 @@ describe("a server that gives only a part, or something else (B118, B126, B139)"
 			const reply = {
 				mailboxOpen: () => Promise.resolve({ path: "INBOX", uidValidity: second }),
 				search: () => Promise.resolve([1]),
+				fetchAll: () => Promise.resolve([{ uid: 1, flags: new Set(["\\Answered"]) }]),
 				messageFlagsAdd: () => Promise.resolve(true),
 			} as unknown as Parameters<typeof markAnswered>[0];
 			assert.match(await markAnswered(reply, target), isSame ? /^set$/ : /^failed: the UIDVALIDITY of "INBOX" changed/);

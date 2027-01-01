@@ -153,39 +153,15 @@ const notDoneOf = (result: ResultFields): number[] | undefined =>
 	]);
 
 /**
- * Whether mark_email made a part of what was asked for one email, when the mail server refused a change.
- *
- * @param args The call's arguments.
- * @param result What the tool gave: `flags` as they are now, and the keywords that were changed.
- * @return True when a change was made, or the email is so already, which can't be told apart; false when there was only the one
- *   that was refused, or none of them shows.
- */
-function isPartlyMarked(args: ToolArgs, result: ResultFields): boolean {
-	const flags: unknown[] = Array.isArray(result.flags) ? result.flags : [];
-	const asked = [
-		{ wanted: args.seen, flag: "\\Seen" },
-		{ wanted: args.flagged, flag: "\\Flagged" },
-	].filter(({ wanted }) => typeof wanted === "boolean");
-	// What is set goes to the server in one command, and what is taken away in another.
-	const shown = [true, false]
-		.map((isSet) => asked.filter(({ wanted }) => wanted === isSet))
-		.filter((group) => group.length)
-		.map((group) => Array.isArray(result.flags) && group.every(({ wanted, flag }) => flags.includes(flag) === wanted));
-	const keywords = [args.add_keywords, args.remove_keywords].filter((list) => linesOf(list)).length;
-	if (shown.length + keywords < 2) return false;
-	return shown.includes(true) || [result.keywords_added, result.keywords_removed].some((list) => linesOf(list));
-}
-
-/**
  * Tell how a call ended.
  *
- * @param call The call, for its arguments and what it threw.
+ * @param call The call, for what it threw.
  * @param result The fields that the tool gave.
  * @param notes What it noted.
  * @return "refused" when nothing was tried, "failed" when nothing was done, "partial" when only a part was, "unknown" for an
  *   email of which no one knows whether it was sent, and else "ok".
  */
-function outcomeOf({ args, error }: AuditedCall, result: ResultFields, notes: AuditNotes): Outcome {
+function outcomeOf({ error }: AuditedCall, result: ResultFields, notes: AuditNotes): Outcome {
 	if (error !== undefined) {
 		if (error instanceof SendOutcomeUnknownError) return "unknown";
 		return typeof error === "string" || error instanceof InputError ? "refused" : "failed";
@@ -195,7 +171,8 @@ function outcomeOf({ args, error }: AuditedCall, result: ResultFields, notes: Au
 	if (result.partial || notes.isPartial || isRejected) return "partial";
 	if (result.moved === false || result.deleted === false) return "failed";
 	if (!notDoneOf(result)) return "ok";
-	if ("flags" in result) return isPartlyMarked(args, result) ? "partial" : "failed";
+	// mark_email with one uid, which notes when a part was made.
+	if ("flags" in result) return "failed";
 	const done = result.moved ?? result.updated ?? result.copied;
 	return Array.isArray(done) && !done.length ? "failed" : "partial";
 }

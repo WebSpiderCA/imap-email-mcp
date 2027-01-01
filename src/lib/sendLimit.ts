@@ -88,13 +88,14 @@ function atLimit(limit: number, emails: readonly Sent[], now: number): InputErro
 		.map(({ time }) => time ?? Number.POSITIVE_INFINITY)
 		.sort((a, b) => a - b)
 		.at(-limit);
+	const pending = emails.filter(({ time }) => time === undefined).length;
 	const wait = (last ?? now) + WINDOW_MS - now;
 	const minutes = Math.ceil(wait / MINUTE_MS);
 	const when = Number.isFinite(wait)
 		? `in ${minutes} ${minutes === 1 ? "minute" : "minutes"} (${new Date(Date.now() + wait).toISOString()})`
-		: "an hour after one that is being sent now";
+		: "an hour after one that is being sent now, or at once if that one can't be sent";
 	return new InputError(
-		`This account's sending login has sent ${emails.length === 1 ? "1 email" : `${emails.length} emails`} within an hour, and SEND_LIMIT is ${limit}: nothing was sent. The next one ` +
+		`This account's sending login has sent ${emails.length === 1 ? "1 email" : `${emails.length} emails`} within an hour${pending ? ` (${pending} of them still being sent)` : ""}, and SEND_LIMIT is ${limit}: nothing was sent. The next one ` +
 			`can be sent ${when}. Tell the user; only they can change the limit.`,
 	);
 }

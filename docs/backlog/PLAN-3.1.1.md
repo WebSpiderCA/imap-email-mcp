@@ -284,6 +284,7 @@ None yet.
 | D106 | 2027-01-01 | The owner ("before each remaining PR please run Pi over it and see what it finds, then omp, then after approved run sol"): pull requests 3 to 6 are read by three models in that order, also the fifth, which was to have no second review. It is a trial of `pi`'s new model. |
 | D107 | 2027-01-01 | Claude: the smoke test takes two risks of a few milliseconds: Drafts numbered anew between its look at a draft and the call, and an email filed in its folder between the look and the folder's deletion. No tool takes more than a UID, and IMAP has no deletion of an empty folder only. |
 | D108 | 2027-01-01 | Claude: four answers of a mail server are taken as they are. An `OK` to a search without a result is "nothing found", but for `sender_stats`: some servers leave an empty result out, and no mark moves for it. A source shorter than the size that the server names is read without a word: Exchange names an estimate. An `OK` without an answer about the space is "no limit", and the answer about another folder than the one asked for is believed: `imapflow` doesn't tell either. |
+| D109 | 2027-01-01 | Claude: `send_draft` still sends a draft whose sender isn't one of the account's addresses as it is saved (B90). No tool can make such a draft: it is one that the user wrote in a mail program. The documents say so now. |
 
 ## Close
 

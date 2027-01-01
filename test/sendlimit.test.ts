@@ -75,7 +75,10 @@ describe("SendLimit (B87)", () => {
 		const limit = new SendLimit(() => now);
 		const config = configOf({ SEND_LIMIT: "1" });
 		const { sent } = limit.claim(config);
-		assert.throws(() => limit.claim(config), /can be sent an hour after one that is being sent now\./);
+		assert.throws(
+			() => limit.claim(config),
+			/\(1 of them still being sent\).* can be sent an hour after one that is being sent now, or at once if that one can't be sent\./,
+		);
 		now = HOUR;
 		assert.throws(
 			() => limit.claim(config),

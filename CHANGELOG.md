@@ -50,13 +50,13 @@ Fixes only: each fault that a second review of 3.1.0 and new tests of every tool
 - `update_draft` gives no `new_uid` when Drafts was made anew meanwhile: the number could be the old draft's. (B126)
 - `get_email` says when the mail server gave no source for an email, and no longer that there is no such email. (B119)
 - **The connection is lost while a draft is saved:** `create_draft` and `update_draft` say that the draft may be there, and to look before saving it again. It was only "Connection not available", and a second try made a second draft. (B139)
-- **A reply's `answered`** no longer says `set` for an original that is gone, nor that the server refused when the connection was lost: `may be set: <why>`. `send_draft` also finds an original whose Message-ID looks like an encoded word (`=?UTF-8?…`). (B139)
-- `update_draft` refuses a draft whose Reply-To has a name without an address, instead of dropping it without a word. (B121)
+- **A reply's `answered`** no longer says `set` for an original that is gone, nor that the server refused when the connection was lost: `may be set: <why>`. It reads the mark back, too. `send_draft` also finds an original whose Message-ID looks like an encoded word (`=?UTF-8?…`), also when `update_draft` has changed the reply. (B139)
+- `update_draft` refuses a draft whose Reply-To has a name without an address, or that has two of them, instead of dropping one without a word. (B121)
 - A recipient's name in quotes that has an address in it is written as you gave it: `"Copy of SALES@example.com <sales@example.com>"` lost its capitals. (B121)
 - `EMAIL_FROM` takes a name with `<` and `>` in quotes, which stopped the start, and keeps a quote mark that belongs to the name. (B121)
 - **`SEND_AS`:** `unanswered` leaves out what you sent from an address with an accent in its domain. A stored draft keeps the capitals of its sender. (B134)
 - **`SEND_LIMIT`:** the hour runs from when the mail server took the email, so no more than the limit go out in any hour. An account without a limit counts for another one with the same login, and two logins that differ only in capitals are two. (B135)
-- **The audit log** names the folder of a sent draft, and a new folder as it was made, with double spaces. An email that was changed only in part, was refused for one recipient, or whose copy for Sent wasn't saved is `partial`. A group without members is no recipient. (B136)
+- **The audit log** names the folder of a sent draft, and a new folder as it was made, with double spaces. An email that was changed only in part, was refused for one recipient, or whose copy for Sent wasn't saved is `partial`, and so is a reply whose original wasn't marked. A group without members is no recipient. (B136)
 
 ## [3.1.0] - 2026-12-31
 

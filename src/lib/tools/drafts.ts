@@ -33,7 +33,7 @@ import {
 	withSignature,
 } from "../compose.ts";
 import { NO_CONTENT_ACCESS } from "../constants.ts";
-import { getErrorField, getErrorMessage, ImapError, InputError } from "../errors.ts";
+import { getErrorMessage, ImapError, InputError } from "../errors.ts";
 import { openFolder, saveMessage } from "../folderCommands.ts";
 import {
 	hasFlag,
@@ -47,7 +47,7 @@ import {
 import { requireSpecialFolder, withImap, withImapChange } from "../imapClient.ts";
 import { textOfHtml } from "../mailText.ts";
 import type { HtmlSkipReason } from "../mailText.ts";
-import { headerValues, MAX_READ_MIB, publicMessage, readMessage, unreadEntries } from "../message.ts";
+import { headerValues, MAX_READ_MIB, publicMessage, readMessage, unreadEntries, writtenId } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
 import { originalMessage, removeOne } from "../move.ts";
@@ -55,7 +55,7 @@ import { emptyGroup, findUnwritable, flatRecipients, ownForm, recipientsArg } fr
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
 import { MAX_QUOTED_NAME, refuseNameless, splitHeaders } from "../send.ts";
-import { isAskingToWait, isRefusal, lostError, whyRefused, withWords } from "../refusals.ts";
+import { wasAnswered, whyRefused, withWords } from "../refusals.ts";
 import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
 import { oneLine, optionalBool, optionalString, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
@@ -361,9 +361,7 @@ async function saveDraft(
 		if (!res) throw new ImapError(refused);
 		return res;
 	} catch (err) {
-		// An answer came: the server refused it, or asked to wait.
-		const hasAnswer = isRefusal(getErrorField(err, "cause")) || isAskingToWait(lostError(client, err));
-		if (client.usable || !wasUsable || hasAnswer) throw err;
+		if (client.usable || !wasUsable || wasAnswered(client, err)) throw err;
 		throw new ImapError(
 			`The connection was lost while the draft was being saved in "${folder}", so it may be there${rest}. Look there before you save it again`,
 			{ cause: err },
@@ -570,6 +568,7 @@ export const draftHandlers = {
 		// Read once, before connecting: the draft is built from these bytes.
 		const files = outboxAttachments(config, args);
 		let drafts: string | undefined;
+		let saved: CreatedDraft | undefined;
 		try {
 			return await withImapChange(config, async (client: ImapFlow): Promise<CreatedDraft> => {
 				const mail = attachFiles(await draftFromArgs(client, config, args, forward, files), files);
@@ -592,9 +591,12 @@ export const draftHandlers = {
 					...forwardedResult(mail),
 					...(files ? { attachments: attachedList(files) } : {}),
 				};
-				return withAuditNotes(result, { recipients: addresses.count });
+				saved = withAuditNotes(result, { recipients: addresses.count });
+				return saved;
 			});
 		} catch (err) {
+			// The draft is there: that the connection didn't close is no reason to save it again.
+			if (saved) return saved;
 			throw withAuditFolder(err, drafts);
 		}
 	},
@@ -649,6 +651,7 @@ export const draftHandlers = {
 		const claim = sentDrafts.claimUid(config, uid, "update");
 		let claimed: ContentClaim | undefined;
 		let drafts: string | undefined;
+		let done: UpdatedDraft | undefined;
 		const work = withImapChange(config, async (client: ImapFlow): Promise<UpdatedDraft> => {
 			const folder = await requireSpecialFolder(client, config, "drafts");
 			drafts = folder;
@@ -669,6 +672,14 @@ export const draftHandlers = {
 			// Only the fields that are kept: a new list replaces the old one.
 			const keptFields = (["to", "cc", "bcc"] as const).filter((field) => !recipients[field]);
 			refuseNameless(p, uid, keptFields, "the draft is unchanged");
+			// mailparser reads the first one only.
+			const replyTos = headerValues(p, "reply-to").filter((text) => text !== "");
+			if (replyTos.length > 1) {
+				throw new InputError(
+					`Draft UID ${uid} has ${replyTos.length} Reply-To headers, and an email may have only one; ` +
+						"the draft is unchanged. Correct it in your mail program, or make a new draft",
+				);
+			}
 			const replyTo = keptAddresses(p.replyTo);
 			const lost = unreadEntries(p, "replyTo")[0] ?? withoutAddress(p) ?? findUnwritable({ to: replyTo });
 			if (lost !== undefined) {
@@ -710,8 +721,11 @@ export const draftHandlers = {
 				text: made ? made.text || undefined : pick("body", (newHtml ? old._fullText : p.text) || ""),
 				html: html ?? (newBody ? undefined : p.html || undefined),
 				// The stored IDs of at most 900 bytes, as a reply writes them (R2.2, SE4)
-				inReplyTo: firstId(p.inReplyTo),
-				references: extractMessageIds(p.references).filter(replyableId).join(" ") || undefined,
+				inReplyTo: firstId(writtenId(p, "in-reply-to", p.inReplyTo)),
+				references:
+					extractMessageIds(writtenId(p, "references", undefined) ?? p.references)
+						.filter(replyableId)
+						.join(" ") || undefined,
 				date: new Date(),
 				...NO_CONTENT_ACCESS,
 			};
@@ -809,11 +823,14 @@ export const draftHandlers = {
 				...(files ? { attachments: attachedList(files) } : {}),
 				...(kept.length ? shownFiles("kept_attachments", attachmentEntries(kept)) : {}),
 			};
-			return withAuditNotes(result, { recipients: saved.count });
+			done = withAuditNotes(result, { recipients: saved.count });
+			return done;
 		});
 		try {
 			return await work;
 		} catch (err) {
+			// As for create_draft.
+			if (done) return done;
 			throw withAuditFolder(err, drafts);
 		} finally {
 			sentDrafts.release(claim, claimed);

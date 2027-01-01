@@ -34,3 +34,18 @@ A test for each point in `test/audit.test.ts`, `test/drafts.test.ts`, `test/reci
 ## Review
 
 **First review** (4bb5246): two defects and six nits, all fixed. `EMAIL_FROM` with a quote mark in the name and another one after it stopped the start, which 3.1.0 took; and `update_draft` still dropped a Reply-To that is an empty group or `<>`. The audit log names Drafts now also when a draft wasn't sent, changed or made. `pi` didn't read this one: the owner ended that trial.
+
+**Check 1** (c840e5a): approved.
+
+**Second review** (c840e5a, another model): ten defects and a nit. Nine defects and the nit are fixed, each with a test that fails without the fix:
+
+- `update_draft` still decoded an In-Reply-To or References that looks like an encoded word, so the changed reply could mark another email as answered.
+- A connection that didn't close made an error of a draft that was saved.
+- Without `SEND_AS`, `send_draft` gave the sending server the draft's letter case, not the setting's. With it, a quoted local part lost its own.
+- A second Reply-To was dropped without a word.
+- `answered` said `set` when the server had said `OK` and marked nothing: the flags are read now.
+- `sent_copy` was unsure of a copy that the server had asked to wait for.
+- The audit log took a flag that was there before for one that was made, and called a reply `ok` whose original wasn't marked.
+- The error at `SEND_LIMIT` counted emails that were still being sent as sent.
+
+Kept: a draft from an address that isn't the account's is sent as it is (D109).

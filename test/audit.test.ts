@@ -301,25 +301,60 @@ describe("auditFields (B88)", () => {
 			assert.equal(auditFields({ ...base, ...call }, time).outcome, expected, JSON.stringify(call));
 	});
 
+	it("calls a send partial when its original wasn't marked, and a mark failed when the server refused all of it", async () => {
+		const dir = newDir("unmarked");
+		const plugins = [refuse("UID STORE", (data) => /Answered|Seen|-FLAGS.*Flagged/i.test(data))];
+		const imap = await startImap("gmail", plugins);
+		const port = (imap.address() as AddressInfo).port;
+		const smtp = await startSmtp();
+		const env = { ...sendEnv(smtp), EMAIL_FROM: "me@example.com", AUDIT_LOG_DIR: dir };
+		const mcp = await connectMcp(envFor(port, env));
+		/** The outcome in the last line. */
+		const outcome = (): unknown => linesIn(dir).at(-1)?.outcome;
+		try {
+			const raw = "From: a@x.com\r\nMessage-ID: <first@x.com>\r\nSubject: s\r\n\r\nx";
+			await appendRaw(port, "Archive", raw, ["\\Seen"]);
+			await appendRaw(port, "INBOX", raw, []);
+			const uid = (await inspect(port, "INBOX")).at(-1)?.uid;
+			const reply = await call(mcp, "send_email", { reply_to_uid: uid, body: "b", reply_to_latest: false });
+			assert.match(reply.answered, /^failed: /);
+			assert.equal(outcome(), "partial");
+			const draft = await call(mcp, "create_draft", { reply_to_uid: uid, body: "b", reply_to_latest: false });
+			const drafts = await inspect(port, "[Gmail]/Drafts");
+			assert.match((await call(mcp, "send_draft", { uid: drafts.at(-1)?.uid })).answered, /^failed: /, draft.error);
+			assert.equal(outcome(), "partial");
+			// It is read and has no star already: what is refused all the same isn't done.
+			for (const [change, expected] of [
+				[{ seen: true, flagged: false }, "failed"],
+				[{ seen: true, flagged: true }, "failed"],
+				[{ seen: false, flagged: false }, "failed"],
+			] as const) {
+				await call(mcp, "mark_email", { uid: 1, folder: "Archive", ...change });
+				assert.equal(outcome(), expected, JSON.stringify(change));
+			}
+			await call(mcp, "mark_email", { uid: 1, folder: "Archive", flagged: true, add_keywords: ["Seen1"] });
+			assert.equal(outcome(), "partial");
+		} finally {
+			await mcp.close();
+			imap.close();
+			await new Promise<void>((resolve) => smtp.server.close(() => resolve()));
+		}
+	});
+
 	it("tells a mark that was refused whole from one that was made in part", () => {
-		for (const [args, result, expected] of [
-			[{ seen: true }, { flags: [] }, "failed"],
-			// It was read before: the one change that was asked for was refused all the same.
-			[{ seen: true }, { flags: ["\\Seen"] }, "failed"],
-			[{ seen: true, flagged: true }, { flags: ["\\Seen"] }, "failed"],
-			[{ seen: true, flagged: false }, { flags: ["\\Seen", "\\Flagged"] }, "partial"],
-			[{ seen: true, flagged: false }, { flags: ["\\Flagged"] }, "failed"],
-			[{ seen: true, flagged: false }, { flags: null }, "failed"],
-			[{ seen: true, add_keywords: ["a"] }, { flags: [], keywords_added: ["a"] }, "partial"],
-			[{ seen: true, add_keywords: ["a"] }, { flags: [] }, "failed"],
+		for (const [args, isPartial, expected] of [
+			[{ seen: true }, false, "failed"],
+			[{ seen: true, flagged: false }, false, "failed"],
+			[{ seen: true, flagged: false }, true, "partial"],
 		] as const) {
 			const call = {
 				...base,
 				tool: "mark_email",
 				args,
-				result: { uid: 1, folder: "INBOX", not_updated: [1], ...result },
+				// The flags as they are say nothing of what was done: the tool notes it.
+				result: withAuditNotes({ uid: 1, folder: "INBOX", not_updated: [1], flags: ["\\Seen"] }, { isPartial }),
 			};
-			assert.equal(auditFields(call, time).outcome, expected, JSON.stringify([args, result]));
+			assert.equal(auditFields(call, time).outcome, expected, JSON.stringify([args, isPartial]));
 		}
 	});
 

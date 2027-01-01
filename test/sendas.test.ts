@@ -4,7 +4,7 @@ import { simpleParser } from "mailparser";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
-import { chooseSender, fromOwner, ownerAddresses } from "../src/lib/compose.ts";
+import { chooseSender, fromOwner, ownerAddresses, storedSender } from "../src/lib/compose.ts";
 import { loadConfig, MAX_SEND_AS, validateConfig } from "../src/lib/config.ts";
 import type { AccountConfig } from "../src/types/index.ts";
 import type { MockImapServer } from "./support/hoodiecrow.ts";
@@ -188,6 +188,21 @@ describe("SEND_AS (B90)", () => {
 			["accented customer"],
 			listed.error,
 		);
+	});
+
+	it("a stored draft's sender keeps its own letters, and the setting's without SEND_AS", async () => {
+		await appendRaw(port, DRAFTS, "From: ME@example.com\r\nTo: a@x.com\r\nSubject: o\r\n\r\nx\r\n", ["\\Draft"]);
+		const { uid } = (await inspect(port, DRAFTS)).at(-1) as { uid: number };
+		assert.equal((await call(plain, "send_draft", { uid })).sent, true);
+		assert.equal((await lastFrom())[1], "me@example.com");
+		const config = loadConfig({ ...envFor(1), EMAIL_FROM: "me@example.com", SEND_AS: '"Sales Desk"@example.com' });
+		for (const [address, sender] of [
+			['"SALES Desk"@example.com', '"SALES Desk"@example.com'],
+			["SALES Desk@EXAMPLE.com", '"SALES Desk"@example.com'],
+			["ME@example.com", "ME@example.com"],
+			["other@example.com", undefined],
+		] as const)
+			assert.equal(storedSender(config as AccountConfig, address), sender, address);
 	});
 
 	it("a stored draft from an address that isn't the account's is sent and updated as before", async () => {

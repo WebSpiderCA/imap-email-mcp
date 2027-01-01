@@ -41,7 +41,7 @@ import {
 	sentCopySkipped,
 	splitHeaders,
 } from "../send.ts";
-import { messageWithoutAdvice } from "../refusals.ts";
+import { lostError, messageWithoutAdvice, wasAnswered } from "../refusals.ts";
 import { sendWithinLimit } from "../sendLimit.ts";
 import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
 import { optionalString, parseUid } from "../validation.ts";
@@ -157,13 +157,16 @@ const SENT_DRAFT_MESSAGES: Record<OriginalState, string> = {
  *
  * @param client The connection it was being saved on.
  * @param err The caught value.
- * @return The failure; on a connection that is gone by then, that the copy may have been saved all the same: the server
+ * @return The failure; on a connection that is gone by then without an answer, that the copy may have been saved all the same: the server
  *   may have had the message, whole, and only not have answered.
  */
 const sentCopyFailed = (client: Pick<ImapFlow, "usable">, err: unknown): StepFailed =>
-	client.usable
-		? `failed: ${messageWithoutAdvice(err)}`
+	client.usable || wasAnswered(client, err)
+		? `failed: ${messageWithoutAdvice(client.usable ? err : lostError(client, err))}`
 		: `failed: the connection was lost, or the IMAP server did not answer in time (${messageWithoutAdvice(err)}), so the copy may or may not be in Sent`;
+
+/** Whether the original of a sent reply wasn't marked as answered, or may not be: the audit log calls that a part. */
+const isUnmarked = (answered: string | undefined): boolean => /^(?:failed|may be set): /.test(answered ?? "");
 
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =
@@ -345,7 +348,9 @@ export const sendHandlers = {
 			...(files ? { attachments: attachedList(files) } : {}),
 			...(disconnect !== undefined ? { disconnect } : {}),
 		};
-		return withAuditNotes(result, { isPartial: result.sent_copy.startsWith("failed: ") });
+		return withAuditNotes(result, {
+			isPartial: result.sent_copy.startsWith("failed: ") || isUnmarked(result.answered),
+		});
 	},
 
 	/**
@@ -430,7 +435,8 @@ export const sendHandlers = {
 				if (!to.length) throw new InputError(`Draft UID ${uid} has no recipients (To, Cc or Bcc); nothing was sent`);
 
 				// A draft from one of the account's other addresses goes out from that one (B90), so refusals come back to it.
-				const from = storedSender(config, parsed.from?.value[0]?.address ?? "") ?? mainFrom;
+				const stored = config.sendAs ? storedSender(config, parsed.from?.value[0]?.address ?? "") : undefined;
+				const from = stored ?? mainFrom;
 
 				// Refused when it is being sent under another UID, was sent, or was sent with an unknown outcome.
 				const claim = sentDrafts.claimContent(uidClaim, { folder, uidValidity: box.uidValidity, source: msg.source });
@@ -501,7 +507,7 @@ export const sendHandlers = {
 					draft,
 					...(answered !== undefined ? { answered } : {}),
 				};
-				return withAuditNotes(done.result, { folder });
+				return withAuditNotes(done.result, { folder, isPartial: isUnmarked(answered) });
 			});
 		} catch (err) {
 			// The send's own error first: "unknown whether it was sent" must reach the caller.

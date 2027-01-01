@@ -911,7 +911,10 @@ export const organiseHandlers = {
 			const undone = new Set([...missing, ...(refused?.words ?? [])]);
 			/** Those of the words asked for that were changed. */
 			const made = (words: readonly string[]): string[] => words.filter((word) => !undone.has(word));
-			return {
+			// Each STORE that the server took, whatever the flags were before.
+			const isPart =
+				refused !== null && changes.some(({ words }) => words.some((word) => !refused.words.includes(word)));
+			const result = {
 				uid,
 				folder,
 				flags,
@@ -925,6 +928,7 @@ export const organiseHandlers = {
 				...(made(change.remove).length ? { keywords_removed: made(change.remove) } : {}),
 				...(hasKeywords ? { keywords_as: form } : {}),
 			};
+			return withAuditNotes(result, { isPartial: isPart });
 		});
 	},
 

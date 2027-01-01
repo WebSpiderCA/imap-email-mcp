@@ -308,6 +308,17 @@ export const wasLostWaiting = (client: object): boolean => lostWaiting.has(clien
 /** Whether an error, or the one behind it, says that the server asks to wait. */
 export const isAskingToWait = (err: unknown): boolean => refusalOf(err)?.isWait === true;
 
+/**
+ * Whether the server answered the command that saves an email, when that failed: then nothing was saved, also when the connection is
+ * lost by now.
+ *
+ * @param client The connection's client.
+ * @param err What saveMessage threw.
+ * @return True when it refused, or asked to wait.
+ */
+export const wasAnswered = (client: object, err: unknown): boolean =>
+	isRefusal(getErrorField(err, "cause")) || isAskingToWait(lostError(client, err));
+
 /** What is known of a refusal by its error, or by the error that is its cause (openFolder's and saveMessage's). */
 const refusalOf = (err: unknown): Refusal | undefined =>
 	[err, getErrorField(err, "cause")]

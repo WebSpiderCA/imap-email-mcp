@@ -810,6 +810,9 @@ export function findSender(config: SenderConfig, address: string): Sender {
 export const addressOf = (from: Sender): string | undefined =>
 	typeof from === "object" ? from.address : senderAddress(from);
 
+/** A local part in quotes. */
+const QUOTED_LOCAL = /^"(?:[^"\\]|\\.)*"$/s;
+
 /** A local part that needs no quotes (RFC 5322's dot-atom, and letters outside ASCII). */
 const PLAIN_LOCAL = /^[^\s"(),:;<>@[\\\]]+$/;
 
@@ -824,7 +827,10 @@ const PLAIN_LOCAL = /^[^\s"(),:;<>@[\\\]]+$/;
 export function storedSender(config: SenderConfig, address: string): string | undefined {
 	const own = addressOf(findSender(config, address));
 	const local = address.slice(0, Math.max(address.lastIndexOf("@"), 0));
-	return own === undefined || !PLAIN_LOCAL.test(local) ? own : local + own.slice(own.lastIndexOf("@"));
+	if (own === undefined || !local) return own;
+	// mailparser gives a quoted one without its quotes.
+	const isWritten = PLAIN_LOCAL.test(local) || QUOTED_LOCAL.test(local);
+	return (isWritten ? local : `"${local.replace(/["\\]/g, "\\$&")}"`) + own.slice(own.lastIndexOf("@"));
 }
 
 /**

@@ -43,6 +43,10 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B139 | A reply's `answered` says `set` for an original that is gone, and that the server refused when the connection was lost; a `send_draft` whose original has a Message-ID like an encoded word doesn't find it | Fix, small: `send.ts` | 3.1.1 | 3.0.2, 2.3.2 (older ones don't mark the original) | None yet |
 | B121 | `update_draft` loses a Reply-To that has only a name, without a word. The fix refuses such a draft, as B103's does | Fix, very small: one condition on top of B103's | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B134 | `unanswered` lists the account's own emails when its address has an accent in its domain | Fix, very small: one line | 3.1.1 | 3.0.2, 2.3.2 (older ones have no `unanswered`) | None yet |
+| B121, B139 | `update_draft` on a reply whose original has a Message-ID like an encoded word (`=?UTF-8?…`): the changed reply names another ID, so it leaves the conversation, and from 2.3 on `send_draft` can mark another email as answered | Fix, very small: one line | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B121 | `update_draft` keeps only the first of two Reply-To headers, without a word. The fix refuses such a draft | Fix, very small | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B139 | A reply's `answered` says `set` when the mail server said `OK` and marked nothing. The fix reads the flags | Fix, very small: `send.ts` | 3.1.1 | 3.0.2, 2.3.2 (older ones don't mark the original) | None yet |
+| B139 | The mail server asks to wait before the copy for Sent is saved, and closes the connection: `sent_copy` says that the copy may be there, and it isn't | Fix, very small: what is said only | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.
