@@ -4,7 +4,7 @@
 then happened on 3.1.0 is fixed here. No new feature. A tool's arguments change only where a fix needs it.
 
 **What goes in** (D97): each finding that could be made to happen on 3.1.0, against the tests' mock servers, also the small ones. What couldn't be isn't fixed.
-There are 109 points in 23 groups, B115 to B128 and B130 to B138: 76 in the code, 11 rare ones, 14 in the documents and 8 in the tests. The shared tests (B129) found 7 more
+There are 109 points in 23 groups, B115 to B128 and B130 to B138: 76 in the code, 11 rare ones, 14 in the documents and 8 in the tests. The shared tests (B129) found 9 more
 in the code, B139.
 
 **State:** opened on 2026-12-31 (D98). Nothing is built yet.
@@ -248,7 +248,9 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - An email that is gone between the check and the change: `move_email` and `delete_email` say that it was moved, and nothing is in the other folder (as B124 for `copy_email`).
 - The same for `mark_email`, and for the `answered: set` of a reply.
 - An email that is gone between the search and the reading is counted in the `total_matches` of `list_emails`, `search_emails` and `list_drafts` (as B118 for `sender_stats`).
-- `get_email` with a Message-ID names the folder that couldn't be searched, but not why, such as that the server asked to wait.
+- `get_email` with a Message-ID names the folder that couldn't be searched, but not why: that the server refused, or asked to wait.
+- Rare: `get_email` with a Message-ID gives another email, when the folder is rebuilt between the search and the reading (as B126 and B117 for the lists and `get_thread`).
+- The connection is lost while a reply's original is flagged: `answered` says "failed: the server refused to set the flag", though it may be set, and no server refused.
 - The server asks to wait and then closes the connection: only "Connection not available" is said, in every tool (as B124 for `copy_email`).
 
 `check_account` also says `ok: true` when the connection is lost as it asks for the space, and not only when the server stops answering (B131).
@@ -256,6 +258,9 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 ## To check
 
 Which of these 3.0.2 and the older versions have too. Most are in code that is new in 3.1; B121's may not be. What is found goes into [BACKPORTS.md](BACKPORTS.md).
+
+After a request to wait, `search_emails` and `sender_stats` with `all_folders`, `get_thread` and `get_email` with a Message-ID try the next folder at once, and name the one that failed.
+`list_folders` stops there (B116). Whether these should stop too is decided with B116.
 
 ## Leftover nits
 
@@ -270,6 +275,7 @@ None yet.
 | D99 | 2026-12-31 | The owner ("Add both"): one set of "things go wrong" tests for every tool, built first (B129). Most of the faults have the same few causes, and each task's own tests missed them. |
 | D100 | 2026-12-31 | The owner ("Add both"): a change that moves, copies, deletes or sends email gets a second full review by another model, GPT-6.2 Sol at medium without helpers. [REVIEWS.md](REVIEWS.md#the-second-review-of-what-moves-copies-deletes-or-sends) has how. |
 | D101 | 2026-12-31 | Claude: the 23 groups are built in ten pull requests, by the code they touch, and the smoke test isn't run on a real mailbox before B138 is fixed. |
+| D102 | 2026-12-31 | Claude: what the shared tests find in 3.1.0 is fixed in 3.1.1 too (D97), as B139, with the pull requests that touch the same code. |
 
 ## Close
 

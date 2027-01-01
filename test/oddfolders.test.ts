@@ -10,7 +10,7 @@ import { hoodiecrow, startSmtp } from "./support/mocks.ts";
 /** A folder with an email of this subject for each. */
 const holding = (...subjects: string[]): Required<Pick<MockFolder, "messages">> => ({
 	messages: subjects.map((subject) => ({
-		raw: `From: ann@example.com\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replace(/\W/g, "")}@example.com>\r\n\r\ntext`,
+		raw: `From: ann@example.com\r\nTo: bob@example.com\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replace(/\W/g, "")}@example.com>\r\n\r\ntext`,
 		// The drafts need \Draft, and it does no harm elsewhere.
 		flags: ["\\Draft", "\\Seen"],
 	})),
@@ -129,6 +129,7 @@ const CALLS: Record<string, Call> = {
 	list_drafts: { tool: "list_drafts", args: {} },
 	get_draft: { tool: "get_draft", args: { uid: 1 } },
 	send_email: { tool: "send_email", args: NEW, adds: ["Sent: new"] },
+	send_draft: { tool: "send_draft", args: { uid: 1 }, adds: ["Sent: own Drafts"] },
 	"delete_email, one": { tool: "delete_email", args: { uid: 1 }, adds: ["Trash: one"] },
 	"delete_email, a list": { tool: "delete_email", args: { uids: [1, 2] }, adds: ["Trash: one", "Trash: two"] },
 	move_email: { tool: "move_email", args: { uid: 1, target_folder: "Archive" }, adds: ["Archive: one"] },
@@ -191,7 +192,7 @@ const KNOWN: Record<string, string[]> = {
 	"shared folders with an accent, listed when asked for": ["list_folders: has 0 of the 4 folders of others"],
 	"shared folders with an accent, listed with the account's own": [
 		"list_folders: doesn't say whose each is",
-		...["create_draft", "update_draft", "send_email", "delete_email, one", "delete_email, a list"].map(
+		...["create_draft", "update_draft", "send_email", "send_draft", "delete_email, one", "delete_email, a list"].map(
 			(tool) => `${tool}: changes a folder that isn't the account's`,
 		),
 		...[
@@ -209,6 +210,15 @@ const KNOWN: Record<string, string[]> = {
 	"a prefix, and shared folders with an accent, listed with the account's own": [
 		"list_folders: has 0 of the 4 folders of others",
 	],
+	"a second Trash": [
+		// B124 and B122: one of the two is protected, and the other isn't.
+		"copy_email: Trash: one",
+		"create_folder: Trash/New: new folder",
+	],
+	// B124: copy_email takes the folder "trash" for Trash.
+	"names that differ only in capitals": ["copy_email to trash: nothing"],
+	// B115: it should be refused, and it deletes the own email.
+	"a shared folder that can't be opened": ["delete_email: INBOX.Trash: mine"],
 };
 
 describe("unusual folders (B129)", () => {
@@ -244,8 +254,7 @@ describe("unusual folders (B129)", () => {
 				if (changes.length) wrong.push(`${one.tool}: ${changes.join()}`);
 			}
 		}
-		// B124 and B122: one of them is protected, and the other isn't.
-		assert.deepEqual(wrong, ["copy_email: Trash: one", "create_folder: Trash/New: new folder"]);
+		assert.deepEqual(wrong, KNOWN["a second Trash"]);
 	});
 
 	it("names that differ only in capitals are two folders", async () => {
@@ -253,14 +262,14 @@ describe("unusual folders (B129)", () => {
 			INBOX: holding("one"),
 			"": { separator: "/", type: "personal", folders: { ...tree("own", true), ARCHIVE: {}, trash: {} } },
 		});
+		const wrong: string[] = [];
 		for (const target of ["Archive", "ARCHIVE", "trash"]) {
 			for (const tool of ["move_email", "copy_email"]) {
-				const { changes, text } = await callOn(storage(), { tool, args: { uid: 1, target_folder: target } });
-				// B124: copy_email takes the folder "trash" for Trash.
-				const isKnown = tool === "copy_email" && target === "trash";
-				assert.deepEqual(changes, isKnown ? [] : [`${target}: one`], `${tool} to ${target}: ${text}`);
+				const { changes } = await callOn(storage(), { tool, args: { uid: 1, target_folder: target } });
+				if (changes.join() !== `${target}: one`) wrong.push(`${tool} to ${target}: ${changes.join() || "nothing"}`);
 			}
 		}
+		assert.deepEqual(wrong, KNOWN["names that differ only in capitals"]);
 	});
 
 	it("a shared folder that can't be opened isn't taken for an own one of the same name", async () => {
@@ -276,7 +285,7 @@ describe("unusual folders (B129)", () => {
 			},
 			{ tool: "delete_email", args: { uid: 1, folder: "shared.team" } },
 		);
-		// B115: it should be refused, and it deletes the own email.
-		assert.deepEqual([changes, isError], [["INBOX.Trash: mine"], false]);
+		const wrong = changes.length || !isError ? [`delete_email: ${changes.join() || "no error"}`] : [];
+		assert.deepEqual(wrong, KNOWN["a shared folder that can't be opened"]);
 	});
 });

@@ -12,7 +12,13 @@ const AT_ONCE = 8;
  * the tests also fail for a line that is no longer true.
  */
 const KNOWN: Record<string, string[]> = {
-	B116: ["mark_email, a keyword: email gone at UID STORE: says that it is done, and it isn't"],
+	B116: [
+		"mark_email, a keyword: email gone at UID STORE: says that it is done, and it isn't",
+		"mark_email, a keyword off: email gone at UID STORE: says that it is done, and it isn't",
+		"mark_email, a keyword for a list: asks to wait at UID STORE: goes on with the next one though the server asked to wait",
+		"mark_email, a keyword off for a list: asks to wait at UID STORE: goes on with the next one though the server asked to wait",
+		"list_folders, counts: asks to wait at STATUS: goes on with the next one though the server asked to wait",
+	],
 	B124: [
 		"copy_email: email gone at UID COPY: says that it is done, and it isn't",
 		"copy_email, a list: email gone at UID COPY: says that it is done, and it isn't",
@@ -29,6 +35,15 @@ const KNOWN: Record<string, string[]> = {
 		"check_account: refused at GETQUOTAROOT: leaves something out, or has it wrong, and doesn't say so",
 	],
 	B139: [
+		"delete_email, for good: email gone at UID MOVE: says that it is done, and it isn't",
+		"send_draft, a reply: email gone at UID STORE: says that it is done, and it isn't",
+		"send_draft, a reply: lost after at UID STORE: doesn't say that something was changed",
+		"send_draft, a reply: lost in the answer at UID STORE: doesn't say that something was changed",
+		"send_email, a reply: lost after at UID STORE: doesn't say that something was changed",
+		"send_email, a reply: lost in the answer at UID STORE: doesn't say that something was changed",
+		"get_email, by Message-ID: mailbox rebuilt at EXAMINE: leaves something out, or has it wrong, and doesn't say so",
+		"get_email, by Message-ID: refused at UID FETCH: doesn't say that the server refused",
+		"get_email, by Message-ID: refused at UID SEARCH: doesn't say that the server refused",
 		"create_draft: lost after at APPEND: doesn't say that something was changed",
 		"create_draft: lost in the answer at APPEND: doesn't say that something was changed",
 		"create_draft, a forward: lost after at APPEND: doesn't say that something was changed",
@@ -93,7 +108,7 @@ async function faultsIn(cases: Record<string, FaultCase>): Promise<string[]> {
 				for (const [step, fault] of faultsOf(faultCase, clean)) {
 					jobs.push(async () => {
 						const outcome = await runCase(layout, faultCase, step, fault);
-						assert.ok(outcome.state.happened, `${name}, ${layout}: ${step} came again, so that ${fault} happened`);
+						assert.ok(outcome.state.happened, `${name}, ${layout}: ${fault} happened at ${step}`);
 						const problem = judge(faultCase, clean, outcome);
 						if (problem) wrong.add(`${name}: ${fault} at ${step.replace(/#.*/, "")}: ${problem}`);
 					});
@@ -116,6 +131,9 @@ function assertKnown(wrong: string[], cases: Record<string, FaultCase>): void {
 			`${group} is fixed: take it off KNOWN_EVERYWHERE`,
 		);
 	const names = Object.keys(cases);
+	const everyName = [...Object.keys(CHANGING), ...Object.keys(READING)];
+	for (const line of Object.values(KNOWN).flat())
+		assert.ok(everyName.includes(line.slice(0, line.indexOf(": "))), `KNOWN has a call that isn't there: ${line}`);
 	const known = Object.values(KNOWN)
 		.flat()
 		.filter((line) => names.includes(line.slice(0, line.indexOf(": "))));

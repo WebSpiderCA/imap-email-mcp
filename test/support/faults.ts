@@ -11,7 +11,6 @@ import type {
 	MockStorage,
 } from "./hoodiecrow.ts";
 import { hoodiecrow } from "./hoodiecrow.ts";
-import { MUTATING_COMMANDS } from "./mocks.ts";
 
 /**
  * What goes wrong at a command:
@@ -22,9 +21,8 @@ import { MUTATING_COMMANDS } from "./mocks.ts";
  * - `refused`: the server says NO;
  * - `asks to wait`: it says BAD, as Microsoft 365 does to an account that is too fast;
  * - `asks to wait, closes`: the same, and the connection is lost while the client waits;
- * - `unreadable`: a line that isn't IMAP comes before the answer;
- * - `email gone`: another program has just deleted the email for good;
- * - `mailbox rebuilt`: the folder has just been made anew, and its emails have other UIDs.
+ * - `email gone`: another program has just deleted the email for good, from where it is then;
+ * - `mailbox rebuilt`: the folder that the command opens has just been made anew, and its emails have other UIDs.
  */
 export type Fault =
 	| "lost before"
@@ -33,7 +31,6 @@ export type Fault =
 	| "refused"
 	| "asks to wait"
 	| "asks to wait, closes"
-	| "unreadable"
 	| "email gone"
 	| "mailbox rebuilt";
 
@@ -51,11 +48,11 @@ export type FaultState = {
 	steps: string[];
 	/** Those of them that open a folder which the call had open before. */
 	reopened: string[];
-	/** The commands that change something and came after the server had asked to wait. */
-	changesAfterWait: string[];
-	/** The email that was taken, as a snapshot's line has it. */
-	taken: string | null;
-	/** Whether the fault has happened. */
+	/** The steps after the server had asked to wait, without the same command sent again and what follows its answer. */
+	afterWait: string[];
+	/** The email that was taken, as a snapshot's lines have it: on Gmail it is in two folders. */
+	taken: string[];
+	/** Whether the fault has happened: for `email gone`, whether there was an email to take. */
 	happened: boolean;
 };
 
@@ -76,7 +73,10 @@ export const faulty =
 	(server) => {
 		const handlerOf = server.getCommandHandler.bind(server);
 		const opened = new Set<string>();
-		let isWaiting = false;
+		/** The command that the server answered with a request to wait, without its tag; null before that. */
+		let delayed: string | null = null;
+		/** The source of the state's email: that finds it after the call has moved it. */
+		let source: string | undefined;
 		server.getCommandHandler = (command) => {
 			const original = handlerOf(command);
 			const name = command.toUpperCase();
@@ -85,37 +85,58 @@ export const faulty =
 			return (connection, parsed, data, callback) => {
 				const step = `${name}#${state.steps.filter((s) => s.startsWith(`${name}#`)).length + 1}`;
 				state.steps.push(step);
-				const isChange = [...MUTATING_COMMANDS, "APPEND", "CREATE"].includes(name);
-				if (isWaiting && isChange) state.changesAfterWait.push(step);
-				if (name === "SELECT" || name === "EXAMINE") {
-					const folder = data.trim().split(" ").slice(2).join(" ");
-					if (opened.has(folder)) state.reopened.push(step);
-					opened.add(folder);
-				}
+				const sent = data.trim().split(" ").slice(1).join(" ");
+				// imapflow waits and sends a reading again, and then the call goes on as if nothing was.
+				if (delayed === sent) delayed = null;
+				if (delayed !== null) state.afterWait.push(step);
+				const folder = sent.slice(name.length + 1).replace(/^"(.*)"$/, "$1");
+				const isOpening = name === "SELECT" || name === "EXAMINE";
+				if (isOpening && opened.has(folder)) state.reopened.push(step);
+				if (isOpening) opened.add(folder);
+				if (state.email) source ??= emailAt(server, state.email)?.raw;
 				if (state.at !== step) return original(connection, parsed, data, callback);
-				state.happened = true;
-				// A reading that is tried again after the wait, as imapflow does, is no reason to stop.
-				isWaiting = isChange && state.fault.startsWith("asks to wait");
-				if (state.fault === "email gone") takeEmail(server, state);
-				if (state.fault === "mailbox rebuilt") rebuild(server);
+				if (state.fault.startsWith("asks to wait")) delayed = sent;
+				if (state.fault === "email gone") state.taken = takeEmail(server, state.email, source);
+				if (state.fault === "mailbox rebuilt") rebuild(server, folder);
+				state.happened = state.fault !== "email gone" || state.taken.length > 0;
 				return wrong(state.fault, original)(connection, parsed, data, callback);
 			};
 		};
 	};
 
-/** Deletes the state's email for good, as another program does. */
-function takeEmail(server: MockImapServer, state: FaultState): void {
-	const [folder, uid] = state.email as [string, number];
-	const mailbox = server.getMailbox(folder);
-	const email = mailbox.messages.find((m) => m.uid === uid);
-	if (!email) return;
-	state.taken = `${folder}: ${lineOf(email)}`;
-	mailbox.messages = mailbox.messages.filter((m) => m !== email);
+/** The email with a UID in a folder, if there is one. */
+const emailAt = (server: MockImapServer, [folder, uid]: [string, number]): Mailbox["messages"][number] | undefined =>
+	server.getMailbox(folder).messages.find((m) => m.uid === uid);
+
+/** Gmail's folder of all emails: what is deleted for good is gone from there too. */
+const ALL_MAIL = "[Gmail]/All Mail";
+
+/**
+ * Deletes the state's email for good, as another program does: from its folder, or from where the call has moved it, and from
+ * Gmail's All Mail.
+ *
+ * @param server The server.
+ * @param at The email's folder and UID when the call began.
+ * @param raw The email's source.
+ * @return What was deleted, as a snapshot's lines have it: nothing when the call itself has already deleted it.
+ */
+function takeEmail(server: MockImapServer, at: [string, number] | undefined, raw: string | undefined): string[] {
+	if (!at || raw === undefined) return [];
+	const has = (path: string): boolean => server.getMailbox(path).messages.some((m) => m.raw === raw);
+	const elsewhere = Object.keys(foldersOf(server)).filter((path) => path !== at[0] && path !== ALL_MAIL);
+	const where = [at[0], ...elsewhere].find((path) => foldersOf(server)[path]?.messages && has(path));
+	return [where, ALL_MAIL].flatMap((path) => {
+		const mailbox = path === undefined ? undefined : foldersOf(server)[path];
+		const email = mailbox?.messages?.find((m) => m.raw === raw);
+		if (!mailbox?.messages || !email) return [];
+		mailbox.messages = mailbox.messages.filter((m) => m !== email);
+		return [`${path}: ${lineOf(email)}`];
+	});
 }
 
-/** Makes the INBOX anew, as a server does after a repair: the emails are the same, and each has another one's UID. */
-function rebuild(server: MockImapServer): void {
-	const mailbox = server.getMailbox("INBOX");
+/** Makes a folder anew, as a server does after a repair: the emails are the same, and each has another one's UID. */
+function rebuild(server: MockImapServer, folder: string): void {
+	const mailbox = server.getMailbox(folder);
 	mailbox.uidvalidity += 1000;
 	mailbox.messages.reverse();
 	for (const [i, message] of mailbox.messages.entries()) message.uid = i + 1;
@@ -140,9 +161,6 @@ function wrong(fault: Fault, original: CommandHandler): CommandHandler {
 				say(connection, parsed, `BAD ${askToWait(60_000)}`);
 				setTimeout(() => connection.socket.destroy(), 5);
 				return callback();
-			case "unreadable":
-				connection.socket.write("* (((\r\n");
-				return original(connection, parsed, data, callback);
 			case "email gone":
 			case "mailbox rebuilt":
 				return original(connection, parsed, data, callback);
@@ -231,19 +249,26 @@ const inboxOf = (): MockFolder => ({
 /** How many drafts were made: the server remembers the ones it sent, so each needs a Message-ID of its own. */
 let drafts = 0;
 
-/** Drafts with one draft in it, as create_draft stores it. */
+/** Drafts with two drafts as create_draft stores them: a new email, and a reply to the INBOX's UID 4. */
 function draftFolder(): MockFolder {
-	const headers = {
-		From: "Me <me@example.com>",
-		To: "Bob <bob@example.com>",
-		"Message-ID": `<my-draft-${++drafts}@example.com>`,
+	const draft = (day: number, subject: string, more: Record<string, string>): ReturnType<typeof received> => {
+		const headers = {
+			From: "Me <me@example.com>",
+			To: "Bob <bob@example.com>",
+			"Message-ID": `<my-draft-${++drafts}@example.com>`,
+			...more,
+		};
+		return received(day, subject, headers, "Draft text.\r\n", ["\\Draft", "\\Seen"]);
 	};
-	return { messages: [received(6, "my draft", headers, "Draft text.\r\n", ["\\Draft", "\\Seen"])] };
+	const original = "<Re-Re-plan@example.com>";
+	return {
+		messages: [draft(6, "my draft", {}), draft(7, "my reply", { "In-Reply-To": original, References: original })],
+	};
 }
 
-/** One email in a folder of its own. */
+/** Two emails in a folder of its own: with one, a folder that is made anew would be the same. */
 const holding = (subject: string, n: number): MockFolder => ({
-	messages: [received(n, subject, {}, "Text.\r\n", ["\\Seen"])],
+	messages: [subject, `${subject}, 2`].map((name, i) => received(n + i, name, {}, "Text.\r\n", ["\\Seen"])),
 });
 
 /** The folders' paths in each layout. */
@@ -260,9 +285,9 @@ function storageOf(layout: FaultLayout): MockStorage {
 		...(layout === "plain" ? {} : { "special-use": use }),
 	});
 	const drafts = own("\\Drafts", draftFolder());
-	const sent = own("\\Sent", holding("sent before", 7));
-	const trash = own("\\Trash", holding("deleted before", 8));
-	const Archive = holding("kept", 9);
+	const sent = own("\\Sent", holding("sent before", 8));
+	const trash = own("\\Trash", holding("deleted before", 10));
+	const Archive = holding("kept", 12);
 	if (layout === "gmail") {
 		const all: MockFolder = { "special-use": "\\All", messages: inboxOf().messages ?? [] };
 		const folders = { Drafts: drafts, "Sent Mail": sent, Trash: trash, "All Mail": all };
@@ -298,6 +323,10 @@ export async function startFaulty(layout: FaultLayout, state: FaultState): Promi
 	return server;
 }
 
+/** A server's folders by path; one that can't be opened has no emails. */
+const foldersOf = (server: MockImapServer): Record<string, Partial<Mailbox>> =>
+	(server as MockImapServer & { folderCache: Record<string, Partial<Mailbox>> }).folderCache;
+
 /** A mailbox as it is at one moment: for each folder its emails, by subject, each with its flags. */
 export type Snapshot = Record<string, string[]>;
 
@@ -314,8 +343,7 @@ function lineOf({ raw, flags }: { raw: string; flags: string[] }): string {
  * @return Each folder's emails as `<subject> [<flags>]`, sorted.
  */
 export function snapshot(server: MockImapServer): Snapshot {
-	const { folderCache } = server as MockImapServer & { folderCache: Record<string, Partial<Mailbox>> };
 	return Object.fromEntries(
-		Object.entries(folderCache).map(([path, { messages = [] }]) => [path, messages.map(lineOf).sort()]),
+		Object.entries(foldersOf(server)).map(([path, { messages = [] }]) => [path, messages.map(lineOf).sort()]),
 	);
 }
