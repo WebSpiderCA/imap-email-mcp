@@ -229,7 +229,8 @@ const settings = (imapPort: number, smtp: CapturingSmtp, base: string): Record<s
 		ALLOW_PERMANENT_DELETE: "true",
 		ATTACHMENT_DIR: join(base, "files"),
 		IMAP_STATE_DIR: join(base, "state"),
-		IMAP_SOCKET_TIMEOUT: "3000",
+		// No fault here leaves a command without an answer, so this only ends a call that hangs. A busy computer may need seconds.
+		IMAP_SOCKET_TIMEOUT: "20000",
 	});
 
 /** The files under a folder, by their path in it with `/`, and what is in each, a byte as a character. */

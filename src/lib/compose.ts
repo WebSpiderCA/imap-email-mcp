@@ -103,8 +103,11 @@ type ErrorFields = Record<string, unknown>;
  */
 type QuotedText = { text: string | undefined; cut: boolean; htmlSkipped?: boolean };
 
-/** The original a sent reply answers (B25): its folder, UID and the folder's UIDVALIDITY as read then. */
-type ReplyTarget = { folder: string; uid: number; uidValidity: bigint | undefined };
+/**
+ * The original a sent reply answers (B25): its folder as the call names it, UID and the folder's UIDVALIDITY as read then, and
+ * the folder's path on the server, since the name can mean another folder once that one is gone (sharedFolders.ts).
+ */
+type ReplyTarget = { folder: string; uid: number; uidValidity: bigint | undefined; path?: string };
 
 /** replyContext's options: `quote`, whether the original's text is read for the quote, and `replyAll` (replyOptions'). */
 type ReplyContextOptions = { quote: boolean; replyAll?: boolean };
@@ -505,7 +508,7 @@ export async function replyContext(
 		text: quoted?.text,
 		textCut: Boolean(quoted?.cut),
 		htmlSkipped: Boolean(quoted?.htmlSkipped),
-		target: { folder, uid, uidValidity: box?.uidValidity },
+		target: { folder, uid, uidValidity: box?.uidValidity, path: box?.path },
 	};
 }
 

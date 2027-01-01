@@ -4,8 +4,10 @@ import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { CommandHandler, MockFolder, MockImapServer, MockPlugin, MockStorage } from "./support/hoodiecrow.ts";
-import { call, connectMcp, envFor } from "./support/mcp.ts";
-import { hoodiecrow, inbox, recordCommands, refuse } from "./support/mocks.ts";
+import type { ImapFlow } from "imapflow";
+import { openSharedFolders, ownerOf } from "../src/lib/sharedFolders.ts";
+import { call, connectMcp, envFor, sendEnv } from "./support/mcp.ts";
+import { hoodiecrow, inbox, recordCommands, refuse, startSmtp } from "./support/mocks.ts";
 
 /** Makes a folder with one message of this subject for each. */
 const holding = (...subjects: string[]): MockFolder => ({
@@ -304,6 +306,362 @@ describe("folders outside the account's own tree (B109)", () => {
 		}
 		assert.ok(!sent.some((c) => /UID|"?INBOX\.shared/.test(c) && !/ LIST /.test(c)), sent.join("\n"));
 		assert.deepEqual(await subjectsIn(mcp, "INBOX.shared.team"), ["mine"]);
+	});
+
+	// B115: a namespace comes as the server writes it, in modified UTF-7. Both ways of listing are in oddfolders.test.ts.
+	it("a namespace with an accent is known too when the server has turned UTF-8 names on", () => {
+		const client = {
+			enabled: new Set(["UTF8=ACCEPT"]),
+			capabilities: new Map(),
+			namespace: { prefix: "", delimiter: "/" },
+			namespaces: { personal: [], other: false, shared: [{ prefix: "&AMk-quipe/", delimiter: "/" }] },
+		} as unknown as ImapFlow;
+		openSharedFolders(client);
+		assert.equal(ownerOf(client, "Équipe/Drafts"), "shared");
+		assert.equal(ownerOf(client, "Drafts"), undefined);
+	});
+
+	it("a server that only knows IMAP4rev2 has namespaces in UTF-8, which aren't decoded", () => {
+		for (const [version, shown] of [
+			["IMAP4rev2", "A&-B/Drafts"],
+			["IMAP4rev1", "A&B/Drafts"],
+		] as const) {
+			const client = {
+				enabled: new Set(),
+				capabilities: new Map([[version, true]]),
+				namespace: { prefix: "", delimiter: "/" },
+				namespaces: { personal: [], other: false, shared: [{ prefix: "A&-B/", delimiter: "/" }] },
+			} as unknown as ImapFlow;
+			openSharedFolders(client);
+			assert.equal(ownerOf(client, shown), "shared", version);
+		}
+	});
+
+	it("when the server refuses to say which of two folders is there, neither is opened", async (t) => {
+		for (const reference of ["shared.", "INBOX."]) {
+			const hidden: MockPlugin = (server) => {
+				const list = server.getCommandHandler("LIST") as CommandHandler;
+				server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+					const isAsked = / LIST /.test(data) && data.includes(`"${reference}"`) && /team"?\s*$/.test(data);
+					if (!isAsked) return list(connection, parsed, data, callback);
+					connection.socket.write(`${parsed.tag} NO Access denied\r\n`);
+					return callback();
+				});
+			};
+			const { mcp, server } = await connected(
+				t,
+				prefixed({ shared: { folders: { team: holding("mine") } } }),
+				["UIDPLUS", hidden],
+				{ ALLOW_PERMANENT_DELETE: "true" },
+			);
+			const { error } = await call(mcp, "delete_email", { folder: "shared.team", uid: 1, permanent: true });
+			assert.match(error, /own folder "INBOX\.shared\.team" or one outside the account.*refused to say.*Access denied/);
+			assert.equal(server.getMailbox("INBOX.shared.team")?.messages.length, 1, reference);
+			assert.equal(server.getMailbox("shared.team")?.messages.length, 2, reference);
+			assert.deepEqual(await subjectsIn(mcp, "INBOX.shared.team"), ["mine"]);
+		}
+	});
+
+	it("a second own namespace may have no prefix: its folders are listed and opened, and others' aren't among them", async (t) => {
+		const storage: MockStorage = {
+			INBOX: inbox(),
+			"Old/": { separator: "/", type: "personal", folders: { Notes: holding("old") } },
+			"": { separator: "/", type: "personal", folders: { Root: holding("root") } },
+			"Dept/": { separator: "/", type: "shared", folders: { Team: holding("theirs") } },
+		};
+		/** The mock lists only the first namespace for a `LIST ""`. A real server lists all that it has without a prefix, and others. */
+		const all: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				if (/ LIST "" "?(\*|Root)"?/.test(data)) connection.socket.write('* LIST () "/" Root\r\n');
+				if (/ LIST "" "?\*"?/.test(data)) connection.socket.write('* LIST () "/" Dept/Team\r\n');
+				return list(connection, parsed, data, callback);
+			});
+		};
+		const { mcp } = await connected(t, storage, [all]);
+		const folders = await call(mcp, "list_folders", { counts: true });
+		const rows = folders.filter((f) => f.path !== "INBOX").map((f) => [f.path, f.owner, f.messages]);
+		assert.deepEqual(rows.sort(), [
+			["Dept/Team", "shared", 1],
+			["Old/Notes", undefined, 1],
+			["Root", undefined, 1],
+		]);
+		assert.deepEqual(await subjectsIn(mcp, "Root"), ["root"]);
+		assert.deepEqual(await subjectsIn(mcp, "Notes"), ["old"]);
+	});
+
+	it("all of the account's own namespaces are its own, also one inside a shared one", async (t) => {
+		const more: MockStorage = {
+			"Dept/": { separator: "/", type: "shared", folders: { Team: holding("theirs"), Drafts: {} } },
+			"Dept/Private/": {
+				separator: "/",
+				type: "personal",
+				folders: { Ideas: holding("idea"), Entwurf: { "special-use": "\\Drafts" } },
+			},
+		};
+		for (const first of ["", "INBOX/"]) {
+			const storage: MockStorage = {
+				INBOX: inbox(),
+				[first]: { separator: "/", type: "personal", folders: { Projects: holding("own project") } },
+				...more,
+			};
+			const { mcp } = await connected(t, storage, ["SPECIAL-USE"]);
+			const folders = await call(mcp, "list_folders", { counts: true });
+			const rows = folders.map((f) => [f.path, f.owner]).sort();
+			assert.deepEqual(
+				rows,
+				[
+					["INBOX", undefined],
+					[`${first}Projects`, undefined],
+					["Dept/Private/Ideas", undefined],
+					["Dept/Private/Entwurf", undefined],
+					["Dept/Team", "shared"],
+					["Dept/Drafts", "shared"],
+				].sort(),
+				first,
+			);
+			assert.deepEqual(await subjectsIn(mcp, "Dept/Private/Ideas"), ["idea"]);
+			const draft = await call(mcp, "create_draft", { to: "a@example.com", subject: "s", body: "b" });
+			assert.equal(draft.folder, "Dept/Private/Entwurf", JSON.stringify(draft));
+		}
+	});
+
+	it("a second own namespace that starts with the separator keeps its folders apart from the first's", async (t) => {
+		const { mcp } = await connected(t, {
+			INBOX: inbox(),
+			"": { separator: "/", type: "personal", folders: { old: { folders: { Notes: holding("one") } } } },
+			"/old/": { separator: "/", type: "personal", folders: { Notes: holding("two", "three") } },
+		});
+		const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => /Notes/.test(f.path));
+		assert.deepEqual(folders.map((f) => [f.path, f.messages]).sort(), [
+			["/old/Notes", 2],
+			["old/Notes", 1],
+		]);
+		assert.deepEqual(await subjectsIn(mcp, "old/Notes"), ["one"]);
+		assert.deepEqual((await subjectsIn(mcp, "/old/Notes")).sort(), ["three", "two"]);
+	});
+
+	it("a server that lists only some of the shared folders with the account's own is asked for the rest", async (t) => {
+		const some: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				if (/ LIST "(INBOX\.)?" "?\*"?/.test(data)) connection.socket.write('* LIST () "." shared.team\r\n');
+				return list(connection, parsed, data, callback);
+			});
+		};
+		for (const storage of [prefixed(), plain()]) {
+			const { mcp } = await connected(t, storage, [some]);
+			const shared = (await call(mcp, "list_folders")).filter((f) => f.owner);
+			assert.deepEqual(sharedOf(shared), SHARED);
+		}
+	});
+
+	it("the account's own prefix may have an accent, with others' folders and without", async (t) => {
+		for (const more of [{}, others()]) {
+			const folders = { ...own(), "Entw&APw-rfe": holding("idea") };
+			const storage: MockStorage = {
+				INBOX: inbox(),
+				"Bo&AO4-te.": { separator: ".", type: "personal", folders },
+				...more,
+			};
+			const { mcp } = await connected(t, storage, ["UIDPLUS", "MOVE"]);
+			const paths = (await call(mcp, "list_folders")).filter((f) => !f.owner).map((f) => f.path);
+			assert.deepEqual(
+				paths.sort(),
+				["INBOX", ...["Drafts", "Sent", "Trash", "Projects", "Entwürfe"].map((f) => `Boîte.${f}`)].sort(),
+			);
+			assert.deepEqual(await subjectsIn(mcp, "Boîte.Entwürfe"), ["idea"]);
+			const moved = await call(mcp, "move_email", { uid: 1, source_folder: "Entwürfe", target_folder: "Projects" });
+			assert.equal(moved.moved, true, JSON.stringify(moved));
+			assert.deepEqual((await subjectsIn(mcp, "Projects")).sort(), ["idea", "own project"]);
+		}
+	});
+
+	it("a shared folder that can't be opened is meant by its path all the same: no own one is opened or emptied", async (t) => {
+		const closed = (more: Record<string, MockFolder>): MockStorage => ({
+			...prefixed(more),
+			"shared.": {
+				separator: ".",
+				type: "shared",
+				folders: { team: { flags: ["\\Noselect"], folders: { x: holding("theirs") } } },
+			},
+		});
+		for (const [more, message] of [
+			[{ shared: { folders: { team: holding("mine") } } }, /"shared\.team" could be two folders/],
+			[{}, /"shared\.team"/],
+		] as const) {
+			const sent: string[] = [];
+			const { mcp, server } = await connected(t, closed(more), ["UIDPLUS", recordCommands(RECORDED, sent)], {
+				ALLOW_PERMANENT_DELETE: "true",
+			});
+			const entry = (await call(mcp, "list_folders")).find((f) => f.path === "shared.team");
+			assert.deepEqual(entry, { path: "shared.team", selectable: false, owner: "shared" });
+			for (const [tool, args] of [
+				["get_email", { folder: "shared.team", uid: 1 }],
+				["delete_email", { folder: "shared.team", uid: 1, permanent: true }],
+			] as const)
+				assert.match((await call(mcp, tool, args)).error, message, tool);
+			assert.ok(!sent.some((c) => /INBOX\.shared/.test(c) && !/ LIST /.test(c)), sent.join("\n"));
+			if ("shared" in more) assert.equal(server.getMailbox("INBOX.shared.team")?.messages.length, 1);
+		}
+	});
+
+	it("an own folder that can't be opened doesn't stand in the way of the shared one of its short name", async (t) => {
+		const mine: MockFolder = { flags: ["\\Noselect"], folders: { x: holding("mine") } };
+		const { mcp } = await connected(t, prefixed({ shared: { folders: { team: mine } } }));
+		const entry = (await call(mcp, "list_folders")).find((f) => f.path === "shared.team");
+		assert.deepEqual(entry, { path: "shared.team", selectable: true, owner: "shared" });
+		assert.deepEqual((await subjectsIn(mcp, "shared.team")).sort(), ["team one", "team two"]);
+	});
+
+	it("a namespace that starts with the separator: each name opens the folder that is listed under it", async (t) => {
+		const listsPublic: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				if (/ LIST "" "?\*"?/.test(data))
+					connection.send(
+						{ tag: "*", attributes: [{ type: "ATOM", value: "LIST" }, [], "/", "/public/Team"] },
+						"LIST",
+						parsed,
+						data,
+					);
+				return list(connection, parsed, data, callback);
+			});
+		};
+		const storage = (): MockStorage => ({
+			INBOX: inbox(),
+			"": { separator: "/", type: "personal", folders: { ...own(), public: { folders: { Team: holding("mine") } } } },
+			"/public/": { separator: "/", type: "shared", folders: { Team: holding("theirs") } },
+		});
+		for (const plugins of [[], [listsPublic]]) {
+			const { mcp } = await connected(t, storage(), plugins);
+			const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => /Team/.test(f.path));
+			assert.deepEqual(
+				folders.map((f) => [f.path, f.owner, f.selectable, f.messages]),
+				[
+					["public/Team", undefined, true, 1],
+					["/public/Team", "shared", true, 1],
+				],
+			);
+			assert.deepEqual(await subjectsIn(mcp, "public/Team"), ["mine"]);
+			assert.deepEqual(await subjectsIn(mcp, "/public/Team"), ["theirs"]);
+			const { error } = await call(mcp, "create_folder", { path: "/public/New" });
+			assert.match(error, /outside this account's own folders/);
+		}
+	});
+
+	it("an own prefix that starts with the separator works, with others' folders and without", async (t) => {
+		const theirs: MockStorage = {
+			"/public/": { separator: "/", type: "shared", folders: { Team: holding("theirs") } },
+		};
+		for (const more of [{}, theirs]) {
+			const storage: MockStorage = {
+				INBOX: inbox(),
+				"/own/": { separator: "/", type: "personal", folders: own() },
+				...more,
+			};
+			const { mcp } = await connected(t, storage);
+			const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => !f.owner);
+			const project = folders.find((f) => f.path === "/own/Projects");
+			assert.equal(project?.messages, 1, JSON.stringify(folders));
+			for (const folder of ["/own/Projects", "Projects"])
+				assert.deepEqual(await subjectsIn(mcp, folder), ["own project"]);
+			const draft = await call(mcp, "create_draft", { to: "a@example.com", subject: "s", body: "b" });
+			assert.equal(draft.folder, "/own/Drafts", JSON.stringify(draft));
+		}
+	});
+
+	it("what others' folders are under isn't listed as an own folder, when it can't be opened", async (t) => {
+		for (const [name, separator] of [
+			["shared", "."],
+			["/shared", "/"],
+		] as const) {
+			const root: MockPlugin = (server) => {
+				const list = server.getCommandHandler("LIST") as CommandHandler;
+				server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+					if (/ LIST "" "?\*"?/.test(data))
+						connection.socket.write(
+							`* LIST (\\Noselect \\HasChildren) "${separator}" ${name}\r\n` +
+								`* LIST (\\Noselect \\HasChildren) "${separator}" mine\r\n` +
+								`* LIST () "${separator}" ${name}${separator}team\r\n`,
+						);
+					return list(connection, parsed, data, callback);
+				});
+			};
+			const storage: MockStorage = {
+				INBOX: inbox(),
+				"": { separator, type: "personal", folders: own() },
+				[name + separator]: { separator, type: "shared", folders: { team: holding("team") } },
+			};
+			const { mcp } = await connected(t, storage, [root]);
+			const folders = await call(mcp, "list_folders");
+			assert.deepEqual(
+				folders.filter((f) => f.owner || !f.selectable).map((f) => [f.path, f.owner]),
+				[
+					["mine", undefined],
+					[`${name}${separator}team`, "shared"],
+				],
+			);
+		}
+	});
+
+	it("all_folders leaves out a Trash and a Junk that the server marks as something else too", async (t) => {
+		const marked = (subject: string, use: string): MockFolder => ({
+			...holding(subject),
+			flags: ["\\Flagged", use],
+		});
+		const storage: MockStorage = {
+			...plain(),
+			"": { separator: ".", type: "personal", folders: { ...own(), Old: marked("own old", "\\Trash") } },
+			"shared.": {
+				separator: ".",
+				type: "shared",
+				folders: { team: holding("team"), Old: marked("old", "\\Trash"), Bad: marked("bad", "\\junk") },
+			},
+		};
+		const { mcp } = await connected(t, storage, ["SPECIAL-USE"]);
+		const found = await call(mcp, "search_emails", { all_folders: true, shared_folders: true });
+		const searched = found.folders_searched as string[];
+		assert.ok(searched.includes("shared.team"));
+		assert.deepEqual(
+			searched.filter((path) => /Old|Bad/.test(path)),
+			[],
+		);
+	});
+
+	it("a reply's original isn't flagged in an own folder when the shared one is gone by then", async (t) => {
+		let isGone = false;
+		const smtp = await startSmtp({ onMessage: () => (isGone = true) });
+		t.after(() => new Promise<void>((resolve) => smtp.server.close(() => resolve())));
+		const hides: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				if (!isGone || !/ LIST "?shared\./.test(data)) return list(connection, parsed, data, callback);
+				connection.send({ tag: parsed.tag, command: "OK" }, "LIST", parsed, data);
+				return callback();
+			});
+		};
+		// The own one appears only then: with both there, the name is refused.
+		const late: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				if (isGone || !/ LIST "?INBOX\."? "?shared/.test(data)) return list(connection, parsed, data, callback);
+				connection.send({ tag: parsed.tag, command: "OK" }, "LIST", parsed, data);
+				return callback();
+			});
+		};
+		const sent: string[] = [];
+		const { mcp } = await connected(
+			t,
+			prefixed({ shared: { folders: { team: holding("mine") } } }),
+			[hides, late, recordCommands(RECORDED, sent)],
+			sendEnv(smtp),
+		);
+		const reply = { reply_to_uid: 1, reply_to_folder: "shared.team", body: "Hi" };
+		const result = await call(mcp, "send_email", reply);
+		assert.equal(result.sent, true, JSON.stringify(result));
+		assert.equal(result.answered, `failed: "shared.team", where the email was read, isn't there any more`);
+		assert.ok(!sent.some((c) => /STORE/.test(c)), sent.join("\n"));
 	});
 
 	it("an own folder that only starts like a shared one is still found without the prefix", async (t) => {

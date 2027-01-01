@@ -863,12 +863,14 @@ export async function searchableFolders(
 	const trashPath = trash
 		? await listedFolder(client, [...new Set([...listed, ...others].map((b) => b.path))], trash)
 		: undefined;
-	/** Whether a folder can be opened and isn't Trash or Junk, by the use given. */
+	/** Whether a folder can be opened and isn't Trash or Junk, by the use given or by any of its flags: imapflow gives one use. */
 	const isSearched = (b: ListResponse, use: string | null | undefined): boolean =>
 		!hasFlag(b.flags, "\\Noselect") &&
 		!hasFlag(b.flags, "\\NonExistent") &&
 		use !== "\\Trash" &&
 		use !== "\\Junk" &&
+		!hasFlag(b.flags, "\\Trash") &&
+		!hasFlag(b.flags, "\\Junk") &&
 		b.path !== trashPath;
 	const boxes = listed.filter((b) => ownerOf(client, b.path) === undefined && isSearched(b, b.specialUse));
 	// Only the account's own have a special use in the list, so for the others each one's flags and name are asked.

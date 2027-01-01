@@ -116,6 +116,7 @@ describe("list_folders with counts (B75)", () => {
 			const folders = await call(mcp, "list_folders", args);
 			assert.ok(folders.every((f) => !("messages" in f || "unseen" in f || "counts_error" in f)));
 			assert.ok(!sent.some((c) => /STATUS/.test(c)), sent.join());
+			assert.equal(sent.filter((c) => / X?LIST .*\*/.test(c)).length, 1, sent.join());
 		}
 	});
 
@@ -243,8 +244,146 @@ describe("list_folders with counts (B75)", () => {
 		const no = refuse("STATUS", (data) => (gone = /Archive/.test(data)), "No such mailbox");
 		const mcp = await connected(t, "gmail", [missing, no]);
 		const folders = await call(mcp, "list_folders", { counts: true });
-		assert.match(folders.find((f) => f.path === "Archive")?.counts_error ?? "", /"No such mailbox"/);
+		assert.equal(
+			folders.find((f) => f.path === "Archive")?.counts_error,
+			'the folder isn\'t there any more (the server said "No such mailbox")',
+		);
 		assert.equal(folders.filter((f) => typeof f.messages === "number").length, SELECTABLE - 1);
+	});
+
+	it("a folder that the server says is gone isn't listed again to find out", async (t) => {
+		const sent: string[] = [];
+		const gone = onCommand(
+			"STATUS",
+			(data) => /Archive/.test(data),
+			(connection, parsed) => connection.socket.write(`${parsed.tag} NO [NONEXISTENT] Unknown\r\n`),
+		);
+		const mcp = await connected(t, "gmail", [gone, recordCommands(["LIST"], sent)]);
+		const folders = await call(mcp, "list_folders", { counts: true });
+		assert.equal(
+			folders.find((f) => f.path === "Archive")?.counts_error,
+			'the folder isn\'t there any more (the server said "Unknown")',
+		);
+		assert.ok(!sent.some((c) => /Archive/.test(c)), sent.join("\n"));
+	});
+
+	it("nothing more is sent after a request to wait, also one that comes as NO, or in answer to the next LIST", async (t) => {
+		for (const [name, plugins] of [
+			["as NO", [onCommand("STATUS", (data) => /Archive/.test(data), sayTo("NO", THROTTLED))]],
+			[
+				"at the LIST",
+				[
+					refuse("STATUS", (data) => /Archive/.test(data), "Not today"),
+					onCommand("LIST", (data) => /Archive/.test(data), sayTo("BAD", THROTTLED)),
+				],
+			],
+		] as const) {
+			const sent: string[] = [];
+			const mcp = await connected(t, "gmail", [...plugins, recordCommands(["LIST", "STATUS", "EXAMINE"], sent)]);
+			const folders = await call(mcp, "list_folders", { counts: true, keywords: true });
+			assert.match(sent.at(-1) ?? "", name === "as NO" ? / STATUS .*Archive/ : / LIST .*Archive/, name);
+			const after = folders.slice(folders.findIndex((f) => f.path === "Archive") + 1).filter((f) => f.selectable);
+			assert.ok(after.length > 0, name);
+			for (const f of after) assert.match(f.counts_error, /^The mail server asks to wait/, name);
+		}
+	});
+
+	it("a folder that is gone is said to be also after a BAD, and when its name finds others", async (t) => {
+		const folders_ = { INBOX: {}, "": { separator: "/", folders: { "100% more*": {}, "100% moreX": {} } } };
+		for (const command of ["NO", "BAD"]) {
+			const gone = onCommand("STATUS", (data) => /more\*/.test(data), sayTo(command, "No such mailbox"));
+			const hidden: MockPlugin = (server) => {
+				const list = server.getCommandHandler("LIST") as CommandHandler;
+				server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+					if (!/more\*/.test(data)) return list(connection, parsed, data, callback);
+					connection.socket.write(`* LIST () "/" "100% moreX"\r\n${parsed.tag} OK done\r\n`);
+					return callback();
+				});
+			};
+			const mcp = await connected(t, folders_, [gone, hidden]);
+			const folder = (await call(mcp, "list_folders", { counts: true })).find((f) => f.path === "100% more*");
+			assert.match(String(folder?.counts_error), /^the folder isn't there any more/, command);
+		}
+	});
+
+	it("a folder that is there isn't said to be gone where the account's folders have a prefix", async (t) => {
+		const folders_ = { INBOX: {}, "INBOX.": { separator: ".", folders: { Archive: {} } } };
+		const refused = onCommand("STATUS", () => true, sayTo("NO", "No permission to count"));
+		const mcp = await connected(t, folders_, ["NAMESPACE", refused]);
+		const folders = await call(mcp, "list_folders", { counts: true });
+		assert.deepEqual(folders.map((f) => f.path).sort(), ["INBOX.Archive"]);
+		for (const { path, counts_error } of folders) assert.doesNotMatch(String(counts_error), /any more/, String(path));
+	});
+
+	it("a server that puts a separator before every name is asked by the path, as it is opened", async (t) => {
+		const slashed: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				if (!/ "?\*"?/.test(data)) return list(connection, parsed, data, callback);
+				connection.socket.write(
+					`* LIST () "/" INBOX\r\n* LIST () "/" "/Entw&APw-rfe"\r\n` +
+						(/STATUS/.test(data) ? '* STATUS "Entw&APw-rfe" (MESSAGES 1 UNSEEN 1)\r\n' : "") +
+						`${parsed.tag} OK done\r\n`,
+				);
+				return callback();
+			});
+		};
+		const message = { raw: "Subject: x\r\n\r\nx" };
+		const storage = { INBOX: {}, "": { separator: "/", folders: { "Entw&APw-rfe": { messages: [message] } } } };
+		for (const plugins of [[], ["LIST-STATUS"]]) {
+			const mcp = await connected(t, storage, [...plugins, slashed]);
+			const folder = (await call(mcp, "list_folders", { counts: true })).find((f) => f.path === "Entwürfe");
+			assert.deepEqual([folder?.messages, folder?.counts_error], [1, undefined]);
+		}
+	});
+
+	it("another folder's numbers are never given", async (t) => {
+		const wrong = onCommand(
+			"STATUS",
+			(data) => /Archive/.test(data),
+			(connection, parsed) =>
+				connection.socket.write(`* STATUS INBOX (MESSAGES 31 UNSEEN 16)\r\n${parsed.tag} OK done\r\n`),
+		);
+		const mcp = await connected(t, "gmail", [wrong]);
+		const archive = (await call(mcp, "list_folders", { counts: true })).find((f) => f.path === "Archive");
+		assert.equal(archive?.counts_error, "the server gave no counts for this folder");
+		assert.ok(!("messages" in archive));
+	});
+
+	it("numbers that came before a refusal aren't kept", async (t) => {
+		const words = "Some of the requested messages no longer exist";
+		const early = (parsed: MockCommand): string =>
+			`* STATUS Archive (MESSAGES 8 UNSEEN 7)\r\n${parsed.tag} NO ${words}\r\n`;
+		const single = onCommand(
+			"STATUS",
+			(data) => /Archive/.test(data),
+			(connection, parsed) => connection.socket.write(early(parsed)),
+		);
+		const all = onCommand(
+			"LIST",
+			(data) => /RETURN.*STATUS/.test(data),
+			(connection, parsed) => connection.socket.write(early(parsed)),
+		);
+		const one = await connected(t, "gmail", [single]);
+		const archive = (await call(one, "list_folders", { counts: true })).find((f) => f.path === "Archive");
+		assert.equal(typeof archive?.counts_error, "string");
+		assert.equal(archive?.messages, undefined);
+		// Of all in one command: each is then asked for by itself.
+		const sent: string[] = [];
+		const many = await connected(t, "gmail", ["LIST-STATUS", all, recordCommands(["STATUS"], sent)]);
+		const counted = (await call(many, "list_folders", { counts: true })).find((f) => f.path === "Archive");
+		assert.notEqual(counted?.messages, 8);
+		assert.equal(sent.length, SELECTABLE);
+	});
+
+	it("a BYE in answer to the command fails the call, as any lost connection does", async (t) => {
+		const bye = onCommand(
+			"STATUS",
+			(data) => /Archive/.test(data),
+			(connection, parsed) => connection.socket.write(`${parsed.tag} BYE closing\r\n`),
+		);
+		const mcp = await connected(t, "gmail", [bye]);
+		assert.match((await call(mcp, "list_folders", { counts: true })).error, /^Error: .*[Cc]onnection/);
 	});
 
 	it("a server that asks to wait isn't asked again: the folders left say so", async (t) => {

@@ -31,7 +31,8 @@ could be listed or opened.
 
 `shared.team` can be a shared folder, and the account's own `INBOX.shared.team` named without its prefix. The plan had the own one win. It is refused instead, before
 anything is opened: `list_folders` shows `shared.team` as the shared folder's path, so opening another one by it would read, move or delete the wrong mail. The error
-gives the own folder's whole path, which always works. In the list the shared one has `selectable: false`.
+gives the own folder's whole path, which always works. In the list the shared one has `selectable: false`. Since 3.1.1 that is so too when the shared one can't be opened
+([B115](B115-B120-shared-folders.md)).
 
 ## A right that is missing
 
