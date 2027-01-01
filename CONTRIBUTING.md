@@ -177,12 +177,17 @@ A new dependency needs a reason in the pull request.
 - **The leftover nits** of a version are fixed together, in one pull request at its end.
 - **A second reviewer,** when there is one, reads a version once, after the first. Its defects are fixed together, and its
   remarks join the leftover nits.
+- **What moves, copies, deletes or sends email** is also read once by a reviewer of another kind, after the first has approved it. Each of its
+  findings is checked like the first one's. The checks of those fixes count with the others: there are no extra rounds.
 - **The same fix in several versions** is reviewed in one of them. The tests of each version cover it in the others.
 - **On the pull request** is one comment with the state of the review, changed as it goes on, not one for each round.
 
 For an item of a plan, its file in [`docs/backlog/specs/`](docs/backlog/specs) keeps the findings and what became of them.
 
 ## The live smoke test
+
+**Don't run it on a real mailbox for now.** It can move an email that it didn't make to Trash, and a fault in `send_draft` could make it write to
+another address than the account's own ([B138](docs/backlog/PLAN-3.1.1.md)).
 
 The tests use mock mail servers, and CI a real Dovecot. `npm run smoke` tries every tool against a real mailbox, as a client would.
 Run it before each release, on Gmail and on another provider. It never runs in CI.
