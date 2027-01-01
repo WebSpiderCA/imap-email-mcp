@@ -224,7 +224,7 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - Tests: the one with an accounts file asks the computer's real password store for `x`.
 - Tests: swapped fields of the form aren't noticed.
 
-### B138: the smoke test, `npm run smoke` (from B89; **not to be run on a real mailbox before this is fixed**)
+### B138: the smoke test, `npm run smoke` (from B89)
 
 - It can move an email that it didn't make to Trash: any that has its mark in the subject, such as someone's answer to a test email.
 - With a fault in `send_draft`'s uid it can send its other test draft, to an address that isn't the account's.
