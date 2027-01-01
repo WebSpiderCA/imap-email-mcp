@@ -23,12 +23,14 @@ export type FolderOwner = "other_user" | "shared";
  * One of the server's namespaces beside the account's first, and how the names of its folders start (it can be ""). Without an
  * owner it is one more of the account's own.
  */
-type Namespace = { owner?: FolderOwner; prefix: string };
+type Namespace = { owner?: FolderOwner; prefix: string; separator: string | null };
 
 /** What is known of a connection whose server has other namespaces. */
 type SharedAccess = {
 	/** How the account's own folders start: "" on most servers. Of several such prefixes, the first. */
 	ownPrefix: string;
+	/** What stands between a folder and one inside it there; null where no folder is inside another. */
+	ownSeparator: string | null;
 	/** Those of the account's own come first. */
 	others: Namespace[];
 	/** The path on the server of each name asked about, so that it is asked once. */
@@ -188,10 +190,80 @@ export function ownerOf(client: object, path: string): FolderOwner | undefined {
 	const { ownPrefix, others } = access;
 	// Only what is under the prefix: the account can have a folder of its own that is called `shared`, beside `shared.`.
 	// The longest of the prefixes that fit says it. Where two are the same nothing tells them apart, and the account's own is first.
-	const [closest] = [{ prefix: ownPrefix } as Namespace, ...others]
+	const [closest] = [{ prefix: ownPrefix } as Partial<Namespace> & { prefix: string }, ...others]
 		.filter(({ prefix }) => path.startsWith(prefix))
 		.sort((a, b) => b.prefix.length - a.prefix.length);
 	return closest?.owner;
+}
+
+/**
+ * The account's own namespaces.
+ *
+ * @param client The connected client.
+ * @return Them, the first one first.
+ */
+function ownNamespaces(client: ImapFlow): Namespace[] {
+	const { prefix = "", delimiter = null } = client.namespace ?? {};
+	const access = connections.get(client);
+	if (!access) return [{ prefix, separator: delimiter || null }];
+	const { ownPrefix, ownSeparator, others } = access;
+	return [{ prefix: ownPrefix, separator: ownSeparator }, ...others.filter(({ owner }) => !owner)];
+}
+
+/** How the names of the account's own folders start in its first namespace, which a name without a prefix is in; "" on most servers. */
+export const firstPrefix = (client: ImapFlow): string => ownNamespaces(client)[0]?.prefix ?? "";
+
+/**
+ * Which of the account's own namespaces a path is in.
+ *
+ * @param client The connected client.
+ * @param path The folder's path; the server's prefix may be left out.
+ * @return The one with the longest prefix that fits, or else the first.
+ */
+function ownNamespaceOf(client: ImapFlow, path: string): Namespace {
+	const all = ownNamespaces(client);
+	const [closest] = all
+		.filter(({ prefix }) => path.startsWith(prefix))
+		.sort((a, b) => b.prefix.length - a.prefix.length);
+	return closest ?? (all[0] as Namespace);
+}
+
+/**
+ * What the server puts between a folder of the account's own and one inside it, where a path is or would be. Two namespaces can have
+ * different ones, and the folders of others too.
+ *
+ * @param client The connected client.
+ * @param listed The account's folders.
+ * @param path The folder's path; the server's prefix may be left out.
+ * @return The separator, as the folders listed there have it, else as the namespace has it; null when it has none.
+ */
+export function separatorOf(client: ImapFlow, listed: readonly ListResponse[], path: string): string | null {
+	const space = ownNamespaceOf(client, path);
+	const beside = listed.find(
+		(box) =>
+			!isInbox(box.path) &&
+			ownerOf(client, box.path) === undefined &&
+			ownNamespaceOf(client, box.path).prefix === space.prefix,
+	);
+	return beside ? beside.delimiter || null : space.separator;
+}
+
+/** Whether a folder of the account's own is at the top of its tree, or in INBOX, which many servers have as the top. */
+export const isTopFolder = (client: ImapFlow, box: ListResponse): boolean =>
+	!box.parentPath ||
+	isInbox(box.parentPath) ||
+	box.parentPath + (box.delimiter ?? "") === ownNamespaceOf(client, box.path).prefix;
+
+/**
+ * Whether a name is a whole path in another of the account's own namespaces than the first, whose prefix is put before a name.
+ *
+ * @param client The connected client.
+ * @param name The folder's name, as a call has it.
+ * @return The prefix that it starts with; undefined when it has none of those.
+ */
+export function morePrefixOf(client: ImapFlow, name: string): string | undefined {
+	const { prefix } = ownNamespaceOf(client, name);
+	return prefix === firstPrefix(client) || !prefix || !name.startsWith(prefix) ? undefined : prefix;
 }
 
 /**
@@ -376,13 +448,17 @@ export function openSharedFolders(client: ImapFlow): void {
 	const { namespace, namespaces } = client;
 	if (!namespace) return;
 	const ownPrefix = readPrefix(client, namespace.prefix);
-	const more = (namespaces?.personal || []).map(({ prefix }): Namespace => ({ prefix: readPrefix(client, prefix) }));
+	const more = (namespaces?.personal || []).map(({ prefix, delimiter }): Namespace => ({
+		prefix: readPrefix(client, prefix),
+		separator: delimiter || null,
+	}));
 	const others = [
 		...more.filter(({ prefix }) => prefix !== ownPrefix),
 		...(["other", "shared"] as const).flatMap((kind) =>
-			(namespaces?.[kind] || []).map(({ prefix }): Namespace => ({
+			(namespaces?.[kind] || []).map(({ prefix, delimiter }): Namespace => ({
 				owner: kind === "other" ? "other_user" : "shared",
 				prefix: readPrefix(client, prefix),
+				separator: delimiter || null,
 			})),
 		),
 	];
@@ -393,7 +469,7 @@ export function openSharedFolders(client: ImapFlow): void {
 		return;
 	}
 	const paths = new Map<string, string>();
-	connections.set(client, { ownPrefix, others, paths });
+	connections.set(client, { ownPrefix, ownSeparator: namespace.delimiter || null, others, paths });
 	const { append, list, mailboxOpen, messageCopy, messageMove, status } = client;
 	/** Keeps the folders by name, as imapflow's own list does: it opens one that it has here without listing it first. */
 	const remember = (listed: ListResponse[]): void => {

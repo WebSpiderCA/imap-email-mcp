@@ -99,7 +99,9 @@ type ErrorField =
 	| "response"
 	| "responseCode"
 	| "serverResponseCode"
-	| "rejectedFrom";
+	| "rejectedFrom"
+	// moveOne's own: an email that is gone, which the server didn't say it moved.
+	| "isGone";
 
 /**
  * Read a field of a caught value, which may be anything, as `err?.code` reads it.

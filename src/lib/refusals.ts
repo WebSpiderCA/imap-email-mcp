@@ -13,9 +13,9 @@ import { getErrorField, getErrorMessage, ImapError, serverText } from "./errors.
 
 /**
  * The commands of which imapflow gives a refusal as just false, without the "UID" that they are sent with, and LIST, which
- * folderList.ts sends itself.
+ * folderList.ts sends itself; and CREATE, whose error doesn't say that the server asked to wait when the connection was lost then.
  */
-type RefusableCommand = "COPY" | "EXPUNGE" | "LIST" | "MOVE" | "SEARCH" | "STATUS" | "STORE";
+type RefusableCommand = "COPY" | "CREATE" | "EXPUNGE" | "LIST" | "MOVE" | "SEARCH" | "STATUS" | "STORE";
 
 /**
  * imapflow's exec, which runs one command; imapflow marks it internal, so its published types leave it out. Every command
@@ -23,8 +23,14 @@ type RefusableCommand = "COPY" | "EXPUNGE" | "LIST" | "MOVE" | "SEARCH" | "STATU
  */
 type ExecClient = { exec: (command: string, ...rest: unknown[]) => Promise<unknown> };
 
-/** What is known of a refused command's error: the server's words (serverSaid's text), and the message without advice. */
-type Refusal = { words: string; message: string };
+/** What imapflow's exec resolves to, as far as it is read here: the server's last line, and what lets imapflow read on. */
+type Ended = { response?: { command?: string; attributes?: { type?: string; value?: unknown }[] }; next?: () => void };
+
+/**
+ * What is known of a refused command's error: the server's words (serverSaid's text), the message without advice, and whether the
+ * server only asked to wait.
+ */
+type Refusal = { words: string; message: string; isWait?: true };
 
 /** A connection's last refusal of a command: what it said (serverSaid's text), and whether it only asks to wait. */
 type CommandRefusal = { words: string; isWait: boolean };
@@ -98,7 +104,7 @@ function waitError(
 	step: "command" | "login" = "command",
 ): Error {
 	const message = `The mail server asks to wait before the next ${step}${words}`;
-	refusedErrors.set(err, { words, message });
+	refusedErrors.set(err, { words, message, isWait: true });
 	err.message = `${message}${undone && `, so ${undone}`}: try again in a few minutes`;
 	return err;
 }
@@ -108,6 +114,25 @@ function waitError(
  * emails at that moment. It speaks only of reading.
  */
 const READ_AGAIN = ". If an email was moved or deleted at that moment, reading again works";
+
+/**
+ * Give a NO as the refusal that it is. imapflow takes one that says "Some of the requested messages no longer exist" for an OK,
+ * which is meant for a FETCH that gives the other emails; of a COPY or a STORE it would say that it is done.
+ *
+ * @param ended What a command other than FETCH ended with.
+ * @return The same, when it isn't a NO. Throws an error like imapflow's own for a refused command when it is.
+ */
+function refuseNo(ended: unknown): unknown {
+	const { response, next } = (ended ?? {}) as Ended;
+	if (response?.command?.toUpperCase() !== "NO") return ended;
+	next?.();
+	const text = (response.attributes ?? []).find(({ type }) => type === "TEXT")?.value;
+	throw Object.assign(new Error("Command failed"), {
+		response,
+		responseStatus: "NO",
+		responseText: typeof text === "string" ? text : "",
+	});
+}
 
 /**
  * Keep the mail server's words of each command that it refuses on this connection, for serverSaid, and put them in the
@@ -147,10 +172,13 @@ export function nameRefusals(client: ImapFlow, secret: Secret): void {
 	connection.exec = (command: string, ...rest: unknown[]): Promise<unknown> => {
 		const name = commandName(command);
 		said.delete(name);
-		const result = exec(command, ...rest);
+		const result = name === "FETCH" ? exec(command, ...rest) : exec(command, ...rest).then(refuseNo);
 		result.catch((err: unknown) => {
 			// The connection was lost while imapflow waited as the server asked: the answer was a refusal all the same. Its words are gone.
-			if (getErrorField(err, "rejectedFrom") === "throttleAbort") said.set(name, { words: "", isWait: true });
+			if (getErrorField(err, "rejectedFrom") === "throttleAbort") {
+				said.set(name, { words: "", isWait: true });
+				if (err instanceof Error) waitError("", "", err);
+			}
 			if (!hasNoAnswer(err)) return;
 			const quoted = quotedWords(err, secret);
 			said.set(name, { words: quoted, isWait: isThrottled(err) });
@@ -212,6 +240,57 @@ export function askedToWait(client: object, command: RefusableCommand, undone?: 
 	const refusal = refusals.get(client)?.get(command);
 	return refusal?.isWait ? waitError(refusal.words, undone) : null;
 }
+
+/** Connections that were lost while imapflow waited as the server asked. */
+const lostWaiting = new WeakSet<object>();
+
+/** imapflow's wait after a command that the server asks to wait for, which its types leave out. It gives true when the connection was lost. */
+type WithWait = { throttleWait?: (ms: number) => Promise<boolean> };
+
+/**
+ * Keep whether a connection is lost while imapflow waits as the server asked, for lostError.
+ *
+ * @param client The client, not connected yet: a login can be asked to wait too.
+ */
+export function noteWaits(client: ImapFlow): void {
+	const connection = client as unknown as WithWait;
+	const wait = connection.throttleWait?.bind(client);
+	if (!wait) return;
+	/**
+	 * Waits as imapflow does.
+	 *
+	 * @param ms How long, in ms.
+	 * @return A promise of whether the connection was lost meanwhile.
+	 */
+	connection.throttleWait = async (ms: number): Promise<boolean> => {
+		const isLost = await wait(ms);
+		if (isLost) lostWaiting.add(client);
+		return isLost;
+	};
+}
+
+/** imapflow's codes for a lost connection. */
+const LOST_CODES = new Set<unknown>(["NoConnection", "EConnectionClosed"]);
+
+/**
+ * The error to give for one on a connection that was lost after the server had asked to wait. Each command after that fails only with
+ * "Connection not available", which doesn't say that trying again at once won't help.
+ *
+ * @param client The connection's client.
+ * @param err The error, as caught.
+ * @return An error that says that the server asks to wait, `err` its cause; `err` itself when it is another error, or the server
+ *   didn't ask.
+ */
+export const lostError = (client: object, err: unknown): unknown =>
+	lostWaiting.has(client) && LOST_CODES.has(getErrorField(err, "code")) && !isAskingToWait(err)
+		? waitError("", "", new ImapError("", { cause: err }))
+		: err;
+
+/** Whether the server asked to wait while a client logged in, and the connection was then lost. */
+export const wasLostWaiting = (client: object): boolean => lostWaiting.has(client);
+
+/** Whether an error, or the one behind it, says that the server asks to wait. */
+export const isAskingToWait = (err: unknown): boolean => refusalOf(err)?.isWait === true;
 
 /** What is known of a refusal by its error, or by the error that is its cause (openFolder's and saveMessage's). */
 const refusalOf = (err: unknown): Refusal | undefined =>

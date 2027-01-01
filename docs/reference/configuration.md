@@ -331,7 +331,7 @@ MOVE_TARGETS=Archive,Projects/2026,Newsletters
 ```
 
 - **Write each folder as `list_folders` shows it,** letter for letter, such as `INBOX.Archive`. Only `INBOX` counts in any letter case. Another folder is refused before the server connects, and the answer names the allowed ones, as the tool's description does.
-- **At most 50 folders,** with commas between them, so not one with a comma in its name. An empty list stops the server at startup, so that a slip never allows every folder. To allow every folder, remove the setting.
+- **At most 50 folders,** with commas between them, so put a name with a comma in it in double quotes: `MOVE_TARGETS=Archive,"Smith, Ann"`. What is between the quotes is taken as it is, also a space at the end. An empty list stops the server at startup, so that a slip never allows every folder. To allow every folder, remove the setting.
 - **On Gmail a label is a folder,** so `mark_email` can add only these labels too. It asks the mail server first whether it is Gmail, and changes nothing before the check.
 - **`delete_email` isn't covered.** It only moves emails to Trash. To take it away, leave it out of [`IMAP_TOOLS`](#fewer-tools-fewer-tokens). Drafts and sent emails aren't covered either: they are saved in their own folders.
 - **A folder made with `create_folder` isn't added** to the list.

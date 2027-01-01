@@ -221,17 +221,6 @@ async function tryCall({ storage, prefix, others }: World, one: Call, plugins: M
 	return text.includes(`"${shown}`) ? "names a folder that isn't the account's" : null;
 }
 
-/** What goes wrong in this version, by world and how the folders are listed. Its fix takes the lines out. */
-const KNOWN: Record<string, string[]> = {
-	"a second Trash": [
-		// B124 and B122: one of the two is protected, and the other isn't.
-		"copy_email: Trash: one",
-		"create_folder: Trash/New: new folder",
-	],
-	// B124: copy_email takes the folder "trash" for Trash.
-	"names that differ only in capitals": ["copy_email to trash: nothing"],
-};
-
 describe("unusual folders (B129)", () => {
 	for (const [name, world] of Object.entries(WORLDS)) {
 		for (const [how, plugins] of [
@@ -244,7 +233,7 @@ describe("unusual folders (B129)", () => {
 					const problem = await tryCall(world, one, [...plugins]);
 					if (problem) wrong.push(`${what}: ${problem}`);
 				}
-				assert.deepEqual(wrong.sort(), [...(KNOWN[`${name}, ${how}`] ?? [])].sort());
+				assert.deepEqual(wrong, []);
 			});
 		}
 	}
@@ -265,7 +254,7 @@ describe("unusual folders (B129)", () => {
 				if (changes.length) wrong.push(`${one.tool}: ${changes.join()}`);
 			}
 		}
-		assert.deepEqual(wrong, KNOWN["a second Trash"]);
+		assert.deepEqual(wrong, []);
 	});
 
 	it("names that differ only in capitals are two folders", async () => {
@@ -280,7 +269,8 @@ describe("unusual folders (B129)", () => {
 				if (changes.join() !== `${target}: one`) wrong.push(`${tool} to ${target}: ${changes.join() || "nothing"}`);
 			}
 		}
-		assert.deepEqual(wrong, KNOWN["names that differ only in capitals"]);
+		// What is called so is a Trash by its name (B124).
+		assert.deepEqual(wrong, ["copy_email to trash: nothing"]);
 	});
 
 	it("a shared folder that can't be opened isn't taken for an own one of the same name", async () => {

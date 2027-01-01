@@ -145,7 +145,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			const searchesFrom = searches.length;
 			const ok200 = await call(mcp, "mark_email", { uids: [...many.slice(0, 199), 3], seen: true });
 			assert.ok(!ok200.error, ok200.error);
-			assert.equal(searches.length - searchesFrom, 1, "one UID SEARCH checks all 200");
+			assert.equal(searches.length - searchesFrom, 2, "one UID SEARCH checks all 200, and one after the change");
 			assert.deepEqual(ok200.not_found, many.slice(31, 199), "200 entries are allowed; UIDs 32 to 199 are missing");
 		});
 
@@ -1084,6 +1084,90 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 		});
 	});
 
+	/** A plugin with which another program takes an email out of INBOX just before `command` comes for it. */
+	const takenBefore =
+		(command: string, uid: number): MockPlugin =>
+		(server) => {
+			const original = server.getCommandHandler(command) as CommandHandler;
+			server.setCommandHandler(command, (connection, parsed, data, callback) => {
+				const box = server.getMailbox("INBOX");
+				if (forUid(uid)(String(data))) box.messages = box.messages.filter((m) => m.uid !== uid);
+				return original(connection, parsed, data, callback);
+			});
+		};
+
+	for (const [layout, command] of [
+		["gmail", "UID MOVE"],
+		["plain", "UID COPY"],
+	] as const) {
+		it(`${layout}: an email that is gone just before its ${command} isn't called moved, and the rest go on (B139)`, async () => {
+			const { archive, trash } = LAYOUTS[layout];
+			for (const [tool, args, target] of [
+				["move_email", { target_folder: archive }, archive],
+				["delete_email", {}, trash],
+			] as const) {
+				await withServer(layout, [takenBefore(command, 15)], async (mcp, port) => {
+					const res = await call(mcp, tool, { uids: [13, 15, 17], ...args });
+					assert.deepEqual([res.moved, res.partial, res.not_attempted], [[13, 17], undefined, undefined]);
+					assert.deepEqual(res.failed, {
+						15:
+							"UID 15 is gone from its folder, and the server didn't say that it moved it: another program may have moved or " +
+							`deleted it just before. It may be in "${target}": look there`,
+					});
+					assert.equal((await inspect(port, target)).length, 2);
+				});
+				await withServer(layout, [takenBefore(command, 15)], async (mcp) => {
+					const { error } = await call(mcp, tool, { uid: 15, ...args });
+					assert.match(error, /^Error: UID 15 is gone from its folder, and the server didn't say that it moved it/);
+				});
+			}
+		});
+	}
+
+	it("a server with MOVE and without UIDPLUS gives no UIDs: its OK is believed", async () => {
+		await withServer("plain", ["MOVE"], async (mcp) => {
+			const res = await call(mcp, "move_email", { uids: [13, 15], target_folder: LAYOUTS.plain.archive });
+			assert.deepEqual([res.moved, res.failed, res.new_uids], [[13, 15], undefined, null]);
+		});
+	});
+
+	it("a permanent delete of an email that is gone at that moment is done: it is out of the folder", async () => {
+		await withServer(
+			"plain",
+			["UIDPLUS", takenBefore("UID STORE", 15)],
+			async (mcp) => {
+				const res = await call(mcp, "delete_email", { uid: 15, permanent: true });
+				assert.equal(res.deleted, true);
+			},
+			{ ALLOW_PERMANENT_DELETE: "true" },
+		);
+	});
+
+	it("marking an email that is gone at that moment is an error for one uid, and not_updated for uids (B139)", async () => {
+		await withServer("plain", [takenBefore("UID STORE", 15)], async (mcp) => {
+			const res = await call(mcp, "mark_email", { uids: [13, 15, 17], seen: true });
+			assert.deepEqual(
+				[res.updated, res.not_updated, res.reason],
+				[[13, 17], [15], "the email wasn't there any more after the change"],
+			);
+		});
+		await withServer("plain", [takenBefore("UID STORE", 15)], async (mcp) => {
+			assert.equal(
+				(await call(mcp, "mark_email", { uid: 15, seen: true })).error,
+				'Error: UID 15 is gone from "INBOX": another program moved or deleted it. The change may have been made before that, or not',
+			);
+		});
+	});
+
+	it("a connection lost while one uid is marked says that the change may have been made (B139)", async () => {
+		await withServer("plain", [dropOn("UID STORE", forUid(15))], async (mcp) => {
+			assert.equal(
+				(await call(mcp, "mark_email", { uid: 15, flagged: true })).error,
+				"Error: The connection was lost while UID 15 was marked. The change may have been made; marking it again is safe",
+			);
+		});
+	});
+
 	it("a connection lost mid-mark keeps what was marked: that UID not_updated, the rest not_attempted", async () => {
 		await withServer("gmail", [dropOn("UID STORE", forUid(5))], async (mcp, port) => {
 			const res = await call(mcp, "mark_email", { uids: [3, 5, 7, 9], flagged: true });
@@ -1298,7 +1382,9 @@ describe("delete_email permanent=true on Gmail goes by way of Trash (B100)", () 
 					assert.deepEqual([res.deleted, res.partial], [false, true]);
 					assert.equal(
 						res.source_message,
-						`moved to "${TRASH}", but not removed there: its UID there isn't certain (do not retry)`,
+						what === "none"
+							? `gone from "INBOX", and maybe in "${TRASH}": Gmail didn't give its UID there, so nothing was removed there (do not retry)`
+							: `moved to "${TRASH}", but not removed there: its UID there isn't certain (do not retry)`,
 					);
 					assert.deepEqual(await subjects(port, TRASH), ["Message 3", "Message 5"], "both are still in Trash");
 					assert.ok(!commands.slice(from).some((line) => /STORE|EXPUNGE/i.test(line)));

@@ -32,13 +32,16 @@ export function checkMoveTarget(config: Pick<AccountConfig, "moveTargets">, fold
  * What a tool's description says of MOVE_TARGETS.
  *
  * @param config The tool list's config: the account's list, or every account's when they are the same, or each one's that has it.
+ * @param allowed What it allows; the targets of a move or a copy unless another is given.
  * @return The sentence, with a leading space; "" when no account has the setting.
  */
-export function moveTargetsHint(config: Pick<ToolConfig, "moveTargets" | "accountMoveTargets">): string {
+export function moveTargetsHint(
+	config: Pick<ToolConfig, "moveTargets" | "accountMoveTargets">,
+	allowed = "only these folders as the target",
+): string {
 	const { moveTargets, accountMoveTargets } = config;
-	if (moveTargets)
-		return ` The user's MOVE_TARGETS allows only these folders as the target, written just so: ${quoted(moveTargets)}.`;
+	if (moveTargets) return ` The user's MOVE_TARGETS allows ${allowed}, written just so: ${quoted(moveTargets)}.`;
 	if (!accountMoveTargets?.length) return "";
 	const each = accountMoveTargets.map(({ account, folders }) => `for ${account} ${quoted(folders)}`).join("; ");
-	return ` The user's MOVE_TARGETS allows only these folders as the target, written just so: ${each}.`;
+	return ` The user's MOVE_TARGETS allows ${allowed}, written just so: ${each}.`;
 }

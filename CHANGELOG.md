@@ -27,6 +27,15 @@ Fixes only: each fault that a second review of 3.1.0 and new tests of every tool
 - When a shared folder is gone by the time a reply is sent, the email with that number in your own folder of the same name is no longer marked as answered. (B115)
 - `list_folders` with `counts` says when a folder isn't there any more, and never gives one folder the numbers of another, or numbers that came before a refusal. After the mail server asked to wait, no other folder is counted, and
   no folder is opened for its keywords. A connection that the server closes fails the call, instead of giving a list without counts. (B120)
+- **An email that is gone just before it is copied, moved or deleted is no longer called copied or moved.** Mail servers answer `OK` for it, and nothing may be in the other folder. The result now says so, and where to look. `mark_email` says it too. (B124, B139)
+- **A second Trash or Spam folder is protected like the first:** `create_folder` made folders inside it, and `copy_email` copied into it, and on Gmail out of it. (B122, B124)
+- **The mail server asks to wait and then closes the connection:** every tool says so now, and no longer only "Connection not available". (B124, B139)
+- When the connection is lost while a folder is made or one email is marked, the error says that it may have been done, and that doing it again is safe. (B139)
+- `create_folder` uses the separator of the place where the folder goes, and makes `Archive.Notes` there when `Archive.` is another prefix of your own folders. It refuses a path that could be in two places, and half of a character. A folder whose name
+  starts with a backslash can be made and opened. (B122)
+- `copy_email` no longer takes a folder for another whose name differs only in capitals, when the mail server lists both. After a broken answer it says that the copy may be there. (B124)
+- `MOVE_TARGETS`: a control character or a line break at the edge of an entry stops the start, instead of being cut off. An entry in double quotes is taken as it is, for a name with a comma in it or a space at its end. The description of
+  `mark_email` names the labels that can be added on Gmail. (B123)
 
 ## [3.1.0] - 2026-12-31
 

@@ -23,7 +23,7 @@ Groups that touch the same code are built together, so that they are reviewed on
 |---|---|---|---|---|
 | 1 | B129 | The shared tests | Yes, at the owner's word | Approved, #151 |
 | 2 | B115, B120 | Folders that others share, and the folders' counts | Yes | Approved, #152 |
-| 3 | B122, B123, B124, B139 | Making folders, moving and copying; what a lost connection or a vanished email leaves | Yes | |
+| 3 | B122, B123, B124, B139 | Making folders, moving and copying; what a lost connection or a vanished email leaves | Yes | In review |
 | 4 | B138 | The smoke test | Yes | |
 | 5 | B131, B118, B119, B126 | Checking an account, counting and finding | No | |
 | 6 | B121, B134, B135, B136 | Drafts, sending and the audit log | Yes | |
@@ -278,6 +278,7 @@ None yet.
 | D100 | 2026-12-31 | The owner ("Add both"): a change that moves, copies, deletes or sends email gets a second full review by another model, GPT-6.2 Sol at medium without helpers. [REVIEWS.md](REVIEWS.md#the-second-review-of-what-moves-copies-deletes-or-sends) has how. |
 | D101 | 2026-12-31 | Claude: the 23 groups are built in ten pull requests, by the code they touch, and the smoke test isn't run on a real mailbox before B138 is fixed. |
 | D102 | 2026-12-31 | Claude: what the shared tests find in 3.1.0 is fixed in 3.1.1 too (D97), as B139, with the pull requests that touch the same code. |
+| D103 | 2027-01-01 | Claude: an `OK` to a `MOVE` counts only with the new UID (`COPYUID`), on a server with UIDPLUS, which must give it (RFC 6851). Without it the email may have been gone already, so it is reported as failed: "It may be in …: look there". A server without UIDPLUS is believed. |
 
 ## Close
 

@@ -12,23 +12,12 @@ const AT_ONCE = 8;
  * the tests also fail for a line that is no longer true.
  */
 const KNOWN: Record<string, string[]> = {
-	B116: [
-		"mark_email, a keyword for a list: asks to wait at UID STORE#2 (full): goes on with the next one though the server asked to wait",
-		"mark_email, a keyword off for a list: asks to wait at UID STORE#2 (full): goes on with the next one though the server asked to wait",
-		"mark_email, a keyword off: email gone at UID STORE#1 (full): says that it is done, and it isn't",
-		"mark_email, a keyword: email gone at UID STORE#1 (full, gmail): says that it is done, and it isn't",
-	],
 	B117: [
 		"get_thread: mailbox rebuilt at EXAMINE#2 (full): gives an email as it isn't",
 		"get_thread: mailbox rebuilt at EXAMINE#3 (gmail): gives an email as it isn't",
 		"get_thread: mailbox rebuilt at EXAMINE#4 (full, gmail): gives an email as it isn't",
 		"get_thread: mailbox rebuilt at EXAMINE#6 (full): gives an email as it isn't",
 		"get_thread: mailbox rebuilt at EXAMINE#7 (full): gives an email as it isn't",
-	],
-	B124: [
-		"copy_email, a list: email gone at UID COPY#1 (full): says that it is done, and it isn't",
-		"copy_email, a list: email gone at UID COPY#2 (full): says that it is done, and it isn't",
-		"copy_email: email gone at UID COPY#1 (full, gmail, plain): says that it is done, and it isn't",
 	],
 	B126: [
 		"list_emails, texts: mailbox rebuilt at EXAMINE#2 (full): gives an email as it isn't",
@@ -45,21 +34,6 @@ const KNOWN: Record<string, string[]> = {
 		"create_draft, a forward: lost after at APPEND#1 (full): doesn't say that something was changed",
 		"create_draft, a reply: lost after at APPEND#1 (full): doesn't say that something was changed",
 		"create_draft: lost after at APPEND#1 (full, plain): doesn't say that something was changed",
-		"create_folder: lost after at CREATE#1 (full): doesn't say that something was changed",
-		"delete_email, a list: email gone at UID COPY#1 (plain): says that it is done, and it isn't",
-		"delete_email, a list: email gone at UID COPY#2 (plain): says that it is done, and it isn't",
-		"delete_email, a list: email gone at UID MOVE#1 (full): says that it is done, and it isn't",
-		"delete_email, a list: email gone at UID MOVE#2 (full): says that it is done, and it isn't",
-		"delete_email, a list: email gone at UID STORE#1 (plain): says that it is done, and it isn't",
-		"delete_email, a list: email gone at UID STORE#2 (plain): says that it is done, and it isn't",
-		"delete_email, for good: email gone at UID MOVE#1 (gmail): says that it is done, and it isn't",
-		"delete_email: email gone at LIST#2 (full): says that it is done, and it isn't",
-		"delete_email: email gone at LIST#3 (plain): says that it is done, and it isn't",
-		"delete_email: email gone at LIST#4 (plain): says that it is done, and it isn't",
-		"delete_email: email gone at LSUB#2 (full, plain): says that it is done, and it isn't",
-		"delete_email: email gone at UID COPY#1 (plain): says that it is done, and it isn't",
-		"delete_email: email gone at UID MOVE#1 (full): says that it is done, and it isn't",
-		"delete_email: email gone at UID STORE#1 (plain): says that it is done, and it isn't",
 		"get_email, by Message-ID: asks to wait at UID SEARCH#4 (full): doesn't say that the server asked to wait",
 		"get_email, by Message-ID: mailbox rebuilt at EXAMINE#5 (full): leaves something out, or has it wrong, and doesn't say so",
 		"get_email, by Message-ID: refused at UID FETCH#1 (full): doesn't say that the server refused",
@@ -73,20 +47,6 @@ const KNOWN: Record<string, string[]> = {
 		"list_emails, texts: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
 		"list_emails: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
 		"list_emails: email gone at UID FETCH#2 (full): gives an email as it isn't",
-		"mark_email, a list: email gone at UID STORE#1 (full): says that it is done, and it isn't",
-		"mark_email: email gone at UID STORE#1 (full): says that it is done, and it isn't",
-		"mark_email: email gone at UID STORE#2 (full): says that it is done, and it isn't",
-		"mark_email: lost after at UID STORE#1 (full): doesn't say that something was changed",
-		"mark_email: lost in the answer at UID STORE#1 (full): doesn't say that something was changed",
-		"move_email, a list: email gone at UID COPY#1 (plain): says that it is done, and it isn't",
-		"move_email, a list: email gone at UID COPY#2 (plain): says that it is done, and it isn't",
-		"move_email, a list: email gone at UID MOVE#1 (full): says that it is done, and it isn't",
-		"move_email, a list: email gone at UID MOVE#2 (full): says that it is done, and it isn't",
-		"move_email, a list: email gone at UID STORE#1 (plain): says that it is done, and it isn't",
-		"move_email, a list: email gone at UID STORE#2 (plain): says that it is done, and it isn't",
-		"move_email: email gone at UID COPY#1 (plain): says that it is done, and it isn't",
-		"move_email: email gone at UID MOVE#1 (full): says that it is done, and it isn't",
-		"move_email: email gone at UID STORE#1 (plain): says that it is done, and it isn't",
 		"search_emails, all folders: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
 		"search_emails, attachments: email gone at UID FETCH#3 (full): gives an email as it isn't",
 		"search_emails: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
@@ -94,26 +54,11 @@ const KNOWN: Record<string, string[]> = {
 		"send_draft, a reply: email gone at UID STORE#2 (full): says that it is done, and it isn't",
 		"send_draft, a reply: lost after at UID STORE#2 (full): doesn't say that something was changed",
 		"send_draft, a reply: lost in the answer at UID STORE#2 (full): doesn't say that something was changed",
-		"send_draft: email gone at APPEND#1 (plain): says that it is done, and it isn't",
-		"send_draft: email gone at LIST#3 (plain): says that it is done, and it isn't",
-		"send_draft: email gone at LIST#4 (plain): says that it is done, and it isn't",
-		"send_draft: email gone at LSUB#2 (plain): says that it is done, and it isn't",
-		"send_draft: email gone at SELECT#1 (plain): says that it is done, and it isn't",
-		"send_draft: email gone at UID STORE#1 (plain): says that it is done, and it isn't",
 		"send_email, a reply: email gone at UID STORE#1 (full): says that it is done, and it isn't",
 		"send_email, a reply: lost after at UID STORE#1 (full): doesn't say that something was changed",
 		"send_email, a reply: lost in the answer at UID STORE#1 (full): doesn't say that something was changed",
-		"update_draft: email gone at APPEND#1 (plain): says that it is done, and it isn't",
-		"update_draft: email gone at SELECT#1 (plain): says that it is done, and it isn't",
-		"update_draft: email gone at UID SEARCH#1 (plain): says that it is done, and it isn't",
-		"update_draft: email gone at UID STORE#1 (plain): says that it is done, and it isn't",
 		"update_draft: lost after at APPEND#1 (full, plain): doesn't say that something was changed",
 	],
-};
-
-/** The same for what has one cause in every tool, as a pattern. */
-const KNOWN_EVERYWHERE: Record<string, RegExp> = {
-	B124: /^.*: asks to wait, closes at .*: doesn't say that the server asked to wait$/,
 };
 
 /** Does every job, AT_ONCE of them at a time; a job may add more. */
@@ -157,12 +102,6 @@ async function faultsIn(cases: Record<string, FaultCase>): Promise<string[]> {
 
 /** Checks that what is wrong is what is known, and nothing else. */
 function assertKnown(wrong: string[], cases: Record<string, FaultCase>): void {
-	const everywhere = Object.values(KNOWN_EVERYWHERE);
-	for (const [group, pattern] of Object.entries(KNOWN_EVERYWHERE))
-		assert.ok(
-			wrong.some((line) => pattern.test(line)),
-			`${group} is fixed: take it off KNOWN_EVERYWHERE`,
-		);
 	const names = Object.keys(cases);
 	const everyName = [...Object.keys(CHANGING), ...Object.keys(READING)];
 	for (const line of Object.values(KNOWN).flat())
@@ -170,10 +109,7 @@ function assertKnown(wrong: string[], cases: Record<string, FaultCase>): void {
 	const known = Object.values(KNOWN)
 		.flat()
 		.filter((line) => names.includes(line.slice(0, line.indexOf(": "))));
-	assert.deepEqual(
-		wrong.filter((line) => !everywhere.some((pattern) => pattern.test(line))),
-		known.sort(),
-	);
+	assert.deepEqual(wrong, known.sort());
 }
 
 describe("when something goes wrong (B129)", () => {

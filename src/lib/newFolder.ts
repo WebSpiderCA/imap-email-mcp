@@ -9,13 +9,16 @@ import type { ImapFlow, ListResponse } from "imapflow";
 import type { AccountConfig } from "../types/index.ts";
 import { ImapError, InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
-import { resolveSpecialFolder } from "./imapClient.ts";
-import { isRefusal, isThrottled, refusalWords } from "./refusals.ts";
-import { isNamedShared, ownerOf, resolveFolder } from "./sharedFolders.ts";
+import { askedToWait, isRefusal, isThrottled, refusalWords } from "./refusals.ts";
+import { firstPrefix, isNamedShared, morePrefixOf, ownerOf, resolveFolder, separatorOf } from "./sharedFolders.ts";
+import { asListed, refusedUse } from "./specialFolders.ts";
 import { parseFolder } from "./validation.ts";
 
-/** What stands for any name in IMAP's LIST, so that a folder called so could not be told from others; and control characters. */
-const NOT_IN_A_NAME = /[*%\p{Cc}]/u;
+/**
+ * What stands for any name in IMAP's LIST, so that a folder called so could not be told from others; control characters; and half of
+ * a character (a surrogate alone), in whose place another one would be sent.
+ */
+const NOT_IN_A_NAME = /[*%\p{Cc}\p{Cs}]/u;
 
 /** What most people write between the parts of a path, and what most servers take there. */
 const USUAL_SEPARATOR = "/";
@@ -33,11 +36,12 @@ export type NewFolder = {
  * The path of a folder to make, as far as it can be checked before any connection.
  *
  * @param value The argument as the client gave it (untrusted: any type).
- * @return The path as given. Throws InputError when it is missing, isn't text, or has `*`, `%` or a control character.
+ * @return The path as given. Throws InputError when it is missing, isn't text, or has `*`, `%`, a control character or half of one.
  */
 export function parseNewFolder(value: unknown): string {
 	const path = parseFolder(value, undefined, "path");
-	if (NOT_IN_A_NAME.test(path)) throw new InputError("path can't have *, % or a control character in it");
+	if (NOT_IN_A_NAME.test(path))
+		throw new InputError("path can't have *, %, a control character or half of a character in it");
 	return path;
 }
 
@@ -69,25 +73,23 @@ function checkParts(path: string, separator: string | null): void {
 }
 
 /**
- * A path with its folders that are there written as the server lists them. "inbox.projects.x" would else make a second "projects" on a
- * server that tells the cases apart, or an "INBOX.inbox" where the account's folders start with "INBOX.".
+ * Refuse a path under another of the account's own prefixes where the first has folders of that name too.
  *
- * @param listed The folders that are there.
- * @param separator The server's separator; null when it has none.
- * @param path The path, as given or with the server's prefix.
- * @return The path, with the longest part that is a listed folder in any case as listed; the same path when none is.
+ * @param client The connected client.
+ * @param listed The account's folders.
+ * @param path The path as given.
+ * @param prefix The prefix that it starts with.
  */
-function asListed(listed: readonly ListResponse[], separator: string | null, path: string): string {
-	if (!separator) return path;
-	// Not every server lists INBOX, but each has it.
-	const paths = [...listed.map((box) => box.path), "INBOX"];
-	const parts = path.split(separator);
-	for (let length = parts.length; length > 0; length--) {
-		const start = parts.slice(0, length).join(separator);
-		const found = paths.find((one) => one === start) ?? paths.find((one) => one.toLowerCase() === start.toLowerCase());
-		if (found) return [found, ...parts.slice(length)].join(separator);
-	}
-	return path;
+function checkFirst(client: ImapFlow, listed: readonly ListResponse[], path: string, prefix: string): void {
+	const first = firstPrefix(client);
+	const separator = separatorOf(client, listed, first);
+	// The prefix ends with its own separator, where it has one.
+	const own = separatorOf(client, [], prefix);
+	const top = first + (own && prefix.endsWith(own) ? prefix.slice(0, -own.length) : prefix);
+	if (!first || !listed.some((box) => box.path === top || (separator && box.path.startsWith(top + separator)))) return;
+	throw new InputError(
+		`"${path}" could be in two places: as "${first}${path}", or as "${path}" beside it. For the first, give its whole path. Nothing was made`,
+	);
 }
 
 /**
@@ -109,10 +111,15 @@ export async function createFolder(
 	path: string,
 ): Promise<NewFolder> {
 	const listed = await client.list();
-	const separator = listed.find((box) => box.delimiter)?.delimiter ?? null;
+	const separator = separatorOf(client, listed, path);
 	// Before and after the server's prefix is added, since the path may have it already, in another case.
 	const named = asListed(listed, separator, path);
-	const wanted = asListed(listed, separator, await resolveFolder(client, named));
+	const more = morePrefixOf(client, named);
+	if (more) checkFirst(client, listed, path, more);
+	/** A name's path on the server. One under another of the account's own prefixes is a whole path, also when there is none yet. */
+	const pathOf = async (name: string): Promise<string> =>
+		morePrefixOf(client, name) ? name : resolveFolder(client, name);
+	const wanted = asListed(listed, separator, await pathOf(named));
 	/** The listed folder of this path, in any case: most servers take the two for one, and where not, one of them is a slip. */
 	const existing = (): ListResponse | undefined => {
 		const usable = listed.filter((box) => !hasFlag(box.flags, "\\Noselect") && !hasFlag(box.flags, "\\NonExistent"));
@@ -121,24 +128,17 @@ export async function createFolder(
 		);
 	};
 	// Also as it was given: "shared/x" is another user's, even when the account has a "Shared" of its own.
-	const given = await resolveFolder(client, path);
+	const given = await pathOf(path);
 	if ([path, named].some((one) => isNamedShared(client, one)) || [given, wanted].some((one) => ownerOf(client, one))) {
 		throw new InputError(
 			`"${path}" is outside this account's own folders, where others would see it. Nothing was made`,
 		);
 	}
-	// The one that is set, and also the server's own: that one is emptied whatever the setting says.
-	const trashes = [await resolveSpecialFolder(client, config, "trash")];
-	if (config.folders.trash)
-		trashes.push(await resolveSpecialFolder(client, { folders: { ...config.folders, trash: null } }, "trash"));
-	for (const trash of trashes) {
-		if (!trash || !separator) continue;
-		const inTrash = (await resolveFolder(client, trash)).toLowerCase() + separator;
-		if (wanted.toLowerCase().startsWith(inTrash)) {
-			throw new InputError(
-				`"${path}" is inside Trash ("${trash}"), which is emptied by many mail servers. Nothing was made`,
-			);
-		}
+	const special = await refusedUse(client, config, listed, wanted);
+	if (special?.use === "Trash" && special.isInside) {
+		throw new InputError(
+			`"${path}" is inside Trash ("${special.name}"), which is emptied by many mail servers. Nothing was made`,
+		);
 	}
 	const found = existing();
 	if (found) return { path: found.path, created: false, already_existed: true, separator };
@@ -148,6 +148,12 @@ export async function createFolder(
 		const { created } = await client.mailboxCreate(wanted);
 		return { path: wanted, created, ...(created ? {} : { already_existed: true }), separator };
 	} catch (err) {
+		if (!client.usable && !askedToWait(client, "CREATE")) {
+			throw new ImapError(
+				`The connection was lost while the folder "${path}" was made. It may have been made: see list_folders. Making it again is safe`,
+				{ cause: err },
+			);
+		}
 		if (!isRefusal(err) || isThrottled(err)) throw err;
 		throw new ImapError(`Could not create the folder "${path}": the mail server refused${refusalWords(err)}`, {
 			cause: err,

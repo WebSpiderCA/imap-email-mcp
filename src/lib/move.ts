@@ -8,16 +8,16 @@
 import type { ImapFlow } from "imapflow";
 
 import type { BulkMoveResult } from "../types/index.ts";
-import { ImapError, InputError } from "./errors.ts";
+import { getErrorField, getErrorMessage, ImapError, InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
 import { askedToWait, serverSaid, wasRefused, withWords } from "./refusals.ts";
 
 /**
- * A failed tryMove as moveMany's catch reads it: tryMove's own refusal is an ImapError marked `unchanged: true`, and
+ * A failed tryMove as moveMany's catch reads it: tryMove's own errors are ImapErrors marked `isWorded: true`, and
  * imapflow rejects with Errors, but a caught value is unknown, so each field is read as unknown. Not null or undefined:
- * the catch reads `unchanged` without `?.`, so a thrown null or undefined throws TypeError there, as the JavaScript
+ * the catch reads `isWorded` without `?.`, so a thrown null or undefined throws TypeError there, as the JavaScript
  * did.
  */
 type ErrorFields = Record<string, unknown>;
@@ -31,6 +31,26 @@ type ErrorFields = Record<string, unknown>;
  */
 const lostWhileMoving = (uid: number, target: string): string =>
 	`The connection was lost while moving UID ${uid} to "${target}" (its state is unknown: check both folders before retrying)`;
+
+/**
+ * The error for a message that is gone from its folder while nothing says that the server moved it: it answers OK for a message
+ * that another program has just taken away too, and does nothing.
+ *
+ * @param uid The message's UID.
+ * @param target The folder it was to be moved to.
+ * @return The error, which a bulk move reports for this UID before it goes on.
+ */
+const notSeenMoved = (uid: number, target: string): Error =>
+	Object.assign(
+		new ImapError(
+			`UID ${uid} is gone from its folder, and the server didn't say that it moved it: another program may have moved or ` +
+				`deleted it just before. It may be in "${target}": look there`,
+		),
+		{ isWorded: true, isGone: true },
+	);
+
+/** Whether an error of moveOne is notSeenMoved's. */
+export const isNotSeenMoved = (err: unknown): boolean => getErrorField(err, "isGone") === true;
 
 /** What moveOne resolves to: the message's UID in the target folder (null without COPYUID), and the original's state. */
 type MoveOutcome = { newUid: number | null; original: OriginalState };
@@ -51,7 +71,7 @@ type MoveOutcome = { newUid: number | null; original: OriginalState };
 export async function removeOne(client: ImapFlow, uid: number): Promise<OriginalState> {
 	const state = await tryRemove(client, uid);
 	// imapflow gives a lost connection as a refusal too: the server may have done it before that.
-	return state === "not-flagged" && !client.usable ? "unknown" : state;
+	return state === "not-flagged" && !client.usable && !askedToWait(client, "STORE") ? "unknown" : state;
 }
 
 /**
@@ -70,7 +90,8 @@ async function tryRemove(client: ImapFlow, uid: number): Promise<Exclude<Origina
 		return originalState(client, uid, wasRefused(client, "EXPUNGE") ? "flagged-deleted" : "not-flagged");
 	}
 	const ok = await client.messageFlagsAdd(String(uid), ["\\Deleted"], { uid: true });
-	return ok ? "flagged-deleted" : "not-flagged";
+	// The server says OK to a STORE on a message that is gone too.
+	return ok ? originalState(client, uid, "flagged-deleted") : "not-flagged";
 }
 
 /**
@@ -83,11 +104,11 @@ async function tryRemove(client: ImapFlow, uid: number): Promise<Exclude<Origina
  * @return A promise that resolves to `removed` when a UID FETCH of its flags finds no message, `flagged-deleted` when
  *   it has \Deleted, else `not-flagged`; and `unread` when the fetch fails. Never rejects.
  */
-async function originalState(
+export async function originalState<Unread extends string = "not-flagged">(
 	client: Pick<ImapFlow, "fetchOne">,
 	uid: number,
-	unread: Exclude<OriginalState, "unknown"> = "not-flagged",
-): Promise<Exclude<OriginalState, "unknown">> {
+	unread: Unread = "not-flagged" as Unread,
+): Promise<Exclude<OriginalState, "unknown"> | Unread> {
 	try {
 		const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
 		if (!msg) return "removed";
@@ -162,6 +183,8 @@ export const originalMessage = (
  * otherwise only the \Deleted flag: a plain EXPUNGE would also purge every other \Deleted message in the folder).
  * A refused MOVE falls through to the copy: RFC 6851 §3.3 says each message SHOULD be moved or unaffected even
  * after a NO, and the original is checked first, so a move that did happen isn't copied again.
+ * An OK alone doesn't say that the message was there. COPYUID does, which a server with UIDPLUS gives (RFC 6851 §4.3); else, for a
+ * COPY, that it still is there afterwards. A MOVE without UIDPLUS leaves nothing to tell it by, and is believed.
  * UID COPY and UID STORE are core IMAP4rev1: RFC 3501 §6.4.8, "UID Command", prefixes COPY, FETCH, STORE
  * or SEARCH. UIDPLUS (RFC 4315) adds only UID EXPUNGE and the APPENDUID/COPYUID response codes. hasCap counts
  * IMAP4rev2's folded MOVE and UIDPLUS, so removeOne's flag-only path is for sessions without UIDPLUS, whether MOVE
@@ -171,8 +194,8 @@ export const originalMessage = (
  * @param uid The message's UID, already through parseUid: every MOVE, COPY, STORE and EXPUNGE names it alone.
  * @param target The folder to move it to.
  * @return A promise that resolves to the new UID (null without COPYUID, or when its map has no entry for this UID)
- *   and the original's state, as removeOne names it: `removed` after a MOVE, and after a refused MOVE that
- *   originalState finds did happen (then nothing is copied). Rejects with an ImapError marked `unchanged: true` when
+ *   and the original's state, as removeOne names it: `removed` after a MOVE. Rejects with an ImapError marked `isWorded: true` when the
+ *   message is gone and nothing says that it was moved (notSeenMoved), and when
  *   the COPY is refused ("Server refused to move or copy UID …" after a refused MOVE, "to copy" without MOVE; "nothing
  *   changed"); with imapflow's error when the MOVE or COPY rejects; and as removeOne rejects. Once the copy exists, a
  *   refused removal is reported as the original's state, never thrown, so a retry can't duplicate the message. With the
@@ -182,27 +205,33 @@ async function tryMove(client: ImapFlow, uid: number, target: string): Promise<M
 	const triedMove = hasCap(client, "MOVE");
 	if (triedMove) {
 		const res = await client.messageMove(String(uid), target, { uid: true });
-		if (res) return { newUid: res.uidMap?.get?.(uid) || null, original: "removed" };
+		const newUid = (res && res.uidMap?.get?.(uid)) || null;
+		if (res && (newUid || !hasCap(client, "UIDPLUS"))) return { newUid, original: "removed" };
+		if (res) throw notSeenMoved(uid, target);
 		// Read now, before the next command. A server that asks to wait would only do so again for the copy.
 		const wait = askedToWait(client, "MOVE", `UID ${uid} was not moved`);
-		if ((await originalState(client, uid)) === "removed") return { newUid: null, original: "removed" };
-		if (wait) throw Object.assign(wait, { unchanged: true, stop: true });
+		if ((await originalState(client, uid)) === "removed") throw notSeenMoved(uid, target);
+		if (wait) throw Object.assign(wait, { isWorded: true, stop: true });
 	}
 	const res = await client.messageCopy(String(uid), target, { uid: true });
 	if (!res) {
 		const wait = askedToWait(client, "COPY", `UID ${uid} was not moved`);
-		if (wait) throw Object.assign(wait, { unchanged: true, stop: true });
-		// unchanged: a bulk move reports this UID as failed and goes on with the next
+		if (wait) throw Object.assign(wait, { isWorded: true, stop: true });
+		// Not a refusal: the server's answer couldn't be read, and it may have made the copy.
+		if (client.usable && !wasRefused(client, "COPY"))
+			throw new ImapError(`The server's answer to the copy of UID ${uid} to "${target}" couldn't be read`);
+		// isWorded: a bulk move reports this UID as failed and goes on with the next
 		throw Object.assign(
 			new ImapError(
 				`Server refused to ${triedMove ? "move or copy" : "copy"} UID ${uid} to "${target}"${serverSaid(client, "COPY")}; nothing changed`,
 			),
-			{ unchanged: true },
+			{ isWorded: true },
 		);
 	}
 	// The copy exists now: a refusal, or a connection lost from here on, is reported instead of thrown, so a retry can't
 	// duplicate the message.
 	const newUid = res.uidMap?.get?.(uid) || null;
+	if (!newUid && (await originalState(client, uid)) === "removed") throw notSeenMoved(uid, target);
 	try {
 		return { newUid, original: await removeOne(client, uid) };
 	} catch (err) {
@@ -225,7 +254,13 @@ export async function moveOne(client: ImapFlow, uid: number, target: string): Pr
 	try {
 		return await tryMove(client, uid, target);
 	} catch (err) {
-		if (client.usable) throw err;
+		// A request to wait is an answer: nothing was done, also when the connection was lost after it.
+		if (client.usable || (err as ErrorFields).stop) {
+			if ((err as ErrorFields).isWorded || err instanceof InputError) throw err;
+			throw new ImapError(`${getErrorMessage(err)} (its state is unknown: check both folders before retrying)`, {
+				cause: err,
+			});
+		}
 		throw new ImapError(lostWhileMoving(uid, target), { cause: err });
 	}
 }
@@ -309,8 +344,8 @@ export async function moveMany(
 		} catch (err) {
 			const failure = err as ErrorFields;
 			// "nothing changed" is only sure while the connection is up: a refusal read off a dropped one may not be one
-			if (failure.unchanged && client.usable) {
-				// Only tryMove's own refusal is marked unchanged, and its message is text
+			if (failure.isWorded && (client.usable || failure.stop)) {
+				// Only tryMove's own errors are marked isWorded, and their message is text
 				failed[uid] = failure.message as string;
 				if (!failure.stop) continue;
 				notAttempted = present.slice(i + 1);

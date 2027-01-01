@@ -10,6 +10,48 @@ import type { ImapFlow } from "imapflow";
 import { getErrorField, ImapError } from "./errors.ts";
 import { isRefusal, refusalWords } from "./refusals.ts";
 
+/** The commands that imapflow sends a folder's name with as an atom, without "UID", and where it is among the arguments. */
+const NAME_AT: Record<string, number> = {
+	APPEND: 0,
+	COPY: 1,
+	CREATE: 0,
+	EXAMINE: 0,
+	MOVE: 1,
+	SELECT: 0,
+	STATUS: 0,
+	SUBSCRIBE: 0,
+};
+
+/** imapflow's exec, which runs one command; imapflow marks it internal, so its published types leave it out. */
+type ExecClient = { exec: (command: string, attributes: unknown, ...rest: unknown[]) => Promise<unknown> };
+
+/**
+ * Send a folder's name that starts with a backslash in quotes. imapflow takes it for a flag, such as \\Seen, and sends it as it is,
+ * which isn't valid for a name.
+ *
+ * @param client The client, before or after the login.
+ */
+export function quoteFolderNames(client: ImapFlow): void {
+	const connection = client as unknown as ExecClient;
+	const exec = connection.exec.bind(client);
+	/**
+	 * Runs a command as imapflow does.
+	 *
+	 * @param command The command, such as `UID COPY`.
+	 * @param attributes Its arguments; a folder's name among them is changed, if need be.
+	 * @param rest imapflow's other arguments, passed on as they are.
+	 * @return imapflow's own promise.
+	 */
+	connection.exec = (command, attributes, ...rest) => {
+		const name = Array.isArray(attributes)
+			? (attributes[NAME_AT[command.replace(/^UID /, "")] ?? -1] as { value?: unknown } | undefined)
+			: undefined;
+		if (typeof name?.value !== "string" || !name.value.startsWith("\\")) return exec(command, attributes, ...rest);
+		const quoted = (attributes as unknown[]).map((one) => (one === name ? { ...name, type: "STRING" } : one));
+		return exec(command, quoted, ...rest);
+	};
+}
+
 /**
  * Open a folder, with an error that names it when the server refuses: a mistyped name is the commonest reason. The
  * server's own words follow (refusalWords): of the LIST that imapflow sends first, or of the SELECT.

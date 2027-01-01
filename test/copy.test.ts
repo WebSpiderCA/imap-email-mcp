@@ -21,6 +21,7 @@ async function connected(
 	t: TestContext,
 	plugins: (string | MockPlugin)[] = ["UIDPLUS"],
 	env: Record<string, string> = {},
+	more: Record<string, MockFolder> = {},
 ): Promise<{ mcp: Client; sent: string[]; port: number }> {
 	const sent: string[] = [];
 	const server = hoodiecrow({
@@ -33,6 +34,7 @@ async function connected(
 					Parent: { flags: ["\\Noselect"] },
 					Bin: { ...holding("binned"), "special-use": "\\Trash", folders: { Inner: {} } },
 					Junk: { ...holding("junked"), "special-use": "\\Junk" },
+					...more,
 					"[Gmail]": { flags: ["\\Noselect"], folders: { Starred: {}, "All Mail": { "special-use": "\\All" } } },
 				},
 			},
@@ -121,6 +123,80 @@ describe("copy_email (B108)", () => {
 		assert.deepEqual(sent, []);
 	});
 
+	it("every Trash and Spam folder counts: each that is flagged so, and each that is called so at the top", async (t) => {
+		const more = {
+			Old: { ...holding("old"), flags: ["\\Trash"] },
+			Trash: {},
+			Spam: holding("spam"),
+			Work: { folders: { Trash: {} } },
+		};
+		const { mcp, sent } = await connected(t, ["UIDPLUS"], {}, more);
+		for (const [target, message] of [
+			["Old", /"Old" is Trash, or inside it/],
+			["Trash", /"Trash" is Trash, or inside it/],
+			["Spam", /"Spam" is Spam, or inside it/],
+			["Bin", /"Bin" is Trash, or inside it/],
+		] as const)
+			assert.match((await call(mcp, "copy_email", { uid: 1, target_folder: target })).error, message);
+		assert.deepEqual(sent, []);
+		assert.equal((await call(mcp, "copy_email", { uid: 1, target_folder: "Work/Trash" })).copied, true);
+		const gmail = await connected(t, ["UIDPLUS", "X-GM-EXT-1"], {}, more);
+		for (const folder of ["Old", "Spam"])
+			assert.match(
+				(await call(gmail.mcp, "copy_email", { uids: [1], folder, target_folder: "Archive" })).error,
+				/^Error: On Gmail a copy out of (Trash|Spam) takes the email out of it/,
+			);
+		assert.deepEqual(gmail.sent, []);
+	});
+
+	it("names that differ only in capitals are two folders where the server lists both", async (t) => {
+		const more = { Recycle: {}, RECYCLE: {}, parent: {} };
+		const { mcp, sent } = await connected(t, ["UIDPLUS"], { IMAP_TRASH_FOLDER: "Recycle" }, more);
+		assert.match((await call(mcp, "copy_email", { uid: 1, target_folder: "Recycle" })).error, /is Trash/);
+		assert.match(
+			(await call(mcp, "copy_email", { uid: 1, target_folder: "Parent" })).error,
+			/There is no folder "Parent"/,
+		);
+		assert.deepEqual(sent, []);
+		for (const target of ["RECYCLE", "parent"])
+			assert.equal((await call(mcp, "copy_email", { uid: 1, target_folder: target })).copied, true, target);
+	});
+
+	it("a NO that says that the email is gone is a refusal, and not taken for a copy", async (t) => {
+		const words = "[EXPUNGEISSUED] Some of the requested messages no longer exist";
+		const { mcp } = await connected(t, [refuse("UID COPY", (data) => / UID COPY 2 /.test(data), words)]);
+		const many = await call(mcp, "copy_email", { uids: [1, 2, 3], target_folder: "Archive" });
+		assert.deepEqual(many.copied, [1, 3]);
+		assert.match(
+			String(many.failed?.[2]),
+			/^The server refused to copy UID 2 to "Archive" .*no longer exist.*; nothing was copied$/,
+		);
+		assert.match((await call(mcp, "copy_email", { uid: 2, target_folder: "Archive" })).error, /nothing was copied$/);
+	});
+
+	it("an answer that can't be read, after the copy is made: it is said that it may be there, and the rest isn't tried", async (t) => {
+		const garbled: MockPlugin = (server) => {
+			const copy = server.getCommandHandler("UID COPY") as CommandHandler;
+			server.setCommandHandler("UID COPY", (connection, parsed, data, callback) => {
+				const { send } = connection;
+				connection.send = function (response, ...rest) {
+					if (response.tag === "*") return send.call(this, response, ...rest);
+					connection.socket.write(`${parsed.tag} DONE\r\n`);
+				};
+				return copy(connection, parsed, data, () => {
+					connection.send = send;
+					callback();
+				});
+			});
+		};
+		const { mcp, port } = await connected(t, [garbled]);
+		const { error } = await call(mcp, "copy_email", { uid: 2, target_folder: "Archive" });
+		assert.match(error, /The copy may be in "Archive": look there, and do not copy it again before that$/);
+		const many = await call(mcp, "copy_email", { uids: [1, 3], target_folder: "Archive" });
+		assert.deepEqual([many.copied, Object.keys(many.failed), many.not_attempted], [[], ["1"], [3]]);
+		assert.equal((await inspect(port, "Archive")).length, 2);
+	});
+
 	it("MOVE_TARGETS counts for it too, before any connection", async (t) => {
 		const mcp = await connectMcp(envFor(1, { MOVE_TARGETS: "Archive" }));
 		t.after(() => mcp.close());
@@ -178,18 +254,18 @@ describe("copy_email (B108)", () => {
 				usable: true,
 				capabilities: new Map(),
 				list: async () => [
-					{ path: "INBOX", flags: new Set() },
-					{ path: "Archive", flags: new Set() },
+					{ path: "INBOX", name: "INBOX", flags: new Set() },
+					{ path: "Archive", name: "Archive", flags: new Set() },
 				],
 				mailboxOpen: async () => ({}),
 				search: async () => {
 					client.usable = copies > 0;
 					return [1, 2, 3];
 				},
-				messageCopy: async () => {
+				messageCopy: async (uid: string) => {
 					assert.ok(client.usable, "nothing is sent on a lost connection");
 					client.usable = --copies > 0;
-					return {};
+					return { uidMap: new Map([[Number(uid), 7]]) };
 				},
 			};
 			return client as unknown as ImapFlow;

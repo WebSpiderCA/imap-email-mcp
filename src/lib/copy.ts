@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import type { ImapFlow, ListResponse } from "imapflow";
+import type { ImapFlow } from "imapflow";
 
 import type { AccountConfig } from "../types/index.ts";
 import { getErrorMessage, ImapError, InputError } from "./errors.ts";
@@ -13,8 +13,9 @@ import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, listedFolder, sameFolder } from "./imapClient.ts";
 import { assertExists, partitionExisting } from "./move.ts";
-import { askedToWait, serverSaid } from "./refusals.ts";
+import { askedToWait, messageWithoutAdvice, serverSaid, wasRefused } from "./refusals.ts";
 import { ownerOf, resolveFolder } from "./sharedFolders.ts";
+import { refusedUse } from "./specialFolders.ts";
 
 /** What a copy is on the server: an email of its own, or on Gmail one more label on the same email. */
 export type CopyForm = "separate_email" | "gmail_label";
@@ -47,40 +48,11 @@ export type CopyManyResult = {
 /** How one copy ended: made, refused so that nothing was copied, or not known. `isLast` says that the next ones aren't tried. */
 type CopyOutcome = { newUid: number | null } | { reason: string; isLast: boolean };
 
-/** The special uses that no email is copied to, and on Gmail none is copied out of, with the folder's name in words. */
-const REFUSED_USES: Record<string, string> = { "\\Trash": "Trash", "\\Junk": "Spam" };
-
 /**
  * Gmail's own folders but INBOX. A copy to one adds no label of the user's: to All Mail it does nothing, to Starred and Important it
  * marks the original, and Gmail refuses the others.
  */
 const GMAIL_OWN = /^\[(gmail|google mail)\](\/|$)/i;
-
-/**
- * Whether a folder is Trash or Spam, or is inside one.
- *
- * @param client The connected client.
- * @param config The account's config: IMAP_TRASH_FOLDER is Trash too, beside the one that is marked so.
- * @param listed The account's folders.
- * @param path The folder's path on the server.
- * @return A promise of "Trash" or "Spam"; undefined for any other. Rejects as resolveFolder rejects.
- */
-async function refusedUse(
-	client: ImapFlow,
-	config: Pick<AccountConfig, "folders">,
-	listed: readonly ListResponse[],
-	path: string,
-): Promise<string | undefined> {
-	const uses = listed.map((box): [string, string | undefined] => [box.path, REFUSED_USES[box.specialUse ?? ""]]);
-	const { trash } = config.folders;
-	if (trash) uses.push([await resolveFolder(client, trash), "Trash"]);
-	const separator = listed.find((box) => box.delimiter)?.delimiter;
-	const name = path.toLowerCase();
-	return uses.find(([special, use]) => {
-		const top = special.toLowerCase();
-		return use && (name === top || (separator && name.startsWith(top + separator)));
-	})?.[1];
-}
 
 /**
  * Refuse a copy that would do harm or nothing, before any folder is opened.
@@ -104,14 +76,20 @@ async function checkCopy(
 	}
 	const listed = await client.list();
 	const path = await resolveFolder(client, target);
-	const use = await refusedUse(client, config, listed, path);
+	const { use } = (await refusedUse(client, config, listed, path)) ?? {};
 	if (use) {
 		const instead = use === "Trash" ? "delete_email moves an email there" : "move_email moves an email there";
 		throw new InputError(`"${target}" is ${use}, or inside it: ${instead}. Nothing was copied`);
 	}
-	const usable = listed.filter((box) => !hasFlag(box.flags, "\\Noselect") && !hasFlag(box.flags, "\\NonExistent"));
-	const paths = usable.map((box) => box.path);
-	if (!ownerOf(client, path) && (await listedFolder(client, paths, target)) === undefined) {
+	// Of all of them, so that one of just this name that can't be opened isn't taken for another that differs in case.
+	const name = await listedFolder(
+		client,
+		listed.map((box) => box.path),
+		target,
+	);
+	const box = listed.find((one) => one.path === name);
+	const isUsable = box && !hasFlag(box.flags, "\\Noselect") && !hasFlag(box.flags, "\\NonExistent");
+	if (!ownerOf(client, path) && !isUsable) {
 		throw new InputError(
 			`There is no folder "${target}" (list_folders has them all, create_folder makes one). Nothing was copied`,
 		);
@@ -125,9 +103,33 @@ async function checkCopy(
 	const from = await refusedUse(client, config, listed, await resolveFolder(client, source));
 	if (from) {
 		throw new InputError(
-			`On Gmail a copy out of ${from} takes the email out of it: use move_email if that is meant. Nothing was copied`,
+			`On Gmail a copy out of ${from.use} takes the email out of it: use move_email if that is meant. Nothing was copied`,
 		);
 	}
+}
+
+/**
+ * Whether an email was copied, when the server said OK without the copy's UID.
+ *
+ * @param client The connected client, with the source folder open.
+ * @param uid The message's UID.
+ * @param target The folder that it was to be copied to.
+ * @return A promise of the copy, when the email is still in its folder: then it was there for the COPY too. Else a `reason`. It never
+ *   rejects.
+ */
+async function checkCopied(client: ImapFlow, uid: number, target: string): Promise<CopyOutcome> {
+	let why = `UID ${uid} is gone from its folder, and the server didn't say that it copied it: another program may have moved or deleted it just before`;
+	let isLast = false;
+	try {
+		if (await client.fetchOne(String(uid), { uid: true }, { uid: true })) return { newUid: null };
+	} catch (err) {
+		why = `The server answered OK to the copy of UID ${uid}, but it couldn't be checked that the email was still there (${messageWithoutAdvice(err)})`;
+		isLast = true;
+	}
+	return {
+		reason: `${why}. The copy may be in "${target}": look there, and do not copy it again before that`,
+		isLast,
+	};
 }
 
 /**
@@ -144,16 +146,18 @@ async function tryCopy(client: ImapFlow, uid: number, target: string): Promise<C
 	let failure = "";
 	try {
 		const res = await client.messageCopy(String(uid), target, { uid: true });
-		if (res) return { newUid: res.uidMap?.get(uid) ?? null };
+		const newUid = (res && res.uidMap?.get(uid)) || null;
+		// An OK alone also comes for an email that is gone: then nothing was copied. Its new UID says that it was, or that it is still there.
+		if (res) return newUid ? { newUid } : await checkCopied(client, uid, target);
 	} catch (err) {
 		failure = `: ${getErrorMessage(err)}`;
 	}
 	// Before the look at the connection: it may have been lost while imapflow waited, after the server's answer.
 	const wait = askedToWait(client, "COPY", `UID ${uid} was not copied`);
 	if (wait) return { reason: wait.message, isLast: true };
-	if (!client.usable || failure) {
+	if (!client.usable || failure || !wasRefused(client, "COPY")) {
 		const why = client.usable
-			? `Copying UID ${uid} failed${failure}`
+			? `Copying UID ${uid} failed${failure || ": the server's answer couldn't be read"}`
 			: `The connection was lost while copying UID ${uid}`;
 		return {
 			reason: `${why}. The copy may be in "${target}": look there, and do not copy it again before that`,
