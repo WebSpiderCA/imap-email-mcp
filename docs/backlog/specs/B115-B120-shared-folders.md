@@ -14,6 +14,10 @@ All in `src/lib/sharedFolders.ts`, but for the last two.
   An own one that can't be opened doesn't stand in the way of a shared one that can, and the list says the same.
 - **A namespace that starts with the separator.** `imapflow` cuts the first separator off every name, so `/public/Team` and `public/Team` were one. `keepWholeNames` puts it back for names under such a namespace, and only there:
   some servers put one before every name, which `imapflow` does well to cut off.
+- **More than one namespace of its own.** `imapflow` uses the first. All of them count now for whose a folder is, and their folders are listed with the account's own, in `client.list()` itself, so that every tool has them. A name
+  that starts like one of them is looked up, as one of a shared namespace is.
+- **When the server refuses to say** whether there is a shared folder of a name, that name is refused, and the own one isn't taken.
+- **A namespace is always asked for its folders,** also when some of them are listed with the account's own.
 - **What others' folders are under** (`Équipe` for `Équipe/`) isn't listed any more as a folder of the account's own that can't be opened. The real Dovecot showed it.
 - **Trash and Junk in `all_folders`:** any of a folder's flags counts, and not only the one that `imapflow` picks. That holds for the account's own folders too.
 - **The reply's original:** the folder's path on the server is kept from the reading. When the same name opens another folder after the sending, nothing is flagged, and `answered` says that the folder isn't there any more.
@@ -24,7 +28,7 @@ All in `src/lib/folderList.ts`. `imapflow`'s own `status` isn't used there any m
 came of that, and gives a lost connection as it gives a refusal. `readStatus` sends the command itself, as was done for `LIST-STATUS` already, and both now:
 
 - take only the numbers of a folder that was asked for, and only when the command ended with `OK`;
-- send nothing after a request to wait, also when it comes in answer to the `LIST` that asks whether the folder is still there, and open no folder for its keywords then;
+- ask for no folder's counts after a request to wait, also when it comes in answer to the `LIST` that asks whether the folder is still there, and open no folder for its keywords then;
 - fail when the connection is lost, also by a `BYE` in answer to the command. After a request to wait, the list is still given: it is complete, and the folders without counts say why.
 
 A folder that is gone says so: by the server's `NONEXISTENT`, or because it isn't listed any more.
@@ -42,6 +46,16 @@ with a separator at its start worked only beside others' folders; a folder that 
 
 **First check of the fixes** (8d3c668): not approved, with one defect, fixed: `public` was still listed where the shared folders are under `/public/`.
 
+**Second review** (Sol, aea1f15): not approved, with eight defects and a nit. Six are fixed, each with a test that fails without it: an own folder was taken when the server refused to say whether the shared one is there; only the
+first of the account's own namespaces counted; a partial list was taken for all; the namespaces of a server that only knows IMAP4rev2 were decoded; a folder that is there was said to be gone where the account's folders have a prefix; and the
+nit, a test that didn't count the lists. The other three parts are below.
+
 ## Not done
 
-Two folders whose names differ only in capitals: [left out](../PLAN-3.1.1.md#left-out), since each name opens the folder that is listed under it.
+- **A server that gives no namespace of the account's own, and a shared one without a prefix:** its folders count as the account's own, as in 3.1.0. By RFC 2342 such a login has no folders of its own. `imapflow` gives the same as for an own
+  namespace without a prefix, and a server that answers so by mistake would leave its users without Drafts and Sent.
+- **`LOGOUT` after a request to wait:** it ends the connection, and asks for no work. `imapflow` also sends one `LIST` of its own after a folder couldn't be opened for its keywords; no folder is opened after that.
+- **A draft sent with `send_draft` marks the original in INBOX,** by its Message-ID, also when the draft answered a copy in another folder: decided in B25, since a draft doesn't say where its original was read.
+
+
+- Two folders whose names differ only in capitals: [left out](../PLAN-3.1.1.md#left-out), since each name opens the folder that is listed under it.

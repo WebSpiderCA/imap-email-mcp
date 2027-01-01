@@ -8,24 +8,28 @@
  * @license MIT
  */
 
-import type { ImapFlow, ListResponse } from "imapflow";
+import type { ImapFlow, ListOptions, ListResponse } from "imapflow";
 import { specialUse } from "imapflow/lib/special-use.js";
 import { decodePath, hasCapability, normalizePath } from "imapflow/lib/tools.js";
 
 import { InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
-import { isRefusal } from "./refusals.ts";
+import { isRefusal, refusalWords } from "./refusals.ts";
 
 /** Whose a folder outside the account's own is: one that another user shares, or a shared or public one. */
 export type FolderOwner = "other_user" | "shared";
 
-/** One of the server's other namespaces, and how the names of its folders start (it can be ""). */
-type Namespace = { owner: FolderOwner; prefix: string };
+/**
+ * One of the server's namespaces beside the account's first, and how the names of its folders start (it can be ""). Without an
+ * owner it is one more of the account's own.
+ */
+type Namespace = { owner?: FolderOwner; prefix: string };
 
 /** What is known of a connection whose server has other namespaces. */
 type SharedAccess = {
-	/** How the account's own folders start: "" on most servers. */
+	/** How the account's own folders start: "" on most servers. Of several such prefixes, the first. */
 	ownPrefix: string;
+	/** Those of the account's own come first. */
 	others: Namespace[];
 	/** The path on the server of each name asked about, so that it is asked once. */
 	paths: Map<string, string>;
@@ -45,14 +49,15 @@ const isInbox = (name: string): boolean => name.toUpperCase() === "INBOX";
 
 /**
  * A namespace's prefix as the names of its folders are read. The server gives it in IMAP's modified UTF-7 (`&AMk-quipe/` for
- * `Équipe/`), and imapflow decodes only the folders' names. It asks for the namespaces before it turns UTF-8 names on, so the
- * connection's own state doesn't count here.
+ * `Équipe/`), and imapflow decodes only the folders' names. It asks for the namespaces before it turns UTF-8 names on, so what
+ * is on by now doesn't count here. A server that only knows IMAP4rev2 has never anything but UTF-8.
  *
+ * @param client The client, once logged in, or a test's own.
  * @param prefix The prefix, as imapflow has it.
  * @return The prefix, decoded.
  */
-const readPrefix = (prefix: string): string =>
-	decodePath({ enabled: new Set(), capabilities: new Map() } as unknown as ImapFlow, prefix);
+const readPrefix = (client: Partial<Pick<ImapFlow, "capabilities">>, prefix: string): string =>
+	decodePath({ enabled: new Set(), capabilities: client.capabilities ?? new Map() } as unknown as ImapFlow, prefix);
 
 /**
  * Give folders the whole names that the server has for them. imapflow cuts off a separator at the start, and where a namespace
@@ -116,7 +121,8 @@ async function listNames(client: ImapFlow, reference: string, pattern: string): 
  * @return LIST's reference and the rest of the path.
  */
 function splitPath(client: ImapFlow, path: string): [string, string] {
-	const { ownPrefix = "", others = [] } = connections.get(client) ?? {};
+	// Without others imapflow puts its own prefix before the reference, if it isn't there.
+	const { ownPrefix = client.namespace?.prefix ?? "", others = [] } = connections.get(client) ?? {};
 	const [reference = ""] = [ownPrefix, ...others.map(({ prefix }) => prefix)]
 		.filter((prefix) => path.startsWith(prefix) && path !== prefix)
 		.sort((x, y) => y.length - x.length);
@@ -159,6 +165,7 @@ async function isFolder(client: ImapFlow, path: string): Promise<boolean> {
  *   rejects.
  */
 export async function isGone(client: ImapFlow, path: string): Promise<boolean> {
+	if (isInbox(path)) return false;
 	try {
 		// A name with * or % in it can find others too.
 		return !(await askNames(client, ...splitPath(client, path))).some((box) => box.path === path);
@@ -180,13 +187,11 @@ export function ownerOf(client: object, path: string): FolderOwner | undefined {
 	if (!access || isInbox(path)) return undefined;
 	const { ownPrefix, others } = access;
 	// Only what is under the prefix: the account can have a folder of its own that is called `shared`, beside `shared.`.
-	const [closest] = others
+	// The longest of the prefixes that fit says it. Where two are the same nothing tells them apart, and the account's own is first.
+	const [closest] = [{ prefix: ownPrefix } as Namespace, ...others]
 		.filter(({ prefix }) => path.startsWith(prefix))
 		.sort((a, b) => b.prefix.length - a.prefix.length);
-	if (!closest) return undefined;
-	// The account's own are those under the longer of the prefixes that fit; with none at all, nothing tells them apart.
-	const isOwn = path.startsWith(ownPrefix) && ownPrefix.length >= closest.prefix.length;
-	return isOwn ? undefined : closest.owner;
+	return closest?.owner;
 }
 
 /**
@@ -203,19 +208,20 @@ export function isNamedShared(client: object, name: string): boolean {
 	return (
 		!!ownPrefix &&
 		!name.startsWith(ownPrefix) &&
-		others.some(({ prefix }) => prefix && lower.startsWith(prefix.toLowerCase()))
+		others.some(({ owner, prefix }) => owner && prefix && lower.startsWith(prefix.toLowerCase()))
 	);
 }
 
 /**
  * The path on the server of a folder that a call or a setting names. The account's own folders may be named without the
  * server's prefix (`Trash` for `INBOX.Trash`); a folder that isn't the account's own is named by its whole path, as listed, and
- * is meant also when it can't be opened: one of the account's own is never opened, or emptied, in its place.
+ * is meant also when it can't be opened: one of the account's own is never opened, or emptied, in its place. So is one of the
+ * account's own under another of its prefixes.
  *
  * @param client The connected client.
  * @param named The folder's name; imapflow also takes the parts of a path.
  * @return A promise of the path. The server is asked only when the name starts like a folder of another namespace. Rejects
- *   with InputError when the name could mean two folders, and as listNames rejects.
+ *   with InputError when the name could mean two folders, or the server refuses to say, and as listNames rejects.
  */
 export async function resolveFolder(client: ImapFlow, named: string | string[]): Promise<string> {
 	const access = connections.get(client);
@@ -229,10 +235,20 @@ export async function resolveFolder(client: ImapFlow, named: string | string[]):
 	if (!others.some(({ prefix }) => name.startsWith(prefix))) return own;
 	const known = paths.get(name);
 	if (known !== undefined) return known;
-	const isShared = (await findFolder(client, name)) !== undefined;
+	const outside = ownerOf(client, name) ? "outside the account" : "under another of its prefixes";
+	let isShared: boolean;
+	try {
+		isShared = (await askNames(client, ...splitPath(client, name))).some((box) => box.path === name);
+	} catch (err) {
+		if (!isRefusal(err)) throw err;
+		throw new InputError(
+			`"${name}" could be this account's own folder "${own}" or one ${outside}, and the server refused to say whether ` +
+				`there is such a one${refusalWords(err)}. For the first, give its whole path. Nothing was done`,
+		);
+	}
 	if (isShared && (await isFolder(client, own))) {
 		throw new InputError(
-			`"${name}" could be two folders: this account's own, which "${own}" names too, or one outside the account, which ` +
+			`"${name}" could be two folders: this account's own, which "${own}" names too, or one ${outside}, which ` +
 				"can't be opened while both are there. Nothing was done",
 		);
 	}
@@ -263,8 +279,9 @@ export const areBothFolders = async (client: ImapFlow, a: string, b: string): Pr
 export const isOthersRoot = (client: ImapFlow, box: ListResponse): boolean =>
 	!isSelectable(box) &&
 	// Also as listed: imapflow cuts off the separator that `/shared` starts with.
-	(connections.get(client)?.others ?? []).some(({ prefix }) =>
-		[box.path, decodePath(client, box.pathAsListed)].some((name) => prefix === name + (box.delimiter ?? "")),
+	(connections.get(client)?.others ?? []).some(
+		({ owner, prefix }) =>
+			owner && [box.path, decodePath(client, box.pathAsListed)].some((name) => prefix === name + (box.delimiter ?? "")),
 	);
 
 /**
@@ -285,10 +302,9 @@ export async function listShared(
 	const { ownPrefix, others, paths } = access;
 	const own = new Set(listed.filter(isSelectable).map((box) => box.path));
 	const found = new Map(listed.map((box) => [box.path, box]));
-	for (const { prefix } of others) {
-		// A server without a prefix for the account's own folders lists the others with them, but for those that it hides.
-		const isListed = prefix === "" ? ownPrefix === "" : listed.some((box) => box.path.startsWith(prefix));
-		if (isListed) continue;
+	for (const { owner, prefix } of others) {
+		// Also when some of them are listed with the account's own: a server may leave out others.
+		if (!owner || (!prefix && !ownPrefix)) continue;
 		for (const box of await listNames(client, prefix, "*")) {
 			// Nothing else can match, and resolveFolder wouldn't know such a name as another namespace's.
 			if (box.path.startsWith(prefix) && !found.has(box.path)) found.set(box.path, box);
@@ -344,7 +360,8 @@ type FolderOperations = Pick<ImapFlow, "append" | "list" | "mailboxOpen" | "mess
  * Make the folders outside the account's own tree reachable on a connection. Where the server has a prefix for the
  * account's own folders and other namespaces too, imapflow no longer puts the prefix before a name: resolveFolder does, and
  * knows the names that aren't the account's. The list stays that of the account's own folders. Without a prefix the list has
- * all of them, and only the special uses in it change (keepUsesOwn), and names that start with a separator (keepWholeNames). On
+ * all of them, and only the special uses in it change (keepUsesOwn), and names that start with a separator (keepWholeNames). The
+ * account's own folders under another prefix of its own are added to either list. On
  * a server without other namespaces nothing changes, but for a prefix with letters outside ASCII (readPrefix), or one that
  * starts with a separator, which is then treated as if there were others.
  *
@@ -352,44 +369,88 @@ type FolderOperations = Pick<ImapFlow, "append" | "list" | "mailboxOpen" | "mess
  */
 export function openSharedFolders(client: ImapFlow): void {
 	const { namespace, namespaces } = client;
-	const others = (["other", "shared"] as const).flatMap((kind) =>
-		(namespaces?.[kind] || []).map(({ prefix }): Namespace => ({
-			owner: kind === "other" ? "other_user" : "shared",
-			prefix: readPrefix(prefix),
-		})),
-	);
 	if (!namespace) return;
-	const ownPrefix = readPrefix(namespace.prefix);
+	const ownPrefix = readPrefix(client, namespace.prefix);
+	const more = (namespaces?.personal || []).map(({ prefix }): Namespace => ({ prefix: readPrefix(client, prefix) }));
+	const others = [
+		...more.filter(({ prefix }) => prefix !== ownPrefix),
+		...(["other", "shared"] as const).flatMap((kind) =>
+			(namespaces?.[kind] || []).map(({ prefix }): Namespace => ({
+				owner: kind === "other" ? "other_user" : "shared",
+				prefix: readPrefix(client, prefix),
+			})),
+		),
+	];
 	// Where the account's own prefix starts with the separator, what imapflow lists can't be opened without the code below.
 	if (!others.length && !(namespace.delimiter && ownPrefix.startsWith(namespace.delimiter))) {
 		// imapflow puts its prefix before a name and then encodes both, so it needs the decoded one.
 		if (ownPrefix !== namespace.prefix) Object.assign(client, { namespace: { ...namespace, prefix: ownPrefix } });
 		return;
 	}
-	connections.set(client, { ownPrefix, others, paths: new Map() });
+	const paths = new Map<string, string>();
+	connections.set(client, { ownPrefix, others, paths });
 	const { append, list, mailboxOpen, messageCopy, messageMove, status } = client;
 	/** Keeps the folders by name, as imapflow's own list does: it opens one that it has here without listing it first. */
 	const remember = (listed: ListResponse[]): void => {
 		Object.assign(client, { folders: new Map(listed.map((box) => [box.path, box])) });
 	};
+	const { run } = client as unknown as RunClient;
+	/**
+	 * Lists what is under one prefix, as imapflow lists it.
+	 *
+	 * @param prefix The prefix, decoded.
+	 * @param options imapflow's own list options, if any.
+	 * @return A promise of the folders, and INBOX. Rejects with imapflow's error.
+	 */
+	const listUnder = async (prefix: string, options: ListOptions = {}): Promise<ListResponse[]> =>
+		keepWholeNames(client, (await run.call(client, "LIST", prefix, "*", options)) as ListResponse[]);
+	/**
+	 * Adds the folders under the other prefixes of the account's own to a list. One that the server refuses to list is passed over.
+	 *
+	 * @param listed The account's other folders; those are added to it.
+	 * @param options As listUnder has them.
+	 * @return A promise that resolves when they are. Rejects as listNames rejects.
+	 */
+	const addMoreOwn = async (listed: ListResponse[], options?: ListOptions): Promise<void> => {
+		for (const { owner, prefix } of others) {
+			if (owner || !prefix) continue;
+			try {
+				for (const box of await listUnder(prefix, options)) {
+					if (!box.path.startsWith(prefix) || listed.some(({ path }) => path === box.path)) continue;
+					if (!listed.some(({ path }) => path === ownPrefix + box.path)) paths.set(box.path, box.path);
+					listed.push(box);
+				}
+			} catch (err) {
+				if (!isRefusal(err)) throw err;
+			}
+		}
+	};
 	if (!ownPrefix) {
-		/** All folders as imapflow lists them, with the special uses kept to the account's own. */
+		/**
+		 * All folders as imapflow lists them, with the special uses kept to the account's own.
+		 *
+		 * @param options As listUnder has them.
+		 * @return A promise of the folders. Rejects as listUnder rejects.
+		 */
 		client.list = async (options) => {
 			const listed = keepWholeNames(client, await list.call(client, options));
+			await addMoreOwn(listed, options);
 			remember(listed);
 			keepUsesOwn(client, listed);
 			return listed;
 		};
 		return;
 	}
-	const { run } = client as unknown as RunClient;
 	const changed: FolderOperations = {
-		/** The account's own folders, as imapflow lists them: what is under the prefix, and INBOX. */
-		list: async (options = {}) => {
-			const listed = keepWholeNames(
-				client,
-				(await run.call(client, "LIST", ownPrefix, "*", options)) as ListResponse[],
-			);
+		/**
+		 * The account's own folders, as imapflow lists them.
+		 *
+		 * @param options As listUnder has them.
+		 * @return A promise of what is under the account's prefixes, and INBOX. Rejects as listUnder rejects.
+		 */
+		list: async (options) => {
+			const listed = await listUnder(ownPrefix, options);
+			await addMoreOwn(listed, options);
 			remember(listed);
 			return listed;
 		},

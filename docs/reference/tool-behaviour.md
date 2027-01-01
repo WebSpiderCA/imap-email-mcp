@@ -77,13 +77,14 @@ With either of them, the 2,000 are used up folder by folder. `folders_not_scanne
 
 - Every tool that takes a folder takes theirs: give the `path` as it is listed. What you may do there is up to the mail server. When it refuses, the error has its words.
 - An email that you delete there goes to your own Trash. Drafts and sent emails are saved in your own folders too, never in one of these, unless a setting such as `IMAP_SENT_FOLDER` names it.
-- On a mail server that puts a prefix such as `INBOX.` before your own folders, one path can mean two: `shared.team`, and your own `INBOX.shared.team`, which may also be named without the prefix. Then that path is refused, and the shared folder has `selectable: false`. Give your own folder's whole path, or rename it. It is refused too when the shared folder can't be opened at all, but not when your own can't be.
+- On a mail server that puts a prefix such as `INBOX.` before your own folders, one path can mean two: `shared.team`, and your own `INBOX.shared.team`, which may also be named without the prefix. Then that path is refused, and the shared folder has `selectable: false`. Give your own folder's whole path, or rename it. It is refused too when the shared folder can't be opened at all, but not when your own can't be. When the mail server refuses to say whether there is such a shared folder, nothing is done either.
+- Some mail servers keep your own folders under more than one prefix. They are all listed as your own.
 
 ### How many emails are in each folder
 
 `list_folders` with `counts: true` gives each folder that can be opened `messages`, all that are in it, and `unseen`, the unread ones. No folder is opened for it, and nothing changes. It works for all accounts in one call too.
 
-- A folder that can't be counted has `counts_error` with the reason, and no numbers. That doesn't mean that it is empty. When the mail server asks to wait, the folders not counted yet all say so, and nothing more is asked.
+- A folder that can't be counted has `counts_error` with the reason, and no numbers. That doesn't mean that it is empty. When the mail server asks to wait, the folders not counted yet all say so, and it isn't asked about them any more.
 - Emails that another mail program has marked as deleted, but not removed yet, count too, as they do in `total_matches`.
 - Many mail servers, such as Gmail and Dovecot, count all folders in one answer (`LIST-STATUS`). Others, and any folder left out of that answer, are asked for each folder, one after another, which takes longer in a mailbox with many folders.
 

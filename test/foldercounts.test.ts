@@ -116,6 +116,7 @@ describe("list_folders with counts (B75)", () => {
 			const folders = await call(mcp, "list_folders", args);
 			assert.ok(folders.every((f) => !("messages" in f || "unseen" in f || "counts_error" in f)));
 			assert.ok(!sent.some((c) => /STATUS/.test(c)), sent.join());
+			assert.equal(sent.filter((c) => / X?LIST .*\*/.test(c)).length, 1, sent.join());
 		}
 	});
 
@@ -303,6 +304,15 @@ describe("list_folders with counts (B75)", () => {
 			const folder = (await call(mcp, "list_folders", { counts: true })).find((f) => f.path === "100% more*");
 			assert.match(String(folder?.counts_error), /^the folder isn't there any more/, command);
 		}
+	});
+
+	it("a folder that is there isn't said to be gone where the account's folders have a prefix", async (t) => {
+		const folders_ = { INBOX: {}, "INBOX.": { separator: ".", folders: { Archive: {} } } };
+		const refused = onCommand("STATUS", () => true, sayTo("NO", "No permission to count"));
+		const mcp = await connected(t, folders_, ["NAMESPACE", refused]);
+		const folders = await call(mcp, "list_folders", { counts: true });
+		assert.deepEqual(folders.map((f) => f.path).sort(), ["INBOX.Archive"]);
+		for (const { path, counts_error } of folders) assert.doesNotMatch(String(counts_error), /any more/, String(path));
 	});
 
 	it("a server that puts a separator before every name is asked by the path, as it is opened", async (t) => {

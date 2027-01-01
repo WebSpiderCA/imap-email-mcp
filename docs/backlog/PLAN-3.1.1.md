@@ -252,7 +252,7 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - Rare: `get_email` with a Message-ID gives another email, when the folder is rebuilt between the search and the reading (as B126 and B117 for the lists and `get_thread`).
 - The connection is lost while a reply's original is flagged: `answered` says "failed: the server refused to set the flag", though it may be set, and no server refused.
 - An email that is gone before its preview is read is listed with an empty preview, and nothing says why (`list_emails`, `search_emails`, `list_drafts`).
-- `list_folders` leaves out the folders of a second own namespace, where the server lists only the one that it is asked for (see also B122 and B124).
+- `list_folders` leaves out the folders of a second own namespace, where the server lists only the one that it is asked for (see also B122 and B124). Fixed with B115, the same code.
 - The server asks to wait and then closes the connection: only "Connection not available" is said, in every tool (as B124 for `copy_email`).
 
 `check_account` also says `ok: true` when the connection is lost as it asks for the space, and not only when the server stops answering (B131).

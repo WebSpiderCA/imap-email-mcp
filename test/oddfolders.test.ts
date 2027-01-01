@@ -223,10 +223,6 @@ async function tryCall({ storage, prefix, others }: World, one: Call, plugins: M
 
 /** What goes wrong in this version, by world and how the folders are listed. Its fix takes the lines out. */
 const KNOWN: Record<string, string[]> = {
-	// B139: only the first of the account's own namespaces is listed.
-	"a second tree of its own, listed when asked for": [
-		`list_folders: lists ${["Archive", "Drafts", "INBOX", "Sent", "Shared/Archive", "Shared/Drafts", "Shared/Sent", "Shared/Trash", "Trash"].join()}`,
-	],
 	"a second Trash": [
 		// B124 and B122: one of the two is protected, and the other isn't.
 		"copy_email: Trash: one",
