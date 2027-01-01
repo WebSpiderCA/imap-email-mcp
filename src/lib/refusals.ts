@@ -141,8 +141,8 @@ function refuseNo(ended: unknown): unknown {
 }
 
 /**
- * Keep a plain EXPUNGE from ever being sent, and keep the mail server's words of each command that it refuses on this connection, for serverSaid, and put them in the
- * error in place of imapflow's "Command failed". The words are the server's text on one line, with the password replaced
+ * Keep a plain EXPUNGE from ever being sent, and keep the mail server's words of each command that it refuses on this connection, for
+ * serverSaid, and put them in the error in place of imapflow's "Command failed". The words are the server's text on one line, with the password replaced
  * and at most 300 characters (serverText), a double quote made single so that they end where the quote does.
  *
  * @param client The client, once logged in: a refused login is worded by loginError.
@@ -320,6 +320,32 @@ const refusalOf = (err: unknown): Refusal | undefined =>
  * @return serverSaid's text; "" when the server gave no reason, or the error isn't a refusal.
  */
 export const refusalWords = (err: unknown): string => refusalOf(err)?.words ?? "";
+
+/** serverSaid's text, or refusalWords', of a server that only asked to wait. */
+const waitingWords = (words: string): string =>
+	words ? words.replace("the server said", "the server asked to wait, and said") : " (the server asked to wait)";
+
+/**
+ * Why a step after something that is done failed, for its result.
+ *
+ * @param client The connection's client.
+ * @param err The error of the step, as caught.
+ * @return refusalWords' text, or that the server asked to wait, with its words; "" when it did neither.
+ */
+export function whyRefused(client: object, err: unknown): string {
+	const error = lostError(client, err);
+	return isAskingToWait(error) ? waitingWords(refusalWords(error)) : refusalWords(error);
+}
+
+/**
+ * serverSaid, which also says when the server only asked to wait.
+ *
+ * @param client The connection's client.
+ * @param command The command that was refused just now.
+ * @return serverSaid's text, or that the server asked to wait, with its words; "" when it did neither.
+ */
+export const saidOrWaits = (client: object, command: RefusableCommand): string =>
+	askedToWait(client, command) ? waitingWords(serverSaid(client, command)) : serverSaid(client, command);
 
 /**
  * An error's message for a result of something that is done, such as a sent email: without the advice to read again, which

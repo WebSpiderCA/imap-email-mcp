@@ -12,7 +12,16 @@ import { getErrorField, getErrorMessage, ImapError, InputError } from "./errors.
 import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
-import { askedToWait, lostError, messageWithoutAdvice, serverSaid, wasRefused, withWords } from "./refusals.ts";
+import {
+	askedToWait,
+	lostError,
+	messageWithoutAdvice,
+	saidOrWaits,
+	serverSaid,
+	wasLostWaiting,
+	wasRefused,
+	withWords,
+} from "./refusals.ts";
 
 /**
  * A failed tryMove as moveMany's catch reads it: tryMove's own errors are ImapErrors marked `isWorded: true`, and
@@ -136,13 +145,38 @@ type PurgeOutcome = OriginalState | "gone" | "not-checked";
  */
 export async function purgeOne(client: ImapFlow, uid: number): Promise<PurgeOutcome> {
 	const isFlagged = await client.messageFlagsAdd(String(uid), ["\\Deleted"], { uid: true });
-	if (!isFlagged && askedToWait(client, "STORE")) return "not-flagged";
+	if (!isFlagged && (askedToWait(client, "STORE") || !client.usable)) return "not-flagged";
 	const state = await originalState(client, uid, "not-checked");
-	if (!client.usable) return "unknown";
 	if (state === "removed") return "gone";
-	if (isFlagged && state === "flagged-deleted") return removeOne(client, uid);
-	// An OK without the flag is a refusal too: then nothing was changed.
-	return isFlagged && state === "not-checked" ? state : state === "not-checked" ? "not-flagged" : state;
+	// A flag that was there already doesn't make up for a refusal: nothing is removed then.
+	if (!isFlagged || state !== "flagged-deleted") {
+		return isFlagged || state !== "not-checked" ? state : "not-flagged";
+	}
+	if (await expungeUid(client, uid)) return "removed";
+	return client.usable || askedToWait(client, "EXPUNGE") ? originalState(client, uid, "flagged-deleted") : "unknown";
+}
+
+/** imapflow's exec, which runs one command; imapflow marks it internal, so its published types leave it out. */
+type ExecClient = { exec: (command: string, attributes: unknown) => Promise<{ next: () => void }> };
+
+/**
+ * Send UID EXPUNGE for one message that is flagged \\Deleted. Not by messageDelete, which sets the flag once more, and sends an
+ * EXPUNGE for the whole folder when the server doesn't list UIDPLUS any more.
+ *
+ * @param client The connected client, with the message's folder open read-write.
+ * @param uid The message's UID, already through parseUid.
+ * @return A promise of whether the server said OK. It never rejects: askedToWait and serverSaid tell why it didn't.
+ */
+async function expungeUid(client: ImapFlow, uid: number): Promise<boolean> {
+	try {
+		const ended = await (client as unknown as ExecClient).exec("UID EXPUNGE", [
+			{ type: "SEQUENCE", value: String(uid) },
+		]);
+		ended.next();
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -205,9 +239,13 @@ export const mayBeLeft = (original: OriginalState): boolean => original === "not
  * the state: a message that had the flag already is `flagged-deleted` after a refused flag too.
  *
  * @param client The connection that the message was to be removed on.
- * @return serverSaid's text; "" where nothing was refused (only flagged, without UIDPLUS).
+ * @return saidOrWaits' text, also when the server asked to wait and the connection was lost then; "" where nothing was refused (only
+ *   flagged, without UIDPLUS).
  */
-export const removalWords = (client: ImapFlow): string => serverSaid(client, "EXPUNGE") || serverSaid(client, "STORE");
+export const removalWords = (client: ImapFlow): string =>
+	saidOrWaits(client, "EXPUNGE") ||
+	saidOrWaits(client, "STORE") ||
+	(wasLostWaiting(client) ? " (the server asked to wait)" : "");
 
 /**
  * What a result says of the original's state, with the mail server's words when it refused to remove it.
@@ -223,10 +261,12 @@ export const originalMessage = (
 	state: OriginalState,
 ): string => {
 	if (state === "removed") return messages[state];
-	const text = askedToWait(client, "STORE")
-		? messages[state].replace("the server refused to flag", "the server asked to wait and did not flag")
-		: messages[state];
-	return withWords(text, removalWords(client));
+	return askedToWait(client, "STORE")
+		? withWords(
+				messages[state].replace("the server refused to flag", "the server asked to wait and did not flag"),
+				serverSaid(client, "STORE"),
+			)
+		: withWords(messages[state], removalWords(client));
 };
 
 /**

@@ -54,7 +54,7 @@ import { emptyGroup, findUnwritable, ownForm, recipientsArg } from "../recipient
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
 import { MAX_QUOTED_NAME, refuseNameless, splitHeaders } from "../send.ts";
-import { refusalWords, withWords } from "../refusals.ts";
+import { whyRefused, withWords } from "../refusals.ts";
 import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
 import { oneLine, optionalBool, optionalString, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
@@ -705,7 +705,7 @@ export const draftHandlers = {
 				await openFolder(client, folder);
 			} catch (err) {
 				writable = false;
-				openWords = refusalWords(err);
+				openWords = whyRefused(client, err);
 			}
 			const changed = writable && String(uidValidityOf(client.mailbox)) !== String(validity);
 			let removed: OldDraftState | null = !writable ? "not-opened" : changed ? "not-flagged" : null;

@@ -235,7 +235,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 			assert.match(
 				tool("mark_email").description,
-				/not_updated \(the server refused a change for those or asked to wait, the connection was lost during it, or the email was gone; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/,
+				/not_updated \(the server refused a change for those or asked to wait, the connection was lost during it, or the email was gone; the other change may have been made; marking them again is safe\), not_checked \(those of updated .*\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/,
 			);
 			assert.match(
 				tool("mark_email").description,
@@ -1174,7 +1174,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 		);
 	});
 
-	it("no other email goes when the server takes UIDPLUS back in the middle of a permanent delete", async () => {
+	it("no other email goes when the server takes UIDPLUS back in the middle of a deletion", async () => {
 		const sent: string[] = [];
 		const takesBack: MockPlugin = (server) => {
 			const store = server.getCommandHandler("UID STORE") as CommandHandler;
@@ -1188,10 +1188,18 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			["UIDPLUS", takesBack, recordCommands(["EXPUNGE", "UID EXPUNGE"], sent)],
 			async (mcp, port) => {
 				const before = (await inspect(port, "INBOX")).length;
-				const res = await call(mcp, "delete_email", { uid: 15, permanent: true });
-				assert.deepEqual([res.deleted, res.partial], [false, true]);
-				assert.match(res.source_message as string, /^flagged \\Deleted but not removed/);
-				assert.deepEqual([sent, (await inspect(port, "INBOX")).length], [[], before]);
+				assert.equal((await call(mcp, "delete_email", { uid: 15, permanent: true })).deleted, true);
+				// A move by COPY: imapflow would send an EXPUNGE for the whole folder.
+				const moved = await call(mcp, "move_email", { uid: 17, target_folder: LAYOUTS.plain.archive });
+				assert.match(moved.source_message as string, /^flagged \\Deleted in the source folder, not removed/);
+				assert.equal(
+					sent
+						.join()
+						.replace(/\S+ (UID EXPUNGE)/, "$1")
+						.trim(),
+					"UID EXPUNGE 15",
+				);
+				assert.equal((await inspect(port, "INBOX")).length, before - 1);
 			},
 			{ ALLOW_PERMANENT_DELETE: "true" },
 		);
@@ -1359,7 +1367,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			organiseTools({ allowPermanentDelete: false, moveTargets: null, auditDir: null }).find(
 				(t) => t.name === "mark_email",
 			)?.description ?? "",
-			/With uid the result has the email's flags as they are now \(null when they couldn't be read after the change, with flags_error\), and not_updated and reason/,
+			/With uid the result has the email's flags as they are now \(null when they couldn't be read after the change, with flags_error: it is marked if it was still there\), and not_updated and reason/,
 		);
 	});
 });

@@ -35,7 +35,7 @@ import {
 } from "../move.ts";
 import { checkMoveTarget, moveTargetsHint } from "../moveTargets.ts";
 import { createFolder, type NewFolder, parseNewFolder } from "../newFolder.ts";
-import { askedToWait, messageWithoutAdvice, isAskingToWait, lostError, refusalWords, serverSaid } from "../refusals.ts";
+import { askedToWait, messageWithoutAdvice, isAskingToWait, lostError, serverSaid, whyRefused } from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import {
 	flaggedHint,
@@ -449,9 +449,7 @@ async function expungeGmail(
 		);
 	}
 	if (original !== "removed")
-		return left(
-			`copied to "${trash}", and still in "${folder}"${removalWords(client) || waitWords(client)} (do not retry)`,
-		);
+		return left(`copied to "${trash}", and still in "${folder}"${removalWords(client)} (do not retry)`);
 	const uidNotKnown = `moved to "${trash}", but not removed there: its UID there isn't certain (do not retry)`;
 	if (newUid === null) return left(uidNotKnown);
 	let outcome: DeletedForGood | NotDeletedForGood;
@@ -460,9 +458,8 @@ async function expungeGmail(
 		if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
 		outcome = await expunge(client, newUid, trash);
 	} catch (err) {
-		const isWait = isAskingToWait(lostError(client, err));
-		if (client.usable || isWait) {
-			const why = refusalWords(err) || (isWait ? " (the server asked to wait)" : "");
+		if (client.usable || isAskingToWait(lostError(client, err))) {
+			const why = whyRefused(client, err);
 			return left(`moved to "${trash}" as UID ${newUid}, but not removed there${why} (do not retry)`);
 		}
 		throw new ImapError(
@@ -472,14 +469,8 @@ async function expungeGmail(
 	}
 	return outcome.deleted
 		? { deleted: true, permanent: true, uid, folder }
-		: left(
-				`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client) || waitWords(client)} (do not retry)`,
-			);
+		: left(`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client)} (do not retry)`);
 }
-
-/** What to say when removeOne or purgeOne was only asked to wait; "" when not. */
-const waitWords = (client: ImapFlow): string =>
-	askedToWait(client, "EXPUNGE") || askedToWait(client, "STORE") ? " (the server asked to wait)" : "";
 
 /**
  * A change of flags that the server refused: the result's `reason` ("" when it gave none), whether it asks to wait, and the flags
@@ -640,8 +631,7 @@ async function expunge(client: ImapFlow, uid: number, folder: string): Promise<D
 			permanent: true,
 			uid,
 			folder,
-			source_message:
-				"flagged \\Deleted but not removed: the server didn't say whether it was still there, and your mail client will purge it (do not retry)",
+			source_message: `flagged \\Deleted but not removed${removalWords(client)}: the server didn't say whether it was still there, and your mail client will purge it (do not retry)`,
 		};
 	}
 	const waitAt = askedToWait(client, removed === "flagged-deleted" ? "EXPUNGE" : "STORE");
@@ -660,7 +650,7 @@ async function expunge(client: ImapFlow, uid: number, folder: string): Promise<D
 		folder,
 		source_message:
 			removed === "flagged-deleted"
-				? `flagged \\Deleted but not removed${waitAt ? " (the server asked to wait)" : removalWords(client)}: your mail client will purge it (do not retry)`
+				? `flagged \\Deleted but not removed${removalWords(client)}: your mail client will purge it (do not retry)`
 				: `unchanged: ${waitAt?.message ?? `the server refused to flag it as deleted${removalWords(client)}`}`,
 	};
 }

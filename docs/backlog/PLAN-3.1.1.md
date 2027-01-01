@@ -279,6 +279,9 @@ None yet.
 | D101 | 2026-12-31 | Claude: the 23 groups are built in ten pull requests, by the code they touch, and the smoke test isn't run on a real mailbox before B138 is fixed. |
 | D102 | 2026-12-31 | Claude: what the shared tests find in 3.1.0 is fixed in 3.1.1 too (D97), as B139, with the pull requests that touch the same code. |
 | D103 | 2027-01-01 | Claude: an `OK` to a `MOVE` counts only with the new UID (`COPYUID`), on a server with UIDPLUS, which must give it (RFC 6851). Without it the email may have been gone already, so it is reported as failed: "It may be in …: look there". A server without UIDPLUS is believed. |
+| D104 | 2027-01-01 | Claude: a refused `MOVE` is still tried again as a `COPY` when the email is in its folder. A server that copies and then refuses would give two copies, but RFC 6851 (section 3.3) says that it should not, none is known that does, and nothing tells it apart. |
+| D105 | 2027-01-01 | Claude: an entry of `MOVE_TARGETS` in double quotes is the name between them, also for one who had a folder with quotes in its very name: the changelog says it. |
+| D106 | 2027-01-01 | The owner ("before each remaining PR please run Pi over it and see what it finds, then omp, then after approved run sol"): pull requests 3 to 6 are read by three models in that order, also the fifth, which was to have no second review. It is a trial of `pi`'s new model. |
 
 ## Close
 
