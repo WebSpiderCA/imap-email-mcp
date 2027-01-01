@@ -34,3 +34,5 @@ said, and a refused login with an address in it. An answer arrives with each sen
 **Second review**, by another model (2f231c1): eight defects and a nit. Six defects and the nit are fixed, and two stay as they are (D107). The fixed ones: the clean-up said "in Trash" without looking; `update_draft` passed when it only added a draft; an email whose send had no answer was left without a word; a failed copy in Sent passed; any error with `SEND_LIMIT` in it passed as the limit; and a folder was printed with the prefix of the mail server, which can have the user's name in it.
 
 **Check 2** (ad95c99): not approved, with two gaps in the new checks, both fixed: an email that is in two folders hid that one of the two went elsewhere, and the draft's file was known by its name only.
+
+**Check 3** (1e3f239): approved.
