@@ -7,7 +7,7 @@ then happened on 3.1.0 is fixed here. No new feature. A tool's arguments change 
 There are 109 points in 23 groups, B115 to B128 and B130 to B138: 76 in the code, 11 rare ones, 14 in the documents and 8 in the tests. The shared tests (B129) found 11 more
 in the code, B139.
 
-**State:** opened on 2026-12-31 (D98). The table below has what is built.
+**State:** released on 2027-01-01, on GitHub only, with pull requests 1 to 6 of the ten that were planned. The 46 smaller points that are left are [3.1.2's](PLAN-3.1.2.md) (D111). Opened on 2026-12-31 (D98).
 
 **Base:** branch `backlog-v3.1.1`, cut from `main` at 3.1.0. **Reviews:** the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed), run as
 [REVIEWS.md](REVIEWS.md) says, and a second one for some groups (D100). A pull request's branch is made once the one before is approved
@@ -27,12 +27,8 @@ Groups that touch the same code are built together, so that they are reviewed on
 | 4 | B138 | The smoke test | Yes | Approved, #154 |
 | 5 | B131, B118, B119, B126 | Checking an account, counting and finding | No | Approved, #155 |
 | 6 | B121, B134, B135, B136 | Drafts, sending and the audit log | Yes | Approved, #156 |
-| 7 | B116 | Keywords | No | |
-| 8 | B117, B125, B132, B133 | What an email says about itself | No | |
-| 9 | B127, B128, B130 | Attachments and saved emails | No | |
-| 10 | B137 | The installer | No | |
 
-Then the leftover nits, and the close.
+Then the close. What was to be 7 to 10 (B116, B117, B125, B127, B128, B130, B132, B133, B137) is [3.1.2's](PLAN-3.1.2.md) (D111).
 
 ## The shared tests
 
@@ -50,7 +46,7 @@ Each tool that reads or changes a mailbox is run against the mock server in each
 In each case the result must say what really happened: never done when it wasn't, never "nothing was done" when it may have been. The test takes the tools from the server's own list and fails for one that has no entry, so that a new tool can't be forgotten. The fixes below then make it pass.
 
 **How it grows with the fixes.** What fails today is listed in the test with its group's number, and the test also fails when a listed fault no longer happens. So each
-fix takes its lines off the list, and at the end of 3.1.1 it is empty.
+fix takes its lines off the list. It is empty since pull request 6.
 
 ## Fixes
 
@@ -61,24 +57,6 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - A namespace that begins with the separator: the same name is listed twice, and opens the own folder.
 - A shared Trash with a second special use is searched.
 - Rare: the shared folder disappears while a reply is sent, and an email in the own folder of that name is marked as answered.
-
-### B116: keywords (from B79)
-
-- `mark_email` with one uid says that a keyword was added or removed when the email couldn't be read back.
-- Its error for a keyword that wasn't kept says "seen and flagged were changed" when only one was asked for, and doesn't name the keywords that were kept.
-- After the server asked to wait, a bulk call still reads the emails back. (`list_folders` with `counts` and `keywords` still opened every folder: fixed with B120, the same code.)
-- Half of a surrogate pair in a Gmail label is sent as U+FFFD, which can be another label.
-- Rare: a server that keeps the keyword `NIL`: the change is made and called not made.
-
-### B117: who an email is from (from B76)
-
-- One email with a very large number of small header lines takes the sender checks away from the others read with it.
-- The connection is lost while the headers are read: the whole conversation fails, though it was found already.
-- Results are missed: a server's name in quotes, a comment as the only thing between two words, and on Gmail when another server's ARC line comes first.
-- The spam score is wrong when the header is cut at 256 KB, when there are two scores, and is missing when a comma has no space after it.
-- The unsubscribe warning counts an address in a comment, and misses `mailto:?to=`.
-- Rare: the mailbox is rebuilt during the call, and one email is shown with another's results.
-- Documents: a `pass` doesn't say that the From address is true. The limit of 8,192 characters is measured without the folding.
 
 ### B118: `sender_stats` (from B78)
 
@@ -133,40 +111,9 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - Rare: a broken answer after the copy was made: "nothing was copied", though it was.
 - Documents: after "nothing was copied" for one of several emails, only that one may be tried again; on Gmail copying again makes no second email.
 
-### B125: forwards (from B106)
-
-- A conversation whose subject is only `WG:` or `Fwd:`, with over 100 emails: the newest one is missing.
-- `trim` cuts the forwarded text when a no-break space stands before the colon (`WG :`), or first in the subject.
-
 ### B126: `search_emails` with texts (from B81)
 
 - Rare: the mailbox is rebuilt between the listing and the reading: one email's subject with another's text.
-
-### B127: images in a result (from B82)
-
-- An image under 5 MiB is refused as too large when it is stored as quoted-printable, or in base64 lines of 12 characters. With lines of 40 or more it is given.
-- With two accounts, a bad `inline` is answered with "Attachments are not set up".
-- Rare: the server gives a far too small size for a quoted-printable image: 25 MB are read and 32 MB of memory used.
-- Without `ATTACHMENT_DIR` the tool's schema says that `index` may be left out and that saving is the default; both are refused.
-- With several accounts, the refusal to save doesn't say that `inline: true` would show the image.
-- Documents: a file without any type isn't the same as `application/octet-stream`: it counts as text and is refused.
-
-### B128: text of an attached file (from B83)
-
-- A page whose text is damaged or gone is left out without a word: `text_incomplete` is missing.
-
-- A PDF with a standard Japanese, Chinese or Korean character map (`90ms-RKSJ-H`) gives no text, and is called a scan.
-- A PDF's replacement text (`/ActualText`) isn't used: "An offce" for "An office".
-- A text file in `utf-16` without a byte order mark is read the wrong way round, and one in UTF-32 is refused as no text.
-- Documents: the limit of 2,000,000 characters for a PDF's text isn't named.
-- Tests: the one for a PDF that takes too long never has a good PDF after it.
-
-### B130: `save_email` (from B107)
-
-- Rare: the server gives fewer bytes than the size it named: the part is saved, and called the whole email.
-- Rare: the server gives more bytes than were asked for: all are held in memory before the file is refused.
-- Documents: the settings' table names only attachments for the two limits and for `received/`.
-- Tests: the one for a full folder passes without the check before the download.
 
 ### B131: `check_account` (from B86)
 
@@ -177,22 +124,6 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - An old SMTP server without EHLO and without a login is called a refused login.
 - A folder from a setting is named as it is set (`Sent`), not as it was found (`INBOX.Sent`).
 - Documents: `smtp` doesn't have all the fields of `imap`.
-
-### B132: bulk mail (from B84)
-
-- An address in a comment of `List-Unsubscribe`, or `https://` alone, is given as the address to unsubscribe.
-- `Auto-Submitted: no` after a comment with escaped brackets gets the mark `automated`.
-- Documents: `one_click` is only what the sender says.
-- Documents: `Precedence` is looked at for a part of its value, not the whole.
-- Tests: the one for the first `mailto` address passes when the last is given.
-
-### B133: bounces and attached emails (from B85)
-
-- A bounce inside another email has no `delivery_status`, and one that brings back another bounce has that one's recipient too.
-- An attached `message/global` email isn't shown, and one that is shown in the text has no `body_from_attached_message`.
-- A plain email whose first line starts with the PGP line is called encrypted.
-- Documents: a report that is sent as an attachment isn't in the text either.
-- Tests: the one for a forwarded report only counts the attachments.
 
 ### B134: `SEND_AS` (from B90)
 
@@ -214,15 +145,6 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - An email that one recipient's server refused, or whose copy for Sent failed, is logged as `ok`.
 - Empty groups count as one recipient more.
 - Tests: the one for several accounts passes without the setting.
-
-### B137: the installer (from B110)
-
-- A password that looks like one of the form's own references is dropped; so is any other variable of the computer that does.
-- 164 readme and changelog files of the packages are in it, and aren't needed (1.3 MB unpacked).
-- Documents: the help for the SMTP password says that it is only for another server; it is used for the same one too.
-- Documents: the help for the attachment folder says that empty turns attachments off; images can still be looked at.
-- Tests: the one with an accounts file asks the computer's real password store for `x`.
-- Tests: swapped fields of the form aren't noticed.
 
 ### B138: the smoke test, `npm run smoke` (from B89)
 
@@ -261,12 +183,9 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 
 Which of these 3.0.2 and the older versions have too. Most are in code that is new in 3.1; B121's may not be. What is found goes into [BACKPORTS.md](BACKPORTS.md).
 
-After a request to wait, `search_emails` and `sender_stats` with `all_folders`, `get_thread` and `get_email` with a Message-ID try the next folder at once, and name the one that failed.
-`list_folders` stops there (B116). Whether these should stop too is decided with B116.
-
 ## Leftover nits
 
-None yet.
+None.
 
 ## Decisions
 
@@ -286,7 +205,8 @@ None yet.
 | D108 | 2027-01-01 | Claude: four answers of a mail server are taken as they are. An `OK` to a search without a result is "nothing found", but for `sender_stats`: some servers leave an empty result out, and no mark moves for it. A source shorter than the size that the server names is read without a word: Exchange names an estimate. An `OK` without an answer about the space is "no limit", and the answer about another folder than the one asked for is believed: `imapflow` doesn't tell either. |
 | D109 | 2027-01-01 | Claude: `send_draft` still sends a draft whose sender isn't one of the account's addresses as it is saved (B90). No tool can make such a draft: it is one that the user wrote in a mail program. The documents say so now. |
 | D110 | 2027-01-01 | Claude: in an In-Reply-To that has an ID in angle brackets, an address without them is no ID. Older programs write a phrase there, such as `Your email to bob@example.com <id>`. |
+| D111 | 2027-01-01 | The owner ("Can we release this as 3.1.1 and the remaining as 3.1.2?"): 3.1.1 is released with the six pull requests that are merged, and the nine groups that are left go into [3.1.2](PLAN-3.1.2.md). They are smaller faults, all of them in 3.1.0 too. |
 
 ## Close
 
-As [3.0.1's](PLAN-3.0.1.md#close), with the version 3.1.1. Only when the owner says so.
+As [3.0.1's](PLAN-3.0.1.md#close), with the version 3.1.1. Started by the owner on 2027-01-01 (D111), with pull request [#157](https://github.com/WebSpiderCA/imap-email-mcp/pull/157).

@@ -11,9 +11,23 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
-## [Unreleased]
+## [3.1.1] - 2027-01-01
 
-Fixes only: each fault that a second review of 3.1.0 and new tests of every tool found.
+PR [#157](https://github.com/WebSpiderCA/imap-email-mcp/pull/157), merging [#151](https://github.com/WebSpiderCA/imap-email-mcp/pull/151) to [#156](https://github.com/WebSpiderCA/imap-email-mcp/pull/156) (B115, B118 to B124, B126, B129, B131, B134 to B136, B138 and B139); tag [`v3.1.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.1.1).
+
+Fixes only, for faults that a second review of 3.1.0 and new tests of every tool found. Update if other people share folders with you, or if the assistant may move, delete or send email. Smaller faults that are left are planned for 3.1.2.
+
+**To update,** put the new address in your MCP client's configuration in place of the one for 3.1.0, and restart the client. The package, `@webspiderca/imap-email-mcp`,
+isn't on npm yet, so the address is that of the GitHub Release:
+`https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.1/webspiderca-imap-email-mcp-3.1.1.tgz`
+
+**Compatibility:** no tool, argument, setting or result field was renamed or removed. What an existing setup may notice, all of it below:
+
+- A control character or a line break at the edge of an entry of `MOVE_TARGETS` stops the start, and double quotes around an entry are no longer part of the name.
+- Some calls that used to say that all went well are errors now, or say what may not have been done: for an email that is gone by then, a connection that is lost, or a folder that was made anew.
+- A reply's `answered` can also be `may be set: <why>`.
+- `create_folder` refuses a path that could be in two places, and `update_draft` a draft whose Reply-To it would have cut.
+- With several accounts, one without a `SEND_LIMIT` counts for another one with the same login.
 
 ### Fixed
 
@@ -853,7 +867,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Deleting, moving or replacing one message never purges other messages marked deleted (UID EXPUNGE where the server supports it; otherwise the original is only flagged).
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
-[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.1.1...HEAD
+[3.1.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.2...v3.1.0
 [3.0.2]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...v3.0.1

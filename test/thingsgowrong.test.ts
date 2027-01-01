@@ -8,7 +8,7 @@ import { CHANGING, everyTool, type FaultCase, faultsOf, judge, READING, runCase 
 const AT_ONCE = 8;
 
 /**
- * What goes wrong in this version, by the group of docs/backlog/PLAN-3.1.1.md that fixes it. A fix takes its lines out:
+ * What goes wrong in this version, by the group of the plan in docs/backlog that fixes it. A fix takes its lines out:
  * the tests also fail for a line that is no longer true.
  */
 const KNOWN: Record<string, string[]> = {};

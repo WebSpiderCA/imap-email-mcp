@@ -22,15 +22,15 @@ Before the assistant can use a tool, your client gives it the tool's name and de
 
 | Tools                                        | How many | Characters | Tokens, about |
 | -------------------------------------------- | -------- | ---------- | ------------- |
-| Reading only                                 | 7        | 34,875     | 8,720         |
+| Reading only                                 | 7        | 34,954     | 8,740         |
 | Drafts only                                  | 4        | 10,779     | 2,690         |
-| Moving, marking and deleting only            | 5        | 9,040      | 2,260         |
+| Moving, marking and deleting only            | 5        | 9,382      | 2,350         |
 | Attachments only                             | 3        | 5,451      | 1,360         |
-| Sending only                                 | 2        | 8,677      | 2,170         |
-| Reading, and writing new drafts              | 8        | 40,274     | 10,070        |
-| The usual tools, with none of these settings | 17       | 56,555     | 14,140        |
-| The usual tools and sending                  | 19       | 65,221     | 16,310        |
-| Everything on                                | 21       | 75,840     | 18,960        |
+| Sending only                                 | 2        | 8,713      | 2,180         |
+| Reading, and writing new drafts              | 8        | 40,353     | 10,090        |
+| The usual tools, with none of these settings | 17       | 56,976     | 14,240        |
+| The usual tools and sending                  | 19       | 65,678     | 16,420        |
+| Everything on                                | 21       | 76,297     | 19,070        |
 
 **To make it less,** set `IMAP_TOOLS` in your client. For example, `read` leaves only the reading tools. `read,create_draft` also lets the assistant write a new draft. The configuration reference has [the names you can use](../reference/configuration.md#fewer-tools-fewer-tokens). Restart the client after the change.
 
@@ -101,7 +101,7 @@ The numbers come from a script in the server's code:
 npm run docs:sizes
 ```
 
-They are for version 3.1.0 of the server, measured on 2026-12-31. The mailbox was a made-up one on the same computer, with 20 ordinary emails of three short lines and a conversation of ten.
+They are for version 3.1.1 of the server, measured on 2027-01-01. The mailbox was a made-up one on the same computer, with 20 ordinary emails of three short lines and a conversation of ten.
 
 - **Characters** are counted. The list of tools is counted as the server sends it, and your client may pass on less than that.
 - **Tokens are an estimate:** the characters divided by four. Each model counts in its own way, so the real number can differ a good deal.
