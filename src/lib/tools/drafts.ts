@@ -672,9 +672,9 @@ export const draftHandlers = {
 			// Only the fields that are kept: a new list replaces the old one.
 			const keptFields = (["to", "cc", "bcc"] as const).filter((field) => !recipients[field]);
 			refuseNameless(p, uid, keptFields, "the draft is unchanged");
-			// mailparser reads the first one only.
-			const replyTos = headerValues(p, "reply-to").filter((text) => text !== "");
-			if (replyTos.length > 1) {
+			// mailparser reads the first one only, also when that one is empty.
+			const replyTos = headerValues(p, "reply-to");
+			if (replyTos.slice(1).some((text) => text !== "")) {
 				throw new InputError(
 					`Draft UID ${uid} has ${replyTos.length} Reply-To headers, and an email may have only one; ` +
 						"the draft is unchanged. Correct it in your mail program, or make a new draft",

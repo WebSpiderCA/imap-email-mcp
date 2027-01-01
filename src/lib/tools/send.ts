@@ -166,7 +166,7 @@ const sentCopyFailed = (client: Pick<ImapFlow, "usable">, err: unknown): StepFai
 		: `failed: the connection was lost, or the IMAP server did not answer in time (${messageWithoutAdvice(err)}), so the copy may or may not be in Sent`;
 
 /** Whether the original of a sent reply wasn't marked as answered, or may not be: the audit log calls that a part. */
-const isUnmarked = (answered: string | undefined): boolean => /^(?:failed|may be set): /.test(answered ?? "");
+const isUnmarked = (answered: string | undefined): boolean => answered !== undefined && answered !== "set";
 
 /** send_email's and send_draft's note on their result, and on an error after the message was handed over (D13). */
 const SEND_RESULT_HINT =

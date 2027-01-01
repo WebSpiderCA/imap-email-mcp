@@ -323,6 +323,17 @@ describe("auditFields (B88)", () => {
 			const drafts = await inspect(port, "[Gmail]/Drafts");
 			assert.match((await call(mcp, "send_draft", { uid: drafts.at(-1)?.uid })).answered, /^failed: /, draft.error);
 			assert.equal(outcome(), "partial");
+			for (const [id, expected] of [
+				["<gone@x.com>", "partial"],
+				["no ID", "partial"],
+				[undefined, "ok"],
+			] as const) {
+				const header = id ? `In-Reply-To: ${id}\r\n` : "";
+				await appendRaw(port, "[Gmail]/Drafts", `From: me@example.com\r\nTo: a@x.com\r\n${header}Subject: s\r\n\r\nx`);
+				const uid = (await inspect(port, "[Gmail]/Drafts")).at(-1)?.uid;
+				assert.match((await call(mcp, "send_draft", { uid })).answered ?? "", id ? /^not / : /^$/);
+				assert.equal(outcome(), expected, id);
+			}
 			// It is read and has no star already: what is refused all the same isn't done.
 			for (const [change, expected] of [
 				[{ seen: true, flagged: false }, "failed"],

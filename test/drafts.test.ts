@@ -969,9 +969,13 @@ describe("2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)", () => {
 	});
 
 	it("update_draft refuses a draft with two Reply-To headers, of which it would lose one", async () => {
-		for (const second of ["Alice Example", "bob@example.com"]) {
-			const subject = `two reply-tos ${second}`;
-			const headers = `Reply-To: alice@example.com\r\nReply-To: ${second}\r\nSubject: ${subject}`;
+		for (const [first, second] of [
+			["alice@example.com", "Alice Example"],
+			["alice@example.com", "bob@example.com"],
+			["", "bob@example.com"],
+		] as const) {
+			const subject = `two reply-tos ${first} ${second}`;
+			const headers = `Reply-To: ${first}\r\nReply-To: ${second}\r\nSubject: ${subject}`;
 			await appendRaw(port, L.drafts, `From: me@example.com\r\nTo: one@example.com\r\n${headers}\r\n\r\nbody\r\n`);
 			const { uid } = await newest(subject);
 			assert.match(

@@ -49,3 +49,5 @@ A test for each point in `test/audit.test.ts`, `test/drafts.test.ts`, `test/reci
 - The error at `SEND_LIMIT` counted emails that were still being sent as sent.
 
 Kept: a draft from an address that isn't the account's is sent as it is (D109).
+
+**Check 2** (453ac86): three defects, all fixed. An empty Reply-To before the real one still lost that one; a reply whose original isn't in INBOX was `ok` in the audit log; and an ID like an encoded word without angle brackets was dropped.

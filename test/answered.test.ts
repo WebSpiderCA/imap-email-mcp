@@ -474,21 +474,25 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			for (const id of ids)
 				await appendRaw(port, "INBOX", `From: a@example.com\r\nSubject: ${id}\r\nMessage-ID: ${id}\r\n\r\nx`, []);
 			const [odd, plain] = (await inspect(port, "INBOX")).slice(-2).map(({ uid }) => uid) as [number, number];
-			await appendRaw(
-				port,
-				L.drafts,
-				`From: me@example.com\r\nTo: a@example.com\r\nSubject: re plans\r\nIn-Reply-To: ${ids[0]}\r\nReferences: <r@example.com> ${ids[0]}\r\n\r\nx`,
-			);
-			const { uid } = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "re plans") as {
-				uid: number;
-			};
-			assert.equal((await call(mcp, "update_draft", { uid, body: "y" })).updated, true);
-			const changed = (await call(mcp, "list_drafts")).messages.find((m) => m.subject === "re plans");
-			const saved = (await inspect(port, L.drafts)).find((m) => m.uid === changed?.uid);
-			const written = String(saved?.raw).replace(/\r\n\s/g, " ");
-			assert.ok(written.includes(`In-Reply-To: ${ids[0]}`), written);
-			assert.ok(written.includes(`References: <r@example.com> ${ids[0]}`), written);
-			assert.equal((await call(mcp, "send_draft", { uid: changed?.uid })).answered, "set");
+			// An ID without its angle brackets is one too.
+			for (const id of [ids[0], ids[0]?.slice(1, -1)]) {
+				const subject = `re plans ${id?.length}`;
+				await appendRaw(
+					port,
+					L.drafts,
+					`From: me@example.com\r\nTo: a@example.com\r\nSubject: ${subject}\r\nIn-Reply-To: ${id}\r\nReferences: ${id} <r@example.com>\r\n\r\nx`,
+				);
+				/** The draft's UID now. */
+				const uidNow = async (): Promise<number | undefined> =>
+					(await call(mcp, "list_drafts")).messages.find((m) => m.subject === subject)?.uid;
+				assert.equal((await call(mcp, "update_draft", { uid: await uidNow(), body: "y" })).updated, true);
+				const uid = await uidNow();
+				const saved = (await inspect(port, L.drafts)).find((m) => m.uid === uid);
+				const written = String(saved?.raw).replace(/\r\n\s/g, " ");
+				assert.ok(written.includes(`In-Reply-To: ${ids[0]}`), written);
+				assert.ok(written.includes(`References: ${ids[0]} <r@example.com>`), written);
+				assert.equal((await call(mcp, "send_draft", { uid })).answered, "set");
+			}
 			const now = await flagsOf(port, "INBOX");
 			assert.deepEqual([now[odd], now[plain]], [["\\Answered"], []]);
 		});
