@@ -28,6 +28,7 @@ import {
 import {
 	accountImap,
 	type AccountImap,
+	answer,
 	appendRaw,
 	type CapturingSmtp,
 	encodedWord,
@@ -355,6 +356,37 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 		});
 
+		it("doesn't say set when the server says OK and sets nothing", async () => {
+			await run(
+				async ({ mcp }) => {
+					const res = await call(mcp, "send_email", { reply_to_uid: 1, body: "Thanks" });
+					assert.equal(res.sent, true);
+					assert.equal(res.answered, "failed: the mail server took the change, but the email isn't marked");
+				},
+				{ plugins: [answer("UID STORE", [], "OK done")] },
+			);
+		});
+
+		it("a copy for Sent that the server asked to wait for, and then closed, isn't there", async () => {
+			const closing: MockPlugin = (server) =>
+				server.setCommandHandler("APPEND", (connection, parsed, _data, callback) => {
+					connection.socket.write(
+						`${parsed.tag} BAD Request is throttled. Suggested Backoff Time: 60000 milliseconds\r\n`,
+					);
+					setTimeout(() => connection.socket.destroy(), 5);
+					callback();
+				});
+			await run(
+				async ({ mcp }) => {
+					const res = await call(mcp, "send_email", { to: "a@example.com", subject: "s", body: "x" });
+					assert.equal(res.sent, true);
+					assert.match(res.sent_copy, /^failed: .*asks to wait/);
+					assert.doesNotMatch(res.sent_copy, /may or may not/);
+				},
+				{ plugins: [closing] },
+			);
+		});
+
 		it("flags nothing when the folder's UIDVALIDITY changed during the send", async () => {
 			await run(
 				async ({ mcp }) => {
@@ -429,6 +461,40 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			const now = await flagsOf(port, "INBOX");
 			assert.deepEqual(now[5], ["\\Answered"]);
 			assert.deepEqual({ ...now, 5: before[5] }, before, "no other message changed");
+		});
+
+		it("finds an original whose Message-ID looks like an encoded word", async () => {
+			const id = "<=?UTF-8?Q?project?=@example.com>";
+			await appendRaw(port, "INBOX", `From: a@example.com\r\nSubject: odd id\r\nMessage-ID: ${id}\r\n\r\nx`, []);
+			assert.equal((await sendDraft("re odd id", `In-Reply-To: ${id}\r\n`)).answered, "set");
+		});
+
+		it("a reply that is changed before it is sent still answers the same email", async () => {
+			const ids = ["<=?UTF-8?Q?plans(b)?=@example.com>", "<plans(b)@example.com>"];
+			for (const id of ids)
+				await appendRaw(port, "INBOX", `From: a@example.com\r\nSubject: ${id}\r\nMessage-ID: ${id}\r\n\r\nx`, []);
+			const [odd, plain] = (await inspect(port, "INBOX")).slice(-2).map(({ uid }) => uid) as [number, number];
+			// An ID without its angle brackets is one too.
+			for (const id of [ids[0], ids[0]?.slice(1, -1)]) {
+				const subject = `re plans ${id?.length}`;
+				await appendRaw(
+					port,
+					L.drafts,
+					`From: me@example.com\r\nTo: a@example.com\r\nSubject: ${subject}\r\nIn-Reply-To: ${id}\r\nReferences: ${id} <r@example.com>\r\n\r\nx`,
+				);
+				/** The draft's UID now. */
+				const uidNow = async (): Promise<number | undefined> =>
+					(await call(mcp, "list_drafts")).messages.find((m) => m.subject === subject)?.uid;
+				assert.equal((await call(mcp, "update_draft", { uid: await uidNow(), body: "y" })).updated, true);
+				const uid = await uidNow();
+				const saved = (await inspect(port, L.drafts)).find((m) => m.uid === uid);
+				const written = String(saved?.raw).replace(/\r\n\s/g, " ");
+				assert.ok(written.includes(`In-Reply-To: ${ids[0]}`), written);
+				assert.ok(written.includes(`References: ${ids[0]} <r@example.com>`), written);
+				assert.equal((await call(mcp, "send_draft", { uid })).answered, "set");
+			}
+			const now = await flagsOf(port, "INBOX");
+			assert.deepEqual([now[odd], now[plain]], [["\\Answered"], []]);
 		});
 
 		it("reports an In-Reply-To not found in INBOX", async () => {

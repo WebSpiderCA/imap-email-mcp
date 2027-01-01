@@ -351,7 +351,11 @@ describe("send_draft when something goes wrong around the send", () => {
 		const client = { mailboxOpen: rejecting, search: rejecting, messageFlagsAdd: rejecting } as unknown as ImapFlow;
 		const failed = "failed: an error without a readable message";
 		assert.equal(await markAnswered(client, { folder: "INBOX", uid: 1, uidValidity: 1n }), failed);
-		const parsed = { headers: new Map([["in-reply-to", "<a@example.com>"]]), inReplyTo: "<a@example.com>" };
+		const parsed = {
+			headers: new Map([["in-reply-to", "<a@example.com>"]]),
+			headerLines: [],
+			inReplyTo: "<a@example.com>",
+		};
 		assert.equal(await markAnsweredById(client, parsed as unknown as Parameters<typeof markAnsweredById>[1]), failed);
 	});
 });
@@ -492,7 +496,10 @@ describe("a mail server that asks to wait", () => {
 			const res = await call(mcp, "send_draft", { uid });
 			assert.equal(res.sent, true, res.error);
 			assert.ok(performance.now() - start < 8000, "soon");
-			assert.match(res.draft, /^flagged \\Deleted, not removed \(the server said "Request is throttled/);
+			assert.match(
+				res.draft,
+				/^flagged \\Deleted, not removed \(the server asked to wait, and said "Request is throttled/,
+			);
 		});
 	});
 
@@ -915,12 +922,15 @@ describe("search_emails with all_folders: an email that has just arrived in a se
 });
 
 describe("mark_email when the flags can't be read after the change (B114)", () => {
-	it("says that the email was marked", async () => {
+	it("says that the email was marked, if it was still there", async () => {
 		const plugins = [refuse("UID FETCH", () => true, "no reading now")];
 		await withServers({ plugins }, async ({ mcp, imap }) => {
 			const res = await call(mcp, "mark_email", { uid: 1, seen: true });
 			assert.deepEqual([res.error, res.uid, res.flags, res.not_updated], [undefined, 1, null, undefined]);
-			assert.match(res.flags_error ?? "", /^not read after the change: .*no reading now/);
+			assert.match(
+				res.flags_error ?? "",
+				/^not read after the change, so the email may have been gone before it: .*no reading now/,
+			);
 			const { messages } = imap.getMailbox("INBOX") as { messages: { flags: string[] }[] };
 			assert.ok(messages[0]!.flags.includes("\\Seen"));
 		});

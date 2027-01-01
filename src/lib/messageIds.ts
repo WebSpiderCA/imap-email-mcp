@@ -61,19 +61,104 @@ export const replyableId = (id: string): boolean =>
 export const firstId = (value: unknown): string | undefined => extractMessageIds(value).find(replyableId);
 
 /**
+ * Where a comment ends (RFC 5322: in parentheses, also one in another, with `\\` before a literal one).
+ *
+ * @param text The header's text.
+ * @param start The index of its opening parenthesis.
+ * @return The index after the closing one; -1 when it is never closed.
+ */
+function commentEnd(text: string, start: number): number {
+	let depth = 0;
+	for (let i = start; i < text.length; i++) {
+		const one = text[i];
+		if (one === "\\") i++;
+		else if (one === "(") depth++;
+		else if (one === ")" && --depth === 0) return i + 1;
+	}
+	return -1;
+}
+
+/**
+ * A header's text without its comments.
+ *
+ * @param text The header's text.
+ * @return The text with a space for each comment. Parentheses in angle brackets stay; with one that is never closed, so does all.
+ */
+export function withoutComments(text: string): string {
+	let out = "";
+	// Looked up once: a search from each "<" of very many would take minutes.
+	const lastClose = text.lastIndexOf(">");
+	for (let i = 0; i < text.length;) {
+		const one = text[i]!;
+		let end = i + 1;
+		if (one === "<" && i < lastClose) end = text.indexOf(">", i) + 1;
+		else if (one === "(") end = commentEnd(text, i);
+		if (end === -1) return text;
+		out += one === "(" ? " " : text.slice(i, end);
+		i = end;
+	}
+	return out;
+}
+
+/**
+ * What a header's text is made of, for listedIds: an ID in angle brackets; one without them, whose part before the @ can have
+ * parentheses, and is as long as one that a reply can name; an encoded word; and any other word or character.
+ */
+const ID_PARTS =
+	/(<[^<>\s]+>)|([^\s<>(@][^\s<>@]{0,899}@[^\s<>()]+)|(=\?[^\s<>?]+\?[bq]\?[^\s<>?]*\?=)|[^\s<>(]+|[^]/giy;
+
+/**
+ * Whether an encoded word has an @ in it, so that it can be a whole ID.
+ *
+ * @param word The word, as the header has it, with its charset and encoding.
+ * @return True when it has one, as itself or encoded.
+ */
+function hasEncodedAt(word: string): boolean {
+	const [, , encoding, text = ""] = word.split("?");
+	return encoding?.toLowerCase() === "b" ? Buffer.from(text, "base64").includes("@") : /@|=40/.test(text);
+}
+
+/**
+ * The IDs in a header's text, also those without angle brackets, which some programs leave out.
+ *
+ * @param text The header's text, as it is written.
+ * @return Each with its angle brackets, in order; none of a comment, and no word without an @. After a comment that is never closed
+ *   only those in brackets.
+ */
+export function listedIds(text: string): string[] {
+	const ids: string[] = [];
+	ID_PARTS.lastIndex = 0;
+	while (ID_PARTS.lastIndex < text.length) {
+		const at = ID_PARTS.lastIndex;
+		if (text[at] === "(") {
+			const end = commentEnd(text, at);
+			if (end === -1) return [...ids, ...extractMessageIds(text.slice(at))];
+			ID_PARTS.lastIndex = end;
+			continue;
+		}
+		// Every character is a part of one.
+		const [, whole, bare, encoded] = ID_PARTS.exec(text)!;
+		const word = bare?.replace(/[,;]+$/, "") ?? (encoded && hasEncodedAt(encoded) ? encoded : undefined);
+		if (whole) ids.push(whole);
+		else if (word) ids.push(`<${word}>`);
+	}
+	return ids;
+}
+
+/**
  * An email's own ID, as get_email gives it and finds it by: the one that get_thread gives (firstId), or where the header has
- * none in angle brackets, or only longer ones, its first word.
+ * none in angle brackets, or only longer ones, the first of listedIds, or else its first word.
  *
  * @param value The Message-ID header's text, or nothing.
  * @return The ID with its angle brackets, without a comment or anything else after it; `undefined` when the text is empty.
  */
 export function ownId(value: unknown): string | undefined {
-	const first = firstId(value);
+	// A comment can have an address in angle brackets of its own. What is in brackets is taken whole: an ID can have parentheses.
+	const written = String(value ?? "");
+	const text = withoutComments(written);
+	const first = firstId(text) ?? listedIds(written)[0];
 	if (first !== undefined) return first;
-	const word = String(value ?? "")
-		.replace(/[<>]/g, " ")
-		.trim()
-		.split(/\s+/)[0];
+	const word = text.replace(/[<>]/g, " ").trim().split(/\s+/)[0];
 	return word ? `<${word}>` : undefined;
 }
 

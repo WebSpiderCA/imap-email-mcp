@@ -91,6 +91,11 @@ Many tests run once for each of two mailbox layouts, `LAYOUTS` in [`mocks.ts`](t
 
 A change to moving, deleting, drafts or sending must hold in both.
 
+**When something goes wrong.** `thingsgowrong.test.ts` makes a call for each way that each tool works, and lets one thing go wrong at each step of it: the
+connection is lost, the server refuses or asks to wait, the email is gone. The answer must say what was really done. A new tool, or a new way that one works, needs
+a call in [`faultCases.ts`](test/support/faultCases.ts); the test fails for a tool without one, but can't know of a new way. `oddfolders.test.ts` does the same with unusual folders. Both have
+a list, `KNOWN`, of what is still wrong: a fix takes its lines out.
+
 To run one file, or the tests whose title matches:
 
 ```bash
@@ -177,6 +182,8 @@ A new dependency needs a reason in the pull request.
 - **The leftover nits** of a version are fixed together, in one pull request at its end.
 - **A second reviewer,** when there is one, reads a version once, after the first. Its defects are fixed together, and its
   remarks join the leftover nits.
+- **What moves, copies, deletes or sends email** is also read once by a reviewer of another kind, after the first has approved it. Each of its
+  findings is checked like the first one's. The checks of those fixes count with the others: there are no extra rounds.
 - **The same fix in several versions** is reviewed in one of them. The tests of each version cover it in the others.
 - **On the pull request** is one comment with the state of the review, changed as it goes on, not one for each round.
 
@@ -202,11 +209,13 @@ npm run smoke
 - **What it changes:** it makes two folders called `imap-email-mcp-smoke-` and the time, writes five emails of its own into them, and makes
   one draft. At the end those go to Trash, and the two folders are deleted if they are empty. Your own emails are only read.
 - **How it keeps to its own:** before it gives a tool a folder, a draft or an email, it looks with a connection of its own whether that is
-  the test's. What it can't see beforehand is a tool that takes another folder or email than it was told. So run `npm test` first.
+  the test's. An email is the test's by its Message-ID and its whole subject, so an answer to one is left alone. A draft is sent only when it
+  is the one that was just saved, and is addressed to the account alone. What it can't see beforehand is a tool that takes another folder or email than it was told. So run `npm test` first.
 - **`SMOKE_SEND=true`** also sends two emails, to the account's own address only, and moves them to Trash once they arrived.
 - **`SMOKE_KEEP_FOLDERS=true`** leaves the two empty folders.
-- **The output** has a line for each check, without addresses or anything from an email, so it can go into a pull request. The exit
-  code is 1 when a check failed. What couldn't be cleaned up is in a line of its own.
+- **The output** has a line for each check, without addresses or anything from an email, so it can go into a pull request. Of an error it
+  gives only the kind, its code, and the settings that it names: call the tool in your client to read its words. The exit code is 1 when a check
+  failed. What couldn't be cleaned up is in a line of its own, and the last line has the word that is in the subject of every email of the test.
 
 ## How a release is made
 

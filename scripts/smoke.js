@@ -11,7 +11,9 @@
  *
  * It changes only what it made itself: two folders with emails that it wrote, and its own drafts and sent emails. Those go to Trash
  * at the end. What the server answers is what is being tried, so no answer alone decides what is changed: that a folder, a draft or
- * an email is the test's own is seen on a connection of the test's own first. It prints no address, no folder's name but its own two, and nothing of an email.
+ * an email is the test's own is seen on a connection of the test's own first. An email is its own by its Message-ID and its whole
+ * subject, so that someone's answer to one isn't. It prints no address, no folder's name but its own two, and nothing of an email:
+ * of an error only which kind it is, in this script's words, its code and the settings that it names.
  *
  * @license MIT
  */
@@ -25,10 +27,11 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { ACCOUNT_SETTINGS, findAccounts, SERVER_WIDE_SETTINGS } from "../src/lib/accounts.ts";
+import { ACCOUNT_SETTINGS, findAccounts, SERVER_WIDE_SETTINGS, settingPattern } from "../src/lib/accounts.ts";
 import { AUDITED_TOOLS } from "../src/lib/auditLog.ts";
 import { loadConfig, validateConfig } from "../src/lib/config.ts";
 import { resolvePasswords } from "../src/lib/credentials.ts";
+import { getErrorKind } from "../src/lib/errors.ts";
 import { resolveSpecialFolder, searchUids, withImap } from "../src/lib/imapClient.ts";
 import { resolveFolder } from "../src/lib/sharedFolders.ts";
 import { MAX_BULK } from "../src/lib/validation.ts";
@@ -58,8 +61,27 @@ const PLACE_NAMES = [
 	["sent", "Sent"],
 ];
 
-/** The most characters of an error that are printed. */
-const MAX_ERROR = 160;
+/** What an error is called, by the words in it: the first that fits. None of its own words are printed. */
+const ERROR_KINDS = [
+	[/asks to wait|throttled/i, "the mail server asks to wait"],
+	[/login failed|authentication failed/i, "the login failed"],
+	[
+		/connection (?:was |is )?(?:lost|closed|not available|timed out)|unexpected close|ECONN|ETIMEDOUT/i,
+		"no connection",
+	],
+	[/refused/i, "the mail server refused it"],
+	[/^(?:Error: )?(?:No (?:message|draft)|There is no folder)/i, "it isn't there"],
+];
+
+/** What an error is called that none of these fits. */
+const OTHER_ERROR = "an error";
+
+/** Every setting's name, outside quoted text, and each account's in the numbered way: IMAP_2_NAME, IMAP_2_HOST. */
+const SETTING_NAMES = settingPattern([
+	...Object.keys(ACCOUNT_SETTINGS),
+	...SERVER_WIDE_SETTINGS,
+	...["NAME", ...Object.keys(ACCOUNT_SETTINGS)].map((name) => `IMAP_\\d+_${name.replace(/^IMAP_/, "")}`),
+]);
 
 /** The sender and the recipient of the emails that the test writes into its folder: names that no one can have (RFC 2606). */
 const ALICE = "Alice <alice@smoke.example>";
@@ -68,21 +90,49 @@ const BOB = "bob@smoke.example";
 /** A red dot, as a PNG. */
 const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
 
+/** The server's whole refusal at SEND_LIMIT: an error that only has the setting's name in it is another one. */
+const LIMIT_REFUSAL = new RegExp(
+	`^(?:Error: )?This account's sending login has sent \\d+ emails? within an hour, and SEND_LIMIT is ${SENDS}: nothing was sent\\.`,
+);
+
+/** The text of the file that the draft has. */
+const NOTE = "A note.";
+
+/** What this script itself has to say, in its own words: the only error whose text is printed. */
+class Finding extends Error {}
+
 /**
- * Make an error's text fit to be shown: without addresses, quoted strings and what is in parentheses.
+ * Name the settings in a text.
+ *
+ * @param text The text; what is in quotes in it doesn't count.
+ * @return Each setting once, in order.
+ */
+const findSettings = (text) => [...new Set([...text.matchAll(SETTING_NAMES)].map((match) => match[1]).filter(Boolean))];
+
+/**
+ * Say what an error is, without its words: a mail server or a tool can put an address, a subject or a text in them.
  *
  * @param error What was thrown.
- * @return The rest of its first line, cut to MAX_ERROR characters.
+ * @return A Finding's text, or else the kind of error, with its code and the settings that it names. Never empty.
  */
-export function hideContent(error) {
+export function describeError(error) {
+	if (error instanceof Finding) return error.message;
 	const text = error instanceof Error ? error.message : String(error);
-	return text
-		.replace(/[^\s<>"]+@[^\s<>"]+/g, "<address>")
-		.replace(/"[^"]*"/g, '"…"')
-		.replace(/\([^)]*(?:\)|$)/g, "(…)")
-		.split("\n", 1)[0]
-		.slice(0, MAX_ERROR);
+	const kind = ERROR_KINDS.find(([pattern]) => pattern.test(text))?.[1] ?? OTHER_ERROR;
+	return [kind, getErrorKind(error).code, ...findSettings(text)].filter(Boolean).join(", ");
 }
+
+/**
+ * Say which settings are wrong.
+ *
+ * @param problems The server's own words for it, which can quote a value.
+ * @return The error to throw.
+ */
+const badSettings = (problems) =>
+	new Finding(
+		`The account's settings aren't valid: ${findSettings(problems.join("\n")).join(", ") || "no name is given"}. ` +
+			"Start the server with them to read what is wrong.",
+	);
 
 /**
  * Find the settings of the account that the owner named.
@@ -93,16 +143,16 @@ export function hideContent(error) {
 export function getAccountSettings(env) {
 	const name = env.SMOKE_ACCOUNT?.trim();
 	if (!name) {
-		throw new Error(
+		throw new Finding(
 			"SMOKE_ACCOUNT is not set. This test writes into a real mailbox: name the account that it may use, or " +
 				`"${SINGLE_ACCOUNT}" when only one is configured.`,
 		);
 	}
 	const found = findAccounts(env, env.IMAP_ACCOUNTS_FILE);
-	if (found.problems?.length) throw new Error(found.problems.join("\n"));
+	if (found.problems?.length) throw badSettings(found.problems);
 	const settings = found.way === "single" ? { [SINGLE_ACCOUNT]: env } : {};
 	for (const account of found.accounts ?? []) settings[account.name] = account.env;
-	if (!Object.hasOwn(settings, name)) throw new Error("SMOKE_ACCOUNT names no account that is configured.");
+	if (!Object.hasOwn(settings, name)) throw new Finding("SMOKE_ACCOUNT names no account that is configured.");
 	return Object.fromEntries(
 		Object.keys(ACCOUNT_SETTINGS)
 			.filter((key) => settings[name][key] !== undefined && !LEFT_OUT.includes(key))
@@ -141,16 +191,18 @@ export function getServerEnv(env, folder, isSending) {
  * Write the test's emails.
  *
  * @param mark The word that is in every subject of this run.
- * @return Each email's source, by a short name.
+ * @return Each email's source, Message-ID and subject, by a short name.
  */
 function writeEmails(mark) {
-	const write = (name, lines, body) =>
-		Buffer.from(
+	const write = (name, lines, body) => {
+		const subject = `${name === "answer" ? "Re: " : ""}${mark} ${name === "answer" ? "plain" : name}`;
+		const id = `<${mark}.${name}@smoke.example>`;
+		const source = Buffer.from(
 			[
 				`From: ${ALICE}`,
 				`To: ${BOB}`,
-				`Subject: ${name === "answer" ? "Re: " : ""}${mark} ${name === "answer" ? "plain" : name}`,
-				`Message-ID: <${mark}.${name}@smoke.example>`,
+				`Subject: ${subject}`,
+				`Message-ID: ${id}`,
 				`Date: ${new Date().toUTCString().replace("GMT", "+0000")}`,
 				"MIME-Version: 1.0",
 				...lines,
@@ -159,6 +211,8 @@ function writeEmails(mark) {
 				"",
 			].join("\r\n"),
 		);
+		return { source, id, subject };
+	};
 	const part = (headers, ...body) => [`--${mark}`, ...headers, "", ...body];
 	const multipart = (kind) => [`Content-Type: multipart/${kind}; boundary="${mark}"`];
 	const plain = ["Content-Type: text/plain; charset=utf-8"];
@@ -211,7 +265,15 @@ class SmokeRun {
 	#audited = 0;
 	#failed = 0;
 	#sent = 0;
+	/** The names that create_folder was asked for, as paths; and those of them that it made and said so. */
+	#asked = [];
 	#folders = [];
+	/** The name of each of them, without what the mail server puts before it, which can have the user's name in it. */
+	#names = new Map();
+	/** The whole subject of each email and draft that a tool was asked to make. */
+	#subjectsAsked = new Set();
+	/** The subject of each email that this run made, by its Message-ID. */
+	#own = new Map();
 	/** The account's own Drafts, Sent and Trash, as found on the test's own connection; null for one that it doesn't have. */
 	#special = {};
 
@@ -229,7 +291,13 @@ class SmokeRun {
 		this.#folder = folder;
 		this.#mark = `mcpsmoke${randomBytes(5).toString("hex")}`;
 		this.#emails = writeEmails(this.#mark);
+		for (const { id, subject } of Object.values(this.#emails)) this.#own.set(id, subject);
 		this.#isSending = isSending;
+	}
+
+	/** The word that is in every subject of this run. */
+	get mark() {
+		return this.#mark;
 	}
 
 	/**
@@ -272,7 +340,7 @@ class SmokeRun {
 		this.#tried.add(name);
 		if (AUDITED_TOOLS.has(name)) this.#audited++;
 		const { content, isError } = await this.#client.callTool({ name, arguments: args });
-		if (isError) throw new Error(content[0].text);
+		if (isError) throw new Error(content[0]?.text);
 		return Object.assign(JSON.parse(content[0].text), { parts: content.slice(1) });
 	}
 
@@ -289,7 +357,7 @@ class SmokeRun {
 		try {
 			if ((await check()) !== true) problem = "not as expected";
 		} catch (err) {
-			problem = hideContent(err);
+			problem = describeError(err);
 		}
 		if (problem) this.#failed++;
 		const ms = Math.round(performance.now() - start);
@@ -297,13 +365,13 @@ class SmokeRun {
 	}
 
 	/**
-	 * Read this run's emails in a folder, on a connection of the test's own that changes nothing.
+	 * Read the emails in a folder that have this run's mark in their subject, on a connection of the test's own that changes nothing.
 	 *
 	 * @param folder The folder.
-	 * @return A promise of the UID and the flags of each email with this run's mark in the subject, the lowest UID first. It rejects
-	 *   when the mail server refuses to search.
+	 * @return A promise of the UID, the flags and the envelope of each, the lowest UID first. Not each is the test's own: someone's
+	 *   answer has the mark too. It rejects when the mail server refuses to search.
 	 */
-	#read(folder) {
+	#readMarked(folder) {
 		return withImap(this.#config, async (imap) => {
 			await imap.mailboxOpen(folder, { readOnly: true });
 			const uids = await searchUids(imap, { subject: this.#mark }, folder);
@@ -315,28 +383,103 @@ class SmokeRun {
 	}
 
 	/**
+	 * Read the emails in a folder that this run made, by their Message-ID and their whole subject.
+	 *
+	 * @param folder The folder.
+	 * @return As #readMarked.
+	 */
+	async #read(folder) {
+		const rows = await this.#readMarked(folder);
+		return rows.filter(({ envelope }) => this.#own.get(envelope.messageId) === envelope.subject);
+	}
+
+	/**
+	 * Get the subjects of this run's emails in a folder, without those that are flagged \Deleted.
+	 *
+	 * @param folder The folder.
+	 * @return A promise of them, in the order of the alphabet.
+	 */
+	async #subjects(folder) {
+		const rows = (await this.#read(folder)).filter(({ flags }) => !flags.has("\\Deleted"));
+		return rows.map(({ envelope }) => envelope.subject).sort();
+	}
+
+	/**
 	 * Find this run's emails in a folder. One that is flagged \Deleted doesn't count: a mail server without MOVE leaves it so in the
 	 * folder that it was moved from.
 	 *
 	 * @param folder The folder.
-	 * @return A promise of their UIDs, the lowest first.
+	 * @return As #readMarked.
 	 */
 	async #find(folder) {
-		return (await this.#read(folder)).filter(({ flags }) => !flags.has("\\Deleted")).map(({ uid }) => uid);
+		return (await this.#read(folder)).filter(({ flags }) => !flags.has("\\Deleted"));
 	}
 
 	/**
-	 * Get the UID of the draft that a tool says it saved, once it is seen to be this run's.
+	 * Count this run's emails in Trash.
 	 *
-	 * @param uid The UID in the tool's answer; null from a mail server without UIDPLUS, which doesn't say which one it gave.
-	 * @return A promise of the UID. It rejects when no draft of this run has it, so that no tool is given another draft.
+	 * @return A promise of how many there are of each, by the Message-ID.
 	 */
-	async #getOwnDraft(uid) {
-		const own = this.#special.drafts ? await this.#find(this.#special.drafts) : [];
-		const found = uid ?? own.at(-1);
-		if (!own.includes(found))
-			throw new Error("the answer has the UID of a draft that isn't the test's, so it isn't used");
-		return found;
+	async #countTrash() {
+		const counts = new Map();
+		for (const { envelope } of await this.#find(this.#special.trash))
+			counts.set(envelope.messageId, (counts.get(envelope.messageId) ?? 0) + 1);
+		return counts;
+	}
+
+	/**
+	 * Save a draft with a tool, and find it on the test's own connection: the one in Drafts that wasn't there before and has just the
+	 * subject that was asked for. It counts as this run's from then on, also when the tool gave an error.
+	 *
+	 * @param name The tool.
+	 * @param args Its arguments.
+	 * @param subject The draft's whole subject.
+	 * @return A promise of the tool's result and the draft's UID. It rejects as #call, when there is no such draft, and when the answer
+	 *   has the UID of another one, so that no tool is given a draft that isn't the test's.
+	 */
+	async #saveDraft(name, args, subject) {
+		const folder = this.#special.drafts;
+		if (!folder) throw new Finding("the account has no Drafts folder that can be found, so it isn't tried");
+		this.#subjectsAsked.add(subject);
+		const { uidNext } = await withImap(this.#config, (imap) => imap.status(folder, { uidNext: true }));
+		let saved;
+		let result;
+		try {
+			result = await this.#call(name, args);
+		} finally {
+			const rows = await this.#readMarked(folder);
+			saved = rows.find(({ uid, envelope }) => uid >= uidNext && envelope.subject === subject);
+			if (saved) this.#own.set(saved.envelope.messageId, subject);
+		}
+		if (!saved) throw new Finding("the draft isn't in Drafts as it should be. One may be left there");
+		if ((result.uid ?? result.new_uid ?? saved.uid) !== saved.uid)
+			throw new Finding("the answer has the UID of a draft that isn't the one it saved, so it isn't used");
+		return { result, uid: saved.uid };
+	}
+
+	/**
+	 * Check whom a draft would be sent to, on the test's own connection.
+	 *
+	 * @param uid The draft's UID.
+	 * @param address The only address that it may be.
+	 * @return A promise that resolves when To, Cc and Bcc together are just this address. Else it rejects.
+	 */
+	async #checkRecipient(uid, address) {
+		const draft = (await this.#read(this.#special.drafts)).find((row) => row.uid === uid);
+		const { to, cc, bcc } = draft?.envelope ?? {};
+		const all = [to, cc, bcc].flatMap((list) => list ?? []).map((one) => one.address);
+		if (all.length !== 1 || all[0].toLowerCase() !== address.toLowerCase())
+			throw new Finding("the draft isn't addressed to the account alone, so it isn't sent");
+	}
+
+	/**
+	 * Look whether a folder is there.
+	 *
+	 * @param path The folder's path.
+	 * @return A promise of whether the mail server lists it.
+	 */
+	#isListed(path) {
+		return withImap(this.#config, async (imap) => (await imap.list()).some((box) => box.path === path));
 	}
 
 	/**
@@ -362,8 +505,11 @@ class SmokeRun {
 			await this.#check("create_folder", async () => {
 				// Some mail servers put a prefix such as INBOX. before it. Any other folder could be one of the owner's.
 				const wanted = await withImap(this.#config, (imap) => resolveFolder(imap, name));
+				if (await this.#isListed(wanted)) throw new Finding(`there is a folder ${name} already, so it isn't used`);
+				this.#asked.push(wanted);
+				this.#names.set(wanted, name);
 				const { path, created } = await this.#call("create_folder", { path: name });
-				if (path !== wanted) throw new Error(`the answer has another folder, so it isn't used. Look for ${name}`);
+				if (path !== wanted) throw new Finding(`the answer has another folder, so it isn't used. Look for ${name}`);
 				if (created) this.#folders.push(path);
 				return created;
 			});
@@ -372,7 +518,7 @@ class SmokeRun {
 		if (!first) return;
 		await this.#check("the test's emails are written", () =>
 			withImap(this.#config, async (imap) => {
-				for (const source of Object.values(this.#emails)) await imap.append(first, source, []);
+				for (const { source } of Object.values(this.#emails)) await imap.append(first, source, []);
 				return true;
 			}),
 		);
@@ -456,7 +602,7 @@ class SmokeRun {
 			return read(saved[0].saved_as).toString("base64") === DOT;
 		});
 		await this.#check("save_email: byte for byte", async () =>
-			read((await this.#call("save_email", { folder, uid })).saved_as).equals(this.#emails.files),
+			read((await this.#call("save_email", { folder, uid })).saved_as).equals(this.#emails.files.source),
 		);
 		await this.#check("list_attachments", async () => (await this.#call("list_attachments")).received.length === 2);
 	}
@@ -464,8 +610,20 @@ class SmokeRun {
 	/** Try the tools that mark, copy, move and delete, on the test's own emails. */
 	async #tryChanges() {
 		const [folder, other] = this.#folders;
-		const uids = await this.#find(folder);
-		const [one, two, three, ...rest] = uids;
+		let rows = [];
+		await this.#check("the test's emails can be found", async () => {
+			rows = await this.#read(folder);
+			return rows.length === Object.keys(this.#emails).length;
+		});
+		// Without them there is nothing that these tools could safely work on.
+		if (rows.length !== Object.keys(this.#emails).length) return;
+		const [one, two, three, ...rest] = rows.map(({ uid }) => uid);
+		const subjectsOf = (...uids) =>
+			rows.filter(({ uid }) => uids.includes(uid)).map(({ envelope }) => envelope.subject);
+		/** Whether the two folders have just the emails with these UIDs, which are those of the first. */
+		const areIn = async (inFirst, inOther) =>
+			String(await this.#subjects(folder)) === String(subjectsOf(...inFirst).sort()) &&
+			String(await this.#subjects(other)) === String(subjectsOf(...inOther).sort());
 		await this.#check("mark_email: read and flagged", async () => {
 			await this.#call("mark_email", { folder, uids: [one, two], seen: true, flagged: true, reason: "smoke test" });
 			const isMarked = ({ flags }) => flags.has("\\Seen") && flags.has("\\Flagged");
@@ -474,66 +632,100 @@ class SmokeRun {
 		});
 		await this.#check("copy_email", async () => {
 			const { copied } = await this.#call("copy_email", { folder, uids: [one], target_folder: other });
-			return copied.length === 1 && (await this.#find(other)).length === 1 && (await this.#find(folder)).includes(one);
+			return copied.length === 1 && (await areIn([one, two, three, ...rest], [one]));
 		});
 		await this.#check("move_email: one", async () => {
 			const { moved } = await this.#call("move_email", { uid: two, source_folder: folder, target_folder: other });
-			return moved && (await this.#find(other)).length === 2 && !(await this.#find(folder)).includes(two);
+			return moved && (await areIn([one, three, ...rest], [one, two]));
 		});
 		await this.#check("move_email: several", async () => {
 			const { moved } = await this.#call("move_email", { uids: rest, source_folder: folder, target_folder: other });
-			return moved.length === rest.length && (await this.#find(other)).length === 2 + rest.length;
+			return moved.length === rest.length && (await areIn([one, three], [one, two, ...rest]));
 		});
 		await this.#check("delete_email: to Trash", async () => {
 			await this.#call("delete_email", { uid: three, folder });
-			return !(await this.#find(folder)).includes(three) && (await this.#find(this.#special.trash)).length === 1;
+			const inTrash = await this.#subjects(this.#special.trash);
+			return String(inTrash) === String(subjectsOf(three)) && (await areIn([one], [one, two, ...rest]));
 		});
 	}
 
 	/** Try the tools for drafts. */
 	async #tryDrafts() {
-		writeFileSync(join(this.#folder, "attachments", "outbox", "note.txt"), "A note.");
+		writeFileSync(join(this.#folder, "attachments", "outbox", "note.txt"), NOTE);
+		const subject = `${this.#mark} draft`;
 		let uid;
 		await this.#check("create_draft: with a file", async () => {
-			const args = { to: BOB, subject: `${this.#mark} draft`, body: "First.", attachments: ["note.txt"] };
-			const draft = await this.#call("create_draft", args);
-			uid = await this.#getOwnDraft(draft.uid);
-			return draft.created && draft.attachments.length === 1;
+			const args = { to: BOB, subject, body: "First.", attachments: ["note.txt"] };
+			const { result, uid: saved } = await this.#saveDraft("create_draft", args, subject);
+			uid = saved;
+			return result.created && result.attachments.length === 1;
 		});
 		await this.#check("list_drafts", async () => {
 			const listed = (await this.#call("list_drafts")).messages.find((draft) => draft.uid === uid);
-			return listed?.subject === `${this.#mark} draft`;
+			return listed?.subject === subject;
 		});
 		await this.#check("update_draft", async () => {
 			const before = uid;
 			// Without a draft of its own this has no UID, which the tool refuses.
 			uid = undefined;
-			const { new_uid: next } = await this.#call("update_draft", { uid: before, body: "Second." });
-			uid = await this.#getOwnDraft(next);
-			return uid !== before;
+			({ uid } = await this.#saveDraft("update_draft", { uid: before, body: "Second." }, subject));
+			if ((await this.#find(this.#special.drafts)).some((row) => row.uid === before))
+				throw new Finding("the draft as it was is still there, beside the new one");
+			return true;
 		});
-		await this.#check("get_draft", async () => (await this.#call("get_draft", { uid })).text.trim() === "Second.");
+		await this.#check("get_draft: the new text, and the file as before", async () => {
+			const { text, attachments } = await this.#call("get_draft", { uid });
+			if (text.trim() !== "Second." || attachments.length !== 1 || attachments[0].filename !== "note.txt") return false;
+			const args = { folder: this.#special.drafts, uid, index: attachments[0].index, as_text: true };
+			return (await this.#call("download_attachment", args)).text === NOTE;
+		});
+	}
+
+	/**
+	 * Send an email with a tool, and look for its copy in Sent when the tool says that it saved one.
+	 *
+	 * @param name The tool.
+	 * @param args Its arguments.
+	 * @param subject The email's whole subject.
+	 * @return A promise of whether it was sent and nothing after it failed. It rejects when the tool gave an error: the email may have
+	 *   been sent all the same.
+	 */
+	async #send(name, args, subject) {
+		this.#subjectsAsked.add(subject);
+		const result = await this.#call(name, args).catch((err) => {
+			throw new Finding(`${describeError(err)}. It may have been sent all the same`);
+		});
+		if (result.message_id) this.#own.set(result.message_id, subject);
+		if (!result.sent) return false;
+		this.#sent++;
+		const copy = String(result.sent_copy);
+		if (copy.startsWith("saved to ")) {
+			const { sent } = this.#special;
+			if (!sent || !(await this.#find(sent)).some(({ envelope }) => envelope.messageId === result.message_id))
+				throw new Finding("it was sent, but its copy isn't in Sent as the answer says");
+		} else if (!copy.startsWith("skipped")) throw new Finding("it was sent, but no copy was saved in Sent");
+		if (result.partial) throw new Finding("it was sent, but its draft may still be in Drafts");
+		return true;
 	}
 
 	/** Try the tools that send, to the account's own address only. */
 	async #trySending() {
 		const to = getOwnAddress(this.#config);
 		await this.#check("send_email", async () => {
-			const args = { to, subject: `${this.#mark} sent`, body: "Sent by the smoke test." };
-			const { sent } = await this.#call("send_email", args);
-			if (sent) this.#sent++;
-			return sent;
+			const subject = `${this.#mark} sent`;
+			return this.#send("send_email", { to, subject, body: "Sent by the smoke test." }, subject);
 		});
 		await this.#check("send_draft", async () => {
-			const draft = await this.#call("create_draft", { to, subject: `${this.#mark} sent draft`, body: "The same." });
-			const { sent } = await this.#call("send_draft", { uid: await this.#getOwnDraft(draft.uid) });
-			if (sent) this.#sent++;
-			return sent;
+			const subject = `${this.#mark} sent draft`;
+			const { uid } = await this.#saveDraft("create_draft", { to, subject, body: "The same." }, subject);
+			await this.#checkRecipient(uid, to);
+			return this.#send("send_draft", { uid }, subject);
 		});
 		await this.#check("send_email: no more than SEND_LIMIT allows", async () => {
 			// Below the limit this one would be sent.
-			if (this.#sent < SENDS) throw new Error("not tried, since fewer emails were sent than the limit allows");
+			if (this.#sent < SENDS) throw new Finding("not tried, since fewer emails were sent than the limit allows");
 			const args = { to, subject: `${this.#mark} too many`, body: "This must not be sent." };
+			this.#subjectsAsked.add(args.subject);
 			const refusal = await this.#call("send_email", args).then(
 				() => {
 					this.#sent++;
@@ -541,15 +733,20 @@ class SmokeRun {
 				},
 				(err) => err.message,
 			);
-			return refusal.includes("SEND_LIMIT");
+			return LIMIT_REFUSAL.test(refusal);
 		});
 		await this.#check("what was sent arrived", async () => {
 			if (await this.#waitFor("INBOX", this.#sent)) return true;
-			throw new Error(`not all ${this.#sent} are in the INBOX yet. One that arrives later stays there`);
+			throw new Finding(
+				`not all ${this.#sent} are in the INBOX yet, or the provider gave them another Message-ID. Such an email stays there`,
+			);
 		});
 	}
 
-	/** Move everything that this run made to Trash, and delete its two folders if they are empty then. */
+	/**
+	 * Move everything that this run made to Trash, and delete its two folders if they are empty then. One that create_folder made without
+	 * saying so is named, and left. So is an email whose Message-ID no tool said: that it is the test's can't be seen for certain.
+	 */
 	async #cleanUp() {
 		const { drafts, sent } = this.#special;
 		const places = new Set([...this.#folders, drafts, ...(this.#isSending ? [sent, "INBOX"] : [])]);
@@ -558,19 +755,41 @@ class SmokeRun {
 			await this.#check(
 				`clean-up: ${this.#folders.includes(folder) ? "a test folder" : (PLACE_NAMES.find(([kind]) => this.#special[kind] === folder)?.[1] ?? "INBOX")}`,
 				async () => {
-					const uids = await this.#find(folder);
+					const rows = await this.#find(folder);
+					const uids = rows.map(({ uid }) => uid);
+					const before = rows.length ? await this.#countTrash() : new Map();
 					for (let i = 0; i < uids.length; i += MAX_BULK)
 						await this.#call("delete_email", { folder, uids: uids.slice(i, i + MAX_BULK) });
 					// Also what a mail server without MOVE left there, flagged as deleted.
 					const { length } = await this.#read(folder);
-					if (length) throw new Error(`${length} of the test's emails are still there, maybe marked as deleted`);
+					if (length) throw new Finding(`${length} of the test's emails are still there, maybe marked as deleted`);
+					if (rows.length) {
+						// By each ID's number: an email can be in two of the folders. Gmail has only one of it, but then it goes from both at once.
+						const after = await this.#countTrash();
+						for (const { envelope } of rows) before.set(envelope.messageId, (before.get(envelope.messageId) ?? 0) + 1);
+						const lost = [...before].reduce((sum, [id, count]) => sum + Math.max(0, count - (after.get(id) ?? 0)), 0);
+						if (lost) throw new Finding(`${lost} of the test's emails went from here, but aren't in Trash`);
+					}
+					const isUnclear = ({ flags, envelope }) =>
+						this.#subjectsAsked.has(envelope.subject) && !flags.has("\\Deleted");
+					const unclear = (await this.#readMarked(folder)).filter(isUnclear).length;
+					if (unclear)
+						throw new Finding(
+							`${unclear} with a subject of the test may be its own, but no tool said so. Look at it by hand`,
+						);
 					return true;
 				},
 			);
 		}
+		for (const folder of this.#asked.filter((path) => !this.#folders.includes(path))) {
+			if (await this.#isListed(folder).catch(() => true))
+				await this.#check("clean-up: a test folder that create_folder didn't say it made", () => {
+					throw new Finding(`${this.#names.get(folder)} may be left. Look at it by hand`);
+				});
+		}
 		for (const folder of this.#folders) {
 			if (process.env.SMOKE_KEEP_FOLDERS === "true")
-				console.log(`left  ${folder}, which is empty unless a line above says so`);
+				console.log(`left  ${this.#names.get(folder)}, which is empty unless a line above says so`);
 			else await this.#check("clean-up: a test folder is deleted", () => this.#deleteFolder(folder));
 		}
 	}
@@ -579,14 +798,20 @@ class SmokeRun {
 	 * Delete one of the test's two folders. No tool of the server can.
 	 *
 	 * @param folder The folder: one that #tryFolders took, so its path is exactly the one that was asked for.
-	 * @return A promise of true. It rejects when there is still an email in it: then it is left.
+	 * @return A promise of true. It rejects with the folder's name when it may be left, such as when there is still an email in it.
 	 */
-	#deleteFolder(folder) {
+	async #deleteFolder(folder) {
+		const name = this.#names.get(folder);
 		return withImap(this.#config, async (imap) => {
 			const { messages } = await imap.status(folder, { messages: true });
-			if (messages !== 0) throw new Error(`${folder} still has ${messages} emails, so it was left. Look at it by hand`);
+			if (messages !== 0) throw new Finding(`${name} still has ${messages} emails, so it was left. Look at it by hand`);
 			await imap.mailboxDelete(folder);
+			if ((await imap.list()).some((box) => box.path === folder))
+				throw new Finding(`${name} is still there after it was deleted. Look at it by hand`);
 			return true;
+		}).catch((err) => {
+			if (err instanceof Finding) throw err;
+			throw new Finding(`${name} may be left: ${describeError(err)}. Look at it by hand`);
 		});
 	}
 
@@ -596,7 +821,7 @@ class SmokeRun {
 			const missing = (await this.#client.listTools()).tools
 				.map(({ name }) => name)
 				.filter((name) => !this.#tried.has(name));
-			if (missing.length) throw new Error(`not tried: ${missing.join(", ")}`);
+			if (missing.length) throw new Finding(`not tried: ${missing.join(", ")}`);
 			return true;
 		});
 		await this.#check("the audit log has a line for each change, and nothing of an email", () => {
@@ -619,7 +844,7 @@ class SmokeRun {
  */
 function getOwnAddress(config) {
 	const { user } = config.imap;
-	if (!/^[^\s@]+@[^\s@]+$/.test(user)) throw new Error("IMAP_USER is no email address, so there is none to send to.");
+	if (!/^[^\s@]+@[^\s@]+$/.test(user)) throw new Finding("IMAP_USER is no email address, so there is none to send to.");
 	return user;
 }
 
@@ -638,15 +863,20 @@ async function main() {
 		const env = getServerEnv(process.env, folder, isSending);
 		const config = loadConfig(env);
 		const problems = validateConfig(config);
-		if (problems.length) throw new Error(problems.join("\n"));
-		if (!existsSync(ENTRY)) throw new Error("The server isn't built: run npm run build first.");
+		if (problems.length) throw badSettings(problems);
+		if (!existsSync(ENTRY)) throw new Finding("The server isn't built: run npm run build first.");
 		if (isSending) getOwnAddress(config);
 		await resolvePasswords(config);
 		await client.connect(new StdioClientTransport({ command: process.execPath, args: [ENTRY], env, stderr: "ignore" }));
 		const { version } = client.getServerVersion();
 		console.log(`Server ${version}, Node.js ${process.versions.node}, ${isSending ? "with" : "without"} sending`);
-		const failed = await new SmokeRun(client, config, folder, isSending).run();
-		console.log(failed ? `${failed} FAILED` : "All passed. The test's emails are in Trash.");
+		const run = new SmokeRun(client, config, folder, isSending);
+		const failed = await run.run();
+		console.log(
+			failed
+				? `${failed} FAILED. What the test left has ${run.mark} in its subject. An error's own words can hold an address or a subject, so they aren't shown: call the tool to read them.`
+				: `All passed. The test's emails are in Trash, with ${run.mark} in the subject.`,
+		);
 		if (failed) process.exitCode = 1;
 	} finally {
 		await client.close();
@@ -657,7 +887,7 @@ async function main() {
 // Run as a script (not when a test imports it): any error exits non-zero.
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
 	main().catch((err) => {
-		console.error(`smoke: ${err instanceof Error ? err.message : String(err)}`);
+		console.error(`smoke: ${describeError(err)}`);
 		process.exitCode = 1;
 	});
 }

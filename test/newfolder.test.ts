@@ -112,9 +112,13 @@ describe("create_folder (B80)", () => {
 	it("bad paths are refused before any connection", async (t) => {
 		const mcp = await connectMcp(envFor(1));
 		t.after(() => mcp.close());
-		for (const path of ["a*", "%", "a\tb", "a\u0085b"]) {
+		for (const path of ["a*", "%", "a\tb", "a\u0085b", "Notes\ud800"]) {
 			const { error } = await call(mcp, "create_folder", { path });
-			assert.equal(error, "Error: path can't have *, % or a control character in it", JSON.stringify(path));
+			assert.equal(
+				error,
+				"Error: path can't have *, %, a control character or half of a character in it",
+				JSON.stringify(path),
+			);
 		}
 		assert.equal(
 			(await call(mcp, "create_folder", { path: "a\r\nb" })).error,
@@ -166,6 +170,107 @@ describe("create_folder (B80)", () => {
 		);
 		assert.equal((await call(set.mcp, "create_folder", { path: "Projects2" })).created, true);
 		assert.deepEqual(sent, []);
+	});
+
+	it("nor inside a second Trash: another that is flagged so, or is called so", async (t) => {
+		const folders = { Bin: { "special-use": "\\Trash" }, Old: { flags: ["\\Trash"] }, Trash: {}, Projects: {} };
+		const { mcp, sent } = await connected(t, { INBOX: inbox(), "": { separator: "/", folders } });
+		for (const trash of ["Bin", "Old", "Trash"]) {
+			const { error } = await call(mcp, "create_folder", { path: `${trash}/x` });
+			assert.ok(error.includes(`is inside Trash ("${trash}")`), error);
+		}
+		assert.deepEqual(sent, []);
+	});
+
+	it("nor inside a Trash that is in Spam, while one can be made in Spam", async (t) => {
+		const folders = { Spam: { "special-use": "\\Junk", folders: { Bin: { "special-use": "\\Trash" } } } };
+		const { mcp } = await connected(t, { INBOX: inbox(), "": { separator: "/", folders } });
+		const { error } = await call(mcp, "create_folder", { path: "Spam/Bin/new" });
+		assert.match(error, /is inside Trash \("Spam\/Bin"\)/);
+		assert.equal((await call(mcp, "create_folder", { path: "Spam/new" })).created, true);
+	});
+
+	it("another own namespace is found in any letter case, and a folder of that name in the first makes it unclear", async (t) => {
+		const two = (first: Record<string, MockFolder> = {}): MockStorage => ({
+			INBOX: inbox(),
+			"INBOX/": { separator: "/", type: "personal", folders: { ...own(), ...first } },
+			"Archive.": { separator: ".", type: "personal", folders: { Notes: {} } },
+		});
+		const { mcp } = await connected(t, two(), ["NAMESPACE"]);
+		assert.equal((await call(mcp, "create_folder", { path: "archive.Notes.new" })).path, "Archive.Notes.new");
+		const same = await connected(t, two({ archive: {} }), ["NAMESPACE"]);
+		const { path } = await call(same.mcp, "create_folder", { path: "archive/Notes" });
+		assert.equal(path, "INBOX/archive/Notes");
+		for (const given of ["archive.Notes.new", "ARCHIVE.Notes.new"]) {
+			const { error } = await call(same.mcp, "create_folder", { path: given });
+			assert.match(
+				error,
+				/could be in two places: as "INBOX\/archive\/Notes\/new", or as "Archive\.Notes\.new" beside it/,
+			);
+		}
+		// Letter for letter it is the second one's.
+		assert.equal((await call(same.mcp, "create_folder", { path: "Archive.Notes.new" })).path, "Archive.Notes.new");
+	});
+
+	it("each of the account's own namespaces has its own separator", async (t) => {
+		const two: MockStorage = {
+			"": { separator: ".", type: "personal", folders: own() },
+			"Old/": { separator: "/", type: "personal", folders: { Notes: {} } },
+			"shared/": { separator: "/", type: "shared", folders: { team: {} } },
+			INBOX: { ...inbox(), separator: "/" },
+		};
+		const { mcp } = await connected(t, two, ["NAMESPACE"]);
+		assert.match((await call(mcp, "create_folder", { path: "Trash.x" })).error, /is inside Trash/);
+		const made = await call(mcp, "create_folder", { path: "Projects.x" });
+		assert.deepEqual(made, { path: "Projects.x", created: true, separator: "." });
+		const old = await call(mcp, "create_folder", { path: "Old/Notes/v1.0" });
+		assert.deepEqual(old, { path: "Old/Notes/v1.0", created: true, separator: "/" });
+	});
+
+	it("a path under a second own namespace is a whole path, unless the first has that folder too", async (t) => {
+		const two = (more: Record<string, MockFolder> = {}): MockStorage => ({
+			INBOX: inbox(),
+			"INBOX.": { separator: ".", type: "personal", folders: { ...own(), ...more } },
+			"Archive.": { separator: ".", type: "personal", folders: { Old: {} } },
+		});
+		const { mcp } = await connected(t, two());
+		const made = await call(mcp, "create_folder", { path: "Archive.Notes" });
+		assert.deepEqual(made, { path: "Archive.Notes", created: true, separator: "." });
+		const paths = (await call(mcp, "list_folders")).map(({ path }) => path);
+		assert.ok(paths.includes("Archive.Notes") && !paths.includes("INBOX.Archive.Notes"), paths.join());
+		const both = await connected(t, two({ Archive: {} }));
+		const { error } = await call(both.mcp, "create_folder", { path: "Archive.Notes" });
+		assert.match(error, /could be in two places: as "INBOX\.Archive\.Notes", or as "Archive\.Notes" beside it/);
+		assert.deepEqual(both.sent, []);
+		assert.equal((await call(both.mcp, "create_folder", { path: "INBOX.Archive.Notes" })).created, true);
+	});
+
+	it("names the first place with its own separator, and doesn't refuse a path that can't be there, or that is there already", async (t) => {
+		const { mcp, sent } = await connected(
+			t,
+			{
+				INBOX: inbox(),
+				"INBOX.": { separator: ".", type: "personal", folders: { ...own(), Old: {} } },
+				"Old/": { separator: "/", type: "personal", folders: { Notes: {} } },
+			},
+			["NAMESPACE"],
+		);
+		const { error } = await call(mcp, "create_folder", { path: "Old/New" });
+		assert.match(error, /as "INBOX\.Old\.New", or as "Old\/New" beside it/);
+		assert.deepEqual(sent, []);
+		assert.equal((await call(mcp, "create_folder", { path: "INBOX.Old.New" })).path, "INBOX.Old.New");
+		assert.equal((await call(mcp, "create_folder", { path: "Old/v1.0" })).path, "Old/v1.0");
+		assert.equal((await call(mcp, "create_folder", { path: "Old/Notes" })).already_existed, true);
+	});
+
+	it("a name that starts with a backslash is sent in quotes, and can be opened", async (t) => {
+		const { mcp, sent } = await connected(t, slashed());
+		const path = "\\Archive";
+		assert.deepEqual(await call(mcp, "create_folder", { path }), { path, created: true, separator: "/" });
+		assert.deepEqual(untagged(sent), ['CREATE "\\\\Archive"', 'SUBSCRIBE "\\\\Archive"']);
+		assert.equal((await call(mcp, "list_emails", { folder: path })).total_matches, 0);
+		assert.equal((await call(mcp, "move_email", { uid: 1, target_folder: path })).moved, true);
+		assert.equal((await call(mcp, "list_emails", { folder: path })).total_matches, 1);
 	});
 
 	it("nothing is made in a folder that others share, nor beside it as one of the account's own", async (t) => {

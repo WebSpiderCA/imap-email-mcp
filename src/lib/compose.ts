@@ -18,6 +18,8 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import type { MailComposerAttachment, MailComposerOptions } from "nodemailer/lib/mail-composer";
 import addressparser from "nodemailer/lib/addressparser";
 
+import { domainToASCII } from "node:url";
+
 import type { AccountConfig, ToolArgs } from "../types/index.ts";
 import { fetchAttachment, leastSize, MAX_SAVES, MIME_TYPE } from "./attachments.ts";
 import type { outboxAttachments } from "./attachments.ts";
@@ -103,8 +105,11 @@ type ErrorFields = Record<string, unknown>;
  */
 type QuotedText = { text: string | undefined; cut: boolean; htmlSkipped?: boolean };
 
-/** The original a sent reply answers (B25): its folder, UID and the folder's UIDVALIDITY as read then. */
-type ReplyTarget = { folder: string; uid: number; uidValidity: bigint | undefined };
+/**
+ * The original a sent reply answers (B25): its folder as the call names it, UID and the folder's UIDVALIDITY as read then, and
+ * the folder's path on the server, since the name can mean another folder once that one is gone (sharedFolders.ts).
+ */
+type ReplyTarget = { folder: string; uid: number; uidValidity: bigint | undefined; path?: string };
 
 /** replyContext's options: `quote`, whether the original's text is read for the quote, and `replyAll` (replyOptions'). */
 type ReplyContextOptions = { quote: boolean; replyAll?: boolean };
@@ -505,7 +510,7 @@ export async function replyContext(
 		text: quoted?.text,
 		textCut: Boolean(quoted?.cut),
 		htmlSkipped: Boolean(quoted?.htmlSkipped),
-		target: { folder, uid, uidValidity: box?.uidValidity },
+		target: { folder, uid, uidValidity: box?.uidValidity, path: box?.path },
 	};
 }
 
@@ -805,6 +810,29 @@ export function findSender(config: SenderConfig, address: string): Sender {
 export const addressOf = (from: Sender): string | undefined =>
 	typeof from === "object" ? from.address : senderAddress(from);
 
+/** A local part in quotes. */
+const QUOTED_LOCAL = /^"(?:[^"\\]|\\.)*"$/s;
+
+/** A local part that needs no quotes (RFC 5322's dot-atom, and letters outside ASCII). */
+const PLAIN_LOCAL = /^[^\s"(),:;<>@[\\\]]+$/;
+
+/**
+ * Give a stored draft's sender, when the account may send as it: with the capitals of the draft, since a server may tell them apart
+ * before the @. The domain is the setting's.
+ *
+ * @param config The account's config: EMAIL_FROM and SEND_AS.
+ * @param address The draft's address, as mailparser gives it.
+ * @return The address; undefined when it is neither.
+ */
+export function storedSender(config: SenderConfig, address: string): string | undefined {
+	const own = addressOf(findSender(config, address));
+	const local = address.slice(0, Math.max(address.lastIndexOf("@"), 0));
+	if (own === undefined || !local) return own;
+	// mailparser gives a quoted one without its quotes.
+	const isWritten = PLAIN_LOCAL.test(local) || QUOTED_LOCAL.test(local);
+	return (isWritten ? local : `"${local.replace(/["\\]/g, "\\$&")}"`) + own.slice(own.lastIndexOf("@"));
+}
+
 /**
  * Choose whom an email is from (B90): the call's `from`, when it is EMAIL_FROM or in SEND_AS. Without one, a reply to an email that
  * came to an address of SEND_AS, and not to the account's own address too, is from that one when REPLY_FROM_ALIAS is on;
@@ -856,10 +884,20 @@ export const ownerAddresses = (config: OwnerConfig): Set<string> =>
  * From holds it. Never the owner's other accounts' addresses: no mail server is told another account's (D55).
  *
  * @param config The account's config, as ownAddresses reads it.
- * @return The entries with an @, in writtenAddresses' order, each once.
+ * @return The entries with an @, in writtenAddresses' order, each once; one with an accent in its domain also as it is sent
+ *   (`xn--...`).
  */
-export const ownSearchAddresses = (config: OwnConfig): string[] =>
-	[...new Set(writtenAddresses(config).map((a) => a.toLowerCase()))].filter((a) => a.includes("@"));
+export const ownSearchAddresses = (config: OwnConfig): string[] => [
+	...new Set(
+		writtenAddresses(config)
+			.map((a) => a.toLowerCase())
+			.filter((a) => a.includes("@"))
+			.flatMap((a) => {
+				const at = a.lastIndexOf("@") + 1;
+				return [a, a.slice(0, at) + (domainToASCII(a.slice(at)) || a.slice(at))];
+			}),
+	),
+];
 
 /**
  * Whether a fetched message is from one of the owner's addresses, by its envelope's From.

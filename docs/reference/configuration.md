@@ -331,7 +331,7 @@ MOVE_TARGETS=Archive,Projects/2026,Newsletters
 ```
 
 - **Write each folder as `list_folders` shows it,** letter for letter, such as `INBOX.Archive`. Only `INBOX` counts in any letter case. Another folder is refused before the server connects, and the answer names the allowed ones, as the tool's description does.
-- **At most 50 folders,** with commas between them, so not one with a comma in its name. An empty list stops the server at startup, so that a slip never allows every folder. To allow every folder, remove the setting.
+- **At most 50 folders,** with commas between them, so put a name with a comma in it in double quotes: `MOVE_TARGETS=Archive,"Smith, Ann"`. What is between the quotes is taken as it is, also a space at the end. An empty list stops the server at startup, so that a slip never allows every folder. To allow every folder, remove the setting.
 - **On Gmail a label is a folder,** so `mark_email` can add only these labels too. It asks the mail server first whether it is Gmail, and changes nothing before the check.
 - **`delete_email` isn't covered.** It only moves emails to Trash. To take it away, leave it out of [`IMAP_TOOLS`](#fewer-tools-fewer-tokens). Drafts and sent emails aren't covered either: they are saved in their own folders.
 - **A folder made with `create_folder` isn't added** to the list.
@@ -500,12 +500,12 @@ It checks at most 2,000 emails in a call for each account in this way. When ther
 
 After a reply has gone out, the server sets `\Answered` on the original and changes nothing else. It isn't marked as read. The result's `answered` says how that went. A failure is never an error, since the mail is already out.
 
-| Tool                                 | Which email is marked                                                                                              | `answered`                                                                                                              |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `send_email` with `reply_to_uid`     | The one replied to. Not when its folder was numbered anew in the meantime, or it is gone                           | `set`, or `failed: <why>`                                                                                               |
-| `send_draft`, for a draft of a reply | The one email in `INBOX` with the Message-ID that the draft answers. With none or more than one, nothing is marked | `set`, `not found in INBOX`, `more than one message in INBOX has that Message-ID`, `not set: <why>`, or `failed: <why>` |
+| Tool                                 | Which email is marked                                                                                              | `answered`                                                                                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `send_email` with `reply_to_uid`     | The one replied to. Not when its folder was numbered anew in the meantime, or it is gone                           | `set`, `may be set: <why>`, or `failed: <why>`                                                                                               |
+| `send_draft`, for a draft of a reply | The one email in `INBOX` with the Message-ID that the draft answers. With none or more than one, nothing is marked | `set`, `not found in INBOX`, `more than one message in INBOX has that Message-ID`, `not set: <why>`, `may be set: <why>`, or `failed: <why>` |
 
-`not set` means that the draft has no ID that a search can take, or that over 500 emails have an ID with this one in it, too many to check.
+`not set` means that the draft has no ID that a search can take, or that over 500 emails have an ID with this one in it, too many to check. `may be set` means that the connection was lost while the email was being marked, that the email was gone afterwards, or that the mail server couldn't be asked whether it is marked.
 
 ### A reply to an email that isn't the newest
 
@@ -582,7 +582,7 @@ SEND_AS=Sales <sales@example.com>, help@example.com
 `send_email`, `create_draft` and `update_draft` then take `from`: one of these addresses, or that of `EMAIL_FROM`, in any letter case. Any other is refused before anything is saved or sent, and the error lists those that are allowed. The name is the one in the setting, unless `from` gives another. At most 20 addresses; put a name with a comma in it in double quotes.
 
 - **The result's `from`** says which address was used. Without `SEND_AS`, neither the argument nor this field is there.
-- **A draft keeps its address** when it is changed without `from`, and `send_draft` sends it from there.
+- **A draft keeps its address** when it is changed without `from`, and `send_draft` sends it from there. A draft that you wrote in your mail program from an address that isn't in the settings is sent as it is, with that address as its sender: `update_draft` puts `EMAIL_FROM` in its place.
 - **`REPLY_FROM_ALIAS=true`** makes a reply come from the address of `SEND_AS` that the original's To or Cc has. Your account's own address goes first when it is there too, and a `from` that you give before both.
 - **They are your own addresses everywhere:** a reply to all leaves them out, `unanswered` doesn't list what you wrote from them, and a newer email from one of them doesn't stop a reply.
 
@@ -590,9 +590,9 @@ SEND_AS=Sales <sales@example.com>, help@example.com
 
 ## How many emails can be sent
 
-With `ALLOW_SEND=true`, `send_email` and `send_draft` together send at most 30 emails in any 60 minutes. The next one is refused before anything is sent, and the error says when it can go. A refused draft stays in Drafts. So an assistant that goes wrong, or does what an email tells it, can't send without end.
+With `ALLOW_SEND=true`, `send_email` and `send_draft` together send at most 30 emails in any 60 minutes. The hour runs from when the sending server took the email. The next one is refused before anything is sent, and the error says when it can go. A refused draft stays in Drafts. So an assistant that goes wrong, or does what an email tells it, can't send without end.
 
-- **Set `SEND_LIMIT`** for another number, up to 10,000, or `0` for no limit. Each account has its own setting. Accounts that send with the same login share one count: the same sending server, port and user name, which are `IMAP_HOST` and `IMAP_USER` where `SMTP_HOST` and `SMTP_USER` aren't set.
+- **Set `SEND_LIMIT`** for another number, up to 10,000, or `0` for no limit. Each account has its own setting. Accounts that send with the same login share one count, also with one that has no limit: the same sending server, port and user name (with the same capitals), which are `IMAP_HOST` and `IMAP_USER` where `SMTP_HOST` and `SMTP_USER` aren't set.
 - **An email counts once,** however many people get it, and a forward or a reply counts too. One that wasn't sent doesn't count. One of which the server can't know whether it was sent does.
 - **Each copy of the server counts for itself,** from when it was started: two clients on one computer can send 30 each, and a restart begins anew. So it guards against an accident, and isn't a quota. Your mail provider has its own limits.
 
@@ -756,15 +756,15 @@ With `AUDIT_LOG_DIR`, every call that changes your mailbox or sends an email lea
 
 It has the calls of `send_email`, `send_draft`, `create_draft`, `update_draft`, `move_email`, `mark_email`, `delete_email`, `create_folder` and `copy_email`, also those that were refused.
 
-| Field                                                             | What it means                                                                                                                                                                   |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `outcome`                                                         | `ok`; `partial`: a part of it was done; `refused`: nothing was tried; `failed`: nothing was done, or it isn't known whether a part was; `unknown`: the email may have been sent |
-| `error`, `code`, `setting`                                        | The kind of error, its code, and the setting that it is about                                                                                                                   |
-| `folder`, `uid` or `uids`, `not_done`                             | The emails that the call named, and those of a list that weren't changed                                                                                                        |
-| `to_folder`, `new_uid` or `new_uids`                              | Where a moved, copied or deleted email went, and its number there. `new_uid` is also a saved draft's                                                                            |
-| `permanent`, `seen`, `flagged`, `add_keywords`, `remove_keywords` | What was asked for                                                                                                                                                              |
-| `message_id`, `recipients`                                        | A sent email's Message-ID, and how many addresses it went to. For a draft, how many it has                                                                                      |
-| `reason`                                                          | Why, in the assistant's words                                                                                                                                                   |
+| Field                                                             | What it means                                                                                                                                                                                                                                                                                                                                             |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `outcome`                                                         | `ok`; `partial`: a part of it was done, such as an email that one recipient's server refused, whose copy for Sent couldn't be saved, or whose original wasn't marked as answered, also because it isn't in INBOX; `refused`: nothing was tried; `failed`: nothing was done, or it isn't known whether a part was; `unknown`: the email may have been sent |
+| `error`, `code`, `setting`                                        | The kind of error, its code, and the setting that it is about                                                                                                                                                                                                                                                                                             |
+| `folder`, `uid` or `uids`, `not_done`                             | The emails that the call named, and those of a list that weren't changed                                                                                                                                                                                                                                                                                  |
+| `to_folder`, `new_uid` or `new_uids`                              | Where a moved, copied or deleted email went, and its number there. `new_uid` is also a saved draft's                                                                                                                                                                                                                                                      |
+| `permanent`, `seen`, `flagged`, `add_keywords`, `remove_keywords` | What was asked for                                                                                                                                                                                                                                                                                                                                        |
+| `message_id`, `recipients`                                        | A sent email's Message-ID, and how many addresses it went to. For a draft, how many it has                                                                                                                                                                                                                                                                |
+| `reason`                                                          | Why, in the assistant's words                                                                                                                                                                                                                                                                                                                             |
 
 **`reason`** is an argument that `move_email`, `mark_email` and `delete_email` have only with this setting. It changes nothing about what they do. It is written on one line, at most 200 characters. The assistant writes it, and may leave it out. It can also repeat something from an email, or be wrong, so it says what the assistant gave as its reason and proves nothing.
 

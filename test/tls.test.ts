@@ -17,6 +17,14 @@ const CLIENTS = [
 	{ section: "smtp", maker: "createTransport", file: "lib/smtpClient.ts" },
 ];
 
+/** The one connection made without createTransport, so that it can be ended (checkSmtp): with the options of a transport. */
+const SMTP_BY_HAND = {
+	file: "lib/smtpClient.ts",
+	module: "nodemailer/lib/smtp-connection",
+	maker: "SMTPConnection",
+	options: "transporter.options",
+};
+
 /** Names no source file may use: each weakens TLS for the whole process or for one connection. */
 const FORBIDDEN = ["minVersion", "DEFAULT_MIN_VERSION", "checkServerIdentity"];
 
@@ -68,7 +76,8 @@ function isTypeOrImport(node: ts.Node, path: string, file: string): boolean {
 
 /**
  * What breaks the rule in `files` (path to text), one line each; none when it holds. The rule: ImapFlow and
- * createTransport are used only in their own file, each given one object literal whose `tls` is exactly
+ * createTransport are used only in their own file, and a connection made by hand takes its options from a transport
+ * (SMTP_BY_HAND); each is given one object literal whose `tls` is exactly
  * `{ rejectUnauthorized: config.<section>.rejectUnauthorized }`; config.ts sets that from its own variable, on unless
  * it is "false"; config.ts's SETTINGS_LIST is written and used only as given there, and nothing in config.ts is assigned
  * to an `env[...]`; and `tls`, `rejectUnauthorized` (a type's field aside), the SETTING variables (their type in accounts.ts
@@ -131,7 +140,17 @@ function tlsProblems(files: ReadonlyMap<string, string>): string[] {
 				if (path === CONFIG && ts.isElementAccessExpression(left) && /(^|\.)env$/.test(left.expression.getText(source)))
 					report(node, "a variable set by a computed name");
 			}
-			if (name?.startsWith("nodemailer/lib/smtp")) report(node, "an SMTP connection made without createTransport");
+			const isByHand =
+				path === SMTP_BY_HAND.file &&
+				name === SMTP_BY_HAND.module &&
+				ts.isImportDeclaration(node.parent) &&
+				node.parent.importClause?.name?.text === SMTP_BY_HAND.maker;
+			if (name?.startsWith("nodemailer/lib/smtp") && !isByHand)
+				report(node, "an SMTP connection made without createTransport");
+			if (name === SMTP_BY_HAND.maker && !ts.isImportClause(node.parent) && !isTypeOrImport(node, path, path)) {
+				const given = madeBy(node)?.arguments?.map((argument) => argument.getText(source));
+				if (given?.join() !== SMTP_BY_HAND.options) report(node, "an SMTP connection with options of its own");
+			}
 			if (FORBIDDEN.includes(name as string)) report(node, `${name} used`);
 			const typed =
 				path === ACCOUNTS &&
@@ -231,6 +250,28 @@ describe("TLS certificate checking, by reading the source (B64)", () => {
 			OTHER,
 			"",
 			'import S from "nodemailer/lib/smtp-transport";',
+			/without createTransport/,
+		],
+		[
+			"its connection class in another file",
+			OTHER,
+			"",
+			'import S from "nodemailer/lib/smtp-connection";',
+			/without createTransport/,
+		],
+		[
+			"a connection with options of its own",
+			SMTP,
+			"new SMTPConnection(transporter.options)",
+			"new SMTPConnection({ host: config.smtp.host })",
+			/options of its own/,
+		],
+		["the connection class by another name", SMTP, "", "const Other = SMTPConnection;", /options of its own/],
+		[
+			"the connection class imported by another name",
+			SMTP,
+			"",
+			'import Other from "nodemailer/lib/smtp-connection";',
 			/without createTransport/,
 		],
 		[

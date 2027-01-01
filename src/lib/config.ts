@@ -348,8 +348,12 @@ function envSendAs(env: NodeJS.ProcessEnv, invalid: string[]): AccountConfig["se
 /** The most folders MOVE_TARGETS takes (B105): the tools' descriptions name each. */
 export const MAX_MOVE_TARGETS = 50;
 
+/** One of MOVE_TARGETS's entries with the comma before it: the first gets one too. A comma in an entry in double quotes is part of it. */
+const MOVE_TARGETS_ENTRY = /,(\s*"[^"]*"\s*(?=,|$)|[^,]*)/g;
+
 /**
- * MOVE_TARGETS (B105): the only folders that mail may be moved to, comma-separated, each trimmed. Set but empty, it is reported:
+ * MOVE_TARGETS (B105): the only folders that mail may be moved to, comma-separated, each trimmed. One in double quotes is taken as it
+ * is between them, for a name with a comma in it or a space at its start or end. Set but empty, it is reported:
  * a mistake must never mean every folder.
  *
  * @param env The environment (or one account's settings).
@@ -360,27 +364,29 @@ export const MAX_MOVE_TARGETS = 50;
 function envMoveTargets(env: NodeJS.ProcessEnv, invalid: string[]): string[] | null {
 	const raw = env.MOVE_TARGETS;
 	if (raw === undefined || raw === null) return null;
-	const entries = String(raw)
-		.split(",")
-		.map((s) => s.trim());
-	if (!entries.some(Boolean)) {
+	const written = [...`,${raw}`.matchAll(MOVE_TARGETS_ENTRY)].map(([, entry = ""]) => entry);
+	if (!written.some((entry) => entry.replaceAll('"', "").trim())) {
 		invalid.push(
 			"MOVE_TARGETS is empty: name the folders that mail may be moved to, or remove the setting to allow all",
 		);
 		return null;
 	}
-	if (entries.length > MAX_MOVE_TARGETS) {
-		invalid.push(`MOVE_TARGETS has ${entries.length} entries; the most is ${MAX_MOVE_TARGETS}`);
+	if (written.length > MAX_MOVE_TARGETS) {
+		invalid.push(`MOVE_TARGETS has ${written.length} entries; the most is ${MAX_MOVE_TARGETS}`);
 		return null;
 	}
 	const before = invalid.length;
-	for (const [i, entry] of entries.entries()) {
-		if (!entry) {
-			invalid.push(`MOVE_TARGETS entry ${i + 1} is empty (two commas together, or one at the start or end)`);
-		} else if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(entry)) {
+	const entries = written.map((entry, i): string => {
+		const trimmed = entry.trim();
+		const name = /^"([^"]*)"$/.exec(trimmed)?.[1] ?? trimmed;
+		// Before the trimming, which would take a line break at the end away and leave another name.
+		if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(entry)) {
 			invalid.push(`MOVE_TARGETS entry ${i + 1} holds a control character or a line break`);
+		} else if (!name) {
+			invalid.push(`MOVE_TARGETS entry ${i + 1} is empty (two commas together, or one at the start or end)`);
 		}
-	}
+		return name;
+	});
 	return invalid.length > before ? null : entries;
 }
 

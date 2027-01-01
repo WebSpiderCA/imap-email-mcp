@@ -145,7 +145,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			const searchesFrom = searches.length;
 			const ok200 = await call(mcp, "mark_email", { uids: [...many.slice(0, 199), 3], seen: true });
 			assert.ok(!ok200.error, ok200.error);
-			assert.equal(searches.length - searchesFrom, 1, "one UID SEARCH checks all 200");
+			assert.equal(searches.length - searchesFrom, 2, "one UID SEARCH checks all 200, and one after the change");
 			assert.deepEqual(ok200.not_found, many.slice(31, 199), "200 entries are allowed; UIDs 32 to 199 are missing");
 		});
 
@@ -235,7 +235,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 			assert.match(
 				tool("mark_email").description,
-				/not_updated \(the server refused a change for those or asked to wait, or the connection was lost during it; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/,
+				/not_updated \(the server refused a change for those or asked to wait, the connection was lost during it, or the email was gone; the other change may have been made; marking them again is safe\), not_checked \(those of updated .*\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/,
 			);
 			assert.match(
 				tool("mark_email").description,
@@ -1084,6 +1084,234 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 		});
 	});
 
+	/** A plugin with which another program takes an email out of INBOX just before `command` comes for it. */
+	const takenBefore =
+		(command: string, uid: number): MockPlugin =>
+		(server) => {
+			const original = server.getCommandHandler(command) as CommandHandler;
+			server.setCommandHandler(command, (connection, parsed, data, callback) => {
+				const box = server.getMailbox("INBOX");
+				if (forUid(uid)(String(data))) box.messages = box.messages.filter((m) => m.uid !== uid);
+				return original(connection, parsed, data, callback);
+			});
+		};
+
+	for (const [layout, command] of [
+		["gmail", "UID MOVE"],
+		["plain", "UID COPY"],
+	] as const) {
+		it(`${layout}: an email that is gone just before its ${command} isn't called moved, and the rest go on (B139)`, async () => {
+			const { archive, trash } = LAYOUTS[layout];
+			for (const [tool, args, target] of [
+				["move_email", { target_folder: archive }, archive],
+				["delete_email", {}, trash],
+			] as const) {
+				await withServer(layout, [takenBefore(command, 15)], async (mcp, port) => {
+					const res = await call(mcp, tool, { uids: [13, 15, 17], ...args });
+					assert.deepEqual([res.moved, res.partial, res.not_attempted], [[13, 17], undefined, undefined]);
+					assert.deepEqual(res.failed, {
+						15:
+							"UID 15 is gone from its folder, and the server didn't say that it moved it: another program may have moved or " +
+							`deleted it just before. It may be in "${target}": look there`,
+					});
+					assert.equal((await inspect(port, target)).length, 2);
+				});
+				await withServer(layout, [takenBefore(command, 15)], async (mcp) => {
+					const { error } = await call(mcp, tool, { uid: 15, ...args });
+					assert.match(error, /^Error: UID 15 is gone from its folder, and the server didn't say that it moved it/);
+				});
+			}
+		});
+	}
+
+	it("a flag that is refused because the email is gone isn't called still there", async () => {
+		const goneAndRefused: MockPlugin = (server) =>
+			server.setCommandHandler("UID STORE", (connection, parsed, _data, callback) => {
+				const box = server.getMailbox("INBOX");
+				box.messages = box.messages.filter((m) => m.uid !== 15);
+				connection.socket.write(`${parsed.tag} NO No such message\r\n`);
+				return callback();
+			});
+		await withServer("plain", [goneAndRefused], async (mcp) => {
+			const res = await call(mcp, "move_email", { uid: 15, target_folder: LAYOUTS.plain.archive });
+			assert.deepEqual([res.moved, res.partial, res.source_message], [true, undefined, "removed"]);
+		});
+	});
+
+	it("an original that can't be looked up after it was flagged isn't called flagged", async () => {
+		// The FETCH after the STORE only: the copy is checked by one before it.
+		let isStored = false;
+		const noted: MockPlugin = (server) => {
+			const original = server.getCommandHandler("UID STORE") as CommandHandler;
+			server.setCommandHandler("UID STORE", (...args) => {
+				isStored = true;
+				return original(...args);
+			});
+		};
+		await withServer(
+			"plain",
+			[takenBefore("UID STORE", 15), noted, refuse("UID FETCH", () => isStored)],
+			async (mcp) => {
+				const res = await call(mcp, "move_email", { uid: 15, target_folder: LAYOUTS.plain.archive });
+				assert.deepEqual([res.moved, res.partial], [true, undefined], res.error);
+				assert.match(
+					String(res.source_message),
+					/^flagged \\Deleted in the source folder, or gone from there already: that couldn't be checked/,
+				);
+			},
+		);
+	});
+
+	it("a permanent delete that is refused because the email went meanwhile isn't called done (B139)", async () => {
+		const goneAndRefused: MockPlugin = (server) =>
+			server.setCommandHandler("UID EXPUNGE", (connection, parsed, _data, callback) => {
+				const box = server.getMailbox("INBOX");
+				box.messages = box.messages.filter((m) => m.uid !== 15);
+				connection.socket.write(`${parsed.tag} NO Some of the requested messages no longer exist\r\n`);
+				return callback();
+			});
+		await withServer(
+			"plain",
+			["UIDPLUS", goneAndRefused],
+			async (mcp) => {
+				const { error } = await call(mcp, "delete_email", { uid: 15, permanent: true });
+				assert.match(
+					error,
+					/^Error: UID 15 is gone from "INBOX": another program .* wasn't deleted for good by this call/,
+				);
+			},
+			{ ALLOW_PERMANENT_DELETE: "true" },
+		);
+	});
+
+	it("a server with MOVE and without UIDPLUS gives no UIDs: its OK is believed", async () => {
+		await withServer("plain", ["MOVE"], async (mcp) => {
+			const res = await call(mcp, "move_email", { uids: [13, 15], target_folder: LAYOUTS.plain.archive });
+			assert.deepEqual([res.moved, res.failed, res.new_uids], [[13, 15], undefined, null]);
+		});
+	});
+
+	it("a permanent delete of an email that is gone at that moment isn't called done: it may be in another folder", async () => {
+		await withServer(
+			"plain",
+			["UIDPLUS", takenBefore("UID STORE", 15)],
+			async (mcp) => {
+				const { error } = await call(mcp, "delete_email", { uid: 15, permanent: true });
+				assert.match(
+					error,
+					/^Error: UID 15 is gone from "INBOX": another program .* wasn't deleted for good by this call/,
+				);
+			},
+			{ ALLOW_PERMANENT_DELETE: "true" },
+		);
+	});
+
+	it("a permanent delete removes nothing when it can't see the email flagged", async () => {
+		await withServer(
+			"plain",
+			["UIDPLUS", refuse("UID FETCH")],
+			async (mcp, port) => {
+				const res = await call(mcp, "delete_email", { uid: 15, permanent: true });
+				assert.deepEqual([res.deleted, res.partial], [false, true]);
+				assert.match(res.source_message as string, /^flagged \\Deleted but not removed: the server didn't say/);
+				assert.ok(port);
+			},
+			{ ALLOW_PERMANENT_DELETE: "true" },
+		);
+	});
+
+	it("no other email goes when the server takes UIDPLUS back in the middle of a deletion", async () => {
+		const sent: string[] = [];
+		const takesBack: MockPlugin = (server) => {
+			const store = server.getCommandHandler("UID STORE") as CommandHandler;
+			server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
+				connection.socket.write("* CAPABILITY IMAP4rev1\r\n");
+				return store(connection, parsed, data, callback);
+			});
+		};
+		await withServer(
+			"plain",
+			["UIDPLUS", takesBack, recordCommands(["EXPUNGE", "UID EXPUNGE"], sent)],
+			async (mcp, port) => {
+				const before = (await inspect(port, "INBOX")).length;
+				assert.equal((await call(mcp, "delete_email", { uid: 15, permanent: true })).deleted, true);
+				// A move by COPY: imapflow would send an EXPUNGE for the whole folder.
+				const moved = await call(mcp, "move_email", { uid: 17, target_folder: LAYOUTS.plain.archive });
+				assert.match(moved.source_message as string, /^flagged \\Deleted in the source folder, not removed/);
+				assert.equal(
+					sent
+						.join()
+						.replace(/\S+ (UID EXPUNGE)/, "$1")
+						.trim(),
+					"UID EXPUNGE 15",
+				);
+				assert.equal((await inspect(port, "INBOX")).length, before - 1);
+			},
+			{ ALLOW_PERMANENT_DELETE: "true" },
+		);
+	});
+
+	it("a copy that nothing confirms isn't followed by a removal", async () => {
+		for (const args of [{ uid: 15 }, { uids: [15, 17] }]) {
+			const stored: string[] = [];
+			const plugins = [takenBefore("UID COPY", 15), refuse("UID FETCH"), recordCommands(["UID STORE"], stored)];
+			await withServer("plain", plugins, async (mcp) => {
+				const res = await call(mcp, "move_email", { ...args, target_folder: LAYOUTS.plain.archive });
+				const said = "uid" in args ? res.error : (res.failed?.[15] as string);
+				assert.match(
+					said,
+					/OK to the copy of UID 15, but it couldn't be checked .* Nothing was removed from its folder/,
+				);
+				if (!("uid" in args)) assert.deepEqual([res.moved, res.not_attempted], [[], [17]]);
+				assert.deepEqual(stored, []);
+			});
+		}
+	});
+
+	it("mark_email says which emails it couldn't look up again", async () => {
+		let searches = 0;
+		await withServer("plain", [refuse("UID SEARCH", () => ++searches === 2, "busy")], async (mcp) => {
+			const res = await call(mcp, "mark_email", { uids: [13, 15], flagged: true });
+			assert.deepEqual(
+				[res.updated, res.not_checked],
+				[
+					[13, 15],
+					[13, 15],
+				],
+			);
+			assert.match(res.reason as string, /^it couldn't be checked that the emails were still there: .*busy/);
+		});
+		await withServer("plain", [], async (mcp) => {
+			const res = await call(mcp, "mark_email", { uids: [13, 15], flagged: true });
+			assert.deepEqual([res.updated, res.not_checked, res.reason], [[13, 15], undefined, undefined]);
+		});
+	});
+
+	it("marking an email that is gone at that moment is an error for one uid, and not_updated for uids (B139)", async () => {
+		await withServer("plain", [takenBefore("UID STORE", 15)], async (mcp) => {
+			const res = await call(mcp, "mark_email", { uids: [13, 15, 17], seen: true });
+			assert.deepEqual(
+				[res.updated, res.not_updated, res.reason],
+				[[13, 17], [15], "the email wasn't there any more after the change"],
+			);
+		});
+		await withServer("plain", [takenBefore("UID STORE", 15)], async (mcp) => {
+			assert.equal(
+				(await call(mcp, "mark_email", { uid: 15, seen: true })).error,
+				'Error: UID 15 is gone from "INBOX": another program moved or deleted it. The change may have been made before that, or not',
+			);
+		});
+	});
+
+	it("a connection lost while one uid is marked says that the change may have been made (B139)", async () => {
+		await withServer("plain", [dropOn("UID STORE", forUid(15))], async (mcp) => {
+			assert.equal(
+				(await call(mcp, "mark_email", { uid: 15, flagged: true })).error,
+				"Error: The connection was lost while UID 15 was marked. The change may have been made; marking it again is safe",
+			);
+		});
+	});
+
 	it("a connection lost mid-mark keeps what was marked: that UID not_updated, the rest not_attempted", async () => {
 		await withServer("gmail", [dropOn("UID STORE", forUid(5))], async (mcp, port) => {
 			const res = await call(mcp, "mark_email", { uids: [3, 5, 7, 9], flagged: true });
@@ -1185,7 +1413,7 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			organiseTools({ allowPermanentDelete: false, moveTargets: null, auditDir: null }).find(
 				(t) => t.name === "mark_email",
 			)?.description ?? "",
-			/With uid the result has the email's flags as they are now \(null when they couldn't be read after the change, with flags_error\), and not_updated and reason/,
+			/With uid the result has the email's flags as they are now \(null when they couldn't be read after the change, with flags_error: it is marked if it was still there\), and not_updated and reason/,
 		);
 	});
 });
@@ -1298,7 +1526,9 @@ describe("delete_email permanent=true on Gmail goes by way of Trash (B100)", () 
 					assert.deepEqual([res.deleted, res.partial], [false, true]);
 					assert.equal(
 						res.source_message,
-						`moved to "${TRASH}", but not removed there: its UID there isn't certain (do not retry)`,
+						what === "none"
+							? `gone from "INBOX", and maybe in "${TRASH}": Gmail didn't give its UID there, so nothing was removed there (do not retry)`
+							: `moved to "${TRASH}", but not removed there: its UID there isn't certain (do not retry)`,
 					);
 					assert.deepEqual(await subjects(port, TRASH), ["Message 3", "Message 5"], "both are still in Trash");
 					assert.ok(!commands.slice(from).some((line) => /STORE|EXPUNGE/i.test(line)));
@@ -1375,6 +1605,68 @@ describe("delete_email permanent=true on Gmail goes by way of Trash (B100)", () 
 				assert.deepEqual(await subjects(port, TRASH), ["Message 5"]);
 			},
 			[refuse("UID MOVE"), dropExpunge],
+		);
+	});
+
+	it("says that the server asked to wait, when it then closes the connection as the copied email is flagged", async () => {
+		const waitAndClose: MockPlugin = (server) =>
+			server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
+				connection.socket.end(`${parsed.tag} BAD Request is throttled. Suggested Backoff Time: 1 milliseconds\r\n`);
+				return callback();
+			});
+		await onGmail(
+			async (mcp, port) => {
+				const { error } = await call(mcp, "delete_email", { uid: 5, permanent: true });
+				assert.match(
+					String(error),
+					/it was copied to ".*", and may still be in "INBOX" too \(the server asked to wait\)$/,
+				);
+				assert.deepEqual(await subjects(port, TRASH), ["Message 5"]);
+			},
+			[refuse("UID MOVE"), waitAndClose],
+		);
+	});
+
+	it("an email that can't be looked up after it was flagged isn't called still there, in its folder nor in Trash", async () => {
+		for (const [folder, plugins, text] of [
+			["INBOX", [refuse("UID MOVE")], /^copied to ".*", and flagged \\Deleted in "INBOX" or gone from there already/],
+			[TRASH, [], /^moved to ".*" as UID 1, and flagged \\Deleted there or gone from there already/],
+		] as const) {
+			let isStored = false;
+			const taken: MockPlugin = (server) => {
+				const original = server.getCommandHandler("UID STORE") as CommandHandler;
+				server.setCommandHandler("UID STORE", (...args) => {
+					isStored = true;
+					const box = server.getMailbox(folder);
+					box.messages = box.messages.filter((m) => m.uid !== (folder === TRASH ? 1 : 5));
+					return original(...args);
+				});
+			};
+			await onGmail(
+				async (mcp) => {
+					const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
+					assert.deepEqual([res.deleted, res.partial], [false, true], res.error);
+					assert.match(String(res.source_message), text);
+				},
+				[...plugins, refuse("UID EXPUNGE"), taken, refuse("UID FETCH", () => isStored)],
+			);
+		}
+	});
+
+	it("an email that goes from Trash before it is deleted there isn't called still there", async () => {
+		const taken: MockPlugin = (server) => {
+			const original = server.getCommandHandler("UID STORE") as CommandHandler;
+			server.setCommandHandler("UID STORE", (...args) => {
+				server.getMailbox(TRASH).messages = [];
+				return original(...args);
+			});
+		};
+		await onGmail(
+			async (mcp) => {
+				const { error } = await call(mcp, "delete_email", { uid: 5, permanent: true });
+				assert.match(String(error), /^Error: UID 5 was moved to ".*", and is gone from there too: another program/);
+			},
+			[taken],
 		);
 	});
 

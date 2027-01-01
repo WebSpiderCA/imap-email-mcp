@@ -65,6 +65,21 @@ Run the tests as `env -u NODE_OPTIONS timeout 300 npm test`. Run a finding befor
 defect with file, line, evidence and suggested fix, or "None". End with one line: "Approved" or "Not approved". Change no other file.
 ```
 
+## The second review, of what moves, copies, deletes or sends
+
+Since 3.1.1 ([D100](PLAN-3.1.1.md#decisions)), once `omp`'s usual review has approved the pull request. It is run like that one, in the same worktree, with
+
+```sh
+--model=openai-codex/gpt-6.2-sol --thinking=medium --max-cost 1 --tools=read,grep,glob,bash,write,todo
+```
+
+- **No helpers:** the list of tools leaves out `task`. With helpers and at the highest level, one review used 43 points of the plan's 5-hour limit. Like this it is 2 to 6.
+- **Look at the limit first** (`omp usage -p openai-codex`), and start none at 80 % or more. One at a time.
+- **Ask plain questions.** Say what the change does and what was decided, then: "This is an ordinary review for correctness. Is the answer to each of these yes?", with a question
+  for each thing that it promises. The prompt of a first review, which lists what could go wrong, was stopped by OpenAI's filter three times in 16 runs, and the plain questions never
+  (11 runs). If one is stopped all the same, tell the owner; don't try again and again.
+- **Try each finding** before anything is fixed. Of 3.1's, nearly all were real.
+
 ## Running pi
 
 `pi` uses a model on the owner's own computer, one review at a time, through the watchdog script of the owner's other project

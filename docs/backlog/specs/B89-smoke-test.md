@@ -9,11 +9,11 @@
 ## How
 
 - **`scripts/smoke.js`** finds the account that `SMOKE_ACCOUNT` names with the server's own code, and gives the server that account's settings alone. Permanent delete is always off. Sending is off without `SMOKE_SEND=true`, and `SEND_LIMIT` is 2 with it.
-- **It writes only what is its own:** two folders with the time in their names, five emails written with IMAP's APPEND, one draft, and with sending two emails to the account's own address. Each has a random word in its subject. The clean-up takes only emails with that word.
+- **It writes only what is its own:** two folders with the time in their names, five emails written with IMAP's APPEND, one draft, and with sending two emails to the account's own address. Each has a random word in its subject. The clean-up takes only the emails that are its own by their Message-ID and whole subject ([B138](B138-smoke-test.md)).
 - **It doesn't trust the server that it tries.** A folder must have the name that was asked for, and a draft must be seen in Drafts with the test's word in its subject, before a tool gets it. The account's own Drafts, Sent and Trash are looked up by the script itself.
 - **It checks with a connection of its own,** read-only, where a tool's own answer wouldn't prove anything: that an email is in one folder and no longer in the other, that a file has the same bytes.
 - **It can't forget a tool:** the last checks compare the tools it called with those the server lists, and the audit log with the calls that change something.
-- **Results** have no address and no text of an email. Errors lose addresses, quoted words and what is in parentheses. Only the test's own two folder names are printed.
+- **Results** have no address and no text of an email. Of an error only the kind, its code and the settings that it names are printed ([B138](B138-smoke-test.md)). Only the test's own two folder names are printed.
 
 A mail server without MOVE leaves each moved email in its folder, flagged as deleted. The test can't remove those, nor its draft in Drafts, so it leaves them and says so.
 

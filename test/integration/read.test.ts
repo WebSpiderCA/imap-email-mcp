@@ -11,6 +11,7 @@ import { call, type Reply } from "../support/mcp.ts";
 import {
 	accountEnv,
 	asUser,
+	PUBLIC_ROOT,
 	connect,
 	contents,
 	type DovecotName,
@@ -168,7 +169,7 @@ describe("reading a Dovecot mailbox", () => {
 	});
 
 	it("list_folders gives every folder and its special use", async () => {
-		const folders = await call(mcp, "list_folders");
+		const folders = (await call(mcp, "list_folders")).filter((f) => !f.owner);
 		assert.deepEqual(
 			Object.fromEntries(folders.map((f) => [f.path, f.special_use])),
 			Object.fromEntries([
@@ -185,7 +186,7 @@ describe("reading a Dovecot mailbox", () => {
 	});
 
 	it("list_folders with counts gives each folder's messages and unread ones, on both Dovecots (B75)", async () => {
-		const folders = await call(mcp, "list_folders", { counts: true });
+		const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => !f.owner);
 		assert.deepEqual(Object.fromEntries(folders.map((f) => [f.path, [f.messages, f.unseen, f.counts_error]])), {
 			INBOX: [5, 3, undefined],
 			Archive: [0, 0, undefined],
@@ -232,6 +233,33 @@ describe("reading a Dovecot mailbox", () => {
 			assert.equal(gone.moved_to, "INBOX.Trash", JSON.stringify(gone));
 		} finally {
 			await basic.close();
+		}
+	});
+
+	it("public folders under a name with an accent are never taken for the account's own, on a real Dovecot (B115)", async () => {
+		// Another account, so that the emails of this file's others stay as they are.
+		await reset("bob");
+		const [uid] = await seed("bob", [{ raw: mail({ id: "accent", subject: "For Trash" }) }]);
+		const bob = await connect(accountEnv("bob"));
+		try {
+			const folders = await call(bob, "list_folders", { counts: true });
+			const theirs = folders.filter((f) => f.owner && f.selectable);
+			assert.deepEqual(
+				theirs.map((f) => [f.path, f.owner, f.special_use, f.messages]),
+				["Drafts", "Sent", "Trash"].map((name) => [`${PUBLIC_ROOT}/${name}`, "shared", undefined, 0]),
+			);
+			const draft = await call(bob, "create_draft", { to: "ann@example.com", subject: "mine", body: "x" });
+			assert.equal(draft.folder, "Drafts", JSON.stringify(draft));
+			const gone = await call(bob, "delete_email", { uid });
+			assert.equal(gone.moved_to, "Trash", JSON.stringify(gone));
+			const after = await call(bob, "list_folders", { counts: true });
+			assert.deepEqual(
+				after.filter((f) => f.owner && f.selectable).map((f) => f.messages),
+				[0, 0, 0],
+			);
+			assert.deepEqual(subjects(await call(bob, "list_emails", { folder: `${PUBLIC_ROOT}/Trash` })), []);
+		} finally {
+			await bob.close();
 		}
 	});
 

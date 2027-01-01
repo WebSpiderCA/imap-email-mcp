@@ -1193,6 +1193,30 @@ describe("listing and all_folders on awkward accounts", () => {
 		});
 	});
 
+	it("an email that is gone before its preview is read isn't listed or counted", async () => {
+		let fetches = 0;
+		/** Takes UID 7 away as soon as the previews are asked for. */
+		const goneLater = (server: MockImapServer): void => {
+			server.setCommandHandler(
+				"UID FETCH",
+				((original) => (connection, parsed, data, callback) => {
+					const box = server.getMailbox("INBOX");
+					if (++fetches === 2) box.messages = box.messages.filter((m) => m.uid !== 7);
+					return original(connection, parsed, data, callback);
+				})(server.getCommandHandler("UID FETCH") as CommandHandler),
+			);
+		};
+		let all = 0;
+		await withServer([], async (mcp) => {
+			all = (await call(mcp, "list_emails", { limit: 100 })).total_matches as number;
+		});
+		await withServer([goneLater], async (mcp) => {
+			const res = await call(mcp, "list_emails", { limit: 100 });
+			assert.equal(res.total_matches, all - 1);
+			assert.ok(!res.messages.some((m) => m.uid === 7) && res.messages.length > 1);
+		});
+	});
+
 	it("update_draft does not fetch the body structure it never shows", async () => {
 		const seen: string[] = [];
 		await withServer([onFetch({ seen })], async (mcp) => {

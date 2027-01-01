@@ -845,7 +845,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 			description:
 				`Who sends the most mail: senders lists the ${MAX_SENDERS} addresses, or with group_by: "domain" domains, with the most ` +
 				"emails in a folder, each with messages (how many) and newest (when the newest arrived). Gives no text or subject, and is far " +
-				`cheaper than listing the emails. At most ${SENDER_SCAN_LIMIT.toLocaleString("en-US")} emails are counted, the newest first, with all_folders ` +
+				`cheaper than listing the emails. At most ${SENDER_SCAN_LIMIT.toLocaleString("en-US")} emails of each account are read, in each folder those that were added last first, with all_folders ` +
 				"folder by folder, INBOX first: scan_limit_reached: true then says that there are more, scanned has how many were " +
 				"counted in place of total_matches, and folders_not_scanned lists the folders not reached; narrow the dates for the rest. " +
 				"With all_folders, copies of an email in several folders count once (duplicates_skipped), folders_failed lists folders " +
@@ -861,7 +861,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 			description:
 				"Check whether the account works, when a call failed or after a change of the settings. ok: false comes with problems, each in " +
 				"words. Reports the IMAP login (login, ms, encryption, and those of the server's capabilities that matter here), which folders " +
-				"are used as drafts, sent and trash (null: none found), and quota, how much space is used, when the server tells it. Where " +
+				"are used as drafts, sent and trash (null: none found), and quota, how much space is used, when the server tells it (quota_unavailable: why it didn't). Where " +
 				"sending is on, also the SMTP login, without sending anything, and sent_copy: what becomes of the copy of a sent email. " +
 				"Reads no email and changes nothing. A failed login doesn't get better by trying again: tell the user what problems says, " +
 				"since a mail server can lock an account after several.",

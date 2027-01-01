@@ -7,6 +7,8 @@
 
 import type { SendMailOptions, SMTPSentMessageInfo, SMTPTransportOptions, Transporter } from "nodemailer";
 import nodemailer from "nodemailer";
+// The connection under a transport, which alone can be ended before its server has answered (checkSmtp)
+import SMTPConnection from "nodemailer/lib/smtp-connection";
 
 import type { AccountConfig } from "../types/index.ts";
 import { accountName } from "./config.ts";
@@ -244,6 +246,38 @@ function smtpFailure(config: AccountConfig, err: unknown): unknown {
 /** The most time, in ms, that checkSmtp takes: a server that keeps sending without an answer is never silent. */
 const MAX_SMTP_CHECK_MS = 45_000;
 
+/**
+ * Log in to an SMTP server and leave again, as the transport does before a message. Its own verify can't be stopped: it goes on,
+ * and logs in, when nothing waits for it any more.
+ *
+ * @param connection The connection, not open yet.
+ * @param config The account's config: its SMTP user and password.
+ * @param isOld Whether the server didn't know EHLO.
+ * @return A promise that resolves once the server took the login, or offers none. It rejects with nodemailer's error, and with
+ *   an SmtpError for a server without EHLO that refuses the login: it has none, and a message fails there too.
+ */
+async function logInOnce(connection: SMTPConnection, config: AccountConfig, isOld: () => boolean): Promise<void> {
+	const { user, pass } = config.smtp;
+	await new Promise<void>((resolve, reject) => {
+		connection.on("error", reject);
+		connection.once("end", () => reject(new Error("Connection closed")));
+		connection.connect((failed) => {
+			if (failed) reject(failed);
+			else if (!connection.allowsAuth) resolve();
+			else
+				connection.login({ user, pass }, (refused) => {
+					if (!refused) resolve();
+					else if (!isOld()) reject(refused);
+					else reject(new SmtpError(NO_EHLO, { cause: refused }));
+				});
+		});
+	});
+}
+
+/** What is said of an SMTP server without EHLO, and so without a login. */
+const NO_EHLO =
+	"The SMTP server is an old one that offers no login (it doesn't know EHLO). This server logs in before it sends, so no email can be sent there";
+
 /** How a connection is encrypted: from its start, after STARTTLS, or not at all. */
 export type Encryption = "tls_from_start" | "starttls" | "none";
 
@@ -253,45 +287,56 @@ export type Encryption = "tls_from_start" | "starttls" | "none";
  *
  * @param config The account's config: its SMTP settings and name.
  * @param timeout How long the server may be silent, in ms.
+ * @param limit The most time for all of it, in ms; the tests shorten it.
  * @return A promise of how the connection was encrypted, and whether the server took the login: `isLoggedIn` is false for a
  *   server that offers no login, on which a message goes out without one. It rejects as sendMessage does before a message is
- *   handed over, but the errors speak only of the password; and with an SmtpError after MAX_SMTP_CHECK_MS.
+ *   handed over, but the errors speak only of the password; and with an SmtpError after `limit`. The connection is closed then.
  */
 export async function checkSmtp(
 	config: AccountConfig,
 	timeout: number,
+	limit: number = MAX_SMTP_CHECK_MS,
 ): Promise<{ encryption: Encryption; isLoggedIn: boolean }> {
 	let last: unknown;
 	let isUpgraded = false;
 	let isLoggedIn = false;
+	let isOld = false;
 	const transporter = smtpTransport(
 		config,
 		(command) => {
 			last = command;
 			if (command === "STARTTLS") isUpgraded = true;
 			if (/^AUTH\b/i.test(String(command))) isLoggedIn = true;
+			if (/^HELO\b/i.test(String(command))) isOld = true;
 		},
 		timeout,
 	);
+	const connection = new SMTPConnection(transporter.options);
 	let timer: NodeJS.Timeout | undefined;
 	const late = new Promise<never>((_resolve, reject) => {
 		timer = setTimeout(
-			() => reject(new SmtpError(`timed out: the SMTP server wasn't done after ${MAX_SMTP_CHECK_MS / 1000} s`)),
-			MAX_SMTP_CHECK_MS,
+			() => reject(new SmtpError(`timed out: the SMTP server wasn't done after ${limit / 1000} s`)),
+			limit,
 		);
 	});
 	try {
 		await Promise.race([
 			smtpSend(
 				config,
-				() => transporter.verify(),
+				() => logInOnce(connection, config, () => isOld),
 				() => last === "STARTTLS",
 				"the password was not sent",
 			),
 			late,
 		]);
+		connection.quit();
+		// It waits for no answer: a server that gives none would keep the connection open.
+		connection.close();
 		return { encryption: config.smtp.secure ? "tls_from_start" : isUpgraded ? "starttls" : "none", isLoggedIn };
 	} catch (err) {
+		// Also at the time limit: a login still to come must not follow it, and nothing is waited for.
+		connection.options.socketCloseTimeout = 0;
+		connection.close();
 		throw smtpFailure(config, err);
 	} finally {
 		clearTimeout(timer);

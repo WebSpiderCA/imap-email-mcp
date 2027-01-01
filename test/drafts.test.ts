@@ -949,6 +949,10 @@ describe("2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)", () => {
 			["Desk <desk@x..com>", "Desk <desk@x..com>"],
 			["a@b@example.com", "a@b@example.com"],
 			['Ann <ann@example.com>, "b<b"@example.com', '"b<b"@example.com'],
+			["Reception Desk", "Reception Desk"],
+			["Nobody:;", "Nobody:;"],
+			["<>", "<>"],
+			["Ann <ann@example.com>, Nobody:;", "Ann <ann@example.com>, Nobody:;"],
 		].entries()) {
 			const subject = `lost reply-to ${i}`;
 			await appendRaw(
@@ -960,6 +964,24 @@ describe("2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)", () => {
 			const res = await call(mcp, "update_draft", { uid, text: "new" });
 			assert.ok(res.error?.includes(`has ${JSON.stringify(entry)} in Reply-To`), res.error);
 			assert.match(res.error ?? "", /the draft is unchanged/);
+			assert.equal((await newest(subject)).uid, uid);
+		}
+	});
+
+	it("update_draft refuses a draft with two Reply-To headers, of which it would lose one", async () => {
+		for (const [first, second] of [
+			["alice@example.com", "Alice Example"],
+			["alice@example.com", "bob@example.com"],
+			["", "bob@example.com"],
+		] as const) {
+			const subject = `two reply-tos ${first} ${second}`;
+			const headers = `Reply-To: ${first}\r\nReply-To: ${second}\r\nSubject: ${subject}`;
+			await appendRaw(port, L.drafts, `From: me@example.com\r\nTo: one@example.com\r\n${headers}\r\n\r\nbody\r\n`);
+			const { uid } = await newest(subject);
+			assert.match(
+				(await call(mcp, "update_draft", { uid, body: "new" })).error ?? "",
+				/has 2 Reply-To headers, .*unchanged/,
+			);
 			assert.equal((await newest(subject)).uid, uid);
 		}
 	});

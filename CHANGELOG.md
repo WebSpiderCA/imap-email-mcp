@@ -11,6 +11,67 @@ Up to 2.1.1 these notes were the README's "What changed" sections; each tag up t
 releases before 2.3.0 were rewritten in this layout during 2.3, with every fact kept; each tag keeps the text it was
 cut with.
 
+## [3.1.1] - 2027-01-01
+
+PR [#157](https://github.com/WebSpiderCA/imap-email-mcp/pull/157), merging [#151](https://github.com/WebSpiderCA/imap-email-mcp/pull/151) to [#156](https://github.com/WebSpiderCA/imap-email-mcp/pull/156) (B115, B118 to B124, B126, B129, B131, B134 to B136, B138 and B139); tag [`v3.1.1`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.1.1).
+
+Fixes only, for faults that a second review of 3.1.0 and new tests of every tool found. Update if other people share folders with you, or if the assistant may move, delete or send email. Smaller faults that are left are planned for 3.1.2.
+
+**To update,** put the new address in your MCP client's configuration in place of the one for 3.1.0, and restart the client. The package, `@webspiderca/imap-email-mcp`,
+isn't on npm yet, so the address is that of the GitHub Release:
+`https://github.com/WebSpiderCA/imap-email-mcp/releases/download/v3.1.1/webspiderca-imap-email-mcp-3.1.1.tgz`
+
+**Compatibility:** no tool, argument, setting or result field was renamed or removed. What an existing setup may notice, all of it below:
+
+- A control character or a line break at the edge of an entry of `MOVE_TARGETS` stops the start, and double quotes around an entry are no longer part of the name.
+- Some calls that used to say that all went well are errors now, or say what may not have been done: for an email that is gone by then, a connection that is lost, or a folder that was made anew.
+- A reply's `answered` can also be `may be set: <why>`.
+- `create_folder` refuses a path that could be in two places, and `update_draft` a draft whose Reply-To it would have cut.
+- With several accounts, one without a `SEND_LIMIT` counts for another one with the same login.
+
+### Fixed
+
+- **Mail could land in folders that others share,** when the mail server lists them among your own and their common name has an accent (`Équipe/`): drafts, sent copies and deleted emails went into the shared Drafts, Sent and Trash. On a server
+  that puts a prefix such as `INBOX.` before your own folders, such shared folders were missing. A prefix with an accent in it works too now. (B115)
+- **An email of your own could be deleted for good in place of a shared one:** a shared folder that can't be opened had the short name of one of your own, and that one was used. So it was when the mail server refused to say whether the shared one is there. (B115)
+- Where the shared folders' name starts with the separator (`/public/Team`), your own `public/Team` was listed twice, and was opened for both. The name that shared folders are under (`shared` for `shared/`) is no longer listed as a folder of your own. (B115)
+- Where the mail server keeps your own folders under more than one prefix, only those under the first were listed, or the others were listed as shared. Where it lists only some of the shared folders with your own, the rest was
+  missing. (B115, B139)
+- `all_folders` searched a Trash or Spam folder that the server marks as something else too. (B115)
+- When a shared folder is gone by the time a reply is sent, the email with that number in your own folder of the same name is no longer marked as answered. (B115)
+- `list_folders` with `counts` says when a folder isn't there any more, and never gives one folder the numbers of another, or numbers that came before a refusal. After the mail server asked to wait, no other folder is counted, and
+  no folder is opened for its keywords. A connection that the server closes fails the call, instead of giving a list without counts. (B120)
+- **An email that is gone just before it is copied, moved or deleted is no longer called copied or moved.** Mail servers answer `OK` for it, and nothing may be in the other folder. The result now says so, and where to look. `mark_email` says it too, and `not_checked` has the emails that it couldn't look up again. Without MOVE and UIDPLUS, nothing is removed when nothing shows that the copy was made. (B124, B139)
+- **Deleting for good or moving one email could remove others too,** those that another program had flagged as deleted, when the mail server stopped offering UIDPLUS at that moment. The command for a whole folder is never sent now. (B139)
+- An email that is gone just before it is deleted for good is an error, and no longer `deleted: true`: it may be in another folder. (B139)
+- **A second Trash or Spam folder is protected like the first:** `create_folder` made folders inside such a Trash, also one that is inside Spam, and `copy_email` copied into such a folder, and on Gmail out of it. (B122, B124)
+- **The mail server asks to wait and then closes the connection:** every tool says so now, and no longer only "Connection not available". When only the last part of a change wasn't done for it, the result says that too. (B124, B139)
+- When the connection is lost while a folder is made or one email is marked, the error says that it may have been done, and that doing it again is safe. (B139)
+- `create_folder` uses the separator of the place where the folder goes, and makes `Archive.Notes` there when `Archive.` is another prefix of your own folders, in any letter case. It refuses a path that could be in two places, and half of a character. A folder whose name
+  starts with a backslash can be made and opened. (B122)
+- `copy_email` no longer takes a folder for another whose name differs only in capitals, when the mail server lists both. After a broken answer it says that the copy may be there. (B124)
+- `MOVE_TARGETS`: a control character or a line break at the edge of an entry stops the start, instead of being cut off. An entry in double quotes is taken as it is, for a name with a comma in it or a space at its end. The description of
+  `mark_email` names the labels that can be added on Gmail. (B123)
+- The live smoke test (`npm run smoke`, for those who work on this server) no longer takes someone's answer to one of its emails for its own, sends a draft only when it goes to the account alone, prints no words of an error, and finds a move that only
+  copied. (B138)
+- **A folder that is made anew while a tool reads it** can give its old numbers to other emails. `list_emails`, `search_emails`, `get_thread` and `get_email` with a Message-ID could then show one email for another. They stop now, and say to call again. (B117, B119, B126, B139)
+- An email that is gone before it is read is no longer counted in `total_matches` or by `sender_stats`, and isn't listed with an empty preview. (B118, B139)
+- `sender_stats`: `newest` is the mail server's date, never the sender's own, and the latest when an email is in several folders. An answer without the search's result is an error, and no empty folder; one that the server cut short sets `scan_limit_reached`. The domain of an address such as `<a@[IPv6:…]>` is read right. (B118)
+- `get_email` with a Message-ID finds an email whose ID looks like an encoded word (`=?UTF-8?…`), names a folder that was searched only in part, and says why a folder couldn't be searched. (B119, B139)
+- **`check_account`** no longer says that all is well when the connection is lost while it asks for the space, and says when the server refused or asked to wait. It gives a limit of 0, names a folder from a setting as the server has it, and says so when the server for sending has no login. No login is sent after the time limit, and `STARTTLS` has no more time than that either. Every folder is tried, also one that no setting names. (B131, B139)
+- **A mail server that searches or gives only a part of a large folder at a time:** the rest is asked for too, and when that can't be done the tool says so. `new_only` with `mark_checked` could mark emails as checked that were never listed. (B118, B139)
+- `search_emails` with `all_folders`: when the mail server asks to wait, it isn't asked for the same in another way, and the folder is named as not searched. (B126, B139)
+- `update_draft` gives no `new_uid` when Drafts was made anew meanwhile: the number could be the old draft's. (B126)
+- `get_email` says when the mail server gave no source for an email, and no longer that there is no such email. (B119)
+- **The connection is lost while a draft is saved:** `create_draft` and `update_draft` say that the draft may be there, and to look before saving it again. It was only "Connection not available", and a second try made a second draft. (B139)
+- **A reply's `answered`** no longer says `set` for an original that is gone, nor that the server refused when the connection was lost: `may be set: <why>`. It reads the mark back, too. `send_draft` also finds an original whose Message-ID looks like an encoded word (`=?UTF-8?…`), also when `update_draft` has changed the reply. (B139)
+- `update_draft` refuses a draft whose Reply-To has a name without an address, or that has two of them, instead of dropping one without a word. (B121)
+- A recipient's name in quotes that has an address in it is written as you gave it: `"Copy of SALES@example.com <sales@example.com>"` lost its capitals. (B121)
+- `EMAIL_FROM` takes a name with `<` and `>` in quotes, which stopped the start, and keeps a quote mark that belongs to the name. (B121)
+- **`SEND_AS`:** `unanswered` leaves out what you sent from an address with an accent in its domain. A stored draft keeps the capitals of its sender. (B134)
+- **`SEND_LIMIT`:** the hour runs from when the mail server took the email, so no more than the limit go out in any hour. An account without a limit counts for another one with the same login, and two logins that differ only in capitals are two. (B135)
+- **The audit log** names the folder of a sent draft, and a new folder as it was made, with double spaces. An email that was changed only in part, was refused for one recipient, or whose copy for Sent wasn't saved is `partial`, and so is a reply whose original wasn't marked. A group without members is no recipient. (B136)
+
 ## [3.1.0] - 2026-12-31
 
 PR [#150](https://github.com/WebSpiderCA/imap-email-mcp/pull/150), merging [#125](https://github.com/WebSpiderCA/imap-email-mcp/pull/125) to [#148](https://github.com/WebSpiderCA/imap-email-mcp/pull/148) (B75 to B90 and B103 to B110) and [#149](https://github.com/WebSpiderCA/imap-email-mcp/pull/149) (smaller fixes); tag [`v3.1.0`](https://github.com/WebSpiderCA/imap-email-mcp/tree/v3.1.0).
@@ -72,7 +133,7 @@ isn't on npm yet, so the address is that of the GitHub Release:
 - **`EMAIL_FROM` is read as strictly.** With text after the address or a comment that isn't closed, it holds no address: a server with `ALLOW_SEND` then stops at the start and says so. Write it as
   `Your Name <you@example.com>`. A name with an `@` in it still works there. (B103)
 - **A reply to an address that no email can go to is refused,** such as `bob@x.com@y.com` in a malformed original: give `to`, `cc` and `bcc` yourself. (B103)
-- **An attachment without a name** is called `attachment-0.bin` in a forward, instead of `attachment-0`. (B103)
+- **An attachment without a name** has an ending in a forward, by its type: `attachment-0.pdf`, or `attachment-0.bin` instead of `attachment-0` for `application/octet-stream`. (B103)
 - **Markdown is read closer to its standard** in rare cases, such as a `>` that is indented by four blanks. (B103)
 
 ### Fixed
@@ -806,7 +867,8 @@ PR [#1](https://github.com/WebSpiderCA/imap-email-mcp/pull/1); tag [`v2.0.0`](ht
 - Deleting, moving or replacing one message never purges other messages marked deleted (UID EXPUNGE where the server supports it; otherwise the original is only flagged).
 - Headers are encoded by nodemailer: no header injection, non-ASCII subjects display correctly.
 
-[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.1.1...HEAD
+[3.1.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.2...v3.1.0
 [3.0.2]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/WebSpiderCA/imap-email-mcp/compare/v3.0.0...v3.0.1

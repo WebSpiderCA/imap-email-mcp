@@ -10,6 +10,7 @@ import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureOb
 // imapflow's UID-set packing and its merge of one message's FETCH rows (package export ./lib/*.js), for fetchByUid
 import { mergeFetchRows, packMessageRange } from "imapflow/lib/tools.js";
 import type { Attachment } from "mailparser";
+import { ImapError } from "./errors.ts";
 import { codePointCut, shortFilename } from "./format.ts";
 import { withoutEmbeddedBytes } from "./mailText.ts";
 
@@ -113,7 +114,8 @@ const isFiniteNumber = (value: unknown): value is number => Number.isFinite(valu
  * @param query What to fetch for each, as imapflow's fetchAll takes it; `uid: true` is added (a `uid` the
  *   query sets itself is the one sent). The FETCH is always a UID FETCH.
  * @return A promise of one row per UID asked for that the server returned, in the order first asked (`[]` for no
- *   UIDs). It rejects with imapflow's error when the FETCH fails (a lost connection, a NO or BAD).
+ *   UIDs). It rejects with imapflow's error when the FETCH fails (a lost connection, a NO or BAD), and with an ImapError when the
+ *   server gives only a part of them and the rest can't be asked for.
  */
 export async function fetchByUid(
 	client: FetchClient,
@@ -124,10 +126,24 @@ export async function fetchByUid(
 	if (!asked.length) return [];
 	const wanted = new Set(asked);
 	const rows = new Map<number, FetchMessageObject[]>();
-	for (const row of await client.fetchAll(packMessageRange(asked), { uid: true, ...query }, { uid: true })) {
-		if (!wanted.has(row?.uid)) continue;
-		if (!rows.has(row.uid)) rows.set(row.uid, []);
-		rows.get(row.uid)!.push(row);
+	for (let left = asked; left.length;) {
+		// A server may give only the newest of them (RFC 9738), down to a UID that it names: the others aren't gone.
+		let rest: number[] = [];
+		const options = {
+			uid: true,
+			/** Notes which emails the server left out. */
+			onMessageLimit: ({ uid: lowest }: { uid?: number | undefined }): void => {
+				rest = lowest === undefined ? left : left.filter((uid) => uid < lowest);
+			},
+		};
+		for (const row of await client.fetchAll(packMessageRange(left), { uid: true, ...query }, options)) {
+			if (!wanted.has(row?.uid)) continue;
+			if (!rows.has(row.uid)) rows.set(row.uid, []);
+			rows.get(row.uid)!.push(row);
+		}
+		if (rest.length === left.length)
+			throw new ImapError("The server gave only a part of the emails asked for: too many for it at once");
+		left = rest;
 	}
 	return asked.filter((uid) => rows.has(uid)).map((uid) => mergeFetchRows(rows.get(uid)!));
 }
@@ -459,12 +475,13 @@ export function previewText(buf: Buffer, body: PreviewBody): string {
  * Previews for fetched messages (each with its bodyStructure) in the open folder: a map of UID to preview. The body
  * text (text/plain, else text/html) is fetched with BODY.PEEK, so nothing is marked read: first PREVIEW_BYTES of each, in
  * one FETCH per distinct part number, then once more, up to PREVIEW_RETRY_BYTES, the HTML bodies that filled those bytes
- * and showed no text (B99). Of a server's longer answer no more than that is read. A message without body text gets "".
+ * and showed no text (B99). Of a server's longer answer no more than that is read. A message without body text gets "". One
+ * that the server gave no text for, or that has none, is asked for without it: it has no preview when it is gone.
  *
  * @param client The IMAP client, with the messages' folder open.
  * @param msgs The fetched messages (their uid and bodyStructure are read).
- * @return A promise of a map with a preview for every message given ("" without body text, a part number that can't
- *   be fetched, or no content from the server). It rejects with imapflow's error when a FETCH fails.
+ * @return A promise of a map with a preview for every message given that is still there ("" without body text, a part number
+ *   that can't be fetched, or no content from the server). It rejects with imapflow's error when a FETCH fails.
  */
 export async function fetchPreviews(
 	client: FetchClient,
@@ -472,19 +489,18 @@ export async function fetchPreviews(
 ): Promise<Map<number, string>> {
 	const previews = new Map<number, string>();
 	const byPart = new Map<string, Map<number, BodyPart>>();
+	const answered = new Set<number>();
 	for (const m of msgs) {
+		previews.set(m.uid, "");
 		const parts = messageParts(m.bodyStructure);
 		const body = parts.text || parts.html;
-		if (!body || !PART_NUMBER.test(body.part)) {
-			previews.set(m.uid, "");
-			continue;
-		}
+		if (!body || !PART_NUMBER.test(body.part)) continue;
 		if (!byPart.has(body.part)) byPart.set(body.part, new Map());
 		byPart.get(body.part)!.set(m.uid, body);
 	}
 	for (const [part, bodies] of byPart) {
-		for (const uid of bodies.keys()) previews.set(uid, "");
-		const cut = await readPreviews(client, part, bodies, PREVIEW_BYTES, previews);
+		const { cut, given } = await readPreviews(client, part, bodies, PREVIEW_BYTES, previews);
+		for (const uid of given) answered.add(uid);
 		const unread = cut.filter((uid) => previews.get(uid) === "" && bodies.get(uid)?.type === "text/html");
 		await readPreviews(
 			client,
@@ -494,6 +510,9 @@ export async function fetchPreviews(
 			previews,
 		);
 	}
+	const silent = [...previews.keys()].filter((uid) => !answered.has(uid));
+	const there = new Set((await fetchByUid(client, silent, { flags: true })).map(({ uid }) => uid));
+	for (const uid of silent) if (!there.has(uid)) previews.delete(uid);
 	return previews;
 }
 
@@ -505,8 +524,9 @@ export async function fetchPreviews(
  * @param bodies The part as each message's structure gives it, by UID; none: nothing is fetched.
  * @param maxBytes The most bytes to read of each.
  * @param previews The previews by UID, to add to: a message the server gives no content of is left as it is.
- * @return A promise of the UIDs whose part may go on: `maxBytes` came and that isn't its size, or less than its size (a
- *   server may send less than it was asked for). It rejects as fetchByUid rejects.
+ * @return A promise of `cut`, the UIDs whose part may go on: `maxBytes` came and that isn't its size, or less than its size (a
+ *   server may send less than it was asked for); and `given`, those whose part the server gave. It rejects as fetchByUid
+ *   rejects.
  */
 async function readPreviews(
 	client: FetchClient,
@@ -514,19 +534,23 @@ async function readPreviews(
 	bodies: ReadonlyMap<number, BodyPart>,
 	maxBytes: number,
 	previews: Map<number, string>,
-): Promise<number[]> {
+): Promise<{ cut: number[]; given: number[] }> {
 	const cut: number[] = [];
-	for (const row of await fetchByUid(client, [...bodies.keys()], { bodyParts: [{ key: part, maxLength: maxBytes }] })) {
+	const given: number[] = [];
+	const rows = await fetchByUid(client, [...bodies.keys()], { bodyParts: [{ key: part, maxLength: maxBytes }] });
+	for (const row of rows) {
 		const body = bodies.get(row.uid);
 		const buf = row.bodyParts ? [...row.bodyParts.values()][0] : undefined;
+		// A row without the part is no answer: it can be another program's change of a flag.
 		if (!body || !buf) continue;
+		given.push(row.uid);
 		// Some servers answer a partial fetch with the whole part: only what was asked for is read.
 		previews.set(row.uid, previewText(buf.subarray(0, maxBytes), body));
 		const size = body.size ?? 0;
 		const isAll = buf.length === size && buf.length <= maxBytes;
 		if (!isAll && (buf.length >= maxBytes || size > buf.length)) cut.push(row.uid);
 	}
-	return cut;
+	return { cut, given };
 }
 
 /** A charset parameter as a bare token (RFC 2978 names: letters, digits and a few marks). */

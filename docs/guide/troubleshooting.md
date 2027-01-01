@@ -579,7 +579,7 @@ may still be in the source folder: copied, but the connection was lost while the
 still in Drafts: the new version was saved, but the server refused to flag the old one (do not retry)
 still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)
 may still be in Drafts: the new version was saved, but removing the old one failed part-way …
-not removed: the UIDVALIDITY of "<folder>" changed, so UID <n> may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)
+not removed: the UIDVALIDITY of "<folder>" changed, so UID <n> may now be another message (do not retry: the new version was saved; list_drafts has its UID; delete the old draft in your mail client)
 ```
 
 The copy or the new draft was saved, but the old message wasn't removed, so there may now be two. The result has `partial: true`, and with `uids` it lists the messages in `partial_uids`. Trying again makes one more. Delete the old one in your mail client.
@@ -597,7 +597,13 @@ Check that the target folder is there, and that your account may write to it.
 The connection was lost while moving UID <n> to "<folder>" (its state is unknown: check both folders before retrying)
 ```
 
-The message may be in either folder, or in both. The messages listed in `not_attempted` weren't touched, and can be moved again.
+The message may be in either folder, or in both. The server also gives the connection up when the mail server's answer to a change can't be read. The messages listed in `not_attempted` weren't touched, and can be moved again.
+
+```text
+UID <n> is gone from its folder, and the server didn't say that it moved it: another program may have moved or deleted it just before. It may be in "<folder>": look there
+```
+
+The mail server answers `OK` also for a message that isn't there any more. Look in the folder named, and then in Trash. A permanent delete on Gmail says it so: `gone from "<folder>", and maybe in "<Trash>": Gmail didn't give its UID there, so nothing was removed there (do not retry)`.
 
 ### An email wasn't copied
 
@@ -612,13 +618,14 @@ The server refused to copy UID <n> to "<folder>" (the server said "<its words>")
 The connection was lost before UID <n> was copied. Nothing was copied
 ```
 
-Nothing changed, so you can try again: with another folder, or for the last one just once more.
+Nothing was copied, so you can try again: with another folder, or for the last one just once more. With `uids` that holds for this email alone: leave out those in `copied`.
 
 ```text
 The connection was lost while copying UID <n>. The copy may be in "<folder>": look there, and do not copy it again before that
+UID <n> is gone from its folder, and the server didn't say that it copied it: another program may have moved or deleted it just before. The copy may be in "<folder>": look there, and do not copy it again before that
 ```
 
-The mail server may have made the copy before the connection was lost. Copying again would then make a second one.
+The mail server may have made the copy before the connection was lost, or before the email was gone. Copying again would then make a second one, except on Gmail. **Don't delete the original before you have seen the copy.**
 
 ### Permanent deletion
 

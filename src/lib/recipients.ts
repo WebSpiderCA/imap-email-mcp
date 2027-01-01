@@ -108,8 +108,22 @@ const isRepeated = (word: string, address: string): boolean =>
  * @param line One line of the caller's recipients.
  * @return It, for the parser. No address in `<...>` changes.
  */
-const withSameLetters = (line: string): string =>
-	line.replace(NAMED, (word, _word, address: string) => (isRepeated(word, address) ? address : word));
+function withSameLetters(line: string): string {
+	/** The same for a piece of it without quoted strings and comments: those stay as they are. */
+	const changed = (piece: string): string =>
+		piece.replace(NAMED, (word, _word, address: string) => (isRepeated(word, address) ? address : word));
+	let out = "";
+	let start = 0;
+	for (let i = 0; i < line.length; i++) {
+		if (!/["(]/.test(line.charAt(i))) continue;
+		const end = closedAt(line, i);
+		if (end === -1) break;
+		out += changed(line.slice(start, i)) + line.slice(i, end);
+		start = end;
+		i = end - 1;
+	}
+	return out + changed(line.slice(start));
+}
 
 /** An address as nodemailer means it, to compare: `"ann"@x.com` is `ann@x.com`, and `"a\ b"@x.com` is `"a b"@x.com`. */
 const unquoted = (address: string): string =>
@@ -451,8 +465,11 @@ export function parseSender(text: string): Recipient {
 	return sender;
 }
 
-/** One sender whose name isn't in `<...>`, with a comment after the address at most. */
-const NAMED_SENDER = /^([^<>]*)(<[^<>]*>)\s*(?:\([^()]*\))?\s*$/;
+/** A quoted string that is closed, and what is in it. */
+const CLOSED_QUOTED = /"((?:[^"\\]|\\.)*)"/gs;
+
+/** One sender whose name isn't in `<...>`, but for what is in quotes, with a comment after the address at most. A quote mark that isn't closed before the `<` is a part of the name. */
+const NAMED_SENDER = /^((?:"(?:[^"\\]|\\.)*"|[^<>"]|"(?![^"<]*"))*)(<[^<>]*>)\s*(?:\([^()]*\))?\s*$/s;
 
 /**
  * EMAIL_FROM for nodemailer, which reads no address in one whose name has an "@", as in `Ann @ Work <ann@x.com>`: that name
@@ -460,13 +477,14 @@ const NAMED_SENDER = /^([^<>]*)(<[^<>]*>)\s*(?:\([^()]*\))?\s*$/;
  * recipient.
  *
  * @param from The setting.
- * @return It, with the whole name in quotes (its own quotes and backslashes left out); as it is when nodemailer reads an
- *   address in it, or reads none either way.
+ * @return It, with the whole name in quotes; as it is when nodemailer reads an address in it, or reads none either way. Quotes around
+ *   a part of the name are left out, and one that belongs to it (`\\"`, or one that isn't closed) stays.
  */
 export function quotedSender(from: string): string {
 	const [, name = "", address] = NAMED_SENDER.exec(from.trim()) ?? [];
 	if (address === undefined || senderAddress(from)) return from;
-	const quoted = `"${name.replace(/["\\]/g, "").trim()}" ${address}`;
+	const text = name.replace(CLOSED_QUOTED, (_, inner: string) => inner.replace(/\\(.)/gs, "$1")).trim();
+	const quoted = `"${text.replace(/["\\]/g, "\\$&")}" ${address}`;
 	return senderAddress(quoted) ? quoted : from;
 }
 

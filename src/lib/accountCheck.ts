@@ -8,9 +8,16 @@
 import type { ImapFlow } from "imapflow";
 
 import type { AccountConfig } from "../types/index.ts";
-import { getErrorMessage } from "./errors.ts";
-import { hasCap, resolveSpecialFolder, type SpecialFolder, withImap, withShortTimeout } from "./imapClient.ts";
-import { serverSaid } from "./refusals.ts";
+import { getErrorMessage, ImapError } from "./errors.ts";
+import {
+	hasCap,
+	resolveSpecialFolder,
+	type SpecialFolder,
+	withImap,
+	withShortTimeout,
+	listedFolder,
+} from "./imapClient.ts";
+import { askedToWait, serverSaid, wasRefused } from "./refusals.ts";
 import { sentCopySkipped } from "./send.ts";
 import { resolveFolder } from "./sharedFolders.ts";
 import { checkSmtp, type Encryption } from "./smtpClient.ts";
@@ -34,6 +41,8 @@ export type AccountCheck = {
 	problems?: string[];
 	imap: ServerCheck & { capabilities?: string[] };
 	quota?: Quota;
+	/** Why `quota` isn't there, where the server has it but didn't tell it. */
+	quota_unavailable?: string;
 	folders?: Record<SpecialFolder, string | null>;
 	/** Only where sending is on: what becomes of the copy of a sent email. */
 	sent_copy?: string;
@@ -75,21 +84,34 @@ function encryptionOf(client: Pick<ImapFlow, "secureConnection">, isSecure: bool
  * How much of the mailbox's space is used, when the server says so.
  *
  * @param client The connected client.
- * @return A promise of the space, or undefined when the server has no quota or doesn't tell it. Rejects when the connection ends.
+ * @return A promise of the space, or of why it isn't known; of nothing when the server has no quota for the mailbox. Rejects
+ *   when the connection ends.
  */
-async function quotaOf(client: Pick<ImapFlow, "getQuota">): Promise<Quota | undefined> {
+async function quotaOf(client: ImapFlow): Promise<Pick<AccountCheck, "quota" | "quota_unavailable">> {
 	const answer = await client.getQuota();
+	// imapflow gives a lost connection, a server that stops answering and a refusal all as just false.
+	const wait = askedToWait(client, "GETQUOTAROOT") ?? askedToWait(client, "GETQUOTA");
+	if (!client.usable)
+		throw new ImapError(
+			`the connection was lost while the server was asked for the mailbox's space${wait ? `. ${wait.message}` : ""}`,
+		);
+	if (wait) return { quota_unavailable: wait.message };
+	const refused = (["GETQUOTAROOT", "GETQUOTA"] as const).find((command) => wasRefused(client, command));
+	if (refused) return { quota_unavailable: `the mail server refused to tell it${serverSaid(client, refused)}` };
 	const { usage, limit } = (answer && answer.storage) || {};
-	if (usage === undefined) return undefined;
+	if (usage === undefined) return {};
 	return {
-		used_bytes: usage,
-		...(limit ? { limit_bytes: limit, used_percent: Math.round((usage / limit) * 100) } : {}),
+		quota: {
+			used_bytes: usage,
+			...(limit === undefined ? {} : { limit_bytes: limit }),
+			...(limit ? { used_percent: Math.round((usage / limit) * 100) } : {}),
+		},
 	};
 }
 
 /**
- * The folder that each special use resolves to, as the other tools find it. A folder that a setting names is looked for, since
- * the other tools take the setting's word for it.
+ * The folder that each special use resolves to, as the other tools find it. Each is asked for its number of emails: one that a
+ * setting names may not be there, and one that the server lists may not open.
  *
  * @param client The connected client.
  * @param config The account's config: its folder settings, and whether sending is on.
@@ -104,6 +126,7 @@ async function foldersOf(
 	needsSent: boolean,
 ): Promise<Record<SpecialFolder, string | null>> {
 	const folders: Record<SpecialFolder, string | null> = { drafts: null, sent: null, trash: null };
+	let paths: string[] | undefined;
 	for (const kind of Object.keys(FOLDER_USES) as SpecialFolder[]) {
 		const setting = `IMAP_${kind.toUpperCase()}_FOLDER`;
 		const path = await resolveSpecialFolder(client, config, kind);
@@ -115,17 +138,23 @@ async function foldersOf(
 				);
 			continue;
 		}
-		if (!config.folders[kind]) continue;
 		// imapflow throws only for a folder that isn't there; every other refusal is its `false`.
 		const status = await client.status(await resolveFolder(client, path), { messages: true }).catch((err: unknown) => {
 			if (!client.usable) throw err;
 			return false as const;
 		});
-		if (status) continue;
+		if (status && status.messages !== undefined) {
+			// As the server has it, such as INBOX.Sent for Sent, and in its own letter case.
+			if (config.folders[kind]) {
+				paths ??= (await client.list()).map((box) => box.path);
+				folders[kind] = (await listedFolder(client, paths, path)) ?? status.path;
+			}
+			continue;
+		}
 		folders[kind] = null;
 		if (kind === "sent" && !needsSent) continue;
 		problems.push(
-			`${setting} is "${path}", which the mail server couldn't open${serverSaid(client, "STATUS")}, so ${FOLDER_USES[kind]} (list_folders has the names)`,
+			`${config.folders[kind] ? setting : `The ${kind} folder`} is "${path}", which the mail server couldn't open${serverSaid(client, "STATUS")}, so ${FOLDER_USES[kind]} (list_folders has the names)`,
 		);
 	}
 	return folders;
@@ -153,8 +182,7 @@ async function checkImap(config: AccountConfig, problems: string[]): Promise<Omi
 			const folders = await foldersOf(client, config, problems, config.allowSend && !skipped);
 			known.folders = folders;
 			if (config.allowSend) known.sent_copy = skipped ?? (folders.sent ? `saved to "${folders.sent}"` : "not saved");
-			const quota = await quotaOf(client);
-			if (quota) known.quota = quota;
+			Object.assign(known, await quotaOf(client));
 		});
 	} catch (err) {
 		problems.push(`IMAP: ${getErrorMessage(err)}`);

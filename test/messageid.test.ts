@@ -2,9 +2,11 @@
 import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { MockFolder, MockMessage, MockPlugin } from "./support/hoodiecrow.ts";
+import type { CommandHandler, MockFolder, MockMessage, MockPlugin } from "./support/hoodiecrow.ts";
+import { writtenId } from "../src/lib/message.ts";
+import { withoutComments } from "../src/lib/messageIds.ts";
 import { call, connectMcp, envFor } from "./support/mcp.ts";
-import { hoodiecrow, recordCommands, refuse } from "./support/mocks.ts";
+import { answer, hoodiecrow, recordCommands, refuse } from "./support/mocks.ts";
 
 /** A message with this ID that arrived on this day of June 2026. */
 const mail = (id: string, day: number, subject = "plan"): MockMessage => ({
@@ -100,6 +102,13 @@ describe("get_email by message_id (B77)", () => {
 			"<two@example.com> <three@example.com>",
 			"no-brackets-either@example.com (a comment)",
 			`<${"a".repeat(950)}@example.com> <after-a-long-one@example.com>`,
+			"a(b)@example.com",
+			"c(d)@example.com (a comment)",
+			"=?UTF-8?Q?e(f)?=@example.com",
+			"(a comment) g(h)@example.com",
+			"some words i(j)@example.com",
+			"(a comment) no-at-sign",
+			"k@example.com, and more",
 		];
 		const mcp = await connected(t, { INBOX: headers.map((id) => mail(id, 1)) });
 		for (const uid of headers.map((_, i) => i + 1)) {
@@ -136,7 +145,82 @@ describe("get_email by message_id (B77)", () => {
 		const email = await call(mcp, "get_email", { message_id: ID });
 		assert.deepEqual([email.folder, email.folders_failed?.map((f) => f.folder)], ["INBOX", ["Closed"]]);
 		const { error } = await call(mcp, "get_email", { message_id: "<none@example.com>" });
-		assert.match(error, /1 folders searched \(INBOX\)\. Not searched, because it failed: Closed\./);
+		assert.match(
+			error,
+			/1 folders searched \(INBOX\)\. Not searched, or not as a whole: Closed \(of Closed: Could not open .* refused.*\)\. /,
+		);
+	});
+
+	it("a folder of which the server searched only a part is named, also when the email was found", async (t) => {
+		let folder = "";
+		const mcp = await connected(t, { INBOX: [mail(ID, 3)], Huge: [mail(ID, 1)] }, [
+			answer("UID SEARCH", ["* SEARCH"], "OK [MESSAGELIMIT 1000 5] done", () => folder.includes("Huge")),
+			(server) => {
+				const examine = server.getCommandHandler("EXAMINE") as CommandHandler;
+				server.setCommandHandler("EXAMINE", (connection, parsed, data, callback) => {
+					folder = String(data);
+					return examine(connection, parsed, data, callback);
+				});
+			},
+		]);
+		const email = await call(mcp, "get_email", { message_id: ID });
+		assert.deepEqual([email.folder, email.also_in], ["INBOX", undefined]);
+		assert.deepEqual(email.folders_failed, [
+			{
+				folder: "Huge",
+				error: "the mail server searched only a part of this folder, its newest emails (MESSAGELIMIT)",
+			},
+		]);
+		const { error } = await call(mcp, "get_email", { message_id: "<none@example.com>" });
+		assert.match(
+			error,
+			/2 folders searched \(INBOX, Huge\)\. Not searched, or not as a whole: Huge \(of Huge: .*MESSAGELIMIT/,
+		);
+	});
+
+	it("an ID that looks like an encoded word is given as it is written, and is found by that", async (t) => {
+		const odd = "<=?UTF-8?Q?project?=@example.com>";
+		const mcp = await connected(t, { INBOX: [mail(`${odd}\r\nIn-Reply-To: ${odd}`, 3)] });
+		const email = await call(mcp, "get_email", { uid: 1 });
+		assert.deepEqual([email.message_id, email.in_reply_to], [odd, odd]);
+		assert.equal((await call(mcp, "get_email", { message_id: email.message_id })).uid, 1);
+	});
+
+	it("IDs are read as they are written: without comments and other words, and with angle brackets", () => {
+		const word = "=?UTF-8?Q?a(b)?=@x.com";
+		for (const [text, replyTo, references] of [
+			[word, `<${word}>`, `<${word}>`],
+			["a(b)@x.com", "<a(b)@x.com>", "<a(b)@x.com>"],
+			["a@x.com(a (nested) comment by b@x.com)", "<a@x.com>", "<a@x.com>"],
+			["=?UTF-8?Q?a=40x.com?=", "<=?UTF-8?Q?a=40x.com?=>", "<=?UTF-8?Q?a=40x.com?=>"],
+			["=?UTF-8?B?YUB4LmNvbQ==?=", "<=?UTF-8?B?YUB4LmNvbQ==?=>", "<=?UTF-8?B?YUB4LmNvbQ==?=>"],
+			["=?UTF-8?Q?Your_email?= of (last) Monday", "=?UTF-8?Q?Your_email?= of   Monday", undefined],
+			["(a comment) hello world", "hello world", undefined],
+			["(never closed", "(never closed", undefined],
+			["<a@x.com> (never closed by b@x.com", "<a@x.com> (never closed by b@x.com", "<a@x.com>"],
+			["(c) <a(b)@x.com>, b@x.com, c@x.com", "<a(b)@x.com>, b@x.com, c@x.com", "<a(b)@x.com> <b@x.com> <c@x.com>"],
+			// An address beside an ID isn't one: older programs write such a phrase.
+			["Your email (ann@x.com) to bob@x.com <a@x.com>", "Your email   to bob@x.com <a@x.com>", "<bob@x.com> <a@x.com>"],
+			["plain@x.com", "parsed", "parsed"],
+		] as const) {
+			/** What writtenId gives for the header with this text. */
+			const read = (key: string): string | undefined =>
+				writtenId({ headerLines: [{ key, line: `${key}: ${text}` }] }, key, "parsed");
+			assert.equal(read("in-reply-to"), replyTo, text);
+			const given = read("references");
+			assert.equal(given, references ?? replyTo, text);
+			if (!references) assert.doesNotMatch(given ?? "", /<.*>/, "no ID is made up");
+		}
+	});
+
+	it("a header of a million odd characters is read at once", () => {
+		const start = performance.now();
+		for (const part of ["<", "(", "a(b)", "a(", "a@", "=?", "(b)", "\\(", "a(b)@"]) {
+			const text = `(c) ${part.repeat(1_000_000 / part.length)}`;
+			withoutComments(text);
+			writtenId({ headerLines: [{ key: "references", line: `references: ${text}` }] }, "references", undefined);
+		}
+		assert.ok(performance.now() - start < 10_000, `${performance.now() - start} ms`);
 	});
 
 	it("many folders that fail: the error says how many it doesn't name", async (t) => {
@@ -144,7 +228,7 @@ describe("get_email by message_id (B77)", () => {
 		const mcp = await connected(t, { INBOX: [], ...closed }, [refuse("EXAMINE", (data) => data.includes("Closed"))]);
 		assert.match(
 			(await call(mcp, "get_email", { message_id: ID })).error,
-			/it failed: Closed10, .*, Closed29 and 5 more\./,
+			/not as a whole: Closed10, .*, Closed29 and 5 more \(of Closed10: /,
 		);
 	});
 

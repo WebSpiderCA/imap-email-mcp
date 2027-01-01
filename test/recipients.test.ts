@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { buildRaw, ownAddresses } from "../src/lib/compose.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { InputError } from "../src/lib/errors.ts";
-import { recipientsArg, senderAddress } from "../src/lib/recipients.ts";
+import { quotedSender, recipientsArg, senderAddress } from "../src/lib/recipients.ts";
 import { sendMessage } from "../src/lib/smtpClient.ts";
 import type { AccountConfig } from "../src/types/index.ts";
 import type { MockImapServer } from "./support/hoodiecrow.ts";
@@ -255,6 +255,9 @@ describe("the recipients of a draft and a send", () => {
 		const all = ["ann@x.com", "hal@x.com", "ida@x.com", "bob@y.com", "cat@x.com", '"e,f"@x.com', "gus@x.com"];
 		assert.deepEqual(res.accepted, all, res.error);
 		assert.deepEqual(sentTo(), res.accepted);
+		const name = "Copy of SALES@x.com <sales@x.com>";
+		const quoted = await call(mcp, "create_draft", { to: `"${name}" <desk@x.com>`, subject: "quoted", body: "b" });
+		assert.equal(quoted.to, `"${name}" <desk@x.com>`, quoted.error);
 		// The test's SMTP server takes no address with a blank in it.
 		const draft = await call(mcp, "create_draft", { to: '"a\\ b"@x.com', subject: "escaped", body: "b" });
 		assert.equal(draft.to, '"a b"@x.com', draft.error);
@@ -326,6 +329,18 @@ describe("the recipients of a draft and a send", () => {
 		assert.equal(smtp.received.length, before);
 	});
 
+	it("EMAIL_FROM keeps the quotes and brackets that belong to its name", () => {
+		for (const [from, quoted] of [
+			['Service "R&D <East>" @ Work <me@example.com>', '"Service R&D <East> @ Work" <me@example.com>'],
+			['Service "D\\"Angelo" @ Work <me@example.com>', '"Service D\\"Angelo @ Work" <me@example.com>'],
+			['O"Brien @ Work<me@example.com>', '"O\\"Brien @ Work" <me@example.com>'],
+			['O"Brien @ Work <me@example.com> (O"Brien)', '"O\\"Brien @ Work" <me@example.com>'],
+			['O"Brien @ Work <"me"@example.com>', '"O\\"Brien @ Work" <"me"@example.com>'],
+			["Ann <one@example.com> @ Work <me@example.com>", "Ann <one@example.com> @ Work <me@example.com>"],
+		] as const)
+			assert.equal(quotedSender(from), quoted);
+	});
+
 	it("EMAIL_FROM keeps its address when its name has an @", () => {
 		for (const [from, address] of [
 			["Me @ Work <me@example.com>", "me@example.com"],
@@ -335,6 +350,8 @@ describe("the recipients of a draft and a send", () => {
 			["Doe, John @ Acme <me@example.com>", "me@example.com"],
 			["Me @ Work (Contractor) <me@example.com> (mobile)", "me@example.com"],
 			['"Me" @ Work <me@example.com>', "me@example.com"],
+			['Service "R&D <East>" @ Work <me@example.com>', "me@example.com"],
+			['Service "D\\"Angelo" @ Work <me@example.com>', "me@example.com"],
 			["one@example.com, Two <two@example.com>", "one@example.com"],
 		] as const) {
 			const config = loadConfig({ ...envFor(port), EMAIL_FROM: from }) as AccountConfig;
