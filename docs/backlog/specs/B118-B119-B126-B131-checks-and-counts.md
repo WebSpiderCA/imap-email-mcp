@@ -51,3 +51,5 @@ A test for each point in `test/checkaccount.test.ts`, `test/senderstats.test.ts`
 **Check 3** (bea5b94): not approved, with three defects, all fixed: an email that was gone at the second search by date was still counted, a comment inside another one in a Message-ID still gave its ID, and the rest of a part wasn't asked for when the emails were named one by one.
 
 **Check 4** (df83485): not approved, with one defect, half of it new, fixed: `get_email` gave the ID in a comment before the email's own. `mailparser` puts angle brackets around such a header, so it is read as it is written. The test goes through the tool now.
+
+**Check 5** (db4af94): approved.
