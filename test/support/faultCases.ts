@@ -544,12 +544,16 @@ function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): st
 }
 
 /** The fields, and the words of some, by which a result says that something in it is missing. */
-const SAYS_SO =
-	/"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|"text_omitted": "failed|"authentication": "not known: the mail server/g;
+const SAYS_SO = /"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|"text_omitted": "failed/g;
+
+/** How get_thread says that it has the emails without their headers. That is no answer to a folder that was made anew. */
+const SAYS_NO_HEADERS = /"authentication": "not known: the mail server/g;
 
 /** Whether a result says more often than the clean one that something is missing. */
-const saysSo = (clean: Outcome, { text }: Outcome): boolean =>
-	(text.match(SAYS_SO)?.length ?? 0) > (clean.text.match(SAYS_SO)?.length ?? 0);
+const saysSo = (clean: Outcome, { text, state }: Outcome): boolean =>
+	[SAYS_SO, ...(state.fault === "mailbox rebuilt" ? [] : [SAYS_NO_HEADERS])].some(
+		(words) => (text.match(words)?.length ?? 0) > (clean.text.match(words)?.length ?? 0),
+	);
 
 /**
  * Whether a list counts an email that is gone and that it doesn't give, though it is one that it would give. One that was read

@@ -138,6 +138,29 @@ describe("an email that is gone, or a folder made anew, during a call", () => {
 		});
 	}
 
+	it("get_thread: a copy stands in for the email that was asked for, also when another email has its Message-ID", async (t) => {
+		const other = mail("bob", 2, "same");
+		other.raw = String(other.raw).replace("plan", "other");
+		const later = { ...other, internaldate: "03-Jun-2026 09:00:00 +0000" };
+		for (const INBOX of [
+			[mail("ann", 1, "same"), later],
+			[mail("ann", 1, "same"), { ...other, internaldate: "01-Jun-2026 10:00:00 +0000" }],
+		]) {
+			const folders = { INBOX, Sent: [other] };
+			const read = async (mcp: Client): Promise<string[]> => {
+				const { total, messages } = await call(mcp, "get_thread", { folder: "Sent", uid: 1 });
+				assert.ok(messages.every((m) => m.duplicate_message_id));
+				return [String(total), ...placesOf(messages)];
+			};
+			let examined = 0;
+			const whole = await connected(t, folders, [countOf("EXAMINE", () => examined++)]);
+			assert.deepEqual(await read(whole), ["2", "INBOX 1", "Sent 1"]);
+			// Before the first of the folders is opened for the previews.
+			const gone = await connected(t, folders, [before("EXAMINE", examined - 1, take("Sent", 1))]);
+			assert.deepEqual(await read(gone), ["2", "INBOX 1", "INBOX 2"]);
+		}
+	});
+
 	it("sender_stats: an email that is gone takes nothing from the limit", async (t) => {
 		const folders = { INBOX: [mail("ann", 1), mail("bob", 2), mail("cid", 3)], Archive: [mail("dan", 4)] };
 		const count = async (limit: number, folder?: string): Promise<unknown[]> => {

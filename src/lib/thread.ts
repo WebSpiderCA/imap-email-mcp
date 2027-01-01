@@ -265,26 +265,25 @@ export async function readThread(
 	// reuses an ID learns it only once the real message exists, so a later copy (in INBOX, say) never stands in for the
 	// owner's in Sent. Copies that differ in From, Subject or Date are flagged duplicate_message_id, and the start message,
 	// when it is such a later copy, is listed as well: it is the one asked about.
-	const groups = new Map<string, { shape: string; listed: ThreadMessage[] }>();
+	const groups = new Map<string, { shape: string; listed: ThreadMessage[]; rest: ThreadMessage[] }>();
 	const candidates: ThreadMessage[] = [];
 	for (const c of all) {
 		const id = messageIdOf(c.msg);
 		const group = id ? groups.get(id) : undefined;
 		if (!group) {
-			if (id) groups.set(id, { shape: copyShape(c.msg), listed: [c] });
+			if (id) groups.set(id, { shape: copyShape(c.msg), listed: [c], rest: [] });
 			candidates.push(c);
-		} else if (copyShape(c.msg) !== group.shape) {
-			for (const listed of group.listed) listed.duplicate = true;
-			c.duplicate = true;
-			if (c.folder === folder && c.msg.uid === uid) {
-				group.listed.push(c);
-				candidates.push(c);
-			}
-		} else {
-			// The first listed is the one whose shape the group has.
-			(group.listed[0]!.others ??= []).push(c);
+			continue;
 		}
+		const isOther = copyShape(c.msg) !== group.shape;
+		if (isOther) for (const one of [...group.listed, c]) one.duplicate = true;
+		if (isOther && c.folder === folder && c.msg.uid === uid) {
+			group.listed.push(c);
+			candidates.push(c);
+		} else group.rest.push(c);
 	}
+	for (const { listed, rest } of groups.values())
+		for (const one of listed) one.others = rest.filter(({ msg }) => copyShape(msg) === copyShape(one.msg));
 	let total = candidates.length;
 	let chosen = candidates.slice(-MAX_THREAD);
 	const checks = new Map<string, Map<number, SenderChecks>>();

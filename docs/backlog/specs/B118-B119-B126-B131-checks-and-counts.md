@@ -41,3 +41,5 @@ A test for each point in `test/checkaccount.test.ts`, `test/senderstats.test.ts`
 ## Review
 
 **First review** (61fb441): six defects and four nits, all fixed. `get_thread` listed an email that was gone before its preview, and gave old numbers of a folder made anew without previews; an email without a text wasn't looked for again; a copy didn't stand in for an email that was gone; emails that were gone used up `sender_stats`' limit; and the connection for the SMTP check stayed open when the server didn't answer `QUIT`. `pi` read the same version before: two nits, one of them the same, both fixed.
+
+**Check 1** (bead1c5): not approved, with two defects, both fixed: in `get_thread` no copy stood in for the email that was asked for when another one has its Message-ID, and the shared fault test took missing headers for an answer to a folder made anew.
