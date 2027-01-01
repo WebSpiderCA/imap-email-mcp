@@ -501,6 +501,23 @@ export function hasCap(client: ImapFlow, name: string): boolean {
 	return hasCapability(client, name);
 }
 
+/**
+ * The UIDs of a search that are lower than one.
+ *
+ * @param uids The search's UIDs: `<from>:*`, or single ones with commas between them.
+ * @param below The UID.
+ * @return Those below it, as a search takes them; `""` when there are none, and undefined for another form.
+ */
+function uidsBelow(uids: string, below: number): string | undefined {
+	const from = /^(\d+):\*$/.exec(uids)?.[1];
+	if (from !== undefined) return Number(from) < below ? `${from}:${below - 1}` : "";
+	if (!/^\d+(,\d+)*$/.test(uids)) return undefined;
+	return uids
+		.split(",")
+		.filter((uid) => Number(uid) < below)
+		.join(",");
+}
+
 /** The most commands one search is sent as, on a server that searches a part of the folder at a time. */
 const MAX_SEARCH_PARTS = 100;
 
@@ -550,10 +567,10 @@ export async function searchUids(
 			// Without a lower UID than before there is nothing to go on from.
 			if (lowest === undefined || lowest >= below) break;
 			below = lowest;
-			const from = /^(\d+):\*$/.exec(String(query.uid ?? "1:*"))?.[1];
-			if (from === undefined) break;
-			if (Number(from) >= below) return [...new Set(all)];
-			rest = { ...query, uid: `${from}:${below - 1}` };
+			const older = uidsBelow(String(query.uid ?? "1:*"), below);
+			if (older === undefined) break;
+			if (older === "") return [...new Set(all)];
+			rest = { ...query, uid: older };
 		}
 		throw new ImapError(`The server searched only a part of "${folder}": too many emails for it`);
 	} finally {

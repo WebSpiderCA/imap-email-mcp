@@ -599,6 +599,8 @@ async function newestByArrival(
 	if (limit > dateLimit) return reversed(true);
 	const times = await arrivalTimes(client, uids.slice(-limit));
 	let candidates = uids;
+	// Those of the newest that the second search no longer has: they were there when their dates were asked for.
+	let left = 0;
 	if (times.size === limit) {
 		const since = new Date(Math.min(...times.values()) - 2 * DAY_MS);
 		// An unset since compares false (undefined >= a date), so the SEARCH is sent, as it was.
@@ -606,13 +608,14 @@ async function newestByArrival(
 			const { all, ...criteria } = query;
 			const found = new Set(await searchUids(client, { ...criteria, since }, folder));
 			candidates = uids.filter((u) => found.has(u));
+			left = [...times.keys()].filter((u) => !found.has(u)).length;
 		}
 	}
 	const missing = candidates.filter((u) => !times.has(u));
 	if (times.size + missing.length > dateLimit) return reversed(true);
 	for (const [uid, t] of await arrivalTimes(client, missing)) times.set(uid, t);
 	const newest = newestFirst(candidates, times);
-	return { newest, byUid: false, gone: candidates.length - newest.length };
+	return { newest, byUid: false, gone: left + candidates.length - newest.length };
 }
 
 /**

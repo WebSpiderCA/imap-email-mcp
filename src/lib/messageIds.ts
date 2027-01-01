@@ -61,6 +61,30 @@ export const replyableId = (id: string): boolean =>
 export const firstId = (value: unknown): string | undefined => extractMessageIds(value).find(replyableId);
 
 /**
+ * A header's text without its comments (RFC 5322: in parentheses, also one in another, with `\\` before a literal one).
+ *
+ * @param text The header's text.
+ * @return The text with a space for each comment. Parentheses in angle brackets stay; with one that is never closed, so does all.
+ */
+function withoutComments(text: string): string {
+	let out = "";
+	let depth = 0;
+	for (let i = 0; i < text.length; i++) {
+		const one = text[i]!;
+		const end = depth === 0 && one === "<" ? text.indexOf(">", i) : -1;
+		if (end !== -1) {
+			out += text.slice(i, end + 1);
+			i = end;
+		} else if (one === "(") {
+			if (depth++ === 0) out += " ";
+		} else if (depth === 0) out += one;
+		else if (one === ")") depth--;
+		else if (one === "\\") i++;
+	}
+	return depth === 0 ? out : text;
+}
+
+/**
  * An email's own ID, as get_email gives it and finds it by: the one that get_thread gives (firstId), or where the header has
  * none in angle brackets, or only longer ones, its first word.
  *
@@ -69,9 +93,7 @@ export const firstId = (value: unknown): string | undefined => extractMessageIds
  */
 export function ownId(value: unknown): string | undefined {
 	// A comment can have an address in angle brackets of its own. What is in brackets is taken whole: an ID can have parentheses.
-	const text = String(value ?? "").replace(/<[^<>]*>|\((?:[^()\\]|\\.)*\)/g, (one) =>
-		one.startsWith("<") ? one : " ",
-	);
+	const text = withoutComments(String(value ?? ""));
 	const first = firstId(text);
 	if (first !== undefined) return first;
 	const word = text.replace(/[<>]/g, " ").trim().split(/\s+/)[0];

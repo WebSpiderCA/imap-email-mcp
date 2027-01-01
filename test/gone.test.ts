@@ -348,6 +348,25 @@ describe("a server that gives only a part, or something else (B118, B126, B139)"
 		}
 	});
 
+	it("the rest of the emails named is asked for too", async (t) => {
+		let count = 0;
+		const mcp = await connected(t, { INBOX: [mail("ann", 1), mail("bob", 2), mail("cat", 3)], Archive: [] }, [
+			"UIDPLUS",
+			"MOVE",
+			answer("UID SEARCH", ["* SEARCH 3"], "OK [MESSAGELIMIT 1 3] done", () => ++count === 1),
+		]);
+		const res = await call(mcp, "move_email", { uids: [1, 3], target_folder: "Archive" });
+		assert.deepEqual(res.moved, [1, 3], res.error);
+		assert.deepEqual(placesOf((await call(mcp, "list_emails")).messages), ["INBOX 2"]);
+	});
+
+	it("an email gone between its date and the second search by date isn't counted", async (t) => {
+		const folders = { INBOX: [mail("ann", 1), mail("bob", 2)] };
+		const mcp = await connected(t, folders, [before("UID SEARCH", 2, take("INBOX", 2))]);
+		const res = await call(mcp, "search_emails", { text: "plan", all_folders: true, limit: 1 });
+		assert.deepEqual([res.total_matches, placesOf(res.messages)], [1, ["INBOX 1"]], res.error);
+	});
+
 	it("an email found gone while the order by arrival is made isn't counted", async (t) => {
 		const folders = { INBOX: [mail("ann", 1), mail("bob", 2)], Archive: [mail("cat", 3)] };
 		const mcp = await connected(t, folders, [before("UID FETCH", 1, take("INBOX", 2))]);
@@ -435,6 +454,9 @@ describe("a server that gives only a part, or something else (B118, B126, B139)"
 			["<a(b)@example.com> (x)", "<a(b)@example.com>"],
 			["(a \\) <b@c>) <a@example.com>", "<a@example.com>"],
 			["a@example.com (note)", "<a@example.com>"],
+			["(outer (inner) <b@c>) <a@example.com>", "<a@example.com>"],
+			["(<b@c> (x) <d (e) f>) <a@example.com> (y (z))", "<a@example.com>"],
+			["<a@example.com> (never closed", "<a@example.com>"],
 			["(only)", undefined],
 		] as const)
 			assert.equal(ownId(header), id, header);
