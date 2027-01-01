@@ -664,7 +664,7 @@ export function faultsOf(faultCase: FaultCase, clean: Outcome): [step: string, f
 				return (["lost before", "lost after", "refused"] as const).map((f): [string, Fault] => [step, f]);
 			const faults: Fault[] = [
 				...ANYWHERE,
-				...(CHANGES.test(step) ? ["lost after" as const] : []),
+				...(CHANGES.test(step) ? (["lost after", "broken answer"] as const) : []),
 				...(WITH_LINES.test(step) ? ["lost in the answer" as const] : []),
 				...(faultCase.email ? ["email gone" as const] : []),
 			];

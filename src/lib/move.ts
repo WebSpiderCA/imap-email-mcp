@@ -90,8 +90,9 @@ async function tryRemove(client: ImapFlow, uid: number): Promise<Exclude<Origina
 		return originalState(client, uid, wasRefused(client, "EXPUNGE") ? "flagged-deleted" : "not-flagged");
 	}
 	const ok = await client.messageFlagsAdd(String(uid), ["\\Deleted"], { uid: true });
-	// The server says OK to a STORE on a message that is gone too.
-	return ok ? originalState(client, uid, "flagged-deleted") : "not-flagged";
+	if (!ok && (!client.usable || askedToWait(client, "STORE"))) return "not-flagged";
+	// The server says OK to a STORE on a message that is gone too, and may say NO because it is.
+	return originalState(client, uid, ok ? "flagged-deleted" : "not-flagged");
 }
 
 /**
@@ -217,9 +218,6 @@ async function tryMove(client: ImapFlow, uid: number, target: string): Promise<M
 	if (!res) {
 		const wait = askedToWait(client, "COPY", `UID ${uid} was not moved`);
 		if (wait) throw Object.assign(wait, { isWorded: true, stop: true });
-		// Not a refusal: the server's answer couldn't be read, and it may have made the copy.
-		if (client.usable && !wasRefused(client, "COPY"))
-			throw new ImapError(`The server's answer to the copy of UID ${uid} to "${target}" couldn't be read`);
 		// isWorded: a bulk move reports this UID as failed and goes on with the next
 		throw Object.assign(
 			new ImapError(

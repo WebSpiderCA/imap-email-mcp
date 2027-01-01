@@ -115,6 +115,12 @@ function waitError(
  */
 const READ_AGAIN = ". If an email was moved or deleted at that moment, reading again works";
 
+/** The commands that change something, which nothing tells to be done but their answer. */
+const CHANGING = new Set(["APPEND", "COPY", "CREATE", "EXPUNGE", "MOVE", "STORE"]);
+
+/** imapflow's code for an answer that is neither OK, NO nor BAD. */
+const UNREADABLE = "InvalidResponse";
+
 /**
  * Give a NO as the refusal that it is. imapflow takes one that says "Some of the requested messages no longer exist" for an OK,
  * which is meant for a FETCH that gives the other emails; of a COPY or a STORE it would say that it is done.
@@ -174,6 +180,9 @@ export function nameRefusals(client: ImapFlow, secret: Secret): void {
 		said.delete(name);
 		const result = name === "FETCH" ? exec(command, ...rest) : exec(command, ...rest).then(refuseNo);
 		result.catch((err: unknown) => {
+			// The command may have been carried out, as when the connection is lost during it. So the connection is given up, and every
+			// tool says what it says then. imapflow alone gives it as a refusal.
+			if (CHANGING.has(name) && getErrorField(err, "code") === UNREADABLE) client.close();
 			// The connection was lost while imapflow waited as the server asked: the answer was a refusal all the same. Its words are gone.
 			if (getErrorField(err, "rejectedFrom") === "throttleAbort") {
 				said.set(name, { words: "", isWait: true });

@@ -86,9 +86,12 @@ function checkFirst(client: ImapFlow, listed: readonly ListResponse[], path: str
 	// The prefix ends with its own separator, where it has one.
 	const own = separatorOf(client, [], prefix);
 	const top = first + (own && prefix.endsWith(own) ? prefix.slice(0, -own.length) : prefix);
+	const parts = own ? path.split(own) : [path];
+	// A name with the first place's separator in it can't be there.
+	if (separator !== own && parts.some((part) => separator && part.includes(separator))) return;
 	if (!first || !listed.some((box) => box.path === top || (separator && box.path.startsWith(top + separator)))) return;
 	throw new InputError(
-		`"${path}" could be in two places: as "${first}${path}", or as "${path}" beside it. For the first, give its whole path. Nothing was made`,
+		`"${path}" could be in two places: as "${first}${separator === null ? path : parts.join(separator)}", or as "${path}" beside it. For the first, give its whole path. Nothing was made`,
 	);
 }
 
@@ -115,7 +118,8 @@ export async function createFolder(
 	// Before and after the server's prefix is added, since the path may have it already, in another case.
 	const named = asListed(listed, separator, path);
 	const more = morePrefixOf(client, named);
-	if (more) checkFirst(client, listed, path, more);
+	// One that is there by just this path is the one that list_folders shows.
+	if (more && !listed.some((box) => box.path === named)) checkFirst(client, listed, path, more);
 	/** A name's path on the server. One under another of the account's own prefixes is a whole path, also when there is none yet. */
 	const pathOf = async (name: string): Promise<string> =>
 		morePrefixOf(client, name) ? name : resolveFolder(client, name);

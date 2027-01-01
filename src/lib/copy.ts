@@ -13,7 +13,7 @@ import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, listedFolder, sameFolder } from "./imapClient.ts";
 import { assertExists, partitionExisting } from "./move.ts";
-import { askedToWait, messageWithoutAdvice, serverSaid, wasRefused } from "./refusals.ts";
+import { askedToWait, lostError, messageWithoutAdvice, serverSaid } from "./refusals.ts";
 import { ownerOf, resolveFolder } from "./sharedFolders.ts";
 import { refusedUse } from "./specialFolders.ts";
 
@@ -123,7 +123,7 @@ async function checkCopied(client: ImapFlow, uid: number, target: string): Promi
 	try {
 		if (await client.fetchOne(String(uid), { uid: true }, { uid: true })) return { newUid: null };
 	} catch (err) {
-		why = `The server answered OK to the copy of UID ${uid}, but it couldn't be checked that the email was still there (${messageWithoutAdvice(err)})`;
+		why = `The server answered OK to the copy of UID ${uid}, but it couldn't be checked that the email was still there (${messageWithoutAdvice(lostError(client, err))})`;
 		isLast = true;
 	}
 	return {
@@ -155,9 +155,9 @@ async function tryCopy(client: ImapFlow, uid: number, target: string): Promise<C
 	// Before the look at the connection: it may have been lost while imapflow waited, after the server's answer.
 	const wait = askedToWait(client, "COPY", `UID ${uid} was not copied`);
 	if (wait) return { reason: wait.message, isLast: true };
-	if (!client.usable || failure || !wasRefused(client, "COPY")) {
+	if (!client.usable || failure) {
 		const why = client.usable
-			? `Copying UID ${uid} failed${failure || ": the server's answer couldn't be read"}`
+			? `Copying UID ${uid} failed${failure}`
 			: `The connection was lost while copying UID ${uid}`;
 		return {
 			reason: `${why}. The copy may be in "${target}": look there, and do not copy it again before that`,

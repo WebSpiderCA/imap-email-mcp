@@ -215,6 +215,24 @@ describe("create_folder (B80)", () => {
 		assert.equal((await call(both.mcp, "create_folder", { path: "INBOX.Archive.Notes" })).created, true);
 	});
 
+	it("names the first place with its own separator, and doesn't refuse a path that can't be there, or that is there already", async (t) => {
+		const { mcp, sent } = await connected(
+			t,
+			{
+				INBOX: inbox(),
+				"INBOX.": { separator: ".", type: "personal", folders: { ...own(), Old: {} } },
+				"Old/": { separator: "/", type: "personal", folders: { Notes: {} } },
+			},
+			["NAMESPACE"],
+		);
+		const { error } = await call(mcp, "create_folder", { path: "Old/New" });
+		assert.match(error, /as "INBOX\.Old\.New", or as "Old\/New" beside it/);
+		assert.deepEqual(sent, []);
+		assert.equal((await call(mcp, "create_folder", { path: "INBOX.Old.New" })).path, "INBOX.Old.New");
+		assert.equal((await call(mcp, "create_folder", { path: "Old/v1.0" })).path, "Old/v1.0");
+		assert.equal((await call(mcp, "create_folder", { path: "Old/Notes" })).already_existed, true);
+	});
+
 	it("a name that starts with a backslash is sent in quotes, and can be opened", async (t) => {
 		const { mcp, sent } = await connected(t, slashed());
 		const path = "\\Archive";

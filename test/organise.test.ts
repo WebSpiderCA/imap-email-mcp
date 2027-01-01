@@ -235,7 +235,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			);
 			assert.match(
 				tool("mark_email").description,
-				/not_updated \(the server refused a change for those or asked to wait, or the connection was lost during it; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/,
+				/not_updated \(the server refused a change for those or asked to wait, the connection was lost during it, or the email was gone; the other change may have been made; marking them again is safe\), reason \(the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes\) and not_attempted/,
 			);
 			assert.match(
 				tool("mark_email").description,
@@ -1123,6 +1123,20 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 			}
 		});
 	}
+
+	it("a flag that is refused because the email is gone isn't called still there", async () => {
+		const goneAndRefused: MockPlugin = (server) =>
+			server.setCommandHandler("UID STORE", (connection, parsed, _data, callback) => {
+				const box = server.getMailbox("INBOX");
+				box.messages = box.messages.filter((m) => m.uid !== 15);
+				connection.socket.write(`${parsed.tag} NO No such message\r\n`);
+				return callback();
+			});
+		await withServer("plain", [goneAndRefused], async (mcp) => {
+			const res = await call(mcp, "move_email", { uid: 15, target_folder: LAYOUTS.plain.archive });
+			assert.deepEqual([res.moved, res.partial, res.source_message], [true, undefined, "removed"]);
+		});
+	});
 
 	it("a server with MOVE and without UIDPLUS gives no UIDs: its OK is believed", async () => {
 		await withServer("plain", ["MOVE"], async (mcp) => {

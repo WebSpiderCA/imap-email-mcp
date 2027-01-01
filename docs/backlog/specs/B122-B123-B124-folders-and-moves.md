@@ -16,6 +16,11 @@ A mail server answers `OK` to a `COPY`, `MOVE` or `STORE` of a UID that isn't th
 
 `imapflow` takes a `NO` with "Some of the requested messages no longer exist" for an `OK`. `refusals.ts` turns it back into a refusal for every command but `FETCH`.
 
+## An answer that can't be read
+
+An answer to a command that changes something (`COPY`, `MOVE`, `STORE`, `EXPUNGE`, `CREATE`, `APPEND`) that is neither `OK`, `NO` nor `BAD` leaves open whether it was carried out. `imapflow` gives it as a refusal. `nameRefusals` now closes the connection
+then, so that each tool says what it says for a connection that is lost at that moment. The shared tests have it as the fault "broken answer". For drafts and `answered` it says too little, as for a lost connection: that comes with the pull request for drafts.
+
 ## The server asks to wait, and closes the connection (B124, B139)
 
 `noteWaits` in `refusals.ts` keeps that the connection was lost while `imapflow` waited. `withImap` then words every later "Connection not available" as the request to wait that it was. A request to wait is an answer: what was asked for wasn't done, also when the
@@ -43,3 +48,8 @@ case only when the server lists no folder of just that name.
 
 A test for each point in `test/copy.test.ts`, `test/newfolder.test.ts`, `test/movetargets.test.ts` and `test/organise.test.ts`, each of which fails on the code before. 46 lines are out of `KNOWN` in `test/thingsgowrong.test.ts`, with all of `KNOWN_EVERYWHERE`, and the last ones out of
 `test/oddfolders.test.ts`.
+
+## Review
+
+**Full review** (3eff6e5): not approved, with three defects and four nits, all fixed. Two defects were an answer that can't be read, to the flag of a move and to `mark_email`: it was called a refusal. The third was the first of the two names that `create_folder` gives for a path that could be in
+two places: it had the wrong separator. The nits: the same answer to `CREATE`, `flags_error` after a request to wait, what the descriptions and documents left out, and that the shared tests didn't have such an answer.

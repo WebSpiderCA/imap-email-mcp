@@ -300,7 +300,7 @@ With one `uid`, `mark_email` gives the email's `flags` as they are after the cha
 
 - `created: true` says that it was made. When it was there already, in any letter case, the result has `already_existed: true`, and nothing was done. `path` is the folder's name for the other tools, and `separator` the sign between a folder and one inside it.
 - `Projects` is made too when it isn't there. The mail server is also asked to subscribe the account to the new folder, so that your mail programs show it.
-- **Refused before anything is made:** a path with `*`, `%` or a control character, with an empty part or a space at the start or end of a part, with `/` where your mail server uses `.`, inside Trash, or among the folders that others share. The last two also when the folder is there already. So is a path that could be in two places, where your own folders are under more than one prefix.
+- **Refused before anything is made:** a path with `*`, `%`, a control character or half of a character, with an empty part or a space at the start or end of a part, with `/` where your mail server uses `.`, inside Trash, or among the folders that others share. The last two also when the folder is there already. So is a path of a new folder that could be in two places, where your own folders are under more than one prefix.
 - There is no tool to rename or delete a folder. Do that in your mail program.
 
 ## Moving, deleting and sending drafts

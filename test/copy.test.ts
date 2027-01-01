@@ -174,7 +174,7 @@ describe("copy_email (B108)", () => {
 		assert.match((await call(mcp, "copy_email", { uid: 2, target_folder: "Archive" })).error, /nothing was copied$/);
 	});
 
-	it("an answer that can't be read, after the copy is made: it is said that it may be there, and the rest isn't tried", async (t) => {
+	it("an answer that can't be read counts as a lost connection: the copy may be there, and the rest isn't tried", async (t) => {
 		const garbled: MockPlugin = (server) => {
 			const copy = server.getCommandHandler("UID COPY") as CommandHandler;
 			server.setCommandHandler("UID COPY", (connection, parsed, data, callback) => {

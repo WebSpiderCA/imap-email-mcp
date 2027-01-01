@@ -597,13 +597,13 @@ Check that the target folder is there, and that your account may write to it.
 The connection was lost while moving UID <n> to "<folder>" (its state is unknown: check both folders before retrying)
 ```
 
-The message may be in either folder, or in both. The messages listed in `not_attempted` weren't touched, and can be moved again.
+The message may be in either folder, or in both. The server also gives the connection up when the mail server's answer to a change can't be read. The messages listed in `not_attempted` weren't touched, and can be moved again.
 
 ```text
 UID <n> is gone from its folder, and the server didn't say that it moved it: another program may have moved or deleted it just before. It may be in "<folder>": look there
 ```
 
-The mail server answers `OK` also for a message that isn't there any more. Look in the folder named, and then in Trash.
+The mail server answers `OK` also for a message that isn't there any more. Look in the folder named, and then in Trash. A permanent delete on Gmail says it so: `gone from "<folder>", and maybe in "<Trash>": Gmail didn't give its UID there, so nothing was removed there (do not retry)`.
 
 ### An email wasn't copied
 

@@ -300,7 +300,8 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				'folder: do not retry those; tell the user. failed gives a reason per UID: "nothing changed" where the server ' +
 				'refused it, that it asks to wait (move it again in a few minutes), or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
 				'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
-				"have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, " +
+				'have been copied or moved), or "is gone from its folder" where the email was gone just before it, and may be in the other folder. ' +
+				"not_attempted lists the UIDs left untouched because the connection was lost, " +
 				"or because the server asked to wait (failed or source_message has that for the UID before them): move those again later.",
 			input: withReason(MOVE_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: false },
@@ -314,7 +315,7 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				"keyword that the folder doesn't keep is refused, or is an error or in not_updated when that only shows afterwards." +
 				moveTargetsHint(config, "on Gmail only these labels to be added") +
 				` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
-				"any, not_updated (the server refused a change for those or asked to wait, or the connection was lost during it; the other " +
+				"any, not_updated (the server refused a change for those or asked to wait, the connection was lost during it, or the email was gone; the other " +
 				"change may have been made; marking them again is safe), reason (the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before " +
 				"those, or another error stopped the run there; marking them again is safe). flags_added, flags_removed, keywords_added and keywords_removed are the changes asked for, made on the " +
 				"updated UIDs. With uid the result has the email's flags as they are now (null when they couldn't be read after the change, with flags_error), and not_updated and reason as above when " +
@@ -364,7 +365,7 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				" copied_as says what the copy is: separate_email, or on Gmail gmail_label: there the email is still one, now with that label too, so " +
 				"deleting it in one folder deletes it in both. Not to Trash or Spam; on Gmail nor out of them, nor to its own folders ([Gmail]/...). Copying a separate_email again makes one more copy: " +
 				`never repeat a copy whose result says that it may be there. With uids (up to ${MAX_BULK}) the result lists copied, not_found (not in the folder, skipped), ` +
-				'failed with a reason per UID ("nothing was copied", "was not copied" when the server asks to wait, or that the copy may be there) and not_attempted (not reached, since the connection was ' +
+				'failed with a reason per UID ("nothing was copied", "was not copied" when the server asks to wait, or that the copy may be there, also when the email was gone just before) and not_attempted (not reached, since the connection was ' +
 				"lost or the server asked to wait). new_uid has the copy's UID, or null when the server doesn't give it; new_uids those it gave, by the original's UID, or null.",
 			input: COPY_EMAIL_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
@@ -586,7 +587,7 @@ async function unkept(
 	} catch (err) {
 		return {
 			uids: new Set(uids),
-			reason: `the keywords couldn't be checked after the change: ${messageWithoutAdvice(err)}`,
+			reason: `the keywords couldn't be checked after the change: ${messageWithoutAdvice(lostError(client, err))}`,
 		};
 	}
 	const missing = new Map(uids.map((uid) => [uid, GONE_AFTER]));
@@ -818,7 +819,7 @@ export const organiseHandlers = {
 				}
 			} catch (err) {
 				// The change is made (or refused, below) by now, so the call doesn't fail for this (B114).
-				flagsError = messageWithoutAdvice(err);
+				flagsError = messageWithoutAdvice(lostError(client, err));
 			}
 			// The server says OK to a change of an email that is gone too.
 			if (isGone) {

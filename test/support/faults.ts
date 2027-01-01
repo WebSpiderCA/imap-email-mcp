@@ -18,6 +18,7 @@ import { hoodiecrow } from "./hoodiecrow.ts";
  * - `lost before`: the connection is lost, and the command isn't carried out;
  * - `lost after`: it is carried out, and the connection is lost before any answer;
  * - `lost in the answer`: the same, once the lines about the emails are sent, but not that the command is done;
+ * - `broken answer`: it is carried out, and the server ends its answer with a word that isn't OK, NO or BAD;
  * - `refused`: the server says NO;
  * - `asks to wait`: it says BAD, as Microsoft 365 does to an account that is too fast;
  * - `asks to wait, closes`: the same, and the connection is lost while the client waits;
@@ -28,6 +29,7 @@ export type Fault =
 	| "lost before"
 	| "lost after"
 	| "lost in the answer"
+	| "broken answer"
 	| "refused"
 	| "asks to wait"
 	| "asks to wait, closes"
@@ -179,6 +181,17 @@ function wrong(fault: Fault, original: CommandHandler): CommandHandler {
 			case "email gone":
 			case "mailbox rebuilt":
 				return original(connection, parsed, data, callback);
+			case "broken answer": {
+				const { send } = connection;
+				connection.send = function (response, ...rest) {
+					if (response.tag === "*") return send.call(this, response, ...rest);
+				};
+				return original(connection, parsed, data, () => {
+					connection.send = send;
+					say(connection, parsed, "DONE");
+					callback();
+				});
+			}
 			default: {
 				const { send } = connection;
 				connection.send = function (response, ...rest) {
