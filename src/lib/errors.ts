@@ -59,6 +59,12 @@ export class InputError extends EmailMcpError {}
 export class ImapError extends EmailMcpError {}
 
 /**
+ * RebuiltError: a folder was made anew on the mail server during the call, so the UIDs found before name other emails. Nothing of
+ * them may be shown: where another error costs only a part of the result, this one fails the call. A new call reads it right.
+ */
+export class RebuiltError extends ImapError {}
+
+/**
  * SmtpError: the SMTP server refused the login, its certificate was refused, STARTTLS failed, or its refusal of
  * anything else echoed the password. Nothing was sent, so a caller may send again once the cause is dealt with. An
  * error of nodemailer's that needs no other text isn't wrapped in it.

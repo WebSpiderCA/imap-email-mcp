@@ -95,7 +95,7 @@ function flagRefused(client: Parameters<typeof serverSaid>[0]): `failed: ${strin
 export async function markAnswered(client: AnsweredClient, target: ReplyTarget): Promise<AnsweredStatus> {
 	try {
 		const uid = parseUid(target.uid);
-		const box = await openFolder(client, target.folder);
+		const box = await openFolder(client, target.folder, { isCompared: true });
 		if (target.path !== undefined && box.path !== target.path) {
 			return `failed: "${target.folder}", where the email was read, isn't there any more`;
 		}

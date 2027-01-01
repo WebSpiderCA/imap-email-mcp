@@ -158,6 +158,18 @@ export const READING: Record<string, FaultCase> = {
 		email: inInbox(1),
 		layouts: ["gmail", "full"],
 	},
+	"get_thread, previews": {
+		tool: "get_thread",
+		args: () => ({ uid: 2 }),
+		email: inInbox(1),
+		layouts: ["gmail", "full"],
+	},
+	"get_thread, no previews": {
+		tool: "get_thread",
+		args: () => ({ uid: 2, previews: false }),
+		email: inInbox(1),
+		layouts: ["gmail", "full"],
+	},
 	sender_stats: { tool: "sender_stats", args: () => ({}), email: inInbox(2) },
 	"sender_stats, all folders": { tool: "sender_stats", args: () => ({ all_folders: true }), email: inInbox(2) },
 	check_account: { tool: "check_account", args: () => ({}) },
@@ -532,7 +544,8 @@ function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): st
 }
 
 /** The fields, and the words of some, by which a result says that something in it is missing. */
-const SAYS_SO = /"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|"text_omitted": "failed/g;
+const SAYS_SO =
+	/"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|"text_omitted": "failed|"authentication": "not known: the mail server/g;
 
 /** Whether a result says more often than the clean one that something is missing. */
 const saysSo = (clean: Outcome, { text }: Outcome): boolean =>

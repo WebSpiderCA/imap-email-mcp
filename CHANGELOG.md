@@ -40,7 +40,7 @@ Fixes only: each fault that a second review of 3.1.0 and new tests of every tool
   `mark_email` names the labels that can be added on Gmail. (B123)
 - The live smoke test (`npm run smoke`, for those who work on this server) no longer takes someone's answer to one of its emails for its own, sends a draft only when it goes to the account alone, prints no words of an error, and finds a move that only
   copied. (B138)
-- **A folder that is made anew while a tool reads it** can give its old numbers to other emails. `list_emails`, `search_emails`, `sender_stats`, `get_thread` and `get_email` with a Message-ID could then show one email for another. They stop now, and say to call again. (B117, B119, B126, B139)
+- **A folder that is made anew while a tool reads it** can give its old numbers to other emails. `list_emails`, `search_emails`, `get_thread` and `get_email` with a Message-ID could then show one email for another. They stop now, and say to call again. (B117, B119, B126, B139)
 - An email that is gone before it is read is no longer counted in `total_matches` or by `sender_stats`, and isn't listed with an empty preview. (B118, B139)
 - `sender_stats`: `newest` is the mail server's date, never the sender's own, and the latest when an email is in several folders. An answer without the search's result is an error, and no empty folder; one that the server cut short sets `scan_limit_reached`. The domain of an address such as `<a@[IPv6:…]>` is read right. (B118)
 - `get_email` with a Message-ID finds an email whose ID looks like an encoded word (`=?UTF-8?…`), names a folder that was searched only in part, and says why a folder couldn't be searched. (B119, B139)

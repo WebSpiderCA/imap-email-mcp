@@ -40,6 +40,7 @@ import {
 import { hasCap, listedFolder, searchUids } from "./imapClient.ts";
 import { DATE_BATCH, type MatchCounts, matchScan, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
+import { readListedPreviews } from "./listedPreviews.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";
 import { messageTexts, type ShownText, type TextOptions } from "./messageTexts.ts";
 import { listShared, ownerOf } from "./sharedFolders.ts";
@@ -209,13 +210,17 @@ type AfterListing = {
 /** A folder an all-folder search couldn't open or search, and its error's message (imapflow's errors carry text). */
 type FolderFailure = { folder: string; error: unknown };
 
-/** One folder's fetched message in an all-folder search, with the folder's place in the order, as it is merged. */
+/**
+ * One folder's fetched message in an all-folder search, with the folder's place in the order, as it is merged. `others` are its
+ * copies in other folders, which aren't listed.
+ */
 type Candidate = {
 	folder: string;
 	order: number;
 	msg: FetchMessageObject;
 	duplicate?: boolean;
-	copies?: number;
+	others?: Candidate[];
+	preview?: string;
 	newest?: number;
 };
 
@@ -923,7 +928,7 @@ export async function searchableFolders(
  * @param options `previews` (default true), `scan` (matchScan's), `rules` (default none), `format`, `text` (include_text's
  *   options; undefined without), and `shared` (default false): whether folders outside the account's own tree are searched too.
  * @return A promise of the listing. It rejects as searchableFolders rejects; with a folder's error when the
- *   connection is no longer usable after it; as mailboxOpen and fetchPreviews reject for the previews; as messageTexts
+ *   connection is no longer usable after it; as readListedPreviews rejects; as messageTexts
  *   rejects; and with
  *   TypeError when `options` is null.
  */
@@ -984,8 +989,8 @@ export async function searchAllFolders(
 			const shape = copyShape(c.msg);
 			const same = shapes.get(shape);
 			if (same) {
-				// Every candidate put in shapes was given copies (0) below before the next is read.
-				same.copies!++;
+				// Every candidate put in shapes was given others below before the next is read.
+				same.others!.push(c);
 				same.newest = arrival(c.msg);
 				continue;
 			}
@@ -994,7 +999,7 @@ export async function searchAllFolders(
 			if (shapes.size === 2) for (const listed of shapes.values()) listed.duplicate = true;
 			else if (shapes.size > 2) c.duplicate = true;
 		}
-		c.copies = 0;
+		c.others = [];
 		c.newest = arrival(c.msg);
 		kept.push(c);
 	}
@@ -1002,21 +1007,15 @@ export async function searchAllFolders(
 	// arrived in a second folder would be past `limit`, and nothing would say so (B113).
 	kept.sort((a, b) => b.newest! - a.newest! || a.order - b.order || b.msg.uid - a.msg.uid);
 	let chosen = kept.slice(0, limit);
-	const shown = new Map<string, Map<number, string>>();
 	if (previews) {
-		for (const folder of new Set(chosen.map((c) => c.folder))) {
-			const msgs = chosen.filter((c) => c.folder === folder).map((c) => c.msg);
-			await openFolder(client, folder, { readOnly: true });
-			shown.set(folder, await fetchPreviews(client, msgs));
-		}
-		// One that is gone since is left out, and not counted.
-		const listed = chosen.filter((c) => shown.get(c.folder)?.has(c.msg.uid));
-		total -= chosen.length - listed.length;
+		// One that is gone since is left out, and not counted. Copies, like what is past `limit`, count as the search found them.
+		const { listed, gone } = await readListedPreviews(client, chosen);
+		total -= gone;
 		chosen = listed;
 	}
 	// The copies left out of the messages listed (those of a message past `limit` are not counted, as before). Every
-	// kept candidate was given copies above.
-	const duplicates = chosen.reduce((n, c) => n + c.copies!, 0);
+	// kept candidate was given others above.
+	const duplicates = chosen.reduce((n, c) => n + c.others!.length, 0);
 	const texts = text ? await messageTexts(client, chosen, text) : null;
 	return {
 		folders_searched: searched,
@@ -1033,7 +1032,7 @@ export async function searchAllFolders(
 			chosen.map((c) => ({
 				msg: c.msg,
 				folder: c.folder,
-				preview: previews ? shown.get(c.folder)?.get(c.msg.uid) : undefined,
+				preview: c.preview,
 				duplicate: c.duplicate,
 				text: texts?.shown.get(c),
 			})),

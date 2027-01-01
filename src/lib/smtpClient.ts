@@ -330,6 +330,8 @@ export async function checkSmtp(
 			late,
 		]);
 		connection.quit();
+		// It waits for no answer: a server that gives none would keep the connection open.
+		connection.close();
 		return { encryption: config.smtp.secure ? "tls_from_start" : isUpgraded ? "starttls" : "none", isLoggedIn };
 	} catch (err) {
 		// Also at the time limit: a login still to come must not follow it.

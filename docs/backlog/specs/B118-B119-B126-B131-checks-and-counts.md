@@ -7,12 +7,12 @@ The points are in [the plan](../PLAN-3.1.1.md#b118-sender_stats-from-b78), with 
 ## A folder that is rebuilt during a call (B119, B126, B139)
 
 A mail server gives a folder that is made anew another UIDVALIDITY, and its UIDs then name other emails. `openFolder` keeps the UIDVALIDITY of each folder that a connection opened. Each call has its own connection, so when a folder is opened again
-with another one, the UIDs found before are worthless, and the call fails: call again. Every tool that opens a folder twice has it from there, also `get_thread` (B117). `update_draft` and the reply's original compare it themselves, since something is done by then (`isCompared`).
+with another one, the UIDs found before are worthless, and the call fails: call again. Every tool that opens a folder twice has it from there, also `get_thread` (B117). The error is a `RebuiltError`: where another error costs a listing only a part, such as the texts, this one fails the call. `update_draft` and the reply's original compare it themselves, since something is done by then (`isCompared`).
 
 ## An email that is gone before it is read (B118, B139)
 
 It was found by the search, and the server gives nothing for it. It isn't counted any more, in `total_matches`, `scanned` or a sender's `messages`. When it is gone after its headers are read and before its preview, it is left out of the list too. An email that the server gives no preview for
-is asked for once more, so one that is there and has no text stays listed.
+is asked for once more, so one that is there and has no text stays listed. `search_emails` with `all_folders` and `get_thread` take the next copy of an email whose first one is gone (`src/lib/listedPreviews.ts`). What a search found beyond the listed emails, copies too, counts as it was found. An email that is gone takes nothing from `sender_stats`' limit of 10,000.
 
 ## `sender_stats` (B118)
 
@@ -37,3 +37,7 @@ is asked for once more, so one that is there and has no text stays listed.
 ## Tests
 
 A test for each point in `test/checkaccount.test.ts`, `test/senderstats.test.ts`, `test/messageid.test.ts`, `test/read.test.ts` and `test/tls.test.ts`. 29 lines are out of `KNOWN` in `test/thingsgowrong.test.ts`: none of the faults of reading is left there.
+
+## Review
+
+**First review** (61fb441): six defects and four nits, all fixed. `get_thread` listed an email that was gone before its preview, and gave old numbers of a folder made anew without previews; an email without a text wasn't looked for again; a copy didn't stand in for an email that was gone; emails that were gone used up `sender_stats`' limit; and the connection for the SMTP check stayed open when the server didn't answer `QUIT`. `pi` read the same version before: two nits, one of them the same, both fixed.

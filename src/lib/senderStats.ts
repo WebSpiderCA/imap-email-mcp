@@ -201,16 +201,18 @@ export async function countSenders(
 			isPart = true;
 		};
 		const uids = (await searchUids(client, query, path, { strict: true, onPart })).sort((a, b) => b - a);
-		const chosen = uids.slice(0, left);
 		const rows: FetchMessageObject[] = [];
-		for (let i = 0; i < chosen.length; i += DATE_BATCH) {
-			const batch = chosen.slice(i, i + DATE_BATCH);
+		/** How many of the UIDs were asked for. One that is gone takes nothing from the limit. */
+		let asked = 0;
+		while (asked < uids.length && rows.length < left) {
+			const batch = uids.slice(asked, asked + Math.min(DATE_BATCH, left - rows.length));
+			asked += batch.length;
 			rows.push(...(await fetchByUid(client, batch, { envelope: true, internalDate: true })));
 		}
 		for (const msg of rows) tally.add(msg);
-		left -= chosen.length;
+		left -= rows.length;
 		scanned += rows.length;
-		isCut ||= isPart || chosen.length < uids.length;
+		isCut ||= isPart || asked < uids.length;
 	};
 	const places: Partial<SenderStats> = {};
 	if (folder !== undefined) {

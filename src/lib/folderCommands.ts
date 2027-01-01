@@ -7,7 +7,7 @@
 
 import type { ImapFlow, MailboxObject } from "imapflow";
 
-import { getErrorField, ImapError } from "./errors.ts";
+import { getErrorField, ImapError, RebuiltError } from "./errors.ts";
 import { isRefusal, refusalWords } from "./refusals.ts";
 
 /** The commands that imapflow sends a folder's name with as an atom, without "UID", and where it is among the arguments. */
@@ -60,7 +60,7 @@ const validities = new WeakMap<object, Map<string, string>>();
  * Whether a folder was rebuilt since this connection first opened it: its UIDs then name other emails (RFC 3501, 2.3.1.1).
  *
  * @param client The connected client.
- * @param folder The folder, as it was opened.
+ * @param folder The folder's path.
  * @param box What imapflow gives of it now.
  * @return True when its UIDVALIDITY is another; false at the first opening, and when the server gives none.
  */
@@ -87,7 +87,7 @@ type OpenOptions = NonNullable<Parameters<ImapFlow["mailboxOpen"]>[1]> & { isCom
  * @param folder The folder, as the call or a setting names it.
  * @param options imapflow's: `readOnly` for EXAMINE, which changes nothing in the folder; and `isCompared`.
  * @return A promise of the folder as imapflow describes it. Rejects with an ImapError, imapflow's its cause, when the server
- *   refuses to open it, or when it was rebuilt since (not with `isCompared`); and with imapflow's error otherwise.
+ *   refuses to open it, and with a RebuiltError when it was rebuilt since (not with `isCompared`); and with imapflow's error otherwise.
  */
 export async function openFolder(
 	client: Pick<ImapFlow, "mailboxOpen">,
@@ -104,8 +104,9 @@ export async function openFolder(
 			{ cause: err },
 		);
 	}
-	if (isRebuilt(client, folder, box) && !isCompared)
-		throw new ImapError(`The folder "${folder}" was rebuilt on the mail server during this call: call again`);
+	// By the path that imapflow made of it: INBOX can be written in any case.
+	if (isRebuilt(client, box?.path ?? folder, box) && !isCompared)
+		throw new RebuiltError(`The folder "${folder}" was rebuilt on the mail server during this call: call again`);
 	return box;
 }
 

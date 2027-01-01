@@ -10,7 +10,7 @@ import type { FetchMessageObject, ImapFlow, MessageAddressObject } from "imapflo
 import type { AccountConfig } from "../types/index.ts";
 import { bulkKind, headerFields } from "./automated.ts";
 import { fromOwner, ownAddresses, ownerAddresses } from "./compose.ts";
-import { getErrorMessage, InputError } from "./errors.ts";
+import { getErrorMessage, InputError, RebuiltError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import {
@@ -24,7 +24,7 @@ import {
 } from "./headerThread.ts";
 import { hasCap, resolveSpecialFolder, searchUids } from "./imapClient.ts";
 import { copyShape, firstId, messageIdOf } from "./messageIds.ts";
-import { fetchPreviews } from "./messageParts.ts";
+import { readListedPreviews } from "./listedPreviews.ts";
 import { messageTexts, type ShownText, type TextOptions } from "./messageTexts.ts";
 import { ownForm } from "./recipients.ts";
 import { messageWithoutAdvice } from "./refusals.ts";
@@ -39,9 +39,16 @@ type ThreadMethod = "headers" | "gmail_thread_id";
 
 /**
  * One message findThread found: its folder, the folder's place in the found order, and the message. `duplicate` is
- * set only by readThread, on the copies of a Message-ID that differ.
+ * set only by readThread, on the copies of a Message-ID that differ, and so are `others`, the copies that aren't listed, and `preview`.
  */
-type ThreadMessage = { folder: string; order: number; msg: ThreadRow; duplicate?: true };
+type ThreadMessage = {
+	folder: string;
+	order: number;
+	msg: ThreadRow;
+	duplicate?: true;
+	others?: ThreadMessage[];
+	preview?: string;
+};
 
 /** findThread's result (see findThread). */
 type FoundThread = {
@@ -242,7 +249,7 @@ async function findThread(
  *   total, truncated, links_not_followed and text_budget_reached (each only when true), and messages, each its summary,
  *   message_id and in_reply_to (each the first ID its header holds that a reply can name, at most 900 bytes; undefined
  *   without one), duplicate_message_id (only when true), senderChecks' fields and include_text's. It rejects as findThread rejects;
- *   with imapflow's error when a folder can't be opened for the previews or their FETCH fails, and
+ *   with a RebuiltError when a folder was rebuilt, and as openFolder rejects when one can't be opened again for the previews; with imapflow's error when the previews' FETCH fails, and
  *   with the error of the headers' only when the connection is lost; as messageTexts rejects;
  *   and with TypeError when `options` is null or undefined.
  */
@@ -273,25 +280,46 @@ export async function readThread(
 				group.listed.push(c);
 				candidates.push(c);
 			}
+		} else {
+			// The first listed is the one whose shape the group has.
+			(group.listed[0]!.others ??= []).push(c);
 		}
 	}
-	const total = candidates.length;
-	const chosen = candidates.slice(-MAX_THREAD);
-	const shown = new Map<string, Map<number, string>>();
+	let total = candidates.length;
+	let chosen = candidates.slice(-MAX_THREAD);
 	const checks = new Map<string, Map<number, SenderChecks>>();
-	for (const f of new Set(chosen.map((c) => c.folder))) {
-		const here = chosen.filter((c) => c.folder === f).map((c) => c.msg);
-		if (previews) {
-			await openFolder(client, f, { readOnly: true });
-			shown.set(f, await fetchPreviews(client, here));
-		}
+	/**
+	 * Reads the sender checks of messages in the open folder. The conversation is worth having without them.
+	 *
+	 * @param f The folder.
+	 * @param uids The messages' UIDs.
+	 * @return A promise that resolves when they are read, or can't be. It rejects when the connection is lost.
+	 */
+	const check = async (f: string, uids: number[]): Promise<void> => {
 		try {
-			if (!previews) await openFolder(client, f, { readOnly: true });
-			const uids = here.map((msg) => msg.uid);
-			checks.set(f, await readSenderChecks(client, config, uids));
+			checks.set(f, new Map([...(checks.get(f) ?? []), ...(await readSenderChecks(client, config, uids))]));
 		} catch (err) {
-			// The conversation is worth having without them.
 			if (!client.usable) throw err;
+		}
+	};
+	if (previews) {
+		// One that is gone since is left out, and not counted.
+		const { listed } = await readListedPreviews(client, chosen, check);
+		total -= chosen.length - listed.length;
+		chosen = listed;
+	} else {
+		for (const f of new Set(chosen.map((c) => c.folder))) {
+			try {
+				await openFolder(client, f, { readOnly: true });
+			} catch (err) {
+				// As above, but the UIDs of a folder that was made anew name other emails.
+				if (!client.usable || err instanceof RebuiltError) throw err;
+				continue;
+			}
+			await check(
+				f,
+				chosen.filter((c) => c.folder === f).map((c) => c.msg.uid),
+			);
 		}
 	}
 	const texts = text ? await messageTexts(client, [...chosen].reverse(), text) : null;
@@ -308,7 +336,7 @@ export async function readThread(
 		messages: chosen.map((c) => ({
 			...summarize(c.msg, {
 				folder: c.folder,
-				preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? "") : undefined,
+				preview: c.preview,
 			}),
 			// The first ID each header holds, at most 900 bytes, not the header as the sender wrote it (R2.2, SE7)
 			message_id: firstId(c.msg.envelope?.messageId),

@@ -141,7 +141,10 @@ function tlsProblems(files: ReadonlyMap<string, string>): string[] {
 					report(node, "a variable set by a computed name");
 			}
 			const isByHand =
-				path === SMTP_BY_HAND.file && name === SMTP_BY_HAND.module && ts.isImportDeclaration(node.parent);
+				path === SMTP_BY_HAND.file &&
+				name === SMTP_BY_HAND.module &&
+				ts.isImportDeclaration(node.parent) &&
+				node.parent.importClause?.name?.text === SMTP_BY_HAND.maker;
 			if (name?.startsWith("nodemailer/lib/smtp") && !isByHand)
 				report(node, "an SMTP connection made without createTransport");
 			if (name === SMTP_BY_HAND.maker && !ts.isImportClause(node.parent) && !isTypeOrImport(node, path, path)) {
@@ -264,6 +267,13 @@ describe("TLS certificate checking, by reading the source (B64)", () => {
 			/options of its own/,
 		],
 		["the connection class by another name", SMTP, "", "const Other = SMTPConnection;", /options of its own/],
+		[
+			"the connection class imported by another name",
+			SMTP,
+			"",
+			'import Other from "nodemailer/lib/smtp-connection";',
+			/without createTransport/,
+		],
 		[
 			"the setting changed later",
 			OTHER,

@@ -845,7 +845,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 			description:
 				`Who sends the most mail: senders lists the ${MAX_SENDERS} addresses, or with group_by: "domain" domains, with the most ` +
 				"emails in a folder, each with messages (how many) and newest (when the newest arrived). Gives no text or subject, and is far " +
-				`cheaper than listing the emails. At most ${SENDER_SCAN_LIMIT.toLocaleString("en-US")} emails are counted, the newest first, with all_folders ` +
+				`cheaper than listing the emails. At most ${SENDER_SCAN_LIMIT.toLocaleString("en-US")} emails of each account are counted, the newest first, with all_folders ` +
 				"folder by folder, INBOX first: scan_limit_reached: true then says that there are more, scanned has how many were " +
 				"counted in place of total_matches, and folders_not_scanned lists the folders not reached; narrow the dates for the rest. " +
 				"With all_folders, copies of an email in several folders count once (duplicates_skipped), folders_failed lists folders " +

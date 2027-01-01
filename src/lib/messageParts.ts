@@ -460,7 +460,7 @@ export function previewText(buf: Buffer, body: PreviewBody): string {
  * text (text/plain, else text/html) is fetched with BODY.PEEK, so nothing is marked read: first PREVIEW_BYTES of each, in
  * one FETCH per distinct part number, then once more, up to PREVIEW_RETRY_BYTES, the HTML bodies that filled those bytes
  * and showed no text (B99). Of a server's longer answer no more than that is read. A message without body text gets "". One
- * that the server gives no answer for is asked for again, without its text: it has no preview when it is gone.
+ * that the server gave no text for, or that has none, is asked for without it: it has no preview when it is gone.
  *
  * @param client The IMAP client, with the messages' folder open.
  * @param msgs The fetched messages (their uid and bodyStructure are read).
@@ -475,17 +475,14 @@ export async function fetchPreviews(
 	const byPart = new Map<string, Map<number, BodyPart>>();
 	const answered = new Set<number>();
 	for (const m of msgs) {
+		previews.set(m.uid, "");
 		const parts = messageParts(m.bodyStructure);
 		const body = parts.text || parts.html;
-		if (!body || !PART_NUMBER.test(body.part)) {
-			previews.set(m.uid, "");
-			continue;
-		}
+		if (!body || !PART_NUMBER.test(body.part)) continue;
 		if (!byPart.has(body.part)) byPart.set(body.part, new Map());
 		byPart.get(body.part)!.set(m.uid, body);
 	}
 	for (const [part, bodies] of byPart) {
-		for (const uid of bodies.keys()) previews.set(uid, "");
 		const { cut, given } = await readPreviews(client, part, bodies, PREVIEW_BYTES, previews);
 		for (const uid of given) answered.add(uid);
 		const unread = cut.filter((uid) => previews.get(uid) === "" && bodies.get(uid)?.type === "text/html");
@@ -497,7 +494,7 @@ export async function fetchPreviews(
 			previews,
 		);
 	}
-	const silent = [...byPart.values()].flatMap((bodies) => [...bodies.keys()]).filter((uid) => !answered.has(uid));
+	const silent = [...previews.keys()].filter((uid) => !answered.has(uid));
 	const there = new Set((await fetchByUid(client, silent, { flags: true })).map(({ uid }) => uid));
 	for (const uid of silent) if (!there.has(uid)) previews.delete(uid);
 	return previews;
