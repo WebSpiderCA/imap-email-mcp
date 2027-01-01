@@ -52,3 +52,5 @@ that is only flagged; a list may not count an email that it should give and can'
 "not done" whatever else its words say, and a listed email that was read before it disappeared is accepted.
 
 **Second check of them** (4375b1a): not approved: in the result of a list, the words on one email could be missing. Each email that was moved, or may have been, must have its own now.
+
+**Third check of them** (7115e79): approved.

@@ -21,7 +21,7 @@ Groups that touch the same code are built together, so that they are reviewed on
 
 | # | Groups | About | Second review | Status |
 |---|---|---|---|---|
-| 1 | B129 | The shared tests | No: tests only | In review |
+| 1 | B129 | The shared tests | Yes, at the owner's word | Approved, #151 |
 | 2 | B115, B120 | Folders that others share, and the folders' counts | Yes | |
 | 3 | B122, B123, B124, B139 | Making folders, moving and copying; what a lost connection or a vanished email leaves | Yes | |
 | 4 | B138 | The smoke test | Yes | |
