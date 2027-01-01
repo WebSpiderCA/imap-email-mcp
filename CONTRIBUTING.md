@@ -93,7 +93,7 @@ A change to moving, deleting, drafts or sending must hold in both.
 
 **When something goes wrong.** `thingsgowrong.test.ts` makes a call for each way that each tool works, and lets one thing go wrong at each step of it: the
 connection is lost, the server refuses or asks to wait, the email is gone. The answer must say what was really done. A new tool, or a new way that one works, needs
-a call in [`faultCases.ts`](test/support/faultCases.ts); the test fails for a tool without one. `oddfolders.test.ts` does the same with unusual folders. Both have
+a call in [`faultCases.ts`](test/support/faultCases.ts); the test fails for a tool without one, but can't know of a new way. `oddfolders.test.ts` does the same with unusual folders. Both have
 a list, `KNOWN`, of what is still wrong: a fix takes its lines out.
 
 To run one file, or the tests whose title matches:

@@ -31,15 +31,23 @@ type Lister = MockImapServer & {
 	matchFolders: (reference: string, pattern: string, ...rest: unknown[]) => unknown[];
 };
 
-/** A server that lists everyone's folders together, as some do; the mock gives others' only when they are asked for. */
-const listsAll: MockPlugin = (server) => {
-	const lister = server as Lister;
-	const original = lister.matchFolders;
-	lister.matchFolders = function (reference, pattern, ...rest) {
-		if (!reference && pattern === "*") return Object.values(this.folderCache);
-		return original.call(this, reference, pattern, ...rest);
+/** Makes a server answer one LIST without a reference as `answer` says. */
+const answersList =
+	(wanted: string, answer: (folders: Record<string, unknown>) => unknown[]): MockPlugin =>
+	(server) => {
+		const lister = server as Lister;
+		const original = lister.matchFolders;
+		lister.matchFolders = function (reference, pattern, ...rest) {
+			if (!reference && pattern === wanted) return answer(this.folderCache);
+			return original.call(this, reference, pattern, ...rest);
+		};
 	};
-};
+
+/** A server that lists everyone's folders together, as some do; the mock gives others' only when they are asked for. */
+const listsAll = answersList("*", Object.values);
+
+/** Every server has an INBOX; the mock doesn't list it where the account's folders have a prefix. */
+const listsInbox = answersList("INBOX", ({ INBOX }) => [INBOX]);
 
 /** An account's folders, and the path of another's: what is under it isn't the account's own. */
 type World = { storage: () => MockStorage; prefix: string; others: string };
@@ -97,10 +105,10 @@ const WORLDS: Record<string, World> = {
 	},
 };
 
-/** A call, and the lines that a folder of the account has more afterwards: `<folder>: <subject>`, the folder without prefix. */
-type Call = { tool: string; args: Record<string, unknown>; adds?: string[] };
+/** A call, and the lines that the account has more and less afterwards: `<folder>: <subject>`, the folder without prefix. */
+type Call = { tool: string; args: Record<string, unknown>; adds?: string[]; removes?: string[] };
 
-/** What a mailbox has more than before, without the flags. */
+/** What a mailbox has more than before: an email whose flags are others counts, and is given without them. */
 function added(before: Snapshot, after: Snapshot): string[] {
 	return Object.entries(after).flatMap(([folder, lines]) => {
 		const old = [...(before[folder] ?? [])];
@@ -125,14 +133,25 @@ const CALLS: Record<string, Call> = {
 		tool: "update_draft",
 		args: { uid: 1, subject: "changed", to: "bob@example.com" },
 		adds: ["Drafts: changed"],
+		removes: ["Drafts: own Drafts"],
 	},
 	list_drafts: { tool: "list_drafts", args: {} },
 	get_draft: { tool: "get_draft", args: { uid: 1 } },
 	send_email: { tool: "send_email", args: NEW, adds: ["Sent: new"] },
-	send_draft: { tool: "send_draft", args: { uid: 1 }, adds: ["Sent: own Drafts"] },
-	"delete_email, one": { tool: "delete_email", args: { uid: 1 }, adds: ["Trash: one"] },
-	"delete_email, a list": { tool: "delete_email", args: { uids: [1, 2] }, adds: ["Trash: one", "Trash: two"] },
-	move_email: { tool: "move_email", args: { uid: 1, target_folder: "Archive" }, adds: ["Archive: one"] },
+	send_draft: { tool: "send_draft", args: { uid: 1 }, adds: ["Sent: own Drafts"], removes: ["Drafts: own Drafts"] },
+	"delete_email, one": { tool: "delete_email", args: { uid: 1 }, adds: ["Trash: one"], removes: ["INBOX: one"] },
+	"delete_email, a list": {
+		tool: "delete_email",
+		args: { uids: [1, 2] },
+		adds: ["Trash: one", "Trash: two"],
+		removes: ["INBOX: one", "INBOX: two"],
+	},
+	move_email: {
+		tool: "move_email",
+		args: { uid: 1, target_folder: "Archive" },
+		adds: ["Archive: one"],
+		removes: ["INBOX: one"],
+	},
 	copy_email: { tool: "copy_email", args: { uid: 1, target_folder: "Archive" }, adds: ["Archive: one"] },
 	create_folder: { tool: "create_folder", args: { path: "Projects" }, adds: ["Projects: new folder"] },
 	"search_emails, all folders": { tool: "search_emails", args: { all_folders: true, subject: "shared" } },
@@ -147,16 +166,25 @@ async function callOn(
 	storage: MockStorage,
 	{ tool, args }: Call,
 	plugins: MockPlugin[] = [],
-): Promise<{ changes: string[]; text: string; isError: boolean }> {
-	const imap = hoodiecrow({ storage, plugins: ["NAMESPACE", "SPECIAL-USE", "UIDPLUS", "MOVE", ...plugins] });
+): Promise<{ changes: string[]; removed: string[]; paths: string[]; text: string; isError: boolean }> {
+	const imap = hoodiecrow({
+		storage,
+		plugins: ["NAMESPACE", "SPECIAL-USE", "UIDPLUS", "MOVE", listsInbox, ...plugins],
+	});
 	await new Promise<void>((resolve) => imap.listen(0, "127.0.0.1", resolve));
 	const smtp = await startSmtp();
 	const mcp = await connectMcp(envFor(imap.address().port, sendEnv(smtp)));
 	try {
 		const before = snapshot(imap);
 		const answer = await mcp.callTool({ name: tool, arguments: args });
-		const changes = added(before, snapshot(imap)).sort();
-		return { changes, text: (answer.content as { text: string }[])[0]?.text ?? "", isError: answer.isError === true };
+		const after = snapshot(imap);
+		return {
+			changes: added(before, after).sort(),
+			removed: added(after, before).sort(),
+			paths: Object.keys(before),
+			text: (answer.content as { text: string }[])[0]?.text ?? "",
+			isError: answer.isError === true,
+		};
 	} finally {
 		await mcp.close();
 		await new Promise<void>((resolve) => imap.close(resolve));
@@ -164,25 +192,32 @@ async function callOn(
 	}
 }
 
-/** What is wrong with a list of folders: each of another's must be in it, with an owner, and no other may have one. */
-function wrongList(text: string, others: string): string | null {
+/** What is wrong with a list of folders: each must be in it, those of others with an owner, and no other may have one. */
+function wrongList(text: string, others: string, paths: string[]): string | null {
 	const folders = JSON.parse(text) as { path: string; owner?: string }[];
 	const theirs = folders.filter(({ path }) => path.startsWith(others));
 	if (theirs.length !== 4) return `has ${theirs.length} of the 4 folders of others`;
-	return folders.some((folder) => theirs.includes(folder) !== Boolean(folder.owner))
-		? "doesn't say whose each is"
-		: null;
+	if (folders.some((folder) => theirs.includes(folder) !== Boolean(folder.owner))) return "doesn't say whose each is";
+	const listed = folders.map(({ path }) => path).sort();
+	return listed.join() === [...paths].sort().join() ? null : `lists ${listed.join()}`;
 }
 
 /** What is wrong after one call in one of the worlds; null when nothing is. */
 async function tryCall({ storage, prefix, others }: World, one: Call, plugins: MockPlugin[]): Promise<string | null> {
-	const { changes, text, isError } = await callOn(storage(), one, plugins);
+	const { changes, removed, paths, text, isError } = await callOn(storage(), one, plugins);
 	const shown = others.replace(TEAM, "Équipe");
-	if (changes.some((line) => line.startsWith(others))) return "changes a folder that isn't the account's";
+	if ([...changes, ...removed].some((line) => line.startsWith(others)))
+		return "changes a folder that isn't the account's";
 	if (isError) return `fails: ${text}`;
-	const expected = (one.adds ?? []).map((line) => prefix + line).sort();
-	if (changes.join() !== expected.join()) return `changes ${changes.join() || "nothing"}`;
-	if (one.tool === "list_folders") return wrongList(text, shown);
+	const inOwn = (lines: string[] = []): string =>
+		lines
+			.map((line) => (line.startsWith("INBOX: ") ? line : prefix + line))
+			.sort()
+			.join();
+	if (changes.join() !== inOwn(one.adds)) return `changes ${changes.join() || "nothing"}`;
+	if (removed.join() !== inOwn(one.removes)) return `takes away ${removed.join() || "nothing"}`;
+	const shownPaths = paths.map((path) => path.replace(TEAM, "Équipe"));
+	if (one.tool === "list_folders") return wrongList(text, shown, shownPaths);
 	return text.includes(`"${shown}`) ? "names a folder that isn't the account's" : null;
 }
 
@@ -209,6 +244,10 @@ const KNOWN: Record<string, string[]> = {
 	],
 	"a prefix, and shared folders with an accent, listed with the account's own": [
 		"list_folders: has 0 of the 4 folders of others",
+	],
+	// B139: only the first of the account's own namespaces is listed.
+	"a second tree of its own, listed when asked for": [
+		`list_folders: lists ${["Archive", "Drafts", "INBOX", "Sent", "Shared/Archive", "Shared/Drafts", "Shared/Sent", "Shared/Trash", "Trash"].join()}`,
 	],
 	"a second Trash": [
 		// B124 and B122: one of the two is protected, and the other isn't.

@@ -1,7 +1,7 @@
 // Test support for the "things go wrong" tests (B129): a call for each way that each tool works, and what must be true of
 // its answer whatever goes wrong.
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -98,6 +98,12 @@ export const CHANGING: Record<string, FaultCase> = {
 		email: inInbox(1),
 		layouts: ["gmail", "full"],
 	},
+	"delete_email, for good from Trash": {
+		tool: "delete_email",
+		args: (f) => ({ uid: 1, folder: f.trash, permanent: true }),
+		email: ({ trash }) => [trash, 1],
+		layouts: ["gmail", "full"],
+	},
 	create_folder: { tool: "create_folder", args: () => ({ path: "Projects" }) },
 	copy_email: {
 		tool: "copy_email",
@@ -180,14 +186,16 @@ export type Outcome = {
 	result: Record<string, unknown> | null;
 	before: Snapshot;
 	after: Snapshot;
-	/** How many emails the SMTP server took. */
-	sent: number;
+	/** The emails that the SMTP server took: whom each went to, its Message-ID and its subject. */
+	sent: { to: string[]; id: string | undefined; subject: string | undefined }[];
+	/** The files that were saved, by their path in the attachment folder, and what is in each. */
+	files: Record<string, string>;
 	/** The layout's folders. */
 	folders: Folders;
 	state: FaultState;
 };
 
-/** The step at which the SMTP server does what the fault says. */
+/** The step at which the SMTP server does what the fault says: once it has the whole email, and before it takes it or after. */
 export const SMTP_STEP = "SMTP DATA#1";
 
 /** Ends every connection of an SMTP server. */
@@ -198,14 +206,18 @@ function cut({ server }: CapturingSmtp): void {
 }
 
 /** An SMTP server with the state's fault, when that is at SMTP_STEP. */
-async function startFaultySmtp({ at, fault }: FaultState): Promise<CapturingSmtp> {
-	const here = at === SMTP_STEP;
+async function startFaultySmtp(state: FaultState): Promise<CapturingSmtp> {
+	const isNow = (...faults: Fault[]): boolean => {
+		const isIt = state.at === SMTP_STEP && faults.includes(state.fault);
+		state.happened ||= isIt;
+		return isIt;
+	};
 	const smtp: CapturingSmtp = await startSmtp({
 		rejectData: () => {
-			if (here && fault === "lost before") cut(smtp);
-			return here && (fault === "lost before" || fault === "refused");
+			if (isNow("lost before")) cut(smtp);
+			return isNow("lost before", "refused");
 		},
-		onMessage: () => here && fault === "lost after" && cut(smtp),
+		onMessage: () => isNow("lost after") && cut(smtp),
 	});
 	return smtp;
 }
@@ -219,6 +231,19 @@ const settings = (imapPort: number, smtp: CapturingSmtp, base: string): Record<s
 		IMAP_STATE_DIR: join(base, "state"),
 		IMAP_SOCKET_TIMEOUT: "3000",
 	});
+
+/** The files under a folder, by their path in it with `/`, and what is in each, a byte as a character. */
+function filesIn(folder: string): Record<string, string> {
+	const paths = readdirSync(folder, { recursive: true, encoding: "utf8" });
+	const files = paths.filter((path) => statSync(join(folder, path)).isFile());
+	return Object.fromEntries(
+		files.map((path) => [path.replace(/\\/g, "/"), readFileSync(join(folder, path), "latin1")]),
+	);
+}
+
+/** A header of an email. */
+const headerOf = (raw: string, name: string): string | undefined =>
+	new RegExp(`^${name}: (.*)$`, "im").exec(raw)?.[1]?.trim();
 
 /**
  * Makes one call, on servers and in folders of its own.
@@ -243,9 +268,10 @@ export async function runCase(
 		email: email?.(FOLDERS[layout]),
 		steps: [],
 		reopened: [],
+		delayed: null,
 		afterWait: [],
 		taken: [],
-		happened: at === SMTP_STEP,
+		happened: false,
 	};
 	const imap = await startFaulty(layout, state);
 	const smtp = await startFaultySmtp(state);
@@ -260,7 +286,12 @@ export async function runCase(
 			result: parsed(answer.isError ? "" : unify(text, base)),
 			before,
 			after: snapshot(imap),
-			sent: smtp.received.length,
+			sent: smtp.received.map(({ envelope, raw }) => ({
+				to: envelope.rcptTo.map(({ address }) => address),
+				id: unify(headerOf(raw, "Message-ID") ?? "", base),
+				subject: headerOf(raw, "Subject"),
+			})),
+			files: filesIn(join(base, "files")),
 			folders: FOLDERS[layout],
 			state,
 		};
@@ -308,12 +339,14 @@ export async function everyTool(): Promise<string[]> {
 	return names;
 }
 
+const FALSE_DONE = "says that it is done, and it isn't";
+const UNSAID = "doesn't say that something was changed";
+
 /** What an answer says of a change: made, not made, or that it isn't sure. */
 type Claim = "done" | "not done" | "not sure";
 
 /** What an error or a reason says when the change may have been made. */
-const NOT_SURE =
-	/\bmay (be|have|still|or may not)\b|state is unknown|unknown whether|do not (retry|copy|send)|already/i;
+const NOT_SURE = /\bmay (be|have|still|or may not)\b|state is unknown|unknown whether|do not (retry|copy|send)/i;
 
 /** What a reason says of a change. */
 const claimOfText = (text: string): Claim => (NOT_SURE.test(text) ? "not sure" : "not done");
@@ -366,17 +399,13 @@ function judgeClaim(
 	before: string[],
 	after: string[],
 	clean: string[],
-	isQualified: boolean,
+	isExplained: boolean,
 ): string | null {
-	// A result that says what is missing, such as a draft's old copy, claims only what the call was to add.
-	const isDone = isQualified ? without(without(clean, before), after).length === 0 : isSame(after, clean);
+	const isDone = isExplained ? without(without(clean, before), after).length === 0 : isSame(after, clean);
 	if (claim === "done" && !isDone) return FALSE_DONE;
 	if (claim === "not done" && !isSame(after, before)) return UNSAID;
 	return null;
 }
-
-const FALSE_DONE = "says that it is done, and it isn't";
-const UNSAID = "doesn't say that something was changed";
 
 /** Where an email can be after a call, and how. */
 type Place = "there" | "there, unflagged" | "flagged \\Deleted" | "gone";
@@ -398,27 +427,43 @@ function isPlaced({ after, state }: Outcome, folder: string, subject: string, pl
 }
 
 /** What is wrong with what a move's or a deletion's `source_message` says of one email. */
-function judgeSource(outcome: Outcome, words: string, subject: string): string | null {
+function judgeSource(outcome: Outcome, words: string, folder: string, subject: string): string | null {
 	const { to, moved_to: movedTo, deleted_to: deletedTo } = outcome.result ?? {};
 	const target = /moved to "([^"]+)"/.exec(words)?.[1] ?? to ?? movedTo ?? deletedTo;
 	const isCopied = /\bcopied\b|moved to "/.test(words) && typeof target === "string";
 	if (isCopied && !isPlaced(outcome, target, subject, "there")) return FALSE_DONE;
 	const place = ORIGINAL_WORDS.find(([pattern]) => pattern.test(words))?.[1];
-	return place && !isPlaced(outcome, "INBOX", subject, place) ? FALSE_DONE : null;
+	return place && !isPlaced(outcome, folder, subject, place) ? FALSE_DONE : null;
 }
 
-/** What is wrong with what the send tools say of the copy in Sent and of the original's flag. */
-function judgeSent({ result, before, after, folders, state }: Outcome): string | null {
-	const { sent_copy: copy, answered } = result as Record<string, string | undefined>;
-	const isCopied = (after[folders.sent]?.length ?? 0) > (before[folders.sent]?.length ?? 0);
-	const isFlagged = [...(after.INBOX ?? []), ...state.taken].some((line) => line.includes("\\Answered"));
-	for (const [words, done, isDone] of [
-		[copy, /^saved/, isCopied],
-		[answered, /^set/, isFlagged],
+/** The fields of a send's result that say what became of something after it. */
+const AFTER_SENDING = ["sent_copy", "draft", "answered"];
+
+/** What is wrong with what the send tools say: of the email, of its copy in Sent, and of the original's flag. */
+function judgeSent(clean: Outcome, outcome: Outcome): string | null {
+	const { result, before, after, folders, state, sent } = outcome;
+	const [email] = sent;
+	if (!email) return claimOfOne(outcome) === "done" ? "says that it is sent, and it isn't" : null;
+	if (!result) return claimOfOne(outcome) === "not done" ? "doesn't say that it was sent" : null;
+	if (result.sent !== true) return "doesn't say that it was sent";
+	if (result.message_id !== email.id || String(result.accepted) !== String(email.to))
+		return "names another email or recipient than the one that was sent";
+	const left = AFTER_SENDING.find((field) => clean.result?.[field] !== undefined && result[field] === undefined);
+	if (left) return `doesn't say what became of ${left}`;
+	const { sent_copy: copy = "", answered = "" } = result as Record<string, string | undefined>;
+	const copies = (mailbox: Snapshot, folder: string): number =>
+		(mailbox[folder] ?? []).filter((line) => line.startsWith(`${email.subject} [`)).length;
+	const savedTo = /^saved to "(.*)"$/.exec(copy)?.[1];
+	const isCopied = copies(after, savedTo ?? folders.sent) > copies(before, savedTo ?? folders.sent);
+	const original = `${SUBJECTS[4]} [`;
+	const inbox = [...(after.INBOX ?? []), ...state.taken.map((line) => line.replace(/^INBOX: /, ""))];
+	const isFlagged = inbox.some((line) => line.startsWith(original) && line.includes("\\Answered"));
+	for (const [words, isSaidDone, isDone] of [
+		[copy, savedTo !== undefined, isCopied],
+		[answered, answered === "set", isFlagged],
 	] as const) {
-		if (words === undefined) continue;
-		if (done.test(words) && !isDone) return FALSE_DONE;
-		if (!done.test(words) && isDone && !NOT_SURE.test(words)) return UNSAID;
+		if (isSaidDone && !isDone) return FALSE_DONE;
+		if (!isSaidDone && isDone && !NOT_SURE.test(words)) return UNSAID;
 	}
 	return null;
 }
@@ -427,11 +472,12 @@ function judgeSent({ result, before, after, folders, state }: Outcome): string |
 function judgeWords({ args }: FaultCase, outcome: Outcome): string | null {
 	const { result, folders } = outcome;
 	if (!result) return null;
-	const { uid } = args(folders) as { uid?: number };
+	const { uid, folder = "INBOX" } = args(folders) as { uid?: number; folder?: string };
 	const { source_message: source, old_draft: oldDraft, draft } = result;
 	const sources = typeof source === "string" ? { [uid ?? 0]: source } : ((source ?? {}) as Record<string, string>);
 	for (const [of, words] of Object.entries(sources)) {
-		const problem = judgeSource(outcome, words, SUBJECTS[Number(of)] ?? "");
+		const subject = folder === "INBOX" ? SUBJECTS[Number(of)] : "deleted before";
+		const problem = judgeSource(outcome, words, folder, subject ?? "");
 		if (problem) return problem;
 	}
 	const draftWords = oldDraft ?? draft;
@@ -440,18 +486,21 @@ function judgeWords({ args }: FaultCase, outcome: Outcome): string | null {
 		const subject = uid === 2 ? "my reply" : "my draft";
 		if (place && !isPlaced(outcome, folders.drafts, subject, place)) return FALSE_DONE;
 	}
-	return judgeSent(outcome);
+	return null;
 }
+
+/** Whether a result names an email or a draft that is still where it was: then the call has only added something. */
+const saysWhatIsLeft = ({ result }: Outcome): boolean =>
+	[result?.source_message, result?.old_draft, result?.draft]
+		.flatMap((words) => (typeof words === "object" ? Object.values(words ?? {}) : [words]))
+		.some((words) => typeof words === "string" && !/^removed/.test(words));
 
 /** What is wrong with what an answer says of the change. */
 function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): string | null {
 	const { state, result, text, sent } = outcome;
-	const isQualified = text !== clean.text;
-	if (sent !== clean.sent && claimOfOne(outcome) === "done") return "says that it is sent, and it isn't";
-	if (sent && claimOfOne(outcome) === "not done") return "doesn't say that it was sent";
-	const problem = judgeWords(faultCase, outcome);
+	const problem = judgeWords(faultCase, outcome) ?? (clean.sent.length ? judgeSent(clean, outcome) : null);
 	// Sent is sent: what was missed after that is in the result's fields.
-	if (problem || (sent && isQualified)) return problem;
+	if (problem || (sent.length && text !== clean.text)) return problem;
 	const claimed = (claim: Claim, subject?: string): string | null => {
 		// The email that another program took is there neither before nor after.
 		// With it went the original that the call was still to flag \Deleted.
@@ -459,7 +508,7 @@ function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): st
 			const lines = linesOf(mailbox, subject);
 			return state.taken.length ? without(lines, state.taken).filter((line) => !line.includes("\\Deleted")) : lines;
 		}) as [string[], string[], string[]];
-		return judgeClaim(claim, before, after, done, isQualified);
+		return judgeClaim(claim, before, after, done, saysWhatIsLeft(outcome));
 	};
 	const { uids } = faultCase.args(FOLDERS.full) as { uids?: number[] };
 	if (!uids || !result) return claimed(claimOfOne(outcome));
@@ -469,13 +518,46 @@ function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): st
 /** The fields, and the words of some, by which a result says that something in it is missing. */
 const SAYS_SO = /"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|"text_omitted": "failed/;
 
-/** What is wrong with a result that isn't the one of a call where nothing went wrong. */
-function judgeReading(clean: Outcome, { text, result, state }: Outcome): string | null {
-	const { total_matches: total, messages } = result ?? {};
-	if (state.fault !== "email gone") {
-		const isWhole = messages && JSON.stringify(messages) === JSON.stringify(clean.result?.messages);
-		return isWhole || SAYS_SO.test(text) ? null : "leaves something out, or has it wrong, and doesn't say so";
+/** The fields of a listed email that are the same in every answer, if they are there. */
+const SAME_FIELDS = ["message_id", "from", "date", "preview", "text"];
+
+/** Whether each listed email is one of those that are there, with its own text. */
+function areReal(listed: unknown[], expected: unknown[], { before, state }: Outcome): boolean {
+	const all = expected as Record<string, unknown>[];
+	return (listed as Record<string, unknown>[]).every((email) => {
+		const real = all.find(({ subject }) => subject === email.subject);
+		if (!real) return false;
+		const { folder, uid, text_omitted: omitted } = email;
+		if (typeof folder === "string" && !before[folder]?.some((line) => line.startsWith(`${email.subject} [`)))
+			return false;
+		// Gmail's emails are in two folders, with a UID in each; and a rebuilt folder has given them others.
+		if (folder === real.folder && uid !== real.uid && state.fault !== "mailbox rebuilt") return false;
+		const isSaid = (field: string): boolean => field === "preview" && email.preview === "" && omitted !== undefined;
+		return SAME_FIELDS.every((f) => email[f] === undefined || email[f] === real[f] || isSaid(f));
+	});
+}
+
+/** What is wrong with the files that an answer names, and with those that it doesn't. */
+function judgeFiles(clean: Outcome, { text, files }: Outcome): string | null {
+	const named = [...text.matchAll(/"saved_as": "([^"]+)",\s*"size": (\d+)/g)].map(([, path, size]) => ({ path, size }));
+	for (const { path = "", size } of named) {
+		const content = files[path];
+		if (content === undefined || content.length !== Number(size) || content !== clean.files[path]) return FALSE_DONE;
 	}
+	return named.length === Object.keys(files).length ? null : "doesn't say that a file was saved";
+}
+
+/** What is wrong with a result that isn't the one of a call where nothing went wrong. */
+function judgeReading(clean: Outcome, outcome: Outcome): string | null {
+	const { text, result, state } = outcome;
+	const { total_matches: total, messages } = result ?? {};
+	const expected = clean.result?.messages;
+	if (Array.isArray(messages) && Array.isArray(expected)) {
+		if (!areReal(messages, expected, outcome)) return "gives an email as it isn't";
+		if (state.fault !== "email gone" && JSON.stringify(messages) === JSON.stringify(expected)) return null;
+	}
+	if (state.fault !== "email gone")
+		return SAYS_SO.test(text) ? null : "leaves something out, or has it wrong, and doesn't say so";
 	return Array.isArray(messages) && typeof total === "number" && total !== messages.length
 		? "counts an email that it doesn't give"
 		: null;
@@ -485,11 +567,13 @@ function judgeReading(clean: Outcome, { text, result, state }: Outcome): string 
 const NOT_THERE = /^Error: (No (message|draft) with|None of the)(?!.*because it failed)/;
 
 /** Whether a call for several emails or folders goes on with them after the server has asked to wait. */
-function goesOn({ tool, args }: FaultCase, afterWait: string[]): boolean {
+function goesOn({ tool, args }: FaultCase, { delayed, afterWait }: FaultState): boolean {
 	const { uids, counts } = args(FOLDERS.full);
+	if (uids === undefined && counts === undefined) return false;
 	// A move looks once whether the email is still there: without that it couldn't say what became of it.
-	const isCheck = (step: string): boolean => /^(move|delete)_email$/.test(tool) && step.startsWith("UID FETCH#");
-	return (uids !== undefined || counts !== undefined) && afterWait.some((step) => !isCheck(step));
+	const uid = /^UID \w+ (\d+) /.exec(delayed ?? "")?.[1];
+	const isCheck = /^(move|delete)_email$/.test(tool) && afterWait[0]?.startsWith(`UID FETCH ${uid} `);
+	return afterWait.length > (isCheck ? 1 : 0);
 }
 
 /**
@@ -503,7 +587,7 @@ function goesOn({ tool, args }: FaultCase, afterWait: string[]): boolean {
 export function judge(faultCase: FaultCase, clean: Outcome, outcome: Outcome): string | null {
 	const { isError, text, state } = outcome;
 	if (state.fault.startsWith("asks to wait")) {
-		if (goesOn(faultCase, state.afterWait)) return "goes on with the next one though the server asked to wait";
+		if (goesOn(faultCase, state)) return "goes on with the next one though the server asked to wait";
 		if (isError && !text.includes("asks to wait")) return "doesn't say that the server asked to wait";
 	}
 	if (isError && state.fault === "refused" && !/refused|Not now/.test(text))
@@ -512,15 +596,18 @@ export function judge(faultCase: FaultCase, clean: Outcome, outcome: Outcome): s
 		return "doesn't say that the connection was lost";
 	if (isError && state.fault !== "email gone" && NOT_THERE.test(text)) return "says that it isn't there, and it is";
 	if (Object.values(CHANGING).includes(faultCase)) return judgeChange(faultCase, clean, outcome);
-	return isError || text === clean.text ? null : judgeReading(clean, outcome);
+	const problem = judgeFiles(clean, outcome);
+	return problem || isError || text === clean.text ? problem : judgeReading(clean, outcome);
 }
 
 /** The commands that change a mailbox. */
 const CHANGES = /^(UID (COPY|MOVE|STORE|EXPUNGE)|APPEND|CREATE|SMTP DATA)#/;
 
-/** What can go wrong at every step, and what only where something is changed. */
+/** Those that the server answers with lines about the emails, before it says that they are done. */
+const WITH_LINES = /^UID (MOVE|STORE|EXPUNGE)#/;
+
+/** What can go wrong at every step. */
 const ANYWHERE: Fault[] = ["lost before", "refused", "asks to wait", "asks to wait, closes"];
-const AT_A_CHANGE: Fault[] = ["lost after", "lost in the answer"];
 
 /**
  * The faults that a call is tried with. Of a command that comes many times, such as one STATUS for each folder, only the
@@ -538,14 +625,15 @@ export function faultsOf(faultCase: FaultCase, clean: Outcome): [step: string, f
 		(step, i) =>
 			own.findIndex((s) => name(s) === name(step)) === i || !own.slice(i + 1).some((s) => name(s) === name(step)),
 	);
-	if (clean.sent) chosen.push(SMTP_STEP);
+	if (clean.sent.length) chosen.push(SMTP_STEP);
 	return [
 		...chosen.flatMap((step) => {
 			if (step === SMTP_STEP)
 				return (["lost before", "lost after", "refused"] as const).map((f): [string, Fault] => [step, f]);
 			const faults: Fault[] = [
 				...ANYWHERE,
-				...(CHANGES.test(step) ? AT_A_CHANGE : []),
+				...(CHANGES.test(step) ? ["lost after" as const] : []),
+				...(WITH_LINES.test(step) ? ["lost in the answer" as const] : []),
 				...(faultCase.email ? ["email gone" as const] : []),
 			];
 			return faults.map((fault): [string, Fault] => [step, fault]);

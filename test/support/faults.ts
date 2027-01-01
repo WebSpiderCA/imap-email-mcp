@@ -17,7 +17,7 @@ import { hoodiecrow } from "./hoodiecrow.ts";
  *
  * - `lost before`: the connection is lost, and the command isn't carried out;
  * - `lost after`: it is carried out, and the connection is lost before any answer;
- * - `lost in the answer`: the same, once the data is sent but not that the command is done;
+ * - `lost in the answer`: the same, once the lines about the emails are sent, but not that the command is done;
  * - `refused`: the server says NO;
  * - `asks to wait`: it says BAD, as Microsoft 365 does to an account that is too fast;
  * - `asks to wait, closes`: the same, and the connection is lost while the client waits;
@@ -48,7 +48,9 @@ export type FaultState = {
 	steps: string[];
 	/** Those of them that open a folder which the call had open before. */
 	reopened: string[];
-	/** The steps after the server had asked to wait, without the same command sent again and what follows its answer. */
+	/** The command that the server answered with a request to wait, without its tag; null before that. */
+	delayed: string | null;
+	/** The commands after that one, without the same one sent again and what follows its answer. */
 	afterWait: string[];
 	/** The email that was taken, as a snapshot's lines have it: on Gmail it is in two folders. */
 	taken: string[];
@@ -73,8 +75,7 @@ export const faulty =
 	(server) => {
 		const handlerOf = server.getCommandHandler.bind(server);
 		const opened = new Set<string>();
-		/** The command that the server answered with a request to wait, without its tag; null before that. */
-		let delayed: string | null = null;
+		let isWaiting = false;
 		/** The source of the state's email: that finds it after the call has moved it. */
 		let source: string | undefined;
 		server.getCommandHandler = (command) => {
@@ -82,20 +83,27 @@ export const faulty =
 			const name = command.toUpperCase();
 			if (!original || UNCOUNTED.has(name)) return original;
 			// Counted as it runs: the server asks for a command's handler more than once.
-			return (connection, parsed, data, callback) => {
+			return (connection, parsed, data, answered) => {
+				const callback = (): void => {
+					leaveAllMail(server);
+					answered();
+				};
 				const step = `${name}#${state.steps.filter((s) => s.startsWith(`${name}#`)).length + 1}`;
 				state.steps.push(step);
 				const sent = data.trim().split(" ").slice(1).join(" ");
 				// imapflow waits and sends a reading again, and then the call goes on as if nothing was.
-				if (delayed === sent) delayed = null;
-				if (delayed !== null) state.afterWait.push(step);
+				if (state.delayed === sent) isWaiting = false;
+				if (isWaiting) state.afterWait.push(sent);
 				const folder = sent.slice(name.length + 1).replace(/^"(.*)"$/, "$1");
 				const isOpening = name === "SELECT" || name === "EXAMINE";
 				if (isOpening && opened.has(folder)) state.reopened.push(step);
 				if (isOpening) opened.add(folder);
 				if (state.email) source ??= emailAt(server, state.email)?.raw;
 				if (state.at !== step) return original(connection, parsed, data, callback);
-				if (state.fault.startsWith("asks to wait")) delayed = sent;
+				if (state.fault.startsWith("asks to wait")) {
+					state.delayed = sent;
+					isWaiting = true;
+				}
 				if (state.fault === "email gone") state.taken = takeEmail(server, state.email, source);
 				if (state.fault === "mailbox rebuilt") rebuild(server, folder);
 				state.happened = state.fault !== "email gone" || state.taken.length > 0;
@@ -110,6 +118,13 @@ const emailAt = (server: MockImapServer, [folder, uid]: [string, number]): Mailb
 
 /** Gmail's folder of all emails: what is deleted for good is gone from there too. */
 const ALL_MAIL = "[Gmail]/All Mail";
+
+/** Takes what is in Trash out of Gmail's All Mail, as Gmail does and the mock doesn't. */
+function leaveAllMail(server: MockImapServer): void {
+	const all = foldersOf(server)[ALL_MAIL];
+	const trash = new Set(foldersOf(server)[FOLDERS.gmail.trash]?.messages?.map(({ raw }) => raw));
+	if (all?.messages) all.messages = all.messages.filter(({ raw }) => !trash.has(raw));
+}
 
 /**
  * Deletes the state's email for good, as another program does: from its folder, or from where the call has moved it, and from
@@ -330,9 +345,10 @@ const foldersOf = (server: MockImapServer): Record<string, Partial<Mailbox>> =>
 /** A mailbox as it is at one moment: for each folder its emails, by subject, each with its flags. */
 export type Snapshot = Record<string, string[]>;
 
-/** An email as a snapshot has it; without \Recent, which every opening changes. */
-function lineOf({ raw, flags }: { raw: string; flags: string[] }): string {
-	const kept = flags.filter((flag) => flag !== "\\Recent").sort();
+/** An email as a snapshot has it, with the Gmail label that a call sets; without \Recent, which every opening changes. */
+function lineOf(email: { raw: string; flags: string[]; "X-GM-LABELS"?: string[] }): string {
+	const { raw, flags, "X-GM-LABELS": labels = [] } = email;
+	const kept = [...flags.filter((flag) => flag !== "\\Recent"), ...labels.filter((label) => label === "later")].sort();
 	return `${/^Subject: (.*)$/im.exec(raw)?.[1]} [${kept.join(" ")}]`;
 }
 
