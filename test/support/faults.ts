@@ -342,11 +342,17 @@ const PLUGINS: Record<FaultLayout, string[]> = {
  *
  * @param layout The mailbox layout.
  * @param state What it does wrong.
+ * @param user Who can log in, with testpass.
  * @return A promise of the server, listening; close it at the test's end.
  */
-export async function startFaulty(layout: FaultLayout, state: FaultState): Promise<MockImapServer> {
+export async function startFaulty(layout: FaultLayout, state: FaultState, user: string): Promise<MockImapServer> {
 	const plugins = [...PLUGINS[layout], faulty(state)];
-	const server = hoodiecrow({ storage: storageOf(layout), plugins, quota: { STORAGE: 1000 } });
+	const server = hoodiecrow({
+		storage: storageOf(layout),
+		plugins,
+		quota: { STORAGE: 1000 },
+		users: { [user]: { password: "testpass" } },
+	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	return server;
 }

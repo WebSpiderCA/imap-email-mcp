@@ -235,8 +235,9 @@ async function startFaultySmtp(state: FaultState): Promise<CapturingSmtp> {
 }
 
 /** The server's settings that every tool and argument needs. */
-const settings = (imapPort: number, smtp: CapturingSmtp, base: string): Record<string, string> =>
+const settings = (imapPort: number, smtp: CapturingSmtp, base: string, user: string): Record<string, string> =>
 	envFor(imapPort, {
+		IMAP_USER: user,
 		...sendEnv(smtp),
 		ALLOW_PERMANENT_DELETE: "true",
 		ATTACHMENT_DIR: join(base, "files"),
@@ -244,6 +245,9 @@ const settings = (imapPort: number, smtp: CapturingSmtp, base: string): Record<s
 		// No fault here leaves a command without an answer, so this only ends a call that hangs. A busy computer may need seconds.
 		IMAP_SOCKET_TIMEOUT: "20000",
 	});
+
+/** How many users there have been (runCase). */
+let users = 0;
 
 /** The files under a folder, by their path in it with `/`, and what is in each, a byte as a character. */
 function filesIn(folder: string): Record<string, string> {
@@ -286,9 +290,11 @@ export async function runCase(
 		taken: [],
 		happened: false,
 	};
-	const imap = await startFaulty(layout, state);
+	// A user of its own: a port can come back, and a draft that was sent from the same mailbox isn't sent again.
+	const user = `user${++users}`;
+	const imap = await startFaulty(layout, state, user);
 	const smtp = await startFaultySmtp(state);
-	const mcp = await connectMcp(settings(imap.address().port, smtp, base));
+	const mcp = await connectMcp(settings(imap.address().port, smtp, base, user));
 	try {
 		const before = snapshot(imap);
 		const answer = await mcp.callTool({ name: tool, arguments: args(FOLDERS[layout]) });
@@ -345,7 +351,7 @@ function parsed(text: string): Record<string, unknown> | null {
 export async function everyTool(): Promise<string[]> {
 	const base = mkdtempSync(join(tmpdir(), "faults-"));
 	mkdirSync(join(base, "files"));
-	const mcp: Client = await connectMcp(settings(1, { port: 1 } as CapturingSmtp, base));
+	const mcp: Client = await connectMcp(settings(1, { port: 1 } as CapturingSmtp, base, "testuser"));
 	const names = (await mcp.listTools()).tools.map(({ name }) => name).sort();
 	await mcp.close();
 	rmSync(base, { recursive: true, force: true });
