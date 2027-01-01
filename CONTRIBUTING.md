@@ -214,7 +214,7 @@ npm run smoke
 - **`SMOKE_SEND=true`** also sends two emails, to the account's own address only, and moves them to Trash once they arrived.
 - **`SMOKE_KEEP_FOLDERS=true`** leaves the two empty folders.
 - **The output** has a line for each check, without addresses or anything from an email, so it can go into a pull request. Of an error it
-  gives only the kind, and the settings that it names: call the tool in your client to read its words. The exit code is 1 when a check
+  gives only the kind, its code, and the settings that it names: call the tool in your client to read its words. The exit code is 1 when a check
   failed. What couldn't be cleaned up is in a line of its own, and the last line has the word that is in the subject of every email of the test.
 
 ## How a release is made

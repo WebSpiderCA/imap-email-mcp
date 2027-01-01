@@ -20,3 +20,7 @@ A mail provider that gives a sent email another Message-ID: the test then says t
 
 `test/smoke.test.ts`, with six more faults in `test/support/wrongServer.ts`: an earlier draft's UID, a draft to someone else, a move that only copies, an error with private words, one without any, and a folder made without a word. Two more are in the mail server: a deletion that is only
 said, and a refused login with an address in it. An answer arrives with each sent email, and must stay. Each test fails with the script as it was.
+
+## Review
+
+**First review** (0e2aca4): three defects and two nits, all fixed. The last line has the run's word when all passed too. A folder that the mail server refuses to delete is named. When the test's emails can't be found, the tools that change them aren't tried, and the last checks still run.

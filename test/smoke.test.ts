@@ -84,6 +84,12 @@ const testFolders = async (port: number): Promise<string[]> =>
 /** The lines of the checks that failed. */
 const failures = (output: string): string[] => output.split("\n").filter((line) => line.startsWith("FAIL"));
 
+/** The word that is in the subject of each of a run's emails. */
+const MARK = /mcpsmoke[0-9a-f]{10}/;
+
+/** The last line that was printed. */
+const lastLine = (output: string): string => output.trim().split("\n").at(-1) ?? "";
+
 /** The subjects in a folder. */
 const subjects = async (port: number, folder: string): Promise<(string | undefined)[]> =>
 	(await inspect(port, folder)).map(({ parsed }) => parsed.subject);
@@ -103,7 +109,8 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 		assert.deepEqual(show(await inspect(mail.port, "INBOX")), show(before));
 		assert.deepEqual(await subjects(mail.port, LAYOUTS.gmail.drafts), ["the owner's draft"]);
 		const trash = await subjects(mail.port, LAYOUTS.gmail.trash);
-		assert.ok(trash.length >= 6 && trash.every((subject) => subject?.includes("mcpsmoke")));
+		const mark = lastLine(output).match(MARK)?.[0] ?? "no mark";
+		assert.ok(trash.length >= 6 && trash.every((subject) => subject?.includes(mark)), output);
 		assert.ok(!output.includes("@"), "no address is printed");
 		assert.deepEqual(await testFolders(mail.port), []);
 	});
@@ -300,6 +307,37 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 		for (const folder of left) assert.ok(output.includes(`${folder} is still there after it was deleted`), output);
 	});
 
+	it("names the folders that the mail server refuses to delete", async (t) => {
+		const mail = await startMail({ plugins: [refuse("DELETE", undefined, `not for ${LOGIN}`)] });
+		t.after(mail.close);
+		const { status, output } = await runSmoke({ ...envFor(mail.port, { IMAP_USER: LOGIN }), SMOKE_ACCOUNT: "default" });
+		assert.equal(status, 1);
+		const left = await testFolders(mail.port);
+		assert.equal(left.length, 2);
+		for (const folder of left)
+			assert.ok(output.includes(`(${folder} may be left: the mail server refused it. Look at it by hand;`), output);
+		assert.ok(!output.includes(LOGIN));
+	});
+
+	it("goes on to its last checks when the test's emails can't be found, and changes none then", async (t) => {
+		const mail = await startMail({ plugins: [refuse("UID SEARCH")] });
+		t.after(mail.close);
+		const before = await inspect(mail.port, "INBOX");
+		const { status, output } = await runSmoke({ ...envFor(mail.port, { IMAP_USER: LOGIN }), SMOKE_ACCOUNT: "default" });
+		assert.equal(status, 1);
+		assert.match(output, /^FAIL {2}the test's emails can be found {2}\(the mail server refused it;/m);
+		assert.match(output, /^FAIL {2}every tool of the server was tried {2}\(not tried: .*move_email/m);
+		assert.match(output, /^pass {2}the audit log has a line for each change/m);
+		assert.match(lastLine(output), MARK);
+		const left = await testFolders(mail.port);
+		assert.equal(left.length, 1, "the empty one is deleted");
+		for (const folder of left) assert.ok(output.includes(folder), output);
+		assert.deepEqual(
+			(await inspect(mail.port, "INBOX")).map(({ uid, raw }) => [uid, raw]),
+			before.map(({ uid, raw }) => [uid, raw]),
+		);
+	});
+
 	it("prints nothing of what the mail server says when it can't start", async (t) => {
 		const mail = await startMail({
 			plugins: ["LOGIN", "AUTHENTICATE PLAIN"].map((command) =>
@@ -382,6 +420,10 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 			[new Error('The server refused to copy "Private" for a@b.example'), "the mail server refused it"],
 			[Object.assign(new Error("x"), { code: "ECONNREFUSED" }), "an error, ECONNREFUSED"],
 			[new Error("target_folder isn't allowed: MOVE_TARGETS"), "an error, MOVE_TARGETS"],
+			[
+				new Error('IMAP_2_NAME "IMAP_3_HOST" is not set, nor IMAP_2_SMTP_HOST'),
+				"an error, IMAP_2_NAME, IMAP_2_SMTP_HOST",
+			],
 			[new Error("The mail server asks to wait a while"), "the mail server asks to wait"],
 			[new Error(""), "an error"],
 			["Private", "an error"],

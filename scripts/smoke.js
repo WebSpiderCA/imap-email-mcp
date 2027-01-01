@@ -13,7 +13,7 @@
  * at the end. What the server answers is what is being tried, so no answer alone decides what is changed: that a folder, a draft or
  * an email is the test's own is seen on a connection of the test's own first. An email is its own by its Message-ID and its whole
  * subject, so that someone's answer to one isn't. It prints no address, no folder's name but its own two, and nothing of an email:
- * of an error only which kind it is, in this script's words.
+ * of an error only which kind it is, in this script's words, its code and the settings that it names.
  *
  * @license MIT
  */
@@ -76,8 +76,12 @@ const ERROR_KINDS = [
 /** What an error is called that none of these fits. */
 const OTHER_ERROR = "an error";
 
-/** Every setting's name, outside quoted text. */
-const SETTING_NAMES = settingPattern([...Object.keys(ACCOUNT_SETTINGS), ...SERVER_WIDE_SETTINGS]);
+/** Every setting's name, outside quoted text, and each account's in the numbered way: IMAP_2_NAME, IMAP_2_HOST. */
+const SETTING_NAMES = settingPattern([
+	...Object.keys(ACCOUNT_SETTINGS),
+	...SERVER_WIDE_SETTINGS,
+	...["NAME", ...Object.keys(ACCOUNT_SETTINGS)].map((name) => `IMAP_\\d+_${name.replace(/^IMAP_/, "")}`),
+]);
 
 /** The sender and the recipient of the emails that the test writes into its folder: names that no one can have (RFC 2606). */
 const ALICE = "Alice <alice@smoke.example>";
@@ -580,7 +584,13 @@ class SmokeRun {
 	/** Try the tools that mark, copy, move and delete, on the test's own emails. */
 	async #tryChanges() {
 		const [folder, other] = this.#folders;
-		const rows = await this.#read(folder);
+		let rows = [];
+		await this.#check("the test's emails can be found", async () => {
+			rows = await this.#read(folder);
+			return rows.length === Object.keys(this.#emails).length;
+		});
+		// Without them there is nothing that these tools could safely work on.
+		if (rows.length !== Object.keys(this.#emails).length) return;
 		const [one, two, three, ...rest] = rows.map(({ uid }) => uid);
 		const subjectsOf = (...uids) =>
 			rows.filter(({ uid }) => uids.includes(uid)).map(({ envelope }) => envelope.subject);
@@ -717,9 +727,9 @@ class SmokeRun {
 	 * Delete one of the test's two folders. No tool of the server can.
 	 *
 	 * @param folder The folder: one that #tryFolders took, so its path is exactly the one that was asked for.
-	 * @return A promise of true. It rejects when there is still an email in it: then it is left.
+	 * @return A promise of true. It rejects with the folder's name when it may be left, such as when there is still an email in it.
 	 */
-	#deleteFolder(folder) {
+	async #deleteFolder(folder) {
 		return withImap(this.#config, async (imap) => {
 			const { messages } = await imap.status(folder, { messages: true });
 			if (messages !== 0)
@@ -728,6 +738,9 @@ class SmokeRun {
 			if ((await imap.list()).some((box) => box.path === folder))
 				throw new Finding(`${folder} is still there after it was deleted. Look at it by hand`);
 			return true;
+		}).catch((err) => {
+			if (err instanceof Finding) throw err;
+			throw new Finding(`${folder} may be left: ${describeError(err)}. Look at it by hand`);
 		});
 	}
 
@@ -791,7 +804,7 @@ async function main() {
 		console.log(
 			failed
 				? `${failed} FAILED. What the test left has ${run.mark} in its subject. An error's own words can hold an address or a subject, so they aren't shown: call the tool to read them.`
-				: "All passed. The test's emails are in Trash.",
+				: `All passed. The test's emails are in Trash, with ${run.mark} in the subject.`,
 		);
 		if (failed) process.exitCode = 1;
 	} finally {
