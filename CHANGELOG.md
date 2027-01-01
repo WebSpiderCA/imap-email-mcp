@@ -38,6 +38,8 @@ Fixes only: each fault that a second review of 3.1.0 and new tests of every tool
 - `copy_email` no longer takes a folder for another whose name differs only in capitals, when the mail server lists both. After a broken answer it says that the copy may be there. (B124)
 - `MOVE_TARGETS`: a control character or a line break at the edge of an entry stops the start, instead of being cut off. An entry in double quotes is taken as it is, for a name with a comma in it or a space at its end. The description of
   `mark_email` names the labels that can be added on Gmail. (B123)
+- The live smoke test (`npm run smoke`, for those who work on this server) no longer takes someone's answer to one of its emails for its own, sends a draft only when it goes to the account alone, prints no words of an error, and finds a move that only
+  copied. (B138)
 
 ## [3.1.0] - 2026-12-31
 

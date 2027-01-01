@@ -24,7 +24,7 @@ Groups that touch the same code are built together, so that they are reviewed on
 | 1 | B129 | The shared tests | Yes, at the owner's word | Approved, #151 |
 | 2 | B115, B120 | Folders that others share, and the folders' counts | Yes | Approved, #152 |
 | 3 | B122, B123, B124, B139 | Making folders, moving and copying; what a lost connection or a vanished email leaves | Yes | Approved, #153 |
-| 4 | B138 | The smoke test | Yes | |
+| 4 | B138 | The smoke test | Yes | Approved, #154 |
 | 5 | B131, B118, B119, B126 | Checking an account, counting and finding | No | |
 | 6 | B121, B134, B135, B136 | Drafts, sending and the audit log | Yes | |
 | 7 | B116 | Keywords | No | |
@@ -224,7 +224,7 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - Tests: the one with an accounts file asks the computer's real password store for `x`.
 - Tests: swapped fields of the form aren't noticed.
 
-### B138: the smoke test, `npm run smoke` (from B89; **not to be run on a real mailbox before this is fixed**)
+### B138: the smoke test, `npm run smoke` (from B89)
 
 - It can move an email that it didn't make to Trash: any that has its mark in the subject, such as someone's answer to a test email.
 - With a fault in `send_draft`'s uid it can send its other test draft, to an address that isn't the account's.
@@ -282,6 +282,7 @@ None yet.
 | D104 | 2027-01-01 | Claude: a refused `MOVE` is still tried again as a `COPY` when the email is in its folder. A server that copies and then refuses would give two copies, but RFC 6851 (section 3.3) says that it should not, none is known that does, and nothing tells it apart. |
 | D105 | 2027-01-01 | Claude: an entry of `MOVE_TARGETS` in double quotes is the name between them, also for one who had a folder with quotes in its very name: the changelog says it. |
 | D106 | 2027-01-01 | The owner ("before each remaining PR please run Pi over it and see what it finds, then omp, then after approved run sol"): pull requests 3 to 6 are read by three models in that order, also the fifth, which was to have no second review. It is a trial of `pi`'s new model. |
+| D107 | 2027-01-01 | Claude: the smoke test takes two risks of a few milliseconds: Drafts numbered anew between its look at a draft and the call, and an email filed in its folder between the look and the folder's deletion. No tool takes more than a UID, and IMAP has no deletion of an empty folder only. |
 
 ## Close
 

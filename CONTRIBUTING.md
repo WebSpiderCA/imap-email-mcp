@@ -191,9 +191,6 @@ For an item of a plan, its file in [`docs/backlog/specs/`](docs/backlog/specs) k
 
 ## The live smoke test
 
-**Don't run it on a real mailbox for now.** It can move an email that it didn't make to Trash, and a fault in `send_draft` could make it write to
-another address than the account's own ([B138](docs/backlog/PLAN-3.1.1.md)).
-
 The tests use mock mail servers, and CI a real Dovecot. `npm run smoke` tries every tool against a real mailbox, as a client would.
 Run it before each release, on Gmail and on another provider. It never runs in CI.
 
@@ -212,11 +209,13 @@ npm run smoke
 - **What it changes:** it makes two folders called `imap-email-mcp-smoke-` and the time, writes five emails of its own into them, and makes
   one draft. At the end those go to Trash, and the two folders are deleted if they are empty. Your own emails are only read.
 - **How it keeps to its own:** before it gives a tool a folder, a draft or an email, it looks with a connection of its own whether that is
-  the test's. What it can't see beforehand is a tool that takes another folder or email than it was told. So run `npm test` first.
+  the test's. An email is the test's by its Message-ID and its whole subject, so an answer to one is left alone. A draft is sent only when it
+  is the one that was just saved, and is addressed to the account alone. What it can't see beforehand is a tool that takes another folder or email than it was told. So run `npm test` first.
 - **`SMOKE_SEND=true`** also sends two emails, to the account's own address only, and moves them to Trash once they arrived.
 - **`SMOKE_KEEP_FOLDERS=true`** leaves the two empty folders.
-- **The output** has a line for each check, without addresses or anything from an email, so it can go into a pull request. The exit
-  code is 1 when a check failed. What couldn't be cleaned up is in a line of its own.
+- **The output** has a line for each check, without addresses or anything from an email, so it can go into a pull request. Of an error it
+  gives only the kind, its code, and the settings that it names: call the tool in your client to read its words. The exit code is 1 when a check
+  failed. What couldn't be cleaned up is in a line of its own, and the last line has the word that is in the subject of every email of the test.
 
 ## How a release is made
 
