@@ -17,7 +17,9 @@
 - **What STATUS says is taken as it is.** An answer without one of the two numbers is no count.
 - **A server that asks to wait** isn't asked again in this call: the folders left say so.
 - **A lost connection fails the call,** as in every other reading tool. `imapflow` gives it as a plain `false`, like a refusal, so the connection is looked at.
-- **Without `counts` nothing changes:** the same one `LIST`, the same result.
+- **Without `counts` nothing changes:** the same listing, the same result. That is one `LIST` on most servers; where the account's folders have a prefix there is another for `INBOX`, and one for each
+  namespace of others' folders.
+- **Since 3.1.1 each `STATUS` is sent by this server itself too** ([B120](B115-B120-shared-folders.md)).
 
 ## Measured
 

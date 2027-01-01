@@ -119,12 +119,12 @@ On 2026-12-28: `typescript` 7.1.2 (from 6.0.3), `eslint` and `@eslint/js` 10 (fr
 
 `list_folders` with `counts: true` adds `messages` and `unseen` per selectable folder from one `STATUS` per folder.
 STATUS does not open the folder, so nothing changes on the server. It works across accounts with B22's `"all"` or a
-list, grouped as B22 groups reads. A server with `LIST-STATUS` (RFC 5819) gives them all in the one `LIST` (B75's spec).
+list, grouped as B22 groups reads. A server with `LIST-STATUS` (RFC 5819) gives them all in the answer to one `LIST` (B75's spec).
 
 - **Bounds:** at most the folders `list_folders` already lists, one STATUS at a time on the one connection. A folder
   whose STATUS fails gets `counts_error` and is never shown as 0.
 - **The spec measures** the time on a 100-folder mock.
-- `counts` is off by default, so today's call stays one LIST.
+- `counts` is off by default, so today's call stays as it is.
 
 ### B109: folders outside the account's own tree
 

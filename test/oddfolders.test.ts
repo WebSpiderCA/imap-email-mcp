@@ -223,28 +223,6 @@ async function tryCall({ storage, prefix, others }: World, one: Call, plugins: M
 
 /** What goes wrong in this version, by world and how the folders are listed. Its fix takes the lines out. */
 const KNOWN: Record<string, string[]> = {
-	// B115: a namespace with an accent isn't recognised, so its folders are missing, or are taken for the account's own.
-	"shared folders with an accent, listed when asked for": ["list_folders: has 0 of the 4 folders of others"],
-	"shared folders with an accent, listed with the account's own": [
-		"list_folders: doesn't say whose each is",
-		...["create_draft", "update_draft", "send_email", "send_draft", "delete_email, one", "delete_email, a list"].map(
-			(tool) => `${tool}: changes a folder that isn't the account's`,
-		),
-		...[
-			"list_drafts",
-			"get_draft",
-			"search_emails, all folders",
-			"sender_stats, all folders",
-			"get_thread",
-			"check_account",
-		].map((tool) => `${tool}: names a folder that isn't the account's`),
-	],
-	"a prefix, and shared folders with an accent, listed when asked for": [
-		"list_folders: has 0 of the 4 folders of others",
-	],
-	"a prefix, and shared folders with an accent, listed with the account's own": [
-		"list_folders: has 0 of the 4 folders of others",
-	],
 	// B139: only the first of the account's own namespaces is listed.
 	"a second tree of its own, listed when asked for": [
 		`list_folders: lists ${["Archive", "Drafts", "INBOX", "Sent", "Shared/Archive", "Shared/Drafts", "Shared/Sent", "Shared/Trash", "Trash"].join()}`,
@@ -256,8 +234,6 @@ const KNOWN: Record<string, string[]> = {
 	],
 	// B124: copy_email takes the folder "trash" for Trash.
 	"names that differ only in capitals": ["copy_email to trash: nothing"],
-	// B115: it should be refused, and it deletes the own email.
-	"a shared folder that can't be opened": ["delete_email: INBOX.Trash: mine"],
 };
 
 describe("unusual folders (B129)", () => {
@@ -325,6 +301,6 @@ describe("unusual folders (B129)", () => {
 			{ tool: "delete_email", args: { uid: 1, folder: "shared.team" } },
 		);
 		const wrong = changes.length || !isError ? [`delete_email: ${changes.join() || "no error"}`] : [];
-		assert.deepEqual(wrong, KNOWN["a shared folder that can't be opened"]);
+		assert.deepEqual(wrong, []);
 	});
 });

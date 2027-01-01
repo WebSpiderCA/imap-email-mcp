@@ -183,10 +183,14 @@ export async function asUser<T>(user: UserName, server: DovecotName, fn: (client
 	}
 }
 
+/** The name that the full Dovecot's public folders are under (full.conf). */
+export const PUBLIC_ROOT = "Équipe";
+
 /** Empty `user`'s mailbox on Dovecot `server`: every message gone, every folder a test made removed. */
 export const reset = (user: UserName, server: DovecotName = "full"): Promise<void> =>
 	asUser(user, server, async (client) => {
-		const boxes = await client.list();
+		// The server's own public folders stay; "Équipe" itself is only the parent of three with standard names.
+		const boxes = (await client.list()).filter((box) => box.path !== PUBLIC_ROOT);
 		// The inner ones first: Dovecot deletes no folder that has others in it.
 		const made = boxes.filter((box) => !STANDARD_FOLDERS.includes(box.name)).map((box) => box.path);
 		for (const path of made.sort((a, b) => b.length - a.length)) {

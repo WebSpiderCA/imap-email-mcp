@@ -7,7 +7,7 @@ then happened on 3.1.0 is fixed here. No new feature. A tool's arguments change 
 There are 109 points in 23 groups, B115 to B128 and B130 to B138: 76 in the code, 11 rare ones, 14 in the documents and 8 in the tests. The shared tests (B129) found 11 more
 in the code, B139.
 
-**State:** opened on 2026-12-31 (D98). Nothing is built yet.
+**State:** opened on 2026-12-31 (D98). The table below has what is built.
 
 **Base:** branch `backlog-v3.1.1`, cut from `main` at 3.1.0. **Reviews:** the rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-a-change-is-reviewed), run as
 [REVIEWS.md](REVIEWS.md) says, and a second one for some groups (D100). A pull request's branch is made once the one before is approved
@@ -22,7 +22,7 @@ Groups that touch the same code are built together, so that they are reviewed on
 | # | Groups | About | Second review | Status |
 |---|---|---|---|---|
 | 1 | B129 | The shared tests | Yes, at the owner's word | Approved, #151 |
-| 2 | B115, B120 | Folders that others share, and the folders' counts | Yes | |
+| 2 | B115, B120 | Folders that others share, and the folders' counts | Yes | In review |
 | 3 | B122, B123, B124, B139 | Making folders, moving and copying; what a lost connection or a vanished email leaves | Yes | |
 | 4 | B138 | The smoke test | Yes | |
 | 5 | B131, B118, B119, B126 | Checking an account, counting and finding | No | |
@@ -66,7 +66,7 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 
 - `mark_email` with one uid says that a keyword was added or removed when the email couldn't be read back.
 - Its error for a keyword that wasn't kept says "seen and flagged were changed" when only one was asked for, and doesn't name the keywords that were kept.
-- After the server asked to wait, a bulk call still reads the emails back, and `list_folders` with `counts` and `keywords` still opens every folder.
+- After the server asked to wait, a bulk call still reads the emails back. (`list_folders` with `counts` and `keywords` still opened every folder: fixed with B120, the same code.)
 - Half of a surrogate pair in a Gmail label is sent as U+FFFD, which can be another label.
 - Rare: a server that keeps the keyword `NIL`: the change is made and called not made.
 

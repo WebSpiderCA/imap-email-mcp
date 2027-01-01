@@ -13,8 +13,6 @@ const AT_ONCE = 8;
  */
 const KNOWN: Record<string, string[]> = {
 	B116: [
-		"list_folders, counts: asks to wait at STATUS#1 (full): goes on with the next one though the server asked to wait",
-		"list_folders, counts: asks to wait at STATUS#5 (full): goes on with the next one though the server asked to wait",
 		"mark_email, a keyword for a list: asks to wait at UID STORE#2 (full): goes on with the next one though the server asked to wait",
 		"mark_email, a keyword off for a list: asks to wait at UID STORE#2 (full): goes on with the next one though the server asked to wait",
 		"mark_email, a keyword off: email gone at UID STORE#1 (full): says that it is done, and it isn't",

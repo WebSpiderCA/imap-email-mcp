@@ -79,15 +79,15 @@ function flagRefused(client: Parameters<typeof serverSaid>[0]): `failed: ${strin
 
 /**
  * B25: set \Answered on the original a sent reply answered (send_email's reply_to_uid): `target` is replyContext's
- * { folder, uid, uidValidity }. The folder is opened read-write; a changed UIDVALIDITY (the UID may now be another
- * message) or a UID no longer there flags nothing. Then one UID STORE +FLAGS (\Answered) on that one UID: the other
+ * { folder, uid, uidValidity, path }. The folder is opened read-write; another folder under that name, a changed UIDVALIDITY
+ * (the UID may now be another message) or a UID no longer there flags nothing. Then one UID STORE +FLAGS (\Answered) on that one UID: the other
  * flags are left as they are. 'set', or 'failed: <why>'. Never throws: the mail has already gone out.
  *
  * @param client The connected client; the target's folder is opened read-write on it.
  * @param target The original: its folder, its UID (through parseUid before anything is sent, so only a single
  *   validated UID reaches the SEARCH and the STORE) and its folder's UIDVALIDITY when it was read (undefined: not
- *   compared).
- * @return A promise of `set` once the STORE succeeded; else `failed: <why>`: the UIDVALIDITY (compared as text)
+ *   compared), and its path then (the same).
+ * @return A promise of `set` once the STORE succeeded; else `failed: <why>`: the folder is another one, the UIDVALIDITY (compared as text)
  *   changed, the UID is no longer in the folder, or the server refused the flag, each in its own sentence; and
  *   `failed: <the error's message>` (or the thrown value as `String` writes it) when parseUid refuses the UID, the
  *   open, SEARCH or STORE fails, or `target` is null or undefined. Never rejects.
@@ -96,6 +96,9 @@ export async function markAnswered(client: AnsweredClient, target: ReplyTarget):
 	try {
 		const uid = parseUid(target.uid);
 		const box = await openFolder(client, target.folder);
+		if (target.path !== undefined && box.path !== target.path) {
+			return `failed: "${target.folder}", where the email was read, isn't there any more`;
+		}
 		if (target.uidValidity !== undefined && String(box?.uidValidity) !== String(target.uidValidity)) {
 			return `failed: the UIDVALIDITY of "${target.folder}" changed, so UID ${uid} may now be another message`;
 		}
