@@ -16,6 +16,7 @@ const NAME_AT: Record<string, number> = {
 	COPY: 1,
 	CREATE: 0,
 	EXAMINE: 0,
+	GETQUOTAROOT: 0,
 	MOVE: 1,
 	SELECT: 0,
 	STATUS: 0,

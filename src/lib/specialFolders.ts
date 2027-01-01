@@ -79,7 +79,8 @@ async function refusedFolders(
  * @param config The account's config, for its Trash folder.
  * @param listed The account's folders.
  * @param path The folder's path on the server; it may be one that isn't there.
- * @return A promise of which one, and whether it is inside it; undefined for any other folder. Rejects as resolveFolder rejects.
+ * @return A promise of which one, and whether it is inside it; of a Trash and a Spam where one is inside the other, Trash. Undefined
+ *   for any other folder. Rejects as resolveFolder rejects.
  */
 export async function refusedUse(
 	client: ImapFlow,
@@ -90,7 +91,9 @@ export async function refusedUse(
 	/** The path as the server lists it. */
 	const real = (one: string): string => asListed(listed, separatorOf(client, listed, one), one);
 	const folder = real(path);
-	for (const special of await refusedFolders(client, config, listed)) {
+	const all = await refusedFolders(client, config, listed);
+	// Trash first: no folder is made in it, while one in Spam is.
+	for (const special of all.sort((a, b) => Number(b.use === "Trash") - Number(a.use === "Trash"))) {
 		const top = real(special.path);
 		const separator = separatorOf(client, listed, top);
 		const isInside = separator !== null && folder.startsWith(top + separator);

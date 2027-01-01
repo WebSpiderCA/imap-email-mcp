@@ -182,6 +182,27 @@ describe("create_folder (B80)", () => {
 		assert.deepEqual(sent, []);
 	});
 
+	it("nor inside a Trash that is in Spam, while one can be made in Spam", async (t) => {
+		const folders = { Spam: { "special-use": "\\Junk", folders: { Bin: { "special-use": "\\Trash" } } } };
+		const { mcp } = await connected(t, { INBOX: inbox(), "": { separator: "/", folders } });
+		const { error } = await call(mcp, "create_folder", { path: "Spam/Bin/new" });
+		assert.match(error, /is inside Trash \("Spam\/Bin"\)/);
+		assert.equal((await call(mcp, "create_folder", { path: "Spam/new" })).created, true);
+	});
+
+	it("another own namespace is found in any letter case, unless the first has a folder of just that name", async (t) => {
+		const two = (first: Record<string, MockFolder> = {}): MockStorage => ({
+			INBOX: inbox(),
+			"INBOX/": { separator: "/", type: "personal", folders: { ...own(), ...first } },
+			"Archive.": { separator: ".", type: "personal", folders: { Notes: {} } },
+		});
+		const { mcp } = await connected(t, two(), ["NAMESPACE"]);
+		assert.equal((await call(mcp, "create_folder", { path: "archive.Notes.new" })).path, "Archive.Notes.new");
+		const same = await connected(t, two({ archive: {} }), ["NAMESPACE"]);
+		const { path } = await call(same.mcp, "create_folder", { path: "archive/Notes" });
+		assert.equal(path, "INBOX/archive/Notes");
+	});
+
 	it("each of the account's own namespaces has its own separator", async (t) => {
 		const two: MockStorage = {
 			"": { separator: ".", type: "personal", folders: own() },

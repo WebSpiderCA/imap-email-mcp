@@ -141,7 +141,7 @@ function refuseNo(ended: unknown): unknown {
 }
 
 /**
- * Keep the mail server's words of each command that it refuses on this connection, for serverSaid, and put them in the
+ * Keep a plain EXPUNGE from ever being sent, and keep the mail server's words of each command that it refuses on this connection, for serverSaid, and put them in the
  * error in place of imapflow's "Command failed". The words are the server's text on one line, with the password replaced
  * and at most 300 characters (serverText), a double quote made single so that they end where the quote does.
  *
@@ -178,6 +178,12 @@ export function nameRefusals(client: ImapFlow, secret: Secret): void {
 	connection.exec = (command: string, ...rest: unknown[]): Promise<unknown> => {
 		const name = commandName(command);
 		said.delete(name);
+		// It removes every email that is flagged \\Deleted, also those of other programs. imapflow sends it in place of UID EXPUNGE when
+		// the server takes UIDPLUS back in the middle of a deletion. Here it counts as refused: the email is flagged, and stays.
+		if (command.toUpperCase() === "EXPUNGE") {
+			said.set(name, { words: "", isWait: false });
+			return Promise.reject(new ImapError("EXPUNGE for the whole folder is never sent"));
+		}
 		const result = name === "FETCH" ? exec(command, ...rest) : exec(command, ...rest).then(refuseNo);
 		result.catch((err: unknown) => {
 			// The command may have been carried out, as when the connection is lost during it. So the connection is given up, and every

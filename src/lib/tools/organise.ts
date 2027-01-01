@@ -30,7 +30,7 @@ import {
 	originalMessage,
 	partitionExisting,
 	removalWords,
-	removeOne,
+	purgeOne,
 	SOURCE_MESSAGES,
 } from "../move.ts";
 import { checkMoveTarget, moveTargetsHint } from "../moveTargets.ts";
@@ -83,13 +83,15 @@ type MoveOneResult = {
 type MoveResult = BulkMoveResult | MoveOneResult;
 
 /**
- * mark_email's result for uids: the UIDs `updated`, `not_found` (not in the folder, skipped), and, only when any,
+ * mark_email's result for uids: the UIDs `updated`, `not_found` (not in the folder, skipped), and, only when any, `not_checked`
+ * (those of `updated` that the server said OK for, and that couldn't be looked up after it),
  * `not_updated` (a change refused, or the connection lost during it) and `not_attempted` (not tried), each in the order
  * given; `reason` is what the mail server said of the first change that it refused, when it said anything; `flags_added`
  * and `flags_removed` are the changes asked for.
  */
 type MarkManyResult = {
 	updated: number[];
+	not_checked?: number[];
 	not_found: number[];
 	not_updated?: number[];
 	reason?: string;
@@ -316,9 +318,9 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				moveTargetsHint(config, "on Gmail only these labels to be added") +
 				` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
 				"any, not_updated (the server refused a change for those or asked to wait, the connection was lost during it, or the email was gone; the other " +
-				"change may have been made; marking them again is safe), reason (the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before " +
+				"change may have been made; marking them again is safe), not_checked (those of updated that it couldn't be checked for that they were still there: one that was gone isn't marked), reason (the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before " +
 				"those, or another error stopped the run there; marking them again is safe). flags_added, flags_removed, keywords_added and keywords_removed are the changes asked for, made on the " +
-				"updated UIDs. With uid the result has the email's flags as they are now (null when they couldn't be read after the change, with flags_error), and not_updated and reason as above when " +
+				"updated UIDs. With uid the result has the email's flags as they are now (null when they couldn't be read after the change, with flags_error: it is marked if it was still there), and not_updated and reason as above when " +
 				"the server refused a change or asked to wait; keywords_added and keywords_removed are then only those that were made.",
 			input: withReason(MARK_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: false },
@@ -447,7 +449,9 @@ async function expungeGmail(
 		);
 	}
 	if (original !== "removed")
-		return left(`copied to "${trash}", and still in "${folder}"${removalWords(client)} (do not retry)`);
+		return left(
+			`copied to "${trash}", and still in "${folder}"${removalWords(client) || waitWords(client)} (do not retry)`,
+		);
 	const uidNotKnown = `moved to "${trash}", but not removed there: its UID there isn't certain (do not retry)`;
 	if (newUid === null) return left(uidNotKnown);
 	let outcome: DeletedForGood | NotDeletedForGood;
@@ -468,8 +472,14 @@ async function expungeGmail(
 	}
 	return outcome.deleted
 		? { deleted: true, permanent: true, uid, folder }
-		: left(`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client)} (do not retry)`);
+		: left(
+				`moved to "${trash}" as UID ${newUid}, but not removed there${removalWords(client) || waitWords(client)} (do not retry)`,
+			);
 }
+
+/** What to say when removeOne or purgeOne was only asked to wait; "" when not. */
+const waitWords = (client: ImapFlow): string =>
+	askedToWait(client, "EXPUNGE") || askedToWait(client, "STORE") ? " (the server asked to wait)" : "";
 
 /**
  * A change of flags that the server refused: the result's `reason` ("" when it gave none), whether it asks to wait, and the flags
@@ -544,21 +554,25 @@ async function changeOne(client: ImapFlow, uid: number, changes: readonly FlagCh
  * @param client The connected client, with the folder open.
  * @param uids The emails' UIDs.
  * @param folder The folder, for an error.
- * @return A promise of them, and why they aren't counted as marked. None when it can't be looked up: the server did say OK. It never
- *   rejects.
+ * @return A promise of them, and why they aren't counted as marked; none, and `isUnread`, when it can't be looked up: the server did
+ *   say OK. It never rejects.
  */
 async function vanished(
 	client: ImapFlow,
 	uids: number[],
 	folder: string,
-): Promise<{ uids: Set<number>; reason: string }> {
+): Promise<{ uids: Set<number>; reason: string; isUnread?: true }> {
 	try {
 		const there = new Set(await searchUids(client, { uid: uids.join(",") }, folder));
 		const gone = uids.filter((uid) => !there.has(uid));
 		return { uids: new Set(gone), reason: gone.length ? GONE_AFTER : "" };
-	} catch {
+	} catch (err) {
 		// The change itself was answered with OK.
-		return { uids: new Set(), reason: "" };
+		return {
+			uids: new Set(),
+			reason: `it couldn't be checked that the emails were still there: ${messageWithoutAdvice(lostError(client, err))}`,
+			isUnread: true,
+		};
 	}
 }
 
@@ -600,20 +614,36 @@ async function unkept(
 }
 
 /**
- * Delete one message for good from the open folder, by UID EXPUNGE of its UID alone (removeOne).
+ * Delete one message for good from the open folder, by UID EXPUNGE of its UID alone (purgeOne).
  *
  * @param client The connected client, with `folder` open read-write, on a server with UIDPLUS.
  * @param uid The message's UID, already through parseUid.
  * @param folder The folder's path, for the result.
  * @return A promise of DeletedForGood, or of NotDeletedForGood when the server refused: flagged \Deleted (`partial`), or
- *   unchanged. Rejects with an ImapError that names the unknown state when the connection was lost, and as removeOne
+ *   unchanged. Rejects with an ImapError that names the unknown state when the connection was lost, or that it is gone, and as purgeOne
  *   rejects.
  */
 async function expunge(client: ImapFlow, uid: number, folder: string): Promise<DeletedForGood | NotDeletedForGood> {
-	// The caller's UIDPLUS check means removeOne expunges; its other outcomes are still reported, so a change to either
+	// The caller's UIDPLUS check means purgeOne expunges; its other outcomes are still reported, so a change to either
 	// check can't turn into a "deleted" for a message that is still in the folder.
-	const removed = await removeOne(client, uid);
+	const removed = await purgeOne(client, uid);
 	if (removed === "removed") return { deleted: true, permanent: true, uid, folder };
+	if (removed === "gone") {
+		throw new ImapError(
+			`UID ${uid} is gone from "${folder}": another program moved or deleted it just before. It wasn't deleted for good by this call, and may be in another folder`,
+		);
+	}
+	if (removed === "not-checked") {
+		return {
+			deleted: false,
+			partial: true,
+			permanent: true,
+			uid,
+			folder,
+			source_message:
+				"flagged \\Deleted but not removed: the server didn't say whether it was still there, and your mail client will purge it (do not retry)",
+		};
+	}
 	const waitAt = askedToWait(client, removed === "flagged-deleted" ? "EXPUNGE" : "STORE");
 	// Read off a lost connection, a refusal may not be one: the server may have done it before that. A request to wait is one.
 	if (!client.usable && !waitAt) {
@@ -780,16 +810,20 @@ export const organiseHandlers = {
 						break;
 					}
 				}
+				// Those that the server said OK for, as it also does for an email that is gone.
+				let isUnchecked = updated.length > 0;
 				if (updated.length && client.usable && !askedToWait(client, "STORE")) {
-					const missing = hasKeywords
+					const missing: Awaited<ReturnType<typeof vanished>> = hasKeywords
 						? await unkept(client, box, updated, change)
 						: await vanished(client, updated, folder);
+					isUnchecked = missing.isUnread === true;
 					updated = updated.filter((one) => !missing.uids.has(one));
 					notUpdated = present.filter((one) => missing.uids.has(one) || notUpdated.includes(one));
 					reason ||= missing.reason;
 				}
 				return {
 					updated,
+					...(isUnchecked && updated.length ? { not_checked: updated } : {}),
 					not_found: notFound,
 					...(notUpdated.length ? { not_updated: notUpdated } : {}),
 					...(reason ? { reason } : {}),
@@ -845,7 +879,9 @@ export const organiseHandlers = {
 				folder,
 				flags,
 				...(labels ? { labels } : {}),
-				...(flagsError === undefined ? {} : { flags_error: `not read after the change: ${flagsError}` }),
+				...(flagsError === undefined
+					? {}
+					: { flags_error: `not read after the change, so the email may have been gone before it: ${flagsError}` }),
 				...(refused === null ? {} : { not_updated: [uid] }),
 				...(refused?.reason ? { reason: refused.reason } : {}),
 				...(made(change.add).length ? { keywords_added: made(change.add) } : {}),

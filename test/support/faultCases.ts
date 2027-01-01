@@ -620,7 +620,8 @@ export function judge(faultCase: FaultCase, clean: Outcome, outcome: Outcome): s
 	const { isError, text, state } = outcome;
 	if (state.fault.startsWith("asks to wait")) {
 		if (goesOn(faultCase, state)) return "goes on with the next one though the server asked to wait";
-		if (isError && !text.includes("asks to wait")) return "doesn't say that the server asked to wait";
+		if ((isError || outcome.result?.partial) && !/ask(s|ed) to wait/.test(text))
+			return "doesn't say that the server asked to wait";
 	}
 	if (isError && state.fault === "refused" && !/refused|Not now/.test(text))
 		return "doesn't say that the server refused";

@@ -10,7 +10,15 @@ import type { AccountConfig } from "../types/index.ts";
 import { ImapError, InputError } from "./errors.ts";
 import { hasFlag } from "./format.ts";
 import { askedToWait, isRefusal, isThrottled, refusalWords } from "./refusals.ts";
-import { firstPrefix, isNamedShared, morePrefixOf, ownerOf, resolveFolder, separatorOf } from "./sharedFolders.ts";
+import {
+	firstPrefix,
+	inOwnCase,
+	isNamedShared,
+	morePrefixOf,
+	ownerOf,
+	resolveFolder,
+	separatorOf,
+} from "./sharedFolders.ts";
 import { asListed, refusedUse } from "./specialFolders.ts";
 import { parseFolder } from "./validation.ts";
 
@@ -114,12 +122,13 @@ export async function createFolder(
 	path: string,
 ): Promise<NewFolder> {
 	const listed = await client.list();
-	const separator = separatorOf(client, listed, path);
+	const asked = inOwnCase(client, listed, path);
+	const separator = separatorOf(client, listed, asked);
 	// Before and after the server's prefix is added, since the path may have it already, in another case.
-	const named = asListed(listed, separator, path);
+	const named = asListed(listed, separator, asked);
 	const more = morePrefixOf(client, named);
 	// One that is there by just this path is the one that list_folders shows.
-	if (more && !listed.some((box) => box.path === named)) checkFirst(client, listed, path, more);
+	if (more && !listed.some((box) => box.path === named)) checkFirst(client, listed, asked, more);
 	/** A name's path on the server. One under another of the account's own prefixes is a whole path, also when there is none yet. */
 	const pathOf = async (name: string): Promise<string> =>
 		morePrefixOf(client, name) ? name : resolveFolder(client, name);
@@ -147,7 +156,7 @@ export async function createFolder(
 	const found = existing();
 	if (found) return { path: found.path, created: false, already_existed: true, separator };
 	// Only now: a folder that is there may have such a name.
-	checkParts(path, separator);
+	checkParts(asked, separator);
 	try {
 		const { created } = await client.mailboxCreate(wanted);
 		return { path: wanted, created, ...(created ? {} : { already_existed: true }), separator };

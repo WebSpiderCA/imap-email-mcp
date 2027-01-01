@@ -1145,16 +1145,92 @@ describe("bulk mark and move on servers that refuse or drop part of it (B7)", ()
 		});
 	});
 
-	it("a permanent delete of an email that is gone at that moment is done: it is out of the folder", async () => {
+	it("a permanent delete of an email that is gone at that moment isn't called done: it may be in another folder", async () => {
 		await withServer(
 			"plain",
 			["UIDPLUS", takenBefore("UID STORE", 15)],
 			async (mcp) => {
-				const res = await call(mcp, "delete_email", { uid: 15, permanent: true });
-				assert.equal(res.deleted, true);
+				const { error } = await call(mcp, "delete_email", { uid: 15, permanent: true });
+				assert.match(
+					error,
+					/^Error: UID 15 is gone from "INBOX": another program .* wasn't deleted for good by this call/,
+				);
 			},
 			{ ALLOW_PERMANENT_DELETE: "true" },
 		);
+	});
+
+	it("a permanent delete removes nothing when it can't see the email flagged", async () => {
+		await withServer(
+			"plain",
+			["UIDPLUS", refuse("UID FETCH")],
+			async (mcp, port) => {
+				const res = await call(mcp, "delete_email", { uid: 15, permanent: true });
+				assert.deepEqual([res.deleted, res.partial], [false, true]);
+				assert.match(res.source_message as string, /^flagged \\Deleted but not removed: the server didn't say/);
+				assert.ok(port);
+			},
+			{ ALLOW_PERMANENT_DELETE: "true" },
+		);
+	});
+
+	it("no other email goes when the server takes UIDPLUS back in the middle of a permanent delete", async () => {
+		const sent: string[] = [];
+		const takesBack: MockPlugin = (server) => {
+			const store = server.getCommandHandler("UID STORE") as CommandHandler;
+			server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
+				connection.socket.write("* CAPABILITY IMAP4rev1\r\n");
+				return store(connection, parsed, data, callback);
+			});
+		};
+		await withServer(
+			"plain",
+			["UIDPLUS", takesBack, recordCommands(["EXPUNGE", "UID EXPUNGE"], sent)],
+			async (mcp, port) => {
+				const before = (await inspect(port, "INBOX")).length;
+				const res = await call(mcp, "delete_email", { uid: 15, permanent: true });
+				assert.deepEqual([res.deleted, res.partial], [false, true]);
+				assert.match(res.source_message as string, /^flagged \\Deleted but not removed/);
+				assert.deepEqual([sent, (await inspect(port, "INBOX")).length], [[], before]);
+			},
+			{ ALLOW_PERMANENT_DELETE: "true" },
+		);
+	});
+
+	it("a copy that nothing confirms isn't followed by a removal", async () => {
+		for (const args of [{ uid: 15 }, { uids: [15, 17] }]) {
+			const stored: string[] = [];
+			const plugins = [takenBefore("UID COPY", 15), refuse("UID FETCH"), recordCommands(["UID STORE"], stored)];
+			await withServer("plain", plugins, async (mcp) => {
+				const res = await call(mcp, "move_email", { ...args, target_folder: LAYOUTS.plain.archive });
+				const said = "uid" in args ? res.error : (res.failed?.[15] as string);
+				assert.match(
+					said,
+					/OK to the copy of UID 15, but it couldn't be checked .* Nothing was removed from its folder/,
+				);
+				if (!("uid" in args)) assert.deepEqual([res.moved, res.not_attempted], [[], [17]]);
+				assert.deepEqual(stored, []);
+			});
+		}
+	});
+
+	it("mark_email says which emails it couldn't look up again", async () => {
+		let searches = 0;
+		await withServer("plain", [refuse("UID SEARCH", () => ++searches === 2, "busy")], async (mcp) => {
+			const res = await call(mcp, "mark_email", { uids: [13, 15], flagged: true });
+			assert.deepEqual(
+				[res.updated, res.not_checked],
+				[
+					[13, 15],
+					[13, 15],
+				],
+			);
+			assert.match(res.reason as string, /^it couldn't be checked that the emails were still there: .*busy/);
+		});
+		await withServer("plain", [], async (mcp) => {
+			const res = await call(mcp, "mark_email", { uids: [13, 15], flagged: true });
+			assert.deepEqual([res.updated, res.not_checked, res.reason], [[13, 15], undefined, undefined]);
+		});
 	});
 
 	it("marking an email that is gone at that moment is an error for one uid, and not_updated for uids (B139)", async () => {

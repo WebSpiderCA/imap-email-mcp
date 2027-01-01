@@ -12,7 +12,7 @@ import { getErrorField, getErrorMessage, ImapError, InputError } from "./errors.
 import { openFolder } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { hasCap, searchUids } from "./imapClient.ts";
-import { askedToWait, serverSaid, wasRefused, withWords } from "./refusals.ts";
+import { askedToWait, lostError, messageWithoutAdvice, serverSaid, wasRefused, withWords } from "./refusals.ts";
 
 /**
  * A failed tryMove as moveMany's catch reads it: tryMove's own errors are ImapErrors marked `isWorded: true`, and
@@ -48,6 +48,34 @@ const notSeenMoved = (uid: number, target: string): Error =>
 		),
 		{ isWorded: true, isGone: true },
 	);
+
+/**
+ * Look whether a message is still in its folder, after an OK to its COPY that doesn't give the copy's UID: then it was there for the
+ * COPY too.
+ *
+ * @param client The connected client, with the source folder open.
+ * @param uid The message's UID.
+ * @param target The folder it was copied to.
+ * @return A promise that resolves when it is. Rejects with notSeenMoved's error when it is gone; and when it can't be looked up, with
+ *   an ImapError that ends a bulk move: what nothing says to be copied must not be removed.
+ */
+async function assertCopied(client: ImapFlow, uid: number, target: string): Promise<void> {
+	let isThere: unknown;
+	try {
+		isThere = await client.fetchOne(String(uid), { uid: true }, { uid: true });
+	} catch (err) {
+		const why = messageWithoutAdvice(lostError(client, err));
+		throw Object.assign(
+			new ImapError(
+				`The server answered OK to the copy of UID ${uid}, but it couldn't be checked that the email was still there (${why}). ` +
+					`Nothing was removed from its folder. The copy may be in "${target}": look there before you move it again`,
+				{ cause: err },
+			),
+			{ isWorded: true, stop: true },
+		);
+	}
+	if (!isThere) throw notSeenMoved(uid, target);
+}
 
 /** Whether an error of moveOne is notSeenMoved's. */
 export const isNotSeenMoved = (err: unknown): boolean => getErrorField(err, "isGone") === true;
@@ -93,6 +121,28 @@ async function tryRemove(client: ImapFlow, uid: number): Promise<Exclude<Origina
 	if (!ok && (!client.usable || askedToWait(client, "STORE"))) return "not-flagged";
 	// The server says OK to a STORE on a message that is gone too, and may say NO because it is.
 	return originalState(client, uid, ok ? "flagged-deleted" : "not-flagged");
+}
+
+/** purgeOne's outcomes: removeOne's; `gone`, when the message wasn't there; and `not-checked`, flagged as far as is known. */
+type PurgeOutcome = OriginalState | "gone" | "not-checked";
+
+/**
+ * Remove one message for good, as removeOne does, once it is seen to have the \\Deleted flag. The server says OK to a flag and to an
+ * EXPUNGE of a message that another program has just moved away too, and that one isn't deleted.
+ *
+ * @param client The connected client, with the message's folder open read-write, on a server with UIDPLUS.
+ * @param uid The message's UID, already through parseUid.
+ * @return A promise of what became of it. Rejects as removeOne rejects.
+ */
+export async function purgeOne(client: ImapFlow, uid: number): Promise<PurgeOutcome> {
+	const isFlagged = await client.messageFlagsAdd(String(uid), ["\\Deleted"], { uid: true });
+	if (!isFlagged && askedToWait(client, "STORE")) return "not-flagged";
+	const state = await originalState(client, uid, "not-checked");
+	if (!client.usable) return "unknown";
+	if (state === "removed") return "gone";
+	if (isFlagged && state === "flagged-deleted") return removeOne(client, uid);
+	// An OK without the flag is a refusal too: then nothing was changed.
+	return isFlagged && state === "not-checked" ? state : state === "not-checked" ? "not-flagged" : state;
 }
 
 /**
@@ -229,7 +279,7 @@ async function tryMove(client: ImapFlow, uid: number, target: string): Promise<M
 	// The copy exists now: a refusal, or a connection lost from here on, is reported instead of thrown, so a retry can't
 	// duplicate the message.
 	const newUid = res.uidMap?.get?.(uid) || null;
-	if (!newUid && (await originalState(client, uid)) === "removed") throw notSeenMoved(uid, target);
+	if (!newUid) await assertCopied(client, uid, target);
 	try {
 		return { newUid, original: await removeOne(client, uid) };
 	} catch (err) {
