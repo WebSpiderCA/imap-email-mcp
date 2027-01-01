@@ -90,6 +90,11 @@ const BOB = "bob@smoke.example";
 /** A red dot, as a PNG. */
 const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
 
+/** The server's whole refusal at SEND_LIMIT: an error that only has the setting's name in it is another one. */
+const LIMIT_REFUSAL = new RegExp(
+	`^(?:Error: )?This account's sending login has sent \\d+ emails? within an hour, and SEND_LIMIT is ${SENDS}: nothing was sent\\.`,
+);
+
 /** What this script itself has to say, in its own words: the only error whose text is printed. */
 class Finding extends Error {}
 
@@ -260,6 +265,10 @@ class SmokeRun {
 	/** The names that create_folder was asked for, as paths; and those of them that it made and said so. */
 	#asked = [];
 	#folders = [];
+	/** The name of each of them, without what the mail server puts before it, which can have the user's name in it. */
+	#names = new Map();
+	/** The whole subject of each email and draft that a tool was asked to make. */
+	#subjectsAsked = new Set();
 	/** The subject of each email that this run made, by its Message-ID. */
 	#own = new Map();
 	/** The account's own Drafts, Sent and Trash, as found on the test's own connection; null for one that it doesn't have. */
@@ -397,10 +406,10 @@ class SmokeRun {
 	 * folder that it was moved from.
 	 *
 	 * @param folder The folder.
-	 * @return A promise of their UIDs, the lowest first.
+	 * @return As #readMarked.
 	 */
 	async #find(folder) {
-		return (await this.#read(folder)).filter(({ flags }) => !flags.has("\\Deleted")).map(({ uid }) => uid);
+		return (await this.#read(folder)).filter(({ flags }) => !flags.has("\\Deleted"));
 	}
 
 	/**
@@ -416,6 +425,7 @@ class SmokeRun {
 	async #saveDraft(name, args, subject) {
 		const folder = this.#special.drafts;
 		if (!folder) throw new Finding("the account has no Drafts folder that can be found, so it isn't tried");
+		this.#subjectsAsked.add(subject);
 		const { uidNext } = await withImap(this.#config, (imap) => imap.status(folder, { uidNext: true }));
 		let saved;
 		let result;
@@ -482,6 +492,7 @@ class SmokeRun {
 				const wanted = await withImap(this.#config, (imap) => resolveFolder(imap, name));
 				if (await this.#isListed(wanted)) throw new Finding(`there is a folder ${name} already, so it isn't used`);
 				this.#asked.push(wanted);
+				this.#names.set(wanted, name);
 				const { path, created } = await this.#call("create_folder", { path: name });
 				if (path !== wanted) throw new Finding(`the answer has another folder, so it isn't used. Look for ${name}`);
 				if (created) this.#folders.push(path);
@@ -643,9 +654,41 @@ class SmokeRun {
 			// Without a draft of its own this has no UID, which the tool refuses.
 			uid = undefined;
 			({ uid } = await this.#saveDraft("update_draft", { uid: before, body: "Second." }, subject));
+			if ((await this.#find(this.#special.drafts)).some((row) => row.uid === before))
+				throw new Finding("the draft as it was is still there, beside the new one");
 			return true;
 		});
-		await this.#check("get_draft", async () => (await this.#call("get_draft", { uid })).text.trim() === "Second.");
+		await this.#check("get_draft: the new text, and the file as before", async () => {
+			const { text, attachments } = await this.#call("get_draft", { uid });
+			return text.trim() === "Second." && attachments.length === 1 && attachments[0].filename === "note.txt";
+		});
+	}
+
+	/**
+	 * Send an email with a tool, and look for its copy in Sent when the tool says that it saved one.
+	 *
+	 * @param name The tool.
+	 * @param args Its arguments.
+	 * @param subject The email's whole subject.
+	 * @return A promise of whether it was sent and nothing after it failed. It rejects when the tool gave an error: the email may have
+	 *   been sent all the same.
+	 */
+	async #send(name, args, subject) {
+		this.#subjectsAsked.add(subject);
+		const result = await this.#call(name, args).catch((err) => {
+			throw new Finding(`${describeError(err)}. It may have been sent all the same`);
+		});
+		if (result.message_id) this.#own.set(result.message_id, subject);
+		if (!result.sent) return false;
+		this.#sent++;
+		const copy = String(result.sent_copy);
+		if (copy.startsWith("saved to ")) {
+			const { sent } = this.#special;
+			if (!sent || !(await this.#find(sent)).some(({ envelope }) => envelope.messageId === result.message_id))
+				throw new Finding("it was sent, but its copy isn't in Sent as the answer says");
+		} else if (!copy.startsWith("skipped")) throw new Finding("it was sent, but no copy was saved in Sent");
+		if (result.partial) throw new Finding("it was sent, but its draft may still be in Drafts");
+		return true;
 	}
 
 	/** Try the tools that send, to the account's own address only. */
@@ -653,24 +696,19 @@ class SmokeRun {
 		const to = getOwnAddress(this.#config);
 		await this.#check("send_email", async () => {
 			const subject = `${this.#mark} sent`;
-			const { sent, message_id: id } = await this.#call("send_email", { to, subject, body: "Sent by the smoke test." });
-			if (id) this.#own.set(id, subject);
-			if (sent) this.#sent++;
-			return sent;
+			return this.#send("send_email", { to, subject, body: "Sent by the smoke test." }, subject);
 		});
 		await this.#check("send_draft", async () => {
 			const subject = `${this.#mark} sent draft`;
 			const { uid } = await this.#saveDraft("create_draft", { to, subject, body: "The same." }, subject);
 			await this.#checkRecipient(uid, to);
-			const { sent, message_id: id } = await this.#call("send_draft", { uid });
-			if (id) this.#own.set(id, subject);
-			if (sent) this.#sent++;
-			return sent;
+			return this.#send("send_draft", { uid }, subject);
 		});
 		await this.#check("send_email: no more than SEND_LIMIT allows", async () => {
 			// Below the limit this one would be sent.
 			if (this.#sent < SENDS) throw new Finding("not tried, since fewer emails were sent than the limit allows");
 			const args = { to, subject: `${this.#mark} too many`, body: "This must not be sent." };
+			this.#subjectsAsked.add(args.subject);
 			const refusal = await this.#call("send_email", args).then(
 				() => {
 					this.#sent++;
@@ -678,7 +716,7 @@ class SmokeRun {
 				},
 				(err) => err.message,
 			);
-			return refusal.includes("SEND_LIMIT");
+			return LIMIT_REFUSAL.test(refusal);
 		});
 		await this.#check("what was sent arrived", async () => {
 			if (await this.#waitFor("INBOX", this.#sent)) return true;
@@ -690,7 +728,7 @@ class SmokeRun {
 
 	/**
 	 * Move everything that this run made to Trash, and delete its two folders if they are empty then. One that create_folder made without
-	 * saying so is named, and left.
+	 * saying so is named, and left. So is an email whose Message-ID no tool said: that it is the test's can't be seen for certain.
 	 */
 	async #cleanUp() {
 		const { drafts, sent } = this.#special;
@@ -700,12 +738,26 @@ class SmokeRun {
 			await this.#check(
 				`clean-up: ${this.#folders.includes(folder) ? "a test folder" : (PLACE_NAMES.find(([kind]) => this.#special[kind] === folder)?.[1] ?? "INBOX")}`,
 				async () => {
-					const uids = await this.#find(folder);
+					const rows = await this.#find(folder);
+					const uids = rows.map(({ uid }) => uid);
 					for (let i = 0; i < uids.length; i += MAX_BULK)
 						await this.#call("delete_email", { folder, uids: uids.slice(i, i + MAX_BULK) });
 					// Also what a mail server without MOVE left there, flagged as deleted.
 					const { length } = await this.#read(folder);
 					if (length) throw new Finding(`${length} of the test's emails are still there, maybe marked as deleted`);
+					if (rows.length) {
+						// By their IDs and not by their number: Gmail has an email that was copied only once in Trash.
+						const inTrash = new Set((await this.#find(this.#special.trash)).map(({ envelope }) => envelope.messageId));
+						const lost = rows.filter(({ envelope }) => !inTrash.has(envelope.messageId)).length;
+						if (lost) throw new Finding(`${lost} of the test's emails went from here, but aren't in Trash`);
+					}
+					const isUnclear = ({ flags, envelope }) =>
+						this.#subjectsAsked.has(envelope.subject) && !flags.has("\\Deleted");
+					const unclear = (await this.#readMarked(folder)).filter(isUnclear).length;
+					if (unclear)
+						throw new Finding(
+							`${unclear} with a subject of the test may be its own, but no tool said so. Look at it by hand`,
+						);
 					return true;
 				},
 			);
@@ -713,12 +765,12 @@ class SmokeRun {
 		for (const folder of this.#asked.filter((path) => !this.#folders.includes(path))) {
 			if (await this.#isListed(folder).catch(() => true))
 				await this.#check("clean-up: a test folder that create_folder didn't say it made", () => {
-					throw new Finding(`${folder} may be left. Look at it by hand`);
+					throw new Finding(`${this.#names.get(folder)} may be left. Look at it by hand`);
 				});
 		}
 		for (const folder of this.#folders) {
 			if (process.env.SMOKE_KEEP_FOLDERS === "true")
-				console.log(`left  ${folder}, which is empty unless a line above says so`);
+				console.log(`left  ${this.#names.get(folder)}, which is empty unless a line above says so`);
 			else await this.#check("clean-up: a test folder is deleted", () => this.#deleteFolder(folder));
 		}
 	}
@@ -730,17 +782,17 @@ class SmokeRun {
 	 * @return A promise of true. It rejects with the folder's name when it may be left, such as when there is still an email in it.
 	 */
 	async #deleteFolder(folder) {
+		const name = this.#names.get(folder);
 		return withImap(this.#config, async (imap) => {
 			const { messages } = await imap.status(folder, { messages: true });
-			if (messages !== 0)
-				throw new Finding(`${folder} still has ${messages} emails, so it was left. Look at it by hand`);
+			if (messages !== 0) throw new Finding(`${name} still has ${messages} emails, so it was left. Look at it by hand`);
 			await imap.mailboxDelete(folder);
 			if ((await imap.list()).some((box) => box.path === folder))
-				throw new Finding(`${folder} is still there after it was deleted. Look at it by hand`);
+				throw new Finding(`${name} is still there after it was deleted. Look at it by hand`);
 			return true;
 		}).catch((err) => {
 			if (err instanceof Finding) throw err;
-			throw new Finding(`${folder} may be left: ${describeError(err)}. Look at it by hand`);
+			throw new Finding(`${name} may be left: ${describeError(err)}. Look at it by hand`);
 		});
 	}
 

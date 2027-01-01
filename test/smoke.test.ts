@@ -243,6 +243,9 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 		["flagged ignored", "mark_email: read and flagged"],
 		["empty INBOX", "list_emails: the INBOX"],
 		["deleted elsewhere", "delete_email: to Trash"],
+		["a draft added, not replaced", "update_draft"],
+		["a draft without its file", "get_draft: the new text, and the file as before"],
+		["cleaned up elsewhere", "clean-up: a test folder"],
 		["no folders", null],
 	] as const) {
 		it(`finds the fault "${wrong}", and touches nothing of the owner's`, async (t) => {
@@ -288,6 +291,80 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 			for (const folder of await testFolders(mail.port)) assert.ok(output.includes(`${folder} may be left`), output);
 		});
 	}
+
+	/** Whether an APPEND is to Sent. */
+	const isToSent = (data: string): boolean => data.includes(LAYOUTS.gmail.sent);
+
+	for (const [wrong, what, settings, plugins, line] of [
+		[
+			"a lost answer",
+			"the send",
+			{},
+			[],
+			/^FAIL {2}send_email {2}\(no connection\. It may have been sent all the same;/m,
+		],
+		[
+			"a lost answer",
+			"what is left",
+			{},
+			[],
+			/^FAIL {2}clean-up: Sent {2}\(1 with a subject of the test may be its own, but no tool/m,
+		],
+		["another error at the limit", "the limit", {}, [], /^FAIL {2}send_email: no more than SEND_LIMIT allows/m],
+		[
+			"no copy in Sent",
+			"the answer says there is one",
+			{ SMTP_SAVE_SENT: "false" },
+			[],
+			/^FAIL {2}send_email {2}\(.* its copy isn't in Sent as/m,
+		],
+		[
+			"no folders",
+			"send_email's copy refused",
+			{},
+			[refuse("APPEND", isToSent)],
+			/^FAIL {2}send_email {2}\(.* no copy was saved in Sent;/m,
+		],
+		[
+			"no folders",
+			"send_draft's copy refused",
+			{},
+			[refuse("APPEND", isToSent)],
+			/^FAIL {2}send_draft {2}\(.* no copy was saved in Sent;/m,
+		],
+	] as const) {
+		it(`when it sends, finds "${wrong}" (${what})`, async (t) => {
+			const mail = await startMail({ plugins: [...plugins] });
+			t.after(mail.close);
+			const smtp = await startSmtp({});
+			t.after(() => smtp.server.close());
+			const { status, output } = await runSmoke({
+				...envFor(mail.port, { IMAP_USER: LOGIN }),
+				...sendEnv(smtp),
+				...settings,
+				SMOKE_ACCOUNT: "default",
+				SMOKE_SEND: "true",
+				SMOKE_WAIT_MS: "1",
+				WRONG: wrong,
+			});
+			assert.equal(status, 1);
+			assert.match(output, line);
+			assert.equal(smtp.received.length, 2);
+			assert.doesNotMatch(output, /@/);
+		});
+	}
+
+	it("names its folders without what the mail server puts before them", async (t) => {
+		const mail = await startMail({ layout: "plain" });
+		t.after(mail.close);
+		const { output } = await runSmoke({
+			...envFor(mail.port, { IMAP_USER: LOGIN }),
+			SMOKE_ACCOUNT: "default",
+			SMOKE_KEEP_FOLDERS: "true",
+		});
+		assert.equal(output.match(/^left {2}imap-email-mcp-smoke-\d+(-2)?,/gm)?.length, 2, output);
+		assert.ok((await testFolders(mail.port)).every((folder) => folder.startsWith("INBOX.")));
+	});
 
 	it("says that a folder is still there when the mail server only said that it deleted it", async (t) => {
 		const mail = await startMail({

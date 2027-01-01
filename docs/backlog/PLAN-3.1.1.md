@@ -282,6 +282,7 @@ None yet.
 | D104 | 2027-01-01 | Claude: a refused `MOVE` is still tried again as a `COPY` when the email is in its folder. A server that copies and then refuses would give two copies, but RFC 6851 (section 3.3) says that it should not, none is known that does, and nothing tells it apart. |
 | D105 | 2027-01-01 | Claude: an entry of `MOVE_TARGETS` in double quotes is the name between them, also for one who had a folder with quotes in its very name: the changelog says it. |
 | D106 | 2027-01-01 | The owner ("before each remaining PR please run Pi over it and see what it finds, then omp, then after approved run sol"): pull requests 3 to 6 are read by three models in that order, also the fifth, which was to have no second review. It is a trial of `pi`'s new model. |
+| D107 | 2027-01-01 | Claude: the smoke test takes two risks of a few milliseconds: Drafts numbered anew between its look at a draft and the call, and an email filed in its folder between the look and the folder's deletion. No tool takes more than a UID, and IMAP has no deletion of an empty folder only. |
 
 ## Close
 
