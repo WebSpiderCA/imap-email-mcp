@@ -505,7 +505,7 @@ After a reply has gone out, the server sets `\Answered` on the original and chan
 | `send_email` with `reply_to_uid`     | The one replied to. Not when its folder was numbered anew in the meantime, or it is gone                           | `set`, `may be set: <why>`, or `failed: <why>`                                                                                               |
 | `send_draft`, for a draft of a reply | The one email in `INBOX` with the Message-ID that the draft answers. With none or more than one, nothing is marked | `set`, `not found in INBOX`, `more than one message in INBOX has that Message-ID`, `not set: <why>`, `may be set: <why>`, or `failed: <why>` |
 
-`not set` means that the draft has no ID that a search can take, or that over 500 emails have an ID with this one in it, too many to check. `may be set` means that the connection was lost while the email was being marked, or that the email was gone afterwards.
+`not set` means that the draft has no ID that a search can take, or that over 500 emails have an ID with this one in it, too many to check. `may be set` means that the connection was lost while the email was being marked, that the email was gone afterwards, or that the mail server couldn't be asked whether it was still there.
 
 ### A reply to an email that isn't the newest
 

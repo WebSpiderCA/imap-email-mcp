@@ -15,7 +15,7 @@ export type AuditNotes = {
 	recipients?: number;
 };
 
-/** The notes, by the result that they are about. */
+/** The notes, by the result or the error that they are about. */
 const notes = new WeakMap<object, AuditNotes>();
 
 /**
@@ -30,6 +30,17 @@ export function withAuditNotes<Result extends object>(result: Result, more: Audi
 	return result;
 }
 
-/** A result's notes; none for a result without any. */
+/**
+ * Note for the audit log which folder a call that failed was about.
+ *
+ * @param err What was thrown.
+ * @param folder The folder; undefined when the call didn't come that far.
+ * @return `err`, to throw again.
+ */
+export function withAuditFolder(err: unknown, folder: string | undefined): unknown {
+	return folder !== undefined && typeof err === "object" && err !== null ? withAuditNotes(err, { folder }) : err;
+}
+
+/** The notes of a result, or of an error; none for one without any. */
 export const auditNotesOf = (result: unknown): AuditNotes =>
 	(typeof result === "object" && result !== null ? notes.get(result) : undefined) ?? {};

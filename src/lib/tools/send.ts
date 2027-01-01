@@ -9,7 +9,7 @@ import type { ImapFlow } from "imapflow";
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, OriginalState, ToolArgs, ToolConfig, ToolSpec } from "../../types/index.ts";
-import { auditNotesOf, withAuditNotes } from "../auditNotes.ts";
+import { auditNotesOf, withAuditFolder, withAuditNotes } from "../auditNotes.ts";
 import { attachedList, outboxAttachments } from "../attachments.ts";
 import {
 	attachFiles,
@@ -393,9 +393,11 @@ export const sendHandlers = {
 		// Set once the draft is sent and everything after it is done, or the send failed: withImap may still reject with
 		// another error, closing the connection.
 		const done: { result?: SendDraftResult; failed?: { error: unknown } } = {};
+		let drafts: string | undefined;
 		try {
 			return await withImapChange(config, async (client: ImapFlow): Promise<SendDraftResult> => {
 				const folder = await requireSpecialFolder(client, config, "drafts");
+				drafts = folder;
 				// Read-only for the fetch: nothing about the draft changes unless the send succeeds.
 				const box = await openFolder(client, folder, { readOnly: true });
 				await assertExists(client, uid, folder);
@@ -503,8 +505,8 @@ export const sendHandlers = {
 			});
 		} catch (err) {
 			// The send's own error first: "unknown whether it was sent" must reach the caller.
-			if (done.failed) throw done.failed.error;
-			if (!done.result) throw err;
+			if (done.failed) throw withAuditFolder(done.failed.error, drafts);
+			if (!done.result) throw withAuditFolder(err, drafts);
 			// The draft is sent: a connection that failed to close is reported, not thrown.
 			const result: SendDraftResult = { ...done.result, disconnect: `failed: ${messageWithoutAdvice(err)}` };
 			return withAuditNotes(result, auditNotesOf(done.result));

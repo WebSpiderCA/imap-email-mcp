@@ -252,7 +252,7 @@ export function auditFields(call: AuditedCall, time: Date): Record<string, unkno
 	const { account, tool } = call;
 	const args = argsFor(tool, call.args);
 	const result = fieldsOf(call.result);
-	const notes = auditNotesOf(call.result);
+	const notes = { ...auditNotesOf(call.error), ...auditNotesOf(call.result) };
 	const newUid = result.new_uid ?? (result.created ? result.uid : undefined);
 	return {
 		time: time.toISOString(),

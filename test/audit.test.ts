@@ -124,8 +124,15 @@ describe("the audit log (B88)", () => {
 	it("an empty group in a draft is no recipient", async () => {
 		const to = ["a@x.com", ...Array.from({ length: 60 }, (_, i) => `Group number ${i}:;`)].join(", ");
 		assert.equal((await lineOf("create_draft", { to, subject: "s", body: "b" })).line.recipients, 1);
-		const { line } = await lineOf("create_draft", { to: "Nobody:;", subject: "s", body: "b" });
-		assert.equal(line.recipients, undefined);
+		const { line, result } = await lineOf("create_draft", { to: "Nobody:;", subject: "s", body: "b" });
+		assert.deepEqual([(result as { created?: boolean }).created, line.recipients], [true, undefined], result.error);
+	});
+
+	it("names the folder of a draft also when it wasn't sent, changed or made", async () => {
+		for (const tool of ["send_draft", "update_draft"] as const) {
+			const { line } = await lineOf(tool, { uid: 999, ...(tool === "update_draft" ? { body: "x" } : {}) });
+			assert.deepEqual([line.outcome, line.folder, line.uid], ["refused", "[Gmail]/Drafts", 999], tool);
+		}
 	});
 
 	it("names the folder that was made, with its blanks", async () => {
@@ -425,7 +432,7 @@ describe("AUDIT_LOG_DIR (B88)", () => {
 		const one = envFor((imap.address() as AddressInfo).port);
 		const env: Record<string, string> = { AUDIT_LOG_DIR: dir, IMAP_1_NAME: "work", IMAP_2_NAME: "home" };
 		for (const [name, value] of Object.entries(one))
-			for (const n of [1, 2]) env[name.replace("_", `_${n}_`)] = String(value);
+			for (const n of [1, 2]) env[`IMAP_${n}_${name.replace(/^IMAP_/, "")}`] = String(value);
 		const mcp = await connectMcp(env);
 		try {
 			for (const account of ["work", "home"]) await call(mcp, "create_folder", { account, path: `For ${account}` });

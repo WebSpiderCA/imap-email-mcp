@@ -30,3 +30,7 @@ An email takes its place in the limit before it is sent, and its hour starts whe
 ## Tests
 
 A test for each point in `test/audit.test.ts`, `test/drafts.test.ts`, `test/recipients.test.ts`, `test/sendas.test.ts` and `test/sendlimit.test.ts`. The last 16 lines are out of `KNOWN` in `test/thingsgowrong.test.ts`: it is empty now.
+
+## Review
+
+**First review** (4bb5246): two defects and six nits, all fixed. `EMAIL_FROM` with a quote mark in the name and another one after it stopped the start, which 3.1.0 took; and `update_draft` still dropped a Reply-To that is an empty group or `<>`. The audit log names Drafts now also when a draft wasn't sent, changed or made. `pi` didn't read this one: the owner ended that trial.

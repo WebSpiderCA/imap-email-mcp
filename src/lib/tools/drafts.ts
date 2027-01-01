@@ -12,7 +12,7 @@ import type { MailComposerAttachment, MailComposerOptions } from "nodemailer/lib
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, Fits, OriginalState, ToolConfig, ToolSpec } from "../../types/index.ts";
-import { withAuditNotes } from "../auditNotes.ts";
+import { withAuditFolder, withAuditNotes } from "../auditNotes.ts";
 import { attachedList, filesInText, keptAttachments, outboxAttachments } from "../attachments.ts";
 import {
 	addressOf,
@@ -47,7 +47,7 @@ import {
 import { requireSpecialFolder, withImap, withImapChange } from "../imapClient.ts";
 import { textOfHtml } from "../mailText.ts";
 import type { HtmlSkipReason } from "../mailText.ts";
-import { MAX_READ_MIB, publicMessage, readMessage, unreadEntries } from "../message.ts";
+import { headerValues, MAX_READ_MIB, publicMessage, readMessage, unreadEntries } from "../message.ts";
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
 import { originalMessage, removeOne } from "../move.ts";
@@ -232,6 +232,20 @@ const textFromHtml = (text: string, reason: HtmlSkipReason | undefined): string 
 /** Kept or removed attachments as a result lists them. */
 const attachmentEntries = (list: ReturnType<typeof keptAttachments>): KeptDraftAttachment[] =>
 	list.map((a) => ({ filename: a.filename || undefined, size: a.content.length }));
+
+/**
+ * A stored draft's Reply-To that has an entry without an address or a name, such as `<>` or a group without members, which
+ * would be left out of the new version.
+ *
+ * @param draft The draft as mailparser parsed it.
+ * @return The header's text; undefined when each entry has an address, and without the header or with a blank one.
+ */
+function withoutAddress(draft: ParsedMail): string | undefined {
+	const entries = (draft.replyTo?.value ?? []).flatMap((entry) => (entry.group?.length ? entry.group : [entry]));
+	return entries.some((entry) => !entry.address)
+		? headerValues(draft, "reply-to").find((text) => text !== "")
+		: undefined;
+}
 
 /** The empty list keptAddresses adds a header's address objects to: a typed `[]`, never changed. */
 const NO_ADDRESS_OBJECTS: readonly AddressObject[] = [];
@@ -555,28 +569,34 @@ export const draftHandlers = {
 		const forward = forwardOptions(args);
 		// Read once, before connecting: the draft is built from these bytes.
 		const files = outboxAttachments(config, args);
-		return withImapChange(config, async (client: ImapFlow): Promise<CreatedDraft> => {
-			const mail = attachFiles(await draftFromArgs(client, config, args, forward, files), files);
-			const folder = await requireSpecialFolder(client, config, "drafts");
-			const raw = await buildRaw(mail, { keepBcc: true });
-			checkMessageSize(raw, files, mail.forwardedAttachments?.length);
-			const addresses = await savedAddresses(raw);
-			const refused = `Server refused to save the draft in "${folder}"`;
-			const res = await saveDraft(client, folder, { raw, date: mail.date }, refused);
-			const result: CreatedDraft = {
-				created: true,
-				folder,
-				uid: res.uid ?? null,
-				subject: shortText(mail.subject, MAX_READ_SUBJECT) ?? "",
-				...senderResult(config, mail.from),
-				...addresses.shown,
-				...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
-				...replyResult(mail),
-				...forwardedResult(mail),
-				...(files ? { attachments: attachedList(files) } : {}),
-			};
-			return withAuditNotes(result, { recipients: addresses.count });
-		});
+		let drafts: string | undefined;
+		try {
+			return await withImapChange(config, async (client: ImapFlow): Promise<CreatedDraft> => {
+				const mail = attachFiles(await draftFromArgs(client, config, args, forward, files), files);
+				const folder = await requireSpecialFolder(client, config, "drafts");
+				drafts = folder;
+				const raw = await buildRaw(mail, { keepBcc: true });
+				checkMessageSize(raw, files, mail.forwardedAttachments?.length);
+				const addresses = await savedAddresses(raw);
+				const refused = `Server refused to save the draft in "${folder}"`;
+				const res = await saveDraft(client, folder, { raw, date: mail.date }, refused);
+				const result: CreatedDraft = {
+					created: true,
+					folder,
+					uid: res.uid ?? null,
+					subject: shortText(mail.subject, MAX_READ_SUBJECT) ?? "",
+					...senderResult(config, mail.from),
+					...addresses.shown,
+					...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
+					...replyResult(mail),
+					...forwardedResult(mail),
+					...(files ? { attachments: attachedList(files) } : {}),
+				};
+				return withAuditNotes(result, { recipients: addresses.count });
+			});
+		} catch (err) {
+			throw withAuditFolder(err, drafts);
+		}
 	},
 
 	/**
@@ -628,8 +648,10 @@ export const draftHandlers = {
 		// A draft that is being sent isn't replaced, nor sent while it is replaced: a copy that looks unsent would be left.
 		const claim = sentDrafts.claimUid(config, uid, "update");
 		let claimed: ContentClaim | undefined;
+		let drafts: string | undefined;
 		const work = withImapChange(config, async (client: ImapFlow): Promise<UpdatedDraft> => {
 			const folder = await requireSpecialFolder(client, config, "drafts");
+			drafts = folder;
 			const old = await readMessage(client, folder, uid, {
 				maxChars: Infinity,
 				includeHtml: true,
@@ -648,7 +670,7 @@ export const draftHandlers = {
 			const keptFields = (["to", "cc", "bcc"] as const).filter((field) => !recipients[field]);
 			refuseNameless(p, uid, keptFields, "the draft is unchanged");
 			const replyTo = keptAddresses(p.replyTo);
-			const lost = unreadEntries(p, "replyTo")[0] ?? findUnwritable({ to: replyTo });
+			const lost = unreadEntries(p, "replyTo")[0] ?? withoutAddress(p) ?? findUnwritable({ to: replyTo });
 			if (lost !== undefined) {
 				throw new InputError(
 					`Draft UID ${uid} has ${JSON.stringify(shortText(lost, MAX_QUOTED_NAME))} in Reply-To, which can't be read as an address; ` +
@@ -789,6 +811,12 @@ export const draftHandlers = {
 			};
 			return withAuditNotes(result, { recipients: saved.count });
 		});
-		return work.finally(() => sentDrafts.release(claim, claimed));
+		try {
+			return await work;
+		} catch (err) {
+			throw withAuditFolder(err, drafts);
+		} finally {
+			sentDrafts.release(claim, claimed);
+		}
 	},
 };

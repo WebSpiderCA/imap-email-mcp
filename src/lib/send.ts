@@ -109,13 +109,14 @@ async function setAnswered(client: AnsweredClient, uid: number, folder: string):
  * B25: set \Answered on the original a sent reply answered (send_email's reply_to_uid): `target` is replyContext's
  * { folder, uid, uidValidity, path }. The folder is opened read-write; another folder under that name, a changed UIDVALIDITY
  * (the UID may now be another message) or a UID no longer there flags nothing. Then one UID STORE +FLAGS (\Answered) on that one UID: the other
- * flags are left as they are. 'set', or 'failed: <why>'. Never throws: the mail has already gone out.
+ * flags are left as they are. 'set', 'may be set: <why>', or 'failed: <why>'. Never throws: the mail has already gone out.
  *
  * @param client The connected client; the target's folder is opened read-write on it.
  * @param target The original: its folder, its UID (through parseUid before anything is sent, so only a single
  *   validated UID reaches the SEARCH and the STORE) and its folder's UIDVALIDITY when it was read (undefined: the server
  *   gave none), and its path then (the same).
- * @return A promise of `set` once the STORE succeeded; else `failed: <why>`: the folder is another one, the UIDVALIDITY (compared as text)
+ * @return A promise of `set` once the STORE succeeded and the email is still there; `may be set: <why>` when one of these isn't
+ *   known (setAnswered); else `failed: <why>`: the folder is another one, the UIDVALIDITY (compared as text)
  *   changed, the UID is no longer in the folder, or the server refused the flag, each in its own sentence; and
  *   `failed: <the error's message>` (or the thrown value as `String` writes it) when parseUid refuses the UID, the
  *   open, SEARCH or STORE fails, or `target` is null or undefined. Never rejects.
@@ -154,17 +155,18 @@ const ANSWERED_BATCH = 100;
  * done). Its first ID must pass get_thread's THREAD_ID before it reaches a SEARCH; then UID SEARCH HEADER Message-ID
  * in INBOX, opened read-write, and of what it finds (a substring match, at most MAX_ANSWERED_MATCHES, read
  * ANSWERED_BATCH at a time) only the messages whose Message-ID is exactly that ID count. Exactly one: UID STORE +FLAGS
- * (\Answered) on it ('set', or 'failed: <why>'); none, more than one or too many matches to check: nothing is flagged
+ * (\Answered) on it ('set', 'may be set: <why>', or 'failed: <why>'); none, more than one or too many matches to check: nothing is flagged
  * and the result says why. Never throws: the mail has already gone out.
  *
  * @param client The connected client; INBOX is opened read-write on it.
- * @param parsed The draft as mailparser parsed its headers: `headers` (whether In-Reply-To is there) and `inReplyTo`
- *   (else the header's value). The draft's text is untrusted: its ID is only matched (THREAD_ID) and compared.
+ * @param parsed The draft as mailparser parsed its headers: `headers` (whether In-Reply-To is there), `headerLines` (the
+ *   header as it is written, for an ID that mailparser would decode) and `inReplyTo` (else the header's value). The draft's text is untrusted: its ID is only matched (THREAD_ID) and compared.
  * @return A promise of undefined when there are no headers or no In-Reply-To header (nothing is sent); `not set: the
  *   draft's In-Reply-To is not a Message-ID that can be searched for` when its first ID is missing or fails THREAD_ID
  *   (nothing is sent); `not set: more than MAX_ANSWERED_MATCHES ...` when the SEARCH finds more; `not found in
  *   INBOX` or `more than one message in INBOX has that Message-ID` when no or several envelopes have exactly that ID
- *   (a duplicated or unasked-for row never counts: fetchByUid); `set` once the STORE on the one match succeeded,
+ *   (a duplicated or unasked-for row never counts: fetchByUid); `set` once the STORE on the one match succeeded, `may be set: <why>` as
+ *   setAnswered says it,
  *   `failed: the server refused to set the flag` when it is refused; `failed: <the error's message>` (or the thrown
  *   value as `String` writes it) when the open, SEARCH, FETCH or STORE fails, or the match's UID fails parseUid.
  *   Rejects with TypeError, before anything is sent, when `parsed` is null or undefined, its `headers` is set but not

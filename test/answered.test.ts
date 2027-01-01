@@ -431,6 +431,12 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 			assert.deepEqual({ ...now, 5: before[5] }, before, "no other message changed");
 		});
 
+		it("finds an original whose Message-ID looks like an encoded word", async () => {
+			const id = "<=?UTF-8?Q?project?=@example.com>";
+			await appendRaw(port, "INBOX", `From: a@example.com\r\nSubject: odd id\r\nMessage-ID: ${id}\r\n\r\nx`, []);
+			assert.equal((await sendDraft("re odd id", `In-Reply-To: ${id}\r\n`)).answered, "set");
+		});
+
 		it("reports an In-Reply-To not found in INBOX", async () => {
 			const before = await flagsOf(port, "INBOX");
 			assert.equal((await sendDraft("re gone", "In-Reply-To: <gone@example.com>\r\n")).answered, "not found in INBOX");

@@ -468,8 +468,8 @@ export function parseSender(text: string): Recipient {
 /** A quoted string that is closed, and what is in it. */
 const CLOSED_QUOTED = /"((?:[^"\\]|\\.)*)"/gs;
 
-/** One sender whose name isn't in `<...>`, but for what is in quotes, with a comment after the address at most. */
-const NAMED_SENDER = /^((?:"(?:[^"\\]|\\.)*"|[^<>"]|"(?![^"]*"))*)(<[^<>]*>)\s*(?:\([^()]*\))?\s*$/s;
+/** One sender whose name isn't in `<...>`, but for what is in quotes, with a comment after the address at most. A quote mark that isn't closed before the `<` is a part of the name. */
+const NAMED_SENDER = /^((?:"(?:[^"\\]|\\.)*"|[^<>"]|"(?![^"<]*"))*)(<[^<>]*>)\s*(?:\([^()]*\))?\s*$/s;
 
 /**
  * EMAIL_FROM for nodemailer, which reads no address in one whose name has an "@", as in `Ann @ Work <ann@x.com>`: that name

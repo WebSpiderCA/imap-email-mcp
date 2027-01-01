@@ -334,6 +334,8 @@ describe("the recipients of a draft and a send", () => {
 			['Service "R&D <East>" @ Work <me@example.com>', '"Service R&D <East> @ Work" <me@example.com>'],
 			['Service "D\\"Angelo" @ Work <me@example.com>', '"Service D\\"Angelo @ Work" <me@example.com>'],
 			['O"Brien @ Work<me@example.com>', '"O\\"Brien @ Work" <me@example.com>'],
+			['O"Brien @ Work <me@example.com> (O"Brien)', '"O\\"Brien @ Work" <me@example.com>'],
+			['O"Brien @ Work <"me"@example.com>', '"O\\"Brien @ Work" <"me"@example.com>'],
 			["Ann <one@example.com> @ Work <me@example.com>", "Ann <one@example.com> @ Work <me@example.com>"],
 		] as const)
 			assert.equal(quotedSender(from), quoted);
