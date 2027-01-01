@@ -15,7 +15,7 @@ import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses
 import { type DeliveryStatus, deliveryStatus, textToShow, type TextNotes } from "./mailKinds.ts";
 import type { HtmlSkipReason } from "./mailText.ts";
 import { readMail, withoutEmbeddedBytes } from "./mailText.ts";
-import { extractMessageIds, ownId, withoutComments } from "./messageIds.ts";
+import { extractMessageIds, listedIds, ownId, withoutComments } from "./messageIds.ts";
 import { attachmentList } from "./messageParts.ts";
 import { hasMisplacedQuote } from "./recipients.ts";
 import { trimFields, trimText } from "./trim.ts";
@@ -270,8 +270,8 @@ async function everyAddress(
  * @param mail The parsed email.
  * @param key The header's name in lower case.
  * @param parsed What mailparser gives for it.
- * @return The header's text, without comments, and with angle brackets around an ID that has none, as mailparser gives one: each word
- *   in References, and elsewhere only where no ID has them. `parsed` when the email doesn't have the header exactly once, or it has
+ * @return The header's text, without comments, or its IDs (listedIds), each in angle brackets: for References, and elsewhere only where
+ *   none has them, as an address beside one that has them is no ID. `parsed` when the email doesn't have the header exactly once, or it has
  *   nothing to decode and no comment.
  */
 export function writtenId(
@@ -281,10 +281,10 @@ export function writtenId(
 ): string | undefined {
 	const values = headerValues(mail, key);
 	if (values.length !== 1 || !/=\?|\(/.test(values[0] ?? "")) return parsed;
-	const text = withoutComments(values[0] ?? "").trim();
-	// Words next to an ID in brackets are a phrase, but in References they are IDs too.
+	const [written = ""] = values;
+	const text = withoutComments(written).trim();
 	if (key !== "references" && extractMessageIds(text).length) return text;
-	return (text.match(/<[^<>\s]+>|[^<>\s]+/g) ?? []).map((id) => (id.startsWith("<") ? id : `<${id}>`)).join(" ");
+	return listedIds(written).join(" ") || text;
 }
 
 /**

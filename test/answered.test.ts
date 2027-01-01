@@ -470,7 +470,7 @@ for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
 		});
 
 		it("a reply that is changed before it is sent still answers the same email", async () => {
-			const ids = ["<=?UTF-8?Q?plans?=@example.com>", "<plans@example.com>"];
+			const ids = ["<=?UTF-8?Q?plans(b)?=@example.com>", "<plans(b)@example.com>"];
 			for (const id of ids)
 				await appendRaw(port, "INBOX", `From: a@example.com\r\nSubject: ${id}\r\nMessage-ID: ${id}\r\n\r\nx`, []);
 			const [odd, plain] = (await inspect(port, "INBOX")).slice(-2).map(({ uid }) => uid) as [number, number];
