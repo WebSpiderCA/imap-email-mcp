@@ -20,7 +20,7 @@ Fixes only: each fault that a second review of 3.1.0 and new tests of every tool
 - **Mail could land in folders that others share,** when the mail server lists them among your own and their common name has an accent (`Équipe/`): drafts, sent copies and deleted emails went into the shared Drafts, Sent and Trash. On a server
   that puts a prefix such as `INBOX.` before your own folders, such shared folders were missing. A prefix with an accent in it works too now. (B115)
 - **An email of your own could be deleted for good in place of a shared one:** a shared folder that can't be opened had the short name of one of your own, and that one was used. (B115)
-- Where the shared folders' name starts with the separator (`/public/Team`), your own `public/Team` was listed twice, and was opened for both. (B115)
+- Where the shared folders' name starts with the separator (`/public/Team`), your own `public/Team` was listed twice, and was opened for both. The name that shared folders are under (`shared` for `shared/`) is no longer listed as a folder of your own. (B115)
 - `all_folders` searched a Trash or Spam folder that the server marks as something else too. (B115)
 - When a shared folder is gone by the time a reply is sent, the email with that number in your own folder of the same name is no longer marked as answered. (B115)
 - `list_folders` with `counts` says when a folder isn't there any more, and never gives one folder the numbers of another, or numbers that came before a refusal. After the mail server asked to wait, it sends nothing more, and

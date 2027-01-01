@@ -155,12 +155,13 @@ async function isFolder(client: ImapFlow, path: string): Promise<boolean> {
  *
  * @param client The connected client.
  * @param path The path, as listed.
- * @return A promise of true when the server lists nothing of this name; false also when it refuses to say. Rejects as listNames
+ * @return A promise of true when the server doesn't list it; false also when it refuses to say. Rejects as listNames
  *   rejects.
  */
 export async function isGone(client: ImapFlow, path: string): Promise<boolean> {
 	try {
-		return !(await askNames(client, ...splitPath(client, path))).length;
+		// A name with * or % in it can find others too.
+		return !(await askNames(client, ...splitPath(client, path))).some((box) => box.path === path);
 	} catch (err) {
 		if (!isRefusal(err)) throw err;
 		return false;
@@ -252,6 +253,18 @@ export const areBothFolders = async (client: ImapFlow, a: string, b: string): Pr
 	(await isFolder(client, a)) && (await isFolder(client, b));
 
 /**
+ * Whether a listed folder is only what other namespace's folders are under, such as `shared` for `shared/`: some servers, such as
+ * Dovecot, list it with the account's own, and it can't be opened. One that can is the account's own.
+ *
+ * @param client The connected client.
+ * @param box The folder, as listed.
+ * @return True when it is.
+ */
+export const isOthersRoot = (client: ImapFlow, box: ListResponse): boolean =>
+	!isSelectable(box) &&
+	(connections.get(client)?.others ?? []).some(({ prefix }) => prefix === box.path + (box.delimiter ?? ""));
+
+/**
  * The folders outside the account's own tree.
  *
  * @param client The connected client.
@@ -329,7 +342,8 @@ type FolderOperations = Pick<ImapFlow, "append" | "list" | "mailboxOpen" | "mess
  * account's own folders and other namespaces too, imapflow no longer puts the prefix before a name: resolveFolder does, and
  * knows the names that aren't the account's. The list stays that of the account's own folders. Without a prefix the list has
  * all of them, and only the special uses in it change (keepUsesOwn), and names that start with a separator (keepWholeNames). On
- * a server without other namespaces nothing changes, but for a prefix with letters outside ASCII (readPrefix).
+ * a server without other namespaces nothing changes, but for a prefix with letters outside ASCII (readPrefix), or one that
+ * starts with a separator, which is then treated as if there were others.
  *
  * @param client The client, once logged in: imapflow has asked for the namespaces by then.
  */
@@ -343,7 +357,8 @@ export function openSharedFolders(client: ImapFlow): void {
 	);
 	if (!namespace) return;
 	const ownPrefix = readPrefix(namespace.prefix);
-	if (!others.length) {
+	// Where the account's own prefix starts with the separator, what imapflow lists can't be opened without the code below.
+	if (!others.length && !(namespace.delimiter && ownPrefix.startsWith(namespace.delimiter))) {
 		// imapflow puts its prefix before a name and then encodes both, so it needs the decoded one.
 		if (ownPrefix !== namespace.prefix) Object.assign(client, { namespace: { ...namespace, prefix: ownPrefix } });
 		return;

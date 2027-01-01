@@ -287,6 +287,46 @@ describe("list_folders with counts (B75)", () => {
 		}
 	});
 
+	it("a folder that is gone is said to be also after a BAD, and when its name finds others", async (t) => {
+		const folders_ = { INBOX: {}, "": { separator: "/", folders: { "100% more*": {}, "100% moreX": {} } } };
+		for (const command of ["NO", "BAD"]) {
+			const gone = onCommand("STATUS", (data) => /more\*/.test(data), sayTo(command, "No such mailbox"));
+			const hidden: MockPlugin = (server) => {
+				const list = server.getCommandHandler("LIST") as CommandHandler;
+				server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+					if (!/more\*/.test(data)) return list(connection, parsed, data, callback);
+					connection.socket.write(`* LIST () "/" "100% moreX"\r\n${parsed.tag} OK done\r\n`);
+					return callback();
+				});
+			};
+			const mcp = await connected(t, folders_, [gone, hidden]);
+			const folder = (await call(mcp, "list_folders", { counts: true })).find((f) => f.path === "100% more*");
+			assert.match(String(folder?.counts_error), /^the folder isn't there any more/, command);
+		}
+	});
+
+	it("a server that puts a separator before every name is asked by the path, as it is opened", async (t) => {
+		const slashed: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				if (!/ "?\*"?/.test(data)) return list(connection, parsed, data, callback);
+				connection.socket.write(
+					`* LIST () "/" INBOX\r\n* LIST () "/" "/Entw&APw-rfe"\r\n` +
+						(/STATUS/.test(data) ? '* STATUS "Entw&APw-rfe" (MESSAGES 1 UNSEEN 1)\r\n' : "") +
+						`${parsed.tag} OK done\r\n`,
+				);
+				return callback();
+			});
+		};
+		const message = { raw: "Subject: x\r\n\r\nx" };
+		const storage = { INBOX: {}, "": { separator: "/", folders: { "Entw&APw-rfe": { messages: [message] } } } };
+		for (const plugins of [[], ["LIST-STATUS"]]) {
+			const mcp = await connected(t, storage, [...plugins, slashed]);
+			const folder = (await call(mcp, "list_folders", { counts: true })).find((f) => f.path === "Entwürfe");
+			assert.deepEqual([folder?.messages, folder?.counts_error], [1, undefined]);
+		}
+	});
+
 	it("another folder's numbers are never given", async (t) => {
 		const wrong = onCommand(
 			"STATUS",

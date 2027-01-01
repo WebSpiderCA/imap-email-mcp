@@ -8,7 +8,7 @@
 import type { ImapFlow, ListResponse } from "imapflow";
 // imapflow's own reading of a STATUS answer (package export ./lib/*.js): a number that can't be one is left out.
 import { parseStatusList } from "imapflow/lib/commands/status-fields.js";
-import { getStatusCode } from "imapflow/lib/tools.js";
+import { decodePath, encodePath, getStatusCode } from "imapflow/lib/tools.js";
 
 import { getErrorField, getErrorMessage } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
@@ -16,7 +16,7 @@ import { hasFlag } from "./format.ts";
 import { hasCap } from "./imapClient.ts";
 import { keywordForm } from "./keywords.ts";
 import { askedToWait, isRefusal, isThrottled, messageWithoutAdvice, refusalWords, wasRefused } from "./refusals.ts";
-import { type FolderOwner, isGone, listShared, ownerOf } from "./sharedFolders.ts";
+import { type FolderOwner, isGone, isOthersRoot, listShared, ownerOf } from "./sharedFolders.ts";
 
 /** What STATUS is asked for. It opens no folder, so it changes nothing on the server. */
 const COUNTED = ["MESSAGES", "UNSEEN"].map((value) => ({ type: "ATOM", value }));
@@ -65,8 +65,8 @@ type ExecClient = {
 /** Why a folder has no counts, when nothing more is known. */
 const NO_COUNTS = "the server gave no counts for this folder";
 
-/** A folder's name as the server writes it, which is how a STATUS answer names it; INBOX counts in any case. */
-const wireName = (name: string): string => (name.toUpperCase() === "INBOX" ? "INBOX" : name);
+/** A folder's name in a STATUS answer, as paths are compared; INBOX counts in any case. */
+const pathName = (name: string): string => (name.toUpperCase() === "INBOX" ? "INBOX" : name);
 
 /**
  * Run a command that the server answers with STATUS lines, and read them. imapflow's own status isn't used: it takes the
@@ -77,7 +77,7 @@ const wireName = (name: string): string => (name.toUpperCase() === "INBOX" ? "IN
  * @param command The command: STATUS, or LIST where the server has LIST-STATUS.
  * @param attributes Its arguments.
  * @param boxes The folders asked for, as listed; an answer for any other one is passed over.
- * @return A promise of the answers by wireName; none when the command didn't end with OK, since imapflow takes one kind of NO
+ * @return A promise of the answers by the folder's path; none when the command didn't end with OK, since imapflow takes one kind of NO
  *   for one. Rejects with imapflow's error when the server refuses, asks to wait, or the connection is lost.
  */
 async function readStatus(
@@ -86,7 +86,12 @@ async function readStatus(
 	attributes: unknown[],
 	boxes: readonly ListResponse[],
 ): Promise<Map<string, StatusAnswer>> {
-	const names = new Set(boxes.map((box) => wireName(box.pathAsListed)));
+	// Also as the server listed it: some put a separator before every name, which isn't in the path.
+	const paths = new Map(
+		boxes.flatMap(({ path, pathAsListed }) =>
+			[decodePath(client, pathAsListed), path].map((name): [string, string] => [pathName(name), path]),
+		),
+	);
 	const answers = new Map<string, StatusAnswer>();
 	/**
 	 * Keeps one folder's answer.
@@ -98,8 +103,8 @@ async function readStatus(
 		const { attributes = [] } = untagged;
 		const [name, list] = attributes as [{ value?: unknown } | null | undefined, unknown];
 		// A name sent as a literal is a Buffer.
-		const folder = wireName(String(name?.value ?? ""));
-		if (!names.has(folder) || !Array.isArray(list)) return;
+		const folder = paths.get(pathName(decodePath(client, String(name?.value ?? ""))));
+		if (folder === undefined || !Array.isArray(list)) return;
 		const answer: Record<string, unknown> = {};
 		parseStatusList(list, (key: string, value: unknown) => {
 			answer[key] = value;
@@ -142,8 +147,8 @@ type Counted = { answer?: StatusAnswer | undefined; refused?: string; waiting?: 
  */
 async function statusOfOne(client: ImapFlow, box: ListResponse): Promise<Counted> {
 	try {
-		const answers = await readStatus(client, "STATUS", [{ type: "STRING", value: box.pathAsListed }, COUNTED], [box]);
-		return { answer: answers.get(wireName(box.pathAsListed)) };
+		const name = { type: "STRING", value: encodePath(client, box.path) };
+		return { answer: (await readStatus(client, "STATUS", [name, COUNTED], [box])).get(box.path) };
 	} catch (err) {
 		// Also when the connection was closed after that: then nothing more is sent.
 		const wait = askedToWait(client, "STATUS");
@@ -153,7 +158,7 @@ async function statusOfOne(client: ImapFlow, box: ListResponse): Promise<Counted
 		try {
 			const isMissing =
 				getStatusCode(getErrorField(err, "response") as Parameters<typeof getStatusCode>[0]) === "NONEXISTENT" ||
-				(getErrorField(err, "responseStatus") === "NO" && (await isGone(client, box.path)));
+				(await isGone(client, box.path));
 			return { refused: `${isMissing ? "the folder isn't there any more" : NO_COUNTS}${words}` };
 		} catch (listErr) {
 			const waitNow = askedToWait(client, "LIST");
@@ -209,7 +214,7 @@ async function addKeywords(client: ImapFlow, entries: FolderEntry[], asked: stri
  */
 export async function listFolders(client: ImapFlow, counts: boolean, keywords = false): Promise<FolderEntry[]> {
 	const listed = await client.list();
-	const own = listed.filter((box) => ownerOf(client, box.path) === undefined);
+	const own = listed.filter((box) => ownerOf(client, box.path) === undefined && !isOthersRoot(client, box));
 	const shared = await listShared(client, listed);
 	const boxes = [...own, ...shared.map(({ box }) => box)];
 	const answers = counts && hasCap(client, "LIST-STATUS") ? await statusOfAll(client, boxes) : new Map<string, never>();
@@ -221,7 +226,7 @@ export async function listFolders(client: ImapFlow, counts: boolean, keywords = 
 	 * @return A promise of the counts, or why there are none. Rejects when the connection is lost.
 	 */
 	const count = async (box: ListResponse): Promise<FolderCounts> => {
-		let counted: Counted = { answer: answers.get(wireName(box.pathAsListed)) };
+		let counted: Counted = { answer: answers.get(box.path) };
 		if (!counted.answer) {
 			if (waiting) return { counts_error: waiting };
 			counted = await statusOfOne(client, box);

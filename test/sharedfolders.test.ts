@@ -415,6 +415,41 @@ describe("folders outside the account's own tree (B109)", () => {
 		}
 	});
 
+	it("an own prefix that starts with the separator works, with others' folders and without", async (t) => {
+		const theirs: MockStorage = {
+			"/public/": { separator: "/", type: "shared", folders: { Team: holding("theirs") } },
+		};
+		for (const more of [{}, theirs]) {
+			const storage: MockStorage = {
+				INBOX: inbox(),
+				"/own/": { separator: "/", type: "personal", folders: own() },
+				...more,
+			};
+			const { mcp } = await connected(t, storage);
+			const folders = (await call(mcp, "list_folders", { counts: true })).filter((f) => !f.owner);
+			const project = folders.find((f) => f.path === "/own/Projects");
+			assert.equal(project?.messages, 1, JSON.stringify(folders));
+			for (const folder of ["/own/Projects", "Projects"])
+				assert.deepEqual(await subjectsIn(mcp, folder), ["own project"]);
+			const draft = await call(mcp, "create_draft", { to: "a@example.com", subject: "s", body: "b" });
+			assert.equal(draft.folder, "/own/Drafts", JSON.stringify(draft));
+		}
+	});
+
+	it("what others' folders are under isn't listed as an own folder, when it can't be opened", async (t) => {
+		const root: MockPlugin = (server) => {
+			const list = server.getCommandHandler("LIST") as CommandHandler;
+			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+				if (/ LIST "" "?\*"?/.test(data))
+					connection.socket.write('* LIST (\\Noselect \\HasChildren) "." shared\r\n* LIST () "." shared.team\r\n');
+				return list(connection, parsed, data, callback);
+			});
+		};
+		const { mcp } = await connected(t, plain(), [root]);
+		const paths = (await call(mcp, "list_folders")).map((f) => f.path);
+		assert.ok(paths.includes("shared.team") && !paths.includes("shared"), paths.join());
+	});
+
 	it("all_folders leaves out a Trash and a Junk that the server marks as something else too", async (t) => {
 		const marked = (subject: string, use: string): MockFolder => ({
 			...holding(subject),
