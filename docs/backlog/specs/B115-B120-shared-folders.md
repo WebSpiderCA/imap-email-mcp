@@ -53,6 +53,8 @@ nit, a test that didn't count the lists. The other three parts are below.
 **Check of those fixes** (ebff9b7): not approved, with two defects, both fixed: when the server refused to say whether the own folder of a name is there, the shared one was taken; and a second own namespace without a prefix wasn't listed.
 On GitHub a shared test ran into its 3-second limit on a busy Windows computer. The limit is 20 seconds now; no fault in those tests waits for it.
 
+**Last check** (f9fb70c): approved.
+
 ## Not done
 
 - **A server that gives no namespace of the account's own, and a shared one without a prefix:** its folders count as the account's own, as in 3.1.0. By RFC 2342 such a login has no folders of its own. `imapflow` gives the same as for an own
