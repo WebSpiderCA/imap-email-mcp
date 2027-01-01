@@ -1627,6 +1627,32 @@ describe("delete_email permanent=true on Gmail goes by way of Trash (B100)", () 
 		);
 	});
 
+	it("an email that can't be looked up after it was flagged isn't called still there, in its folder nor in Trash", async () => {
+		for (const [folder, plugins, text] of [
+			["INBOX", [refuse("UID MOVE")], /^copied to ".*", and flagged \\Deleted in "INBOX" or gone from there already/],
+			[TRASH, [], /^moved to ".*" as UID 1, and flagged \\Deleted there or gone from there already/],
+		] as const) {
+			let isStored = false;
+			const taken: MockPlugin = (server) => {
+				const original = server.getCommandHandler("UID STORE") as CommandHandler;
+				server.setCommandHandler("UID STORE", (...args) => {
+					isStored = true;
+					const box = server.getMailbox(folder);
+					box.messages = box.messages.filter((m) => m.uid !== (folder === TRASH ? 1 : 5));
+					return original(...args);
+				});
+			};
+			await onGmail(
+				async (mcp) => {
+					const res = await call(mcp, "delete_email", { uid: 5, permanent: true });
+					assert.deepEqual([res.deleted, res.partial], [false, true], res.error);
+					assert.match(String(res.source_message), text);
+				},
+				[...plugins, refuse("UID EXPUNGE"), taken, refuse("UID FETCH", () => isStored)],
+			);
+		}
+	});
+
 	it("an email that goes from Trash before it is deleted there isn't called still there", async () => {
 		const taken: MockPlugin = (server) => {
 			const original = server.getCommandHandler("UID STORE") as CommandHandler;

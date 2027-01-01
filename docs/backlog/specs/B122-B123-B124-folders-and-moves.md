@@ -66,3 +66,5 @@ looked up called done; an email that was gone called deleted for good; a Trash i
 **Third review,** by `pi` with another model (D106), of 6782b79 too, without the second's findings: not approved, with two defects and three nits. Both defects and two of the nits are among the second review's. The third nit is fixed: on Gmail, deleting for good after a copy to Trash didn't say that the server had asked to wait.
 
 **Second check of the fixes** (3d1f174): not approved, with four defects, all fixed. An email that went while its removal for good was refused was still called deleted; one that went from Gmail's Trash at that moment was called still there. `archive.Notes.new` was made in the first namespace when that has an `archive`, and is refused now as unclear. An original that couldn't be looked up after it was flagged was called flagged: `not-checked` is a state of its own now.
+
+**Third check of the fixes** (c63793b): not approved, with one defect, fixed: Gmail's deletion for good didn't know `not-checked`.

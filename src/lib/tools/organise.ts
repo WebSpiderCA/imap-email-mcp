@@ -456,6 +456,10 @@ async function expungeGmail(
 			`The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too${wasLostWaiting(client) ? " (the server asked to wait)" : ""}`,
 		);
 	}
+	if (original === "not-checked")
+		return left(
+			`copied to "${trash}", and flagged \\Deleted in "${folder}" or gone from there already: that couldn't be checked${removalWords(client)} (do not retry)`,
+		);
 	if (original !== "removed")
 		return left(`copied to "${trash}", and still in "${folder}"${removalWords(client)} (do not retry)`);
 	const uidNotKnown = `moved to "${trash}", but not removed there: its UID there isn't certain (do not retry)`;
@@ -464,7 +468,12 @@ async function expungeGmail(
 	try {
 		await openFolder(client, trash);
 		if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
-		outcome = await expunge(client, newUid, trash);
+		const removed = await purgeOne(client, newUid);
+		if (removed === "not-checked")
+			return left(
+				`moved to "${trash}" as UID ${newUid}, and flagged \\Deleted there or gone from there already: that couldn't be checked${removalWords(client)} (do not retry)`,
+			);
+		outcome = reportPurge(client, newUid, trash, removed);
 	} catch (err) {
 		if (isNotSeenMoved(err)) {
 			throw new ImapError(
@@ -629,9 +638,26 @@ async function unkept(
  *   rejects.
  */
 async function expunge(client: ImapFlow, uid: number, folder: string): Promise<DeletedForGood | NotDeletedForGood> {
+	return reportPurge(client, uid, folder, await purgeOne(client, uid));
+}
+
+/**
+ * expunge's result for what became of the message.
+ *
+ * @param client As expunge's, right after purgeOne.
+ * @param uid As expunge's.
+ * @param folder As expunge's.
+ * @param removed What purgeOne gave.
+ * @return As expunge's. Throws its ImapErrors.
+ */
+function reportPurge(
+	client: ImapFlow,
+	uid: number,
+	folder: string,
+	removed: Awaited<ReturnType<typeof purgeOne>>,
+): DeletedForGood | NotDeletedForGood {
 	// The caller's UIDPLUS check means purgeOne expunges; its other outcomes are still reported, so a change to either
 	// check can't turn into a "deleted" for a message that is still in the folder.
-	const removed = await purgeOne(client, uid);
 	if (removed === "removed") return { deleted: true, permanent: true, uid, folder };
 	if (removed === "gone") {
 		throw Object.assign(
