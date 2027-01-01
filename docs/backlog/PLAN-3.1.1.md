@@ -4,7 +4,8 @@
 then happened on 3.1.0 is fixed here. No new feature. A tool's arguments change only where a fix needs it.
 
 **What goes in** (D97): each finding that could be made to happen on 3.1.0, against the tests' mock servers, also the small ones. What couldn't be isn't fixed.
-There are 109 points in 23 groups, B115 to B128 and B130 to B138: 76 in the code, 11 rare ones, 14 in the documents and 8 in the tests.
+There are 109 points in 23 groups, B115 to B128 and B130 to B138: 76 in the code, 11 rare ones, 14 in the documents and 8 in the tests. The shared tests (B129) found 11 more
+in the code, B139.
 
 **State:** opened on 2026-12-31 (D98). Nothing is built yet.
 
@@ -20,9 +21,9 @@ Groups that touch the same code are built together, so that they are reviewed on
 
 | # | Groups | About | Second review | Status |
 |---|---|---|---|---|
-| 1 | B129 | The shared tests | No: tests only | Next |
+| 1 | B129 | The shared tests | Yes, at the owner's word | Approved, #151 |
 | 2 | B115, B120 | Folders that others share, and the folders' counts | Yes | |
-| 3 | B122, B123, B124 | Making folders, moving and copying | Yes | |
+| 3 | B122, B123, B124, B139 | Making folders, moving and copying; what a lost connection or a vanished email leaves | Yes | |
 | 4 | B138 | The smoke test | Yes | |
 | 5 | B131, B118, B119, B126 | Checking an account, counting and finding | No | |
 | 6 | B121, B134, B135, B136 | Drafts, sending and the audit log | Yes | |
@@ -43,7 +44,7 @@ Each tool that reads or changes a mailbox is run against the mock server in each
 - the connection is lost before, during and right after the command that changes something;
 - the server asks to wait (`throttled`), also when it closes the connection after that;
 - the mailbox is rebuilt (another UIDVALIDITY) between two openings;
-- the server refuses, answers only in part, or gives an answer that can't be read;
+- the server refuses;
 - unusual folders: shared ones, accented names, a prefix, several own namespaces, a second Trash or Spam, names that differ only in capitals, one that can't be opened.
 
 In each case the result must say what really happened: never done when it wasn't, never "nothing was done" when it may have been. The test takes the tools from the server's own list and fails for one that has no entry, so that a new tool can't be forgotten. The fixes below then make it pass.
@@ -240,9 +241,28 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - **B109:** two folders whose names differ only in capitals. It happens as Sol says, but each name opens the folder that the list shows under it.
 - **B78:** the search itself has no limit. Only numbers come back from it, and the reading is limited, as decided.
 
+### B139: what the shared tests found (B129)
+
+- The connection is lost while a draft is stored (`create_draft`, `update_draft`): only "Connection not available", though the draft may be there. A second try makes a second one.
+- The same for `create_folder`, and for `mark_email` with one uid.
+- An email that is gone between the check and the change: `move_email` and `delete_email` say that it was moved, and nothing is in the other folder (as B124 for `copy_email`).
+- The same for `mark_email`, for the `answered: set` of a reply, and, on a server without UIDPLUS, for the original or the old draft that is "flagged \Deleted, not removed" and was gone.
+- An email that is gone between the search and the reading is counted in the `total_matches` of `list_emails`, `search_emails` and `list_drafts` (as B118 for `sender_stats`).
+- `get_email` with a Message-ID names the folder that couldn't be searched, but not why: that the server refused, or asked to wait.
+- Rare: `get_email` with a Message-ID gives another email, when the folder is rebuilt between the search and the reading (as B126 and B117 for the lists and `get_thread`).
+- The connection is lost while a reply's original is flagged: `answered` says "failed: the server refused to set the flag", though it may be set, and no server refused.
+- An email that is gone before its preview is read is listed with an empty preview, and nothing says why (`list_emails`, `search_emails`, `list_drafts`).
+- `list_folders` leaves out the folders of a second own namespace, where the server lists only the one that it is asked for (see also B122 and B124).
+- The server asks to wait and then closes the connection: only "Connection not available" is said, in every tool (as B124 for `copy_email`).
+
+`check_account` also says `ok: true` when the connection is lost as it asks for the space, and not only when the server stops answering (B131).
+
 ## To check
 
 Which of these 3.0.2 and the older versions have too. Most are in code that is new in 3.1; B121's may not be. What is found goes into [BACKPORTS.md](BACKPORTS.md).
+
+After a request to wait, `search_emails` and `sender_stats` with `all_folders`, `get_thread` and `get_email` with a Message-ID try the next folder at once, and name the one that failed.
+`list_folders` stops there (B116). Whether these should stop too is decided with B116.
 
 ## Leftover nits
 
@@ -257,6 +277,7 @@ None yet.
 | D99 | 2026-12-31 | The owner ("Add both"): one set of "things go wrong" tests for every tool, built first (B129). Most of the faults have the same few causes, and each task's own tests missed them. |
 | D100 | 2026-12-31 | The owner ("Add both"): a change that moves, copies, deletes or sends email gets a second full review by another model, GPT-6.2 Sol at medium without helpers. [REVIEWS.md](REVIEWS.md#the-second-review-of-what-moves-copies-deletes-or-sends) has how. |
 | D101 | 2026-12-31 | Claude: the 23 groups are built in ten pull requests, by the code they touch, and the smoke test isn't run on a real mailbox before B138 is fixed. |
+| D102 | 2026-12-31 | Claude: what the shared tests find in 3.1.0 is fixed in 3.1.1 too (D97), as B139, with the pull requests that touch the same code. |
 
 ## Close
 
