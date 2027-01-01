@@ -3,6 +3,8 @@ import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { CommandHandler, MockFolder, MockMessage, MockPlugin } from "./support/hoodiecrow.ts";
+import { writtenId } from "../src/lib/message.ts";
+import { withoutComments } from "../src/lib/messageIds.ts";
 import { call, connectMcp, envFor } from "./support/mcp.ts";
 import { answer, hoodiecrow, recordCommands, refuse } from "./support/mocks.ts";
 
@@ -100,6 +102,13 @@ describe("get_email by message_id (B77)", () => {
 			"<two@example.com> <three@example.com>",
 			"no-brackets-either@example.com (a comment)",
 			`<${"a".repeat(950)}@example.com> <after-a-long-one@example.com>`,
+			"a(b)@example.com",
+			"c(d)@example.com (a comment)",
+			"=?UTF-8?Q?e(f)?=@example.com",
+			"(a comment) g(h)@example.com",
+			"some words i(j)@example.com",
+			"(a comment) no-at-sign",
+			"k@example.com, and more",
 		];
 		const mcp = await connected(t, { INBOX: headers.map((id) => mail(id, 1)) });
 		for (const uid of headers.map((_, i) => i + 1)) {
@@ -175,6 +184,43 @@ describe("get_email by message_id (B77)", () => {
 		const email = await call(mcp, "get_email", { uid: 1 });
 		assert.deepEqual([email.message_id, email.in_reply_to], [odd, odd]);
 		assert.equal((await call(mcp, "get_email", { message_id: email.message_id })).uid, 1);
+	});
+
+	it("IDs are read as they are written: without comments and other words, and with angle brackets", () => {
+		const word = "=?UTF-8?Q?a(b)?=@x.com";
+		for (const [text, replyTo, references] of [
+			[word, `<${word}>`, `<${word}>`],
+			["a(b)@x.com", "<a(b)@x.com>", "<a(b)@x.com>"],
+			["a@x.com(a (nested) comment by b@x.com)", "<a@x.com>", "<a@x.com>"],
+			["=?UTF-8?Q?a=40x.com?=", "<=?UTF-8?Q?a=40x.com?=>", "<=?UTF-8?Q?a=40x.com?=>"],
+			["=?UTF-8?B?YUB4LmNvbQ==?=", "<=?UTF-8?B?YUB4LmNvbQ==?=>", "<=?UTF-8?B?YUB4LmNvbQ==?=>"],
+			["=?UTF-8?Q?Your_email?= of (last) Monday", "=?UTF-8?Q?Your_email?= of   Monday", undefined],
+			["(a comment) hello world", "hello world", undefined],
+			["(never closed", "(never closed", undefined],
+			["<a@x.com> (never closed by b@x.com", "<a@x.com> (never closed by b@x.com", "<a@x.com>"],
+			["(c) <a(b)@x.com>, b@x.com, c@x.com", "<a(b)@x.com>, b@x.com, c@x.com", "<a(b)@x.com> <b@x.com> <c@x.com>"],
+			// An address beside an ID isn't one: older programs write such a phrase.
+			["Your email (ann@x.com) to bob@x.com <a@x.com>", "Your email   to bob@x.com <a@x.com>", "<bob@x.com> <a@x.com>"],
+			["plain@x.com", "parsed", "parsed"],
+		] as const) {
+			/** What writtenId gives for the header with this text. */
+			const read = (key: string): string | undefined =>
+				writtenId({ headerLines: [{ key, line: `${key}: ${text}` }] }, key, "parsed");
+			assert.equal(read("in-reply-to"), replyTo, text);
+			const given = read("references");
+			assert.equal(given, references ?? replyTo, text);
+			if (!references) assert.doesNotMatch(given ?? "", /<.*>/, "no ID is made up");
+		}
+	});
+
+	it("a header of a million odd characters is read at once", () => {
+		const start = performance.now();
+		for (const part of ["<", "(", "a(b)", "a(", "a@", "=?", "(b)", "\\(", "a(b)@"]) {
+			const text = `(c) ${part.repeat(1_000_000 / part.length)}`;
+			withoutComments(text);
+			writtenId({ headerLines: [{ key: "references", line: `references: ${text}` }] }, "references", undefined);
+		}
+		assert.ok(performance.now() - start < 10_000, `${performance.now() - start} ms`);
 	});
 
 	it("many folders that fail: the error says how many it doesn't name", async (t) => {

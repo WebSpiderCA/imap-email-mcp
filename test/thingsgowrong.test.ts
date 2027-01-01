@@ -11,26 +11,7 @@ const AT_ONCE = 8;
  * What goes wrong in this version, by the group of docs/backlog/PLAN-3.1.1.md that fixes it. A fix takes its lines out:
  * the tests also fail for a line that is no longer true.
  */
-const KNOWN: Record<string, string[]> = {
-	B139: [
-		"create_draft, a forward: broken answer at APPEND#1 (full): doesn't say that something was changed",
-		"create_draft, a forward: lost after at APPEND#1 (full): doesn't say that something was changed",
-		"create_draft, a reply: broken answer at APPEND#1 (full): doesn't say that something was changed",
-		"create_draft, a reply: lost after at APPEND#1 (full): doesn't say that something was changed",
-		"create_draft: broken answer at APPEND#1 (full, plain): doesn't say that something was changed",
-		"create_draft: lost after at APPEND#1 (full, plain): doesn't say that something was changed",
-		"send_draft, a reply: broken answer at UID STORE#2 (full): doesn't say that something was changed",
-		"send_draft, a reply: email gone at UID STORE#2 (full): says that it is done, and it isn't",
-		"send_draft, a reply: lost after at UID STORE#2 (full): doesn't say that something was changed",
-		"send_draft, a reply: lost in the answer at UID STORE#2 (full): doesn't say that something was changed",
-		"send_email, a reply: broken answer at UID STORE#1 (full): doesn't say that something was changed",
-		"send_email, a reply: email gone at UID STORE#1 (full): says that it is done, and it isn't",
-		"send_email, a reply: lost after at UID STORE#1 (full): doesn't say that something was changed",
-		"send_email, a reply: lost in the answer at UID STORE#1 (full): doesn't say that something was changed",
-		"update_draft: broken answer at APPEND#1 (full, plain): doesn't say that something was changed",
-		"update_draft: lost after at APPEND#1 (full, plain): doesn't say that something was changed",
-	],
-};
+const KNOWN: Record<string, string[]> = {};
 
 /** Does every job, AT_ONCE of them at a time; a job may add more. */
 async function doAll(jobs: (() => Promise<void>)[]): Promise<void> {

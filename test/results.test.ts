@@ -351,7 +351,11 @@ describe("send_draft when something goes wrong around the send", () => {
 		const client = { mailboxOpen: rejecting, search: rejecting, messageFlagsAdd: rejecting } as unknown as ImapFlow;
 		const failed = "failed: an error without a readable message";
 		assert.equal(await markAnswered(client, { folder: "INBOX", uid: 1, uidValidity: 1n }), failed);
-		const parsed = { headers: new Map([["in-reply-to", "<a@example.com>"]]), inReplyTo: "<a@example.com>" };
+		const parsed = {
+			headers: new Map([["in-reply-to", "<a@example.com>"]]),
+			headerLines: [],
+			inReplyTo: "<a@example.com>",
+		};
 		assert.equal(await markAnsweredById(client, parsed as unknown as Parameters<typeof markAnsweredById>[1]), failed);
 	});
 });

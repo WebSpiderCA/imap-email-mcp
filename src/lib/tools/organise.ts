@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, BulkMoveResult, ToolConfig, ToolSpec } from "../../types/index.ts";
 import { MAX_REASON_CHARS } from "../auditLog.ts";
+import { withAuditNotes } from "../auditNotes.ts";
 import { accountName } from "../config.ts";
 import { MAX_UID } from "../constants.ts";
 import { copyMany, type CopyManyResult, copyOne, type CopyOneResult } from "../copy.ts";
@@ -819,6 +820,7 @@ export const organiseHandlers = {
 				let notUpdated: number[] = [];
 				let notAttempted: number[] = [];
 				let reason = "";
+				let isPartial = false; // whether one of an email's changes was made and another refused
 				// One message at a time, each a single validated UID: a refusal is known per message. Both changes are
 				// tried even when the first is refused, so the other isn't silently skipped. A lost connection (or any
 				// other error: imapflow reports a refused STORE as false, so a throw on a live connection isn't expected)
@@ -837,6 +839,7 @@ export const organiseHandlers = {
 						break;
 					}
 					(refused === null ? updated : notUpdated).push(one);
+					isPartial ||= refused !== null && refused.words.length < changes.flatMap(({ words }) => words).length;
 					if (refused && (!reason || refused.stop)) reason = refused.reason;
 					if (refused?.stop) {
 						notAttempted = present.slice(i + 1);
@@ -854,7 +857,7 @@ export const organiseHandlers = {
 					notUpdated = present.filter((one) => missing.uids.has(one) || notUpdated.includes(one));
 					reason ||= missing.reason;
 				}
-				return {
+				const result: MarkManyResult = {
 					updated,
 					...(isUnchecked && updated.length ? { not_checked: updated } : {}),
 					not_found: notFound,
@@ -866,6 +869,7 @@ export const organiseHandlers = {
 					flags_removed: remove,
 					...keywords,
 				};
+				return withAuditNotes(result, { isPartial });
 			}
 			await assertExists(client, uid, folder);
 			const refused = await changeOne(client, uid, changes);
@@ -907,7 +911,10 @@ export const organiseHandlers = {
 			const undone = new Set([...missing, ...(refused?.words ?? [])]);
 			/** Those of the words asked for that were changed. */
 			const made = (words: readonly string[]): string[] => words.filter((word) => !undone.has(word));
-			return {
+			// Each STORE that the server took, whatever the flags were before.
+			const isPart =
+				refused !== null && changes.some(({ words }) => words.some((word) => !refused.words.includes(word)));
+			const result = {
 				uid,
 				folder,
 				flags,
@@ -921,6 +928,7 @@ export const organiseHandlers = {
 				...(made(change.remove).length ? { keywords_removed: made(change.remove) } : {}),
 				...(hasKeywords ? { keywords_as: form } : {}),
 			};
+			return withAuditNotes(result, { isPartial: isPart });
 		});
 	},
 

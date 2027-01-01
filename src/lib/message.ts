@@ -15,7 +15,7 @@ import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses
 import { type DeliveryStatus, deliveryStatus, textToShow, type TextNotes } from "./mailKinds.ts";
 import type { HtmlSkipReason } from "./mailText.ts";
 import { readMail, withoutEmbeddedBytes } from "./mailText.ts";
-import { ownId } from "./messageIds.ts";
+import { extractMessageIds, listedIds, ownId, withoutComments } from "./messageIds.ts";
 import { attachmentList } from "./messageParts.ts";
 import { hasMisplacedQuote } from "./recipients.ts";
 import { trimFields, trimText } from "./trim.ts";
@@ -270,12 +270,21 @@ async function everyAddress(
  * @param mail The parsed email.
  * @param key The header's name in lower case.
  * @param parsed What mailparser gives for it.
- * @return The header's text; `parsed` when the email doesn't have the header exactly once, or it has nothing to decode
- *   and no comment.
+ * @return The header's text, without comments, or its IDs (listedIds), each in angle brackets: for References, and elsewhere only where
+ *   none has them, as an address beside one that has them is no ID. `parsed` when the email doesn't have the header exactly once, or it has
+ *   nothing to decode and no comment.
  */
-function writtenId(mail: Pick<ParsedMail, "headerLines">, key: string, parsed: string | undefined): string | undefined {
+export function writtenId(
+	mail: Pick<ParsedMail, "headerLines">,
+	key: string,
+	parsed: string | undefined,
+): string | undefined {
 	const values = headerValues(mail, key);
-	return values.length === 1 && /=\?|\(/.test(values[0] ?? "") ? values[0] : parsed;
+	if (values.length !== 1 || !/=\?|\(/.test(values[0] ?? "")) return parsed;
+	const [written = ""] = values;
+	const text = withoutComments(written).trim();
+	if (key !== "references" && extractMessageIds(text).length) return text;
+	return listedIds(written).join(" ") || text;
 }
 
 /**
@@ -386,11 +395,13 @@ export async function readMessage(
 	const { mail: parsed, htmlSkipped } = read;
 	const shown = notes ? await textToShow(read) : { text: read.text, notes: {} };
 	const reported = notes ? deliveryStatus(read) : [];
+	// Read as the lookup by message_id reads the mail server's: the two must give the same.
+	const ids = headerValues(parsed, "message-id");
 	const out: MessageHead & Partial<MessageBody> = {
 		uid: msg.uid,
 		folder,
 		// Without what else is in the header, such as a comment, so that get_email finds the email by it.
-		message_id: shortText(ownId(writtenId(parsed, "message-id", parsed.messageId)), MAX_READ_ID),
+		message_id: shortText(ownId(ids.length === 1 ? ids[0] : parsed.messageId), MAX_READ_ID),
 		from: await everyAddress(parsed, "from", parsed.from),
 		reply_to: await everyAddress(parsed, "reply-to", parsed.replyTo),
 		to: shownAddresses(parsed.to),

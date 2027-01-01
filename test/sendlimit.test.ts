@@ -21,9 +21,9 @@ describe("SendLimit (B87)", () => {
 		let now = 1000;
 		const limit = new SendLimit(() => now);
 		const config = configOf({ SEND_LIMIT: "2" });
-		limit.claim(config);
+		limit.claim(config).sent();
 		now += HOUR / 2;
-		limit.claim(config);
+		limit.claim(config).sent();
 		assert.throws(
 			() => limit.claim(config),
 			/has sent 2 emails .* SEND_LIMIT is 2: nothing was sent\. .* in 30 minutes \(2026-12-31T10:30:00\.000Z\)/,
@@ -32,7 +32,7 @@ describe("SendLimit (B87)", () => {
 		assert.throws(() => limit.claim(config), /in 1 minute \(/);
 		now += 1;
 		// The first is an hour old now; the second still counts.
-		limit.claim(config);
+		limit.claim(config).sent();
 		assert.throws(() => limit.claim(config), /in 30 minutes/);
 	});
 
@@ -40,29 +40,63 @@ describe("SendLimit (B87)", () => {
 		let now = 0;
 		const limit = new SendLimit(() => now);
 		const config = configOf({ SEND_LIMIT: "2" });
-		const release = limit.claim(config);
+		const { release } = limit.claim(config);
 		now = HOUR / 6;
-		limit.claim(config);
+		limit.claim(config).sent();
 		release();
 		release();
-		limit.claim(config);
+		limit.claim(config).sent();
 		// The one that was taken off is the first, so the oldest that counts is 0 minutes old and not 10.
 		assert.throws(() => limit.claim(config), /has sent 2 emails .* in 60 minutes/);
 	});
 
-	it("counts by the sending login: another account's emails don't count, the same mailbox under another name does", () => {
+	it("counts by the sending login: another account's emails don't count, the same login under another name does", () => {
 		const limit = new SendLimit(() => 5);
-		limit.claim(configOf({ SEND_LIMIT: "1" }));
-		limit.claim(configOf({ SEND_LIMIT: "1", IMAP_USER: "other@example.com" }));
-		assert.throws(() => limit.claim(configOf({ SEND_LIMIT: "1", IMAP_USER: "ME@example.com" })), /SEND_LIMIT/);
+		limit.claim(configOf({ SEND_LIMIT: "1" })).sent();
+		limit.claim(configOf({ SEND_LIMIT: "1", IMAP_USER: "other@example.com" })).sent();
+		// A server can take it for another login, with a password of its own.
+		limit.claim(configOf({ SEND_LIMIT: "1", IMAP_USER: "ME@example.com" })).sent();
+		assert.throws(
+			() => limit.claim(configOf({ SEND_LIMIT: "1", IMAP_HOST: "H", EMAIL_FROM: "x@y.com" })),
+			/SEND_LIMIT/,
+		);
 	});
 
 	it("is 30 unless it is set, and 0 is no limit", () => {
 		const limit = new SendLimit(() => 5);
 		assert.equal(configOf().sendLimit, 30);
-		for (let i = 0; i < 30; i++) limit.claim(configOf());
+		for (let i = 0; i < 30; i++) limit.claim(configOf()).sent();
 		assert.throws(() => limit.claim(configOf()), /SEND_LIMIT is 30/);
-		for (let i = 0; i < 100; i++) limit.claim(configOf({ SEND_LIMIT: "0" }));
+		for (let i = 0; i < 100; i++) limit.claim(configOf({ SEND_LIMIT: "0" })).sent();
+	});
+
+	it("starts the hour when the email is sent, not when its sending begins", () => {
+		let now = 0;
+		const limit = new SendLimit(() => now);
+		const config = configOf({ SEND_LIMIT: "1" });
+		const { sent } = limit.claim(config);
+		assert.throws(
+			() => limit.claim(config),
+			/\(1 of them still being sent\).* can be sent an hour after one that is being sent now, or at once if that one can't be sent\./,
+		);
+		now = HOUR;
+		assert.throws(
+			() => limit.claim(config),
+			/being sent now/,
+			"one that is still being sent counts, however long it takes",
+		);
+		sent();
+		now = HOUR + 1;
+		assert.throws(() => limit.claim(config), /in 60 minutes/);
+		now = 2 * HOUR;
+		limit.claim(config);
+	});
+
+	it("counts what an account without a limit sends with the same login", () => {
+		const limit = new SendLimit(() => 5);
+		limit.claim(configOf({ SEND_LIMIT: "0" })).sent();
+		assert.throws(() => limit.claim(configOf({ SEND_LIMIT: "1" })), /has sent 1 email/);
+		limit.claim(configOf({ SEND_LIMIT: "0" }));
 	});
 
 	it("refuses a setting that isn't a number of emails", () => {

@@ -796,6 +796,13 @@ describe("a sent draft is never sent again by the same process (FIX-B56)", () =>
 				assert.equal(email.sent, true, email.error);
 				assert.deepEqual([email.sent_copy.slice(0, 5), email.disconnect], ["saved", "failed: no close"]);
 				assert.equal(smtp.received.length, 2);
+				const made = await failing(() =>
+					call(mcp, "create_draft", { to: "a@example.com", subject: "kept", body: "x" }),
+				);
+				assert.equal(made.created, true, made.error);
+				const kept = await uidOf("kept");
+				const changed = await failing(() => call(mcp, "update_draft", { uid: kept, body: "y" }));
+				assert.deepEqual([changed.updated, changed.old_draft], [true, "removed"], changed.error);
 				const plain = await call(mcp, "send_email", { to: "a@example.com", subject: "closed", body: "x" });
 				assert.ok(!("disconnect" in plain), "only when it happened");
 			});

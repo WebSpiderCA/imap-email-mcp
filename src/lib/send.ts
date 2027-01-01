@@ -12,25 +12,25 @@ import type { AccountConfig } from "../types/index.ts";
 import type { replyContext } from "./compose.ts";
 import { ImapError, InputError } from "./errors.ts";
 import { openFolder, saveMessage } from "./folderCommands.ts";
-import { dateValue, shortText } from "./format.ts";
+import { dateValue, hasFlag, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
-import { headerValues, unreadEntries } from "./message.ts";
+import { headerValues, unreadEntries, writtenId } from "./message.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
 import { halfQuoted, senderAddress } from "./recipients.ts";
 import type { RecipientField } from "./recipients.ts";
-import { askedToWait, messageWithoutAdvice, serverSaid } from "./refusals.ts";
+import { askedToWait, lostError, messageWithoutAdvice, serverSaid, wasRefused } from "./refusals.ts";
 import { parseUid } from "./validation.ts";
 
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
 export const MAX_QUOTED_NAME = 200;
 
-/** The client markAnswered flags with: imapflow's, of which mailboxOpen, search (searchUids) and messageFlagsAdd are used. */
-type AnsweredClient = Pick<ImapFlow, "mailboxOpen" | "search" | "messageFlagsAdd">;
+/** What markAnswered uses of imapflow's client: fetchAll is for fetchByUid, and search for searchUids. */
+type AnsweredClient = Pick<ImapFlow, "mailboxOpen" | "search" | "fetchAll" | "messageFlagsAdd" | "usable">;
 
-/** The client markAnsweredById flags with: markAnswered's, and fetchAll (fetchByUid) to read the matches' envelopes. */
-type AnsweredByIdClient = Pick<ImapFlow, "mailboxOpen" | "search" | "fetchAll" | "messageFlagsAdd">;
+/** The client markAnsweredById flags with: markAnswered's. */
+type AnsweredByIdClient = AnsweredClient;
 
 /** The client appendSent files the copy with: imapflow's, of which list (requireSpecialFolder) and append are used. */
 type AppendClient = Pick<ImapFlow, "list" | "append">;
@@ -41,8 +41,8 @@ type ServerInfoClient = Pick<ImapFlow, "serverInfo">;
 /** The original a sent reply answers (B25): replyContext's `target`, its folder, UID and UIDVALIDITY as read then. */
 type ReplyTarget = Awaited<ReturnType<typeof replyContext>>["target"];
 
-/** markAnswered's result: `set`, or `failed: <why>`. */
-type AnsweredStatus = "set" | `failed: ${string}`;
+/** markAnswered's result: `set`, `failed: <why>`, or `may be set: <why>` when that couldn't be found out. */
+type AnsweredStatus = "set" | `failed: ${string}` | `may be set: ${string}`;
 
 /**
  * markAnsweredById's result for a draft that is a reply: markAnswered's, or nothing flagged and why: its In-Reply-To
@@ -70,24 +70,57 @@ type RecipientHeaders = Pick<ParsedMail, "to" | "cc" | "bcc">;
  * The result for an \Answered flag that the server didn't set. The email has gone out: no advice to try again.
  *
  * @param client The connection's client.
- * @return `failed: ` and why.
+ * @return `failed: ` and why; or that it may be set, when the connection was lost.
  */
-function flagRefused(client: Parameters<typeof serverSaid>[0]): `failed: ${string}` {
+function flagRefused(client: Pick<ImapFlow, "usable">): AnsweredStatus {
 	const wait = askedToWait(client, "STORE");
+	// The server may have set it before the connection was lost.
+	if (!wait && !client.usable && !wasRefused(client, "STORE"))
+		return "may be set: the connection was lost while the flag was being set";
 	return `failed: ${wait ? messageWithoutAdvice(wait) : `the server refused to set the flag${serverSaid(client, "STORE")}`}`;
+}
+
+/**
+ * Set \Answered on one email of the open folder, and read its flags afterwards: a server says OK for one that is gone too.
+ *
+ * @param client The connected client, with the folder open read-write.
+ * @param uid The email's UID, already through parseUid.
+ * @param folder The folder, for the result.
+ * @return A promise of what came of it. Rejects with imapflow's error when the STORE rejects on a connection that is still there.
+ */
+async function setAnswered(client: AnsweredClient, uid: number, folder: string): Promise<AnsweredStatus> {
+	let isSet: boolean;
+	try {
+		isSet = await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true });
+	} catch (err) {
+		if (client.usable) throw err;
+		return flagRefused(client);
+	}
+	if (!isSet) return flagRefused(client);
+	try {
+		const [email] = await fetchByUid(client, [uid], { flags: true });
+		if (!email) return `may be set: UID ${uid} is no longer in "${folder}"`;
+		if (!email.flags) return "may be set: the mail server didn't say which flags the email has now";
+		return hasFlag(email.flags, "\\Answered")
+			? "set"
+			: "failed: the mail server took the change, but the email isn't marked";
+	} catch (err) {
+		return `may be set: it couldn't be checked that the email is marked: ${messageWithoutAdvice(lostError(client, err))}`;
+	}
 }
 
 /**
  * B25: set \Answered on the original a sent reply answered (send_email's reply_to_uid): `target` is replyContext's
  * { folder, uid, uidValidity, path }. The folder is opened read-write; another folder under that name, a changed UIDVALIDITY
  * (the UID may now be another message) or a UID no longer there flags nothing. Then one UID STORE +FLAGS (\Answered) on that one UID: the other
- * flags are left as they are. 'set', or 'failed: <why>'. Never throws: the mail has already gone out.
+ * flags are left as they are. 'set', 'may be set: <why>', or 'failed: <why>'. Never throws: the mail has already gone out.
  *
  * @param client The connected client; the target's folder is opened read-write on it.
  * @param target The original: its folder, its UID (through parseUid before anything is sent, so only a single
  *   validated UID reaches the SEARCH and the STORE) and its folder's UIDVALIDITY when it was read (undefined: the server
  *   gave none), and its path then (the same).
- * @return A promise of `set` once the STORE succeeded; else `failed: <why>`: the folder is another one, the UIDVALIDITY (compared as text)
+ * @return A promise of `set` once the STORE succeeded and the email is still there; `may be set: <why>` when one of these isn't
+ *   known (setAnswered); else `failed: <why>`: the folder is another one, the UIDVALIDITY (compared as text)
  *   changed, the UID is no longer in the folder, or the server refused the flag, each in its own sentence; and
  *   `failed: <the error's message>` (or the thrown value as `String` writes it) when parseUid refuses the UID, the
  *   open, SEARCH or STORE fails, or `target` is null or undefined. Never rejects.
@@ -105,10 +138,7 @@ export async function markAnswered(client: AnsweredClient, target: ReplyTarget):
 		if (!(await searchUids(client, { uid: String(uid) }, target.folder)).includes(uid)) {
 			return `failed: UID ${uid} is no longer in "${target.folder}"`;
 		}
-		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true }))) {
-			return flagRefused(client);
-		}
-		return "set";
+		return await setAnswered(client, uid, target.folder);
 	} catch (err) {
 		return `failed: ${messageWithoutAdvice(err)}`;
 	}
@@ -129,17 +159,18 @@ const ANSWERED_BATCH = 100;
  * done). Its first ID must pass get_thread's THREAD_ID before it reaches a SEARCH; then UID SEARCH HEADER Message-ID
  * in INBOX, opened read-write, and of what it finds (a substring match, at most MAX_ANSWERED_MATCHES, read
  * ANSWERED_BATCH at a time) only the messages whose Message-ID is exactly that ID count. Exactly one: UID STORE +FLAGS
- * (\Answered) on it ('set', or 'failed: <why>'); none, more than one or too many matches to check: nothing is flagged
+ * (\Answered) on it ('set', 'may be set: <why>', or 'failed: <why>'); none, more than one or too many matches to check: nothing is flagged
  * and the result says why. Never throws: the mail has already gone out.
  *
  * @param client The connected client; INBOX is opened read-write on it.
- * @param parsed The draft as mailparser parsed its headers: `headers` (whether In-Reply-To is there) and `inReplyTo`
- *   (else the header's value). The draft's text is untrusted: its ID is only matched (THREAD_ID) and compared.
+ * @param parsed The draft as mailparser parsed its headers: `headers` (whether In-Reply-To is there), `headerLines` (the
+ *   header as it is written, for an ID that mailparser would decode) and `inReplyTo` (else the header's value). The draft's text is untrusted: its ID is only matched (THREAD_ID) and compared.
  * @return A promise of undefined when there are no headers or no In-Reply-To header (nothing is sent); `not set: the
  *   draft's In-Reply-To is not a Message-ID that can be searched for` when its first ID is missing or fails THREAD_ID
  *   (nothing is sent); `not set: more than MAX_ANSWERED_MATCHES ...` when the SEARCH finds more; `not found in
  *   INBOX` or `more than one message in INBOX has that Message-ID` when no or several envelopes have exactly that ID
- *   (a duplicated or unasked-for row never counts: fetchByUid); `set` once the STORE on the one match succeeded,
+ *   (a duplicated or unasked-for row never counts: fetchByUid); `set` once the STORE on the one match succeeded, `may be set: <why>` as
+ *   setAnswered says it,
  *   `failed: the server refused to set the flag` when it is refused; `failed: <the error's message>` (or the thrown
  *   value as `String` writes it) when the open, SEARCH, FETCH or STORE fails, or the match's UID fails parseUid.
  *   Rejects with TypeError, before anything is sent, when `parsed` is null or undefined, its `headers` is set but not
@@ -147,10 +178,12 @@ const ANSWERED_BATCH = 100;
  */
 export async function markAnsweredById(
 	client: AnsweredByIdClient,
-	parsed: Pick<ParsedMail, "headers" | "inReplyTo">,
+	parsed: Pick<ParsedMail, "headers" | "headerLines" | "inReplyTo">,
 ): Promise<AnsweredByIdStatus | undefined> {
 	if (!parsed.headers?.has("in-reply-to")) return undefined;
-	const id = extractMessageIds(parsed.inReplyTo ?? parsed.headers.get("in-reply-to"))[0];
+	const id = extractMessageIds(
+		writtenId(parsed, "in-reply-to", parsed.inReplyTo) ?? parsed.headers.get("in-reply-to"),
+	)[0];
 	if (!id || !THREAD_ID.test(id))
 		return "not set: the draft's In-Reply-To is not a Message-ID that can be searched for";
 	try {
@@ -169,8 +202,7 @@ export async function markAnsweredById(
 		if (!exact.length) return "not found in INBOX";
 		if (exact.length > 1) return "more than one message in INBOX has that Message-ID";
 		const uid = parseUid(exact[0]);
-		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true }))) return flagRefused(client);
-		return "set";
+		return await setAnswered(client, uid, "INBOX");
 	} catch (err) {
 		return `failed: ${messageWithoutAdvice(err)}`;
 	}
