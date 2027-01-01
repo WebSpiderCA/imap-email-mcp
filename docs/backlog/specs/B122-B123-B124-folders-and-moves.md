@@ -68,3 +68,5 @@ looked up called done; an email that was gone called deleted for good; a Trash i
 **Second check of the fixes** (3d1f174): not approved, with four defects, all fixed. An email that went while its removal for good was refused was still called deleted; one that went from Gmail's Trash at that moment was called still there. `archive.Notes.new` was made in the first namespace when that has an `archive`, and is refused now as unclear. An original that couldn't be looked up after it was flagged was called flagged: `not-checked` is a state of its own now.
 
 **Third check of the fixes** (c63793b): not approved, with one defect, fixed: Gmail's deletion for good didn't know `not-checked`.
+
+**Fourth check of the fixes** (a85993b): approved.
