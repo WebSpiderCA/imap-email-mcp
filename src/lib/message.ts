@@ -9,7 +9,7 @@ import type { FetchQueryObject, ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import type { AddressObject, ParsedMail } from "mailparser";
 
-import { InputError } from "./errors.ts";
+import { ImapError, InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from "./format.ts";
 import { type DeliveryStatus, deliveryStatus, textToShow, type TextNotes } from "./mailKinds.ts";
@@ -368,7 +368,8 @@ export async function readMessage(
 		...(structure ? { bodyStructure: true } : {}),
 	};
 	const msg = await client.fetchOne(String(uid), query, { uid: true });
-	if (!msg || !msg.source) return null;
+	if (!msg) return null;
+	if (!msg.source) throw new ImapError(`The server gave no source for UID ${uid} in "${folder}"`);
 	// imapflow leaves the size out when the server gives none: undefined is never over the limit.
 	if ((msg.size !== undefined && msg.size > MAX_READ_BYTES) || msg.source.length > MAX_READ_BYTES) {
 		// Without the server's size (RFC822.SIZE) only the bytes fetched are known: more than the limit.

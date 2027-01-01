@@ -40,6 +40,7 @@ import {
 import { hasCap, listedFolder, searchUids } from "./imapClient.ts";
 import { DATE_BATCH, type MatchCounts, matchScan, type MatchScan } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
+import { isAskingToWait } from "./refusals.ts";
 import { readListedPreviews } from "./listedPreviews.ts";
 import { fetchByUid, fetchPreviews, hasAttachments, messageParts } from "./messageParts.ts";
 import { messageTexts, type ShownText, type TextOptions } from "./messageTexts.ts";
@@ -144,8 +145,11 @@ type HiddenCounts = Partial<Record<HiddenCount, number>>;
 /** hidingRules' options: the call's include_ignored (default false) and hide_automated (unset: the account's). */
 type HidingOptions = { includeIgnored?: boolean | undefined; hideAutomated?: boolean | undefined };
 
-/** A folder's matches in the order they are listed, and whether they are newest by UID instead of by arrival. */
-type ArrivalOrder = { newest: number[]; byUid: boolean };
+/**
+ * A folder's matches in the order they are listed, whether they are newest by UID instead of by arrival, and how many more were
+ * found gone when their dates were asked for.
+ */
+type ArrivalOrder = { newest: number[]; byUid: boolean; gone: number };
 
 /**
  * folderMatches' options: `byDate` (all_folders' arrival order), the most dates one folder may fetch, the largest
@@ -500,7 +504,7 @@ const newestFirst = (uids: readonly number[], times: ReadonlyMap<number, number>
  * @param query The search, as imapflow takes it (compiled by imapflow's searchCompiler, never spliced as text).
  * @return A promise of the UIDs, newest arrival first; false when the command failed (the server refused it) while
  *   the connection stayed usable, or the server sent no SORT response. It rejects with the command's error when the
- *   connection is no longer usable, and as searchCompiler throws (a criterion that needs an extension the server
+ *   connection is no longer usable or the server asks to wait, and as searchCompiler throws (a criterion that needs an extension the server
  *   lacks; the tools' criteria need none).
  */
 async function sortByArrival(client: ImapFlow, query: SearchObject): Promise<number[] | false> {
@@ -539,7 +543,8 @@ async function sortByArrival(client: ImapFlow, query: SearchObject): Promise<num
 			},
 		);
 	} catch (err) {
-		if (!client.usable) throw err;
+		// A server that asks to wait isn't asked for the same in another way.
+		if (!client.usable || isAskingToWait(err)) throw err;
 		return false;
 	}
 	response.next();
@@ -568,7 +573,7 @@ async function sortByArrival(client: ImapFlow, query: SearchObject): Promise<num
  * @param limit The most messages listed.
  * @param scan The call's scan state; undefined when the matches need no scan (or were all checked).
  * @param dateLimit The most dates fetched for the folder without a scan.
- * @return A promise of `{ newest, byUid }`. It rejects as fetchByUid and searchUids reject.
+ * @return A promise of `{ newest, byUid, gone }`. It rejects as fetchByUid and searchUids reject.
  */
 async function newestByArrival(
 	client: Pick<ImapFlow, "fetchAll" | "search">,
@@ -580,14 +585,15 @@ async function newestByArrival(
 	dateLimit: number,
 ): Promise<ArrivalOrder> {
 	/** Every match, the highest UID first: a function, so it is built only on the paths that use it. */
-	const reversed = (byUid: boolean): ArrivalOrder => ({ newest: [...uids].reverse(), byUid });
+	const reversed = (byUid: boolean): ArrivalOrder => ({ newest: [...uids].reverse(), byUid, gone: 0 });
 	if (scan) {
 		if (uids.length <= limit) return reversed(!scan.covers(uids.length));
 		// The dates must leave at least `limit` structure checks, or a folder whose matches just fit the budget would be
 		// listed as searched with nothing checked (R2.2, SE2, CO1): it is taken by UID instead and checked as far as the
 		// budget goes.
 		if (!scan.takeDates(uids.length, limit)) return reversed(true);
-		return { newest: newestFirst(uids, await arrivalTimes(client, uids)), byUid: false };
+		const newest = newestFirst(uids, await arrivalTimes(client, uids));
+		return { newest, byUid: false, gone: uids.length - newest.length };
 	}
 	if (uids.length <= limit) return reversed(false);
 	if (limit > dateLimit) return reversed(true);
@@ -605,7 +611,8 @@ async function newestByArrival(
 	const missing = candidates.filter((u) => !times.has(u));
 	if (times.size + missing.length > dateLimit) return reversed(true);
 	for (const [uid, t] of await arrivalTimes(client, missing)) times.set(uid, t);
-	return { newest: newestFirst(candidates, times), byUid: false };
+	const newest = newestFirst(candidates, times);
+	return { newest, byUid: false, gone: candidates.length - newest.length };
 }
 
 /**
@@ -656,15 +663,17 @@ async function folderMatches(
 	const unchecked = checked ? undefined : scan;
 	let newest = uids;
 	let byUid = false;
+	let gone = 0;
 	if (!sorted) {
-		if (byDate) ({ newest, byUid } = await newestByArrival(client, folder, query, uids, limit, unchecked, dateLimit));
+		if (byDate)
+			({ newest, byUid, gone } = await newestByArrival(client, folder, query, uids, limit, unchecked, dateLimit));
 		else newest = [...uids].reverse();
 	}
 	const wanted = unchecked ? await unchecked.scanMatches(client, newest, limit) : newest.slice(0, limit);
 	// Only the UIDs asked for, once each (fetchByUid): an unsolicited FETCH is never listed (2.3 audit, ST1).
 	const msgs = await fetchListed(client, wanted);
 	msgs.sort((a, b) => b.uid - a.uid);
-	return { total: uids.length - goneOf(wanted, msgs), msgs, byUid, hidden };
+	return { total: uids.length - gone - goneOf(wanted, msgs), msgs, byUid, hidden };
 }
 
 /**

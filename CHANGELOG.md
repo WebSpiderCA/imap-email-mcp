@@ -44,7 +44,11 @@ Fixes only: each fault that a second review of 3.1.0 and new tests of every tool
 - An email that is gone before it is read is no longer counted in `total_matches` or by `sender_stats`, and isn't listed with an empty preview. (B118, B139)
 - `sender_stats`: `newest` is the mail server's date, never the sender's own, and the latest when an email is in several folders. An answer without the search's result is an error, and no empty folder; one that the server cut short sets `scan_limit_reached`. The domain of an address such as `<a@[IPv6:…]>` is read right. (B118)
 - `get_email` with a Message-ID finds an email whose ID looks like an encoded word (`=?UTF-8?…`), names a folder that was searched only in part, and says why a folder couldn't be searched. (B119, B139)
-- **`check_account`** no longer says that all is well when the connection is lost while it asks for the space, and says when the server refused or asked to wait. It gives a limit of 0, names a folder from a setting as the server has it, and says so when the server for sending has no login. No login is sent after the time limit, and `STARTTLS` has no more time than that either. (B131, B139)
+- **`check_account`** no longer says that all is well when the connection is lost while it asks for the space, and says when the server refused or asked to wait. It gives a limit of 0, names a folder from a setting as the server has it, and says so when the server for sending has no login. No login is sent after the time limit, and `STARTTLS` has no more time than that either. Every folder is tried, also one that no setting names. (B131, B139)
+- **A mail server that searches or gives only a part of a large folder at a time:** the rest is asked for too, and when that can't be done the tool says so. `new_only` with `mark_checked` could mark emails as checked that were never listed. (B118, B139)
+- `search_emails` with `all_folders`: when the mail server asks to wait, it isn't asked for the same in another way, and the folder is named as not searched. (B126, B139)
+- `update_draft` gives no `new_uid` when Drafts was made anew meanwhile: the number could be the old draft's. (B126)
+- `get_email` says when the mail server gave no source for an email, and no longer that there is no such email. (B119)
 
 ## [3.1.0] - 2026-12-31
 

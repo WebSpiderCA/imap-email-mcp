@@ -10,6 +10,7 @@ import type { FetchMessageObject, FetchQueryObject, ImapFlow, MessageStructureOb
 // imapflow's UID-set packing and its merge of one message's FETCH rows (package export ./lib/*.js), for fetchByUid
 import { mergeFetchRows, packMessageRange } from "imapflow/lib/tools.js";
 import type { Attachment } from "mailparser";
+import { ImapError } from "./errors.ts";
 import { codePointCut, shortFilename } from "./format.ts";
 import { withoutEmbeddedBytes } from "./mailText.ts";
 
@@ -113,7 +114,8 @@ const isFiniteNumber = (value: unknown): value is number => Number.isFinite(valu
  * @param query What to fetch for each, as imapflow's fetchAll takes it; `uid: true` is added (a `uid` the
  *   query sets itself is the one sent). The FETCH is always a UID FETCH.
  * @return A promise of one row per UID asked for that the server returned, in the order first asked (`[]` for no
- *   UIDs). It rejects with imapflow's error when the FETCH fails (a lost connection, a NO or BAD).
+ *   UIDs). It rejects with imapflow's error when the FETCH fails (a lost connection, a NO or BAD), and with an ImapError when the
+ *   server gives only a part of them and the rest can't be asked for.
  */
 export async function fetchByUid(
 	client: FetchClient,
@@ -124,10 +126,24 @@ export async function fetchByUid(
 	if (!asked.length) return [];
 	const wanted = new Set(asked);
 	const rows = new Map<number, FetchMessageObject[]>();
-	for (const row of await client.fetchAll(packMessageRange(asked), { uid: true, ...query }, { uid: true })) {
-		if (!wanted.has(row?.uid)) continue;
-		if (!rows.has(row.uid)) rows.set(row.uid, []);
-		rows.get(row.uid)!.push(row);
+	for (let left = asked; left.length;) {
+		// A server may give only the newest of them (RFC 9738), down to a UID that it names: the others aren't gone.
+		let rest: number[] = [];
+		const options = {
+			uid: true,
+			/** Notes which emails the server left out. */
+			onMessageLimit: ({ uid: lowest }: { uid?: number | undefined }): void => {
+				rest = lowest === undefined ? left : left.filter((uid) => uid < lowest);
+			},
+		};
+		for (const row of await client.fetchAll(packMessageRange(left), { uid: true, ...query }, options)) {
+			if (!wanted.has(row?.uid)) continue;
+			if (!rows.has(row.uid)) rows.set(row.uid, []);
+			rows.get(row.uid)!.push(row);
+		}
+		if (rest.length === left.length)
+			throw new ImapError("The server gave only a part of the emails asked for: too many for it at once");
+		left = rest;
 	}
 	return asked.filter((uid) => rows.has(uid)).map((uid) => mergeFetchRows(rows.get(uid)!));
 }
@@ -509,7 +525,7 @@ export async function fetchPreviews(
  * @param maxBytes The most bytes to read of each.
  * @param previews The previews by UID, to add to: a message the server gives no content of is left as it is.
  * @return A promise of `cut`, the UIDs whose part may go on: `maxBytes` came and that isn't its size, or less than its size (a
- *   server may send less than it was asked for); and `given`, those that the server answered for. It rejects as fetchByUid
+ *   server may send less than it was asked for); and `given`, those whose part the server gave. It rejects as fetchByUid
  *   rejects.
  */
 async function readPreviews(
@@ -520,18 +536,21 @@ async function readPreviews(
 	previews: Map<number, string>,
 ): Promise<{ cut: number[]; given: number[] }> {
 	const cut: number[] = [];
+	const given: number[] = [];
 	const rows = await fetchByUid(client, [...bodies.keys()], { bodyParts: [{ key: part, maxLength: maxBytes }] });
 	for (const row of rows) {
 		const body = bodies.get(row.uid);
 		const buf = row.bodyParts ? [...row.bodyParts.values()][0] : undefined;
+		// A row without the part is no answer: it can be another program's change of a flag.
 		if (!body || !buf) continue;
+		given.push(row.uid);
 		// Some servers answer a partial fetch with the whole part: only what was asked for is read.
 		previews.set(row.uid, previewText(buf.subarray(0, maxBytes), body));
 		const size = body.size ?? 0;
 		const isAll = buf.length === size && buf.length <= maxBytes;
 		if (!isAll && (buf.length >= maxBytes || size > buf.length)) cut.push(row.uid);
 	}
-	return { cut, given: rows.map(({ uid }) => uid) };
+	return { cut, given };
 }
 
 /** A charset parameter as a bare token (RFC 2978 names: letters, digits and a few marks). */

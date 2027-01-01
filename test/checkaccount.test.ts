@@ -4,6 +4,7 @@ import { after, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { ImapFlow } from "imapflow";
+import SMTPConnection from "nodemailer/lib/smtp-connection";
 import { SMTPServer, type SMTPServerOptions } from "smtp-server";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { AccountConfig } from "../src/types/index.ts";
@@ -248,6 +249,20 @@ describe("check_account (B86)", () => {
 		assert.deepEqual([res.folders.sent, res.sent_copy], ["INBOX.Sent", 'saved to "INBOX.Sent"']);
 	});
 
+	it("finds a folder that the server lists and doesn't open, and gives a setting's folder its own letter case", async () => {
+		const shut = await start("gmail", {}, [refuse("STATUS", (data) => data.includes("Trash"), "no")]);
+		const res = await check(shut.mcp);
+		assert.deepEqual([res.ok, res.folders.trash, res.folders.drafts], [false, null, "[Gmail]/Drafts"]);
+		assert.match(res.problems.join(), /^The trash folder is "\[Gmail\]\/Trash", which the mail server couldn't open/);
+		const silent = await start("gmail", {}, [answer("STATUS", [], "OK done", (data) => data.includes("Trash"))]);
+		assert.equal((await check(silent.mcp)).ok, false);
+		const alias = await start("plain", { IMAP_TRASH_FOLDER: "trash" }, [
+			"NAMESPACE",
+			answer("STATUS", ['* STATUS "INBOX.Trash" (MESSAGES 0)'], "OK done", (data) => data.includes("trash")),
+		]);
+		assert.equal((await check(alias.mcp)).folders.trash, "INBOX.Trash");
+	});
+
 	it("ends the SMTP connection at the time limit, so that no login follows", async () => {
 		const got: string[] = [];
 		let isOpen = false;
@@ -275,6 +290,31 @@ describe("check_account (B86)", () => {
 		);
 		await new Promise((resolve) => setTimeout(resolve, 600));
 		assert.deepEqual([isOpen, got.length, got[0]?.slice(0, 4)], [false, 1, "EHLO"]);
+	});
+
+	it("closes the SMTP connection at once at the time limit, also when the server keeps its side open", async (t) => {
+		const open = new Set<Socket>();
+		const holding = createServer({ allowHalfOpen: true }, (socket) => {
+			open.add(socket.on("error", () => {}));
+			socket.write("220 slow ESMTP\r\n");
+			socket.on("data", () => {});
+		});
+		await new Promise<void>((resolve) => holding.listen(0, "127.0.0.1", resolve));
+		closers.push(async () => {
+			for (const socket of open) socket.destroy();
+			await new Promise<void>((resolve) => holding.close(() => resolve()));
+		});
+		const closed: boolean[] = [];
+		const close = SMTPConnection.prototype.close;
+		t.mock.method(SMTPConnection.prototype, "close", function (this: SMTPConnection) {
+			const socket = (this as unknown as { _socket?: Socket })._socket;
+			close.call(this);
+			closed.push(socket?.destroyed === true);
+		});
+		const { port } = holding.address() as AddressInfo;
+		const config = loadConfig({ ...envFor(1), ...sendEnv({ port }) }) as AccountConfig;
+		await assert.rejects(checkSmtp(config, 5000, 150), /wasn't done after 0\.15 s/);
+		assert.equal(closed[0], true);
 	});
 
 	it("gives up on an IMAP server that is silent after STARTTLS", async () => {

@@ -52,7 +52,8 @@ export async function readListedPreviews<T extends Listed>(
 		for (const place of lost) {
 			const [next, ...others] = place.one.others ?? [];
 			if (!next) continue;
-			place.one = { ...place.one, folder: next.folder, msg: next.msg, others };
+			// With what else is known of the copy, such as its folder's place in the order.
+			place.one = { ...place.one, ...next, others };
 			unread.push(place);
 		}
 	}

@@ -68,12 +68,13 @@ export const firstId = (value: unknown): string | undefined => extractMessageIds
  * @return The ID with its angle brackets, without a comment or anything else after it; `undefined` when the text is empty.
  */
 export function ownId(value: unknown): string | undefined {
-	const first = firstId(value);
+	// A comment can have an address in angle brackets of its own. What is in brackets is taken whole: an ID can have parentheses.
+	const text = String(value ?? "").replace(/<[^<>]*>|\((?:[^()\\]|\\.)*\)/g, (one) =>
+		one.startsWith("<") ? one : " ",
+	);
+	const first = firstId(text);
 	if (first !== undefined) return first;
-	const word = String(value ?? "")
-		.replace(/[<>]/g, " ")
-		.trim()
-		.split(/\s+/)[0];
+	const word = text.replace(/[<>]/g, " ").trim().split(/\s+/)[0];
 	return word ? `<${word}>` : undefined;
 }
 

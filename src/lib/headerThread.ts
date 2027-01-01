@@ -8,7 +8,7 @@
 
 import type { FetchMessageObject, FetchQueryObject, ImapFlow, SearchObject } from "imapflow";
 
-import { getErrorMessage } from "./errors.ts";
+import { getErrorMessage, RebuiltError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { searchUids } from "./imapClient.ts";
 import { SCAN_BATCH } from "./matchScan.ts";
@@ -514,13 +514,13 @@ export class HeaderThread {
 
 	/**
 	 * Note that a folder couldn't be opened or searched by ID, so it is left out from then on. Throws `err` instead when
-	 * the connection was lost: no other folder can be searched either.
+	 * the connection was lost: no other folder can be searched either; and when the folder was rebuilt: what was found in it is wrong.
 	 *
 	 * @param folder The one that failed.
 	 * @param err What was thrown.
 	 */
 	private fail(folder: string, err: unknown): void {
-		if (!this.client.usable) throw err;
+		if (!this.client.usable || err instanceof RebuiltError) throw err;
 		this.failed.push({ folder, error: getErrorMessage(err) });
 	}
 }

@@ -501,6 +501,9 @@ export function hasCap(client: ImapFlow, name: string): boolean {
 	return hasCapability(client, name);
 }
 
+/** The most commands one search is sent as, on a server that searches a part of the folder at a time. */
+const MAX_SEARCH_PARTS = 100;
+
 /** searchUids' options: `strict`, to reject an OK that comes without the answer; `onPart`, called when only a part was searched. */
 type SearchUidsOptions = { strict?: true; onPart?: () => void };
 
@@ -510,9 +513,12 @@ type SearchUidsOptions = { strict?: true; onPart?: () => void };
  * @param client The connected client, with `folder` open.
  * @param query The search, as imapflow takes it.
  * @param folder The open folder's name, for the error.
- * @param options `strict` and `onPart`. A server may search only the newest emails of a large folder (MESSAGELIMIT, RFC 9738).
+ * @param options `strict` and `onPart`. A server may search only the newest emails of a large folder (MESSAGELIMIT, RFC 9738):
+ *   without `onPart` the others are then asked for too.
  * @return The UIDs found (empty for no matches). Rejects with an ImapError naming the folder, with the server's words, when
- *   it refuses the search (imapflow's false) or no folder is open (its undefined), and with imapflow's error otherwise.
+ *   it refuses the search (imapflow's false) or no folder is open (its undefined), and, without `onPart`, when it
+ *   searches only a part and the rest can't be asked for;
+ *   with imapflow's error otherwise.
  */
 export async function searchUids(
 	client: Pick<ImapFlow, "search"> & Partial<Pick<ImapFlow, "on" | "off">>,
@@ -520,12 +526,37 @@ export async function searchUids(
 	folder: string,
 	{ strict, onPart }: SearchUidsOptions = {},
 ): Promise<number[]> {
-	if (onPart) client.on?.("messageLimit", onPart);
+	const all: number[] = [];
+	let part: { uid?: number | undefined } | undefined;
+	/** Notes down to which UID the server has searched. */
+	const notePart = (limit: { uid?: number | undefined }): void => {
+		part = limit;
+		onPart?.();
+	};
+	client.on?.("messageLimit", notePart);
 	try {
-		const uids = await client.search(query, { uid: true, ...(strict ? { strict } : {}) });
-		if (!uids) throw new ImapError(`The server refused to search "${folder}"${serverSaid(client, "SEARCH")}`);
-		return uids;
+		let rest: SearchObject | null = query;
+		let below = Infinity;
+		for (let parts = 0; rest && parts < MAX_SEARCH_PARTS; parts++) {
+			part = undefined;
+			const uids: number[] | false | undefined = await client.search(rest, {
+				uid: true,
+				...(strict ? { strict } : {}),
+			});
+			if (!uids) throw new ImapError(`The server refused to search "${folder}"${serverSaid(client, "SEARCH")}`);
+			for (const uid of uids) all.push(uid);
+			const { uid: lowest } = (part ?? {}) as { uid?: number };
+			if (!part || onPart) return [...new Set(all)];
+			// Without a lower UID than before there is nothing to go on from.
+			if (lowest === undefined || lowest >= below) break;
+			below = lowest;
+			const from = /^(\d+):\*$/.exec(String(query.uid ?? "1:*"))?.[1];
+			if (from === undefined) break;
+			if (Number(from) >= below) return [...new Set(all)];
+			rest = { ...query, uid: `${from}:${below - 1}` };
+		}
+		throw new ImapError(`The server searched only a part of "${folder}": too many emails for it`);
 	} finally {
-		if (onPart) client.off?.("messageLimit", onPart);
+		client.off?.("messageLimit", notePart);
 	}
 }

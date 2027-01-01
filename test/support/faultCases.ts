@@ -602,6 +602,8 @@ function judgeFiles(clean: Outcome, { text, files }: Outcome): string | null {
 function judgeReading(clean: Outcome, outcome: Outcome): string | null {
 	const { result, state } = outcome;
 	const { total_matches: total, messages } = result ?? {};
+	// Only a folder that the call opens again is made anew, so the UIDs in the result are the old ones.
+	if (state.fault === "mailbox rebuilt" && Array.isArray(messages)) return "gives UIDs that are other emails' by now";
 	const expected = clean.result?.messages;
 	if (Array.isArray(messages) && Array.isArray(expected)) {
 		if (!areReal(messages, expected, outcome)) return "gives an email as it isn't";

@@ -579,7 +579,7 @@ may still be in the source folder: copied, but the connection was lost while the
 still in Drafts: the new version was saved, but the server refused to flag the old one (do not retry)
 still in Drafts: the new version was saved, but Drafts could not be opened read-write to remove the old one (do not retry)
 may still be in Drafts: the new version was saved, but removing the old one failed part-way …
-not removed: the UIDVALIDITY of "<folder>" changed, so UID <n> may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)
+not removed: the UIDVALIDITY of "<folder>" changed, so UID <n> may now be another message (do not retry: the new version was saved; list_drafts has its UID; delete the old draft in your mail client)
 ```
 
 The copy or the new draft was saved, but the old message wasn't removed, so there may now be two. The result has `partial: true`, and with `uids` it lists the messages in `partial_uids`. Trying again makes one more. Delete the old one in your mail client.

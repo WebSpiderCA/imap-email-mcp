@@ -334,7 +334,8 @@ export async function checkSmtp(
 		connection.close();
 		return { encryption: config.smtp.secure ? "tls_from_start" : isUpgraded ? "starttls" : "none", isLoggedIn };
 	} catch (err) {
-		// Also at the time limit: a login still to come must not follow it.
+		// Also at the time limit: a login still to come must not follow it, and nothing is waited for.
+		connection.options.socketCloseTimeout = 0;
 		connection.close();
 		throw smtpFailure(config, err);
 	} finally {

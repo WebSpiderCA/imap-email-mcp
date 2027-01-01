@@ -35,6 +35,10 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B124, B139 | The mail server asks to wait and then closes the connection: only "Connection not available" is said, in every tool | Fix, small: what is said only | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B115 | The account's own folders have a prefix with an accent in it: `list_folders` is empty, and no folder but INBOX opens | Fix, small, but rare | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B139 | An email that is gone between the search and the reading is counted in `total_matches`, and where there are previews it can be listed with an empty one | Fix, small: what is listed only. It needs two programs at the same moment | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B118, B139 | A mail server that searches or gives only a part of a large folder at a time (MESSAGELIMIT, RFC 9738): the part is taken for everything, and with `new_only` and `mark_checked` the other new emails are passed over. No server is known to do it to these versions: Yahoo names the limit, and doesn't apply it | Fix, small: `searchUids` and `fetchByUid` | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 (`new_only` from 2.3 on) | None yet |
+| B126 | `update_draft` gives a `new_uid` that is the old draft's, when Drafts is made anew between the saving and the removing | Fix, very small. It needs a repair of the folder within milliseconds | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B126, B139 | The mail server asks to wait instead of sorting: the same folder is searched at once in another way, and nothing is said | Fix, very small | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B119 | `get_email`: `No message with UID …` when the mail server gave no source for an email that is there | Fix, very small: what is said only | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.

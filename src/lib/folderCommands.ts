@@ -62,16 +62,16 @@ const validities = new WeakMap<object, Map<string, string>>();
  * @param client The connected client.
  * @param folder The folder's path.
  * @param box What imapflow gives of it now.
- * @return True when its UIDVALIDITY is another; false at the first opening, and when the server gives none.
+ * @return True when its UIDVALIDITY is another; false at the first opening, and on a server that never gives one.
  */
 function isRebuilt(client: object, folder: string, box: Partial<MailboxObject> | undefined): boolean {
-	const validity = box?.uidValidity;
-	if (validity === undefined || validity === null) return false;
+	// Also when only one of the openings has none: then it can't be told that the folder is the same.
+	const validity = String(box?.uidValidity ?? "");
 	const known = validities.get(client) ?? new Map<string, string>();
 	validities.set(client, known);
 	const first = known.get(folder);
-	if (first === undefined) known.set(folder, String(validity));
-	return first !== undefined && first !== String(validity);
+	if (first === undefined) known.set(folder, validity);
+	return first !== undefined && first !== validity;
 }
 
 /** openFolder's options: imapflow's, and `isCompared` for a caller that compares the UIDVALIDITY itself. */

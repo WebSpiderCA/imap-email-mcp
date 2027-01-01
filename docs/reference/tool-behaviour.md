@@ -113,7 +113,7 @@ An ID with quotes, backslashes or letters outside ASCII, or with over 900 charac
 `sender_stats` counts the emails of each sender in a folder, `INBOX` unless another is named, or in all that `all_folders` searches. `since_date` and `before_date` limit the days. `senders` lists the 50 with the most emails, each with `messages` and `newest`, when the newest arrived by the mail server's clock. Without that date `newest` is missing. `senders_not_listed` counts the other senders.
 
 - **`group_by: "domain"`** counts by the part after the `@`, so `news@shop.example` and `info@shop.example` are one sender.
-- **It reads at most 10,000 emails of each account, the newest first,** and with `all_folders` folder by folder. When there are more, the result has `scan_limit_reached: true`, and `scanned` in place of `total_matches`. `folders_not_scanned` names the folders that it didn't reach. Fewer days give the rest.
+- **It reads at most 10,000 emails of each account, in each folder those that were added last first,** and with `all_folders` folder by folder. When there are more, the result has `scan_limit_reached: true`, and `scanned` in place of `total_matches`. `folders_not_scanned` names the folders that it didn't reach. Fewer days give the rest.
 - **With `all_folders`,** copies of an email count once (`duplicates_skipped`), and a folder that couldn't be read is in `folders_failed`.
 - **Hidden mail counts too:** `IGNORE_SENDERS` and `HIDE_AUTOMATED` hide nothing here.
 - `no_sender` counts emails without an address in From. Anyone can write any address there, so a count is no proof of who sent the emails.

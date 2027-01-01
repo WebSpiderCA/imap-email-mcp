@@ -50,6 +50,10 @@ type ThreadMessage = {
 	preview?: string;
 };
 
+/** The order of a conversation: by when each message arrived, then by folder, then by UID. */
+const byArrival = (a: ThreadMessage, b: ThreadMessage): number =>
+	arrival(a.msg) - arrival(b.msg) || a.order - b.order || a.msg.uid - b.msg.uid;
+
 /** findThread's result (see findThread). */
 type FoundThread = {
 	start: FetchMessageObject;
@@ -145,7 +149,7 @@ async function threadByGmailId(
 		}
 		await fetchThreadRows(client, uids, msgs);
 	} catch (err) {
-		if (!client.usable) throw err;
+		if (!client.usable || err instanceof RebuiltError) throw err;
 		failed.push({ folder: allMail, error: getErrorMessage(err) });
 		return null;
 	}
@@ -230,7 +234,7 @@ async function findThread(
 	const all: ThreadMessage[] = [];
 	for (const [order, [f, msgs]] of [...found].entries())
 		for (const msg of msgs.values()) all.push({ folder: f, order, msg });
-	all.sort((a, b) => arrival(a.msg) - arrival(b.msg) || a.order - b.order || a.msg.uid - b.msg.uid);
+	all.sort(byArrival);
 	return { start, method, searched, failed, incomplete, unlinked, all };
 }
 
@@ -260,7 +264,7 @@ export async function readThread(
 	uid: number,
 	{ previews, text }: ThreadOptions,
 ): Promise<ThreadListing> {
-	const { method, searched, failed, incomplete, all } = await findThread(client, config, folder, uid);
+	const { start, method, searched, failed, incomplete, all } = await findThread(client, config, folder, uid);
 	// One entry per Message-ID (R2.2, SE1): the copy that arrived first (then folder order, then UID). A stranger who
 	// reuses an ID learns it only once the real message exists, so a later copy (in INBOX, say) never stands in for the
 	// owner's in Sent. Copies that differ in From, Subject or Date are flagged duplicate_message_id, and the start message,
@@ -282,6 +286,9 @@ export async function readThread(
 			candidates.push(c);
 		} else group.rest.push(c);
 	}
+	// On Gmail, All Mail's copy is listed in place of the start message, which stands in for it.
+	if (!all.some((c) => c.folder === folder && c.msg.uid === uid))
+		groups.get(messageIdOf(start))?.rest.push({ folder, order: searched.size, msg: start });
 	for (const { listed, rest } of groups.values())
 		for (const one of listed) one.others = rest.filter(({ msg }) => copyShape(msg) === copyShape(one.msg));
 	let total = candidates.length;
@@ -305,7 +312,8 @@ export async function readThread(
 		// One that is gone since is left out, and not counted.
 		const { listed } = await readListedPreviews(client, chosen, check);
 		total -= chosen.length - listed.length;
-		chosen = listed;
+		// Again, since a copy that stands in has a time of its own.
+		chosen = listed.sort(byArrival);
 	} else {
 		for (const f of new Set(chosen.map((c) => c.folder))) {
 			try {
@@ -363,8 +371,8 @@ export async function readThread(
  * @param folder The original's folder.
  * @param uid The original's UID: one UID, as parseUid validated it.
  * @return A promise of `{ status }` or `{ newer }`. A lookup that rejects (findThread) becomes a status ("not checked:
- *   the conversation could not be read (<its message>)"); it rejects only with TypeError when `config` has no `smtp`
- *   or `imap` (ownAddresses reads their logins), which a loaded config always has.
+ *   the conversation could not be read (<its message>)"), but for a RebuiltError, with which it rejects; and it rejects with
+ *   TypeError when `config` has no `smtp` or `imap` (ownAddresses reads their logins), which a loaded config always has.
  */
 export async function newerInThread(
 	client: ImapFlow,
@@ -376,6 +384,8 @@ export async function newerInThread(
 	try {
 		found = await findThread(client, config, folder, uid);
 	} catch (err) {
+		// The original's UID may be another email's by now: nothing may be saved or sent as a reply to it.
+		if (err instanceof RebuiltError) throw err;
 		return {
 			status: `not checked: the conversation could not be read (${messageWithoutAdvice(err)})`,
 		};
