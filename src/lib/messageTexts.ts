@@ -7,7 +7,7 @@
 
 import type { FetchMessageObject, ImapFlow } from "imapflow";
 
-import { getErrorMessage } from "./errors.ts";
+import { getErrorMessage, RebuiltError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { textToShow, type TextNotes } from "./mailKinds.ts";
 import { readMail } from "./mailText.ts";
@@ -75,7 +75,7 @@ const TEXT_BATCH = 10;
  * @return A promise of a map with an entry for every message of the batch. An open, a FETCH or a parse that fails
  *   gives its messages text_omitted: "failed: <its message>" (a message the server gave no source for, "failed: the
  *   server gave no source for it"); it rejects with the open's or FETCH's error instead when the connection is no
- *   longer usable after it.
+ *   longer usable after it, and with a RebuiltError when the folder was rebuilt since it was listed.
  */
 async function batchTexts<E extends TextEntry>(
 	client: TextClient,
@@ -144,7 +144,7 @@ async function batchTexts<E extends TextEntry>(
 				rows.delete(c.msg.uid);
 			}
 		} catch (err) {
-			if (!client.usable) throw err;
+			if (!client.usable || err instanceof RebuiltError) throw err;
 			for (const c of here) if (!read.has(c)) failed(c, err);
 		}
 	}

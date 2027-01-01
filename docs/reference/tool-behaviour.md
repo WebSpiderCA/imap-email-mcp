@@ -102,7 +102,7 @@ It always searches all of them. Anyone can send an email with an ID that another
 
 **An earlier one may be missing** when the result has one of these. The error for an ID that isn't found says it too.
 
-- `folders_failed`: these folders couldn't be searched.
+- `folders_failed`: these folders couldn't be searched, or the mail server searched only their newest emails (`MESSAGELIMIT`). Each has the reason.
 - `folder_limit_reached: true`: there are more than 100 folders.
 - `matches_not_checked`: a folder has over 1,000 emails with this ID or one that contains it. The first 1,000 that were put there are checked.
 
@@ -110,10 +110,10 @@ An ID with quotes, backslashes or letters outside ASCII, or with over 900 charac
 
 ## Who sends the most mail
 
-`sender_stats` counts the emails of each sender in a folder, `INBOX` unless another is named, or in all that `all_folders` searches. `since_date` and `before_date` limit the days. `senders` lists the 50 with the most emails, each with `messages` and `newest`, when the newest arrived. `senders_not_listed` counts the other senders.
+`sender_stats` counts the emails of each sender in a folder, `INBOX` unless another is named, or in all that `all_folders` searches. `since_date` and `before_date` limit the days. `senders` lists the 50 with the most emails, each with `messages` and `newest`, when the newest arrived by the mail server's clock. Without that date `newest` is missing. `senders_not_listed` counts the other senders.
 
 - **`group_by: "domain"`** counts by the part after the `@`, so `news@shop.example` and `info@shop.example` are one sender.
-- **It counts at most 10,000 emails, the newest first,** and with `all_folders` folder by folder. When there are more, the result has `scan_limit_reached: true`, and `scanned` in place of `total_matches`. `folders_not_scanned` names the folders that it didn't reach. Fewer days give the rest.
+- **It reads at most 10,000 emails of each account, in each folder those that were added last first,** and with `all_folders` folder by folder. When there are more, the result has `scan_limit_reached: true`, and `scanned` in place of `total_matches`. `folders_not_scanned` names the folders that it didn't reach. Fewer days give the rest.
 - **With `all_folders`,** copies of an email count once (`duplicates_skipped`), and a folder that couldn't be read is in `folders_failed`.
 - **Hidden mail counts too:** `IGNORE_SENDERS` and `HIDE_AUTOMATED` hide nothing here.
 - `no_sender` counts emails without an address in From. Anyone can write any address there, so a count is no proof of who sent the emails.
@@ -125,9 +125,9 @@ Only the headers are read. Nothing is marked as read, and nothing changes. On Gm
 `check_account` logs in and says what it found. With `account: "all"` it does so for each account. `ok: false` comes with `problems`, a list in words. A login that fails is in there too, and is no error of the call.
 
 - **`imap`** has `login` (`accepted` or `failed`), `ms`, how long it took, and `encryption`: `tls_from_start`, `starttls` or `none`. `capabilities` lists what the mail server can do of the things that matter here, such as `MOVE` and `UIDPLUS`.
-- **`folders`** names the folders used as `drafts`, `sent` and `trash`, or `null` when there is none. One that a setting names is looked for, too.
-- **`quota`** has `used_bytes`, `limit_bytes` and `used_percent`, when the mail server tells them.
-- **With `ALLOW_SEND`** it logs in to the SMTP server as well, and sends nothing. `smtp` has the same fields. Its `login` can also be `not offered`: such a server takes email without one. `sent_copy` says what becomes of the copy of a sent email.
+- **`folders`** names the folders used as `drafts`, `sent` and `trash`, or `null` when there is none. One that a setting names is looked for, too, and named as the mail server has it (`INBOX.Sent` for `Sent`).
+- **`quota`** has `used_bytes`, `limit_bytes` and `used_percent`, when the mail server tells them. When it has them and doesn't tell them, `quota_unavailable` says why.
+- **With `ALLOW_SEND`** it logs in to the SMTP server as well, and sends nothing. `smtp` has `login`, `ms` and `encryption` too. Its `login` can also be `not offered`: such a server takes email without one. `sent_copy` says what becomes of the copy of a sent email.
 
 It reads no email, opens no folder and changes nothing. It shows no password, and not the name you log in with, unless the mail server's own words have it. A server that is silent for `IMAP_CONNECTION_TIMEOUT` (15 seconds) ends its part. After a refused login, correct the setting before you try again, since a mail server can lock an account after several.
 

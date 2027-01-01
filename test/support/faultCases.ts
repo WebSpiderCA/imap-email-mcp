@@ -158,6 +158,18 @@ export const READING: Record<string, FaultCase> = {
 		email: inInbox(1),
 		layouts: ["gmail", "full"],
 	},
+	"get_thread, previews": {
+		tool: "get_thread",
+		args: () => ({ uid: 2 }),
+		email: inInbox(1),
+		layouts: ["gmail", "full"],
+	},
+	"get_thread, no previews": {
+		tool: "get_thread",
+		args: () => ({ uid: 2, previews: false }),
+		email: inInbox(1),
+		layouts: ["gmail", "full"],
+	},
 	sender_stats: { tool: "sender_stats", args: () => ({}), email: inInbox(2) },
 	"sender_stats, all folders": { tool: "sender_stats", args: () => ({ all_folders: true }), email: inInbox(2) },
 	check_account: { tool: "check_account", args: () => ({}) },
@@ -534,9 +546,14 @@ function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): st
 /** The fields, and the words of some, by which a result says that something in it is missing. */
 const SAYS_SO = /"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|"text_omitted": "failed/g;
 
+/** How get_thread says that it has the emails without their headers. That is no answer to a folder that was made anew. */
+const SAYS_NO_HEADERS = /"authentication": "not known: the mail server/g;
+
 /** Whether a result says more often than the clean one that something is missing. */
-const saysSo = (clean: Outcome, { text }: Outcome): boolean =>
-	(text.match(SAYS_SO)?.length ?? 0) > (clean.text.match(SAYS_SO)?.length ?? 0);
+const saysSo = (clean: Outcome, { text, state }: Outcome): boolean =>
+	[SAYS_SO, ...(state.fault === "mailbox rebuilt" ? [] : [SAYS_NO_HEADERS])].some(
+		(words) => (text.match(words)?.length ?? 0) > (clean.text.match(words)?.length ?? 0),
+	);
 
 /**
  * Whether a list counts an email that is gone and that it doesn't give, though it is one that it would give. One that was read
@@ -585,6 +602,8 @@ function judgeFiles(clean: Outcome, { text, files }: Outcome): string | null {
 function judgeReading(clean: Outcome, outcome: Outcome): string | null {
 	const { result, state } = outcome;
 	const { total_matches: total, messages } = result ?? {};
+	// Only a folder that the call opens again is made anew, so the UIDs in the result are the old ones.
+	if (state.fault === "mailbox rebuilt" && Array.isArray(messages)) return "gives UIDs that are other emails' by now";
 	const expected = clean.result?.messages;
 	if (Array.isArray(messages) && Array.isArray(expected)) {
 		if (!areReal(messages, expected, outcome)) return "gives an email as it isn't";
@@ -596,7 +615,8 @@ function judgeReading(clean: Outcome, outcome: Outcome): string | null {
 }
 
 /** An error that says that the email isn't there, and not that it couldn't be looked for. */
-const NOT_THERE = /^Error: (No (message|draft) with|None of the)(?!.*because it failed)/;
+const NOT_THERE =
+	/^Error: (No (message|draft) with|None of the)(?!.*(because it failed|\bNot searched, or not as a whole))/;
 
 /** Whether a call for several emails or folders goes on with them after the server has asked to wait. */
 function goesOn({ tool, args }: FaultCase, { delayed, afterWait }: FaultState): boolean {

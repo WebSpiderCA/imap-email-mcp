@@ -704,12 +704,14 @@ export const draftHandlers = {
 			let writable = true;
 			let openWords = "";
 			try {
-				await openFolder(client, folder);
+				await openFolder(client, folder, { isCompared: true });
 			} catch (err) {
 				writable = false;
 				openWords = whyRefused(client, err);
 			}
 			const changed = writable && String(uidValidityOf(client.mailbox)) !== String(validity);
+			// The new version's UID was given in the folder before it was made anew, or after: only then it is still its own.
+			const isNewUidKnown = !changed || String(res.uidValidity ?? "") === String(uidValidityOf(client.mailbox));
 			let removed: OldDraftState | null = !writable ? "not-opened" : changed ? "not-flagged" : null;
 			if (!removed) {
 				// A connection lost (or any failure) while removing the old one is partial too, as a failed open is: the new
@@ -725,10 +727,10 @@ export const draftHandlers = {
 				updated: true,
 				...(removed === "not-flagged" || removed === "not-opened" || removed === "unknown" ? { partial: true } : {}),
 				folder,
-				new_uid: res.uid ?? null,
+				new_uid: isNewUidKnown ? (res.uid ?? null) : null,
 				old_uid: uid,
 				old_draft: changed
-					? `not removed: the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message (do not retry: the new version was saved; delete the old draft in your mail client)`
+					? `not removed: the UIDVALIDITY of "${folder}" changed, so UID ${uid} may now be another message (do not retry: the new version was saved; list_drafts has its UID; delete the old draft in your mail client)`
 					: removed === "not-opened" || removed === "unknown"
 						? withWords(OLD_DRAFT_MESSAGES[removed], openWords)
 						: originalMessage(client, OLD_DRAFT_MESSAGES, removed),

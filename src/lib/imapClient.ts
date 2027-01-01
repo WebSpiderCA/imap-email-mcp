@@ -194,6 +194,37 @@ export function shortenTimeout(client: ImapFlow, account: AccountConfig, upload:
 	open.socketTimeout = socketTimeout;
 }
 
+/** imapflow's STARTTLS, which its types leave out. */
+type WithUpgrade = { upgradeToSTARTTLS?: () => Promise<boolean> };
+
+/**
+ * Wait for STARTTLS no longer than for the connection itself: imapflow gives the handshake 10 s, whatever is set.
+ *
+ * @param client The client, not connected yet.
+ * @param limit The most time, in ms (IMAP_CONNECTION_TIMEOUT).
+ * @return A function that gives the error to use in place of connect's own, once the time was over; null before that.
+ */
+function limitUpgrade(client: ImapFlow, limit: number): () => Error | null {
+	const connection = client as unknown as WithUpgrade;
+	const upgrade = connection.upgradeToSTARTTLS?.bind(client);
+	let late: Error | null = null;
+	if (upgrade)
+		/** Upgrades as imapflow does, and closes the connection when the time is over. */
+		connection.upgradeToSTARTTLS = async (): Promise<boolean> => {
+			const timer = setTimeout(() => {
+				const reason = `timed out: the server was silent for ${limit / 1000} s after STARTTLS`;
+				late = Object.assign(new ImapError(reason), { tlsFailed: true });
+				client.close();
+			}, limit);
+			try {
+				return await upgrade();
+			} finally {
+				clearTimeout(timer);
+			}
+		};
+	return () => late;
+}
+
 /**
  * Connect to the account's IMAP server, run `fn` with the client, and log out whatever `fn` does. TLS from the start
  * with IMAP_TLS; else, with IMAP_REQUIRE_TLS, the login only after STARTTLS (imapTlsError reports a refusal), and
@@ -246,6 +277,7 @@ export async function withImap<T>(
 	});
 	prepare?.(client);
 	noteWaits(client);
+	const upgradeError = limitUpgrade(client, config.imap.connectionTimeout);
 	// An 'error' event with no listener would crash the process. The awaited command reports the
 	// failure to the caller; the event is logged to stderr for the operator, an echoed password replaced as in
 	// loginError.
@@ -267,7 +299,8 @@ export async function withImap<T>(
 	const run = async (): Promise<T> => {
 		try {
 			await client.connect();
-		} catch (err) {
+		} catch (reason) {
+			const err = upgradeError() ?? reason;
 			if (wasLostWaiting(client)) throw loginWaitError(err, { user: config.imap.user, pass: config.imap.pass });
 			const failure = requireStartTls ? imapTlsError(client, err) : imapCertificateError(err);
 			const refused = loginError(config, client.capabilities, failure);
@@ -469,20 +502,78 @@ export function hasCap(client: ImapFlow, name: string): boolean {
 }
 
 /**
+ * The UIDs of a search that are lower than one.
+ *
+ * @param uids The search's UIDs: `<from>:*`, or single ones with commas between them.
+ * @param below The UID.
+ * @return Those below it, as a search takes them; `""` when there are none, and undefined for another form.
+ */
+function uidsBelow(uids: string, below: number): string | undefined {
+	const from = /^(\d+):\*$/.exec(uids)?.[1];
+	if (from !== undefined) return Number(from) < below ? `${from}:${below - 1}` : "";
+	if (!/^\d+(,\d+)*$/.test(uids)) return undefined;
+	return uids
+		.split(",")
+		.filter((uid) => Number(uid) < below)
+		.join(",");
+}
+
+/** The most commands one search is sent as, on a server that searches a part of the folder at a time. */
+const MAX_SEARCH_PARTS = 100;
+
+/** searchUids' options: `strict`, to reject an OK that comes without the answer; `onPart`, called when only a part was searched. */
+type SearchUidsOptions = { strict?: true; onPart?: () => void };
+
+/**
  * UID SEARCH that treats a server refusal as an error, never as "no matches".
  *
  * @param client The connected client, with `folder` open.
  * @param query The search, as imapflow takes it.
  * @param folder The open folder's name, for the error.
+ * @param options `strict` and `onPart`. A server may search only the newest emails of a large folder (MESSAGELIMIT, RFC 9738):
+ *   without `onPart` the others are then asked for too.
  * @return The UIDs found (empty for no matches). Rejects with an ImapError naming the folder, with the server's words, when
- *   it refuses the search (imapflow's false) or no folder is open (its undefined), and with imapflow's error otherwise.
+ *   it refuses the search (imapflow's false) or no folder is open (its undefined), and, without `onPart`, when it
+ *   searches only a part and the rest can't be asked for;
+ *   with imapflow's error otherwise.
  */
 export async function searchUids(
-	client: Pick<ImapFlow, "search">,
+	client: Pick<ImapFlow, "search"> & Partial<Pick<ImapFlow, "on" | "off">>,
 	query: SearchObject,
 	folder: string,
+	{ strict, onPart }: SearchUidsOptions = {},
 ): Promise<number[]> {
-	const uids = await client.search(query, { uid: true });
-	if (!uids) throw new ImapError(`The server refused to search "${folder}"${serverSaid(client, "SEARCH")}`);
-	return uids;
+	const all: number[] = [];
+	let part: { uid?: number | undefined } | undefined;
+	/** Notes down to which UID the server has searched. */
+	const notePart = (limit: { uid?: number | undefined }): void => {
+		part = limit;
+		onPart?.();
+	};
+	client.on?.("messageLimit", notePart);
+	try {
+		let rest: SearchObject | null = query;
+		let below = Infinity;
+		for (let parts = 0; rest && parts < MAX_SEARCH_PARTS; parts++) {
+			part = undefined;
+			const uids: number[] | false | undefined = await client.search(rest, {
+				uid: true,
+				...(strict ? { strict } : {}),
+			});
+			if (!uids) throw new ImapError(`The server refused to search "${folder}"${serverSaid(client, "SEARCH")}`);
+			for (const uid of uids) all.push(uid);
+			const { uid: lowest } = (part ?? {}) as { uid?: number };
+			if (!part || onPart) return [...new Set(all)];
+			// Without a lower UID than before there is nothing to go on from.
+			if (lowest === undefined || lowest >= below) break;
+			below = lowest;
+			const older = uidsBelow(String(query.uid ?? "1:*"), below);
+			if (older === undefined) break;
+			if (older === "") return [...new Set(all)];
+			rest = { ...query, uid: older };
+		}
+		throw new ImapError(`The server searched only a part of "${folder}": too many emails for it`);
+	} finally {
+		client.off?.("messageLimit", notePart);
+	}
 }

@@ -85,8 +85,8 @@ function flagRefused(client: Parameters<typeof serverSaid>[0]): `failed: ${strin
  *
  * @param client The connected client; the target's folder is opened read-write on it.
  * @param target The original: its folder, its UID (through parseUid before anything is sent, so only a single
- *   validated UID reaches the SEARCH and the STORE) and its folder's UIDVALIDITY when it was read (undefined: not
- *   compared), and its path then (the same).
+ *   validated UID reaches the SEARCH and the STORE) and its folder's UIDVALIDITY when it was read (undefined: the server
+ *   gave none), and its path then (the same).
  * @return A promise of `set` once the STORE succeeded; else `failed: <why>`: the folder is another one, the UIDVALIDITY (compared as text)
  *   changed, the UID is no longer in the folder, or the server refused the flag, each in its own sentence; and
  *   `failed: <the error's message>` (or the thrown value as `String` writes it) when parseUid refuses the UID, the
@@ -95,11 +95,11 @@ function flagRefused(client: Parameters<typeof serverSaid>[0]): `failed: ${strin
 export async function markAnswered(client: AnsweredClient, target: ReplyTarget): Promise<AnsweredStatus> {
 	try {
 		const uid = parseUid(target.uid);
-		const box = await openFolder(client, target.folder);
+		const box = await openFolder(client, target.folder, { isCompared: true });
 		if (target.path !== undefined && box.path !== target.path) {
 			return `failed: "${target.folder}", where the email was read, isn't there any more`;
 		}
-		if (target.uidValidity !== undefined && String(box?.uidValidity) !== String(target.uidValidity)) {
+		if (String(box?.uidValidity ?? "") !== String(target.uidValidity ?? "")) {
 			return `failed: the UIDVALIDITY of "${target.folder}" changed, so UID ${uid} may now be another message`;
 		}
 		if (!(await searchUids(client, { uid: String(uid) }, target.folder)).includes(uid)) {

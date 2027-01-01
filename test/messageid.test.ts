@@ -2,9 +2,9 @@
 import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { MockFolder, MockMessage, MockPlugin } from "./support/hoodiecrow.ts";
+import type { CommandHandler, MockFolder, MockMessage, MockPlugin } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor } from "./support/mcp.ts";
-import { hoodiecrow, recordCommands, refuse } from "./support/mocks.ts";
+import { answer, hoodiecrow, recordCommands, refuse } from "./support/mocks.ts";
 
 /** A message with this ID that arrived on this day of June 2026. */
 const mail = (id: string, day: number, subject = "plan"): MockMessage => ({
@@ -136,7 +136,45 @@ describe("get_email by message_id (B77)", () => {
 		const email = await call(mcp, "get_email", { message_id: ID });
 		assert.deepEqual([email.folder, email.folders_failed?.map((f) => f.folder)], ["INBOX", ["Closed"]]);
 		const { error } = await call(mcp, "get_email", { message_id: "<none@example.com>" });
-		assert.match(error, /1 folders searched \(INBOX\)\. Not searched, because it failed: Closed\./);
+		assert.match(
+			error,
+			/1 folders searched \(INBOX\)\. Not searched, or not as a whole: Closed \(of Closed: Could not open .* refused.*\)\. /,
+		);
+	});
+
+	it("a folder of which the server searched only a part is named, also when the email was found", async (t) => {
+		let folder = "";
+		const mcp = await connected(t, { INBOX: [mail(ID, 3)], Huge: [mail(ID, 1)] }, [
+			answer("UID SEARCH", ["* SEARCH"], "OK [MESSAGELIMIT 1000 5] done", () => folder.includes("Huge")),
+			(server) => {
+				const examine = server.getCommandHandler("EXAMINE") as CommandHandler;
+				server.setCommandHandler("EXAMINE", (connection, parsed, data, callback) => {
+					folder = String(data);
+					return examine(connection, parsed, data, callback);
+				});
+			},
+		]);
+		const email = await call(mcp, "get_email", { message_id: ID });
+		assert.deepEqual([email.folder, email.also_in], ["INBOX", undefined]);
+		assert.deepEqual(email.folders_failed, [
+			{
+				folder: "Huge",
+				error: "the mail server searched only a part of this folder, its newest emails (MESSAGELIMIT)",
+			},
+		]);
+		const { error } = await call(mcp, "get_email", { message_id: "<none@example.com>" });
+		assert.match(
+			error,
+			/2 folders searched \(INBOX, Huge\)\. Not searched, or not as a whole: Huge \(of Huge: .*MESSAGELIMIT/,
+		);
+	});
+
+	it("an ID that looks like an encoded word is given as it is written, and is found by that", async (t) => {
+		const odd = "<=?UTF-8?Q?project?=@example.com>";
+		const mcp = await connected(t, { INBOX: [mail(`${odd}\r\nIn-Reply-To: ${odd}`, 3)] });
+		const email = await call(mcp, "get_email", { uid: 1 });
+		assert.deepEqual([email.message_id, email.in_reply_to], [odd, odd]);
+		assert.equal((await call(mcp, "get_email", { message_id: email.message_id })).uid, 1);
 	});
 
 	it("many folders that fail: the error says how many it doesn't name", async (t) => {
@@ -144,7 +182,7 @@ describe("get_email by message_id (B77)", () => {
 		const mcp = await connected(t, { INBOX: [], ...closed }, [refuse("EXAMINE", (data) => data.includes("Closed"))]);
 		assert.match(
 			(await call(mcp, "get_email", { message_id: ID })).error,
-			/it failed: Closed10, .*, Closed29 and 5 more\./,
+			/not as a whole: Closed10, .*, Closed29 and 5 more \(of Closed10: /,
 		);
 	});
 

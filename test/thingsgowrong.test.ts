@@ -12,24 +12,6 @@ const AT_ONCE = 8;
  * the tests also fail for a line that is no longer true.
  */
 const KNOWN: Record<string, string[]> = {
-	B117: [
-		"get_thread: mailbox rebuilt at EXAMINE#2 (full): gives an email as it isn't",
-		"get_thread: mailbox rebuilt at EXAMINE#3 (gmail): gives an email as it isn't",
-		"get_thread: mailbox rebuilt at EXAMINE#4 (full, gmail): gives an email as it isn't",
-		"get_thread: mailbox rebuilt at EXAMINE#6 (full): gives an email as it isn't",
-		"get_thread: mailbox rebuilt at EXAMINE#7 (full): gives an email as it isn't",
-	],
-	B126: [
-		"list_emails, texts: mailbox rebuilt at EXAMINE#2 (full): gives an email as it isn't",
-		"search_emails, all folders: mailbox rebuilt at EXAMINE#6 (full): gives an email as it isn't",
-		"search_emails, all folders: mailbox rebuilt at EXAMINE#8 (full): gives an email as it isn't",
-	],
-	B131: [
-		"check_account: asks to wait at GETQUOTAROOT#1 (full): leaves something out, or has it wrong, and doesn't say so",
-		"check_account: asks to wait, closes at GETQUOTAROOT#1 (full): leaves something out, or has it wrong, and doesn't say so",
-		"check_account: lost before at GETQUOTAROOT#1 (full): leaves something out, or has it wrong, and doesn't say so",
-		"check_account: refused at GETQUOTAROOT#1 (full): leaves something out, or has it wrong, and doesn't say so",
-	],
 	B139: [
 		"create_draft, a forward: broken answer at APPEND#1 (full): doesn't say that something was changed",
 		"create_draft, a forward: lost after at APPEND#1 (full): doesn't say that something was changed",
@@ -37,23 +19,6 @@ const KNOWN: Record<string, string[]> = {
 		"create_draft, a reply: lost after at APPEND#1 (full): doesn't say that something was changed",
 		"create_draft: broken answer at APPEND#1 (full, plain): doesn't say that something was changed",
 		"create_draft: lost after at APPEND#1 (full, plain): doesn't say that something was changed",
-		"get_email, by Message-ID: asks to wait at UID SEARCH#4 (full): doesn't say that the server asked to wait",
-		"get_email, by Message-ID: mailbox rebuilt at EXAMINE#5 (full): leaves something out, or has it wrong, and doesn't say so",
-		"get_email, by Message-ID: refused at UID FETCH#1 (full): doesn't say that the server refused",
-		"get_email, by Message-ID: refused at UID SEARCH#4 (full): doesn't say that the server refused",
-		"list_drafts: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
-		"list_drafts: email gone at UID FETCH#2 (full): gives an email as it isn't",
-		"list_emails, a keyword: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
-		"list_emails, a keyword: email gone at UID FETCH#2 (full): gives an email as it isn't",
-		"list_emails, new ones: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
-		"list_emails, new ones: email gone at UID FETCH#2 (full): gives an email as it isn't",
-		"list_emails, texts: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
-		"list_emails: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
-		"list_emails: email gone at UID FETCH#2 (full): gives an email as it isn't",
-		"search_emails, all folders: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
-		"search_emails, attachments: email gone at UID FETCH#3 (full): gives an email as it isn't",
-		"search_emails: email gone at UID FETCH#1 (full): counts an email that it doesn't give",
-		"search_emails: email gone at UID FETCH#2 (full): gives an email as it isn't",
 		"send_draft, a reply: broken answer at UID STORE#2 (full): doesn't say that something was changed",
 		"send_draft, a reply: email gone at UID STORE#2 (full): says that it is done, and it isn't",
 		"send_draft, a reply: lost after at UID STORE#2 (full): doesn't say that something was changed",

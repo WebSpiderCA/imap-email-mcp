@@ -9,7 +9,7 @@ import type { FetchQueryObject, ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import type { AddressObject, ParsedMail } from "mailparser";
 
-import { InputError } from "./errors.ts";
+import { ImapError, InputError } from "./errors.ts";
 import { openFolder } from "./folderCommands.ts";
 import { isoDate, MAX_RAW_DATE, MAX_READ_SUBJECT, READ_ADDRESSES, shortAddresses, shortText } from "./format.ts";
 import { type DeliveryStatus, deliveryStatus, textToShow, type TextNotes } from "./mailKinds.ts";
@@ -264,6 +264,21 @@ async function everyAddress(
 }
 
 /**
+ * A header's message ID as it is written. mailparser decodes one that looks like an encoded word (`=?UTF-8?Q?a?=@example.com`),
+ * and no search finds the email by what that gives. Around one that starts with a comment it puts angle brackets of its own.
+ *
+ * @param mail The parsed email.
+ * @param key The header's name in lower case.
+ * @param parsed What mailparser gives for it.
+ * @return The header's text; `parsed` when the email doesn't have the header exactly once, or it has nothing to decode
+ *   and no comment.
+ */
+function writtenId(mail: Pick<ParsedMail, "headerLines">, key: string, parsed: string | undefined): string | undefined {
+	const values = headerValues(mail, key);
+	return values.length === 1 && /=\?|\(/.test(values[0] ?? "") ? values[0] : parsed;
+}
+
+/**
  * Give a message's Date header as the listings give it. mailparser's own date is the time of the call for a header it
  * can't read, which would look like the message's.
  * @param mail The message as mailparser parsed it.
@@ -354,7 +369,8 @@ export async function readMessage(
 		...(structure ? { bodyStructure: true } : {}),
 	};
 	const msg = await client.fetchOne(String(uid), query, { uid: true });
-	if (!msg || !msg.source) return null;
+	if (!msg) return null;
+	if (!msg.source) throw new ImapError(`The server gave no source for UID ${uid} in "${folder}"`);
 	// imapflow leaves the size out when the server gives none: undefined is never over the limit.
 	if ((msg.size !== undefined && msg.size > MAX_READ_BYTES) || msg.source.length > MAX_READ_BYTES) {
 		// Without the server's size (RFC822.SIZE) only the bytes fetched are known: more than the limit.
@@ -374,7 +390,7 @@ export async function readMessage(
 		uid: msg.uid,
 		folder,
 		// Without what else is in the header, such as a comment, so that get_email finds the email by it.
-		message_id: shortText(ownId(parsed.messageId), MAX_READ_ID),
+		message_id: shortText(ownId(writtenId(parsed, "message-id", parsed.messageId)), MAX_READ_ID),
 		from: await everyAddress(parsed, "from", parsed.from),
 		reply_to: await everyAddress(parsed, "reply-to", parsed.replyTo),
 		to: shownAddresses(parsed.to),
@@ -383,7 +399,7 @@ export async function readMessage(
 		subject: shortText(parsed.subject, MAX_READ_SUBJECT),
 		date: sentDate(parsed),
 		flags: msg.flags ? [...msg.flags] : [],
-		in_reply_to: shortText(parsed.inReplyTo, MAX_READ_ID),
+		in_reply_to: shortText(writtenId(parsed, "in-reply-to", parsed.inReplyTo), MAX_READ_ID),
 	};
 	const { text, fields } = messageText({ text: shown.text, subject: parsed.subject }, { trim });
 	addWindow(out, "text", textWindow(text, offset, maxChars), offset);
