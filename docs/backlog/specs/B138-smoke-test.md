@@ -12,7 +12,7 @@ The points are in [the plan](../PLAN-3.1.1.md#b138-the-smoke-test-npm-run-smoke-
 - **Moves and copies** are checked in both folders, by the subjects of what is in them.
 - **Folders:** one that `create_folder` made without saying so is named at the end and left. After a deletion the test looks whether the folder is gone. The output has the folder's own name, without what the mail server puts before it.
 - **Drafts:** after `update_draft` the draft as it was must be gone or flagged as deleted, and the new one still has the file.
-- **The clean-up** looks for what it moved in Trash, by the Message-IDs. An email with a subject of the test whose Message-ID no tool said, such as after a lost answer, is counted in the output and left.
+- **The clean-up** looks for what it moved in Trash, by how many there are of each Message-ID. An email with a subject of the test whose Message-ID no tool said, such as after a lost answer, is counted in the output and left.
 
 ## Not done
 
@@ -22,7 +22,7 @@ Two things between one command and the next, a few milliseconds (D107): the mail
 
 ## Tests
 
-`test/smoke.test.ts`, with twelve more faults in `test/support/wrongServer.ts`: an earlier draft's UID, a draft to someone else, a move that only copies, an error with private words, one without any, a folder made without a word, a draft that was only added, one without its file, a clean-up into another folder, a lost answer to a send, another error at the limit, and a copy in Sent that isn't there. Two more are in the mail server: a deletion that is only
+`test/smoke.test.ts`, with fourteen more faults in `test/support/wrongServer.ts`: an earlier draft's UID, a draft to someone else, a move that only copies, an error with private words, one without any, a folder made without a word, a draft that was only added, one without its file or with another one, a clean-up into another folder, also of the INBOX alone, a lost answer to a send, another error at the limit, and a copy in Sent that isn't there. Two more are in the mail server: a deletion that is only
 said, and a refused login with an address in it. An answer arrives with each sent email, and must stay. Each test fails with the script as it was.
 
 ## Review
@@ -32,3 +32,5 @@ said, and a refused login with an address in it. An answer arrives with each sen
 **Check 1** (2f231c1): approved.
 
 **Second review**, by another model (2f231c1): eight defects and a nit. Six defects and the nit are fixed, and two stay as they are (D107). The fixed ones: the clean-up said "in Trash" without looking; `update_draft` passed when it only added a draft; an email whose send had no answer was left without a word; a failed copy in Sent passed; any error with `SEND_LIMIT` in it passed as the limit; and a folder was printed with the prefix of the mail server, which can have the user's name in it.
+
+**Check 2** (ad95c99): not approved, with two gaps in the new checks, both fixed: an email that is in two folders hid that one of the two went elsewhere, and the draft's file was known by its name only.

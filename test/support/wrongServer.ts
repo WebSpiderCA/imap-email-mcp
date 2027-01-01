@@ -1,6 +1,8 @@
 // The server with one fault, for the smoke test (B89): it passes each message on between the client and the real server, and
 // changes those that WRONG names. WRONG_UID is the UID of the owner's own draft.
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
@@ -78,6 +80,19 @@ const FAULTS: Record<string, Fault> = {
 	},
 	"a draft without its file": {
 		call: (name, args) => (name === "update_draft" ? { name, args: { ...args, attachments: [] } } : null),
+	},
+	"a draft with another file": {
+		call: (name, args) => {
+			if (name !== "update_draft") return null;
+			writeFileSync(join(process.env.ATTACHMENT_DIR ?? "", "outbox", "note.txt"), "B note.");
+			return { name, args: { ...args, attachments: ["note.txt"] } };
+		},
+	},
+	"INBOX cleaned up elsewhere": {
+		call: (name, { folder, uids }) =>
+			name === "delete_email" && folder === "INBOX"
+				? { name: "move_email", args: { uids, source_folder: folder, target_folder: "Archive" } }
+				: null,
 	},
 	"cleaned up elsewhere": {
 		call: (name, { folder, uids }) =>

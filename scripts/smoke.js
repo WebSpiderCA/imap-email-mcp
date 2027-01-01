@@ -95,6 +95,9 @@ const LIMIT_REFUSAL = new RegExp(
 	`^(?:Error: )?This account's sending login has sent \\d+ emails? within an hour, and SEND_LIMIT is ${SENDS}: nothing was sent\\.`,
 );
 
+/** The text of the file that the draft has. */
+const NOTE = "A note.";
+
 /** What this script itself has to say, in its own words: the only error whose text is printed. */
 class Finding extends Error {}
 
@@ -413,6 +416,18 @@ class SmokeRun {
 	}
 
 	/**
+	 * Count this run's emails in Trash.
+	 *
+	 * @return A promise of how many there are of each, by the Message-ID.
+	 */
+	async #countTrash() {
+		const counts = new Map();
+		for (const { envelope } of await this.#find(this.#special.trash))
+			counts.set(envelope.messageId, (counts.get(envelope.messageId) ?? 0) + 1);
+		return counts;
+	}
+
+	/**
 	 * Save a draft with a tool, and find it on the test's own connection: the one in Drafts that wasn't there before and has just the
 	 * subject that was asked for. It counts as this run's from then on, also when the tool gave an error.
 	 *
@@ -636,7 +651,7 @@ class SmokeRun {
 
 	/** Try the tools for drafts. */
 	async #tryDrafts() {
-		writeFileSync(join(this.#folder, "attachments", "outbox", "note.txt"), "A note.");
+		writeFileSync(join(this.#folder, "attachments", "outbox", "note.txt"), NOTE);
 		const subject = `${this.#mark} draft`;
 		let uid;
 		await this.#check("create_draft: with a file", async () => {
@@ -660,7 +675,9 @@ class SmokeRun {
 		});
 		await this.#check("get_draft: the new text, and the file as before", async () => {
 			const { text, attachments } = await this.#call("get_draft", { uid });
-			return text.trim() === "Second." && attachments.length === 1 && attachments[0].filename === "note.txt";
+			if (text.trim() !== "Second." || attachments.length !== 1 || attachments[0].filename !== "note.txt") return false;
+			const args = { folder: this.#special.drafts, uid, index: attachments[0].index, as_text: true };
+			return (await this.#call("download_attachment", args)).text === NOTE;
 		});
 	}
 
@@ -740,15 +757,17 @@ class SmokeRun {
 				async () => {
 					const rows = await this.#find(folder);
 					const uids = rows.map(({ uid }) => uid);
+					const before = rows.length ? await this.#countTrash() : new Map();
 					for (let i = 0; i < uids.length; i += MAX_BULK)
 						await this.#call("delete_email", { folder, uids: uids.slice(i, i + MAX_BULK) });
 					// Also what a mail server without MOVE left there, flagged as deleted.
 					const { length } = await this.#read(folder);
 					if (length) throw new Finding(`${length} of the test's emails are still there, maybe marked as deleted`);
 					if (rows.length) {
-						// By their IDs and not by their number: Gmail has an email that was copied only once in Trash.
-						const inTrash = new Set((await this.#find(this.#special.trash)).map(({ envelope }) => envelope.messageId));
-						const lost = rows.filter(({ envelope }) => !inTrash.has(envelope.messageId)).length;
+						// By each ID's number: an email can be in two of the folders. Gmail has only one of it, but then it goes from both at once.
+						const after = await this.#countTrash();
+						for (const { envelope } of rows) before.set(envelope.messageId, (before.get(envelope.messageId) ?? 0) + 1);
+						const lost = [...before].reduce((sum, [id, count]) => sum + Math.max(0, count - (after.get(id) ?? 0)), 0);
 						if (lost) throw new Finding(`${lost} of the test's emails went from here, but aren't in Trash`);
 					}
 					const isUnclear = ({ flags, envelope }) =>

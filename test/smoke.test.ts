@@ -75,6 +75,27 @@ function runSmoke(settings: Record<string, string>): Promise<{ status: number | 
 /** The start of an answer to one of the test's emails. */
 const ANSWER = `From: Ann <ann@example.org>\r\nTo: ${LOGIN}\r\nMessage-ID: <answer@example.org>\r\n`;
 
+/**
+ * Delivers what is sent into the INBOX, as the provider would, each with someone's answer to it, which has the test's word in its
+ * subject too.
+ *
+ * @param smtp The sending server.
+ * @param port The mail server's port.
+ * @return What stops it.
+ */
+function deliver(smtp: Awaited<ReturnType<typeof startSmtp>>, port: number): () => void {
+	let delivered = 0;
+	const delivery = setInterval(() => {
+		const next = smtp.received[delivered];
+		if (!next) return;
+		delivered++;
+		void appendRaw(port, "INBOX", next.raw, []);
+		const [, subject = ""] = /^Subject: (.*)$/m.exec(next.raw) ?? [];
+		void appendRaw(port, "INBOX", `${ANSWER}Subject: Re: ${subject.trim()}\r\n\r\nThanks.`, []);
+	}, 50);
+	return () => clearInterval(delivery);
+}
+
 /** The names of the test's folders that a mail server has. */
 const testFolders = async (port: number): Promise<string[]> =>
 	withImap(loadConfig(envFor(port, { IMAP_USER: LOGIN })) as AccountConfig, async (client) =>
@@ -131,20 +152,9 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 	it("sends two emails, to the account's own address alone", async (t) => {
 		const mail = await startMail({});
 		t.after(mail.close);
-		// Delivers what was sent, as the provider would.
 		const smtp = await startSmtp({});
 		t.after(() => smtp.server.close());
-		let delivered = 0;
-		const delivery = setInterval(() => {
-			const next = smtp.received[delivered];
-			if (!next) return;
-			delivered++;
-			void appendRaw(mail.port, "INBOX", next.raw, []);
-			// Someone's answer to it, which has the test's word in its subject too.
-			const [, subject = ""] = /^Subject: (.*)$/m.exec(next.raw) ?? [];
-			void appendRaw(mail.port, "INBOX", `${ANSWER}Subject: Re: ${subject.trim()}\r\n\r\nThanks.`, []);
-		}, 50);
-		t.after(() => clearInterval(delivery));
+		t.after(deliver(smtp, mail.port));
 		const { status, output } = await runSmoke({
 			...envFor(mail.port, { IMAP_USER: LOGIN }),
 			...sendEnv(smtp),
@@ -245,6 +255,7 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 		["deleted elsewhere", "delete_email: to Trash"],
 		["a draft added, not replaced", "update_draft"],
 		["a draft without its file", "get_draft: the new text, and the file as before"],
+		["a draft with another file", "get_draft: the new text, and the file as before"],
 		["cleaned up elsewhere", "clean-up: a test folder"],
 		["no folders", null],
 	] as const) {
@@ -310,6 +321,13 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 			[],
 			/^FAIL {2}clean-up: Sent {2}\(1 with a subject of the test may be its own, but no tool/m,
 		],
+		[
+			"INBOX cleaned up elsewhere",
+			"what is in Trash",
+			{},
+			[],
+			/^FAIL {2}clean-up: INBOX {2}\(2 of the test's emails went/m,
+		],
 		["another error at the limit", "the limit", {}, [], /^FAIL {2}send_email: no more than SEND_LIMIT allows/m],
 		[
 			"no copy in Sent",
@@ -338,13 +356,14 @@ describe("the live smoke test (B89)", { concurrency: 2 }, () => {
 			t.after(mail.close);
 			const smtp = await startSmtp({});
 			t.after(() => smtp.server.close());
+			t.after(deliver(smtp, mail.port));
 			const { status, output } = await runSmoke({
 				...envFor(mail.port, { IMAP_USER: LOGIN }),
 				...sendEnv(smtp),
 				...settings,
 				SMOKE_ACCOUNT: "default",
 				SMOKE_SEND: "true",
-				SMOKE_WAIT_MS: "1",
+				SMOKE_WAIT_MS: "200",
 				WRONG: wrong,
 			});
 			assert.equal(status, 1);
