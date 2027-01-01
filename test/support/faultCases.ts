@@ -388,13 +388,13 @@ const ORIGINAL_WORDS: [RegExp, Place][] = [
 	[/^(still in|not removed|unchanged)/, "there, unflagged"],
 ];
 
-/** Whether an email is in a folder as said. One that the other program took from there was there until then. */
+/** Whether an email is in a folder as said. One that the other program took from there counts as it was then. */
 function isPlaced({ after, state }: Outcome, folder: string, subject: string, place: Place): boolean {
-	if (place !== "gone" && state.taken.some((line) => line.startsWith(`${folder}: ${subject} [`))) return true;
-	const lines = (after[folder] ?? []).filter((line) => line.startsWith(`${subject} [`));
-	if (place === "gone") return !lines.length;
+	const now = (after[folder] ?? []).filter((line) => line.startsWith(`${subject} [`));
+	if (place === "gone") return !now.length;
+	const taken = state.taken.filter((line) => line.startsWith(`${folder}: ${subject} [`));
 	const isDeleted = (line: string): boolean => line.includes("\\Deleted");
-	return lines.some((line) => place === "there" || isDeleted(line) === (place === "flagged \\Deleted"));
+	return [...now, ...taken].some((line) => place === "there" || isDeleted(line) === (place === "flagged \\Deleted"));
 }
 
 /** What is wrong with what a move's or a deletion's `source_message` says of one email. */

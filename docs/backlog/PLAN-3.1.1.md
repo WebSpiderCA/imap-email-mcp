@@ -246,7 +246,7 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - The connection is lost while a draft is stored (`create_draft`, `update_draft`): only "Connection not available", though the draft may be there. A second try makes a second one.
 - The same for `create_folder`, and for `mark_email` with one uid.
 - An email that is gone between the check and the change: `move_email` and `delete_email` say that it was moved, and nothing is in the other folder (as B124 for `copy_email`).
-- The same for `mark_email`, and for the `answered: set` of a reply.
+- The same for `mark_email`, for the `answered: set` of a reply, and, on a server without UIDPLUS, for the original or the old draft that is "flagged \Deleted, not removed" and was gone.
 - An email that is gone between the search and the reading is counted in the `total_matches` of `list_emails`, `search_emails` and `list_drafts` (as B118 for `sender_stats`).
 - `get_email` with a Message-ID names the folder that couldn't be searched, but not why: that the server refused, or asked to wait.
 - Rare: `get_email` with a Message-ID gives another email, when the folder is rebuilt between the search and the reading (as B126 and B117 for the lists and `get_thread`).

@@ -38,3 +38,5 @@ others' folders taken for the account's own, six tests of the folders failed.
 **Full review** (9128721): not approved, with nine defects and two nits, all in the tests and all real. All are fixed: the rebuilt folder was always the INBOX; an email that the call had moved
 wasn't taken; commands that only read weren't counted after a request to wait; the fields of a partial answer, and what a send says of its copy and of the original, weren't
 checked; four ways that tools work were missing; known faults stood outside `KNOWN`, and a wrong name in it passed. The stricter rules found two more faults in 3.1.0 (B139).
+
+**First check of the fixes** (d484ef7): not approved, with one defect, fixed: "flagged \Deleted" passed for an email that another program had taken before it was flagged.
