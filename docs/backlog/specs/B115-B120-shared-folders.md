@@ -16,7 +16,7 @@ All in `src/lib/sharedFolders.ts`, but for the last two.
   some servers put one before every name, which `imapflow` does well to cut off.
 - **More than one namespace of its own.** `imapflow` uses the first. All of them count now for whose a folder is, and their folders are listed with the account's own, in `client.list()` itself, so that every tool has them. A name
   that starts like one of them is looked up, as one of a shared namespace is.
-- **When the server refuses to say** whether there is a shared folder of a name, that name is refused, and the own one isn't taken.
+- **When the server refuses to say** whether there is a shared folder of a name, or an own one beside it, that name is refused, and neither is taken.
 - **A namespace is always asked for its folders,** also when some of them are listed with the account's own.
 - **What others' folders are under** (`Équipe` for `Équipe/`) isn't listed any more as a folder of the account's own that can't be opened. The real Dovecot showed it.
 - **Trash and Junk in `all_folders`:** any of a folder's flags counts, and not only the one that `imapflow` picks. That holds for the account's own folders too.
@@ -50,12 +50,13 @@ with a separator at its start worked only beside others' folders; a folder that 
 first of the account's own namespaces counted; a partial list was taken for all; the namespaces of a server that only knows IMAP4rev2 were decoded; a folder that is there was said to be gone where the account's folders have a prefix; and the
 nit, a test that didn't count the lists. The other three parts are below.
 
+**Check of those fixes** (ebff9b7): not approved, with two defects, both fixed: when the server refused to say whether the own folder of a name is there, the shared one was taken; and a second own namespace without a prefix wasn't listed.
+On GitHub a shared test ran into its 3-second limit on a busy Windows computer. The limit is 20 seconds now; no fault in those tests waits for it.
+
 ## Not done
 
 - **A server that gives no namespace of the account's own, and a shared one without a prefix:** its folders count as the account's own, as in 3.1.0. By RFC 2342 such a login has no folders of its own. `imapflow` gives the same as for an own
   namespace without a prefix, and a server that answers so by mistake would leave its users without Drafts and Sent.
 - **`LOGOUT` after a request to wait:** it ends the connection, and asks for no work. `imapflow` also sends one `LIST` of its own after a folder couldn't be opened for its keywords; no folder is opened after that.
 - **A draft sent with `send_draft` marks the original in INBOX,** by its Message-ID, also when the draft answered a copy in another folder: decided in B25, since a draft doesn't say where its original was read.
-
-
 - Two folders whose names differ only in capitals: [left out](../PLAN-3.1.1.md#left-out), since each name opens the folder that is listed under it.

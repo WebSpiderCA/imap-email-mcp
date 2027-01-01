@@ -236,17 +236,22 @@ export async function resolveFolder(client: ImapFlow, named: string | string[]):
 	const known = paths.get(name);
 	if (known !== undefined) return known;
 	const outside = ownerOf(client, name) ? "outside the account" : "under another of its prefixes";
+	/** The folder of exactly this path, as findFolder; but a refusal is rejected, since it doesn't say that there is none. */
+	const ask = async (path: string): Promise<ListResponse | undefined> =>
+		(await askNames(client, ...splitPath(client, path))).find((box) => box.path === path);
 	let isShared: boolean;
+	let mine: ListResponse | undefined;
 	try {
-		isShared = (await askNames(client, ...splitPath(client, name))).some((box) => box.path === name);
+		isShared = (await ask(name)) !== undefined;
+		mine = isShared ? await ask(own) : undefined;
 	} catch (err) {
 		if (!isRefusal(err)) throw err;
 		throw new InputError(
-			`"${name}" could be this account's own folder "${own}" or one ${outside}, and the server refused to say whether ` +
-				`there is such a one${refusalWords(err)}. For the first, give its whole path. Nothing was done`,
+			`"${name}" could be this account's own folder "${own}" or one ${outside}, and the server refused to say ` +
+				`which is there${refusalWords(err)}. For the first, give its whole path. Nothing was done`,
 		);
 	}
-	if (isShared && (await isFolder(client, own))) {
+	if (mine && isSelectable(mine)) {
 		throw new InputError(
 			`"${name}" could be two folders: this account's own, which "${own}" names too, or one ${outside}, which ` +
 				"can't be opened while both are there. Nothing was done",
@@ -413,10 +418,12 @@ export function openSharedFolders(client: ImapFlow): void {
 	 */
 	const addMoreOwn = async (listed: ListResponse[], options?: ListOptions): Promise<void> => {
 		for (const { owner, prefix } of others) {
-			if (owner || !prefix) continue;
+			if (owner) continue;
 			try {
 				for (const box of await listUnder(prefix, options)) {
-					if (!box.path.startsWith(prefix) || listed.some(({ path }) => path === box.path)) continue;
+					// One without a prefix lists all there is, those of others too.
+					const isMore = box.path.startsWith(prefix) && ownerOf(client, box.path) === undefined;
+					if (!isMore || listed.some(({ path }) => path === box.path)) continue;
 					if (!listed.some(({ path }) => path === ownPrefix + box.path)) paths.set(box.path, box.path);
 					listed.push(box);
 				}

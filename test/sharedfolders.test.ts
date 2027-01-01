@@ -337,25 +337,57 @@ describe("folders outside the account's own tree (B109)", () => {
 		}
 	});
 
-	it("when the server refuses to say whether a shared folder is there, the own one of that name isn't opened", async (t) => {
-		const hidden: MockPlugin = (server) => {
+	it("when the server refuses to say which of two folders is there, neither is opened", async (t) => {
+		for (const reference of ["shared.", "INBOX."]) {
+			const hidden: MockPlugin = (server) => {
+				const list = server.getCommandHandler("LIST") as CommandHandler;
+				server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+					const isAsked = / LIST /.test(data) && data.includes(`"${reference}"`) && /team"?\s*$/.test(data);
+					if (!isAsked) return list(connection, parsed, data, callback);
+					connection.socket.write(`${parsed.tag} NO Access denied\r\n`);
+					return callback();
+				});
+			};
+			const { mcp, server } = await connected(
+				t,
+				prefixed({ shared: { folders: { team: holding("mine") } } }),
+				["UIDPLUS", hidden],
+				{ ALLOW_PERMANENT_DELETE: "true" },
+			);
+			const { error } = await call(mcp, "delete_email", { folder: "shared.team", uid: 1, permanent: true });
+			assert.match(error, /own folder "INBOX\.shared\.team" or one outside the account.*refused to say.*Access denied/);
+			assert.equal(server.getMailbox("INBOX.shared.team")?.messages.length, 1, reference);
+			assert.equal(server.getMailbox("shared.team")?.messages.length, 2, reference);
+			assert.deepEqual(await subjectsIn(mcp, "INBOX.shared.team"), ["mine"]);
+		}
+	});
+
+	it("a second own namespace may have no prefix: its folders are listed and opened, and others' aren't among them", async (t) => {
+		const storage: MockStorage = {
+			INBOX: inbox(),
+			"Old/": { separator: "/", type: "personal", folders: { Notes: holding("old") } },
+			"": { separator: "/", type: "personal", folders: { Root: holding("root") } },
+			"Dept/": { separator: "/", type: "shared", folders: { Team: holding("theirs") } },
+		};
+		/** The mock lists only the first namespace for a `LIST ""`. A real server lists all that it has without a prefix, and others. */
+		const all: MockPlugin = (server) => {
 			const list = server.getCommandHandler("LIST") as CommandHandler;
 			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
-				if (!/ "?team"?\s*$/.test(data)) return list(connection, parsed, data, callback);
-				connection.socket.write(`${parsed.tag} NO Access denied\r\n`);
-				return callback();
+				if (/ LIST "" "?(\*|Root)"?/.test(data)) connection.socket.write('* LIST () "/" Root\r\n');
+				if (/ LIST "" "?\*"?/.test(data)) connection.socket.write('* LIST () "/" Dept/Team\r\n');
+				return list(connection, parsed, data, callback);
 			});
 		};
-		const { mcp, server } = await connected(
-			t,
-			prefixed({ shared: { folders: { team: holding("mine") } } }),
-			["UIDPLUS", hidden],
-			{ ALLOW_PERMANENT_DELETE: "true" },
-		);
-		const { error } = await call(mcp, "delete_email", { folder: "shared.team", uid: 1, permanent: true });
-		assert.match(error, /own folder "INBOX\.shared\.team" or one outside the account.*refused to say.*Access denied/);
-		assert.equal(server.getMailbox("INBOX.shared.team")?.messages.length, 1);
-		assert.deepEqual(await subjectsIn(mcp, "INBOX.shared.team"), ["mine"]);
+		const { mcp } = await connected(t, storage, [all]);
+		const folders = await call(mcp, "list_folders", { counts: true });
+		const rows = folders.filter((f) => f.path !== "INBOX").map((f) => [f.path, f.owner, f.messages]);
+		assert.deepEqual(rows.sort(), [
+			["Dept/Team", "shared", 1],
+			["Old/Notes", undefined, 1],
+			["Root", undefined, 1],
+		]);
+		assert.deepEqual(await subjectsIn(mcp, "Root"), ["root"]);
+		assert.deepEqual(await subjectsIn(mcp, "Notes"), ["old"]);
 	});
 
 	it("all of the account's own namespaces are its own, also one inside a shared one", async (t) => {
