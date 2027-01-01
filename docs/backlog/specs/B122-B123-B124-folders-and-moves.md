@@ -62,3 +62,5 @@ two places: it had the wrong separator. The nits: the same answer to `CREATE`, `
 
 **Second review,** by another model (D100), of 6782b79: not approved, with nine defects and two nits. Seven defects and both nits are fixed: an `EXPUNGE` for the whole folder after UIDPLUS is gone; an original removed though nothing showed its copy; a mark that couldn't be
 looked up called done; an email that was gone called deleted for good; a Trash inside Spam; the second namespace in another letter case; and a request to wait left out of a result that is done in part. The shared tests now want that last one everywhere, which found it in `update_draft` too. Two stay as they are, by D104 and D105.
+
+**Third review,** by `pi` with another model (D106), of 6782b79 too, without the second's findings: not approved, with two defects and three nits. Both defects and two of the nits are among the second review's. The third nit is fixed: on Gmail, deleting for good after a copy to Trash didn't say that the server had asked to wait.

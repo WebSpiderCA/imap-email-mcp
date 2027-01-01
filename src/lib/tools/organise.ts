@@ -35,7 +35,15 @@ import {
 } from "../move.ts";
 import { checkMoveTarget, moveTargetsHint } from "../moveTargets.ts";
 import { createFolder, type NewFolder, parseNewFolder } from "../newFolder.ts";
-import { askedToWait, messageWithoutAdvice, isAskingToWait, lostError, serverSaid, whyRefused } from "../refusals.ts";
+import {
+	askedToWait,
+	messageWithoutAdvice,
+	isAskingToWait,
+	lostError,
+	serverSaid,
+	wasLostWaiting,
+	whyRefused,
+} from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import {
 	flaggedHint,
@@ -445,7 +453,7 @@ async function expungeGmail(
 	// Read off a lost connection, a refusal may not be one (as in expunge).
 	if (original !== "removed" && !client.usable) {
 		throw new ImapError(
-			`The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too`,
+			`The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too${wasLostWaiting(client) ? " (the server asked to wait)" : ""}`,
 		);
 	}
 	if (original !== "removed")

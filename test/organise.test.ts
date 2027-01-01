@@ -1562,6 +1562,25 @@ describe("delete_email permanent=true on Gmail goes by way of Trash (B100)", () 
 		);
 	});
 
+	it("says that the server asked to wait, when it then closes the connection as the copied email is flagged", async () => {
+		const waitAndClose: MockPlugin = (server) =>
+			server.setCommandHandler("UID STORE", (connection, parsed, data, callback) => {
+				connection.socket.end(`${parsed.tag} BAD Request is throttled. Suggested Backoff Time: 1 milliseconds\r\n`);
+				return callback();
+			});
+		await onGmail(
+			async (mcp, port) => {
+				const { error } = await call(mcp, "delete_email", { uid: 5, permanent: true });
+				assert.match(
+					String(error),
+					/it was copied to ".*", and may still be in "INBOX" too \(the server asked to wait\)$/,
+				);
+				assert.deepEqual(await subjects(port, TRASH), ["Message 5"]);
+			},
+			[refuse("UID MOVE"), waitAndClose],
+		);
+	});
+
 	it("a label that is only named Trash isn't Gmail's own: refused, and nothing changes", async () => {
 		const storage = LAYOUTS.gmail.storage() as LayoutStorage;
 		storage[""].folders["[Gmail]"].folders.Trash = {} as LayoutFolder;
