@@ -30,7 +30,7 @@ A folder that is gone says so: by the server's `NONEXISTENT`, or because it isn'
 
 ## Tests
 
-- `test/sharedfolders.test.ts` and `test/foldercounts.test.ts`: twelve tests, each of which fails on 3.1.0.
+- `test/sharedfolders.test.ts` and `test/foldercounts.test.ts`: thirteen tests; all but the one for an own folder that can't be opened fail on 3.1.0.
 - The lines of B115 are out of `KNOWN` in `test/oddfolders.test.ts`, and two of B116's out of `test/thingsgowrong.test.ts`.
 - `test/integration`: the first Dovecot has public folders under `Équipe/` with the same names and special uses as the account's own.
 

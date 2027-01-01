@@ -371,6 +371,14 @@ describe("folders outside the account's own tree (B109)", () => {
 		}
 	});
 
+	it("an own folder that can't be opened doesn't stand in the way of the shared one of its short name", async (t) => {
+		const mine: MockFolder = { flags: ["\\Noselect"], folders: { x: holding("mine") } };
+		const { mcp } = await connected(t, prefixed({ shared: { folders: { team: mine } } }));
+		const entry = (await call(mcp, "list_folders")).find((f) => f.path === "shared.team");
+		assert.deepEqual(entry, { path: "shared.team", selectable: true, owner: "shared" });
+		assert.deepEqual((await subjectsIn(mcp, "shared.team")).sort(), ["team one", "team two"]);
+	});
+
 	it("a namespace that starts with the separator: each name opens the folder that is listed under it", async (t) => {
 		const listsPublic: MockPlugin = (server) => {
 			const list = server.getCommandHandler("LIST") as CommandHandler;
