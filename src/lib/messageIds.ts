@@ -147,15 +147,16 @@ export function listedIds(text: string): string[] {
 
 /**
  * An email's own ID, as get_email gives it and finds it by: the one that get_thread gives (firstId), or where the header has
- * none in angle brackets, or only longer ones, its first word.
+ * none in angle brackets, or only longer ones, the first of listedIds, or else its first word.
  *
  * @param value The Message-ID header's text, or nothing.
  * @return The ID with its angle brackets, without a comment or anything else after it; `undefined` when the text is empty.
  */
 export function ownId(value: unknown): string | undefined {
 	// A comment can have an address in angle brackets of its own. What is in brackets is taken whole: an ID can have parentheses.
-	const text = withoutComments(String(value ?? ""));
-	const first = firstId(text);
+	const written = String(value ?? "");
+	const text = withoutComments(written);
+	const first = firstId(text) ?? listedIds(written)[0];
 	if (first !== undefined) return first;
 	const word = text.replace(/[<>]/g, " ").trim().split(/\s+/)[0];
 	return word ? `<${word}>` : undefined;

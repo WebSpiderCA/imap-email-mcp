@@ -53,3 +53,5 @@ Kept: a draft from an address that isn't the account's is sent as it is (D109).
 **Check 2** (453ac86): three defects, all fixed. An empty Reply-To before the real one still lost that one; a reply whose original isn't in INBOX was `ok` in the audit log; and an ID like an encoded word without angle brackets was dropped.
 
 **Check 3** (933d707): two defects, both from the fix for IDs without angle brackets, and both fixed. Words of a comment that is never closed, and other words, became IDs; and an ID with parentheses was cut. IDs are now read by `listedIds`. An address beside an ID in angle brackets isn't one (D110).
+
+**Check 4** (a2ace32): one defect, fixed. `get_email` gave an ID with parentheses and without angle brackets that it didn't find the email by: the lookup now reads it the same way.

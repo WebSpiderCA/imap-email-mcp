@@ -102,6 +102,13 @@ describe("get_email by message_id (B77)", () => {
 			"<two@example.com> <three@example.com>",
 			"no-brackets-either@example.com (a comment)",
 			`<${"a".repeat(950)}@example.com> <after-a-long-one@example.com>`,
+			"a(b)@example.com",
+			"c(d)@example.com (a comment)",
+			"=?UTF-8?Q?e(f)?=@example.com",
+			"(a comment) g(h)@example.com",
+			"some words i(j)@example.com",
+			"(a comment) no-at-sign",
+			"k@example.com, and more",
 		];
 		const mcp = await connected(t, { INBOX: headers.map((id) => mail(id, 1)) });
 		for (const uid of headers.map((_, i) => i + 1)) {

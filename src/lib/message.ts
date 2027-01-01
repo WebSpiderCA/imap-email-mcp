@@ -395,11 +395,13 @@ export async function readMessage(
 	const { mail: parsed, htmlSkipped } = read;
 	const shown = notes ? await textToShow(read) : { text: read.text, notes: {} };
 	const reported = notes ? deliveryStatus(read) : [];
+	// Read as the lookup by message_id reads the mail server's: the two must give the same.
+	const ids = headerValues(parsed, "message-id");
 	const out: MessageHead & Partial<MessageBody> = {
 		uid: msg.uid,
 		folder,
 		// Without what else is in the header, such as a comment, so that get_email finds the email by it.
-		message_id: shortText(ownId(writtenId(parsed, "message-id", parsed.messageId)), MAX_READ_ID),
+		message_id: shortText(ownId(ids.length === 1 ? ids[0] : parsed.messageId), MAX_READ_ID),
 		from: await everyAddress(parsed, "from", parsed.from),
 		reply_to: await everyAddress(parsed, "reply-to", parsed.replyTo),
 		to: shownAddresses(parsed.to),
