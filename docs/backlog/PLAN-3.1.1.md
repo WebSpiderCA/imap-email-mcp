@@ -4,7 +4,8 @@
 then happened on 3.1.0 is fixed here. No new feature. A tool's arguments change only where a fix needs it.
 
 **What goes in** (D97): each finding that could be made to happen on 3.1.0, against the tests' mock servers, also the small ones. What couldn't be isn't fixed.
-There are 109 points in 23 groups, B115 to B128 and B130 to B138: 76 in the code, 11 rare ones, 14 in the documents and 8 in the tests.
+There are 109 points in 23 groups, B115 to B128 and B130 to B138: 76 in the code, 11 rare ones, 14 in the documents and 8 in the tests. The shared tests (B129) found 7 more
+in the code, B139.
 
 **State:** opened on 2026-12-31 (D98). Nothing is built yet.
 
@@ -20,9 +21,9 @@ Groups that touch the same code are built together, so that they are reviewed on
 
 | # | Groups | About | Second review | Status |
 |---|---|---|---|---|
-| 1 | B129 | The shared tests | No: tests only | Next |
+| 1 | B129 | The shared tests | No: tests only | In review |
 | 2 | B115, B120 | Folders that others share, and the folders' counts | Yes | |
-| 3 | B122, B123, B124 | Making folders, moving and copying | Yes | |
+| 3 | B122, B123, B124, B139 | Making folders, moving and copying; what a lost connection or a vanished email leaves | Yes | |
 | 4 | B138 | The smoke test | Yes | |
 | 5 | B131, B118, B119, B126 | Checking an account, counting and finding | No | |
 | 6 | B121, B134, B135, B136 | Drafts, sending and the audit log | Yes | |
@@ -239,6 +240,18 @@ fix takes its lines off the list, and at the end of 3.1.1 it is empty.
 - **B107:** a file name that is too long for old Mac disks (HFS+). Counted to be so, but there is no such disk here to try it on.
 - **B109:** two folders whose names differ only in capitals. It happens as Sol says, but each name opens the folder that the list shows under it.
 - **B78:** the search itself has no limit. Only numbers come back from it, and the reading is limited, as decided.
+
+### B139: what the shared tests found (B129)
+
+- The connection is lost while a draft is stored (`create_draft`, `update_draft`): only "Connection not available", though the draft may be there. A second try makes a second one.
+- The same for `create_folder`, and for `mark_email` with one uid.
+- An email that is gone between the check and the change: `move_email` and `delete_email` say that it was moved, and nothing is in the other folder (as B124 for `copy_email`).
+- The same for `mark_email`, and for the `answered: set` of a reply.
+- An email that is gone between the search and the reading is counted in the `total_matches` of `list_emails`, `search_emails` and `list_drafts` (as B118 for `sender_stats`).
+- `get_email` with a Message-ID names the folder that couldn't be searched, but not why, such as that the server asked to wait.
+- The server asks to wait and then closes the connection: only "Connection not available" is said, in every tool (as B124 for `copy_email`).
+
+`check_account` also says `ok: true` when the connection is lost as it asks for the space, and not only when the server stops answering (B131).
 
 ## To check
 

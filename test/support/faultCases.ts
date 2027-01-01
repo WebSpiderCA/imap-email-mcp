@@ -1,0 +1,455 @@
+// Test support for the "things go wrong" tests (B129): a call for each way that each tool works, and what must be true of
+// its answer whatever goes wrong.
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	type Fault,
+	type FaultLayout,
+	type FaultState,
+	FOLDERS,
+	type Snapshot,
+	snapshot,
+	startFaulty,
+} from "./faults.ts";
+import { connectMcp, envFor, sendEnv } from "./mcp.ts";
+import { type CapturingSmtp, startSmtp } from "./mocks.ts";
+
+/** A layout's folders (FOLDERS). */
+type Folders = (typeof FOLDERS)[FaultLayout];
+
+/** One call of a tool, tried with each fault at each of its steps. */
+export type FaultCase = {
+	tool: string;
+	args: (folders: Folders) => Record<string, unknown>;
+	/** The email that `email gone` takes away: its folder and UID. Without it that fault isn't tried. */
+	email?: (folders: Folders) => [folder: string, uid: number];
+	/** The layouts that it is tried in, where the tool goes different ways; "full" by default. */
+	layouts?: FaultLayout[];
+};
+
+/** Names an email of the INBOX. */
+const inInbox = (uid: number) => (): [string, number] => ["INBOX", uid];
+const theDraft = ({ drafts }: Folders): [string, number] => [drafts, 1];
+
+/** With MOVE, and without: then a move is a copy and a flag. */
+const BOTH: FaultLayout[] = ["full", "plain"];
+const ALL: FaultLayout[] = ["gmail", "full", "plain"];
+
+/** The calls that change a mailbox or send something. Each new tool that does so needs one here. */
+export const CHANGING: Record<string, FaultCase> = {
+	create_draft: {
+		tool: "create_draft",
+		args: () => ({ to: "bob@example.com", subject: "new one", body: "Hi" }),
+		layouts: BOTH,
+	},
+	"create_draft, a reply": { tool: "create_draft", args: () => ({ body: "Hi", reply_to_uid: 4 }), email: inInbox(4) },
+	"create_draft, a forward": {
+		tool: "create_draft",
+		args: () => ({ to: "bob@example.com", body: "Hi", forward_uid: 3, include_attachments: true }),
+		email: inInbox(3),
+	},
+	update_draft: { tool: "update_draft", args: () => ({ uid: 1, subject: "changed" }), email: theDraft, layouts: BOTH },
+	move_email: {
+		tool: "move_email",
+		args: (f) => ({ uid: 1, target_folder: f.archive }),
+		email: inInbox(1),
+		layouts: BOTH,
+	},
+	"move_email, a list": {
+		tool: "move_email",
+		args: (f) => ({ uids: [1, 2], target_folder: f.archive }),
+		email: inInbox(2),
+		layouts: BOTH,
+	},
+	mark_email: { tool: "mark_email", args: () => ({ uid: 1, seen: false, flagged: true }), email: inInbox(1) },
+	"mark_email, a list": {
+		tool: "mark_email",
+		args: () => ({ uids: [1, 2], seen: false, flagged: true }),
+		email: inInbox(1),
+	},
+	"mark_email, a keyword": {
+		tool: "mark_email",
+		args: () => ({ uid: 2, add_keywords: ["later"] }),
+		email: inInbox(2),
+		layouts: ["gmail", "full"],
+	},
+	"mark_email, a keyword for a list": {
+		tool: "mark_email",
+		args: () => ({ uids: [2, 3], add_keywords: ["later"] }),
+		email: inInbox(2),
+	},
+	delete_email: { tool: "delete_email", args: () => ({ uid: 1 }), email: inInbox(1), layouts: BOTH },
+	"delete_email, a list": { tool: "delete_email", args: () => ({ uids: [1, 2] }), email: inInbox(2), layouts: BOTH },
+	"delete_email, for good": {
+		tool: "delete_email",
+		args: () => ({ uid: 1, permanent: true }),
+		email: inInbox(1),
+		layouts: ["gmail", "full"],
+	},
+	create_folder: { tool: "create_folder", args: () => ({ path: "Projects" }) },
+	copy_email: {
+		tool: "copy_email",
+		args: (f) => ({ uid: 1, target_folder: f.archive }),
+		email: inInbox(1),
+		layouts: ALL,
+	},
+	"copy_email, a list": {
+		tool: "copy_email",
+		args: (f) => ({ uids: [1, 2], target_folder: f.archive }),
+		email: inInbox(2),
+	},
+	send_email: { tool: "send_email", args: () => ({ to: "bob@example.com", subject: "new one", body: "Hi" }) },
+	"send_email, a reply": { tool: "send_email", args: () => ({ body: "Hi", reply_to_uid: 4 }), email: inInbox(4) },
+	send_draft: { tool: "send_draft", args: () => ({ uid: 1 }), email: theDraft, layouts: BOTH },
+};
+
+/** The calls that only read. Each new tool that does so needs one here. */
+export const READING: Record<string, FaultCase> = {
+	list_folders: { tool: "list_folders", args: () => ({}) },
+	"list_folders, counts": { tool: "list_folders", args: () => ({ counts: true, keywords: true }) },
+	list_emails: { tool: "list_emails", args: () => ({ previews: true }), email: inInbox(2) },
+	"list_emails, texts": { tool: "list_emails", args: () => ({ include_text: true }), email: inInbox(2) },
+	"list_emails, new ones": {
+		tool: "list_emails",
+		args: () => ({ new_only: true, mark_checked: true }),
+		email: inInbox(2),
+	},
+	"list_emails, a keyword": { tool: "list_emails", args: () => ({ keywords: ["todo"] }), email: inInbox(4) },
+	get_email: { tool: "get_email", args: () => ({ uid: 3 }), email: inInbox(3) },
+	"get_email, by Message-ID": {
+		tool: "get_email",
+		args: () => ({ message_id: "<kept@example.com>" }),
+		email: ({ archive }) => [archive, 1],
+	},
+	search_emails: { tool: "search_emails", args: () => ({ text: "plan" }), email: inInbox(2) },
+	"search_emails, all folders": {
+		tool: "search_emails",
+		args: () => ({ text: "plan", all_folders: true, include_text: true }),
+		email: inInbox(2),
+	},
+	"search_emails, attachments": { tool: "search_emails", args: () => ({ has_attachment: true }), email: inInbox(3) },
+	get_thread: {
+		tool: "get_thread",
+		args: () => ({ uid: 2, include_text: true }),
+		email: inInbox(1),
+		layouts: ["gmail", "full"],
+	},
+	sender_stats: { tool: "sender_stats", args: () => ({}), email: inInbox(2) },
+	"sender_stats, all folders": { tool: "sender_stats", args: () => ({ all_folders: true }), email: inInbox(2) },
+	check_account: { tool: "check_account", args: () => ({}) },
+	list_drafts: { tool: "list_drafts", args: () => ({}), email: theDraft },
+	get_draft: { tool: "get_draft", args: () => ({ uid: 1 }), email: theDraft },
+	list_attachments: { tool: "list_attachments", args: () => ({}) },
+	download_attachment: { tool: "download_attachment", args: () => ({ uid: 3 }), email: inInbox(3) },
+	"download_attachment, an image to look at": {
+		tool: "download_attachment",
+		args: () => ({ uid: 3, index: 1, inline: true }),
+		email: inInbox(3),
+	},
+	"download_attachment, as text": {
+		tool: "download_attachment",
+		args: () => ({ uid: 3, index: 0, as_text: true }),
+		email: inInbox(3),
+	},
+	save_email: { tool: "save_email", args: () => ({ uid: 3 }), email: inInbox(3) },
+};
+
+/** What became of one call. */
+export type Outcome = {
+	isError: boolean;
+	text: string;
+	/** The result; null for an error, and for one that isn't an object or a list. */
+	result: Record<string, unknown> | null;
+	before: Snapshot;
+	after: Snapshot;
+	/** How many emails the SMTP server took. */
+	sent: number;
+	state: FaultState;
+};
+
+/** The step at which the SMTP server does what the fault says. */
+export const SMTP_STEP = "SMTP DATA#1";
+
+/** Ends every connection of an SMTP server. */
+function cut({ server }: CapturingSmtp): void {
+	for (const { _socket } of (server as unknown as { connections: Set<{ _socket: { destroy: () => void } }> })
+		.connections)
+		_socket.destroy();
+}
+
+/** An SMTP server with the state's fault, when that is at SMTP_STEP. */
+async function startFaultySmtp({ at, fault }: FaultState): Promise<CapturingSmtp> {
+	const here = at === SMTP_STEP;
+	const smtp: CapturingSmtp = await startSmtp({
+		rejectData: () => {
+			if (here && fault === "lost before") cut(smtp);
+			return here && (fault === "lost before" || fault === "refused");
+		},
+		onMessage: () => here && fault === "lost after" && cut(smtp),
+	});
+	return smtp;
+}
+
+/** The server's settings that every tool and argument needs. */
+const settings = (imapPort: number, smtp: CapturingSmtp, base: string): Record<string, string> =>
+	envFor(imapPort, {
+		...sendEnv(smtp),
+		ALLOW_PERMANENT_DELETE: "true",
+		ATTACHMENT_DIR: join(base, "files"),
+		IMAP_STATE_DIR: join(base, "state"),
+		IMAP_SOCKET_TIMEOUT: "3000",
+	});
+
+/**
+ * Makes one call, on servers and in folders of its own.
+ *
+ * @param layout The mailbox layout.
+ * @param faultCase The call.
+ * @param at The step at which the fault is; null for a call where nothing goes wrong.
+ * @param fault What goes wrong there.
+ * @return A promise of what became of it.
+ */
+export async function runCase(
+	layout: FaultLayout,
+	{ tool, args, email }: FaultCase,
+	at: string | null = null,
+	fault: Fault = "refused",
+): Promise<Outcome> {
+	const base = mkdtempSync(join(tmpdir(), "faults-"));
+	for (const name of ["files", "state"]) mkdirSync(join(base, name));
+	const state: FaultState = {
+		at,
+		fault,
+		email: email?.(FOLDERS[layout]),
+		steps: [],
+		reopened: [],
+		changesAfterWait: [],
+		taken: null,
+		happened: at === SMTP_STEP,
+	};
+	const imap = await startFaulty(layout, state);
+	const smtp = await startFaultySmtp(state);
+	const mcp = await connectMcp(settings(imap.address().port, smtp, base));
+	try {
+		const before = snapshot(imap);
+		const answer = await mcp.callTool({ name: tool, arguments: args(FOLDERS[layout]) });
+		const text = (answer.content as { type: string; text?: string }[]).map((c) => c.text ?? c.type).join("\n");
+		return {
+			isError: answer.isError === true,
+			text: unify(text, base),
+			result: parsed(answer.isError ? "" : unify(text, base)),
+			before,
+			after: snapshot(imap),
+			sent: smtp.received.length,
+			state,
+		};
+	} finally {
+		await mcp.close();
+		await new Promise<void>((resolve) => imap.close(resolve));
+		await new Promise<void>((resolve) => smtp.server.close(() => resolve()));
+		rmSync(base, { recursive: true, force: true });
+	}
+}
+
+/** A text without what differs from call to call: new Message-IDs, the time now and the folder's path. */
+const unify = (text: string, base: string): string =>
+	text
+		.replaceAll(JSON.stringify(base).slice(1, -1), "<base>")
+		.replace(/<[0-9a-f-]{36}@/g, "<new@")
+		.replace(/my-draft-\d+/g, "my-draft")
+		.replace(/"ms": \d+/g, '"ms": 1')
+		.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (date) =>
+			date.startsWith("2026-01-") && date.includes("T12:00:00") ? date : "<now>",
+		);
+
+/** A result as an object. */
+function parsed(text: string): Record<string, unknown> | null {
+	try {
+		const value: unknown = JSON.parse(text);
+		return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Every tool that a server with all of its settings has.
+ *
+ * @return A promise of their names, sorted.
+ */
+export async function everyTool(): Promise<string[]> {
+	const base = mkdtempSync(join(tmpdir(), "faults-"));
+	mkdirSync(join(base, "files"));
+	const mcp: Client = await connectMcp(settings(1, { port: 1 } as CapturingSmtp, base));
+	const names = (await mcp.listTools()).tools.map(({ name }) => name).sort();
+	await mcp.close();
+	rmSync(base, { recursive: true, force: true });
+	return names;
+}
+
+/** What an answer says of a change: made, not made, or that it isn't sure. */
+type Claim = "done" | "not done" | "not sure";
+
+/** What an error or a reason says when the change may have been made. */
+const NOT_SURE = /\bmay (be|have|still)\b|state is unknown|unknown whether|do not (retry|copy|send)|already/i;
+
+/** What a reason says of a change. */
+const claimOfText = (text: string): Claim => (NOT_SURE.test(text) ? "not sure" : "not done");
+
+/** The fields of a list's result that name the UIDs that were changed. */
+const DONE_LISTS = ["moved", "copied", "updated"];
+
+/** The fields of a result for one email or folder that say whether the change was made. */
+const DONE_FLAGS = ["created", "updated", "moved", "deleted", "copied", "sent"];
+
+/** What a list's result says of one UID. */
+function claimOfUid(result: Record<string, unknown>, uid: number): Claim {
+	const has = (field: string): boolean => Array.isArray(result[field]) && (result[field] as unknown[]).includes(uid);
+	if (DONE_LISTS.some(has)) return "done";
+	// not_updated: refused, or the connection was lost during the change, as mark_email's reference says.
+	if (has("partial_uids") || has("not_updated")) return "not sure";
+	const reason = (result.failed as Record<string, string> | undefined)?.[uid];
+	return reason === undefined ? "not done" : claimOfText(reason);
+}
+
+/** What an answer for one email or folder says. */
+function claimOfOne({ isError, text, result }: Outcome): Claim {
+	if (isError || !result) return claimOfText(text);
+	if (result.partial || result.not_updated) return "not sure";
+	return DONE_FLAGS.some((field) => result[field] === false) ? "not done" : "done";
+}
+
+/** The subjects of the INBOX's emails by UID, for the lists' results. */
+const SUBJECTS: Record<number, string> = { 1: "plan", 2: "Re: plan", 3: "files" };
+
+/** A mailbox as lines, `<folder>: <subject> [<flags>]`: only one email's when its subject is given. */
+const linesOf = (mailbox: Snapshot, subject?: string): string[] =>
+	Object.entries(mailbox)
+		.flatMap(([folder, emails]) => [`${folder}:`, ...emails.map((line) => `${folder}: ${line}`)])
+		.filter((line) => subject === undefined || line.slice(line.indexOf(": ") + 2).startsWith(`${subject} [`))
+		.sort();
+
+/** The lines without one of those in `taken`, each of which is taken out once. */
+function without(lines: readonly string[], taken: readonly string[]): string[] {
+	const left = [...lines];
+	for (const line of taken) if (left.includes(line)) left.splice(left.indexOf(line), 1);
+	return left;
+}
+
+const isSame = (a: readonly string[], b: readonly string[]): boolean => a.join("\n") === b.join("\n");
+
+/** What is wrong with a claim, given the emails before the call, after it, and after a call where nothing went wrong. */
+function judgeClaim(
+	claim: Claim,
+	before: string[],
+	after: string[],
+	clean: string[],
+	isQualified: boolean,
+): string | null {
+	// A result that says what is missing, such as a draft's old copy, claims only what the call was to add.
+	const isDone = isQualified ? without(without(clean, before), after).length === 0 : isSame(after, clean);
+	if (claim === "done" && !isDone) return "says that it is done, and it isn't";
+	if (claim === "not done" && !isSame(after, before)) return "doesn't say that something was changed";
+	return null;
+}
+
+/** What is wrong with what an answer says of the change. */
+function judgeChange({ args }: FaultCase, clean: Outcome, outcome: Outcome): string | null {
+	const { state, result, text, sent } = outcome;
+	const isQualified = text !== clean.text;
+	if (sent !== clean.sent && claimOfOne(outcome) === "done") return "says that it is sent, and it isn't";
+	if (sent && claimOfOne(outcome) === "not done") return "doesn't say that it was sent";
+	// Sent is sent: what the result says of the copy in Sent is the send tools' own tests'.
+	if (sent && isQualified) return null;
+	const claimed = (claim: Claim, subject?: string): string | null => {
+		// The email that another program took is there neither before nor after.
+		// With it went the original that the call was still to flag \Deleted.
+		const [before, after, done] = [outcome.before, outcome.after, clean.after].map((mailbox) => {
+			const lines = linesOf(mailbox, subject);
+			return state.taken ? without(lines, [state.taken]).filter((line) => !line.includes("\\Deleted")) : lines;
+		}) as [string[], string[], string[]];
+		return judgeClaim(claim, before, after, done, isQualified);
+	};
+	const { uids } = args(FOLDERS.full) as { uids?: number[] };
+	if (!uids || !result) return claimed(claimOfOne(outcome));
+	return uids.map((uid) => claimed(claimOfUid(result, uid), SUBJECTS[uid])).find(Boolean) ?? null;
+}
+
+/** The fields, and the words of some, by which a result says that something in it is missing. */
+const SAYS_SO = /"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|"text_omitted": "failed/;
+
+/** What is wrong with a result that isn't the one of a call where nothing went wrong. */
+function judgeReading(clean: Outcome, { text, result, state }: Outcome): string | null {
+	const { total_matches: total, messages } = result ?? {};
+	if (state.fault !== "email gone") {
+		const isWhole = messages && JSON.stringify(messages) === JSON.stringify(clean.result?.messages);
+		return isWhole || SAYS_SO.test(text) ? null : "leaves something out, or has it wrong, and doesn't say so";
+	}
+	return Array.isArray(messages) && typeof total === "number" && total !== messages.length
+		? "counts an email that it doesn't give"
+		: null;
+}
+
+/** An error that says that the email isn't there, and not that it couldn't be looked for. */
+const NOT_THERE = /^Error: (No (message|draft) with|None of the)(?!.*because it failed)/;
+
+/**
+ * Checks what an answer says against what happened.
+ *
+ * @param faultCase The call.
+ * @param clean What became of it where nothing went wrong.
+ * @param outcome What became of it with the fault.
+ * @return What is wrong with the answer; null when it is true.
+ */
+export function judge(faultCase: FaultCase, clean: Outcome, outcome: Outcome): string | null {
+	const { isError, text, state } = outcome;
+	const isList = "uids" in faultCase.args(FOLDERS.full);
+	if (state.fault.startsWith("asks to wait")) {
+		if (isList && state.changesAfterWait.length) return "goes on with the next email though the server asked to wait";
+		if (isError && !text.includes("asks to wait")) return "doesn't say that the server asked to wait";
+	}
+	if (isError && state.fault !== "email gone" && NOT_THERE.test(text)) return "says that it isn't there, and it is";
+	if (Object.values(CHANGING).includes(faultCase)) return judgeChange(faultCase, clean, outcome);
+	return isError || text === clean.text ? null : judgeReading(clean, outcome);
+}
+
+/** The commands that change a mailbox. */
+const CHANGES = /^(UID (COPY|MOVE|STORE|EXPUNGE)|APPEND|CREATE|SMTP DATA)#/;
+
+/** What can go wrong at every step, and what only where something is changed. */
+const ANYWHERE: Fault[] = ["lost before", "refused", "asks to wait", "asks to wait, closes"];
+const AT_A_CHANGE: Fault[] = ["lost after", "lost in the answer"];
+
+/**
+ * The faults that a call is tried with. Of a command that comes many times, such as one STATUS for each folder, only the
+ * first and the last are: 200 folders go wrong as 2 do. The steps of every connection are tried with one tool.
+ *
+ * @param faultCase The call.
+ * @param clean What became of it where nothing went wrong, for its steps.
+ * @return Each step with each fault that can be there.
+ */
+export function faultsOf(faultCase: FaultCase, clean: Outcome): [step: string, fault: Fault][] {
+	const { steps, reopened } = clean.state;
+	const own = faultCase === READING.list_folders ? steps : steps.slice(steps.indexOf("LSUB#1") + 1);
+	const name = (step: string): string => step.replace(/#.*/, "");
+	const chosen = own.filter(
+		(step, i) =>
+			own.findIndex((s) => name(s) === name(step)) === i || !own.slice(i + 1).some((s) => name(s) === name(step)),
+	);
+	if (clean.sent) chosen.push(SMTP_STEP);
+	return [
+		...chosen.flatMap((step) => {
+			if (step === SMTP_STEP)
+				return (["lost before", "lost after", "refused"] as const).map((f): [string, Fault] => [step, f]);
+			const faults: Fault[] = [
+				...ANYWHERE,
+				...(CHANGES.test(step) ? AT_A_CHANGE : []),
+				...(faultCase.email ? ["email gone" as const] : []),
+			];
+			return faults.map((fault): [string, Fault] => [step, fault]);
+		}),
+		...reopened.map((step): [string, Fault] => [step, "mailbox rebuilt"]),
+	];
+}

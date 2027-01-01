@@ -123,6 +123,8 @@ export type MockImapOptions = {
 	users?: Record<string, { password: string }>;
 	/** Whether it is in TLS from the start. */
 	secureConnection?: boolean;
+	/** The space of the account's folders, for the QUOTA plugin: in KiB, as IMAP counts it. None by default. */
+	quota?: { STORAGE: number };
 	/** What it answers ID with, for the ID plugin; NIL by default. */
 	id?: Record<string, string>;
 };
