@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import type { ImapFlow } from "imapflow";
+import type { ImapFlow, MailboxObject } from "imapflow";
 
 import { getErrorField, ImapError } from "./errors.ts";
 import { isRefusal, refusalWords } from "./refusals.ts";
@@ -53,23 +53,50 @@ export function quoteFolderNames(client: ImapFlow): void {
 	};
 }
 
+/** Each connection's folders, with the UIDVALIDITY that each one had when it was first opened. */
+const validities = new WeakMap<object, Map<string, string>>();
+
+/**
+ * Whether a folder was rebuilt since this connection first opened it: its UIDs then name other emails (RFC 3501, 2.3.1.1).
+ *
+ * @param client The connected client.
+ * @param folder The folder, as it was opened.
+ * @param box What imapflow gives of it now.
+ * @return True when its UIDVALIDITY is another; false at the first opening, and when the server gives none.
+ */
+function isRebuilt(client: object, folder: string, box: Partial<MailboxObject> | undefined): boolean {
+	const validity = box?.uidValidity;
+	if (validity === undefined || validity === null) return false;
+	const known = validities.get(client) ?? new Map<string, string>();
+	validities.set(client, known);
+	const first = known.get(folder);
+	if (first === undefined) known.set(folder, String(validity));
+	return first !== undefined && first !== String(validity);
+}
+
+/** openFolder's options: imapflow's, and `isCompared` for a caller that compares the UIDVALIDITY itself. */
+type OpenOptions = NonNullable<Parameters<ImapFlow["mailboxOpen"]>[1]> & { isCompared?: true };
+
 /**
  * Open a folder, with an error that names it when the server refuses: a mistyped name is the commonest reason. The
- * server's own words follow (refusalWords): of the LIST that imapflow sends first, or of the SELECT.
+ * server's own words follow (refusalWords): of the LIST that imapflow sends first, or of the SELECT. Each call has its own
+ * connection, so a folder that is opened again there is read by the UIDs that were found before: when it was rebuilt
+ * meanwhile, they name other emails, and it is an error.
  *
  * @param client The connected client.
  * @param folder The folder, as the call or a setting names it.
- * @param options imapflow's: `readOnly` for EXAMINE, which changes nothing in the folder.
+ * @param options imapflow's: `readOnly` for EXAMINE, which changes nothing in the folder; and `isCompared`.
  * @return A promise of the folder as imapflow describes it. Rejects with an ImapError, imapflow's its cause, when the server
- *   refuses to open it, and with imapflow's error otherwise.
+ *   refuses to open it, or when it was rebuilt since (not with `isCompared`); and with imapflow's error otherwise.
  */
 export async function openFolder(
 	client: Pick<ImapFlow, "mailboxOpen">,
 	folder: string,
-	options?: Parameters<ImapFlow["mailboxOpen"]>[1],
+	{ isCompared, ...options }: OpenOptions = {},
 ): ReturnType<ImapFlow["mailboxOpen"]> {
+	let box: MailboxObject;
 	try {
-		return await client.mailboxOpen(folder, options);
+		box = await client.mailboxOpen(folder, options);
 	} catch (err) {
 		if (!isRefusal(err)) throw err;
 		throw new ImapError(
@@ -77,6 +104,9 @@ export async function openFolder(
 			{ cause: err },
 		);
 	}
+	if (isRebuilt(client, folder, box) && !isCompared)
+		throw new ImapError(`The folder "${folder}" was rebuilt on the mail server during this call: call again`);
+	return box;
 }
 
 /**

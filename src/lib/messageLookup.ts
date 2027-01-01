@@ -18,6 +18,9 @@ import { arrival, searchableFolders } from "./search.ts";
 /** One email with the ID: where it is, when it arrived, and what copies are compared on (copyShape). */
 type Copy = { folder: string; uid: number; arrived: number; shape: string };
 
+/** What copiesIn finds in one folder. */
+type FolderCopies = { copies: Copy[]; unchecked: number; isPart: boolean };
+
 /** Where an email is. */
 type Place = { folder: string; uid: number };
 
@@ -25,7 +28,7 @@ type Place = { folder: string; uid: number };
  * What findByMessageId adds to the email's place, each field only when there is something: `also_in`, the other emails
  * with the ID, the first to arrive first, and `also_in_not_listed`, how many more there are; `duplicate_message_id`, one
  * of them has another From, Subject or Date; `matches_not_checked`, how many emails with a similar ID weren't looked at; and
- * the folders that weren't searched, as search_emails names them.
+ * the folders that weren't searched, or not as a whole, as search_emails names them.
  */
 export type LookupNotes = {
 	also_in?: Place[];
@@ -44,6 +47,9 @@ const MAX_CHECKED = 1000;
 
 /** The most emails that also_in lists. */
 const MAX_ALSO_IN = 20;
+
+/** What is said of a folder of which the server searched only a part. */
+const PART_SEARCHED = "the mail server searched only a part of this folder, its newest emails (MESSAGELIMIT)";
 
 /** The most folders that the error for an ID that isn't found names. */
 const MAX_NAMED = 20;
@@ -71,20 +77,26 @@ export function parseMessageId(value: string): string {
  * @param client The connected client; the folder is opened read-only.
  * @param folder Where to look.
  * @param id The ID, one that parseMessageId gave.
- * @return A promise of the emails and `unchecked`, how many of those that the server found weren't looked at. It rejects
- *   as openFolder, searchUids and fetchByUid reject.
+ * @return A promise of the emails; `unchecked`, how many of those that the server found weren't looked at; and `isPart`, whether
+ *   it searched only a part of the folder (RFC 9738). It rejects as openFolder, searchUids and fetchByUid reject.
  */
-async function copiesIn(client: ImapFlow, folder: string, id: string): Promise<{ copies: Copy[]; unchecked: number }> {
+async function copiesIn(client: ImapFlow, folder: string, id: string): Promise<FolderCopies> {
 	await openFolder(client, folder, { readOnly: true });
+	let isPart = false;
+	/** Notes that the server left emails out. */
+	const onPart = (): void => {
+		isPart = true;
+	};
 	// Without the brackets, which a header can lack. A server searches for a part of the header, in any letter case.
 	const query = { header: { "message-id": id.slice(1, -1) } };
-	const uids = (await searchUids(client, query, folder)).sort((a, b) => a - b);
+	const uids = (await searchUids(client, query, folder, { onPart })).sort((a, b) => a - b);
 	const rows = await fetchByUid(client, uids.slice(0, MAX_CHECKED), { envelope: true, internalDate: true });
 	return {
 		copies: rows
 			.filter((msg) => ownId(messageIdOf(msg)) === id)
 			.map((msg) => ({ folder, uid: msg.uid, arrived: arrival(msg), shape: copyShape(msg) })),
 		unchecked: Math.max(0, uids.length - MAX_CHECKED),
+		isPart,
 	};
 }
 
@@ -98,14 +110,17 @@ const named = (folders: readonly string[]): string =>
  *
  * @param id What was looked for.
  * @param searched Every folder that could be searched.
- * @param notes The folders that weren't.
+ * @param notes The folders that weren't, each with why.
  * @return The error, which names the folders.
  */
 function notFound(id: string, searched: readonly string[], notes: LookupNotes): InputError {
-	const failed = notes.folders_failed?.map(({ folder }) => folder) ?? [];
+	const failed = notes.folders_failed ?? [];
+	const unsearched = named(failed.map(({ folder }) => folder));
 	return new InputError(
 		`No message with Message-ID ${id} in the ${searched.length} folders searched (${named(searched)}). ` +
-			(failed.length ? `Not searched, because it failed: ${named(failed)}. ` : "") +
+			(failed.length
+				? `Not searched, or not as a whole: ${unsearched} (of ${failed[0]?.folder}: ${failed[0]?.error}). `
+				: "") +
 			(notes.matches_not_checked ? `${notes.matches_not_checked} emails with a similar ID weren't checked. ` : "") +
 			(notes.folder_limit_reached ? "There are more folders than are searched. " : "") +
 			"Trash, Junk and shared folders aren't searched: search_emails finds an email there, for uid and folder.",
@@ -139,6 +154,7 @@ export async function findByMessageId(
 			copies.push(...found.copies);
 			unchecked += found.unchecked;
 			searched.push(folder);
+			if (found.isPart) failed.push({ folder, error: PART_SEARCHED });
 		} catch (err) {
 			if (!client.usable) throw err;
 			failed.push({ folder, error: getErrorMessage(err) });

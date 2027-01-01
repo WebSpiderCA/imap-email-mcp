@@ -264,6 +264,20 @@ async function everyAddress(
 }
 
 /**
+ * A header's message ID as it is written. mailparser decodes one that looks like an encoded word (`=?UTF-8?Q?a?=@example.com`),
+ * and no search finds the email by what that gives.
+ *
+ * @param mail The parsed email.
+ * @param key The header's name in lower case.
+ * @param parsed What mailparser gives for it.
+ * @return The header's text; `parsed` when the email doesn't have the header exactly once, or it has nothing to decode.
+ */
+function writtenId(mail: Pick<ParsedMail, "headerLines">, key: string, parsed: string | undefined): string | undefined {
+	const values = headerValues(mail, key);
+	return values.length === 1 && values[0]?.includes("=?") ? values[0] : parsed;
+}
+
+/**
  * Give a message's Date header as the listings give it. mailparser's own date is the time of the call for a header it
  * can't read, which would look like the message's.
  * @param mail The message as mailparser parsed it.
@@ -374,7 +388,7 @@ export async function readMessage(
 		uid: msg.uid,
 		folder,
 		// Without what else is in the header, such as a comment, so that get_email finds the email by it.
-		message_id: shortText(ownId(parsed.messageId), MAX_READ_ID),
+		message_id: shortText(ownId(writtenId(parsed, "message-id", parsed.messageId)), MAX_READ_ID),
 		from: await everyAddress(parsed, "from", parsed.from),
 		reply_to: await everyAddress(parsed, "reply-to", parsed.replyTo),
 		to: shownAddresses(parsed.to),
@@ -383,7 +397,7 @@ export async function readMessage(
 		subject: shortText(parsed.subject, MAX_READ_SUBJECT),
 		date: sentDate(parsed),
 		flags: msg.flags ? [...msg.flags] : [],
-		in_reply_to: shortText(parsed.inReplyTo, MAX_READ_ID),
+		in_reply_to: shortText(writtenId(parsed, "in-reply-to", parsed.inReplyTo), MAX_READ_ID),
 	};
 	const { text, fields } = messageText({ text: shown.text, subject: parsed.subject }, { trim });
 	addWindow(out, "text", textWindow(text, offset, maxChars), offset);

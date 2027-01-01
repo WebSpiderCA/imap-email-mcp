@@ -6,11 +6,13 @@ import { type AddressInfo, createServer, type Socket } from "node:net";
 import { ImapFlow } from "imapflow";
 import { SMTPServer, type SMTPServerOptions } from "smtp-server";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { AccountConfig } from "../src/types/index.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
+import { checkSmtp } from "../src/lib/smtpClient.ts";
 import type { MockPlugin } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor, type Reply, sendEnv } from "./support/mcp.ts";
-import { type LayoutName, recordCommands, refuse, startImap, startSmtp } from "./support/mocks.ts";
+import { answer, type LayoutName, recordCommands, refuse, stall, startImap, startSmtp } from "./support/mocks.ts";
 
 /** What closes everything a test started. */
 const closers: (() => Promise<unknown>)[] = [];
@@ -215,6 +217,106 @@ describe("check_account (B86)", () => {
 				patch.mock.restore();
 			}
 		}
+	});
+
+	it("says so when the server has the space and doesn't tell it, and gives a limit of 0", async () => {
+		const spaceOf = async (...plugins: MockPlugin[]): Promise<Reply<"check_account">> =>
+			check((await start("plain", { IMAP_CONNECTION_TIMEOUT: "500" }, ["QUOTA", ...plugins])).mcp);
+		const empty = await spaceOf(answer("GETQUOTAROOT", ['* QUOTAROOT "INBOX" ""', '* QUOTA "" (STORAGE 0 0)']));
+		assert.deepEqual([empty.ok, empty.quota], [true, { used_bytes: 0, limit_bytes: 0 }]);
+		const refused = await spaceOf(refuse("GETQUOTAROOT", undefined, "not for you"));
+		assert.deepEqual([refused.ok, refused.quota], [true, undefined]);
+		assert.equal(refused.quota_unavailable, 'the mail server refused to tell it (the server said "not for you")');
+		const second = await spaceOf(
+			answer("GETQUOTAROOT", ['* QUOTAROOT "INBOX" "user"']),
+			refuse("GETQUOTA", undefined, "not for you"),
+		);
+		assert.match(second.quota_unavailable as string, /refused to tell it/);
+		const silent = await spaceOf(stall(["GETQUOTAROOT"], { stalled: true }));
+		assert.deepEqual([silent.ok, silent.quota, silent.folders.trash], [false, undefined, "INBOX.Trash"]);
+		assert.match(
+			silent.problems.join(),
+			/^IMAP: the connection was lost while the server was asked for the mailbox's space$/,
+		);
+	});
+
+	it("names a folder from a setting as the server has it", async () => {
+		const smtp = await startSmtp();
+		closers.push(() => new Promise<void>((resolve) => smtp.server.close(resolve)));
+		const { mcp } = await start("plain", { ...sendEnv(smtp), IMAP_SENT_FOLDER: "Sent" }, ["NAMESPACE"]);
+		const res = await check(mcp);
+		assert.deepEqual([res.folders.sent, res.sent_copy], ["INBOX.Sent", 'saved to "INBOX.Sent"']);
+	});
+
+	it("ends the SMTP connection at the time limit, so that no login follows", async () => {
+		const got: string[] = [];
+		let isOpen = false;
+		const slow = createServer((socket) => {
+			isOpen = true;
+			socket.on("error", () => {}).on("close", () => (isOpen = false));
+			socket.write("220 slow ESMTP\r\n");
+			socket.on("data", (data) => {
+				got.push(String(data).trim());
+				// It goes on answering, and is done only after the limit.
+				const timer = setInterval(() => socket.write("250-still here\r\n"), 20);
+				setTimeout(() => {
+					clearInterval(timer);
+					socket.write("250 AUTH PLAIN\r\n");
+				}, 400);
+			});
+		});
+		await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+		closers.push(() => new Promise<void>((resolve) => slow.close(() => resolve())));
+		const { port } = slow.address() as AddressInfo;
+		const config = loadConfig({ ...envFor(1), ...sendEnv({ port }) }) as AccountConfig;
+		await assert.rejects(
+			checkSmtp(config, 5000, 150),
+			/^SmtpError: timed out: the SMTP server wasn't done after 0\.15 s/,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		assert.deepEqual([isOpen, got.length, got[0]?.slice(0, 4)], [false, 1, "EHLO"]);
+	});
+
+	it("gives up on an IMAP server that is silent after STARTTLS", async () => {
+		const sockets = new Set<Socket>();
+		const silent = createServer((socket) => {
+			sockets.add(socket.on("error", () => {}));
+			socket.write("* OK [CAPABILITY IMAP4rev1 STARTTLS] hello\r\n");
+			socket.on("data", (data) => {
+				const tag = /^(\S+) STARTTLS/i.exec(String(data))?.[1];
+				if (tag) socket.write(`${tag} OK go ahead\r\n`);
+			});
+		});
+		await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+		closers.push(async () => {
+			for (const socket of sockets) socket.destroy();
+			await new Promise<void>((resolve) => silent.close(() => resolve()));
+		});
+		const { port } = silent.address() as AddressInfo;
+		for (const isRequired of ["true", "false"]) {
+			const env = { IMAP_REQUIRE_TLS: isRequired, IMAP_CONNECTION_TIMEOUT: "300" };
+			const mcp = await connectMcp(envFor(port, env));
+			closers.push(() => mcp.close());
+			const from = performance.now();
+			const res = await check(mcp);
+			assert.ok(performance.now() - from < 2000);
+			assert.match(res.problems.join(), /^IMAP: .*timed out: the server was silent for 0\.3 s after STARTTLS/);
+		}
+	});
+
+	it("an SMTP server that doesn't know EHLO offers no login, and email can't be sent there", async () => {
+		const old = createServer((socket) => {
+			socket.on("error", () => {}).write("220 old\r\n");
+			socket.on("data", (data) => socket.write(/^(HELO|QUIT)/.test(String(data)) ? "250 ok\r\n" : "502 what?\r\n"));
+		});
+		await new Promise<void>((resolve) => old.listen(0, "127.0.0.1", resolve));
+		closers.push(() => new Promise<void>((resolve) => old.close(() => resolve())));
+		const { mcp } = await start("plain", sendEnv({ port: (old.address() as AddressInfo).port }));
+		const res = await check(mcp);
+		assert.equal(res.ok, false);
+		assert.match(res.problems.join(), /^SMTP: The SMTP server is an old one that offers no login/);
+		const sent = await call(mcp, "send_email", { to: "ann@example.com", subject: "s", body: "b" });
+		assert.match(sent.error, /Login failed/);
 	});
 
 	it("keeps what it knew when a later step fails", async () => {

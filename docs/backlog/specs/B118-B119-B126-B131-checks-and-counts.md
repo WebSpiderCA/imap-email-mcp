@@ -1,0 +1,39 @@
+# B118, B119, B126 and B131: checking the account, counting and finding
+
+**Size:** M. **Decisions:** D97, D102, D106. In 3.1.1. **Base:** `backlog-v3.1.1` with B138.
+
+The points are in [the plan](../PLAN-3.1.1.md#b118-sender_stats-from-b78), with those of [B139](../PLAN-3.1.1.md#b139-what-the-shared-tests-found-b129) about reading. Each was made to happen on 3.1.0 first.
+
+## A folder that is rebuilt during a call (B119, B126, B139)
+
+A mail server gives a folder that is made anew another UIDVALIDITY, and its UIDs then name other emails. `openFolder` keeps the UIDVALIDITY of each folder that a connection opened. Each call has its own connection, so when a folder is opened again
+with another one, the UIDs found before are worthless, and the call fails: call again. Every tool that opens a folder twice has it from there, also `get_thread` (B117). `update_draft` and the reply's original compare it themselves, since something is done by then (`isCompared`).
+
+## An email that is gone before it is read (B118, B139)
+
+It was found by the search, and the server gives nothing for it. It isn't counted any more, in `total_matches`, `scanned` or a sender's `messages`. When it is gone after its headers are read and before its preview, it is left out of the list too. An email that the server gives no preview for
+is asked for once more, so one that is there and has no text stays listed.
+
+## `sender_stats` (B118)
+
+- `newest` is only ever the server's date, and the latest of an email's copies. 1 January 1970 is a date too. Without one it is missing, and never the sender's own.
+- The domain of an address in brackets is what follows the last `@` outside them.
+- An `OK` without the answer to the search is an error (`strict`), and no empty folder. A search that the server cut short sets `scan_limit_reached`.
+
+## An email by its Message-ID (B119, B139)
+
+- An ID that looks like an encoded word is given as it is written, so that it is found by what is shown.
+- A search that the server cut short (RFC 9738, `MESSAGELIMIT`) names the folder in `folders_failed`.
+- The error for an ID that isn't found says why the first folder couldn't be searched.
+
+## `check_account` (B131, B139)
+
+- `imapflow` gives a refusal, a silent server and a lost connection all as "no quota". A lost connection is a problem now, and a refusal or a request to wait is in `quota_unavailable`. A limit of 0 is given.
+- The SMTP login runs on a connection of its own, which is closed at the time limit, so no login can follow.
+- `STARTTLS` has no more time than `IMAP_CONNECTION_TIMEOUT`.
+- A server without `EHLO` has no login. Sending fails there too, so it is still a problem, and the text says which.
+- A folder from a setting is named as the server has it.
+
+## Tests
+
+A test for each point in `test/checkaccount.test.ts`, `test/senderstats.test.ts`, `test/messageid.test.ts`, `test/read.test.ts` and `test/tls.test.ts`. 29 lines are out of `KNOWN` in `test/thingsgowrong.test.ts`: none of the faults of reading is left there.

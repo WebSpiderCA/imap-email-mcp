@@ -34,6 +34,7 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B124, B139 | An email that another program takes away just before it is moved or deleted is called moved, and nothing is in the other folder. `mark_email` says nothing about one that is gone either. The fix believes only the new UID, or looks for the email | Fix, medium: `move.ts` and `organise.ts`. It needs two programs at the same moment | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B124, B139 | The mail server asks to wait and then closes the connection: only "Connection not available" is said, in every tool | Fix, small: what is said only | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B115 | The account's own folders have a prefix with an accent in it: `list_folders` is empty, and no folder but INBOX opens | Fix, small, but rare | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B139 | An email that is gone between the search and the reading is counted in `total_matches`, and where there are previews it can be listed with an empty one | Fix, small: what is listed only. It needs two programs at the same moment | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.

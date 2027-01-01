@@ -16,13 +16,16 @@ import { searchUids } from "./imapClient.ts";
 import { DATE_BATCH } from "./matchScan.ts";
 import { copyShape, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
-import { arrival, searchableFolders } from "./search.ts";
+import { searchableFolders } from "./search.ts";
 
 /** What the emails are counted by. */
 export type SenderGroup = "address" | "domain";
 
 /** One sender: how many emails, and when the newest arrived. */
 type SenderCount = { sender: string; messages: number; newest: string | undefined };
+
+/** A sender's emails as they are counted: how many, and when the newest arrived, in ms; undefined when the server gives no date. */
+type Tally = { messages: number; newest: number | undefined };
 
 /**
  * sender_stats' result: `senders`, those with the most emails first; `senders_not_listed`, how many more there are;
@@ -54,6 +57,24 @@ export const SENDER_SCAN_LIMIT = 10_000;
 /** The most characters of a sender shown: an address has at most 320 (RFC 5321). */
 const MAX_SENDER = 320;
 
+/** An address's domain: what follows its last @, but for one in brackets (`user@[tag:a@b]`). */
+const DOMAIN = /@(\[[^\]]*\]|[^@]*)$/;
+
+/**
+ * When an email arrived, as the server gives it: never the date that its sender wrote.
+ *
+ * @param msg The fetched message.
+ * @return Its INTERNALDATE in ms; undefined without a valid one.
+ */
+function arrivedAt({ internalDate }: Pick<FetchMessageObject, "internalDate">): number | undefined {
+	const time = internalDate === undefined ? NaN : new Date(internalDate).getTime();
+	return Number.isNaN(time) ? undefined : time;
+}
+
+/** The later of two moments, where there can be none. */
+const later = (a: number | undefined, b: number | undefined): number | undefined =>
+	a === undefined || (b !== undefined && b > a) ? b : a;
+
 /**
  * Whom an email is counted for.
  *
@@ -65,7 +86,8 @@ const MAX_SENDER = 320;
 function senderOf(msg: Pick<FetchMessageObject, "envelope">, group: SenderGroup): string | undefined {
 	const written = (msg.envelope?.from ?? []).map((from) => (from.address ?? "").trim().toLowerCase());
 	const address = written.find((from) => from && !isMadeUp(from)) ?? "";
-	return (group === "domain" ? address.slice(address.lastIndexOf("@") + 1) : address) || undefined;
+	// An address without an @ is its own domain.
+	return (group === "domain" ? (DOMAIN.exec(address)?.[1] ?? address) : address) || undefined;
 }
 
 /**
@@ -75,9 +97,8 @@ class SenderTally {
 	private readonly group: SenderGroup;
 	/** Whether copies of an email in more than one folder count once. */
 	private readonly isOnce: boolean;
-	/** Each sender's emails, and when the newest arrived, in milliseconds. */
-	private readonly senders: Map<string, { messages: number; newest: number }>;
-	/** What tells an email from others: its Message-ID, From, Subject and Date. */
+	private readonly senders: Map<string, Tally>;
+	/** What tells each counted email from others: its Message-ID, From, Subject and Date. */
 	private readonly seen: Set<string>;
 	private duplicates: number;
 	private unnamed: number;
@@ -98,28 +119,24 @@ class SenderTally {
 	}
 
 	/**
-	 * Count an email.
+	 * Count an email. Of one that was counted in another folder only the arrival here can count, as its newest.
 	 *
 	 * @param msg The fetched message, with its envelope and internal date.
 	 */
 	public add(msg: FetchMessageObject): void {
 		const id = this.isOnce ? messageIdOf(msg) : "";
-		if (id) {
-			const key = `${id} ${copyShape(msg)}`;
-			if (this.seen.has(key)) {
-				this.duplicates++;
-				return;
-			}
-			this.seen.add(key);
-		}
+		const key = `${id} ${copyShape(msg)}`;
 		const sender = senderOf(msg, this.group);
+		const isCopy = id !== "" && this.seen.has(key);
+		if (isCopy) this.duplicates++;
+		else if (id) this.seen.add(key);
 		if (sender === undefined) {
-			this.unnamed++;
+			if (!isCopy) this.unnamed++;
 			return;
 		}
-		const counted = this.senders.get(sender) ?? { messages: 0, newest: 0 };
-		counted.messages++;
-		counted.newest = Math.max(counted.newest, arrival(msg));
+		const counted = this.senders.get(sender) ?? { messages: 0, newest: undefined };
+		if (!isCopy) counted.messages++;
+		counted.newest = later(counted.newest, arrivedAt(msg));
 		this.senders.set(sender, counted);
 	}
 
@@ -130,14 +147,16 @@ class SenderTally {
 	 *   only when it isn't 0.
 	 */
 	public getResult(): Pick<SenderStats, "duplicates_skipped" | "no_sender" | "senders" | "senders_not_listed"> {
-		const sorted = [...this.senders].sort(([, a], [, b]) => b.messages - a.messages || b.newest - a.newest);
+		/** For the order: without a date comes last. The lowest whole number, as two infinities have no difference. */
+		const newestOf = ({ newest }: Tally): number => newest ?? Number.MIN_SAFE_INTEGER;
+		const sorted = [...this.senders].sort(([, a], [, b]) => b.messages - a.messages || newestOf(b) - newestOf(a));
 		return {
 			...(this.duplicates ? { duplicates_skipped: this.duplicates } : {}),
 			...(this.unnamed ? { no_sender: this.unnamed } : {}),
 			senders: sorted.slice(0, MAX_SENDERS).map(([sender, { messages, newest }]) => ({
 				sender: shortText(sender, MAX_SENDER) as string,
 				messages,
-				newest: newest ? isoDate(new Date(newest)) : undefined,
+				newest: newest === undefined ? undefined : isoDate(new Date(newest)),
 			})),
 			...(sorted.length > MAX_SENDERS ? { senders_not_listed: sorted.length - MAX_SENDERS } : {}),
 		};
@@ -168,14 +187,20 @@ export async function countSenders(
 	let scanned = 0;
 	let isCut = false;
 	/**
-	 * Counts the newest emails of a folder, as many as may still be read. A folder that fails counts for nothing.
+	 * Counts the newest emails of a folder, as many as may still be read. A folder that fails counts for nothing, and neither does
+	 * an email that is gone before it is read.
 	 *
 	 * @param path The folder.
 	 * @return A promise that resolves once they are counted. Rejects as openFolder, searchUids and fetchByUid reject.
 	 */
 	const count = async (path: string): Promise<void> => {
 		await openFolder(client, path, { readOnly: true });
-		const uids = (await searchUids(client, query, path)).sort((a, b) => b - a);
+		let isPart = false;
+		/** Notes that the server left emails out. */
+		const onPart = (): void => {
+			isPart = true;
+		};
+		const uids = (await searchUids(client, query, path, { strict: true, onPart })).sort((a, b) => b - a);
 		const chosen = uids.slice(0, left);
 		const rows: FetchMessageObject[] = [];
 		for (let i = 0; i < chosen.length; i += DATE_BATCH) {
@@ -184,8 +209,8 @@ export async function countSenders(
 		}
 		for (const msg of rows) tally.add(msg);
 		left -= chosen.length;
-		scanned += chosen.length;
-		isCut ||= chosen.length < uids.length;
+		scanned += rows.length;
+		isCut ||= isPart || chosen.length < uids.length;
 	};
 	const places: Partial<SenderStats> = {};
 	if (folder !== undefined) {

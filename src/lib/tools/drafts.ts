@@ -704,7 +704,7 @@ export const draftHandlers = {
 			let writable = true;
 			let openWords = "";
 			try {
-				await openFolder(client, folder);
+				await openFolder(client, folder, { isCompared: true });
 			} catch (err) {
 				writable = false;
 				openWords = whyRefused(client, err);

@@ -604,6 +604,15 @@ async function newestByArrival(
 }
 
 /**
+ * How many of the emails asked for are gone: another program took them after the search, so they aren't counted either.
+ *
+ * @param wanted The UIDs asked for.
+ * @param msgs What the server gave.
+ * @return Their number.
+ */
+const goneOf = (wanted: readonly number[], msgs: readonly unknown[]): number => wanted.length - msgs.length;
+
+/**
  * The `limit` most recently received messages matching `query` in `folder`, newest first, fetched with LIST_FETCH:
  * by UID (which follows arrival order, B6) or, with `byDate` (all_folders: older mail moved in has new UIDs, B12
  * CO5), by arrival date (sortByArrival, else newestByArrival). The folder is opened read-only. With `scan`, the
@@ -650,7 +659,7 @@ async function folderMatches(
 	// Only the UIDs asked for, once each (fetchByUid): an unsolicited FETCH is never listed (2.3 audit, ST1).
 	const msgs = await fetchListed(client, wanted);
 	msgs.sort((a, b) => b.uid - a.uid);
-	return { total: uids.length, msgs, byUid, hidden };
+	return { total: uids.length - goneOf(wanted, msgs), msgs, byUid, hidden };
 }
 
 /**
@@ -687,42 +696,43 @@ export async function listMessages(
 	{ previews = true, scan, rules = [], format, text }: ListOptions = {},
 ): Promise<FolderListing> {
 	const { total, msgs, hidden } = await folderMatches(client, folder, query, limit, scan, { rules });
-	return {
-		...matchCounts(scan, total),
-		...hidden,
-		...(await presentFolder(client, folder, msgs, { previews, format, text })),
-	};
+	const { gone, shown } = await presentFolder(client, folder, msgs, { previews, format, text });
+	return { ...matchCounts(scan, total - gone), ...hidden, ...shown };
 }
 
 /**
  * One folder's messages (open), newest first as given, presented with their previews unless previews is false, and
- * with include_text their texts.
+ * with include_text their texts. One that is gone before its preview is read is left out.
  *
  * @param client The connected client, with the messages' folder open.
  * @param folder That folder: messageTexts opens it again, read-only.
  * @param msgs The fetched messages, newest first.
  * @param options `previews` and `format`, as present takes them, and `text`, include_text's options.
- * @return A promise of present's result. It rejects as fetchPreviews and messageTexts reject.
+ * @return A promise of `shown`, present's result, and `gone`, how many were left out. It rejects as fetchPreviews and
+ *   messageTexts reject.
  */
 async function presentFolder(
 	client: PresentClient,
 	folder: string,
 	msgs: readonly FetchMessageObject[],
 	{ previews, format, text }: Pick<ListOptions, "format" | "text"> & { previews: boolean },
-): Promise<Presented> {
+): Promise<{ gone: number; shown: Presented }> {
 	const shown = previews && msgs.length ? await fetchPreviews(client, msgs) : null;
-	const entries = msgs.map((msg) => ({ folder, msg }));
+	const entries = msgs.filter((msg) => !shown || shown.has(msg.uid)).map((msg) => ({ folder, msg }));
 	const texts = text ? await messageTexts(client, entries, text) : null;
 	return {
-		...(texts?.reached ? { text_budget_reached: true } : {}),
-		...present(
-			entries.map((entry) => ({
-				msg: entry.msg,
-				preview: shown ? (shown.get(entry.msg.uid) ?? "") : undefined,
-				text: texts?.shown.get(entry),
-			})),
-			{ format, previews },
-		),
+		gone: msgs.length - entries.length,
+		shown: {
+			...(texts?.reached ? { text_budget_reached: true } : {}),
+			...present(
+				entries.map((entry) => ({
+					msg: entry.msg,
+					preview: shown?.get(entry.msg.uid),
+					text: texts?.shown.get(entry),
+				})),
+				{ format, previews },
+			),
+		},
 	};
 }
 
@@ -811,16 +821,17 @@ export async function listMessagesAfter(
 		// client was shown.
 		highest = msgs.reduce((m, msg) => Math.max(m, msg.uid), top);
 	}
+	const { gone, shown } = await presentFolder(client, folder, msgs, { previews, format, text });
 	return {
 		box,
 		stored,
-		counts: matchCounts(scan, uids.length),
+		counts: matchCounts(scan, uids.length - goneOf(wanted, msgs) - gone),
 		moreNew,
 		passedTo,
 		highest,
 		hidden,
 		listed: msgs.map((m) => m.uid),
-		shown: await presentFolder(client, folder, msgs, { previews, format, text }),
+		shown,
 	};
 }
 
@@ -990,10 +1001,7 @@ export async function searchAllFolders(
 	// By the newest of its copies, which is the last one read above: placed by the first one's age, an email that has just
 	// arrived in a second folder would be past `limit`, and nothing would say so (B113).
 	kept.sort((a, b) => b.newest! - a.newest! || a.order - b.order || b.msg.uid - a.msg.uid);
-	const chosen = kept.slice(0, limit);
-	// The copies left out of the messages listed (those of a message past `limit` are not counted, as before). Every
-	// kept candidate was given copies above.
-	const duplicates = chosen.reduce((n, c) => n + c.copies!, 0);
+	let chosen = kept.slice(0, limit);
 	const shown = new Map<string, Map<number, string>>();
 	if (previews) {
 		for (const folder of new Set(chosen.map((c) => c.folder))) {
@@ -1001,7 +1009,14 @@ export async function searchAllFolders(
 			await openFolder(client, folder, { readOnly: true });
 			shown.set(folder, await fetchPreviews(client, msgs));
 		}
+		// One that is gone since is left out, and not counted.
+		const listed = chosen.filter((c) => shown.get(c.folder)?.has(c.msg.uid));
+		total -= chosen.length - listed.length;
+		chosen = listed;
 	}
+	// The copies left out of the messages listed (those of a message past `limit` are not counted, as before). Every
+	// kept candidate was given copies above.
+	const duplicates = chosen.reduce((n, c) => n + c.copies!, 0);
 	const texts = text ? await messageTexts(client, chosen, text) : null;
 	return {
 		folders_searched: searched,
@@ -1018,7 +1033,7 @@ export async function searchAllFolders(
 			chosen.map((c) => ({
 				msg: c.msg,
 				folder: c.folder,
-				preview: previews ? (shown.get(c.folder)?.get(c.msg.uid) ?? "") : undefined,
+				preview: previews ? shown.get(c.folder)?.get(c.msg.uid) : undefined,
 				duplicate: c.duplicate,
 				text: texts?.shown.get(c),
 			})),

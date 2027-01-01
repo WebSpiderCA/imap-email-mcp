@@ -596,7 +596,8 @@ function judgeReading(clean: Outcome, outcome: Outcome): string | null {
 }
 
 /** An error that says that the email isn't there, and not that it couldn't be looked for. */
-const NOT_THERE = /^Error: (No (message|draft) with|None of the)(?!.*because it failed)/;
+const NOT_THERE =
+	/^Error: (No (message|draft) with|None of the)(?!.*(because it failed|\bNot searched, or not as a whole))/;
 
 /** Whether a call for several emails or folders goes on with them after the server has asked to wait. */
 function goesOn({ tool, args }: FaultCase, { delayed, afterWait }: FaultState): boolean {

@@ -15,7 +15,8 @@ import { getErrorField, getErrorMessage, ImapError, serverText } from "./errors.
  * The commands of which imapflow gives a refusal as just false, without the "UID" that they are sent with, and LIST, which
  * folderList.ts sends itself; and CREATE, whose error doesn't say that the server asked to wait when the connection was lost then.
  */
-type RefusableCommand = "COPY" | "CREATE" | "EXPUNGE" | "LIST" | "MOVE" | "SEARCH" | "STATUS" | "STORE";
+type RefusableCommand =
+	"COPY" | "CREATE" | "EXPUNGE" | "GETQUOTA" | "GETQUOTAROOT" | "LIST" | "MOVE" | "SEARCH" | "STATUS" | "STORE";
 
 /**
  * imapflow's exec, which runs one command; imapflow marks it internal, so its published types leave it out. Every command

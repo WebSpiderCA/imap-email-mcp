@@ -25,7 +25,7 @@ Groups that touch the same code are built together, so that they are reviewed on
 | 2 | B115, B120 | Folders that others share, and the folders' counts | Yes | Approved, #152 |
 | 3 | B122, B123, B124, B139 | Making folders, moving and copying; what a lost connection or a vanished email leaves | Yes | Approved, #153 |
 | 4 | B138 | The smoke test | Yes | Approved, #154 |
-| 5 | B131, B118, B119, B126 | Checking an account, counting and finding | No | |
+| 5 | B131, B118, B119, B126 | Checking an account, counting and finding | No | In review, #155 |
 | 6 | B121, B134, B135, B136 | Drafts, sending and the audit log | Yes | |
 | 7 | B116 | Keywords | No | |
 | 8 | B117, B125, B132, B133 | What an email says about itself | No | |

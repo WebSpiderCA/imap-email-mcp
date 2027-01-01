@@ -426,6 +426,31 @@ export const refuse =
 	};
 
 /**
+ * Makes a hoodiecrow plugin that answers a command with lines of the test's own.
+ *
+ * @param command The command (`UID SEARCH`), one the server or an earlier plugin has.
+ * @param lines The untagged lines, such as `* SEARCH 1`.
+ * @param end The tagged line without its tag.
+ * @param when Whether to answer so, given the command as it was sent; every one by default.
+ * @return The plugin.
+ */
+export const answer =
+	(
+		command: string,
+		lines: string[],
+		end: string = "OK done",
+		when: (data: string) => boolean = () => true,
+	): MockPlugin =>
+	(server) => {
+		const original = server.getCommandHandler(command) as CommandHandler;
+		server.setCommandHandler(command, (connection, parsed, data, callback) => {
+			if (!when(String(data))) return original(connection, parsed, data, callback);
+			connection.socket.write([...lines, `${parsed.tag} ${end}`, ""].join("\r\n"));
+			return callback();
+		});
+	};
+
+/**
  * Makes a hoodiecrow plugin that records commands.
  *
  * @param commands The commands; one the server doesn't have is passed over.

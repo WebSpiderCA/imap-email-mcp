@@ -8,7 +8,7 @@ import { countSenders } from "../src/lib/senderStats.ts";
 import { withImap } from "../src/lib/imapClient.ts";
 import type { MockFolder, MockMessage, MockPlugin } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor } from "./support/mcp.ts";
-import { hoodiecrow, recordCommands, refuse } from "./support/mocks.ts";
+import { answer, hoodiecrow, recordCommands, refuse } from "./support/mocks.ts";
 
 let nextId = 0;
 
@@ -166,6 +166,58 @@ describe("sender_stats (B78)", () => {
 		);
 		assert.deepEqual([stats.folders_searched, stats.total_matches], [["INBOX", "Zoo"], 2]);
 		assert.deepEqual([stats.scan_limit_reached, stats.folders_not_scanned], [undefined, undefined]);
+	});
+
+	it("emails that are gone before they are read aren't counted, and neither is a folder without an answer", async (t) => {
+		const gone = { INBOX: [mail("ann@example.com", 1), mail("bob@example.com", 2)] };
+		const some = await connected(t, gone, [answer("UID SEARCH", ["* SEARCH 1 2 7 8"])]);
+		const counted = await call(some, "sender_stats");
+		assert.deepEqual([counted.total_matches, countsOf(counted)], [2, ["bob@example.com 1", "ann@example.com 1"]]);
+		const silent = await connected(t, gone, [answer("UID SEARCH", [])]);
+		assert.match((await call(silent, "sender_stats")).error, /SEARCH answer could not be read in full/);
+	});
+
+	it("says that it counted a part, when the server searched only a part", async (t) => {
+		const mcp = await connected(t, { INBOX: [mail("ann@example.com", 1), mail("bob@example.com", 2)] }, [
+			answer("UID SEARCH", ["* SEARCH 2"], "OK [MESSAGELIMIT 1 2] done"),
+		]);
+		const { total_matches: total, scanned, scan_limit_reached: isCut } = await call(mcp, "sender_stats");
+		assert.deepEqual([total, scanned, isCut], [undefined, 1, true]);
+	});
+
+	it("newest is when an email arrived, the latest of its copies, and never the date that its sender wrote", async (t) => {
+		const early = { ...mail("old@example.com", 1), internaldate: "01-Jan-1970 00:00:00 +0000" };
+		const before = { ...mail("older@example.com", 1), internaldate: "31-Dec-1969 23:59:59 +0000" };
+		const mcp = await connected(t, {
+			INBOX: [mail("ann@example.com", 1, "copy@example.com"), mail("bob@example.com", 2), early, before],
+			Archive: [mail("ann@example.com", 3, "copy@example.com")],
+		});
+		const all = await call(mcp, "sender_stats", { all_folders: true });
+		assert.equal(all.duplicates_skipped, 1);
+		assert.deepEqual(
+			all.senders.map(({ sender, messages, newest }) => [sender, messages, newest]),
+			[
+				["ann@example.com", 1, "2026-06-03T09:00:00.000Z"],
+				["bob@example.com", 1, "2026-06-02T09:00:00.000Z"],
+				["old@example.com", 1, "1970-01-01T00:00:00.000Z"],
+				["older@example.com", 1, "1969-12-31T23:59:59.000Z"],
+			],
+		);
+		const undated = await connected(t, { INBOX: [mail("ann@example.com", 1)] }, [
+			answer("UID FETCH", [
+				'* 1 FETCH (UID 1 ENVELOPE ("Mon, 01 Jun 2026 08:00:00 +0000" "s" ((NIL NIL "ann" "example.com")) NIL NIL NIL NIL NIL NIL "<m@example.com>"))',
+			]),
+		]);
+		assert.deepEqual((await call(undated, "sender_stats")).senders, [{ sender: "ann@example.com", messages: 1 }]);
+	});
+
+	it("a domain in brackets is kept whole, also with an @ in it", async (t) => {
+		const envelope = (n: number, host: string): string =>
+			`* ${n} FETCH (UID ${n} INTERNALDATE "0${n}-Jun-2026 09:00:00 +0000" ENVELOPE (NIL "s" ((NIL NIL "user" "${host}")) NIL NIL NIL NIL NIL NIL "<m${n}@example.com>"))`;
+		const mcp = await connected(t, { INBOX: [mail("a@b.example", 1), mail("a@b.example", 2)] }, [
+			answer("UID FETCH", [envelope(1, "[tag:a@b]"), envelope(2, "[tag:c@b]")]),
+		]);
+		assert.deepEqual(countsOf(await call(mcp, "sender_stats", { group_by: "domain" })), ["[tag:c@b] 1", "[tag:a@b] 1"]);
 	});
 
 	it("a folder that fails halfway counts for nothing", async (t) => {

@@ -861,7 +861,7 @@ export function readTools(config: ReadToolsConfig): ToolSpec[] {
 			description:
 				"Check whether the account works, when a call failed or after a change of the settings. ok: false comes with problems, each in " +
 				"words. Reports the IMAP login (login, ms, encryption, and those of the server's capabilities that matter here), which folders " +
-				"are used as drafts, sent and trash (null: none found), and quota, how much space is used, when the server tells it. Where " +
+				"are used as drafts, sent and trash (null: none found), and quota, how much space is used, when the server tells it (quota_unavailable: why it didn't). Where " +
 				"sending is on, also the SMTP login, without sending anything, and sent_copy: what becomes of the copy of a sent email. " +
 				"Reads no email and changes nothing. A failed login doesn't get better by trying again: tell the user what problems says, " +
 				"since a mail server can lock an account after several.",

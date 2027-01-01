@@ -465,7 +465,7 @@ export const sendHandlers = {
 				let draft: string;
 				let draftLeft = true; // still in Drafts, unflagged, unless removeOne says otherwise
 				try {
-					const reopened = await openFolder(client, folder);
+					const reopened = await openFolder(client, folder, { isCompared: true });
 					// UIDs are only unique within one UIDVALIDITY: after a change, this UID may name another message.
 					if (String(reopened.uidValidity) === String(box.uidValidity)) {
 						const state = await removeOne(client, uid);
