@@ -273,21 +273,18 @@ export function morePrefixOf(client: ImapFlow, name: string): string | undefined
  * @param client The connected client.
  * @param listed The account's folders.
  * @param name The folder's name, as a call has it.
- * @return The name with that namespace's own prefix, when it has folders and the first namespace has none of just that name; else as
+ * @return The name with that namespace's own prefix, when it has folders and the first namespace has no folder of the whole name; else as
  *   it is.
  */
 export function inOwnCase(client: ImapFlow, listed: readonly ListResponse[], name: string): string {
 	const all = ownNamespaces(client).filter(({ prefix }) => prefix);
 	if (all.some(({ prefix }) => name.startsWith(prefix))) return name;
 	const first = firstPrefix(client);
-	const meant = all.find(({ prefix, separator }) => {
-		const top = first + name.slice(0, prefix.length - (separator && prefix.endsWith(separator) ? separator.length : 0));
-		return (
-			name.toLowerCase().startsWith(prefix.toLowerCase()) &&
-			listed.some(({ path }) => path.startsWith(prefix)) &&
-			!listed.some(({ path }) => path === top)
-		);
-	});
+	if (listed.some(({ path }) => path === first + name)) return name;
+	const meant = all.find(
+		({ prefix }) =>
+			name.toLowerCase().startsWith(prefix.toLowerCase()) && listed.some(({ path }) => path.startsWith(prefix)),
+	);
 	return meant ? meant.prefix + name.slice(meant.prefix.length) : name;
 }
 

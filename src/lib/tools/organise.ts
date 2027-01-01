@@ -466,6 +466,12 @@ async function expungeGmail(
 		if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
 		outcome = await expunge(client, newUid, trash);
 	} catch (err) {
+		if (isNotSeenMoved(err)) {
+			throw new ImapError(
+				`UID ${uid} was moved to "${trash}", and is gone from there too: another program moved or deleted it. It wasn't deleted for good by this call, and may be in another folder`,
+				{ cause: err },
+			);
+		}
 		if (client.usable || isAskingToWait(lostError(client, err))) {
 			const why = whyRefused(client, err);
 			return left(`moved to "${trash}" as UID ${newUid}, but not removed there${why} (do not retry)`);
@@ -628,8 +634,11 @@ async function expunge(client: ImapFlow, uid: number, folder: string): Promise<D
 	const removed = await purgeOne(client, uid);
 	if (removed === "removed") return { deleted: true, permanent: true, uid, folder };
 	if (removed === "gone") {
-		throw new ImapError(
-			`UID ${uid} is gone from "${folder}": another program moved or deleted it just before. It wasn't deleted for good by this call, and may be in another folder`,
+		throw Object.assign(
+			new ImapError(
+				`UID ${uid} is gone from "${folder}": another program moved or deleted it just before. It wasn't deleted for good by this call, and may be in another folder`,
+			),
+			{ isGone: true },
 		);
 	}
 	if (removed === "not-checked") {

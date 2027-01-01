@@ -194,6 +194,8 @@ type UpdatedDraft = {
 const OLD_DRAFT_MESSAGES: Record<OldDraftState, string> = {
 	removed: "removed",
 	"flagged-deleted": "flagged \\Deleted, not removed (your mail client will purge it)",
+	"not-checked":
+		"flagged \\Deleted, or gone already: that couldn't be checked (your mail client will purge it if it is there)",
 	"not-flagged":
 		"still in Drafts: the new version was saved, but the server refused to flag the old one (do not retry)",
 	"not-opened":

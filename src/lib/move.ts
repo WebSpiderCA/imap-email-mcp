@@ -102,7 +102,7 @@ type MoveOutcome = { newUid: number | null; original: OriginalState };
  * @return A promise that resolves to the message's state. With UIDPLUS: `removed` when imapflow's messageDelete (the
  *   \Deleted flag, then UID EXPUNGE of this one UID) succeeds; when it is refused part-way, what originalState finds
  *   (reported rather than thrown, so no caller, after a copy say, invites a retry). Without UIDPLUS: `flagged-deleted`
- *   when the STORE succeeds, `not-flagged` when it is refused. In place of `not-flagged`, `unknown` when the connection
+ *   when the STORE succeeds, `not-flagged` when it is refused. `not-checked` when the flag got an OK and couldn't be read afterwards. In place of `not-flagged`, `unknown` when the connection
  *   was lost. Rejects with imapflow's error when the STORE or EXPUNGE rejects.
  */
 export async function removeOne(client: ImapFlow, uid: number): Promise<OriginalState> {
@@ -123,17 +123,17 @@ async function tryRemove(client: ImapFlow, uid: number): Promise<Exclude<Origina
 		// messageDelete flags \Deleted, then UID EXPUNGE of this one UID
 		if (await client.messageDelete(String(uid), { uid: true })) return "removed";
 		// Refused part-way: report what is left rather than throw, so no caller (after a copy, say) invites a retry
-		// An EXPUNGE is only sent once the flag is set, so that much is known when the flags can't be read
-		return originalState(client, uid, wasRefused(client, "EXPUNGE") ? "flagged-deleted" : "not-flagged");
+		// An EXPUNGE is only sent after an OK to the flag, which a message that is gone gets too
+		return originalState(client, uid, wasRefused(client, "EXPUNGE") ? "not-checked" : "not-flagged");
 	}
 	const ok = await client.messageFlagsAdd(String(uid), ["\\Deleted"], { uid: true });
 	if (!ok && (!client.usable || askedToWait(client, "STORE"))) return "not-flagged";
 	// The server says OK to a STORE on a message that is gone too, and may say NO because it is.
-	return originalState(client, uid, ok ? "flagged-deleted" : "not-flagged");
+	return originalState(client, uid, ok ? "not-checked" : "not-flagged");
 }
 
-/** purgeOne's outcomes: removeOne's; `gone`, when the message wasn't there; and `not-checked`, flagged as far as is known. */
-type PurgeOutcome = OriginalState | "gone" | "not-checked";
+/** purgeOne's outcomes: removeOne's; and `gone`, when the message wasn't there, or went without an OK to its removal. */
+type PurgeOutcome = OriginalState | "gone";
 
 /**
  * Remove one message for good, as removeOne does, once it is seen to have the \\Deleted flag. The server says OK to a flag and to an
@@ -153,7 +153,9 @@ export async function purgeOne(client: ImapFlow, uid: number): Promise<PurgeOutc
 		return isFlagged || state !== "not-checked" ? state : "not-flagged";
 	}
 	if (await expungeUid(client, uid)) return "removed";
-	return client.usable || askedToWait(client, "EXPUNGE") ? originalState(client, uid, "flagged-deleted") : "unknown";
+	if (!client.usable && !askedToWait(client, "EXPUNGE")) return "unknown";
+	const left = await originalState(client, uid, "not-checked");
+	return left === "removed" ? "gone" : left;
 }
 
 /** imapflow's exec, which runs one command; imapflow marks it internal, so its published types leave it out. */
@@ -193,7 +195,7 @@ export async function originalState<Unread extends string = "not-flagged">(
 	client: Pick<ImapFlow, "fetchOne">,
 	uid: number,
 	unread: Unread = "not-flagged" as Unread,
-): Promise<Exclude<OriginalState, "unknown"> | Unread> {
+): Promise<Exclude<OriginalState, "unknown" | "not-checked"> | Unread> {
 	try {
 		const msg = await client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true });
 		if (!msg) return "removed";
@@ -211,6 +213,8 @@ export async function originalState<Unread extends string = "not-flagged">(
 export const SOURCE_MESSAGES = {
 	removed: "removed",
 	"flagged-deleted": "flagged \\Deleted in the source folder, not removed (your mail client will purge it)",
+	"not-checked":
+		"flagged \\Deleted in the source folder, or gone from there already: that couldn't be checked (your mail client will purge it if it is there)",
 	"not-flagged":
 		"still in the source folder: copied, but the server refused to flag the original as deleted (do not retry)",
 	unknown:
@@ -220,7 +224,7 @@ export const SOURCE_MESSAGES = {
 /**
  * Where a delete or a move left the original message (removeOne and moveOne): `removed` (UID EXPUNGE under UIDPLUS, or
  * MOVE), `flagged-deleted` (only flagged \Deleted, for the user's mail client to purge: no other message is ever
- * expunged), `not-flagged` (still there, unchanged: do not retry), or `unknown` (the connection was lost meanwhile, so it
+ * expunged), `not-checked` (flagged, or gone already: the server said OK to the flag, and its flags couldn't be read), `not-flagged` (still there, unchanged: do not retry), or `unknown` (the connection was lost meanwhile, so it
  * may still be there: do not retry). SOURCE_MESSAGES' keys, derived from it, so a
  * state added there is one here. `src/types/index.ts` re-exports it.
  */

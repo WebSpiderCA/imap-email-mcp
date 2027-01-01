@@ -190,7 +190,7 @@ describe("create_folder (B80)", () => {
 		assert.equal((await call(mcp, "create_folder", { path: "Spam/new" })).created, true);
 	});
 
-	it("another own namespace is found in any letter case, unless the first has a folder of just that name", async (t) => {
+	it("another own namespace is found in any letter case, and a folder of that name in the first makes it unclear", async (t) => {
 		const two = (first: Record<string, MockFolder> = {}): MockStorage => ({
 			INBOX: inbox(),
 			"INBOX/": { separator: "/", type: "personal", folders: { ...own(), ...first } },
@@ -201,6 +201,15 @@ describe("create_folder (B80)", () => {
 		const same = await connected(t, two({ archive: {} }), ["NAMESPACE"]);
 		const { path } = await call(same.mcp, "create_folder", { path: "archive/Notes" });
 		assert.equal(path, "INBOX/archive/Notes");
+		for (const given of ["archive.Notes.new", "ARCHIVE.Notes.new"]) {
+			const { error } = await call(same.mcp, "create_folder", { path: given });
+			assert.match(
+				error,
+				/could be in two places: as "INBOX\/archive\/Notes\/new", or as "Archive\.Notes\.new" beside it/,
+			);
+		}
+		// Letter for letter it is the second one's.
+		assert.equal((await call(same.mcp, "create_folder", { path: "Archive.Notes.new" })).path, "Archive.Notes.new");
 	});
 
 	it("each of the account's own namespaces has its own separator", async (t) => {

@@ -81,25 +81,40 @@ function checkParts(path: string, separator: string | null): void {
 }
 
 /**
- * Refuse a path under another of the account's own prefixes where the first has folders of that name too.
+ * Refuse a path under another of the account's own prefixes where the first has a folder of that name too.
  *
  * @param client The connected client.
  * @param listed The account's folders.
- * @param path The path as given.
+ * @param path The path as given. Where its letters differ from the prefix's in case, so may those of the folder in the first.
+ * @param asked The path with the prefix in its own letter case (inOwnCase).
  * @param prefix The prefix that it starts with.
  */
-function checkFirst(client: ImapFlow, listed: readonly ListResponse[], path: string, prefix: string): void {
+function checkFirst(
+	client: ImapFlow,
+	listed: readonly ListResponse[],
+	path: string,
+	asked: string,
+	prefix: string,
+): void {
 	const first = firstPrefix(client);
 	const separator = separatorOf(client, listed, first);
 	// The prefix ends with its own separator, where it has one.
 	const own = separatorOf(client, [], prefix);
-	const top = first + (own && prefix.endsWith(own) ? prefix.slice(0, -own.length) : prefix);
-	const parts = own ? path.split(own) : [path];
+	const name = own && prefix.endsWith(own) ? prefix.slice(0, -own.length) : prefix;
+	const rest = asked.slice(prefix.length);
+	const parts = own ? rest.split(own) : [rest];
 	// A name with the first place's separator in it can't be there.
-	if (separator !== own && parts.some((part) => separator && part.includes(separator))) return;
-	if (!first || !listed.some((box) => box.path === top || (separator && box.path.startsWith(top + separator)))) return;
+	if (separator !== own && [name, ...parts].some((part) => separator && part.includes(separator))) return;
+	/** A path as it is compared. */
+	const form = (text: string): string => (path === asked ? text : text.toLowerCase());
+	const top = form(first + name);
+	const beside = listed.find(
+		(box) => form(box.path) === top || (separator && form(box.path).startsWith(top + separator)),
+	);
+	if (!first || !beside) return;
+	const inFirst = separator === null ? first + asked : [beside.path.slice(0, top.length), ...parts].join(separator);
 	throw new InputError(
-		`"${path}" could be in two places: as "${first}${separator === null ? path : parts.join(separator)}", or as "${path}" beside it. For the first, give its whole path. Nothing was made`,
+		`"${path}" could be in two places: as "${inFirst}", or as "${asked}" beside it. For the first, give its whole path. Nothing was made`,
 	);
 }
 
@@ -128,7 +143,7 @@ export async function createFolder(
 	const named = asListed(listed, separator, asked);
 	const more = morePrefixOf(client, named);
 	// One that is there by just this path is the one that list_folders shows.
-	if (more && !listed.some((box) => box.path === named)) checkFirst(client, listed, asked, more);
+	if (more && !listed.some((box) => box.path === named)) checkFirst(client, listed, path, asked, more);
 	/** A name's path on the server. One under another of the account's own prefixes is a whole path, also when there is none yet. */
 	const pathOf = async (name: string): Promise<string> =>
 		morePrefixOf(client, name) ? name : resolveFolder(client, name);
