@@ -5,13 +5,14 @@
  * @license MIT
  */
 
-import type { ImapFlow, MailboxObject } from "imapflow";
+import type { AppendResponseObject, ImapFlow, MailboxObject } from "imapflow";
 import { simpleParser } from "mailparser";
 import type { AddressObject, EmailAddress, ParsedMail } from "mailparser";
 import type { MailComposerAttachment, MailComposerOptions } from "nodemailer/lib/mail-composer";
 import { z } from "zod";
 
 import type { AccountConfig, ArgsOf, Fits, OriginalState, ToolConfig, ToolSpec } from "../../types/index.ts";
+import { withAuditNotes } from "../auditNotes.ts";
 import { attachedList, filesInText, keptAttachments, outboxAttachments } from "../attachments.ts";
 import {
 	addressOf,
@@ -21,7 +22,7 @@ import {
 	checkMessageSize,
 	chooseSender,
 	composeSignature,
-	findSender,
+	storedSender,
 	forwardOptions,
 	htmlHasSignature,
 	oneMessageId,
@@ -32,7 +33,7 @@ import {
 	withSignature,
 } from "../compose.ts";
 import { NO_CONTENT_ACCESS } from "../constants.ts";
-import { getErrorMessage, ImapError, InputError } from "../errors.ts";
+import { getErrorField, getErrorMessage, ImapError, InputError } from "../errors.ts";
 import { openFolder, saveMessage } from "../folderCommands.ts";
 import {
 	hasFlag,
@@ -50,11 +51,11 @@ import { MAX_READ_MIB, publicMessage, readMessage, unreadEntries } from "../mess
 import { extractMessageIds, firstId, replyableId } from "../messageIds.ts";
 import { shownInHtml } from "../messageParts.ts";
 import { originalMessage, removeOne } from "../move.ts";
-import { emptyGroup, findUnwritable, ownForm, recipientsArg } from "../recipients.ts";
+import { emptyGroup, findUnwritable, flatRecipients, ownForm, recipientsArg } from "../recipients.ts";
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
 import { MAX_QUOTED_NAME, refuseNameless, splitHeaders } from "../send.ts";
-import { whyRefused, withWords } from "../refusals.ts";
+import { isAskingToWait, isRefusal, lostError, whyRefused, withWords } from "../refusals.ts";
 import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
 import { oneLine, optionalBool, optionalString, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
@@ -301,10 +302,10 @@ function shownRecipients(entries: Recipients): string {
  * is who the draft goes to, also when a computed address reads back differently.
  *
  * @param raw The draft as it is saved.
- * @return A promise of to, cc and bcc, each only when the draft has it: its addresses, and its groups that name no
- *   one; and no_from. Rejects with InputError for a header over 1 MiB, which mailparser doesn't read.
+ * @return A promise of `shown`, to, cc and bcc, each only when the draft has it: its addresses, and its groups that name no
+ *   one; and no_from; and of `count`, how many addresses they have. Rejects with InputError for a header over 1 MiB, which mailparser doesn't read.
  */
-async function savedAddresses(raw: Buffer): Promise<SavedAddresses> {
+async function savedAddresses(raw: Buffer): Promise<{ shown: SavedAddresses; count: number }> {
 	const { header } = splitHeaders(raw);
 	const saved = await simpleParser(Buffer.from(`${header}\r\n`, "latin1")).catch((err: unknown) => {
 		throw new InputError(
@@ -312,12 +313,48 @@ async function savedAddresses(raw: Buffer): Promise<SavedAddresses> {
 			{ cause: err },
 		);
 	});
+	let count = 0;
 	const out: SavedAddresses = saved.from?.value.some((a) => a.address) ? {} : { no_from: NO_FROM };
 	for (const field of ["to", "cc", "bcc"] as const) {
-		const text = shownRecipients(keptRecipients(saved[field]) ?? []);
+		const kept = keptRecipients(saved[field]) ?? [];
+		count += flatRecipients(kept).length;
+		const text = shownRecipients(kept);
 		if (text) out[field] = text;
 	}
-	return out;
+	return { shown: out, count };
+}
+
+/**
+ * Save a draft, with an error that says so when the connection is lost meanwhile: the draft may be there then.
+ *
+ * @param client The connected client.
+ * @param folder The Drafts folder.
+ * @param draft The draft's bytes and its date.
+ * @param refused What the error says when the server refuses, as saveMessage takes it.
+ * @param rest What the error for a lost connection says besides, after a semicolon.
+ * @return A promise of imapflow's answer. Rejects as saveMessage does, and with an ImapError when the connection is lost.
+ */
+async function saveDraft(
+	client: ImapFlow,
+	folder: string,
+	{ raw, date }: { raw: Buffer; date: Date },
+	refused: string,
+	rest: string = "",
+): Promise<AppendResponseObject> {
+	const wasUsable = client.usable;
+	try {
+		const res = await saveMessage(client, folder, { raw, flags: ["\\Draft", "\\Seen"], date }, refused);
+		if (!res) throw new ImapError(refused);
+		return res;
+	} catch (err) {
+		// An answer came: the server refused it, or asked to wait.
+		const hasAnswer = isRefusal(getErrorField(err, "cause")) || isAskingToWait(lostError(client, err));
+		if (client.usable || !wasUsable || hasAnswer) throw err;
+		throw new ImapError(
+			`The connection was lost while the draft was being saved in "${folder}", so it may be there${rest}. Look there before you save it again`,
+			{ cause: err },
+		);
+	}
 }
 
 /**
@@ -525,20 +562,20 @@ export const draftHandlers = {
 			checkMessageSize(raw, files, mail.forwardedAttachments?.length);
 			const addresses = await savedAddresses(raw);
 			const refused = `Server refused to save the draft in "${folder}"`;
-			const res = await saveMessage(client, folder, { raw, flags: ["\\Draft", "\\Seen"], date: mail.date }, refused);
-			if (!res) throw new ImapError(refused);
-			return {
+			const res = await saveDraft(client, folder, { raw, date: mail.date }, refused);
+			const result: CreatedDraft = {
 				created: true,
 				folder,
 				uid: res.uid ?? null,
 				subject: shortText(mail.subject, MAX_READ_SUBJECT) ?? "",
 				...senderResult(config, mail.from),
-				...addresses,
+				...addresses.shown,
 				...(mail.replyToDiffers ? { reply_to_differs: mail.replyToDiffers } : {}),
 				...replyResult(mail),
 				...forwardedResult(mail),
 				...(files ? { attachments: attachedList(files) } : {}),
 			};
+			return withAuditNotes(result, { recipients: addresses.count });
 		});
 	},
 
@@ -611,7 +648,7 @@ export const draftHandlers = {
 			const keptFields = (["to", "cc", "bcc"] as const).filter((field) => !recipients[field]);
 			refuseNameless(p, uid, keptFields, "the draft is unchanged");
 			const replyTo = keptAddresses(p.replyTo);
-			const lost = unreadEntries(p, "replyTo").find((entry) => entry.includes("@")) ?? findUnwritable({ to: replyTo });
+			const lost = unreadEntries(p, "replyTo")[0] ?? findUnwritable({ to: replyTo });
 			if (lost !== undefined) {
 				throw new InputError(
 					`Draft UID ${uid} has ${JSON.stringify(shortText(lost, MAX_QUOTED_NAME))} in Reply-To, which can't be read as an address; ` +
@@ -620,8 +657,8 @@ export const draftHandlers = {
 			}
 			// A draft another program saved may be from an address that this account may not send as: it is from EMAIL_FROM then.
 			const oldFrom = keptAddresses(p.from)?.[0];
-			const own = config.sendAs && oldFrom ? addressOf(findSender(config, oldFrom.address)) : undefined;
-			// The name as the draft has it, and the address as the owner wrote it.
+			const own = config.sendAs && oldFrom ? storedSender(config, oldFrom.address) : undefined;
+			// As the draft has it, the address too.
 			const from = givenFrom ?? (oldFrom && own ? { name: oldFrom.name, address: own } : config.from);
 			const isFromChanged = ownForm(oldFrom?.address ?? "") !== ownForm(addressOf(from) ?? "");
 			// The new version is a new message to every mail program, and send_draft would send it.
@@ -699,8 +736,7 @@ export const draftHandlers = {
 			// message: the old draft is left and the result is partial, not an error, since the APPEND's OK already says
 			// the new version is saved and a retry would add a third copy.
 			const refused = `Server refused to save the new draft in "${folder}"; the old draft is unchanged`;
-			const res = await saveMessage(client, folder, { raw, flags: ["\\Draft", "\\Seen"], date: mail.date }, refused);
-			if (!res) throw new ImapError(refused);
+			const res = await saveDraft(client, folder, { raw, date: mail.date }, refused, "; the old draft is unchanged");
 			let writable = true;
 			let openWords = "";
 			try {
@@ -723,7 +759,7 @@ export const draftHandlers = {
 				}
 			}
 			// updated stays true: the new version is saved, and a retry would only add a third copy
-			return {
+			const result: UpdatedDraft = {
 				updated: true,
 				...(removed === "not-flagged" || removed === "not-opened" || removed === "unknown" ? { partial: true } : {}),
 				folder,
@@ -744,13 +780,14 @@ export const draftHandlers = {
 							},
 						}
 					: {}),
-				...saved,
+				...saved.shown,
 				...(made ? { text: textFromHtml(made.text, made.htmlSkipped) } : {}),
 				...(isHtmlRemoved ? { html: HTML_REMOVED } : {}),
 				...(removedImages.length ? shownFiles("removed_images", attachmentEntries(removedImages)) : {}),
 				...(files ? { attachments: attachedList(files) } : {}),
 				...(kept.length ? shownFiles("kept_attachments", attachmentEntries(kept)) : {}),
 			};
+			return withAuditNotes(result, { recipients: saved.count });
 		});
 		return work.finally(() => sentDrafts.release(claim, claimed));
 	},

@@ -15,22 +15,22 @@ import { openFolder, saveMessage } from "./folderCommands.ts";
 import { dateValue, shortText } from "./format.ts";
 import { THREAD_ID } from "./headerThread.ts";
 import { requireSpecialFolder, searchUids } from "./imapClient.ts";
-import { headerValues, unreadEntries } from "./message.ts";
+import { headerValues, unreadEntries, writtenId } from "./message.ts";
 import { extractMessageIds, messageIdOf } from "./messageIds.ts";
 import { fetchByUid } from "./messageParts.ts";
 import { halfQuoted, senderAddress } from "./recipients.ts";
 import type { RecipientField } from "./recipients.ts";
-import { askedToWait, messageWithoutAdvice, serverSaid } from "./refusals.ts";
+import { askedToWait, lostError, messageWithoutAdvice, serverSaid, wasRefused } from "./refusals.ts";
 import { parseUid } from "./validation.ts";
 
 /** The most characters (code points) of a stored recipient that a refusal quotes. */
 export const MAX_QUOTED_NAME = 200;
 
 /** The client markAnswered flags with: imapflow's, of which mailboxOpen, search (searchUids) and messageFlagsAdd are used. */
-type AnsweredClient = Pick<ImapFlow, "mailboxOpen" | "search" | "messageFlagsAdd">;
+type AnsweredClient = Pick<ImapFlow, "mailboxOpen" | "search" | "messageFlagsAdd" | "usable">;
 
 /** The client markAnsweredById flags with: markAnswered's, and fetchAll (fetchByUid) to read the matches' envelopes. */
-type AnsweredByIdClient = Pick<ImapFlow, "mailboxOpen" | "search" | "fetchAll" | "messageFlagsAdd">;
+type AnsweredByIdClient = Pick<ImapFlow, "mailboxOpen" | "search" | "fetchAll" | "messageFlagsAdd" | "usable">;
 
 /** The client appendSent files the copy with: imapflow's, of which list (requireSpecialFolder) and append are used. */
 type AppendClient = Pick<ImapFlow, "list" | "append">;
@@ -41,8 +41,8 @@ type ServerInfoClient = Pick<ImapFlow, "serverInfo">;
 /** The original a sent reply answers (B25): replyContext's `target`, its folder, UID and UIDVALIDITY as read then. */
 type ReplyTarget = Awaited<ReturnType<typeof replyContext>>["target"];
 
-/** markAnswered's result: `set`, or `failed: <why>`. */
-type AnsweredStatus = "set" | `failed: ${string}`;
+/** markAnswered's result: `set`, `failed: <why>`, or `may be set: <why>` when that couldn't be found out. */
+type AnsweredStatus = "set" | `failed: ${string}` | `may be set: ${string}`;
 
 /**
  * markAnsweredById's result for a draft that is a reply: markAnswered's, or nothing flagged and why: its In-Reply-To
@@ -70,11 +70,39 @@ type RecipientHeaders = Pick<ParsedMail, "to" | "cc" | "bcc">;
  * The result for an \Answered flag that the server didn't set. The email has gone out: no advice to try again.
  *
  * @param client The connection's client.
- * @return `failed: ` and why.
+ * @return `failed: ` and why; or that it may be set, when the connection was lost.
  */
-function flagRefused(client: Parameters<typeof serverSaid>[0]): `failed: ${string}` {
+function flagRefused(client: Pick<ImapFlow, "usable">): AnsweredStatus {
 	const wait = askedToWait(client, "STORE");
+	// The server may have set it before the connection was lost.
+	if (!wait && !client.usable && !wasRefused(client, "STORE"))
+		return "may be set: the connection was lost while the flag was being set";
 	return `failed: ${wait ? messageWithoutAdvice(wait) : `the server refused to set the flag${serverSaid(client, "STORE")}`}`;
+}
+
+/**
+ * Set \Answered on one email of the open folder, and look that it is there afterwards: a server says OK for one that is gone too.
+ *
+ * @param client The connected client, with the folder open read-write.
+ * @param uid The email's UID, already through parseUid.
+ * @param folder The folder, for the result.
+ * @return A promise of what came of it. Rejects with imapflow's error when the STORE rejects on a connection that is still there.
+ */
+async function setAnswered(client: AnsweredClient, uid: number, folder: string): Promise<AnsweredStatus> {
+	let isSet: boolean;
+	try {
+		isSet = await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true });
+	} catch (err) {
+		if (client.usable) throw err;
+		return flagRefused(client);
+	}
+	if (!isSet) return flagRefused(client);
+	try {
+		const isThere = (await searchUids(client, { uid: String(uid) }, folder)).includes(uid);
+		return isThere ? "set" : `may be set: UID ${uid} is no longer in "${folder}"`;
+	} catch (err) {
+		return `may be set: it couldn't be checked that the email was still there: ${messageWithoutAdvice(lostError(client, err))}`;
+	}
 }
 
 /**
@@ -105,10 +133,7 @@ export async function markAnswered(client: AnsweredClient, target: ReplyTarget):
 		if (!(await searchUids(client, { uid: String(uid) }, target.folder)).includes(uid)) {
 			return `failed: UID ${uid} is no longer in "${target.folder}"`;
 		}
-		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true }))) {
-			return flagRefused(client);
-		}
-		return "set";
+		return await setAnswered(client, uid, target.folder);
 	} catch (err) {
 		return `failed: ${messageWithoutAdvice(err)}`;
 	}
@@ -147,10 +172,12 @@ const ANSWERED_BATCH = 100;
  */
 export async function markAnsweredById(
 	client: AnsweredByIdClient,
-	parsed: Pick<ParsedMail, "headers" | "inReplyTo">,
+	parsed: Pick<ParsedMail, "headers" | "headerLines" | "inReplyTo">,
 ): Promise<AnsweredByIdStatus | undefined> {
 	if (!parsed.headers?.has("in-reply-to")) return undefined;
-	const id = extractMessageIds(parsed.inReplyTo ?? parsed.headers.get("in-reply-to"))[0];
+	const id = extractMessageIds(
+		writtenId(parsed, "in-reply-to", parsed.inReplyTo) ?? parsed.headers.get("in-reply-to"),
+	)[0];
 	if (!id || !THREAD_ID.test(id))
 		return "not set: the draft's In-Reply-To is not a Message-ID that can be searched for";
 	try {
@@ -169,8 +196,7 @@ export async function markAnsweredById(
 		if (!exact.length) return "not found in INBOX";
 		if (exact.length > 1) return "more than one message in INBOX has that Message-ID";
 		const uid = parseUid(exact[0]);
-		if (!(await client.messageFlagsAdd(String(uid), ["\\Answered"], { uid: true }))) return flagRefused(client);
-		return "set";
+		return await setAnswered(client, uid, "INBOX");
 	} catch (err) {
 		return `failed: ${messageWithoutAdvice(err)}`;
 	}

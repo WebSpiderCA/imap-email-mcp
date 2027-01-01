@@ -39,6 +39,10 @@ version by running it. Being on this list decides nothing: the owner says what g
 | B126 | `update_draft` gives a `new_uid` that is the old draft's, when Drafts is made anew between the saving and the removing | Fix, very small. It needs a repair of the folder within milliseconds | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B126, B139 | The mail server asks to wait instead of sorting: the same folder is searched at once in another way, and nothing is said | Fix, very small | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
 | B119 | `get_email`: `No message with UID …` when the mail server gave no source for an email that is there | Fix, very small: what is said only | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B139 | The connection is lost while a draft is saved: `create_draft` and `update_draft` say only "Connection not available", though the draft may be there, and a second try makes a second one | Fix, small: what is said only | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B139 | A reply's `answered` says `set` for an original that is gone, and that the server refused when the connection was lost; a `send_draft` whose original has a Message-ID like an encoded word doesn't find it | Fix, small: `send.ts` | 3.1.1 | 3.0.2, 2.3.2 (older ones don't mark the original) | None yet |
+| B121 | `update_draft` loses a Reply-To that has only a name, without a word. The fix refuses such a draft, as B103's does | Fix, very small: one condition on top of B103's | 3.1.1 | 3.0.2, 2.3.2, 2.2.1, 2.1.2, 2.0.2 | None yet |
+| B134 | `unanswered` lists the account's own emails when its address has an accent in its domain | Fix, very small: one line | 3.1.1 | 3.0.2, 2.3.2 (older ones have no `unanswered`) | None yet |
 
 A feature of 3.1 gets a line here if the owner wants it in an older version, or if it would be safe
 and useful there: small, no new setting that changes what exists, and no package that the older version doesn't have.

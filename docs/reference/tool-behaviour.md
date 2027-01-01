@@ -236,7 +236,7 @@ With `body_format: "markdown"`, `create_draft`, `update_draft` and `send_email` 
 - **An image** becomes a link with its description, so opening the email loads nothing. One whose description has a link in it stays as typed.
 - **Your signature, a quote and a forwarded text are never read as Markdown.** So the body stays as typed from the first line that is `-- ` or `---------- Forwarded message ----------` on, and in a quote at its very end (`… wrote:`, then lines with `>`). That is so wherever such a line comes from: a lone `-- ` in a code block too.
 - **What only the plain text has:** a line that defines a link's address, `[1]: https://example.com "Title"`, when no link uses it. Nothing else is left out: a table row with text in more cells than the header is refused.
-- **It has limits:** 1,000,000 characters (what stays as typed isn't counted), lists and quotes nested 99 levels deep (a list counts as two), and 5 seconds to read, which only a text built to be slow needs. Over one, nothing is saved or sent.
+- **It has limits:** 1,000,000 characters (what stays as typed isn't counted), lists and quotes nested 99 levels deep (a list counts as two), 10,000,000 characters of link addresses and titles in all (one that is used ten times counts ten times), and 5 seconds to read, which only a text built to be slow needs. Over one, nothing is saved or sent.
 
 **Changing a draft made with Markdown.** Give `body_format: "markdown"` again with each new `body`. Without it, the draft becomes plain text.
 

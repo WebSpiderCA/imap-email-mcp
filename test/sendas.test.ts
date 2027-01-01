@@ -65,11 +65,9 @@ describe("SEND_AS (B90)", () => {
 		assert.equal(smtp.received.length, sent, "nothing was sent");
 		assert.equal((await listedTool(plain, "send_email")).inputSchema.properties?.from, undefined);
 		assert.ok((await listedTool(mcp, "send_email")).inputSchema.properties?.from);
-		assert.equal(
-			(await call(plain, "send_email", message)).from,
-			undefined,
-			"one sender only: the result doesn't name it",
-		);
+		const plainly = await call(plain, "send_email", message);
+		assert.deepEqual([plainly.sent, plainly.from], [true, undefined], "one sender only: the result doesn't name it");
+		assert.deepEqual(await lastFrom(), ['"Me" <me@example.com>', "me@example.com"]);
 	});
 
 	it("the email goes out from the address that was given, in the header and to the server, with the configured name unless from has one", async () => {
@@ -158,6 +156,38 @@ describe("SEND_AS (B90)", () => {
 			assert.equal((await lastFrom())[1], from);
 			assert.match(smtp.received.at(-1)?.raw ?? "", new RegExp(`^From: \\S+ <${address}>`, "m"));
 		}
+	});
+
+	it("a stored draft keeps the capitals of its sender, in the header and to the server", async () => {
+		for (const [from, kept] of [
+			["SaLes@EXAMPLE.com", "SaLes@example.com"],
+			["ME@example.com", "ME@example.com"],
+		]) {
+			await appendRaw(port, DRAFTS, `From: ${from}\r\nTo: a@x.com\r\nSubject: c\r\n\r\nx\r\n`, ["\\Draft"]);
+			const { uid } = (await inspect(port, DRAFTS)).at(-1) ?? {};
+			const updated = await call(mcp, "update_draft", { uid, body: "y" });
+			assert.deepEqual([updated.from, updated.from_changed], [kept, undefined], updated.error);
+			const sent = await call(mcp, "send_draft", { uid: updated.new_uid });
+			assert.equal(sent.sent, true, sent.error);
+			assert.deepEqual(await lastFrom(), [kept, kept]);
+		}
+	});
+
+	it("unanswered leaves out what was sent from an address with an accent in its domain", async (t) => {
+		const env = envFor(port, { ...sendEnv(smtp), EMAIL_FROM: "me@example.com", SEND_AS: "sales@ex\u00e4mple.com" });
+		const client = await connectMcp(env);
+		t.after(() => client.close());
+		const message = { to: "ann@x.com", subject: "accented sender", body: "b", from: "sales@ex\u00e4mple.com" };
+		const sent = await call(client, "send_email", message);
+		assert.equal(sent.sent, true, sent.error);
+		await appendRaw(port, "Archive", smtp.received.at(-1)?.raw ?? "", []);
+		await appendRaw(port, "Archive", received("accented customer", "sales@xn--exmple-cua.com"), []);
+		const listed = await call(client, "list_emails", { folder: "Archive", unanswered: true });
+		assert.deepEqual(
+			listed.messages?.map((m) => m.subject),
+			["accented customer"],
+			listed.error,
+		);
 	});
 
 	it("a stored draft from an address that isn't the account's is sent and updated as before", async () => {

@@ -20,9 +20,9 @@ import {
 	settingPattern,
 } from "./accounts.ts";
 import { getErrorField, getErrorKind, getErrorMessage, InputError, SendOutcomeUnknownError } from "./errors.ts";
+import { type AuditNotes, auditNotesOf } from "./auditNotes.ts";
 import { pathProblem } from "./fileNames.ts";
 import { LogFile } from "./logFile.ts";
-import { addressesIn } from "./recipients.ts";
 import { MAX_BULK, parseUid } from "./validation.ts";
 
 /** The setting, as messages name it. */
@@ -62,8 +62,8 @@ const SETTING_NAMES = settingPattern([...Object.keys(ACCOUNT_SETTINGS), ...SERVE
 /** A run of white space or control characters, which is written as one space. */
 const BREAKS = /[\s\p{Cc}\p{Zl}\p{Zp}]+/gu;
 
-/** A list of recipients that a result has cut: how many more there are. */
-const MORE_RECIPIENTS = / \+(\d+)$/;
+/** Line breaks and control characters, which a folder's name is written without. */
+const CONTROLS = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
 
 /** The tools that act on emails of a folder, which is INBOX when the call names none. */
 const FOLDER_TOOLS: ReadonlySet<string> = new Set<ToolName>(["move_email", "mark_email", "delete_email", "copy_email"]);
@@ -114,6 +114,10 @@ const lineOf = (value: unknown, max: number = MAX_NAME_CHARS): string | undefine
 	return line ? [...line].slice(0, max).join("") : undefined;
 };
 
+/** A folder's name on one line, with its blanks as they are: `A  B` and `A B` are two folders. Undefined as lineOf gives it. */
+const folderName = (value: unknown): string | undefined =>
+	lineOf(value) === undefined ? undefined : [...String(value).replace(CONTROLS, " ")].slice(0, MAX_NAME_CHARS).join("");
+
 /** A list of texts, each as lineOf gives it, or undefined when there is none. */
 const linesOf = (value: unknown): string[] | undefined => {
 	const list = Array.isArray(value) ? value.flatMap((v) => lineOf(v) ?? []) : [];
@@ -121,29 +125,16 @@ const linesOf = (value: unknown): string[] | undefined => {
 };
 
 /**
- * Count the addresses in a draft's to, cc or bcc, as a result has it.
- *
- * @param value Addresses in one line, " +<n>" at its end when n more aren't shown.
- * @return How many there are; 0 for a field that isn't there.
- */
-function countRecipients(value: unknown): number {
-	if (typeof value !== "string") return 0;
-	const more = MORE_RECIPIENTS.exec(value);
-	return addressesIn(more ? value.slice(0, more.index) : value).length + Number(more?.[1] ?? 0);
-}
-
-/**
  * Count who an email goes to.
  *
  * @param result What the tool gave.
- * @return The addresses that the sending server took, or those a saved draft has; undefined when the result has neither.
+ * @param notes What it noted.
+ * @return The addresses that the sending server took, or those that a saved draft has; undefined for any other call, and for a draft
+ *   without any.
  */
-function recipientsOf(result: ResultFields): number | undefined {
+function recipientsOf(result: ResultFields, notes: AuditNotes): number | undefined {
 	if (Array.isArray(result.accepted)) return result.accepted.length + Number(result.accepted_not_listed ?? 0);
-	if (result.created !== true && result.updated !== true) return undefined;
-	// create_folder has no addresses.
-	if (result.to === undefined && result.cc === undefined && result.bcc === undefined) return undefined;
-	return countRecipients(result.to) + countRecipients(result.cc) + countRecipients(result.bcc);
+	return notes.recipients || undefined;
 }
 
 /**
@@ -190,15 +181,18 @@ function isPartlyMarked(args: ToolArgs, result: ResultFields): boolean {
  *
  * @param call The call, for its arguments and what it threw.
  * @param result The fields that the tool gave.
+ * @param notes What it noted.
  * @return "refused" when nothing was tried, "failed" when nothing was done, "partial" when only a part was, "unknown" for an
  *   email of which no one knows whether it was sent, and else "ok".
  */
-function outcomeOf({ args, error }: AuditedCall, result: ResultFields): Outcome {
+function outcomeOf({ args, error }: AuditedCall, result: ResultFields, notes: AuditNotes): Outcome {
 	if (error !== undefined) {
 		if (error instanceof SendOutcomeUnknownError) return "unknown";
 		return typeof error === "string" || error instanceof InputError ? "refused" : "failed";
 	}
-	if (result.partial) return "partial";
+	// An email that one recipient's server refused went to the others.
+	const isRejected = Array.isArray(result.rejected) && result.rejected.length > 0;
+	if (result.partial || notes.isPartial || isRejected) return "partial";
 	if (result.moved === false || result.deleted === false) return "failed";
 	if (!notDoneOf(result)) return "ok";
 	if ("flags" in result) return isPartlyMarked(args, result) ? "partial" : "failed";
@@ -236,14 +230,15 @@ function argsFor(tool: string, args: ToolArgs): ToolArgs {
  *
  * @param tool The name as called.
  * @param args What argsFor gave.
- * @param result The fields that the tool gave: its `folder` comes first.
+ * @param result The fields that the tool gave: its `folder`, or the `path` of a folder that was made, comes first.
+ * @param notes What the tool noted: its `folder`, before all.
  * @return The folder; undefined for a tool without one, and for an argument that is no text.
  */
-function folderOf(tool: string, args: ToolArgs, result: ResultFields): string | undefined {
-	const given = [result.folder, args.source_folder, args.folder, args.path].find(
+function folderOf(tool: string, args: ToolArgs, result: ResultFields, notes: AuditNotes): string | undefined {
+	const given = [notes.folder, result.folder, result.path, args.source_folder, args.folder, args.path].find(
 		(folder) => folder !== undefined && folder !== null && folder !== "",
 	);
-	return given === undefined && FOLDER_TOOLS.has(tool) ? "INBOX" : lineOf(given);
+	return given === undefined && FOLDER_TOOLS.has(tool) ? "INBOX" : folderName(given);
 }
 
 /**
@@ -257,18 +252,19 @@ export function auditFields(call: AuditedCall, time: Date): Record<string, unkno
 	const { account, tool } = call;
 	const args = argsFor(tool, call.args);
 	const result = fieldsOf(call.result);
+	const notes = auditNotesOf(call.result);
 	const newUid = result.new_uid ?? (result.created ? result.uid : undefined);
 	return {
 		time: time.toISOString(),
 		account,
 		tool,
-		outcome: outcomeOf({ ...call, args }, result),
+		outcome: outcomeOf({ ...call, args }, result, notes),
 		...errorFields(call.error),
-		folder: folderOf(tool, args, result),
+		folder: folderOf(tool, args, result, notes),
 		uid: uidIn(args.uid),
 		uids: uidsIn(args.uids),
 		not_done: Array.isArray(args.uids) ? notDoneOf(result) : undefined,
-		to_folder: lineOf(args.target_folder ?? result.moved_to ?? result.deleted_to),
+		to_folder: folderName(args.target_folder ?? result.moved_to ?? result.deleted_to),
 		new_uid: uidIn(newUid),
 		new_uids: Object.keys(fieldsOf(result.new_uids)).length ? result.new_uids : undefined,
 		permanent: args.permanent === true ? true : undefined,
@@ -277,7 +273,7 @@ export function auditFields(call: AuditedCall, time: Date): Record<string, unkno
 		add_keywords: linesOf(args.add_keywords),
 		remove_keywords: linesOf(args.remove_keywords),
 		message_id: lineOf(result.message_id),
-		recipients: recipientsOf(result),
+		recipients: recipientsOf(result, notes),
 		reason: lineOf(args.reason, MAX_REASON_CHARS),
 	};
 }

@@ -6,13 +6,14 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withAuditNotes } from "../src/lib/auditNotes.ts";
 import { auditFields, auditFileName, AUDITED_TOOLS, MAX_REASON_CHARS, writeAudit } from "../src/lib/auditLog.ts";
 import { loadConfig, TOOL_GROUPS, validateConfig } from "../src/lib/config.ts";
 import { ImapError, InputError, SendOutcomeUnknownError } from "../src/lib/errors.ts";
 import { toolDefinitions } from "../src/lib/server.ts";
 import type { MockImapServer } from "./support/hoodiecrow.ts";
 import { call, connectMcp, envFor, listedTool, sendEnv } from "./support/mcp.ts";
-import { appendRaw, type CapturingSmtp, inspect, startImap, startSmtp } from "./support/mocks.ts";
+import { appendRaw, type CapturingSmtp, inspect, refuse, startImap, startSmtp } from "./support/mocks.ts";
 
 const BASE = { IMAP_HOST: "h", IMAP_USER: "me@example.com", IMAP_PASSWORD: "p" };
 
@@ -117,7 +118,22 @@ describe("the audit log (B88)", () => {
 		assert.deepEqual(changed.line, { ...made.line, tool: "update_draft", uid, new_uid });
 		const sent = await lineOf("send_draft", { uid: new_uid });
 		assert.equal(sent.line.outcome, "ok");
-		assert.deepEqual([sent.line.uid, sent.line.recipients], [new_uid, 2]);
+		assert.deepEqual([sent.line.folder, sent.line.uid, sent.line.recipients], ["[Gmail]/Drafts", new_uid, 2]);
+	});
+
+	it("an empty group in a draft is no recipient", async () => {
+		const to = ["a@x.com", ...Array.from({ length: 60 }, (_, i) => `Group number ${i}:;`)].join(", ");
+		assert.equal((await lineOf("create_draft", { to, subject: "s", body: "b" })).line.recipients, 1);
+		const { line } = await lineOf("create_draft", { to: "Nobody:;", subject: "s", body: "b" });
+		assert.equal(line.recipients, undefined);
+	});
+
+	it("names the folder that was made, with its blanks", async () => {
+		for (const [path, made] of [
+			["archive/Receipts", "Archive/Receipts"],
+			["Tax  Receipts", "Tax  Receipts"],
+		] as const)
+			assert.equal((await lineOf("create_folder", { path })).line.folder, made);
 	});
 
 	it("has a line for a move, a mark, a copy and a deletion, with the folders, the UIDs and the reason", async () => {
@@ -227,6 +243,35 @@ describe("the audit log (B88)", () => {
 	});
 });
 
+describe("the audit log, when the server refuses a part (B88)", () => {
+	it("says partial for an email that was changed in part, and for a copy for Sent that wasn't saved", async () => {
+		const dir = newDir("parts");
+		const plugins = [refuse("UID STORE", (data) => data.includes("+FLAGS")), refuse("APPEND")];
+		const imap = await startImap("gmail", plugins);
+		const smtp = await startSmtp();
+		const env = { ...sendEnv(smtp), EMAIL_FROM: "me@example.com", AUDIT_LOG_DIR: dir, SMTP_SAVE_SENT: "true" };
+		const mcp = await connectMcp(envFor((imap.address() as AddressInfo).port, env));
+		try {
+			const uid = 1;
+			for (const [args, outcome] of [
+				[{ seen: true, flagged: false }, "partial"],
+				[{ seen: true }, "failed"],
+			] as const) {
+				const marked = await call(mcp, "mark_email", { uids: [uid], ...args });
+				assert.deepEqual(marked.not_updated, [uid], marked.error);
+				assert.equal(linesIn(dir).at(-1)?.outcome, outcome);
+			}
+			const sent = await call(mcp, "send_email", { to: "a@x.com", subject: "s", body: "b" });
+			assert.match(String(sent.sent_copy), /^failed: /, sent.error);
+			assert.equal(linesIn(dir).at(-1)?.outcome, "partial");
+		} finally {
+			await mcp.close();
+			imap.close();
+			await new Promise<void>((resolve) => smtp.server.close(() => resolve()));
+		}
+	});
+});
+
 describe("auditFields (B88)", () => {
 	const time = new Date("2026-12-31T23:59:59.999Z");
 	const base = { account: "work", tool: "send_email", args: {} };
@@ -235,6 +280,8 @@ describe("auditFields (B88)", () => {
 		for (const [call, expected] of [
 			[{ result: { sent: true } }, "ok"],
 			[{ result: { sent: true, partial: true } }, "partial"],
+			[{ result: { sent: true, accepted: ["a@x.com"], rejected: ["b@x.com"] } }, "partial"],
+			[{ result: { sent: true, accepted: ["a@x.com"], rejected: [] } }, "ok"],
 			[{ result: { moved: false } }, "failed"],
 			[{ result: { deleted: false, partial: true } }, "partial"],
 			[{ result: { moved: [], failed: { 3: "nothing changed" } } }, "failed"],
@@ -333,9 +380,13 @@ describe("auditFields (B88)", () => {
 		});
 	});
 
-	it("counts the recipients that a result has cut too", () => {
-		const result = { created: true, uid: 3, to: "a@x.com, B <b@x.com> +12", cc: "undisclosed-recipients:;" };
-		assert.equal(auditFields({ ...base, tool: "create_draft", result }, time).recipients, 14);
+	it("has what a tool noted beside its result", () => {
+		const result = withAuditNotes({ updated: [], not_updated: [3] }, { recipients: 14, folder: "A  B\n" });
+		const args = { uids: [3] };
+		const fields = auditFields({ ...base, tool: "mark_email", args, result }, time);
+		assert.deepEqual([fields.recipients, fields.folder, fields.outcome], [14, "A  B ", "failed"]);
+		withAuditNotes(result, { isPartial: true });
+		assert.equal(auditFields({ ...base, tool: "mark_email", args, result }, time).outcome, "partial");
 	});
 
 	it("never has an error's words", () => {
@@ -370,12 +421,25 @@ describe("AUDIT_LOG_DIR (B88)", () => {
 
 	it("is one folder for all accounts, and each line names its account", async () => {
 		const dir = newDir("several");
-		assert.equal(writeAudit(dir, { account: "work", tool: "move_email", args: {} }), null);
-		assert.equal(writeAudit(dir, { account: "home", tool: "move_email", args: {} }), null);
-		assert.deepEqual(
-			linesIn(dir).map((line) => line.account),
-			["work", "home"],
-		);
+		const imap = await startImap("gmail");
+		const one = envFor((imap.address() as AddressInfo).port);
+		const env: Record<string, string> = { AUDIT_LOG_DIR: dir, IMAP_1_NAME: "work", IMAP_2_NAME: "home" };
+		for (const [name, value] of Object.entries(one))
+			for (const n of [1, 2]) env[name.replace("_", `_${n}_`)] = String(value);
+		const mcp = await connectMcp(env);
+		try {
+			for (const account of ["work", "home"]) await call(mcp, "create_folder", { account, path: `For ${account}` });
+			assert.deepEqual(
+				linesIn(dir).map((line) => [line.account, line.folder]),
+				[
+					["work", "For work"],
+					["home", "For home"],
+				],
+			);
+		} finally {
+			await mcp.close();
+			imap.close();
+		}
 	});
 
 	it("starts a line of its own below one that was cut, by whichever process", () => {

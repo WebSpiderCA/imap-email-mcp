@@ -949,6 +949,7 @@ describe("2.1.1: replies and addresses (CS3, CS4, CO9, CO10, CO11)", () => {
 			["Desk <desk@x..com>", "Desk <desk@x..com>"],
 			["a@b@example.com", "a@b@example.com"],
 			['Ann <ann@example.com>, "b<b"@example.com', '"b<b"@example.com'],
+			["Reception Desk", "Reception Desk"],
 		].entries()) {
 			const subject = `lost reply-to ${i}`;
 			await appendRaw(

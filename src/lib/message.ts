@@ -273,7 +273,11 @@ async function everyAddress(
  * @return The header's text; `parsed` when the email doesn't have the header exactly once, or it has nothing to decode
  *   and no comment.
  */
-function writtenId(mail: Pick<ParsedMail, "headerLines">, key: string, parsed: string | undefined): string | undefined {
+export function writtenId(
+	mail: Pick<ParsedMail, "headerLines">,
+	key: string,
+	parsed: string | undefined,
+): string | undefined {
 	const values = headerValues(mail, key);
 	return values.length === 1 && /=\?|\(/.test(values[0] ?? "") ? values[0] : parsed;
 }
