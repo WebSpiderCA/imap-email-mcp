@@ -620,7 +620,8 @@ export function judge(faultCase: FaultCase, clean: Outcome, outcome: Outcome): s
 	const { isError, text, state } = outcome;
 	if (state.fault.startsWith("asks to wait")) {
 		if (goesOn(faultCase, state)) return "goes on with the next one though the server asked to wait";
-		if (isError && !text.includes("asks to wait")) return "doesn't say that the server asked to wait";
+		if ((isError || outcome.result?.partial) && !/ask(s|ed) to wait/.test(text))
+			return "doesn't say that the server asked to wait";
 	}
 	if (isError && state.fault === "refused" && !/refused|Not now/.test(text))
 		return "doesn't say that the server refused";
@@ -664,7 +665,7 @@ export function faultsOf(faultCase: FaultCase, clean: Outcome): [step: string, f
 				return (["lost before", "lost after", "refused"] as const).map((f): [string, Fault] => [step, f]);
 			const faults: Fault[] = [
 				...ANYWHERE,
-				...(CHANGES.test(step) ? ["lost after" as const] : []),
+				...(CHANGES.test(step) ? (["lost after", "broken answer"] as const) : []),
 				...(WITH_LINES.test(step) ? ["lost in the answer" as const] : []),
 				...(faultCase.email ? ["email gone" as const] : []),
 			];

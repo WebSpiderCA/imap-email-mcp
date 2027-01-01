@@ -146,6 +146,8 @@ const draftNotKnown =
 const SENT_DRAFT_MESSAGES: Record<OriginalState, string> = {
 	removed: "removed",
 	"flagged-deleted": "flagged \\Deleted, not removed (your mail client will purge it)",
+	"not-checked":
+		"flagged \\Deleted, or gone already: that couldn't be checked (your mail client will purge it if it is there)",
 	"not-flagged": draftNotRemoved("the server refused to flag it as deleted"),
 	unknown: draftNotKnown,
 };

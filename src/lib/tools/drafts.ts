@@ -54,7 +54,7 @@ import { emptyGroup, findUnwritable, ownForm, recipientsArg } from "../recipient
 import type { Recipient, RecipientField, Recipients } from "../recipients.ts";
 import { listMessages } from "../search.ts";
 import { MAX_QUOTED_NAME, refuseNameless, splitHeaders } from "../send.ts";
-import { refusalWords, withWords } from "../refusals.ts";
+import { whyRefused, withWords } from "../refusals.ts";
 import { type ContentClaim, sentDrafts } from "../sentDrafts.ts";
 import { oneLine, optionalBool, optionalString, parseLimit, parseUid, parseWindow, textArg } from "../validation.ts";
 import {
@@ -194,6 +194,8 @@ type UpdatedDraft = {
 const OLD_DRAFT_MESSAGES: Record<OldDraftState, string> = {
 	removed: "removed",
 	"flagged-deleted": "flagged \\Deleted, not removed (your mail client will purge it)",
+	"not-checked":
+		"flagged \\Deleted, or gone already: that couldn't be checked (your mail client will purge it if it is there)",
 	"not-flagged":
 		"still in Drafts: the new version was saved, but the server refused to flag the old one (do not retry)",
 	"not-opened":
@@ -705,7 +707,7 @@ export const draftHandlers = {
 				await openFolder(client, folder);
 			} catch (err) {
 				writable = false;
-				openWords = refusalWords(err);
+				openWords = whyRefused(client, err);
 			}
 			const changed = writable && String(uidValidityOf(client.mailbox)) !== String(validity);
 			let removed: OldDraftState | null = !writable ? "not-opened" : changed ? "not-flagged" : null;

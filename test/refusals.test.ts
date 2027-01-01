@@ -209,7 +209,7 @@ describe("a refused command's error has the mail server's words (B101)", () => {
 		});
 	});
 
-	it('a refused EXPUNGE whose flags can\'t be read afterwards: still flagged, not "refused to flag"', async () => {
+	it('a refused EXPUNGE whose flags can\'t be read afterwards: said to be flagged or gone, not "refused to flag"', async () => {
 		let isExpunged = false;
 		const plugins = [
 			"UIDPLUS",
@@ -220,7 +220,7 @@ describe("a refused command's error has the mail server's words (B101)", () => {
 			const moved = await call(mcp, "move_email", { uid: 9, target_folder: LAYOUTS.plain.archive });
 			assert.equal(
 				moved.source_message,
-				'flagged \\Deleted in the source folder, not removed (the server said "cannot expunge") (your mail client will purge it)',
+				`flagged \\Deleted in the source folder, or gone from there already: that couldn't be checked (the server said "cannot expunge") (your mail client will purge it if it is there)`,
 			);
 		});
 	});

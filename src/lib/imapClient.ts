@@ -5,7 +5,7 @@
  * @license MIT
  */
 
-import type { IdInfoObject, SearchObject } from "imapflow";
+import type { IdInfoObject, ListResponse, SearchObject } from "imapflow";
 import { ImapFlow } from "imapflow";
 // imapflow's own check (package export ./lib/*.js), so our gates agree with the library's choice of MOVE/UID EXPUNGE.
 import { hasCapability } from "imapflow/lib/tools.js";
@@ -24,9 +24,18 @@ import {
 	TLS_CERT_ERROR,
 	withGmailAdvice,
 } from "./errors.ts";
+import { quoteFolderNames } from "./folderCommands.ts";
 import { hasFlag } from "./format.ts";
 import { loggerOf } from "./logger.ts";
-import { isThrottled, loginWaitError, nameRefusals, serverSaid } from "./refusals.ts";
+import {
+	isThrottled,
+	loginWaitError,
+	lostError,
+	nameRefusals,
+	noteWaits,
+	serverSaid,
+	wasLostWaiting,
+} from "./refusals.ts";
 import { areBothFolders, openSharedFolders, ownerOf, resolveFolder } from "./sharedFolders.ts";
 
 /** IMAP_REQUIRE_TLS's advice, after a refused STARTTLS. */
@@ -236,6 +245,7 @@ export async function withImap<T>(
 		} as unknown as IdInfoObject,
 	});
 	prepare?.(client);
+	noteWaits(client);
 	// An 'error' event with no listener would crash the process. The awaited command reports the
 	// failure to the caller; the event is logged to stderr for the operator, an echoed password replaced as in
 	// loginError.
@@ -249,11 +259,16 @@ export async function withImap<T>(
 			`[imap-email-mcp] IMAP connection error: ${reason}`,
 		);
 	});
-	/** The connection's whole work. */
+	/**
+	 * The connection's whole work: the login, `fn`, and the logout.
+	 *
+	 * @return withImap's promise, but for the limit.
+	 */
 	const run = async (): Promise<T> => {
 		try {
 			await client.connect();
 		} catch (err) {
+			if (wasLostWaiting(client)) throw loginWaitError(err, { user: config.imap.user, pass: config.imap.pass });
 			const failure = requireStartTls ? imapTlsError(client, err) : imapCertificateError(err);
 			const refused = loginError(config, client.capabilities, failure);
 			if (getErrorField(failure, "authenticationFailed"))
@@ -264,10 +279,13 @@ export async function withImap<T>(
 				}));
 			throw refused;
 		}
+		quoteFolderNames(client);
 		nameRefusals(client, { user: config.imap.user, pass: config.imap.pass });
 		openSharedFolders(client);
 		try {
 			return await fn(client);
+		} catch (err) {
+			throw lostError(client, err);
 		} finally {
 			await client.logout().catch(() => client.close());
 		}
@@ -350,9 +368,19 @@ export async function resolveSpecialFolder(
 	kind: SpecialFolder,
 ): Promise<string | null> {
 	if (config.folders[kind]) return config.folders[kind];
-	const boxes = (await client.list()).filter(
-		(b) => !hasFlag(b.flags, "\\Noselect") && ownerOf(client, b.path) === undefined,
-	);
+	return pickSpecialFolder(client, await client.list(), kind);
+}
+
+/**
+ * The folder of a role among those that are listed, without the override: resolveSpecialFolder's choice.
+ *
+ * @param client The connected client, for whose a folder is.
+ * @param listed The folders, as client.list() gave them.
+ * @param kind The role to look for.
+ * @return The folder's path as listed; null when none has the role.
+ */
+export function pickSpecialFolder(client: object, listed: readonly ListResponse[], kind: SpecialFolder): string | null {
+	const boxes = listed.filter((b) => !hasFlag(b.flags, "\\Noselect") && ownerOf(client, b.path) === undefined);
 	const byUse = boxes.find((b) => b.specialUse === SPECIAL[kind].use);
 	if (byUse) return byUse.path;
 	const byName = boxes.filter((b) => SPECIAL[kind].names.includes(String(b.name).toLowerCase()));

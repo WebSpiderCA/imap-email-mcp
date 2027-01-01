@@ -16,25 +16,34 @@ import { copyMany, type CopyManyResult, copyOne, type CopyOneResult } from "../c
 import { ImapError, InputError } from "../errors.ts";
 import { openFolder } from "../folderCommands.ts";
 import { hasFlag } from "../format.ts";
-import { hasCap, requireSpecialFolder, sameFolder, withImapChange } from "../imapClient.ts";
+import { hasCap, requireSpecialFolder, sameFolder, searchUids, withImapChange } from "../imapClient.ts";
 import { checkChange, type KeywordChange, type KeywordForm, keywordForm, notKept, parseKeywords } from "../keywords.ts";
 import type { LogFields } from "../logger.ts";
 import { loggerOf } from "../logger.ts";
 import { fetchByUid } from "../messageParts.ts";
 import {
 	assertExists,
+	isNotSeenMoved,
 	mayBeLeft,
 	moveMany,
 	moveOne,
 	originalMessage,
 	partitionExisting,
 	removalWords,
-	removeOne,
+	purgeOne,
 	SOURCE_MESSAGES,
 } from "../move.ts";
 import { checkMoveTarget, moveTargetsHint } from "../moveTargets.ts";
 import { createFolder, type NewFolder, parseNewFolder } from "../newFolder.ts";
-import { askedToWait, messageWithoutAdvice, refusalWords, serverSaid } from "../refusals.ts";
+import {
+	askedToWait,
+	messageWithoutAdvice,
+	isAskingToWait,
+	lostError,
+	serverSaid,
+	wasLostWaiting,
+	whyRefused,
+} from "../refusals.ts";
 import { MAX_BULK, optionalBool, parseFolder, parseUidTarget } from "../validation.ts";
 import {
 	flaggedHint,
@@ -82,13 +91,15 @@ type MoveOneResult = {
 type MoveResult = BulkMoveResult | MoveOneResult;
 
 /**
- * mark_email's result for uids: the UIDs `updated`, `not_found` (not in the folder, skipped), and, only when any,
+ * mark_email's result for uids: the UIDs `updated`, `not_found` (not in the folder, skipped), and, only when any, `not_checked`
+ * (those of `updated` that the server said OK for, and that couldn't be looked up after it),
  * `not_updated` (a change refused, or the connection lost during it) and `not_attempted` (not tried), each in the order
  * given; `reason` is what the mail server said of the first change that it refused, when it said anything; `flags_added`
  * and `flags_removed` are the changes asked for.
  */
 type MarkManyResult = {
 	updated: number[];
+	not_checked?: number[];
 	not_found: number[];
 	not_updated?: number[];
 	reason?: string;
@@ -299,7 +310,8 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				'folder: do not retry those; tell the user. failed gives a reason per UID: "nothing changed" where the server ' +
 				'refused it, that it asks to wait (move it again in a few minutes), or "its state is unknown" where the connection was lost during it ("The connection was lost ' +
 				'while moving UID <uid> to "<folder>" (its state is unknown: check both folders before retrying)": it may ' +
-				"have been copied or moved). not_attempted lists the UIDs left untouched because the connection was lost, " +
+				'have been copied or moved), or "is gone from its folder" where the email was gone just before it, and may be in the other folder. ' +
+				"not_attempted lists the UIDs left untouched because the connection was lost, " +
 				"or because the server asked to wait (failed or source_message has that for the UID before them): move those again later.",
 			input: withReason(MOVE_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: false },
@@ -311,11 +323,12 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				" add_keywords and remove_keywords change IMAP keywords, which have no spaces; on Gmail, which keeps none, the email's labels, " +
 				"which are its folders there too (labels in the result with uid). keywords_as says which: imap_keywords or gmail_labels. A " +
 				"keyword that the folder doesn't keep is refused, or is an error or in not_updated when that only shows afterwards." +
+				moveTargetsHint(config, "on Gmail only these labels to be added") +
 				` With uids (up to ${MAX_BULK}) the result lists updated, not_found (not in the folder, skipped) and, when ` +
-				"any, not_updated (the server refused a change for those or asked to wait, or the connection was lost during it; the other " +
-				"change may have been made; marking them again is safe), reason (the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before " +
+				"any, not_updated (the server refused a change for those or asked to wait, the connection was lost during it, or the email was gone; the other " +
+				"change may have been made; marking them again is safe), not_checked (those of updated that it couldn't be checked for that they were still there: one that was gone isn't marked), reason (the server's words for the first refusal that had any, or that it asks to wait: then mark the rest again in a few minutes) and not_attempted (the connection was lost or the server asked to wait before " +
 				"those, or another error stopped the run there; marking them again is safe). flags_added, flags_removed, keywords_added and keywords_removed are the changes asked for, made on the " +
-				"updated UIDs. With uid the result has the email's flags as they are now (null when they couldn't be read after the change, with flags_error), and not_updated and reason as above when " +
+				"updated UIDs. With uid the result has the email's flags as they are now (null when they couldn't be read after the change, with flags_error: it is marked if it was still there), and not_updated and reason as above when " +
 				"the server refused a change or asked to wait; keywords_added and keywords_removed are then only those that were made.",
 			input: withReason(MARK_EMAIL_INPUT, config),
 			annotations: { readOnlyHint: false, destructiveHint: false },
@@ -360,9 +373,9 @@ export function organiseTools(config: OrganiseConfig): ToolSpec[] {
 				"Copy one email (uid), or many (uids), to another folder; the original stays where it is, unchanged." +
 				moveTargetsHint(config) +
 				" copied_as says what the copy is: separate_email, or on Gmail gmail_label: there the email is still one, now with that label too, so " +
-				"deleting it in one folder deletes it in both. Not to Trash or Spam; on Gmail nor out of them, nor to its own folders ([Gmail]/...). Copying again makes one more copy: " +
+				"deleting it in one folder deletes it in both. Not to Trash or Spam; on Gmail nor out of them, nor to its own folders ([Gmail]/...). Copying a separate_email again makes one more copy: " +
 				`never repeat a copy whose result says that it may be there. With uids (up to ${MAX_BULK}) the result lists copied, not_found (not in the folder, skipped), ` +
-				'failed with a reason per UID ("nothing was copied", "was not copied" when the server asks to wait, or that the copy may be there) and not_attempted (not reached, since the connection was ' +
+				'failed with a reason per UID ("nothing was copied", "was not copied" when the server asks to wait, or that the copy may be there, also when the email was gone just before) and not_attempted (not reached, since the connection was ' +
 				"lost or the server asked to wait). new_uid has the copy's UID, or null when the server doesn't give it; new_uids those it gave, by the original's UID, or null.",
 			input: COPY_EMAIL_INPUT,
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
@@ -418,7 +431,6 @@ async function expungeGmail(
 		throw new ImapError(
 			`Gmail didn't give the ID of UID ${uid}, without which another email could be deleted for good. Nothing was changed.`,
 		);
-	const { newUid, original } = await moveOne(client, uid, trash);
 	/** The result when the message is still somewhere. */
 	const left = (sourceMessage: string): NotDeletedForGood => ({
 		deleted: false,
@@ -428,12 +440,26 @@ async function expungeGmail(
 		folder,
 		source_message: sourceMessage,
 	});
+	let moved: Awaited<ReturnType<typeof moveOne>>;
+	try {
+		moved = await moveOne(client, uid, trash);
+	} catch (err) {
+		if (!isNotSeenMoved(err)) throw err;
+		return left(
+			`gone from "${folder}", and maybe in "${trash}": Gmail didn't give its UID there, so nothing was removed there (do not retry)`,
+		);
+	}
+	const { newUid, original } = moved;
 	// Read off a lost connection, a refusal may not be one (as in expunge).
 	if (original !== "removed" && !client.usable) {
 		throw new ImapError(
-			`The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too`,
+			`The connection was lost while deleting UID ${uid} for good: it was copied to "${trash}", and may still be in "${folder}" too${wasLostWaiting(client) ? " (the server asked to wait)" : ""}`,
 		);
 	}
+	if (original === "not-checked")
+		return left(
+			`copied to "${trash}", and flagged \\Deleted in "${folder}" or gone from there already: that couldn't be checked${removalWords(client)} (do not retry)`,
+		);
 	if (original !== "removed")
 		return left(`copied to "${trash}", and still in "${folder}"${removalWords(client)} (do not retry)`);
 	const uidNotKnown = `moved to "${trash}", but not removed there: its UID there isn't certain (do not retry)`;
@@ -442,10 +468,23 @@ async function expungeGmail(
 	try {
 		await openFolder(client, trash);
 		if ((await getEmailId(client, newUid)) !== emailId) return left(uidNotKnown);
-		outcome = await expunge(client, newUid, trash);
+		const removed = await purgeOne(client, newUid);
+		if (removed === "not-checked")
+			return left(
+				`moved to "${trash}" as UID ${newUid}, and flagged \\Deleted there or gone from there already: that couldn't be checked${removalWords(client)} (do not retry)`,
+			);
+		outcome = reportPurge(client, newUid, trash, removed);
 	} catch (err) {
-		if (client.usable)
-			return left(`moved to "${trash}" as UID ${newUid}, but not removed there${refusalWords(err)} (do not retry)`);
+		if (isNotSeenMoved(err)) {
+			throw new ImapError(
+				`UID ${uid} was moved to "${trash}", and is gone from there too: another program moved or deleted it. It wasn't deleted for good by this call, and may be in another folder`,
+				{ cause: err },
+			);
+		}
+		if (client.usable || isAskingToWait(lostError(client, err))) {
+			const why = whyRefused(client, err);
+			return left(`moved to "${trash}" as UID ${newUid}, but not removed there${why} (do not retry)`);
+		}
 		throw new ImapError(
 			`The connection was lost while deleting UID ${uid} for good: it was moved to "${trash}" as UID ${newUid}, and may still be there`,
 			{ cause: err },
@@ -494,6 +533,63 @@ async function changeFlags(client: ImapFlow, uid: number, changes: readonly Flag
 	return undone.length ? { reason, stop: false, words: undone } : null;
 }
 
+/** Why an email isn't counted as marked, though the server said OK. */
+const GONE_AFTER = "the email wasn't there any more after the change";
+
+/**
+ * changeFlags for mark_email with one uid, whose error says that a change may have been made when the connection is lost.
+ *
+ * @param client As changeFlags's.
+ * @param uid As changeFlags's.
+ * @param changes As changeFlags's.
+ * @return changeFlags's promise. Rejects with an ImapError when the connection is lost, unless the server asked to wait.
+ */
+async function changeOne(client: ImapFlow, uid: number, changes: readonly FlagChange[]): Promise<FlagRefusal | null> {
+	/** The error for a lost connection. */
+	const lost = (cause?: unknown): Error =>
+		new ImapError(
+			`The connection was lost while UID ${uid} was marked. The change may have been made; marking it again is safe`,
+			{ cause },
+		);
+	let refused: FlagRefusal | null;
+	try {
+		refused = await changeFlags(client, uid, changes);
+	} catch (err) {
+		throw client.usable ? err : lost(err);
+	}
+	// imapflow gives a lost connection as a refusal too.
+	if (refused && !refused.stop && !client.usable) throw lost();
+	return refused;
+}
+
+/**
+ * Which of the emails that were marked aren't in the folder any more: the server says OK to a change of those too.
+ *
+ * @param client The connected client, with the folder open.
+ * @param uids The emails' UIDs.
+ * @param folder The folder, for an error.
+ * @return A promise of them, and why they aren't counted as marked; none, and `isUnread`, when it can't be looked up: the server did
+ *   say OK. It never rejects.
+ */
+async function vanished(
+	client: ImapFlow,
+	uids: number[],
+	folder: string,
+): Promise<{ uids: Set<number>; reason: string; isUnread?: true }> {
+	try {
+		const there = new Set(await searchUids(client, { uid: uids.join(",") }, folder));
+		const gone = uids.filter((uid) => !there.has(uid));
+		return { uids: new Set(gone), reason: gone.length ? GONE_AFTER : "" };
+	} catch (err) {
+		// The change itself was answered with OK.
+		return {
+			uids: new Set(),
+			reason: `it couldn't be checked that the emails were still there: ${messageWithoutAdvice(lostError(client, err))}`,
+			isUnread: true,
+		};
+	}
+}
+
 /** What to say of keywords that the server took but didn't keep. */
 const notKeptText = (words: readonly string[]): string =>
 	`the server answered OK but didn't make the change of ${words.map((word) => `"${word}"`).join(", ")}`;
@@ -519,10 +615,10 @@ async function unkept(
 	} catch (err) {
 		return {
 			uids: new Set(uids),
-			reason: `the keywords couldn't be checked after the change: ${messageWithoutAdvice(err)}`,
+			reason: `the keywords couldn't be checked after the change: ${messageWithoutAdvice(lostError(client, err))}`,
 		};
 	}
-	const missing = new Map(uids.map((uid) => [uid, "the email wasn't there any more after the change"]));
+	const missing = new Map(uids.map((uid) => [uid, GONE_AFTER]));
 	for (const msg of rows) {
 		const words = notKept(client, box, msg, change);
 		if (words.length) missing.set(msg.uid, notKeptText(words));
@@ -532,27 +628,62 @@ async function unkept(
 }
 
 /**
- * Delete one message for good from the open folder, by UID EXPUNGE of its UID alone (removeOne).
+ * Delete one message for good from the open folder, by UID EXPUNGE of its UID alone (purgeOne).
  *
  * @param client The connected client, with `folder` open read-write, on a server with UIDPLUS.
  * @param uid The message's UID, already through parseUid.
  * @param folder The folder's path, for the result.
  * @return A promise of DeletedForGood, or of NotDeletedForGood when the server refused: flagged \Deleted (`partial`), or
- *   unchanged. Rejects with an ImapError that names the unknown state when the connection was lost, and as removeOne
+ *   unchanged. Rejects with an ImapError that names the unknown state when the connection was lost, or that it is gone, and as purgeOne
  *   rejects.
  */
 async function expunge(client: ImapFlow, uid: number, folder: string): Promise<DeletedForGood | NotDeletedForGood> {
-	// The caller's UIDPLUS check means removeOne expunges; its other outcomes are still reported, so a change to either
+	return reportPurge(client, uid, folder, await purgeOne(client, uid));
+}
+
+/**
+ * expunge's result for what became of the message.
+ *
+ * @param client As expunge's, right after purgeOne.
+ * @param uid As expunge's.
+ * @param folder As expunge's.
+ * @param removed What purgeOne gave.
+ * @return As expunge's. Throws its ImapErrors.
+ */
+function reportPurge(
+	client: ImapFlow,
+	uid: number,
+	folder: string,
+	removed: Awaited<ReturnType<typeof purgeOne>>,
+): DeletedForGood | NotDeletedForGood {
+	// The caller's UIDPLUS check means purgeOne expunges; its other outcomes are still reported, so a change to either
 	// check can't turn into a "deleted" for a message that is still in the folder.
-	const removed = await removeOne(client, uid);
 	if (removed === "removed") return { deleted: true, permanent: true, uid, folder };
-	// Read off a lost connection, a refusal may not be one: the server may have done it before that.
-	if (!client.usable) {
+	if (removed === "gone") {
+		throw Object.assign(
+			new ImapError(
+				`UID ${uid} is gone from "${folder}": another program moved or deleted it just before. It wasn't deleted for good by this call, and may be in another folder`,
+			),
+			{ isGone: true },
+		);
+	}
+	if (removed === "not-checked") {
+		return {
+			deleted: false,
+			partial: true,
+			permanent: true,
+			uid,
+			folder,
+			source_message: `flagged \\Deleted but not removed${removalWords(client)}: the server didn't say whether it was still there, and your mail client will purge it (do not retry)`,
+		};
+	}
+	const waitAt = askedToWait(client, removed === "flagged-deleted" ? "EXPUNGE" : "STORE");
+	// Read off a lost connection, a refusal may not be one: the server may have done it before that. A request to wait is one.
+	if (!client.usable && !waitAt) {
 		throw new ImapError(
 			`The connection was lost while deleting UID ${uid} for good (its state is unknown: check "${folder}" before retrying)`,
 		);
 	}
-	const wait = removed === "not-flagged" ? askedToWait(client, "STORE") : null;
 	// flagged but not purged is partial, like a copy whose original stayed; refused outright changed nothing
 	return {
 		deleted: false,
@@ -563,7 +694,7 @@ async function expunge(client: ImapFlow, uid: number, folder: string): Promise<D
 		source_message:
 			removed === "flagged-deleted"
 				? `flagged \\Deleted but not removed${removalWords(client)}: your mail client will purge it (do not retry)`
-				: `unchanged: ${wait?.message ?? `the server refused to flag it as deleted${removalWords(client)}`}`,
+				: `unchanged: ${waitAt?.message ?? `the server refused to flag it as deleted${removalWords(client)}`}`,
 	};
 }
 
@@ -712,14 +843,20 @@ export const organiseHandlers = {
 						break;
 					}
 				}
-				if (hasKeywords && updated.length) {
-					const missing = await unkept(client, box, updated, change);
+				// Those that the server said OK for, as it also does for an email that is gone.
+				let isUnchecked = updated.length > 0;
+				if (updated.length && client.usable && !askedToWait(client, "STORE")) {
+					const missing: Awaited<ReturnType<typeof vanished>> = hasKeywords
+						? await unkept(client, box, updated, change)
+						: await vanished(client, updated, folder);
+					isUnchecked = missing.isUnread === true;
 					updated = updated.filter((one) => !missing.uids.has(one));
 					notUpdated = present.filter((one) => missing.uids.has(one) || notUpdated.includes(one));
 					reason ||= missing.reason;
 				}
 				return {
 					updated,
+					...(isUnchecked && updated.length ? { not_checked: updated } : {}),
 					not_found: notFound,
 					...(notUpdated.length ? { not_updated: notUpdated } : {}),
 					...(reason ? { reason } : {}),
@@ -731,14 +868,16 @@ export const organiseHandlers = {
 				};
 			}
 			await assertExists(client, uid, folder);
-			const refused = await changeFlags(client, uid, changes);
+			const refused = await changeOne(client, uid, changes);
 			let flags: string[] | null = null;
 			let labels: string[] | undefined;
 			// Until the email is read again, only the changes that were refused are known not to be made.
 			let missing: string[] = refused?.words ?? [];
 			let flagsError: string | undefined;
+			let isGone = false;
 			try {
 				const msg = await client.fetchOne(String(uid), { uid: true, flags: true, labels: hasKeywords }, { uid: true });
+				isGone = !msg;
 				// fetchOne gives false for no message, so `&&` rather than `?.`: the same result for every value it can give
 				flags = msg && msg.flags ? [...msg.flags] : [];
 				if (msg && hasKeywords) {
@@ -747,7 +886,13 @@ export const organiseHandlers = {
 				}
 			} catch (err) {
 				// The change is made (or refused, below) by now, so the call doesn't fail for this (B114).
-				flagsError = messageWithoutAdvice(err);
+				flagsError = messageWithoutAdvice(lostError(client, err));
+			}
+			// The server says OK to a change of an email that is gone too.
+			if (isGone) {
+				throw new ImapError(
+					`UID ${uid} is gone from "${folder}": another program moved or deleted it. The change may have been made before that, or not`,
+				);
 			}
 			const notMade = missing.filter((word) => !refused?.words.includes(word));
 			if (notMade.length) {
@@ -767,7 +912,9 @@ export const organiseHandlers = {
 				folder,
 				flags,
 				...(labels ? { labels } : {}),
-				...(flagsError === undefined ? {} : { flags_error: `not read after the change: ${flagsError}` }),
+				...(flagsError === undefined
+					? {}
+					: { flags_error: `not read after the change, so the email may have been gone before it: ${flagsError}` }),
 				...(refused === null ? {} : { not_updated: [uid] }),
 				...(refused?.reason ? { reason: refused.reason } : {}),
 				...(made(change.add).length ? { keywords_added: made(change.add) } : {}),

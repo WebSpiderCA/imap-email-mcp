@@ -101,9 +101,46 @@ describe("MOVE_TARGETS (B105)", () => {
 			"MOVE_TARGETS entry 3 holds a control character or a line break",
 			"MOVE_TARGETS entry 4 is empty (two commas together, or one at the start or end)",
 		]);
+		assert.deepEqual(problems(",Archive"), [
+			"MOVE_TARGETS entry 1 is empty (two commas together, or one at the start or end)",
+		]);
 		const list = (n: number): string => Array.from({ length: n }, (_, i) => `f${i}`).join(",");
 		assert.deepEqual(problems(list(MAX_MOVE_TARGETS)), []);
 		assert.deepEqual(problems(list(MAX_MOVE_TARGETS + 1)), ["MOVE_TARGETS has 51 entries; the most is 50"]);
+	});
+
+	it("a line break or a control character at the edge of an entry is reported too, and not cut off", () => {
+		for (const [value, n] of [
+			["Archive\n", 1],
+			["Archive,\tProjects", 2],
+			["Archive\u2028,Projects", 1],
+			['"Archive\n"', 1],
+		] as const)
+			assert.deepEqual(problems(value), [`MOVE_TARGETS entry ${n} holds a control character or a line break`]);
+	});
+
+	it("an entry in double quotes is taken as it is: a name with a space at its end, or a comma in it", () => {
+		const targets = (value: string): unknown =>
+			(loadConfig({ ...base, MOVE_TARGETS: value }) as AccountConfig).moveTargets;
+		assert.deepEqual(targets('"Archive ", Projects ,"Smith, Ann" , 12" vinyl'), [
+			"Archive ",
+			"Projects",
+			"Smith, Ann",
+			'12" vinyl',
+		]);
+		assert.deepEqual(problems('Archive,""'), [
+			"MOVE_TARGETS entry 2 is empty (two commas together, or one at the start or end)",
+		]);
+	});
+
+	it("mark_email's description names them for Gmail's labels", () => {
+		const described = (env: Record<string, string>): string =>
+			toolDefinitions(loadConfig({ ...base, ...env })).find(({ name }) => name === "mark_email")?.description ?? "";
+		assert.match(
+			described({ MOVE_TARGETS: "A,B" }),
+			/MOVE_TARGETS allows on Gmail only these labels to be added, written just so: "A", "B"\./,
+		);
+		assert.doesNotMatch(described({}), /MOVE_TARGETS/);
 	});
 
 	it("move_email's description names the folders: the account's, every account's, or each one's", () => {
