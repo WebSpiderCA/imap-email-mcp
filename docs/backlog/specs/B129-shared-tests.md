@@ -42,7 +42,11 @@ checked; four ways that tools work were missing; known faults stood outside `KNO
 
 **First check of the fixes** (d484ef7): not approved, with one defect, fixed: "flagged \Deleted" passed for an email that another program had taken before it was flagged. The second (fbb5f43) approved it.
 
-**Second review**, by Sol (fbb5f43): not approved, with eleven defects and two nits, all about what the tests let pass. All are fixed but for a part of the first. The largest: a file was
+**Second review**, by Sol (fbb5f43): not approved, with eleven defects and two nits, all about what the tests let pass. All are fixed but for a part of the first, which is left on purpose. The largest: a file was
 never looked for; Gmail's labels weren't seen, and an email deleted for good stayed in All Mail; what was left out of a partial answer wasn't missed; the folder tests saw only what
 was added; and a fault in one layout hid behind the same one in another. They showed two more faults in 3.1.0 (B139). Not done: the email that disappears is still chosen by each call, and isn't
 always the one that the command is about, since both happen; `send_draft` without an original tries the draft that goes.
+
+**First check of those fixes** (95dca7b): not approved: two of the eleven were fixed in part. Now a partial answer without a word on the original fails, as does "deleted" for an email
+that is only flagged; a list's count is compared with what is there, not with the page; and a warning counts only if the clean answer hasn't it. Left on purpose: an error is taken as
+"not done" whatever else its words say, and a listed email that was read before it disappeared is accepted.

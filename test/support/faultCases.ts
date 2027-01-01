@@ -489,11 +489,19 @@ function judgeWords({ args }: FaultCase, outcome: Outcome): string | null {
 	return null;
 }
 
-/** Whether a result names an email or a draft that is still where it was: then the call has only added something. */
-const saysWhatIsLeft = ({ result }: Outcome): boolean =>
-	[result?.source_message, result?.old_draft, result?.draft]
-		.flatMap((words) => (typeof words === "object" ? Object.values(words ?? {}) : [words]))
-		.some((words) => typeof words === "string" && !/^removed/.test(words));
+/** The fields that say where the original or the old draft is. */
+const WHAT_IS_LEFT = ["source_message", "old_draft", "draft"];
+
+/** Whether a result that claims something, or a part of it, says where the original is, as the clean one does. */
+function namesWhatIsLeft(clean: Outcome, outcome: Outcome): boolean {
+	const { result } = outcome;
+	if (!result || (claimOfOne(outcome) === "not done" && !result.partial)) return true;
+	return WHAT_IS_LEFT.every((field) => clean.result?.[field] === undefined || result[field] !== undefined);
+}
+
+/** Whether a draft is changed and its old one is still there, and the result says so: then the call has only added something. */
+const saysOldIsLeft = ({ result }: Outcome): boolean =>
+	typeof result?.old_draft === "string" && !/^removed/.test(result.old_draft);
 
 /** What is wrong with what an answer says of the change. */
 function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): string | null {
@@ -501,6 +509,7 @@ function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): st
 	const problem = judgeWords(faultCase, outcome) ?? (clean.sent.length ? judgeSent(clean, outcome) : null);
 	// Sent is sent: what was missed after that is in the result's fields.
 	if (problem || (sent.length && text !== clean.text)) return problem;
+	if (!namesWhatIsLeft(clean, outcome)) return "doesn't say what became of the original";
 	const claimed = (claim: Claim, subject?: string): string | null => {
 		// The email that another program took is there neither before nor after.
 		// With it went the original that the call was still to flag \Deleted.
@@ -508,7 +517,7 @@ function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): st
 			const lines = linesOf(mailbox, subject);
 			return state.taken.length ? without(lines, state.taken).filter((line) => !line.includes("\\Deleted")) : lines;
 		}) as [string[], string[], string[]];
-		return judgeClaim(claim, before, after, done, saysWhatIsLeft(outcome));
+		return judgeClaim(claim, before, after, done, saysOldIsLeft(outcome));
 	};
 	const { uids } = faultCase.args(FOLDERS.full) as { uids?: number[] };
 	if (!uids || !result) return claimed(claimOfOne(outcome));
@@ -516,7 +525,22 @@ function judgeChange(faultCase: FaultCase, clean: Outcome, outcome: Outcome): st
 }
 
 /** The fields, and the words of some, by which a result says that something in it is missing. */
-const SAYS_SO = /"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|"text_omitted": "failed/;
+const SAYS_SO = /"\w*(error|failed|_warning|_unavailable|not_\w+)":|"ok": false|"text_omitted": "failed/g;
+
+/** Whether a result says more often than the clean one that something is missing. */
+const saysSo = (clean: Outcome, { text }: Outcome): boolean =>
+	(text.match(SAYS_SO)?.length ?? 0) > (clean.text.match(SAYS_SO)?.length ?? 0);
+
+/** Whether a list counts an email that is gone and that it doesn't give. One that was read before that is given and counted. */
+function countsTheGone(clean: Outcome, { result, state }: Outcome): boolean {
+	const subjectsOf = (one: Outcome["result"]): unknown[] =>
+		((one?.messages ?? []) as Record<string, unknown>[]).map(({ subject }) => subject);
+	const isTaken = (subject: unknown): boolean =>
+		state.taken.some((line) => line.slice(line.indexOf(": ") + 2).startsWith(`${String(subject)} [`));
+	const wasThere = subjectsOf(clean.result).some(isTaken);
+	const isGiven = subjectsOf(result).some(isTaken);
+	return wasThere && !isGiven && result?.total_matches === clean.result?.total_matches;
+}
 
 /** The fields of a listed email that are the same in every answer, if they are there. */
 const SAME_FIELDS = ["message_id", "from", "date", "preview", "text"];
@@ -549,7 +573,7 @@ function judgeFiles(clean: Outcome, { text, files }: Outcome): string | null {
 
 /** What is wrong with a result that isn't the one of a call where nothing went wrong. */
 function judgeReading(clean: Outcome, outcome: Outcome): string | null {
-	const { text, result, state } = outcome;
+	const { result, state } = outcome;
 	const { total_matches: total, messages } = result ?? {};
 	const expected = clean.result?.messages;
 	if (Array.isArray(messages) && Array.isArray(expected)) {
@@ -557,10 +581,8 @@ function judgeReading(clean: Outcome, outcome: Outcome): string | null {
 		if (state.fault !== "email gone" && JSON.stringify(messages) === JSON.stringify(expected)) return null;
 	}
 	if (state.fault !== "email gone")
-		return SAYS_SO.test(text) ? null : "leaves something out, or has it wrong, and doesn't say so";
-	return Array.isArray(messages) && typeof total === "number" && total !== messages.length
-		? "counts an email that it doesn't give"
-		: null;
+		return saysSo(clean, outcome) ? null : "leaves something out, or has it wrong, and doesn't say so";
+	return typeof total === "number" && countsTheGone(clean, outcome) ? "counts an email that it doesn't give" : null;
 }
 
 /** An error that says that the email isn't there, and not that it couldn't be looked for. */
