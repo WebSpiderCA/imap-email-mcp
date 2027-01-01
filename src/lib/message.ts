@@ -265,16 +265,17 @@ async function everyAddress(
 
 /**
  * A header's message ID as it is written. mailparser decodes one that looks like an encoded word (`=?UTF-8?Q?a?=@example.com`),
- * and no search finds the email by what that gives.
+ * and no search finds the email by what that gives. Around one that starts with a comment it puts angle brackets of its own.
  *
  * @param mail The parsed email.
  * @param key The header's name in lower case.
  * @param parsed What mailparser gives for it.
- * @return The header's text; `parsed` when the email doesn't have the header exactly once, or it has nothing to decode.
+ * @return The header's text; `parsed` when the email doesn't have the header exactly once, or it has nothing to decode
+ *   and no comment.
  */
 function writtenId(mail: Pick<ParsedMail, "headerLines">, key: string, parsed: string | undefined): string | undefined {
 	const values = headerValues(mail, key);
-	return values.length === 1 && values[0]?.includes("=?") ? values[0] : parsed;
+	return values.length === 1 && /=\?|\(/.test(values[0] ?? "") ? values[0] : parsed;
 }
 
 /**

@@ -448,6 +448,27 @@ describe("a server that gives only a part, or something else (B118, B126, B139)"
 		assert.deepEqual(await read(gone), ["INBOX 2", "Sent 1"]);
 	});
 
+	it("get_email gives the ID that isn't in a comment, and finds the email by it", async (t) => {
+		const headers: [string, string][] = [
+			["(see <note@example.com>) <a1@example.com>", "<a1@example.com>"],
+			["(outer (inner) <note@example.com>)\r\n <a2@example.com>", "<a2@example.com>"],
+			["a3@example.com (see <note@example.com>)", "<a3@example.com>"],
+			["<a4@example.com> (see <note@example.com>)", "<a4@example.com>"],
+			["(see <note@example.com>) <=?UTF-8?Q?a5?=@example.com>", "<=?UTF-8?Q?a5?=@example.com>"],
+			["<a(6)@example.com>", "<a(6)@example.com>"],
+			["a7@example.com", "<a7@example.com>"],
+		];
+		const INBOX = headers.map(([header]) => ({ raw: `Message-ID: ${header}\r\nSubject: plan\r\n\r\nx` }));
+		const mcp = await connected(t, { INBOX });
+		for (const [i, [header, id]] of headers.entries()) {
+			const read = await call(mcp, "get_email", { uid: i + 1 });
+			assert.equal(read.message_id, id, header);
+			const found = await call(mcp, "get_email", { message_id: id });
+			assert.deepEqual([found.uid, found.message_id], [i + 1, id], `${header}: ${found.error}`);
+		}
+		assert.match((await call(mcp, "get_email", { message_id: "<note@example.com>" })).error, /^Error: No message with/);
+	});
+
 	it("an email's own ID isn't taken from a comment", () => {
 		for (const [header, id] of [
 			["(see <note@example.com>) <a@example.com>", "<a@example.com>"],
