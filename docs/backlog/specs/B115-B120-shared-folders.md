@@ -40,6 +40,8 @@ A folder that is gone says so: by the server's `NONEXISTENT`, or because it isn'
 **Full review** (013b662): not approved, with four defects and two nits, all fixed: a folder's counts were asked for by its name as listed, which some servers write with a separator before it; the account's own prefix
 with a separator at its start worked only beside others' folders; a folder that is gone wasn't said to be when the refusal was a `BAD`, or when its name has a `*` or `%`; and two sentences that weren't right.
 
+**First check of the fixes** (8d3c668): not approved, with one defect, fixed: `public` was still listed where the shared folders are under `/public/`.
+
 ## Not done
 
 Two folders whose names differ only in capitals: [left out](../PLAN-3.1.1.md#left-out), since each name opens the folder that is listed under it.

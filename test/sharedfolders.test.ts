@@ -437,17 +437,37 @@ describe("folders outside the account's own tree (B109)", () => {
 	});
 
 	it("what others' folders are under isn't listed as an own folder, when it can't be opened", async (t) => {
-		const root: MockPlugin = (server) => {
-			const list = server.getCommandHandler("LIST") as CommandHandler;
-			server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
-				if (/ LIST "" "?\*"?/.test(data))
-					connection.socket.write('* LIST (\\Noselect \\HasChildren) "." shared\r\n* LIST () "." shared.team\r\n');
-				return list(connection, parsed, data, callback);
-			});
-		};
-		const { mcp } = await connected(t, plain(), [root]);
-		const paths = (await call(mcp, "list_folders")).map((f) => f.path);
-		assert.ok(paths.includes("shared.team") && !paths.includes("shared"), paths.join());
+		for (const [name, separator] of [
+			["shared", "."],
+			["/shared", "/"],
+		] as const) {
+			const root: MockPlugin = (server) => {
+				const list = server.getCommandHandler("LIST") as CommandHandler;
+				server.setCommandHandler("LIST", (connection, parsed, data, callback) => {
+					if (/ LIST "" "?\*"?/.test(data))
+						connection.socket.write(
+							`* LIST (\\Noselect \\HasChildren) "${separator}" ${name}\r\n` +
+								`* LIST (\\Noselect \\HasChildren) "${separator}" mine\r\n` +
+								`* LIST () "${separator}" ${name}${separator}team\r\n`,
+						);
+					return list(connection, parsed, data, callback);
+				});
+			};
+			const storage: MockStorage = {
+				INBOX: inbox(),
+				"": { separator, type: "personal", folders: own() },
+				[name + separator]: { separator, type: "shared", folders: { team: holding("team") } },
+			};
+			const { mcp } = await connected(t, storage, [root]);
+			const folders = await call(mcp, "list_folders");
+			assert.deepEqual(
+				folders.filter((f) => f.owner || !f.selectable).map((f) => [f.path, f.owner]),
+				[
+					["mine", undefined],
+					[`${name}${separator}team`, "shared"],
+				],
+			);
+		}
 	});
 
 	it("all_folders leaves out a Trash and a Junk that the server marks as something else too", async (t) => {

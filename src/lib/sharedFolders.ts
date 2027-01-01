@@ -262,7 +262,10 @@ export const areBothFolders = async (client: ImapFlow, a: string, b: string): Pr
  */
 export const isOthersRoot = (client: ImapFlow, box: ListResponse): boolean =>
 	!isSelectable(box) &&
-	(connections.get(client)?.others ?? []).some(({ prefix }) => prefix === box.path + (box.delimiter ?? ""));
+	// Also as listed: imapflow cuts off the separator that `/shared` starts with.
+	(connections.get(client)?.others ?? []).some(({ prefix }) =>
+		[box.path, decodePath(client, box.pathAsListed)].some((name) => prefix === name + (box.delimiter ?? "")),
+	);
 
 /**
  * The folders outside the account's own tree.
